@@ -42,6 +42,13 @@ internal static partial class TemplateEmitter
     sealed record Template(string Identity, FrameMetadata Frame, Feature[] Features, string[] Callees, Row[] Rows,
         int[] Opcodes);
 
+    /// <summary>
+    /// Fields of two inputs' decoded methods, as Lean projections, that Lean must find equal, with the field's name
+    /// and the two extraction directories for a diagnostic.
+    /// </summary>
+    internal sealed record FrameComparison(string Identity, string Field, string Left, string Right,
+        string LeftDirectory, string RightDirectory, string[] Projections);
+
     internal const string Usage = "Usage: leancil templates output-directory extraction-directory... [--check] " +
         "[--namespace name] [--omit-equations] [--module file.lean]";
 
@@ -199,9 +206,9 @@ internal static partial class TemplateEmitter
     static Template Prepare(string identity, (Variant Variant, Method Method, string Body)[] selected)
     {
         var first = selected[0].Method;
-        if (selected.Any(row => !row.Method.Opcodes.AsSpan().SequenceEqual(first.Opcodes)))
-            throw new InvalidDataException("Template metadata or instruction count differs between profiles: " +
-                identity);
+        if (selected.FirstOrDefault(row => !row.Method.Opcodes.AsSpan().SequenceEqual(first.Opcodes)) is
+            { Variant: { } differing })
+            throw Disagreement("raw opcodes", identity, selected[0].Variant.Directory, differing.Directory);
         var features = selected.SelectMany(row => row.Method.Features).Distinct().Order().ToArray();
         var callees = selected.SelectMany(row => row.Method.LinkedMethods.Concat(row.Method.Frame.Methods)
                 .Select(index => CalleeIdentity(row.Variant, index)))
@@ -224,16 +231,39 @@ internal static partial class TemplateEmitter
         }).ToArray();
         // Frames compare once their callees share the template's numbering, as each body does.
         var firstFrame = rows[0].Frame;
-        var stableFrame = firstFrame with { LocalKinds = [], ParameterHomes = [] };
-        if (rows.Skip(1).Any(row => HasCallableSlots(firstFrame) || HasCallableSlots(row.Frame)
-                ? (row.Frame with { LocalKinds = [], ParameterHomes = [] }) != stableFrame
-                : row.Frame != firstFrame))
-            throw new InvalidDataException("Template metadata or instruction count differs between profiles: " +
-                identity);
+        foreach (var row in rows.AsSpan(1))
+            if (FrameDifference(firstFrame, row.Frame) is { } field)
+                throw Disagreement(field, identity, rows[0].Variant.Directory, row.Variant.Directory);
         return new(identity, rows[0].Frame, features, callees, rows, first.Opcodes);
     }
 
+    /// <summary>
+    /// The first frame field two template inputs spell differently, or null. Callable slots and declared
+    /// signatures are left to Lean, which compares their values: their spelling depends on the extraction.
+    /// </summary>
+    static string? FrameDifference(FrameMetadata left, FrameMetadata right)
+    {
+        var callable = HasCallableSlots(left) || HasCallableSlots(right);
+        return left.ReturnsValue != right.ReturnsValue ? "return kind"
+            : left.Locals != right.Locals ? "local initial values"
+            : !callable && left.LocalKinds != right.LocalKinds ? "local kinds"
+            : left.OpaqueVectorLocals != right.OpaqueVectorLocals ? "opaque vector locals"
+            : !callable && left.ParameterHomes != right.ParameterHomes ? "parameter homes"
+            : left.StaticSites != right.StaticSites ? "static sites"
+            : null;
+    }
+
+    /// <summary>
+    /// The failure of two extractions, of different entries or profiles, that bind one method to one template
+    /// although they disagree on <paramref name="field"/>.
+    /// </summary>
+    internal static InvalidDataException Disagreement(string field, string identity, string left, string right) =>
+        new($"Template inputs disagree on the {field} of {identity}:\n  {left}\n  {right}");
+
     static string Callee(int index) => $"callee{index}";
+
+    static FrameComparison Compare(string identity, string field, Row left, Row right, params string[] projections) =>
+        new(identity, field, left.Body, right.Body, left.Variant.Directory, right.Variant.Directory, projections);
 
     /// <summary>The decoded code and relocated links selected by the same feature flags.</summary>
     static (string Code, string Links) SelectBody(Template template, Row[] rows,
@@ -282,14 +312,20 @@ internal static partial class TemplateEmitter
         }
         var decoderLength = lean.Length;
         List<(string Identity, string Left, string Right)> comparisons = [];
-        List<(string Identity, string Left, string Right)> slots = [];
+        List<FrameComparison> frames = [];
         for (var index = 0; index < templates.Length; index++)
         {
             var template = templates[index];
             var first = template.Rows[0];
             foreach (var other in template.Rows.AsSpan(1))
+            {
                 if (HasCallableSlots(first.Frame) || HasCallableSlots(other.Frame))
-                    slots.Add((template.Identity, first.Body, other.Body));
+                    frames.Add(Compare(template.Identity, "local kinds or parameter homes", first, other,
+                        "localKinds", "parameterHomes"));
+                // Equal text names equal values; each extraction spells its layout identities its own way.
+                if (first.Frame.Declared != other.Frame.Declared)
+                    frames.Add(Compare(template.Identity, "declared signature", first, other, "declared"));
+            }
             Line($"/-- The stable managed identity of `method{index}`. -/");
             Line($"def method{index}Signature : String := {IdentityText.Quote(template.Identity)}");
             Line("/-- A fixed-PC template for the selected flag combinations, with explicit callee indices. -/");
@@ -331,8 +367,8 @@ internal static partial class TemplateEmitter
             }
             Line();
         }
-        if (comparisons.Count != 0 || slots.Count != 0)
-            global::Program.CheckTemplateBodies(lean.ToString(0, decoderLength), space, comparisons, slots);
+        if (comparisons.Count != 0 || frames.Count != 0)
+            global::Program.CheckTemplateBodies(lean.ToString(0, decoderLength), space, comparisons, frames);
         Line($"end {space}");
         return lean.ToString();
     }

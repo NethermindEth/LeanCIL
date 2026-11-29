@@ -302,7 +302,7 @@ for (var index = 0; index < homes.Length; index++)
         index == 0 ? "scalar" : "x64-v3"));
 var incompatible = Execute(["dotnet", ExtractorPath, "templates", Path.Combine(directory, "Incompatible"), .. homes]);
 if (incompatible.Code == 0 ||
-    !incompatible.Output.Contains("metadata or instruction count differs", StringComparison.Ordinal))
+    !incompatible.Output.Contains("Template inputs disagree on the parameter homes of ", StringComparison.Ordinal))
     throw new InvalidOperationException("Profile-dependent parameter homes were accepted without an exact template.");
 Console.WriteLine("PASS incompatible profile-dependent metadata rejected");
 

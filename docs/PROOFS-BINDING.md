@@ -630,6 +630,10 @@ The templates command checks each extraction before it writes the shared module.
 refusal identifies the method and its first refused live instruction. When profiles have the same
 observed flags, Lean compares their decoded instructions and their links under one numbering of
 the callees. A disagreement identifies its first pc before the command writes the templates.
+Inputs may also be extractions of different entries that reach a common method. Every input of
+a method must agree on its raw opcodes and frame. Lean compares the declared signature and callable
+slots by value, because each extraction spells its layout identities its own way. A disagreement
+names the field and both extraction directories.
 The shared method takes each instruction from those decoded bodies. Every IL instruction keeps
 its pc. At a missing flag combination each pc contains a hole with its original opcode.
 `cil_instruction_equations` generates kernel-checked equations for each position.
