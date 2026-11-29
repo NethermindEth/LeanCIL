@@ -126,4 +126,181 @@ theorem ValidCall.input_word_step {memory : Memory} {inputs outputs : List Argum
 
 #print axioms ValidCall.input_word_step
 
+/-- The snapshot byte list of an argument view has length `view.width`. -/
+@[simp] theorem ArgumentView.bytes_length (view : ArgumentView) (memory : Memory) :
+    (view.bytes memory).length = view.width := by
+  simp [ArgumentView.bytes]
+
+/-- A valid input's readback in `numberBytes (byteNumber ...) width` form, matching the
+    encoding expected by vector `ldobj` step rules. -/
+theorem ValidCall.input_encoded_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs) :
+    read memory input.reference input.width 1 =
+      .ok (numberBytes (byteNumber (input.bytes memory)) input.width) := by
+  have loaded := call.input_snapshot input member
+  have roundTrip := numberBytes_byteNumber (input.bytes memory)
+  rw [ArgumentView.bytes_length] at roundTrip
+  rwa [← roundTrip] at loaded
+
+/-- A 16-byte valid input's readback encoded as its 128-bit vector value. -/
+theorem ValidCall.input_vector128_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (sized : input.width = 16) :
+    read memory input.reference 16 1 =
+      .ok (numberBytes (BitVec.ofNat 128 (byteNumber (input.bytes memory))).toNat 16) := by
+  have encoded := call.input_encoded_read input member
+  have bound : byteNumber (input.bytes memory) < 2 ^ 128 := by
+    have h := byteNumber_lt (input.bytes memory)
+    rw [ArgumentView.bytes_length, sized] at h
+    exact lt_of_lt_of_eq h (by decide)
+  rw [sized] at encoded
+  simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound] using encoded
+
+/-- A 32-byte valid input's readback encoded as its 256-bit vector value. -/
+theorem ValidCall.input_vector256_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (sized : input.width = 32) :
+    read memory input.reference 32 1 =
+      .ok (numberBytes (BitVec.ofNat 256 (byteNumber (input.bytes memory))).toNat 32) := by
+  have encoded := call.input_encoded_read input member
+  have bound : byteNumber (input.bytes memory) < 2 ^ 256 := by
+    have h := byteNumber_lt (input.bytes memory)
+    rw [ArgumentView.bytes_length, sized] at h
+    exact lt_of_lt_of_eq h (by decide)
+  rw [sized] at encoded
+  simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound] using encoded
+
+private theorem byteNumber_append_local (low high : List (BitVec 8)) :
+    byteNumber (low ++ high) = byteNumber low + 256 ^ low.length * byteNumber high := by
+  induction low with
+  | nil => simp [byteNumber]
+  | cons byte rest ih =>
+    simp only [List.cons_append, byteNumber, List.foldr_cons, List.length_cons, Nat.pow_succ] at *
+    rw [ih, Nat.mul_add, ← Nat.mul_assoc, Nat.mul_comm 256 (256 ^ rest.length)]
+    omega
+
+/-- Packing the two 64-bit words of a 16-byte argument view recovers its 128-bit integer value. -/
+theorem ArgumentView.pack128_eq_ofNat (view : ArgumentView) (memory : Memory)
+    (sized : view.width = 16) :
+    CIL.Vector.pack128 (view.word memory 0) (view.word memory 8) =
+      BitVec.ofNat 128 (byteNumber (view.bytes memory)) := by
+  have len : (view.bytes memory).length = 16 := by rw [ArgumentView.bytes_length, sized]
+  have split : view.bytes memory =
+      ((view.bytes memory).drop 0).take 8 ++ ((view.bytes memory).drop 8).take 8 := by
+    have d1 : ((view.bytes memory).drop 8).take 8 = (view.bytes memory).drop 8 :=
+      List.take_of_length_le (by simp [len])
+    rw [List.drop_zero, d1, List.take_append_drop]
+  have len0 : (((view.bytes memory).drop 0).take 8).length = 8 := by simp [len]
+  have len1 : (((view.bytes memory).drop 8).take 8).length = 8 := by simp [len]
+  have b0 : byteNumber (((view.bytes memory).drop 0).take 8) < 2 ^ 64 := by
+    have h := byteNumber_lt (((view.bytes memory).drop 0).take 8)
+    rw [len0] at h; exact lt_of_lt_of_eq h (by decide)
+  have b1 : byteNumber (((view.bytes memory).drop 8).take 8) < 2 ^ 64 := by
+    have h := byteNumber_lt (((view.bytes memory).drop 8).take 8)
+    rw [len1] at h; exact lt_of_lt_of_eq h (by decide)
+  have bAll : byteNumber (view.bytes memory) < 2 ^ 128 := by
+    have h := byteNumber_lt (view.bytes memory)
+    rw [len] at h; exact lt_of_lt_of_eq h (by decide)
+  apply BitVec.eq_of_toNat_eq
+  rw [CIL.Vector.pack128, ArgumentView.word_eq, ArgumentView.word_eq,
+    BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
+    BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt b0, Nat.mod_eq_of_lt b1, Nat.mod_eq_of_lt bAll]
+  conv => rhs; rw [split, byteNumber_append_local, len0]
+  have powEq : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
+  rw [powEq]
+  omega
+
+/-- Packing the four 64-bit words of a 32-byte argument view recovers its 256-bit integer value. -/
+theorem ArgumentView.pack256_eq_ofNat (view : ArgumentView) (memory : Memory)
+    (sized : view.width = 32) :
+    CIL.Vector.pack256 (view.word memory 0) (view.word memory 8)
+        (view.word memory 16) (view.word memory 24) =
+      BitVec.ofNat 256 (byteNumber (view.bytes memory)) := by
+  have len : (view.bytes memory).length = 32 := by rw [ArgumentView.bytes_length, sized]
+  let bs := view.bytes memory
+  let c0 := (bs.drop 0).take 8
+  let c1 := (bs.drop 8).take 8
+  let c2 := (bs.drop 16).take 8
+  let c3 := (bs.drop 24).take 8
+  have l0 : c0.length = 8 := by simp [c0, bs, len]
+  have l1 : c1.length = 8 := by simp [c1, bs, len]
+  have l2 : c2.length = 8 := by simp [c2, bs, len]
+  have l3 : c3.length = 8 := by simp [c3, bs, len]
+  have split : bs = (c0 ++ c1) ++ (c2 ++ c3) := by
+    have s0 : bs = bs.take 16 ++ bs.drop 16 := (List.take_append_drop 16 bs).symm
+    have s1 : bs.take 16 = c0 ++ c1 := by
+      have := (List.take_append_drop 8 (bs.take 16)).symm
+      rw [List.take_take, Nat.min_eq_left (by decide), List.drop_take] at this
+      simpa [c0, c1] using this
+    have s2 : bs.drop 16 = c2 ++ c3 := by
+      have := (List.take_append_drop 8 (bs.drop 16)).symm
+      rw [List.drop_drop] at this
+      have d3 : bs.drop (16 + 8) = c3 := by
+        simp [c3, List.take_of_length_le (show (bs.drop 24).length ≤ 8 by simp [bs, len])]
+      simpa [c2, d3] using this
+    rw [s0, s1, s2]
+  have b0 : byteNumber c0 < 2 ^ 64 := by
+    have h := byteNumber_lt c0; rw [l0] at h; exact lt_of_lt_of_eq h (by decide)
+  have b1 : byteNumber c1 < 2 ^ 64 := by
+    have h := byteNumber_lt c1; rw [l1] at h; exact lt_of_lt_of_eq h (by decide)
+  have b2 : byteNumber c2 < 2 ^ 64 := by
+    have h := byteNumber_lt c2; rw [l2] at h; exact lt_of_lt_of_eq h (by decide)
+  have b3 : byteNumber c3 < 2 ^ 64 := by
+    have h := byteNumber_lt c3; rw [l3] at h; exact lt_of_lt_of_eq h (by decide)
+  have bAll : byteNumber bs < 2 ^ 256 := by
+    have h := byteNumber_lt bs; rw [show bs.length = 32 from len] at h
+    exact lt_of_lt_of_eq h (by decide)
+  apply BitVec.eq_of_toNat_eq
+  rw [CIL.Vector.pack256,
+    ArgumentView.word_eq, ArgumentView.word_eq, ArgumentView.word_eq, ArgumentView.word_eq,
+    BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
+    BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
+    BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
+    BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt b0, Nat.mod_eq_of_lt b1, Nat.mod_eq_of_lt b2,
+    Nat.mod_eq_of_lt b3, Nat.mod_eq_of_lt bAll]
+  change ((byteNumber c3 * 2 ^ 64 + byteNumber c2) * 2 ^ 128 +
+      (byteNumber c1 * 2 ^ 64 + byteNumber c0)) = byteNumber bs
+  conv => rhs; rw [split, byteNumber_append_local, byteNumber_append_local,
+    byteNumber_append_local, List.length_append, l0, l1, l2]
+  have p8 : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
+  have p16 : (256 : Nat) ^ (8 + 8) = 2 ^ 128 := by decide
+  rw [p8, p16]
+  have h1 : (byteNumber c3 * 2 ^ 64 + byteNumber c2) * 2 ^ 128 =
+      2 ^ 128 * (byteNumber c2 + 2 ^ 64 * byteNumber c3) := by
+    rw [Nat.mul_comm, Nat.mul_comm (byteNumber c3), Nat.add_comm]
+  have h2 : byteNumber c1 * 2 ^ 64 + byteNumber c0 =
+      byteNumber c0 + 2 ^ 64 * byteNumber c1 := by
+    rw [Nat.mul_comm, Nat.add_comm]
+  rw [h1, h2, Nat.add_comm]
+
+/-- A 16-byte valid input's readback encoded as `pack128` of its two 64-bit words. -/
+theorem ValidCall.input_vector128_pack_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (sized : input.width = 16) :
+    read memory input.reference 16 1 =
+      .ok (numberBytes (CIL.Vector.pack128 (input.word memory 0) (input.word memory 8)).toNat 16) := by
+  rw [input.pack128_eq_ofNat memory sized]
+  exact call.input_vector128_read input member sized
+
+/-- A 32-byte valid input's readback encoded as `pack256` of its four 64-bit words. -/
+theorem ValidCall.input_vector256_pack_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (sized : input.width = 32) :
+    read memory input.reference 32 1 =
+      .ok (numberBytes (CIL.Vector.pack256 (input.word memory 0) (input.word memory 8)
+        (input.word memory 16) (input.word memory 24)).toNat 32) := by
+  rw [input.pack256_eq_ofNat memory sized]
+  exact call.input_vector256_read input member sized
+
+#print axioms ArgumentView.bytes_length
+#print axioms ValidCall.input_encoded_read
+#print axioms ValidCall.input_vector128_read
+#print axioms ValidCall.input_vector256_read
+#print axioms ArgumentView.pack128_eq_ofNat
+#print axioms ArgumentView.pack256_eq_ofNat
+#print axioms ValidCall.input_vector128_pack_read
+#print axioms ValidCall.input_vector256_pack_read
+
 end CIL.Safety

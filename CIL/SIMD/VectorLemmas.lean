@@ -62,6 +62,18 @@ theorem pack256_lanes (x : V256) :
     BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' (by decide)]
   exact BitVec.extractLsb'_append_extractLsb'
 
+/-- `pack128` in left-nested append order (high lane first). -/
+theorem pack128_eq_append (a0 a1 : W64) : pack128 a0 a1 = a1 ++ a0 := rfl
+
+/-- `pack256` rewritten to the left-nested append order `a3 ++ a2 ++ a1 ++ a0`. -/
+theorem pack256_eq_append (a0 a1 a2 a3 : W64) :
+    pack256 a0 a1 a2 a3 = a3 ++ a2 ++ a1 ++ a0 := by
+  simpa [pack256, pack128] using
+    (BitVec.append_assoc (x₁ := a3 ++ a2) (x₂ := a1) (x₃ := a0)).symm
+
+#print axioms pack128_eq_append
+#print axioms pack256_eq_append
+
 @[simp] theorem adv_incoming (a b c d : W64) :
     advExtract64 (pack128 a b) (pack128 c d) 1 = pack128 b c := by
   simp only [advExtract64, pack128]

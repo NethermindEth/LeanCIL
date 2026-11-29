@@ -139,6 +139,21 @@ def contractProjections : List Lean.Name :=
     `CIL.Safety.MethodContract.post]
 
 open Lean Meta in
+open Lean Meta in
+/-- Unfold helper definitions returning a `List Value` (such as a factored `args` helper) until
+    a list constructor or irreducible head is reached. -/
+private partial def expandArgsWrapper (term : Expr) : MetaM Expr := do
+  let term := term.consumeMData
+  if let some name := term.getAppFn.constName? then
+    if ![``List.cons, ``List.nil].contains name then
+      let ty ← inferType term
+      if ty.isAppOf ``List then
+        if let some (.defnInfo _) := (← getEnv).find? name then
+          if let some unfolded ← unfoldDefinition? term then
+            return ← expandArgsWrapper (← whnfCore unfolded.headBeta)
+  return term
+
+open Lean Meta in
 /-- `term` with each projection of a defined contract replaced by what the contract's
     definition states for its arguments. A contract that is a variable, as in a rule stated for
     every contract, is left folded, and so is `Returns`, which a proof may restate. -/
@@ -155,7 +170,10 @@ def unfoldContractProjections (term : Expr) : MetaM Expr := do
     let some projection := e.getAppFn.constName? | return .continue
     let some info ← getProjectionFnInfo? projection | return .continue
     let some field := defined.getAppArgs[info.numParams + info.i]? | return .continue
-    return .visit (← whnfCore (mkAppN field (arguments.extract 3 arguments.size)).headBeta))
+    let applied ← whnfCore (mkAppN field (arguments.extract 3 arguments.size)).headBeta
+    if projection == `CIL.Safety.MethodContract.args then
+      return .visit (← expandArgsWrapper applied)
+    return .visit applied)
 
 open Lean Elab Tactic Meta in
 /-- State the goal with the projections of each defined contract unfolded, as
@@ -777,7 +795,9 @@ elab_rules : tactic
       if placed && (← attempt (← `(tactic| cil_lookup_placed [$facts:term,*]))) then return
       if finite && (← attempt (← `(tactic| cil_lookup_finite [$facts:term,*]))) then return
     evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
-      bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, ite_true, ite_false,
+      bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+      BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
+      BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE, ite_true, ite_false,
       ↓reduceIte, $[$facts:term],*]))
     pruneSolvedGoals
     if (← getGoals).isEmpty then return
@@ -864,7 +884,11 @@ macro "cil_stack_cleanup" : tactic =>
   `(tactic| (
     cil_try_simp_only [List.drop_succ_cons, List.drop_zero, List.drop_nil,
       List.take_succ_cons, List.take_zero, List.take_nil, List.reverse_cons, List.reverse_nil,
-      List.nil_append, List.cons_append, List.append_nil]
+      List.nil_append, List.cons_append, List.append_nil,
+      CIL.Safety.snapshotValue_known_aggregate, CIL.Safety.snapshotValue_known_vector128,
+      CIL.Safety.snapshotValue_known_vector256, CIL.Safety.snapshotValue_known_vector512,
+      CIL.NarrowKind.extend_ite_one_zero, CIL.NarrowKind.extend_ite_ofNat_one_zero,
+      CIL.NarrowKind.extend_one, CIL.NarrowKind.extend_zero]
     cil_literal_operands
     cil_local_results))
 
@@ -1438,7 +1462,9 @@ elab_rules : tactic
         evalTactic (← `(tactic| cil_strict (
           cil_simp_only [cil_code, Nat.reduceAdd, cil_step, cil_guard, cil_checked, cil_side,
             BitVec.ofNat_eq_ofNat, BitVec.setWidth_ofNat_of_le, Nat.reduceLeDiff,
-            BitVec.reduceEq, ↓reduceIte, $[$branchFacts:term],*]
+            BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
+            BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE,
+            Bool.not_true, Bool.not_false, ↓reduceIte, $[$branchFacts:term],*]
           all_goals ((repeat constructor) <;> rfl))))
         return
     evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd]))

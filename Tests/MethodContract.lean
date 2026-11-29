@@ -580,4 +580,47 @@ theorem stobj_symbolic_numberBytes_fast (body : CIL.Method) (u0 u1 u2 u3 : CIL.W
 
 #print axioms stobj_symbolic_numberBytes_fast
 
+/-- Factored argument helper is unfolded transitively by `cil_contract_steps`. -/
+private def factoredArgs (pair : CIL.W64 × CIL.W64) : List Value :=
+  [.scalar (.i64 pair.1), .scalar (.i64 pair.2)]
+
+private def factoredContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
+  args := factoredArgs
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value = input.1 + input.2
+
+@[cil_code] private def factoredAddBody : CIL.Method :=
+  { locals := [], returnsValue := true, code := [.ldarg 0, .ldarg 1, .add, .ret] }
+
+theorem factored_args_steps : factoredContract.Holds [factoredAddBody] 0 := by
+  intro input memory _
+  cil_contract_steps []
+  exact ⟨Confined.refl [] memory, _, rfl, rfl⟩
+
+#print axioms factored_args_steps
+
+/-- A closed bit-vector branch condition reduces automatically during stepping. -/
+@[cil_code] private def closedBranchBody : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldc_i4 1, .conv_i8, .ldc_i4 0, .conv_i8, .blt_un 7, .ldc_i4 42, .ret,
+      .ldc_i4 99, .ret] }
+
+theorem closed_branch_decides (memory : Memory) :
+    invoke [closedBranchBody] 16 0 [] memory = .ok (memory, [.scalar (.i32 42)]) := by
+  cil_checked_steps
+
+#print axioms closed_branch_decides
+
+/-- Known snapshot bytes normalize through `snapshotValue_known_aggregate`, and narrowed boolean
+    returns normalize through `NarrowKind.extend_ite_one_zero`. -/
+theorem normalization_lemmas_check (bytes : List (BitVec 8)) (flag : Bool) :
+    snapshotValue (.aggregate 32) (bytes.map fun b => (b, true)) = .aggregate bytes ∧
+    CIL.NarrowKind.unsigned8.extend (if flag = true then 1 else 0) =
+      (if flag = true then 1 else 0) := by
+  exact ⟨by simp, by simp⟩
+
+#print axioms normalization_lemmas_check
+
 end Tests.MethodContract
