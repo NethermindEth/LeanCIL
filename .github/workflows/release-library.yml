@@ -1,7 +1,8 @@
 name: Certified library release
 
-# Certifies, packages, roundtrip-verifies and publishes the prebuilt Lean library and tool package
-# on tagged releases and whenever main advances to a new certified library key.
+# Certifies, packages, roundtrip-verifies and publishes the prebuilt Lean library (linux-x64,
+# win-x64, osx-arm64) and cross-platform tool package on tagged releases and whenever main
+# advances to a new certified library source key.
 on:
   push:
     branches: [main]
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag written into the certified library descriptor
+        description: Release tag written into the certified library descriptors
         required: false
         default: v0.0.0-manual
         type: string
@@ -22,15 +23,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  certify-linux-x64:
-    name: Certify and package (linux-x64)
+  plan:
+    name: Plan certified library release
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     outputs:
-      publish-needed: ${{ steps.identity.outputs.publish-needed }}
+      source-key: ${{ steps.identity.outputs.source-key }}
       release-tag: ${{ steps.identity.outputs.release-tag }}
-      library-key: ${{ steps.identity.outputs.library-key }}
+      package-version: ${{ steps.identity.outputs.package-version }}
       prerelease: ${{ steps.identity.outputs.prerelease }}
+      publish-needed: ${{ steps.identity.outputs.publish-needed }}
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -41,7 +43,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Determine certified library identity and release tag
+      - name: Determine certified library source key and release tag
         id: identity
         shell: bash
         env:
@@ -51,95 +53,177 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          identity_output="$(dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag)"
+          source_key=""
+          release_tag=""
           while IFS='=' read -r k v; do
             v="${v%$'\r'}"
             case "$k" in
-              library-key) library_key="$v" ;;
+              source-key) source_key="$v" ;;
               release-tag) release_tag="$v" ;;
-              archive-name) archive_name="$v" ;;
-              descriptor-name) descriptor_name="$v" ;;
             esac
-          done < <(dotnet run --file scripts/PackageCertifiedLibrary.cs -- --key)
+          done <<< "$identity_output"
+          if [[ -z "$source_key" || -z "$release_tag" ]]; then
+            echo "Failed to determine certified library source key:" >&2
+            printf '%s\n' "$identity_output" >&2
+            exit 1
+          fi
           if [[ "$REF" == refs/tags/v* ]]; then
             tag="$REF_NAME"
             version="${tag#v}"
             prerelease="false"
           elif [[ "$REF" == refs/heads/main && "$EVENT_NAME" == "push" ]]; then
             tag="$release_tag"
-            version="0.1.0-main.${library_key:0:12}"
+            version="0.1.0-main.${source_key:0:12}"
             prerelease="true"
           else
             tag="${INPUT_TAG:-v0.0.0-manual}"
             version="${tag#v}"
             prerelease="true"
           fi
+          if [[ -z "$tag" || -z "$version" ]]; then
+            echo "Failed to determine release tag or package version." >&2
+            exit 1
+          fi
           publish_needed="true"
           if [[ "$REF" == refs/heads/main && "$EVENT_NAME" == "push" ]]; then
             if assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null)"; then
-              if grep -Fxq "$archive_name" <<< "$assets" && grep -Fxq "$descriptor_name" <<< "$assets"; then
-                echo "Certified library $tag ($archive_name) is already published; skipping rebuild."
+              if grep -Fxq "certified-library-release.linux-x64.json" <<< "$assets" && \
+                 grep -Fxq "certified-library-release.win-x64.json" <<< "$assets" && \
+                 grep -Fxq "certified-library-release.osx-arm64.json" <<< "$assets"; then
+                echo "Certified libraries for $tag are already published for all runtimes; skipping rebuild."
                 publish_needed="false"
               fi
             fi
           fi
           {
-            echo "library-key=$library_key"
+            echo "source-key=$source_key"
             echo "release-tag=$tag"
             echo "package-version=$version"
             echo "prerelease=$prerelease"
             echo "publish-needed=$publish_needed"
           } >> "$GITHUB_OUTPUT"
-      - name: Install pinned elan
-        if: steps.identity.outputs.publish-needed == 'true'
+
+  certify:
+    name: Certify and package (${{ matrix.rid }})
+    needs: plan
+    if: needs.plan.outputs.publish-needed == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-26.04
+            shell: bash
+            elan_archive: elan-x86_64-unknown-linux-gnu.tar.gz
+            elan_sha256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
+          - rid: win-x64
+            os: windows-latest
+            shell: pwsh
+            elan_archive: elan-x86_64-pc-windows-msvc.zip
+            elan_sha256: fad2e980a191c15884cc1d80d170ffc5fa84f3774541020145b66d1a644c6111
+          - rid: osx-arm64
+            os: macos-latest
+            shell: bash
+            elan_archive: elan-aarch64-apple-darwin.tar.gz
+            elan_sha256: 7ad829861392c718dfebde3a83b5c8508df47be02af68894b094b0b3952616e5
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Install pinned elan (Unix)
+        if: runner.os != 'Windows'
         timeout-minutes: 6
         shell: bash
+        env:
+          ELAN_ARCHIVE: ${{ matrix.elan_archive }}
+          ELAN_SHA256: ${{ matrix.elan_sha256 }}
         run: |
-          archive="$RUNNER_TEMP/elan.tar.gz"
+          archive="$RUNNER_TEMP/$ELAN_ARCHIVE"
           curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
-            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
+            "https://github.com/leanprover/elan/releases/download/v4.2.4/$ELAN_ARCHIVE" \
             --output "$archive"
-          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum --check --status
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$ELAN_SHA256  $archive" | sha256sum --check --status
+          else
+            echo "$ELAN_SHA256  $archive" | shasum -a 256 --check --status
+          fi
           mkdir -p "$RUNNER_TEMP/elan-installer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
           "$RUNNER_TEMP/elan-installer/elan-init" -y --default-toolchain none --no-modify-path
           "$HOME/.elan/bin/elan" --version
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install pinned elan (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 6
+        shell: pwsh
+        env:
+          ELAN_ARCHIVE: ${{ matrix.elan_archive }}
+          ELAN_SHA256: ${{ matrix.elan_sha256 }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:ELAN_ARCHIVE
+          & curl.exe --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 `
+            "https://github.com/leanprover/elan/releases/download/v4.2.4/$env:ELAN_ARCHIVE" `
+            --output $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:ELAN_SHA256) {
+            throw "elan SHA-256 mismatch: expected $env:ELAN_SHA256, got $actual"
+          }
+          $installerDir = Join-Path $env:RUNNER_TEMP "elan-installer"
+          Expand-Archive -Path $archive -DestinationPath $installerDir -Force
+          & (Join-Path $installerDir "elan-init.exe") -y --default-toolchain none --no-modify-path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $elanBin = Join-Path $env:USERPROFILE ".elan\bin"
+          & (Join-Path $elanBin "elan.exe") --version
+          Add-Content -Path $env:GITHUB_PATH -Value $elanBin
       - name: Install Lean toolchain
-        if: steps.identity.outputs.publish-needed == 'true'
         id: lean
         timeout-minutes: 3
         continue-on-error: true
-        shell: bash
-        run: |
-          lean --version
-          lake --version
+        shell: ${{ matrix.shell }}
+        run: lean --version && lake --version
       - name: Wait before retrying the Lean toolchain install
-        if: steps.identity.outputs.publish-needed == 'true' && steps.lean.outcome == 'failure'
-        shell: bash
+        if: steps.lean.outcome == 'failure'
+        shell: ${{ matrix.shell }}
         run: sleep 30
       - name: Retry Lean toolchain install
-        if: steps.identity.outputs.publish-needed == 'true' && steps.lean.outcome == 'failure'
+        if: steps.lean.outcome == 'failure'
         timeout-minutes: 3
-        shell: bash
-        run: |
-          lean --version
-          lake --version
+        shell: ${{ matrix.shell }}
+        run: lean --version && lake --version
       - name: Prepare certified Lean library
-        if: steps.identity.outputs.publish-needed == 'true'
         id: certify
-        shell: bash
+        shell: ${{ matrix.shell }}
         run: dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library
-      - name: Package certified library release asset
-        if: steps.identity.outputs.publish-needed == 'true'
+      - name: Package certified library release asset (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         env:
           MANIFEST_SHA256: ${{ steps.certify.outputs.manifest-sha256 }}
-          RELEASE_TAG: ${{ steps.identity.outputs.release-tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
         run: |
           dotnet run --file scripts/PackageCertifiedLibrary.cs -- \
             artifacts/certified-library "$MANIFEST_SHA256" "$RELEASE_TAG" artifacts/release
-      - name: Verify certified release roundtrip
-        if: steps.identity.outputs.publish-needed == 'true'
+      - name: Package certified library release asset (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MANIFEST_SHA256: ${{ steps.certify.outputs.manifest-sha256 }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
+        run: |
+          dotnet run --file scripts/PackageCertifiedLibrary.cs -- `
+            artifacts/certified-library $env:MANIFEST_SHA256 $env:RELEASE_TAG artifacts/release
+      - name: Verify certified release roundtrip (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           dotnet run --file Tests/LibraryRelease.cs
@@ -147,61 +231,90 @@ jobs:
           descriptor="$(ls artifacts/release/certified-library-release.*.json)"
           dotnet run --file Tests/LibraryRelease.cs -- \
             "$archive" "$descriptor" artifacts/release-roundtrip
-      - name: Pack leancil tool with embedded release descriptor
-        if: steps.identity.outputs.publish-needed == 'true'
+      - name: Verify certified release roundtrip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet run --file Tests/LibraryRelease.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = (Get-ChildItem artifacts/release/*.zip | Select-Object -First 1).FullName
+          $descriptor = (Get-ChildItem artifacts/release/certified-library-release.*.json | Select-Object -First 1).FullName
+          dotnet run --file Tests/LibraryRelease.cs -- `
+            $archive $descriptor artifacts/release-roundtrip
+      - name: Upload certified library release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: certified-library-release-${{ matrix.rid }}
+          path: artifacts/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Pack tool and publish GitHub release assets
+    needs: [plan, certify]
+    if: needs.plan.outputs.publish-needed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Download certified release assets for all runtimes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: certified-library-release-*
+          merge-multiple: true
+          path: artifacts/release
+      - name: Pack leancil tool with all runtime release descriptors
         shell: bash
         env:
-          PACKAGE_VERSION: ${{ steps.identity.outputs.package-version }}
+          PACKAGE_VERSION: ${{ needs.plan.outputs.package-version }}
         run: |
+          for rid in linux-x64 win-x64 osx-arm64; do
+            test -f "artifacts/release/certified-library-release.$rid.json"
+          done
           dotnet pack Extractor/Extractor.csproj -c Release \
             -p:CertifiedLibraryReleaseDirectory="$PWD/artifacts/release" \
             -p:PackageVersion="$PACKAGE_VERSION" \
             --output artifacts/tool-package
-      - name: Upload certified library release assets
-        if: steps.identity.outputs.publish-needed == 'true'
+      - name: Upload combined release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: certified-library-release-linux-x64
+          name: certified-library-release-bundle
           path: |
             artifacts/release/*
             artifacts/tool-package/*.nupkg
           if-no-files-found: error
           retention-days: 14
-
-  publish:
-    name: Publish GitHub release assets
-    needs: certify-linux-x64
-    if: >-
-      needs.certify-linux-x64.outputs.publish-needed == 'true' &&
-      (startsWith(github.ref, 'refs/tags/v') ||
-       (github.ref == 'refs/heads/main' && github.event_name == 'push'))
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - name: Download certified release assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: certified-library-release-linux-x64
-          path: artifacts/publish
       - name: Publish assets to GitHub release
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.ref == 'refs/heads/main' && github.event_name == 'push')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.certify-linux-x64.outputs.release-tag }}
-          LIBRARY_KEY: ${{ needs.certify-linux-x64.outputs.library-key }}
-          PRERELEASE: ${{ needs.certify-linux-x64.outputs.prerelease }}
+          TAG: ${{ needs.plan.outputs.release-tag }}
+          SOURCE_KEY: ${{ needs.plan.outputs.source-key }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/publish/* --clobber
+            gh release upload "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg --clobber
           elif [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" artifacts/publish/* \
+            gh release create "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg \
               --target "$COMMIT_SHA" \
-              --title "Certified library $LIBRARY_KEY" \
-              --notes "Certified LeanCIL library for key \`$LIBRARY_KEY\` built from \`$COMMIT_SHA\`. Pin \`certified-library-release.<rid>.json\` via \`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR\` or install the attached \`leancil\` tool package." \
+              --title "Certified library $SOURCE_KEY" \
+              --notes "Certified LeanCIL libraries (linux-x64, win-x64, osx-arm64) for source key \`$SOURCE_KEY\` built from \`$COMMIT_SHA\`. Download \`certified-library-release.*.json\` into a pinned directory and set \`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR\`, or install the attached \`leancil\` tool package." \
               --prerelease
           else
-            gh release create "$TAG" artifacts/publish/* --title "$TAG" --generate-notes
+            gh release create "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg \
+              --title "$TAG" --generate-notes
           fi

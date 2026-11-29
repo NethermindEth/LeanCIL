@@ -1045,15 +1045,30 @@ and `LEANCIL_CERTIFIED_LIBRARY_SHA256` to the independently trusted SHA-256 of i
 or any mismatch fails the run. It is hashed against its manifest before a package requires it by
 path, and `--rebuild-library` does not bypass it.
 
-A release package can include a certified-library descriptor for the current runtime, or a
-consumer pinning a `main` commit can point `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` at the pinned
-`certified-library-release.<runtime>.json` published for that library key. On the first cache
-miss, the tool downloads that exact release asset from the official LeanCIL GitHub repository.
-The descriptor pins its archive hash, producer manifest hash, runtime and source/toolchain key.
-The download is validated and independently kernel-replayed before it receives a local cache
-receipt. A missing descriptor, incompatible library or unavailable download falls back to
-building the packaged sources. `--rebuild-library` bypasses this download and the local library
-cache. Whoever packs a release produces the descriptor and its archive as
+A release package can include certified-library descriptors for each supported runtime
+(`linux-x64`, `win-x64`, `osx-arm64`), or a consumer pinning a `main` commit can point
+`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` at a pinned `certified-library-release.<runtime>.json`
+file or at a directory containing those files (one per runtime). On the first cache miss, the tool
+downloads that exact release asset from the official LeanCIL GitHub repository. The descriptor pins
+its archive hash, producer manifest hash, runtime and source/toolchain key. The download is
+validated and independently kernel-replayed before it receives a local cache receipt. A missing
+descriptor, incompatible library or unavailable download falls back to building the packaged
+sources. `--rebuild-library` bypasses this download and the local library cache.
+
+To obtain or refresh pinned descriptors when bumping a LeanCIL commit pin (no Lean installation
+required), run `--release-tag` from the pinned LeanCIL checkout to get the platform-independent
+release tag, then download the descriptors for that release:
+
+```sh
+dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag
+gh release download "$RELEASE_TAG" --repo NethermindEth/LeanCIL \
+  --pattern 'certified-library-release.*.json' --dir path/to/pinned-descriptors --clobber
+```
+
+Set `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR=path/to/pinned-descriptors` so Linux CI, Windows and
+macOS runs each pick their own runtime's descriptor automatically, or install the `.nupkg` tool
+package attached to that same release (which already embeds all runtime descriptors). Whoever packs
+a release produces the descriptors and archives as
 [release assets](performance/LibraryDistribution.md#release-assets) describes.
 
 ### Saved settings

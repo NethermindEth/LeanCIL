@@ -82,12 +82,25 @@ if (defaultDescriptor != Path.Combine(root, ReleaseDescriptorName(runtime)) || i
 var customDescriptor = Path.Combine(root, "pinned-descriptor.json");
 var (resolvedCustom, isCustomExplicit) = ResolveReleaseDescriptor(root, runtime, customDescriptor);
 if (resolvedCustom != Path.GetFullPath(customDescriptor) || !isCustomExplicit)
-    throw new Exception("Explicit LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR resolution drifted");
-if (MainReleaseTag(key) != $"certified-library-{key[..12]}" ||
-    !ValidReleaseAsset(asset with { Tag = MainReleaseTag(key) }, key))
+    throw new Exception("Explicit LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR file resolution drifted");
+var descriptorDir = Path.Combine(root, "pinned-descriptors");
+Directory.CreateDirectory(descriptorDir);
+var (resolvedDir, isDirExplicit) = ResolveReleaseDescriptor(root, runtime, descriptorDir);
+if (resolvedDir != Path.Combine(Path.GetFullPath(descriptorDir), ReleaseDescriptorName(runtime)) || !isDirExplicit)
+    throw new Exception("Explicit LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR directory resolution drifted");
+var sourceKey = LibrarySourceKey(CommonInputs(libraryOnly: true));
+var mainTag = MainReleaseTag(sourceKey);
+if (mainTag != $"certified-library-{sourceKey[..12]}" ||
+    !ValidReleaseAsset(asset with { Tag = mainTag }, key))
     throw new Exception("Main certified library release tag is not accepted by release validation");
+var sourceKeyProbe = Run(["dotnet", "run", "--file", At("scripts/PackageCertifiedLibrary.cs"), "--", "--release-tag"]);
+if (!sourceKeyProbe.Contains($"source-key={sourceKey}", StringComparison.Ordinal) ||
+    !sourceKeyProbe.Contains($"release-tag={mainTag}", StringComparison.Ordinal))
+    throw new Exception("PackageCertifiedLibrary --release-tag did not report expected source key:\n" +
+        sourceKeyProbe);
 var keyProbe = Run(["dotnet", "run", "--file", At("scripts/PackageCertifiedLibrary.cs"), "--", "--key"]);
-if (!keyProbe.Contains($"library-key={key}", StringComparison.Ordinal) ||
-    !keyProbe.Contains($"release-tag={MainReleaseTag(key)}", StringComparison.Ordinal))
+if (!keyProbe.Contains($"source-key={sourceKey}", StringComparison.Ordinal) ||
+    !keyProbe.Contains($"library-key={key}", StringComparison.Ordinal) ||
+    !keyProbe.Contains($"release-tag={mainTag}", StringComparison.Ordinal))
     throw new Exception("PackageCertifiedLibrary --key did not report expected library identity:\n" + keyProbe);
-Console.WriteLine("PASS release descriptor override and main-branch key tags validate");
+Console.WriteLine("PASS release descriptor file/directory override and source-key tags validate");

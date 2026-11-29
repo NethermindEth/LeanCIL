@@ -10,21 +10,27 @@
 using System.IO.Compression;
 using System.Text.Json;
 
-if (args is ["--key"])
+if (args is ["--release-tag"] or ["--key"])
 {
-    using var probe = new Program();
-    var (probeKey, _) = probe.LibraryIdentity(CommonInputs(libraryOnly: true));
+    var common = CommonInputs(libraryOnly: true);
+    var probeSourceKey = LibrarySourceKey(common);
     var probeRuntime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
-    var probeTag = MainReleaseTag(probeKey);
-    Console.WriteLine($"library-key={probeKey}");
+    var probeTag = MainReleaseTag(probeSourceKey);
+    Console.WriteLine($"source-key={probeSourceKey}");
     Console.WriteLine($"runtime={probeRuntime}");
     Console.WriteLine($"release-tag={probeTag}");
-    Console.WriteLine($"archive-name={ReleaseAssetName(probeRuntime, probeKey)}");
     Console.WriteLine($"descriptor-name={ReleaseDescriptorName(probeRuntime)}");
+    if (args is ["--key"])
+    {
+        using var probe = new Program();
+        var (probeKey, _) = probe.LibraryIdentity(common);
+        Console.WriteLine($"library-key={probeKey}");
+        Console.WriteLine($"archive-name={ReleaseAssetName(probeRuntime, probeKey)}");
+    }
     return;
 }
 if (args is not [_, _, _, _])
-    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs --key | " +
+    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs --release-tag | --key | " +
         "<certified-directory> <trusted-manifest-sha256> <release-tag> <output-directory>");
 var directory = Path.GetFullPath(args[0]);
 var digest = args[1];
