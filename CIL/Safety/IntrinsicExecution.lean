@@ -61,18 +61,9 @@ theorem invoke_broadcastBinary {declared : DeclaredSignature} {environment : Lay
     invoke [broadcastBinaryMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory =
       .ok (memory, [.scalar (.i64 (Vector.lane64 bits lane.toNat))]) := by
-  have stepped (args : List Value) (frame : Frame) :
-      step (broadcastBinaryMethod profile reference lane declared environment) (.call reference {})
-        4 args frame [.scalar (.v256 (Vector.pack256 right right right right)),
-          .scalar (.v256 (Vector.pack256 left left left left))] memory =
-        .ok (.next 5 [.scalar (.v256 bits)] frame memory) := by
-    rw [step_call_intrinsic _ _ _ _ _ rfl resolved rfl]
-    cil_checked_intrinsic [available, evaluated, broadcastBinaryMethod]
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     leftStorage, rightStorage, available, evaluated, checked_broadcast256,
     checked_extract256 bits lane bound]
-  rw [run_next (by rfl) (by rfl) (stepped _ _)]
-  cil_checked_steps [returnStorage, Method.returnNarrow, checked_extract256 bits lane bound]
 
 #print axioms invoke_broadcastBinary
 
@@ -196,22 +187,9 @@ theorem invoke_broadcastShift {declared : DeclaredSignature} {environment : Layo
     invoke [broadcastShiftMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 value), .scalar (.i64 count)] memory =
       .ok (memory, [.scalar (.i64 word)]) := by
-  have stepped (args : List Value) (frame : Frame) :
-      step (broadcastShiftMethod profile reference lane declared environment) (.call reference {})
-        6 args frame [.scalar (Opaque128Value.low64 count).value,
-          .scalar (.v256 (Vector.pack256 value value value value))]
-        memory = .ok (.next 7 [.scalar (.v256 (Vector.pack256 word word word word))]
-          frame memory) := by
-    rw [step_call_intrinsic _ _ _ _ _ rfl resolved rfl]
-    cil_checked_intrinsic [available, evaluated, broadcastShiftMethod, Opaque128Value.value]
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     valueStorage, countStorage, available, evaluated, checked_broadcast256, checked_scalarUnsafe,
     checked_extract256, lane_broadcast256, bound, Opaque128Value.value]
-  rw [run_next (fuel := 249) (method := 0)
-    (program := [broadcastShiftMethod profile reference lane declared environment])
-    (by rfl) (by rfl) (stepped _ _)]
-  cil_checked_steps [returnStorage, Method.returnNarrow, checked_extract256,
-    lane_broadcast256, bound]
 
 #print axioms invoke_broadcastShift
 
