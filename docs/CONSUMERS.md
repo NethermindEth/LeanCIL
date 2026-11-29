@@ -407,14 +407,16 @@ expands as follows:
 - A `handwritten` entry gives variables, a `proof` and a `theorem`. Every row it matches takes
   that proof and theorem and generates no source. An entry that matches no row adds a row of its
   own, which needs the variables of the gate's name, method and profiles.
-- Each row yields a gate by replacing each `@NAME@` of the `gate` patterns with the row's value,
-  and, unless the row is handwritten, a source at `proof` with the template's text substituted the
-  same way. Values are strings, may be empty or span lines, and replace text exactly.
+- Each row yields a gate by replacing each `@NAME@` of the `gate` patterns with the row's value
+  recursively, and, unless the row is handwritten, a source at `proof` with the template's text
+  substituted the same way. Values are strings, may be empty or span lines, and replace text
+  exactly.
 
 A variable given twice for one row, by two dimensions or by a row and an assign, is an error, and
-so are an `exclude` or `assign` that matches no row, a row that two handwritten entries match, a
-placeholder without a value, and a variable that no placeholder of the template or the gate and
-no assign's `match` uses. No variable may be named `proof` or `theorem`. Gate names follow the
+so are an `exclude` that matches no row, a row that two handwritten entries match, a placeholder
+without a value, a cyclic placeholder reference, and a variable that no placeholder (direct or
+nested) of the template or the gate and no assign's `match` uses. An `assign` that matches no row
+prints a `WARNING`. No variable may be named `proof` or `theorem`. Gate names follow the
 manifest's rules and must be unique ignoring case. Rows that generate one path must generate the
 same text, and generated paths must not differ only in case.
 
@@ -426,10 +428,11 @@ each `.lean` file under `generatedRoot` that no row produces, which it never del
 `--check` it writes nothing and fails on a missing or differing source and on such a file. An
 unknown key is an error.
 
-A [gate manifest](#run-a-proof-catalog) that lists a catalog in `catalogs` writes its sources
-before it reads any proof source, and verifies each generated gate like a listed one. Generated
-sources are ordinary proof sources: they are hashed, elaborated, kernel-replayed and audited like
-handwritten files, and generation establishes no theorem. Use the extractor's
+A [gate manifest](#run-a-proof-catalog) that lists a catalog in `catalogs` writes any missing or
+out-of-date catalog sources before it reads any proof source, rejects any stray `.lean` file under
+a catalog's `generatedRoot` that no row produces, and verifies each generated gate like a listed
+one. Generated sources are ordinary proof sources: they are hashed, elaborated, kernel-replayed
+and audited like handwritten files, and generation establishes no theorem. Use the extractor's
 [profile templates](PROOFS-BINDING.md#generated-profile-templates) for shared extracted bodies.
 ## Proof-authoring workspace
 

@@ -115,8 +115,35 @@ try
         family["handwritten"]!.AsArray().Add(Variables(
             """{ "op": "Add", "width": "64", "proof": "proofs/Other.lean", "theorem": "Hand.other" }""")));
     Invalid("Invalid binding catalog", "An unknown catalog key was accepted", family => family.Add("extra", 1));
+    Invalid("Cyclic template placeholder reference", "A cyclic placeholder reference was accepted", family =>
+    {
+        family["assign"]!.AsArray()[0]!["set"]!["tactic"] = "  @loop@";
+        family["assign"]!.AsArray()[0]!["set"]!["loop"] = "@tactic@";
+    });
 
-    Console.WriteLine("PASS catalog rejects duplicate gates, unused or missing variables, conflicts and unsafe paths");
+    // Recursive placeholder expansion marks nested variables as used, and an unmatched assign warns instead of failing.
+    var nestedDoc = JsonNode.Parse(Baseline)!.AsObject();
+    var nestedFamily = nestedDoc["families"]![0]!.AsObject();
+    nestedFamily["rows"]![0]!.AsObject()["helper"] = "rfl";
+    nestedFamily["assign"]!.AsArray()[0]!["set"]!["tactic"] = "  @step@";
+    nestedFamily["assign"]!.AsArray()[0]!["set"]!["step"] = "decide";
+    nestedFamily["assign"]!.AsArray().Add(Variables(
+        """{ "match": { "family": "unused-profile" }, "set": { "tactic": "  omega" } }"""));
+    File.WriteAllText(catalog, nestedDoc.ToJsonString());
+    // `helper` is still unused on row 0 because nothing references `@helper@`.
+    Fails(Bindings("--check"), "variable helper of row", "An unreferenced nested variable was accepted");
+    nestedFamily["rows"]![0]!.AsObject().Remove("helper");
+    nestedFamily["assign"]!.AsArray()[0]!["set"]!["step"] = "@leaf@";
+    nestedFamily["assign"]!.AsArray()[0]!["set"]!["leaf"] = "decide";
+    File.WriteAllText(catalog, nestedDoc.ToJsonString());
+    var nestedWrite = Bindings();
+    Expect(nestedWrite.Code == 0 && nestedWrite.Output.Contains("WARNING ") &&
+        nestedWrite.Output.Contains("matches no row") && Bindings("--check").Code == 0,
+        "Recursive placeholders or unmatched assign warning failed:\n" + nestedWrite.Output);
+    Expect(File.ReadAllText(Path.Combine(generated, "Add32scalar.lean")).Contains("\n  decide\n",
+        StringComparison.Ordinal), "Recursive placeholder did not expand to its leaf value");
+
+    Console.WriteLine("PASS catalog rejects duplicate gates, unused or missing variables, cycles, conflicts and unsafe paths");
 }
 finally
 {

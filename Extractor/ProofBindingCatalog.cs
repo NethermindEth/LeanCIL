@@ -236,15 +236,21 @@ partial class Program
         }
         for (var index = 0; index < assigns.Length; index++)
             if (!assigned[index])
-                throw new InvalidDataException($"{owner}: assign {JsonSerializer.Serialize(assigns[index].Match)} " +
-                    "matches no row.");
+                Console.Error.WriteLine($"WARNING {owner}: assign " +
+                    $"{JsonSerializer.Serialize(assigns[index].Match)} matches no row.");
         if (rows.Count == 0) throw new InvalidDataException(owner + ": the family has no rows.");
 
         string[] patterns = [pattern.name, pattern.method, .. pattern.profiles, pattern.proof, pattern.theorem];
-        var referenced = patterns.Prepend(template).SelectMany(TemplatePlaceholders)
+        var directReferenced = patterns.Prepend(template).SelectMany(TemplatePlaceholders)
             .Concat(assigns.SelectMany(assign => assign.Match.Keys)).ToHashSet(StringComparer.Ordinal);
         foreach (var row in rows)
         {
+            var referenced = new HashSet<string>(directReferenced, StringComparer.Ordinal);
+            var pending = new Queue<string>(referenced.Where(row.Values.ContainsKey));
+            while (pending.Count > 0)
+                foreach (var nested in TemplatePlaceholders(row.Values[pending.Dequeue()]))
+                    if (referenced.Add(nested) && row.Values.ContainsKey(nested))
+                        pending.Enqueue(nested);
             if (row.Values.Keys.FirstOrDefault(name => !referenced.Contains(name)) is { } unused)
                 throw new InvalidDataException($"{owner}: variable {unused} of row {row.Shown} is used by no " +
                     "placeholder of the template or the gate, and by no assign.");
@@ -309,13 +315,14 @@ partial class Program
     }
 
     /// <summary>
-    /// `text` with each `@NAME@` replaced by `values[NAME]`, adding each replaced name to `used`. A placeholder
-    /// without a value is an error.
+    /// `text` with each `@NAME@` recursively replaced by `values[NAME]`, adding each replaced name to `used`.
+    /// A placeholder without a value or a cyclic placeholder reference is an error.
     /// </summary>
     static string Substitute(string text, IReadOnlyDictionary<string, string> values, ISet<string>? used = null)
     {
         var missing = new SortedSet<string>(StringComparer.Ordinal);
-        var result = TemplatePlaceholder.Replace(text, match =>
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        string Expand(string current) => TemplatePlaceholder.Replace(current, match =>
         {
             var name = match.Groups[1].Value;
             if (!values.TryGetValue(name, out var value))
@@ -323,9 +330,13 @@ partial class Program
                 missing.Add(name);
                 return match.Value;
             }
+            if (!active.Add(name))
+                throw new InvalidDataException($"Cyclic template placeholder reference: @{name}@.");
             used?.Add(name);
-            return value;
+            try { return Expand(value); }
+            finally { active.Remove(name); }
         });
+        var result = Expand(text);
         if (missing.Count > 0)
             throw new InvalidDataException("Template placeholders without a value: " + string.Join(", ", missing));
         return result;
