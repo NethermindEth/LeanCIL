@@ -269,7 +269,9 @@ partial class Program
             foreach (var catalog in catalogs)
             {
                 var (_, strays) = MaterializeBindings(catalog, check: false);
-                foreach (var stray in strays) Console.Error.WriteLine("WARNING " + stray);
+                if (strays.Count > 0)
+                    throw new InvalidDataException($"Stale generated binding sources under " +
+                        $"{CliPaths.Display(catalog.GeneratedRoot)}:\n  " + string.Join("\n  ", strays));
             }
             foreach (var row in rows)
                 foreach (var generated in row.Generated) InstantiateGenerated(row, generated, proofRoot);
