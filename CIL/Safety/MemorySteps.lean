@@ -172,6 +172,27 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   memory_step_proof
 
+@[cil_step high] theorem step_memory_load128_readOnly_eq
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory .load128)) body pc frame (.readOnlyReference r :: rest) memory = do
+      let value ← loadValue memory r 16
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+@[cil_step high] theorem step_memory_load256_readOnly_eq
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory .load256)) body pc frame (.readOnlyReference r :: rest) memory = do
+      let value ← loadValue memory r 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+@[cil_step high] theorem step_memory_load512_readOnly_eq
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory .load512)) body pc frame (.readOnlyReference r :: rest) memory = do
+      let value ← loadValue memory r 64
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
 @[cil_step high] theorem step_memory_store128_eq (bits : BitVec 128) (r : ManagedReference)
     (rest : List Value) :
     modelStep (some (.memory .store128)) body pc frame
@@ -911,6 +932,9 @@ end MemoryEquations
 #print axioms step_memory_load128_eq
 #print axioms step_memory_load256_eq
 #print axioms step_memory_load512_eq
+#print axioms step_memory_load128_readOnly_eq
+#print axioms step_memory_load256_readOnly_eq
+#print axioms step_memory_load512_readOnly_eq
 #print axioms step_memory_store128_eq
 #print axioms step_memory_store128_snapshot_eq
 #print axioms step_memory_store256_eq

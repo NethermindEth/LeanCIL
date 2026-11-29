@@ -460,17 +460,41 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   for name in explicitNames do
     if let some value := ((← getEnv).find? name).bind (·.value?) then
       constants := constants ++ value.getUsedConstants
-  -- Each fact by the name that proves it: a hypothesis, or a field of an entry's evidence.
-  let mut typed : Array (Lean.Name × Expr) := #[]
+  -- Each fact by the name and term that prove it: a hypothesis, or a field of an entry's evidence.
+  let mut typed : Array (Lean.Name × Term × Expr) := #[]
   for declaration in context do
-    if declaration.isImplementationDetail || declaration.userName.hasMacroScopes then continue
-    unless (context.findFromUserName? declaration.userName).any
-      (·.fvarId == declaration.fvarId) do continue
+    if declaration.isImplementationDetail then continue
+    let isMacroScoped := declaration.userName.hasMacroScopes
+    if !isMacroScoped then
+      unless (context.findFromUserName? declaration.userName).any
+        (·.fvarId == declaration.fvarId) do continue
     let type ← instantiateMVars declaration.type
     if ← isProp type then
-      typed := typed.push (declaration.userName, type.consumeMData)
-      for (field, _, stated) in ← entryEvidenceFields declaration.toExpr type.consumeMData do
-        typed := typed.push (declaration.userName ++ field, stated)
+      let cleanType := type.consumeMData
+      let entryFields ← entryEvidenceFields declaration.toExpr cleanType
+      let isForallLoopFrame := match cleanType with
+        | .forallE _ _ body _ => body.isAppOfArity `CIL.Safety.LoopFrame 6
+        | _ => false
+      let keepMacroScoped :=
+        explicitNames.contains declaration.userName ||
+        cleanType.isAppOfArity `CIL.Safety.ValidCall 3 ||
+        cleanType.isAppOfArity `CIL.Safety.EntryMemory 2 ||
+        cleanType.isAppOfArity ``MemoryBelow 3 ||
+        cleanType.isAppOfArity ``Memory.WellFormed 1 ||
+        cleanType.isAppOfArity `CIL.Safety.CheckedSpan 5 ||
+        cleanType.isAppOfArity `CIL.Safety.WritableSpan 5 ||
+        cleanType.isAppOfArity `CIL.Safety.LoopFrame 6 ||
+        isForallLoopFrame ||
+        !entryFields.isEmpty ||
+        !(objectEvidenceIn cleanType).isEmpty
+      if isMacroScoped && !keepMacroScoped then continue
+      let factTerm ← if isMacroScoped then Term.exprToSyntax declaration.toExpr
+        else pure (mkIdent declaration.userName)
+      typed := typed.push (declaration.userName, factTerm, cleanType)
+      for (field, fieldProof, stated) in entryFields do
+        let fieldTerm ← if isMacroScoped then Term.exprToSyntax fieldProof
+          else pure (mkIdent (declaration.userName ++ field))
+        typed := typed.push (declaration.userName ++ field, fieldTerm, stated)
   let variables (terms : Array Expr) : Array FVarId :=
     (terms.foldl (fun found term => collectFVars found term) {}).fvarIds
   let named (name : Lean.Name) : Term := mkIdent name
@@ -507,8 +531,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
         reached := reached ++ variables #[type]
         let memories ← loopFactMemories type
         live := live.map (· ++ asTerms (variables #[type]) ++ memories)
-  for (name, type) in typed do
-    let fact := named name
+  for (name, fact, type) in typed do
     if explicitNames.contains name then
       reached := reached ++ variables #[type]
       let memories ← loopFactMemories type
@@ -532,19 +555,19 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`).
       if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
         let some #[_, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | pure ()
-        let belowProofs ← typed.filterMapM fun (other, otherType) => do
+        let belowProofs ← typed.filterMapM fun (_, otherTerm, otherType) => do
           if let some #[_, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
             if before == memory then
-              let formed? := typed.findSome? fun (fName, fType) =>
+              let formed? := typed.findSome? fun (_, fTerm, fType) =>
                 if fType.isAppOfArity ``Memory.WellFormed 1 &&
                     lastArgument? fType == some after then
-                  some (named fName)
+                  some fTerm
                 else none
-              return some (named other, after, formed?)
+              return some (otherTerm, after, formed?)
           if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
             if before == memory then
-              return some (← `(($(named other)).kept), after,
-                some (← `(($(named other)).wellFormed)))
+              return some (← `(($otherTerm).kept), after,
+                some (← `(($otherTerm).wellFormed)))
           return none
         for (belowTerm, after, formed?) in belowProofs do
           if let some formedTerm := formed? then
@@ -576,8 +599,13 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       let some object := argument? stated (evidence.memory + 1) | continue
       let subject := variables #[object]
       for path in evidence.facts do
-        let fact := named (name ++ side ++ path)
-        candidates := candidates.push (`objectFact, fact, subject, #[memory], #[])
+        let objFact ← if name.hasMacroScopes then do
+            let mut projected := fact
+            for comp in (side ++ path).components do
+              projected ← `(($projected).$(mkIdent comp))
+            pure projected
+          else pure (named (name ++ side ++ path))
+        candidates := candidates.push (`objectFact, objFact, subject, #[memory], #[])
     if evidenceOnly then continue
     if let some #[spanMemory, view, _, _, values] :=
         argumentsOf? type `CIL.Safety.CheckedSpan 5 then
@@ -593,15 +621,15 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
         candidates := candidates.push
           (`spanLength, applied `CheckedSpan.length_cons #[fact], subject, #[], #[])
       -- A frame's memory may be one only a kept step produces, such as a local store's.
-      for (frame, frameType) in typed do
+      for (_, frameTerm, frameType) in typed do
         let some #[_, caller, framed, _, _, _] := argumentsOf? frameType `CIL.Safety.LoopFrame 6
           | continue
         unless caller == spanMemory do continue
-        for (formed, formedType) in typed do
+        for (_, formedTerm, formedType) in typed do
           unless formedType.isAppOfArity ``Memory.WellFormed 1 &&
             lastArgument? formedType == some spanMemory do continue
           candidates := candidates.push (`spanFacts,
-            applied `CheckedSpan.valid_within #[fact, named formed, named frame],
+            applied `CheckedSpan.valid_within #[fact, formedTerm, frameTerm],
             variables #[framed, view], #[framed], #[])
     if let some #[spanMemory, _, view, _, count] :=
         argumentsOf? type `CIL.Safety.WritableSpan 5 then
@@ -619,36 +647,36 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           (count.isAppOfArity ``HAdd.hAdd 6 && (lastArgument? count).any (literal · 1)) then
         candidates := candidates.push
           (`spanLength, applied `WritableSpan.length_cons #[fact], subject, #[], #[])
-      for (frame, frameType) in typed do
+      for (_, frameTerm, frameType) in typed do
         let some #[_, caller, framed, _, _, _] := argumentsOf? frameType `CIL.Safety.LoopFrame 6
           | continue
         unless caller == spanMemory do continue
-        for (formed, formedType) in typed do
+        for (_, formedTerm, formedType) in typed do
           unless formedType.isAppOfArity ``Memory.WellFormed 1 &&
             lastArgument? formedType == some spanMemory do continue
           candidates := candidates.push (`spanFacts,
-            applied `WritableSpan.valid_within #[fact, named formed, named frame],
+            applied `WritableSpan.valid_within #[fact, formedTerm, frameTerm],
             variables #[framed, view], #[framed], #[])
     -- A reference check or address, or a caller fact a frame carries to its own memory. The
     -- caller's memory can be live too, since a frame's activation names its watermark.
     let hole : Term ← `(_)
     -- Each frame from `memory` with its well-formedness, and the frame's memory, which is kept
     -- once a state holds it or a kept step, such as a local store, produces it.
-    let carriers (memory : Expr) : Array (Lean.Name × Lean.Name × Expr) := Id.run do
+    let carriers (memory : Expr) : Array (Term × Term × Expr) := Id.run do
       let mut found := #[]
-      for (frame, frameType) in typed do
+      for (_, frameTerm, frameType) in typed do
         let some #[_, caller, framed, _, _, _] := argumentsOf? frameType `CIL.Safety.LoopFrame 6
           | continue
         unless caller == memory && framed != memory do continue
-        for (formed, formedType) in typed do
+        for (_, formedTerm, formedType) in typed do
           if formedType.isAppOfArity ``Memory.WellFormed 1 &&
               lastArgument? formedType == some memory then
-            found := found.push (frame, formed, framed)
+            found := found.push (frameTerm, formedTerm, framed)
       return found
     let formTerms (memory : Expr) (proof : Term) : Array (Term × Array Expr) :=
       (if isLive memory then #[(proof, #[])] else #[]) ++
-        (carriers memory).map fun (frame, formed, framed) =>
-          (applied `LoopFrame.caller_form #[named frame, named formed, proof], #[framed])
+        (carriers memory).map fun (frameTerm, formedTerm, framed) =>
+          (applied `LoopFrame.caller_form #[frameTerm, formedTerm, proof], #[framed])
     if let some (_, checked, _) := type.eq? then
       if let some #[accessed, _, _, _, _] := argumentsOf? checked `CIL.Safety.access 5 then
         for (proof, memories) in formTerms accessed (applied `access_reference_valid
@@ -667,9 +695,9 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
         -- A span's or array's validity stays with every step, since loading either reads it.
         let viewValid := carry == `LoopFrame.caller_valid || carry == `LoopFrame.caller_array_valid
         let base := if viewValid then `callerFact else `referenceFact
-        for (frame, formed, framed) in carriers memory do
+        for (frameTerm, formedTerm, framed) in carriers memory do
           candidates := candidates.push (base,
-            applied carry #[named frame, named formed, fact], subject, #[framed], variables #[rhs])
+            applied carry #[frameTerm, formedTerm, fact], subject, #[framed], variables #[rhs])
     if let some #[_, view, _, _] := argumentsOf? type `CIL.Safety.SpanContents 4 then
       candidates := candidates.push (`elementWidth, applied `SpanContents.elementWidth #[fact],
         variables #[view], #[], #[])
@@ -727,12 +755,12 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     if let some #[_, caller, frameMemory, _, _, _] :=
         argumentsOf? type `CIL.Safety.LoopFrame 6 then
       if isLive frameMemory && confinedToNone type && scope.returns then
-        for (setup, setupType) in typed do
+        for (_, setupTerm, setupType) in typed do
           let some (_, entry, _) := setupType.eq? | continue
           unless entry.isAppOfArity ``enterFrame 3 && lastArgument? entry == some caller do
             continue
           candidates := candidates.push (`frameLeave,
-            applied `LoopFrame.leave_kept #[named setup, fact], variables #[frameMemory], #[],
+            applied `LoopFrame.leave_kept #[setupTerm, fact], variables #[frameMemory], #[],
             #[])
   -- Checked loads extend object reachability; unrelated objects and memories stay excluded.
   let direct := reached

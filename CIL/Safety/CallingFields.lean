@@ -387,6 +387,17 @@ theorem ValidCall.store_bytes_zero {memory : Memory} {inputs outputs : List Argu
   exact ⟨after, written, write_readback _ _ _ _ _ written, call.after_write written⟩
 
 /-- Element pointer arithmetic (`Unsafe.Add`) by `count` elements of `elementSize` bytes inside a
+    valid input view succeeds and yields `{ input.reference with offset := ... }`. -/
+theorem ValidCall.input_element_add {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (elementSize count : Nat) (positive : 0 < elementSize)
+    (within : elementSize * count + elementSize ≤ input.width) :
+    add memory input.reference elementSize (BitVec.ofNat 64 count) =
+      .ok { input.reference with offset := input.reference.offset + elementSize * count } := by
+  obtain ⟨_, loaded⟩ := call.readable input member
+  exact add_slice_of_read call.wellFormed loaded elementSize count positive within
+
+/-- Element pointer arithmetic (`Unsafe.Add`) by `count` elements of `elementSize` bytes inside a
     valid output view succeeds and yields `{ output.reference with offset := ... }`. -/
 theorem ValidCall.output_element_add {memory : Memory} {inputs outputs : List ArgumentView}
     (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
@@ -408,6 +419,7 @@ theorem ValidCall.output_field_address {memory : Memory} {inputs outputs : List 
 
 #print axioms ValidCall.store_bytes
 #print axioms ValidCall.store_bytes_zero
+#print axioms ValidCall.input_element_add
 #print axioms ValidCall.output_element_add
 #print axioms ValidCall.output_field_address
 

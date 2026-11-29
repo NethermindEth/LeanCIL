@@ -1464,6 +1464,12 @@ elab_rules : tactic
               | (refine Eq.trans (step_ldobj_primitive _ _ _ _ _ (by first | assumption | rfl) _) ?_
                  simp [transfer_scalar_reference_eq, transfer_scalar_readOnlyReference_eq,
                    cil_guard, cil_checked, $[$facts:term],*] <;> rfl)
+              | (refine Eq.trans (step_ldobj_vector16 _ _ _ _ _ (by first | assumption | rfl) _) ?_
+                 cil_checked_memory_by_equations [$[$facts:term],*])
+              | (refine Eq.trans (step_ldobj_vector32 _ _ _ _ _ (by first | assumption | rfl) _) ?_
+                 cil_checked_memory_by_equations [$[$facts:term],*])
+              | (refine Eq.trans (step_ldobj_vector64 _ _ _ _ _ (by first | assumption | rfl) _) ?_
+                 cil_checked_memory_by_equations [$[$facts:term],*])
               | exact step_ldobj_aggregate_of_snapshot _ _ _ _ _ false _
                   (by first | assumption | rfl) (by solve_by_elim only [$[$facts:term],*])
               | exact step_ldobj_aggregate_of_snapshot _ _ _ _ _ true _
@@ -2438,21 +2444,23 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
         catch _ => saved.restore
     return facts
   if operation == ``CIL.Instruction.call then
-    unless (← getEnv).contains `CIL.Safety.ValidCall.output_element_add do return facts
     let some (_, top) := stack[0]? | return facts
     let some (_, belowTop) := stack[1]? | return facts
     let topW ← whnf top
     let belowW ← whnf belowTop
-    let (scalarExpr, addrExpr) ← match argumentsOf? topW ``Value.scalar 1,
-        argumentsOf? belowW ``Value.reference 1 with
-      | some #[s], some #[t] => pure (s, t)
-      | _, _ => match argumentsOf? belowW ``Value.scalar 1,
-          argumentsOf? topW ``Value.reference 1 with
-        | some #[s], some #[t] => pure (s, t)
+    let addrOf (v : Expr) : Option Expr :=
+      (argumentsOf? v ``Value.reference 1).bind (·[0]?) <|>
+      (argumentsOf? v ``Value.readOnlyReference 1).bind (·[0]?)
+    let (scalarExpr, addrExpr) ← match argumentsOf? topW ``Value.scalar 1, addrOf belowW with
+      | some #[s], some t => pure (s, t)
+      | _, _ => match argumentsOf? belowW ``Value.scalar 1, addrOf topW with
+        | some #[s], some t => pure (s, t)
         | _, _ => return facts
-    let some #[reference] := argumentsOf? addrExpr ``ManagedReference.address 1 | return facts
-    -- Check that the scalar offset is a closed literal and `reference` is a `ValidCall` output
-    -- BEFORE calling `stepModelFact?`, so ordinary helper calls pay no model lookup cost.
+    let some #[reference] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+      | return facts
+    -- Check that the scalar offset is a closed literal and `reference` matches a `ValidCall`
+    -- view or readable slice BEFORE calling `stepModelFact?`, so ordinary helper calls pay no
+    -- model lookup cost.
     let extractBitVecNat (bits : Expr) : MetaM (Option Nat) := do
       if let some ⟨_, v⟩ ← getBitVecValue? bits then return some v.toNat
       let bitsW ← whnf bits
@@ -2470,22 +2478,49 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
       | (``CIL.Value.i64, #[bits]) => extractBitVecNat bits
       | _ => pure none
     let some countNat := countNat? | return facts
-    let mut matchedView? : Option (LocalDecl × Nat × Expr) := none
+    let env ← getEnv
+    let mut matchedView? : Option (Name × LocalDecl × Nat × Expr) := none
+    let mut formedExpr? : Option Expr := none
+    let mut matchedRead? : Option LocalDecl := none
     for declaration in ← getLCtx do
       if declaration.isImplementationDetail then continue
       let rawType := declaration.type.consumeMData
-      unless rawType.hasMVar || rawType.isAppOfArity `CIL.Safety.ValidCall 3 do continue
-      let type ← instantiateMVars rawType
-      let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | continue
-      unless ← withNewMCtxDepth <| isDefEq callMemory memory do continue
-      for (position, view) in ← listEntries outputs do
-        let view ← whnf view
-        let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
-        if ← withNewMCtxDepth <| isDefEq viewed reference then
-          matchedView? := some (declaration, position, view)
-          break
-      if matchedView?.isSome then break
-    let some (declaration, position, view) := matchedView? | return facts
+      if rawType.isAppOfArity ``Memory.WellFormed 1 then
+        let type ← instantiateMVars rawType
+        if ← withNewMCtxDepth <| isDefEq type.appArg! memory then
+          formedExpr? := some declaration.toExpr
+      if rawType.hasMVar || rawType.isAppOfArity `CIL.Safety.ValidCall 3 then
+        let type ← instantiateMVars rawType
+        if let some #[callMemory, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+          if ← withNewMCtxDepth <| isDefEq callMemory memory then
+            if formedExpr?.isNone then
+              formedExpr? := some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
+                callMemory inputs outputs declaration.toExpr)
+            if matchedView?.isNone && env.contains `CIL.Safety.ValidCall.output_element_add then
+              for (position, view) in ← listEntries outputs do
+                let view ← whnf view
+                let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
+                if ← withNewMCtxDepth <| isDefEq viewed reference then
+                  matchedView? := some (`CIL.Safety.ValidCall.output_element_add,
+                    declaration, position, view)
+                  break
+            if matchedView?.isNone && env.contains `CIL.Safety.ValidCall.input_element_add then
+              for (position, view) in ← listEntries inputs do
+                let view ← whnf view
+                let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
+                if ← withNewMCtxDepth <| isDefEq viewed reference then
+                  matchedView? := some (`CIL.Safety.ValidCall.input_element_add,
+                    declaration, position, view)
+                  break
+      if matchedRead?.isNone && env.contains ``CIL.Safety.add_slice_of_read then
+        let type ← instantiateMVars rawType
+        if let some (_, lhs, rhs) := type.eq? then
+          if let some #[rMem, rRef, _, _] := argumentsOf? lhs ``CIL.Safety.read 4 then
+            if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+              if (← withNewMCtxDepth <| isDefEq rMem memory) &&
+                  (← withNewMCtxDepth <| isDefEq rRef reference) then
+                matchedRead? := some declaration
+    if matchedView?.isNone && (matchedRead?.isNone || formedExpr?.isNone) then return facts
     let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
     let some calleeRef := argument? opcode 0 | return facts
     let some modelFact ← stepModelFact? bodyExpr calleeRef ``CIL.CallOpcode.call facts
@@ -2497,18 +2532,111 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
     let elemSizeExpr ← whnf elemSizeExpr
     let elemSizeTerm ← Term.exprToSyntax elemSizeExpr
     let countTerm := Syntax.mkNumLit (toString countNat)
+    if let some (lemmaName, declaration, position, view) := matchedView? then
+      let saved ← saveState
+      try
+        let call ← Term.exprToSyntax declaration.toExpr
+        let viewTerm ← Term.exprToSyntax view
+        let addrName := mkIdent (← mkFreshUserName `elemAddr)
+        let proof := Syntax.mkApp (mkCIdent lemmaName)
+          #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
+            elemSizeTerm, countTerm, ← `(by dsimp only; first | decide | omega),
+            ← `(by dsimp only; first | decide | omega)]
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+          have $addrName:ident := $proof))
+        return facts.push addrName
+      catch _ => saved.restore
+    if let (some readDecl, some formedExpr) := (matchedRead?, formedExpr?) then
+      let saved ← saveState
+      try
+        let formedTerm ← Term.exprToSyntax formedExpr
+        let readTerm ← Term.exprToSyntax readDecl.toExpr
+        let addrName := mkIdent (← mkFreshUserName `elemAddr)
+        let proof := Syntax.mkApp (mkCIdent ``CIL.Safety.add_slice_of_read)
+          #[formedTerm, readTerm, elemSizeTerm, countTerm,
+            ← `(by dsimp only; first | decide | omega),
+            ← `(by dsimp only; first | decide | omega)]
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+          have $addrName:ident := $proof))
+        return facts.push addrName
+      catch _ => saved.restore
+  return facts
+
+open Lean Elab Tactic Meta in
+/-- Materialize a checked narrower `loadValue` fact for `ldobj` from a wider `read` hypothesis
+    in scope at offset 0 or a constant byte offset. -/
+private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : Expr)
+    (stack : Array (Nat × Expr)) (facts : Array Term) : TacticM (Array Term) := do
+  let some (_, top) := stack[0]? | return facts
+  let topW ← whnf top
+  let some addrExpr :=
+    (argumentsOf? topW ``Value.reference 1).bind (·[0]?) <|>
+    (argumentsOf? topW ``Value.readOnlyReference 1).bind (·[0]?)
+    | return facts
+  let some #[reference] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+    | return facts
+  let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
+  let some typeExpr := lastArgument? opcode | return facts
+  let shape := mkApp2 (mkConst ``CIL.Method.valueShape) bodyExpr typeExpr
+  let shapeExpr ← match ← ResolutionFacts.sharedShape? ``CIL.Method.valueShape shape with
+    | some (.done resolved) => pure resolved.expr
+    | _ => whnf shape
+  let subWidth? : Option Nat ← match (← whnf shapeExpr).getAppFnArgs with
+    | (``CIL.ValueShape.vector, #[w]) => getNatValue? (← whnf w)
+    | (``CIL.ValueShape.primitive, #[w, signed]) =>
+      if (← whnf signed).isConstOf ``Bool.false then getNatValue? (← whnf w) else pure none
+    | _ => pure none
+  let some subWidth := subWidth? | return facts
+  unless [1, 2, 4, 8, 16, 32, 64].contains subWidth do return facts
+  let context ← getLCtx
+  let mut formedExpr? : Option Expr := none
+  let mut readDecls : Array (LocalDecl × Expr × Nat) := #[]
+  for step in [:context.numIndices] do
+    let some decl := context.decls[context.numIndices - 1 - step]! | continue
+    if decl.isImplementationDetail then continue
+    let rawType := decl.type.consumeMData
+    if formedExpr?.isNone && rawType.isAppOfArity ``Memory.WellFormed 1 then
+      let type ← instantiateMVars rawType
+      if ← withNewMCtxDepth <| isDefEq type.appArg! memory then
+        formedExpr? := some decl.toExpr
+    if formedExpr?.isNone && rawType.isAppOfArity `CIL.Safety.ValidCall 3 then
+      let type ← instantiateMVars rawType
+      if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+        if ← withNewMCtxDepth <| isDefEq callMem memory then
+          formedExpr? := some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
+            callMem inputs outputs decl.toExpr)
+    let type ← instantiateMVars rawType
+    if let some (_, lhs, rhs) := type.eq? then
+      if let some #[rMem, baseRef, widthExpr, _] := argumentsOf? lhs ``CIL.Safety.read 4 then
+        if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+          if ← withNewMCtxDepth <| isDefEq rMem memory then
+            if let some fullWidth ← getNatValue? (← whnf widthExpr) then
+              if subWidth < fullWidth then
+                readDecls := readDecls.push (decl, baseRef, fullWidth)
+  let some formedExpr := formedExpr? | return facts
+  let formedTerm ← Term.exprToSyntax formedExpr
+  let subWidthTerm := Syntax.mkNumLit (toString subWidth)
+  for (readDecl, baseRef, fullWidth) in readDecls do
+    let some deltaExpr ← cilMatchOutputReference baseRef reference | continue
+    let some deltaNat ← getNatValue? (← whnf deltaExpr) | continue
+    unless deltaNat + subWidth ≤ fullWidth do continue
     let saved ← saveState
     try
-      let call ← Term.exprToSyntax declaration.toExpr
-      let viewTerm ← Term.exprToSyntax view
-      let addrName := mkIdent (← mkFreshUserName `elemAddr)
-      let proof := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_element_add)
-        #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
-          elemSizeTerm, countTerm, ← `(by dsimp only; first | decide | omega),
-          ← `(by dsimp only; first | decide | omega)]
-      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-        have $addrName:ident := $proof))
-      return facts.push addrName
+      let readTerm ← Term.exprToSyntax readDecl.toExpr
+      let sliceProof ← if deltaNat == 0 then
+          pure (Syntax.mkApp (mkCIdent ``CIL.Safety.read_slice_bytes_zero)
+            #[formedTerm, readTerm, subWidthTerm, ← `(by decide), ← `(by decide)])
+        else
+          let deltaTerm := Syntax.mkNumLit (toString deltaNat)
+          pure (Syntax.mkApp (mkCIdent ``CIL.Safety.read_slice_bytes)
+            #[formedTerm, readTerm, deltaTerm, subWidthTerm, ← `(by decide), ← `(by decide)])
+      let loadName := mkIdent (← mkFreshUserName `sliceLoad)
+      let loadProof := Syntax.mkApp (mkCIdent ``CIL.Safety.loadValue_of_read)
+        #[← `(by decide), sliceProof]
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+        have $loadName:ident := $loadProof
+        simp only [CIL.Safety.numericOfWidth] at $loadName:ident)))
+      return facts.push loadName
     catch _ => saved.restore
   return facts
 
@@ -2583,15 +2711,17 @@ open Lean Elab Tactic Meta in
 def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
     (facts : Array Term) : TacticM (Array Term) := withMainContext do
   unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
-      ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda,
+      ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda, ``CIL.Instruction.ldobj,
       ``CIL.Instruction.call].contains operation do
     return facts
   -- Return immediately with zero allocations when no `ValidCall` is in scope (except `initobj`,
-  -- which can also step from a local `access` hypothesis).
+  -- `ldobj`, and `call`, which can also step from local `access` or `read` hypotheses).
   let hasValidCall := (← getLCtx).any fun decl =>
     !decl.isImplementationDetail &&
       (decl.type.hasMVar || decl.type.consumeMData.isAppOfArity `CIL.Safety.ValidCall 3)
-  if !hasValidCall && operation != ``CIL.Instruction.initobj then return facts
+  if !hasValidCall && operation != ``CIL.Instruction.initobj &&
+      operation != ``CIL.Instruction.ldobj && operation != ``CIL.Instruction.call then
+    return facts
   let some execution := (← instantiateMVars (← getMainTarget)).find?
       (·.isAppOfArity ``run 8) | return facts
   let #[program, _, methodIdx, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts
@@ -2602,6 +2732,8 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
   let opcode ← whnf fetchedOp
   if operation == ``CIL.Instruction.initobj then
     return ← cilPrepareInitobj program methodIdx instruction opcode memory stack facts
+  if operation == ``CIL.Instruction.ldobj then
+    return ← cilPrepareSliceLoad program methodIdx instruction opcode memory stack facts
   if operation == ``CIL.Instruction.ldflda || operation == ``CIL.Instruction.call then
     return ← cilPrepareOutputAddress program methodIdx instruction opcode memory operation stack
       facts

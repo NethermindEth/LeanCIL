@@ -279,12 +279,29 @@ After a contract-form walk, a hypothesis introduced before it as `have preserved
 MemoryBelow.refl boundary memory` states `MemoryBelow boundary memory final`. Rebuild a caller's
 own state predicate once, from the restated facts and the last `localSnapshots`.
 
+#### What snapshot stepping carries across calls
+
+When a composed call returns a `CallResult` in snapshot mode:
+
+- An equality postcondition (`after = before`) substitutes the memory and keeps every fact in place.
+- A footprint consisting of one or more private local homes updates each written home whose
+  postcondition supplies a checked readback, preserves untouched homes by `WritableHomes.distinct`,
+  and carries `WellFormed`, `CompleteWritableHomes`, `WritableHomes`, `StaticWorldValid`,
+  `MemoryBelow`, `ValidCall`, `AccessBelow`, caller reads, and caller buffer facts to the new
+  memory.
+- A footprint combining private local homes with caller allocations below the homes boundary
+  updates the written homes and preserves untouched homes.
+- A footprint whose allocations all lie below the homes boundary preserves every local snapshot
+  via `LocalSnapshots.after_confined_below`.
+- `ldloca` of any writable home (stored or never stored) retains its write-access and `form` facts
+  for subsequent calls, and calls whose stack carries the address of a remembered local home offer
+  its checked readback to the callee's precondition (including ghost inputs read from `ref`
+  locals).
+
 #### Facts the walk does not carry
 
-- Neither form infers authority, initialization, or preservation across calls and unrelated
-  writes.
-- A call does not preserve local snapshots. Derive the snapshots after it from the callee's
-  effect with the snapshot frame lemmas, such as `LocalSnapshots.after_confined`.
+- Neither form infers authority, initialization, or preservation across calls whose footprint
+  includes an unclassified allocation, or across unrelated writes.
 - A caller-specific wrapper predicate needs its own transport proof.
 
 ### Carry a contract across profiles

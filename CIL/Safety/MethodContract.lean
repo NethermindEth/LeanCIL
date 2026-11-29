@@ -1150,11 +1150,42 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
           | throwError "The contract input could not be inferred from the call arguments"
         permitted.setTag (preconditionTag type)
         continuation.setTag tag
+        let mut remainingPre : List MVarId := []
         let beforePrecondition ← saveState
         try
           evalTactic (← `(tactic| focus
             first | assumption | trivial | (simp [$[$facts:term],*]; done)))
-        catch _ => beforePrecondition.restore
+        catch _ =>
+          beforePrecondition.restore
+          -- Split conjunctions so individual `read` or `access` conjuncts can discharge and
+          -- instantiate ghost contract inputs (e.g. a local home's remembered value). Keep a
+          -- partial split only when it resolved ghost metavariables; otherwise leave the
+          -- precondition goal untouched when not every conjunct closed.
+          let hadGhostMVar := (← instantiateMVars input).hasExprMVar
+          let savedSplit ← saveState
+          try
+            let subgoals ← Tactic.run permitted do
+              let target ← instantiateMVars (← getMainTarget)
+              let targetW ← whnf target
+              replaceMainGoal [← (← getMainGoal).replaceTargetDefEq targetW]
+              evalTactic (← `(tactic| repeat (apply And.intro)))
+              let mut unsolved : List MVarId := []
+              for subgoal in ← getGoals do
+                setGoals [subgoal]
+                let savedSub ← saveState
+                try
+                  evalTactic (← `(tactic| (
+                    try dsimp only [Prod.fst, Prod.snd]
+                    first | assumption | trivial | (simp [$[$facts:term],*]; done))))
+                catch _ =>
+                  savedSub.restore
+                  unsolved := unsolved ++ [subgoal]
+              setGoals unsolved
+            if subgoals.isEmpty || (hadGhostMVar && !(← instantiateMVars input).hasExprMVar) then
+              remainingPre := subgoals
+            else
+              savedSplit.restore
+          catch _ => savedSplit.restore
         if (← instantiateMVars input).hasExprMVar then
           throwError "The contract input has fields not determined by the call or precondition"
         setGoals [continuation]
@@ -1169,7 +1200,9 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
               e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
             evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
         let remaining ← getGoals
-        setGoals (remaining ++ (if ← permitted.isAssigned then [] else [permitted]) ++ siblings)
+        let preGoals ← if !remainingPre.isEmpty then pure remainingPre
+          else if ← permitted.isAssigned then pure [] else pure [permitted]
+        setGoals (remaining ++ preGoals ++ siblings)
         return
       catch _ => saved.restore
   throwError "No matching contract with an established precondition"
@@ -1211,12 +1244,12 @@ elab_rules : tactic
           (by cil_checked_step_normalized [$[$facts:term],*]) ?_
         cil_stack_cleanup)))
     unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
-        ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda,
+        ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda, ``CIL.Instruction.ldobj,
         ``CIL.Instruction.call].contains operation do
       advance facts
       return
     let saved ← saveState
-    if ← cilOnlyInputFacts operation facts then
+    if operation != ``CIL.Instruction.ldobj && (← cilOnlyInputFacts operation facts) then
       try
         let prepared ← cilPrepareOutputStore instructionFound operation facts
         if prepared.size != facts.size then

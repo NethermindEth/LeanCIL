@@ -112,6 +112,18 @@ theorem AccessRequirements.add_slice {m : Memory} {r : Reference} {width alignme
     BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound]
   exact target
 
+/-- Element pointer arithmetic (`Unsafe.Add`) by `count` elements of `elementSize` bytes inside
+    any readable slice succeeds. -/
+theorem add_slice_of_read {m : Memory} {r : Reference} {width alignment : Nat}
+    {bytes : List (BitVec 8)} (wellFormed : m.WellFormed)
+    (loaded : read m r width alignment = .ok bytes)
+    (elementSize count : Nat) (positive : 0 < elementSize)
+    (within : elementSize * count + elementSize ≤ width) :
+    add m r elementSize (BitVec.ofNat 64 count) =
+      .ok { r with offset := r.offset + elementSize * count } := by
+  obtain ⟨_, ready⟩ := access_requirements (read_access loaded)
+  exact ready.add_slice wellFormed elementSize count elementSize positive within
+
 /-- A checked subread returns exactly the corresponding bytes from the admitted
     snapshot, not merely some initialized bytes in the same allocation. -/
 theorem read_slice_bytes {m : Memory} {r : Reference} {width alignment : Nat}
@@ -128,6 +140,15 @@ theorem read_slice_bytes {m : Memory} {r : Reference} {width alignment : Nat}
     omega
   · intro i hi hj
     simp [Nat.add_assoc]
+
+/-- A checked subread at offset 0 returns the leading `count` bytes without an `offset + 0`
+    projection. -/
+theorem read_slice_bytes_zero {m : Memory} {r : Reference} {width alignment : Nat}
+    {bytes : List (BitVec 8)} (wellFormed : m.WellFormed)
+    (loaded : read m r width alignment = .ok bytes)
+    (count : Nat) (nonempty : 0 < count) (within : count ≤ width) :
+    read m r count 1 = .ok (bytes.take count) := by
+  simpa using read_slice_bytes wellFormed loaded 0 count nonempty (by simpa using within)
 
 /-- Adjacent byte-aligned reads inside one admitted interval compose into one read of the
     whole interval. -/
@@ -177,6 +198,8 @@ theorem read_append {m : Memory} {r : Reference} {left right : Nat} {writing : B
       simp [show r.offset + left + (i - left) = r.offset + i by omega]
 
 #print axioms read_slice_bytes
+#print axioms read_slice_bytes_zero
+#print axioms add_slice_of_read
 #print axioms read_append
 #print axioms access_requirements
 #print axioms Memory.WellFormed.access_bound
