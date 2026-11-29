@@ -30,9 +30,10 @@ def loopFrameFacts (footprint : Expr) : TacticM (Array (Expr × Expr)) := withMa
   let context ← getLCtx
   let mut found : Array (Expr × Expr) := #[]
   for declaration in context do
-    if declaration.isImplementationDetail || declaration.userName.hasMacroScopes then continue
-    unless (context.findFromUserName? declaration.userName).any
-      (·.fvarId == declaration.fvarId) do continue
+    if declaration.isImplementationDetail then continue
+    if !declaration.userName.hasMacroScopes then
+      unless (context.findFromUserName? declaration.userName).any
+        (·.fvarId == declaration.fvarId) do continue
     let stated := (← instantiateMVars declaration.type).consumeMData
     let fields ← entryEvidenceFields declaration.toExpr stated
     let (proof, type) := ((fields.find? (·.1 == `frame)).map (·.2)).getD

@@ -388,4 +388,23 @@ theorem aggregate_forwarder_holds
 
 #print axioms aggregate_forwarder_holds
 
+/-- A 32-byte aggregate value encoding using `numberBytes`, matching consumer value types. -/
+private def aggregateValueEncoding (bits : BitVec 256) : CIL.Value :=
+  .aggregate (numberBytes bits.toNat 32)
+
+/-- A method whose second parameter is a by-value 32-byte aggregate parameter home. -/
+private def byValueAggregateMethod : CIL.Method := {
+  code := [.ret]
+  locals := []
+  localKinds := []
+  parameterHomes := [(1, .aggregate 32)]
+  returnsValue := false }
+
+bind_entry byValueAggregateEntry (this : Reference) (bits : BitVec 256) (memory : Memory)
+    (formed : memory.WellFormed) :=
+  byValueAggregateMethod with [.reference (.address this), .scalar (aggregateValueEncoding bits)]
+    from memory allocating formed
+
+#print axioms byValueAggregateEntry.checked
+
 end Tests.LocalCalls

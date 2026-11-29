@@ -43,6 +43,105 @@ theorem LocalSnapshots.after_helper_write {before after : Memory}
 
 #print axioms LocalSnapshots.after_helper_write
 
+/-- Forget snapshots for the slot indices listed in `written`, leaving every other slot intact.
+    Uses `List.contains` so non-membership at a literal index reduces by `rfl`. -/
+def forgetLocals (written : List Nat) (known : Nat → Option CIL.Value) (index : Nat) :
+    Option CIL.Value :=
+  if written.contains index then none else known index
+
+/-- Read back the checked bytes stored in a remembered non-narrow numeric local home. -/
+theorem LocalSnapshots.read_numeric {memory : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots memory slots known)
+    (index : Nat) (kind : CIL.LocalKind) (home : Reference)
+    (value : CIL.Value) (number : Nat)
+    (notNarrow : ∀ n, kind ≠ .narrow n)
+    (remembered : known index = some value)
+    (slot : slots[index]? = some (.bytes kind home))
+    (fits : localNumber kind value = .ok number) :
+    read memory home (localWidth kind) 1 = .ok (numberBytes number (localWidth kind)) := by
+  obtain ⟨kind', home', stored, num', slot', fits', result', loaded⟩ :=
+    snapshots index value remembered
+  rw [slot] at slot'
+  cases slot'
+  have sameStored : stored = value := by
+    cases kind with
+    | narrow n => exact absurd rfl (notNarrow n)
+    | _ => simpa [localResult] using result'
+  subst sameStored
+  rw [fits] at fits'
+  cases fits'
+  exact loaded
+
+/-- Record a checked readback for one private home on top of snapshots already at `after`. -/
+theorem LocalSnapshots.remember_at {after : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots after slots known)
+    (index : Nat) (kind : CIL.LocalKind) (home : Reference) (stored : CIL.Value) (number : Nat)
+    (slot : slots[index]? = some (.bytes kind home))
+    (fits : localNumber kind stored = .ok number)
+    (loaded : read after home (localWidth kind) 1 = .ok (numberBytes number (localWidth kind))) :
+    LocalSnapshots after slots (rememberLocal known index (localResult kind stored)) := by
+  intro other value specified
+  by_cases same : other = index
+  · subst same
+    simp only [rememberLocal, ite_true, Option.some.injEq] at specified
+    subst specified
+    exact ⟨kind, home, stored, number, slot, fits, rfl, loaded⟩
+  · simp only [rememberLocal, same, ite_false] at specified
+    exact snapshots other value specified
+
+/-- A confined call preserves every local snapshot whose slot index is not listed in `written`,
+    provided every non-`written` home is apart from every entry of `footprint`. -/
+theorem LocalSnapshots.after_confined_except {before after : Memory}
+    {slots : List LocalSlot} {known : Nat → Option CIL.Value}
+    {footprint : List (Reference × Nat)} (written : List Nat)
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (confined : Confined footprint before after)
+    (apart : ∀ other value otherKind otherHome, written.contains other = false →
+      known other = some value → slots[other]? = some (.bytes otherKind otherHome) →
+      ∀ entry ∈ footprint, Apart otherHome (localWidth otherKind) entry) :
+    LocalSnapshots after slots (forgetLocals written known) := by
+  intro other value specified
+  cases hMem : written.contains other with
+  | true =>
+    simp only [forgetLocals, hMem, ite_true] at specified
+    cases specified
+  | false =>
+    simp only [forgetLocals, hMem, Bool.false_eq_true, ite_false] at specified
+    obtain ⟨kind, home, stored, number, slot, fits, result, loaded⟩ :=
+      snapshots other value specified
+    exact ⟨kind, home, stored, number, slot, fits, result,
+      confined.read_apart formed loaded
+        (apart other value kind home hMem specified slot)⟩
+
+/-- A call confined to allocations at or above `boundary` keeps all memory below `boundary`
+    unchanged when `boundary ≤ before.nextIdentity`. -/
+theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {before after : Memory}
+    {boundary : Nat} (framed : Confined footprint before after)
+    (within : boundary ≤ before.nextIdentity)
+    (above : ∀ entry ∈ footprint, boundary ≤ entry.1.allocation) :
+    MemoryBelow boundary before after := by
+  have outside : ∀ id offset, id < boundary → Outside footprint id offset := by
+    intro id offset bound entry member
+    exact Or.inl (Nat.ne_of_lt (Nat.lt_of_lt_of_le bound (above entry member)))
+  refine ⟨
+    fun id bound => framed.allocations id (Nat.lt_of_lt_of_le bound within),
+    fun id bound offset =>
+      framed.cells id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound),
+    fun id bound offset writing => ?_,
+    fun id bound offset =>
+      framed.slots id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound)⟩
+  cases writing with
+  | true => exact framed.writable id (Nat.lt_of_lt_of_le bound within) offset
+  | false =>
+    exact framed.readable id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound)
+
+#print axioms LocalSnapshots.read_numeric
+#print axioms LocalSnapshots.remember_at
+#print axioms LocalSnapshots.after_confined_except
+#print axioms Confined.memoryBelow_of_above
+
 /-- A helper may write one private home and the caller footprint. The home readback replaces
     its snapshot; other homes remain known only with full helper-footprint separation. -/
 theorem LoopFrame.after_helper_write {footprint called : List (Reference × Nat)}

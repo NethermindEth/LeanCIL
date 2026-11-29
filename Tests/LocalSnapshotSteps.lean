@@ -1100,4 +1100,230 @@ theorem apart_footprint_call_in_snapshot_mode (memory : Memory) (slots : List Lo
 
 #print axioms apart_footprint_call_in_snapshot_mode
 
+/-- Helper method reference taking a `uint64` and two `byref uint64` homes. -/
+private def addWithCarryRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"AddWithCarry", hasThis := false,
+    genericArity := 0, parameters := [word, .byref word, .byref word], returnType := .void }
+
+/-- Caller storing homes 0 and 2, passing never-stored `out` homes 1 and 3 to two chained
+    two-home helper calls, and reloading all four homes. -/
+@[cil_code] def chainedTwoHomeCaller : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 0, .ldarg 1, .stloc 2,
+    .ldarg 2, .ldloca 0, .ldloca 1, .call addWithCarryRef {},
+    .ldarg 3, .ldloca 0, .ldloca 3, .call addWithCarryRef {},
+    .ldloc 2, .pop, .ldloc 1, .pop, .ldloc 0, .pop, .ldloc 3, .ret]
+  locals := [.i64 0, .i64 0, .i64 0, .i64 0]
+  localKinds := [.word64, .word64, .word64, .word64]
+  returnsValue := true
+  links := [(7, .direct 1), (11, .direct 1)] }
+
+/-- Stub body for abstract multi-home helper contract tests. -/
+@[cil_code] def stubHelper : CIL.Method := {
+  code := [.ret], locals := [], returnsValue := false }
+
+/-- Contract for a two-home carry helper writing both `byref uint64` targets. -/
+def addWithCarryContract : MethodContract (BitVec 64 × Reference × Reference) Unit where
+  args input :=
+    [.scalar (.i64 input.1), .reference (.address input.2.1), .reference (.address input.2.2)]
+  results _ := []
+  pre input memory := memory.WellFormed ∧
+    access memory input.2.1 8 1 true = .ok () ∧
+    access memory input.2.2 8 1 true = .ok ()
+  footprint input := [(input.2.1, 8), (input.2.2, 8)]
+  post input _ after _ :=
+    read after input.2.1 8 1 = .ok (numberBytes (input.1 + 1).toNat 8) ∧
+    read after input.2.2 8 1 = .ok (numberBytes (input.1 + 2).toNat 8)
+
+/-- Chained two-home helper calls update both written homes, preserve untouched homes, emit
+    `form` and `access` for never-stored `out` homes, and carry `ValidCall` and caller reads. -/
+theorem chained_two_home_calls_in_snapshot_mode (memory : Memory)
+    (h0 h1 h2 h3 inRef outRef : Reference)
+    (homes : CompleteWritableHomes memory memory.nextIdentity
+      [.word64, .word64, .word64, .word64]
+      [.bytes .word64 h0, .bytes .word64 h1, .bytes .word64 h2, .bytes .word64 h3])
+    (valid : ValidCall memory [pair inRef] [pair outRef])
+    (callerRead : read memory inRef 8 1 = .ok (numberBytes 42 8))
+    (hHelper : addWithCarryContract.Holds [chainedTwoHomeCaller, stubHelper] 1)
+    (c0 keep x0 x1 : BitVec 64) :
+    WP (Execution (fun fuel => run [chainedTwoHomeCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 c0), .scalar (.i64 keep), .scalar (.i64 x0), .scalar (.i64 x1)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1, .bytes .word64 h2, .bytes .word64 h3],
+        [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 (x1 + 2))] ∧
+        ValidCall result.1 [pair inRef] [pair outRef] ∧
+        read result.1 inRef 8 1 = .ok (numberBytes 42 8)) := by
+  have formed := valid.wellFormed
+  have inBound : inRef.allocation < memory.nextIdentity :=
+    valid.input_bound (input := pair inRef) (by simp)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  exact ⟨rfl, valid, callerRead⟩
+
+#print axioms chained_two_home_calls_in_snapshot_mode
+
+/-- Helper method reference writing four `byref` vector homes. -/
+private def prepareAddRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"PrepareAdd", hasThis := false,
+    genericArity := 0, parameters := [.byref word, .byref word, .byref word, .byref word],
+    returnType := .void }
+
+/-- Caller passing four never-stored `.vector256` homes to one helper and reloading all four. -/
+@[cil_code] def prepareFourVectorsCaller : CIL.Method := {
+  code := [
+    .ldloca 0, .ldloca 1, .ldloca 2, .ldloca 3, .call prepareAddRef {},
+    .ldloc 0, .pop, .ldloc 1, .pop, .ldloc 2, .pop, .ldloc 3, .ret]
+  locals := [.v256 0, .v256 0, .v256 0, .v256 0]
+  localKinds := [.vector256, .vector256, .vector256, .vector256]
+  returnsValue := true
+  links := [(4, .direct 1)] }
+
+/-- Contract for a four-home `.vector256` preparation helper. -/
+def prepareAddContract (v0 v1 v2 v3 : BitVec 256) :
+    MethodContract (Reference × Reference × Reference × Reference) Unit where
+  args input := [.reference (.address input.1), .reference (.address input.2.1),
+    .reference (.address input.2.2.1), .reference (.address input.2.2.2)]
+  results _ := []
+  pre input memory := memory.WellFormed ∧
+    access memory input.1 32 1 true = .ok () ∧
+    access memory input.2.1 32 1 true = .ok () ∧
+    access memory input.2.2.1 32 1 true = .ok () ∧
+    access memory input.2.2.2 32 1 true = .ok ()
+  footprint input := [(input.1, 32), (input.2.1, 32), (input.2.2.1, 32), (input.2.2.2, 32)]
+  post input _ after _ :=
+    read after input.1 32 1 = .ok (numberBytes v0.toNat 32) ∧
+    read after input.2.1 32 1 = .ok (numberBytes v1.toNat 32) ∧
+    read after input.2.2.1 32 1 = .ok (numberBytes v2.toNat 32) ∧
+    read after input.2.2.2 32 1 = .ok (numberBytes v3.toNat 32)
+
+/-- Four never-stored `.vector256` `out` homes compose in one call and preserve `ValidCall`. -/
+theorem four_vector_homes_call_in_snapshot_mode (memory : Memory) (h0 h1 h2 h3 outRef : Reference)
+    (v0 v1 v2 v3 : BitVec 256)
+    (homes : CompleteWritableHomes memory memory.nextIdentity
+      [.vector256, .vector256, .vector256, .vector256]
+      [.bytes .vector256 h0, .bytes .vector256 h1, .bytes .vector256 h2, .bytes .vector256 h3])
+    (valid : ValidCall memory [] [pair outRef])
+    (hHelper : (prepareAddContract v0 v1 v2 v3).Holds [prepareFourVectorsCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [prepareFourVectorsCaller, stubHelper] fuel 0 0
+      []
+      ⟨0, [.bytes .vector256 h0, .bytes .vector256 h1, .bytes .vector256 h2,
+        .bytes .vector256 h3], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.v256 v3)] ∧ ValidCall result.1 [] [pair outRef]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  exact ⟨rfl, valid⟩
+
+#print axioms four_vector_homes_call_in_snapshot_mode
+
+/-- Helper method reference taking two words and a `ref uint64` carry counter. -/
+private def addCountCarryRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"AddAndCountCarry", hasThis := false,
+    genericArity := 0, parameters := [word, word, .byref word], returnType := word }
+
+/-- Caller passing a remembered local home to a helper whose contract takes a ghost input read
+    from that home, followed by a caller argument load (`ldarg`/`ldind`) after the calls. -/
+@[cil_code] def ghostCarryAndCallerRead : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 0,
+    .ldarg 1, .ldarg 2, .ldloca 0, .call addCountCarryRef {}, .pop,
+    .ldarg 1, .ldarg 2, .ldloca 0, .call addCountCarryRef {}, .pop,
+    .ldarg 3, .ldind .i8, .pop,
+    .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(5, .direct 1), (10, .direct 1)] }
+
+/-- Contract whose fourth input field is a ghost word read from the `ref` home in `pre`. -/
+def addCountCarryContract :
+    MethodContract (BitVec 64 × BitVec 64 × Reference × BitVec 64) (BitVec 64) where
+  args input :=
+    [.scalar (.i64 input.1), .scalar (.i64 input.2.1), .reference (.address input.2.2.1)]
+  results out := [.scalar (.i64 out)]
+  pre input memory := memory.WellFormed ∧
+    access memory input.2.2.1 8 1 true = .ok () ∧
+    read memory input.2.2.1 8 1 = .ok (numberBytes input.2.2.2.toNat 8)
+  footprint input := [(input.2.2.1, 8)]
+  post input _ after out :=
+    out = input.1 + input.2.1 ∧
+    read after input.2.2.1 8 1 = .ok (numberBytes (input.2.2.2 + 1).toNat 8)
+
+/-- Snapshot stepping offers remembered local home reads to callee preconditions (instantiating
+    ghost contract inputs) and carries `ValidCall` and caller reads across private-home calls. -/
+theorem ghost_snapshot_precondition_and_caller_read (memory : Memory)
+    (h0 inRef outRef : Reference)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [pair inRef] [pair outRef])
+    (inVal : BitVec 64) (inRead : read memory inRef 8 1 = .ok (numberBytes inVal.toNat 8))
+    (hHelper : addCountCarryContract.Holds [ghostCarryAndCallerRead, stubHelper] 1)
+    (c0 x y : BitVec 64) :
+    WP (Execution (fun fuel => run [ghostCarryAndCallerRead, stubHelper] fuel 0 0
+      [.scalar (.i64 c0), .scalar (.i64 x), .scalar (.i64 y), .reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 (c0 + 1 + 1))] ∧
+        ValidCall result.1 [pair inRef] [pair outRef]) := by
+  have formed := valid.wellFormed
+  have inBound : inRef.allocation < memory.nextIdentity :=
+    valid.input_bound (input := pair inRef) (by simp)
+  have inFormed : form memory inRef = .ok inRef := read_reference_valid _ _ _ _ _ inRead
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper, inRead, inFormed]
+  exact ⟨rfl, valid⟩
+
+#print axioms ghost_snapshot_precondition_and_caller_read
+
+/-- Synthetic `Unsafe.Add<Vector128<ulong>>` call reference. -/
+private def unsafeAddVec128Ref : CIL.Extraction.MethodRef :=
+  { owner := CIL.Extraction.unsafeOwner, name := name!"Add", hasThis := false,
+    genericArity := 1, methodArguments := [vector128UInt64],
+    parameters := [.byref vector128UInt64, .primitive .int32],
+    returnType := .byref vector128UInt64 }
+
+/-- Loads both 16-byte halves of a 32-byte input via `ldobj Vector128<ulong>` and `Unsafe.Add`. -/
+@[cil_code] def loadTwoVector128Halves : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldobj vector128UInt64, .pop,
+    .ldarg 0, .ldc_i4 1, .call unsafeAddVec128Ref {}, .ldobj vector128UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- Half-width `Vector128` loads and `Unsafe.Add` on a 32-byte readonly input view step from the
+    wider `read` without hand-supplied slice or element-add facts. -/
+theorem half_width_vector_loads_from_wider_read (memory : Memory) (src : Reference)
+    (bytes : List (BitVec 8))
+    (valid : ValidCall memory [⟨src, 32⟩] [])
+    (loaded : read memory src 32 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [loadTwoVector128Halves] fuel 0 0
+      [.readOnlyReference (.address src)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 =
+        [.scalar (.v128 (BitVec.ofNat 128 (byteNumber ((bytes.drop 16).take 16))))]) := by
+  have srcFormed : form memory src = .ok src := read_reference_valid _ _ _ _ _ loaded
+  cil_contract_steps [srcFormed]
+  rfl
+
+#print axioms half_width_vector_loads_from_wider_read
+
+/-- Simple method loading and discarding a caller byref argument. -/
+@[cil_code] def loadArgRefMethod : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .pop, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- A hygienic consumer macro introducing `valid` and stepping with `cil_contract_steps`. -/
+local macro "hygienic_contract_walk" : tactic =>
+  `(tactic| (
+    intro input valid
+    cil_contract_steps []))
+
+/-- `cil_contract_steps` discovers `ValidCall` introduced inside a hygienic macro without
+    requiring `set_option hygiene false`. -/
+theorem hygienic_macro_contract_steps (memory : Memory) :
+    ∀ (input : Reference), ValidCall memory [pair input] [] →
+      WP (Execution (fun fuel => run [loadArgRefMethod] fuel 0 0
+        [.reference (.address input)] ⟨0, [], [], 0, []⟩ [] memory))
+        (fun result => result.2 = []) := by
+  hygienic_contract_walk
+  rfl
+
+#print axioms hygienic_macro_contract_steps
+
 end Tests.LocalSnapshotSteps
