@@ -87,7 +87,7 @@ private def normTypeIdentity (localScopes : List String) (id : TypeIdentity) : T
     if localScopes.contains scope then { id with assembly := localAssemblyPlaceholder } else id
   | none => id
 
-/-- Normalize local assembly scopes inside a `TypeExpr`, keeping runtime and external types exact. -/
+/-- Normalize local assembly scopes in a `TypeExpr`, keeping runtime and external types exact. -/
 def normTypeExpr (localScopes : List String) : TypeExpr → TypeExpr
   | .void => .void
   | .primitive p => .primitive p
@@ -280,8 +280,8 @@ def normMethod (localScopes : List String) (staticIds : List Nat) (programLength
     handlers := method.handlers.map (normHandler localScopes) }
 
 /-- Normalize a `CallSite` in a raw instruction. Targets linked to a method within the compared
-    program (or managed targets at dead sites decoded to `unadmitted`) are stripped of metadata
-    token and local name/owner; external targets keep their identity with local scopes normalized. -/
+    program (or managed targets at dead sites decoded to `unadmitted`) drop metadata token and
+    local name/owner; external targets keep their identity with local scopes normalized. -/
 private def normCallSite (localScopes : List String) (programLength : Nat)
     (method : Method) (pc : Nat) (site : CallSite) : CallSite :=
   let dead := match method.code[pc]? with

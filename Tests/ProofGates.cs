@@ -710,7 +710,7 @@ File.WriteAllText(Path.Combine(semanticProd, "Pair.cs"), """
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
     public interface IExtraMarker { }
-    [StructLayout(LayoutKind.Explicit)]
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
     public struct Pair : IExtraMarker
     {
         [FieldOffset(0)] public ulong Low;
@@ -737,7 +737,7 @@ File.WriteAllText(Path.Combine(semanticFix, "Pair.cs"), """
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
     #if ChangedLayout
-    [StructLayout(LayoutKind.Explicit)]
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
     public struct Pair
     {
         [FieldOffset(0)] public ulong Low;
@@ -775,8 +775,10 @@ File.WriteAllText(semanticManifest, JsonSerializer.Serialize(new
     schema = 1, proofRoot = "Package", outputRoot = "SemanticOutputs", generatedRoot = "SemanticGenerated",
     projects = new Dictionary<string, object>
     {
-        ["prod"] = new { path = "Semantic/Prod/SemanticProd.csproj", assembly = "SemanticProd.dll" },
-        ["fixture"] = new { path = "Semantic/Fixture/SemanticFixture.csproj", assembly = "SemanticFixture.dll" }
+        ["prod"] = new { path = "Semantic/Prod/SemanticProd.csproj", assembly = "SemanticProd.dll",
+            properties = new Dictionary<string, string> { ["Configuration"] = "Release" } },
+        ["fixture"] = new { path = "Semantic/Fixture/SemanticFixture.csproj", assembly = "SemanticFixture.dll",
+            properties = new Dictionary<string, string> { ["Configuration"] = "Release" } }
     },
     gates = new object[]
     {
@@ -812,7 +814,8 @@ foreach (var variantName in new[] { "same-metadata", "renamed-callee", "changed-
     Expect(Text(variantRow, "status") == "unchanged" && Text(variantRow, "program") == "passed",
         $"Semantic program variant {variantName} did not classify as expected", variantRow);
 }
-Console.WriteLine("PASS program comparison ignores callee tokens, layout kind, interfaces, impl flags and assembly version");
+Console.WriteLine("PASS program comparison ignores callee tokens, layout kind, interfaces, " +
+    "impl flags and assembly version");
 
 static void CheckContractSpineScaling()
 {
