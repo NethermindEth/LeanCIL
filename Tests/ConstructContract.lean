@@ -477,7 +477,7 @@ theorem construct_store_output_round_trip {memory updated final : Memory}
   storage.store_output (frame := { activation := memory.nextIdentity, locals := [], owned := [] })
     framed writable old sized (fun _ h => nomatch h)
 
-/-- `ConstructStorage.fresh_le` and `grown` expose allocation-identity bounds directly to `omega`. -/
+/-- `ConstructStorage.fresh_le` and `grown` expose allocation-identity bounds to `omega`. -/
 theorem construct_fresh_omega {memory updated : Memory} {temporary : Reference}
     (storage : ConstructStorage memory updated temporary 32) :
     memory.nextIdentity ≤ temporary.allocation ∧ memory.nextIdentity ≤ updated.nextIdentity :=

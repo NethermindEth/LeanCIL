@@ -529,7 +529,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     if let some #[memory, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
       for (base, derived, view) in ← validCallArgumentFacts fact type do
         candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
-      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`/`EntryMemory`).
+      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`).
       if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
         let some #[_, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | pure ()
         let belowProofs ← typed.filterMapM fun (other, otherType) => do

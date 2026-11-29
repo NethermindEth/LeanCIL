@@ -109,13 +109,15 @@ theorem ConstructStorage.store_output {memory updated final : Memory}
       read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
         output size 1 = .ok bytes := by
   have readyFinal := storage.after_construct_access framed writable old
-  obtain ⟨stored, written⟩ := write_succeeds (bytes := bytes) (by simpa only [sized] using readyFinal)
+  obtain ⟨stored, written⟩ :=
+    write_succeeds (bytes := bytes) (by simpa only [sized] using readyFinal)
   have formedOut := access_reference_valid _ _ _ _ _ readyFinal
   have confinedAll : Confined [(output, size)] memory stored :=
     ((storage.confined_nil framed).widen (fun _ h => nomatch h)).trans
       (Confined.write written (by simp [sized]))
-  have allFresh : ∀ id ∈ ({ frame with owned := temporary.allocation :: frame.owned } : Frame).owned,
-      memory.nextIdentity ≤ id := by
+  have allFresh :
+      ∀ id ∈ ({ frame with owned := temporary.allocation :: frame.owned } : Frame).owned,
+        memory.nextIdentity ≤ id := by
     intro id member
     simp only [List.mem_cons] at member
     rcases member with rfl | rest
@@ -126,7 +128,8 @@ theorem ConstructStorage.store_output {memory updated final : Memory}
     simpa only [sized] using write_readback _ _ _ _ _ written
   have exitBelow := leaveFrame_preserves_memory_below
     { frame with owned := temporary.allocation :: frame.owned } stored _ allFresh
-  have readLeft : read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
+  have readLeft :
+      read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
       output size 1 = .ok bytes := (exitBelow.read output old size 1).trans readStored
   exact ⟨stored, written, formedOut, confinedLeft, readLeft⟩
 
@@ -356,7 +359,8 @@ structure SequentialWordFields (body : CIL.Method) (fields : List CIL.Extraction
   plainWords : ∀ (index : Nat), index < fields.length →
     body.argumentAccess (index + 1) = .value none
 
-private theorem wordFieldsStoreCode_length (fields : List CIL.Extraction.FieldRef) (argIndex : Nat) :
+private theorem wordFieldsStoreCode_length (fields : List CIL.Extraction.FieldRef)
+    (argIndex : Nat) :
     (wordFieldsStoreCode fields argIndex).length = 3 * fields.length := by
   induction fields generalizing argIndex with
   | nil => rfl

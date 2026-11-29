@@ -143,7 +143,8 @@ try
     Expect(File.ReadAllText(Path.Combine(generated, "Add32scalar.lean")).Contains("\n  decide\n",
         StringComparison.Ordinal), "Recursive placeholder did not expand to its leaf value");
 
-    Console.WriteLine("PASS catalog rejects duplicate gates, unused or missing variables, cycles, conflicts and unsafe paths");
+    Console.WriteLine("PASS catalog rejects duplicate gates, unused or missing variables, " +
+        "cycles, conflicts and unsafe paths");
 }
 finally
 {
