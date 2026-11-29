@@ -849,6 +849,9 @@ open Lean Elab Tactic Meta in
 /-- Enters a mixed allocating frame via `invoke_exists_of_mixed_entry`, introducing clean
     unshadowed local names so subsequent `prepareStepFacts` and user proofs can refer to them. -/
 elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isNone then
+    throwError "Not an invoke goal"
   let idx := firstUnusedSuffix (← getLCtx)
     #["frame", "entered", "entrySetup", "entryHomes", "entryBelow", "entryFormed"]
   let frameId := mkIdent (suffixedName idx "frame")
@@ -869,6 +872,22 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       (by simp [CIL.Method.opaqueVectorLocals, $[$facts:term],*])
       (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
 
+open Lean Elab Tactic Meta in
+/-- Enters a method invocation frame when the goal is not already a `run` goal, trying
+    non-allocating entry first and falling back to mixed allocating entry. -/
+elab "cil_contract_prepare_entry" "[" facts:term,* "]" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if (target.find? (·.isConstOf ``CIL.Safety.run)).isSome &&
+      (target.find? (·.isConstOf ``CIL.Safety.invoke)).isNone then
+    return
+  evalTactic (← `(tactic|
+    try (first
+      | cil_strict refine CIL.Safety.invoke_exists_of_run
+          (by cil_lookup [$[$facts:term],*])
+          (by cil_checked_side [$[$facts:term],*])
+          (by cil_checked_side [$[$facts:term],*]) ?_
+      | cil_contract_prepare_allocating [$[$facts:term],*])))
+
 /-- Opens a contract goal: tidies the stack and, for an `invoke` goal, enters the frame via
     `invoke_exists_of_run` (or `invoke_exists_of_mixed_entry` when the method allocates locals)
     so stepping can start at pc 0. Used by `cil_contract_steps`. -/
@@ -879,12 +898,7 @@ macro "cil_contract_prepare" "[" facts:term,* "]" : tactic =>
     try apply CIL.Safety.WP.adequate.mpr
     try dsimp only [Nat.reduceAdd]
     cil_stack_cleanup
-    try (first
-      | cil_strict refine CIL.Safety.invoke_exists_of_run
-          (by cil_lookup [$[$facts:term],*])
-          (by cil_checked_side [$[$facts:term],*])
-          (by cil_checked_side [$[$facts:term],*]) ?_
-      | cil_contract_prepare_allocating [$[$facts:term],*])))
+    cil_contract_prepare_entry [$[$facts:term],*]))
 
 /-- One contract step with facts already normalised, selecting the composition rule from the
     fetched opcode. -/
@@ -1113,7 +1127,11 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
           | throwError "The contract input could not be inferred from the call arguments"
         encodedGoal.withContext do
           if let some (_, lhs, rhs) := (← instantiateMVars (← encodedGoal.getType)).eq? then
-            matchContractArgs lhs rhs
+            let hasComplex := (lhs.find? fun e =>
+              e.isConstOf ``ite || e.isConstOf ``dite || e.isConstOf ``BitVec.signExtend ||
+              e.isConstOf ``BitVec.zeroExtend || e.isConstOf `CIL.Safety.ArgumentView.word).isSome
+            if hasComplex then
+              matchContractArgs lhs rhs
         setGoals [encodedGoal]
         evalTactic (← `(tactic| rfl))
         setGoals restGoals
@@ -1144,8 +1162,12 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         evalTactic (← `(tactic| (
           intro $called:ident $output:ident $call:ident
           cil_unfold_contracts
-          try dsimp only [Prod.fst, Prod.snd]
           cil_stack_cleanup)))
+        withMainContext do
+          let postTarget ← instantiateMVars (← getMainTarget)
+          if (postTarget.find? fun e =>
+              e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
+            evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
         let remaining ← getGoals
         setGoals (remaining ++ (if ← permitted.isAssigned then [] else [permitted]) ++ siblings)
         return
@@ -1304,6 +1326,21 @@ private def cilNoCallDiagnostic : TacticM MessageData := do
     let tagMsg := if tag.isAnonymous then m!"" else m!" ({tag})"
     return m!"cil_contract_steps composed no call to name; stopped at non-run goal{tagMsg}"
 
+open Lean Elab Tactic Meta in
+/-- Re-run `prepareStepFacts` after `cil_contract_prepare` only when `cil_contract_prepare`
+    introduced a new `WritableHomes` hypothesis (i.e. entered a mixed allocating frame). -/
+private def reprepareAfterMixedEntry (initialCount : Nat) (facts prepared : Array Term) :
+    TacticM (Array Term) := withMainContext do
+  let lctx ← getLCtx
+  if lctx.size == initialCount then return prepared
+  let mut sawHomes := false
+  for decl in lctx do
+    if decl.index ≥ initialCount && !decl.isImplementationDetail then
+      if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
+        sawHomes := true
+        break
+  if sawHomes then prepareStepFacts facts else return prepared
+
 open Lean Elab Tactic in
 elab_rules : tactic
   | `(tactic| cil_contract_steps [$facts:term,*] with $called:ident $output:ident $call:ident) =>
@@ -1316,10 +1353,7 @@ elab_rules : tactic
     let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-    let afterCount ← withMainContext do return (← getLCtx).size
-    let prepared ← if afterCount != initialCount then
-        prepareStepFacts facts.getElems
-      else pure prepared
+    let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
     withMainContext <| evalTactic (← `(tactic| (
       cil_normal_run
         cil_steps_from "cil_contract_steps took no step: the method or instruction lookup, or \
@@ -1329,10 +1363,7 @@ elab_rules : tactic
     let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-    let afterCount ← withMainContext do return (← getLCtx).size
-    let prepared ← if afterCount != initialCount then
-        prepareStepFacts facts.getElems
-      else pure prepared
+    let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
     let next ← `(tactic| cil_contract_step_normalized [$[$prepared:term],*])
     withNormalRun do
       for _ in [:count.getNat] do
@@ -1351,10 +1382,7 @@ elab_rules : tactic
       | (
         cil_contract_prepare [$[$prepared:term],*]))))
     unless (← getGoals).isEmpty do
-      let afterCount ← withMainContext do return (← getLCtx).size
-      let prepared ← if afterCount != initialCount then
-          prepareStepFacts facts.getElems
-        else pure prepared
+      let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
       withMainContext <| evalTactic (← `(tactic| (
         cil_normal_run
           repeat first

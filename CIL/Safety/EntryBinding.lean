@@ -554,31 +554,81 @@ private def elabAllocatingEntry (name : Ident)
       | some (number, _, _) => `(NumericEntryHome $memory $entered $(home.kind)
           $number $(indexed "home" home.index))
       | none => `(EntryHome $memory $entered $(home.kind) $(indexed "home" home.index)))
-  fieldNames := fieldNames ++ #[mkIdent `entryMemory, mkIdent `wellFormed, mkIdent `writableHomes]
+  fieldNames := fieldNames ++ #[mkIdent `entryMemory, mkIdent `frame]
   fieldTypes := fieldTypes ++ #[
     ← `(EntryMemory $memory $entered),
-    ← `(($entered).WellFormed),
-    ← `(WritableHomes $entered ($memory).nextIdentity [$kinds,*] [$slotTerms,*])]
-  if allByteHomes then
-    fieldNames := fieldNames.push (mkIdent `completeHomes)
-    fieldTypes := fieldTypes.push
-      (← `(CompleteWritableHomes $entered ($memory).nextIdentity [$kinds,*] [$slotTerms,*]))
-  fieldNames := fieldNames.push (mkIdent `frame)
-  fieldTypes := fieldTypes.push (← `(∀ footprint : List (Reference × Nat),
-    LoopFrame footprint $memory $entered [$kinds,*] [$slotTerms,*]
-      (knownLocals [$remembered,*])))
+    ← `(∀ footprint : List (Reference × Nat),
+      LoopFrame footprint $memory $entered [$kinds,*] [$slotTerms,*]
+        (knownLocals [$remembered,*]))]
   let enteredBinder ← `(Lean.Parser.Term.bracketedBinderF| ($entered : Memory))
   let evidenceBinders : TSyntaxArray ``Lean.Parser.Term.bracketedBinder :=
     binders ++ (homeBinders.push enteredBinder).map (⟨·.raw⟩)
   elabCommand (← `(
     /-- What entering the frame establishes for its home references and entered memory: the
-        checked `setup`, each numeric home's `numericN`, the `entryMemory` relation,
-        `wellFormed`, `writableHomes`, `completeHomes` (when every slot is a byte home), and the
-        `frame` of all homes for every footprint. -/
+        checked `setup`, each numeric home's `numericN`, the `entryMemory` relation and the
+        `frame` of all homes for every footprint. Derived theorems `wellFormed`, `writableHomes`,
+        and (when every slot is a byte home) `completeHomes` are added in the same namespace. -/
     structure $evidence $evidenceBinders* : Prop where
       $[$fieldNames:ident : $fieldTypes:term]*))
+  let evidenceFullName := (← getCurrNamespace) ++ evidence.getId
+  -- Emit `wellFormed`, `writableHomes`, and `completeHomes` as direct theorems from `entryMemory`
+  -- and `frame` instead of extra structure fields so `bind_entry` avoids re-elaborating lists.
+  liftTermElabM do
+    let env ← getEnv
+    if let some entryInfo := env.find? (evidenceFullName ++ `entryMemory) then
+      Meta.forallTelescope entryInfo.type fun xs _ => do
+        let levels := entryInfo.levelParams.map Level.param
+        let entryApp := mkAppN (mkConst (evidenceFullName ++ `entryMemory) levels) xs
+        let proof ← Meta.mkAppM ``EntryMemory.wellFormed #[entryApp]
+        let type ← Meta.mkForallFVars xs (← Meta.inferType proof)
+        let value ← Meta.mkLambdaFVars xs proof
+        Lean.addDecl (.thmDecl {
+          name := evidenceFullName ++ `wellFormed
+          levelParams := entryInfo.levelParams, type, value })
+    if let some frameInfo := env.find? (evidenceFullName ++ `frame) then
+      Meta.forallTelescope frameInfo.type fun allXs _ => do
+        -- `frame` takes the structure parameters, `self`, and then `footprint`.
+        let xs := allXs.pop
+        let levels := frameInfo.levelParams.map Level.param
+        let nilFootprint ← Meta.mkAppOptM ``List.nil
+          #[some (← Meta.mkAppM ``Prod #[mkConst ``Reference, mkConst ``Nat])]
+        let frameApp := mkAppN (mkConst (evidenceFullName ++ `frame) levels) (xs.push nilFootprint)
+        let writableProof ← Meta.mkAppM ``LoopFrame.homes #[frameApp]
+        let writableType ← Meta.inferType writableProof
+        let type ← Meta.mkForallFVars xs writableType
+        let value ← Meta.mkLambdaFVars xs writableProof
+        Lean.addDecl (.thmDecl {
+          name := evidenceFullName ++ `writableHomes
+          levelParams := frameInfo.levelParams, type, value })
+        if allByteHomes then
+          let #[enteredExpr, lowerExpr, kindsExpr, slotsExpr] := writableType.getAppArgs
+            | throwError "bind_entry: unexpected WritableHomes type {writableType}"
+          let mut pairs : Array (Expr × Expr × Expr × Expr) := #[]
+          let mut ks := kindsExpr
+          let mut ss := slotsExpr
+          repeat
+            match ks.consumeMData.getAppFnArgs, ss.consumeMData.getAppFnArgs with
+            | (``List.nil, _), (``List.nil, _) => break
+            | (``List.cons, #[_, kind, restKinds]), (``List.cons, #[_, slot, restSlots]) =>
+              let (``LocalSlot.bytes, #[_, ref]) := slot.consumeMData.getAppFnArgs
+                | throwError "bind_entry: expected byte slot, got {slot}"
+              pairs := pairs.push (kind, ref, restKinds, restSlots)
+              ks := restKinds
+              ss := restSlots
+            | _, _ => throwError "bind_entry: mismatched kinds and slots"
+          let mut completeBody := mkConst ``CompleteWritableHomes.allByteSlots_nil
+          for (kind, ref, restKinds, restSlots) in pairs.reverse do
+            completeBody := mkAppN (mkConst ``CompleteWritableHomes.allByteSlots_cons)
+              #[kind, ref, restKinds, restSlots, completeBody]
+          let completeProof := mkAppN (mkConst ``CompleteWritableHomes.mk)
+            #[enteredExpr, lowerExpr, kindsExpr, slotsExpr, writableProof, completeBody]
+          let completeType ← Meta.mkForallFVars xs (← Meta.inferType completeProof)
+          let completeValue ← Meta.mkLambdaFVars xs completeProof
+          Lean.addDecl (.thmDecl {
+            name := evidenceFullName ++ `completeHomes
+            levelParams := frameInfo.levelParams, type := completeType, value := completeValue })
   -- The loop tactics read these fields as they read hypotheses.
-  modifyEnv (entryEvidence.addEntry · ((← getCurrNamespace) ++ evidence.getId))
+  modifyEnv (entryEvidence.addEntry · evidenceFullName)
   let mut statement ← `(@$evidence $(parameters ++ homeNames.push entered)*)
   statement ← `(∃ $entered:ident : Memory, $statement)
   for home in homes.reverse do
@@ -621,7 +671,6 @@ private def elabAllocatingEntry (name : Ident)
   fieldValues := fieldValues ++ entryHomes
   -- Each home lies below the next, as `WritableHomes` orders them, from its allocation.
   let mut writableHomes : Term ← `(WritableHomes.nil _)
-  let mut completeHomes : Term ← `(CompleteWritableHomes.nil $final _)
   let mut snapshots : Term ← `(LocalSnapshots.knownLocals_nil _ _)
   for index in (List.range slots.size).reverse do
     let some (home, position) := homeAt index
@@ -635,17 +684,11 @@ private def elabAllocatingEntry (name : Ident)
       | _, _ => `(($fact).fresh)
     writableHomes ← `(WritableHomes.cons $(indexed "home" home.index) $(home.kind)
       $fresh ($storage).writable $writableHomes)
-    if allByteHomes then
-      completeHomes ← `(CompleteWritableHomes.cons $(indexed "home" home.index) $(home.kind)
-        $fresh ($storage).writable $completeHomes)
     snapshots ← match home.known with
       | some (_, _, fitsProof) =>
         `(LocalSnapshots.entry (stored := $(home.value)) $fact $fitsProof rfl $snapshots)
       | none => `(LocalSnapshots.skip $snapshots)
-  let progressTerm : Term := progress
-  fieldValues := fieldValues ++ #[progressTerm, ← `(($progress).wellFormed), writableHomes]
-  if allByteHomes then
-    fieldValues := fieldValues.push completeHomes
+  fieldValues := fieldValues.push progress
   fieldValues := fieldValues.push (← `(fun footprint =>
     LoopFrame.ofEntry footprint $progress $writableHomes $snapshots))
   let witnesses : Array Term := homeNames.map (⟨·.raw⟩) ++ #[final,

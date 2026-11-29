@@ -794,11 +794,19 @@ elab_rules : tactic
           finite := finite || (← whnf declaration.type).isAppOfArity ``Fin 1
       if placed && (← attempt (← `(tactic| cil_lookup_placed [$facts:term,*]))) then return
       if finite && (← attempt (← `(tactic| cil_lookup_finite [$facts:term,*]))) then return
-    evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
-      bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
-      BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
-      BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE, ite_true, ite_false,
-      ↓reduceIte, $[$facts:term],*]))
+    let targetNow ← instantiateMVars (← getMainTarget)
+    let hasBitVecBranch := (targetNow.find? fun e =>
+      e.isConstOf ``BitVec || e.isConstOf ``ite || e.isConstOf ``dite).isSome
+    if hasBitVecBranch then
+      evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
+        bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+        BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
+        BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE, ite_true, ite_false,
+        ↓reduceIte, $[$facts:term],*]))
+    else
+      evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
+        bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, ite_true, ite_false,
+        ↓reduceIte, $[$facts:term],*]))
     pruneSolvedGoals
     if (← getGoals).isEmpty then return
     -- No instruction is fetched at a branch the facts left undecided; evaluating the lookup
@@ -877,6 +885,22 @@ elab "cil_local_results" : tactic => do
       let reduced ← reduceLocalResults target known.contains
       unless reduced == target do replaceMainGoal [← goal.replaceTargetDefEq reduced]
 
+open Lean Elab Tactic Meta in
+/-- Simplify known `snapshotValue` and `NarrowKind.extend` conditionals when present in the goal,
+    skipping simp altogether when neither constant appears. -/
+elab "cil_stack_cleanup_extra" : tactic => do
+  if (← getGoals).isEmpty then return
+  withMainContext do
+    let target ← instantiateMVars (← getMainTarget)
+    let hasExtra := (target.find? fun e =>
+      e.isConstOf ``CIL.Safety.snapshotValue || e.isConstOf ``CIL.NarrowKind.extend).isSome
+    if hasExtra then
+      evalTactic (← `(tactic| cil_try_simp_only [
+        CIL.Safety.snapshotValue_known_aggregate, CIL.Safety.snapshotValue_known_vector128,
+        CIL.Safety.snapshotValue_known_vector256, CIL.Safety.snapshotValue_known_vector512,
+        CIL.NarrowKind.extend_ite_one_zero, CIL.NarrowKind.extend_ite_ofNat_one_zero,
+        CIL.NarrowKind.extend_one, CIL.NarrowKind.extend_zero]))
+
 /-- Normalises the literal `take`, `drop`, `reverse` and `++` a step leaves on the stack,
     evaluates its closed literal operands (`cil_literal_operands`) and states each decided local
     result as its value (`cil_local_results`); never fails. -/
@@ -884,11 +908,8 @@ macro "cil_stack_cleanup" : tactic =>
   `(tactic| (
     cil_try_simp_only [List.drop_succ_cons, List.drop_zero, List.drop_nil,
       List.take_succ_cons, List.take_zero, List.take_nil, List.reverse_cons, List.reverse_nil,
-      List.nil_append, List.cons_append, List.append_nil,
-      CIL.Safety.snapshotValue_known_aggregate, CIL.Safety.snapshotValue_known_vector128,
-      CIL.Safety.snapshotValue_known_vector256, CIL.Safety.snapshotValue_known_vector512,
-      CIL.NarrowKind.extend_ite_one_zero, CIL.NarrowKind.extend_ite_ofNat_one_zero,
-      CIL.NarrowKind.extend_one, CIL.NarrowKind.extend_zero]
+      List.nil_append, List.cons_append, List.append_nil]
+    cil_stack_cleanup_extra
     cil_literal_operands
     cil_local_results))
 
@@ -1269,11 +1290,16 @@ private def suppliedReadFact? (read : Expr) (facts : Array Term) : TacticM (Opti
       withNewMCtxDepth <| withDefault <| isDefEq lhs read
     then
       return some (← Term.withoutErrToSorry (Term.elabTerm fact none))
+  let readHead := read.getAppFn
+  let readArity := read.getAppNumArgs
   for declaration in ← getLCtx do
     if declaration.isImplementationDetail then continue
-    let type := (← instantiateMVars declaration.type).consumeMData
+    let rawType := declaration.type.consumeMData
+    let type ← if rawType.hasMVar then
+        return (← instantiateMVars rawType).consumeMData
+      else pure rawType
     let some (_, lhs, _) := type.eq? | continue
-    unless lhs.getAppFn == read.getAppFn do continue
+    unless lhs.getAppFn == readHead && lhs.getAppNumArgs == readArity do continue
     if ← withNewMCtxDepth <| withDefault <| isDefEq lhs read then
       return some declaration.toExpr
   return none
@@ -1340,6 +1366,10 @@ def stepModelFact? (body method : Expr) (opcode := ``CIL.CallOpcode.call)
   if model.isAppOfArity ``Option.some 2 || model.isAppOfArity ``Option.none 1 then
     return some (← mkExpectedTypeHint (← result.getProof) (← mkEq read result.expr))
   if let some supplied ← suppliedReadFact? read facts then return some supplied
+  -- Only evaluate `runtimeModel` directly when both the body and callee reference are closed;
+  -- an abstract body variable cannot reduce and would unfold the model tables uselessly.
+  if (← instantiateMVars body).hasFVar || (← instantiateMVars method).hasFVar then
+    return none
   let evaluated ← withDefault <| whnf read
   match_expr evaluated with
   | Option.none _ =>
@@ -1633,63 +1663,68 @@ elab_rules : tactic
     if let (true, some proof) := (operation == ``CIL.Instruction.call &&
         instructionFacts.isEmpty, linkProof) then
       unless ← statesNone proof do
-        -- Prefer the compositional direct-call rule so the kernel never unfolds `callStep` or
-        -- `List.mapM` over complex argument expressions (such as `clt.un` + `conv.i8`).
-        if let some #[methodExpr, prefixesExpr] :=
-            argumentsOf? args[1]! ``CIL.Instruction.call 2 then
-          let savedDirect ← saveState
-          try
-            let countExpr ← reduce (mkApp (mkConst ``CIL.Extraction.MethodRef.argumentCount)
-              methodExpr)
-            let tailExpr ← whnf (mkApp (mkConst ``CIL.CallPrefixes.tail) prefixesExpr)
-            if tailExpr.isConstOf ``Bool.false then
-              if let some count ← getNatValue? countExpr then
-                let mut cursor := args[5]!
-                let mut revArgs : Array Expr := #[]
-                let mut splitOk := true
-                for _ in [:count] do
-                  if let some #[_, head, tail] := argumentsOf? cursor ``List.cons 3 then
-                    revArgs := revArgs.push head
-                    cursor := tail
-                  else
-                    splitOk := false
-                    break
-                if splitOk then
-                  let emptyVals := mkApp (mkConst ``List.nil [Level.zero])
-                    (mkConst ``CIL.Safety.Value)
-                  let rawList ← revArgs.foldlM (init := emptyVals) fun acc item =>
-                    mkAppM ``List.cons #[item, acc]
-                  let rawTerm ← Term.exprToSyntax rawList
-                  let restTerm ← Term.exprToSyntax cursor
-                  let link ← Term.exprToSyntax proof
-                  evalTactic (← `(tactic| cil_strict (
-                    apply CIL.Safety.step_call_direct_of_checked _ _ _ _ _
-                      (raw := $rawTerm) (rest := $restTerm) rfl rfl $link
-                    · repeat (first
-                        | exact CIL.Safety.callArguments_nil _ _
-                        | (apply CIL.Safety.callArguments_cons
-                           · first
-                             | exact CIL.Safety.callArgument_i64 _ _ _
-                             | exact CIL.Safety.callArgument_i32 _ _ _
-                             | exact CIL.Safety.callArgument_aggregate _ _ _
-                             | exact CIL.Safety.callArgument_v128 _ _ _
-                             | exact CIL.Safety.callArgument_v256 _ _ _
-                             | exact CIL.Safety.callArgument_v512 _ _ _
-                             | (cil_try_simp_only [cil_step, cil_guard, cil_checked, cil_side,
-                                  $[$facts:term],*]; rfl)))
-                    · repeat (first
-                        | exact CIL.Safety.arguments_known_nil
-                        | (apply CIL.Safety.arguments_known_cons
-                           · first
-                             | exact CIL.Safety.value_known_i64 _
-                             | exact CIL.Safety.value_known_i32 _
-                             | exact CIL.Safety.value_known_aggregate _
-                             | exact CIL.Safety.value_known_v128 _
-                             | exact CIL.Safety.value_known_v256 _
-                             | exact CIL.Safety.value_known_v512 _
-                             | (cil_try_simp_only [cil_guard, $[$facts:term],*]; rfl))))))
-                  return
-          catch _ => savedDirect.restore
+        -- Prefer the compositional direct-call rule when an argument carries a conditional or
+        -- width extension (such as `clt.un` + `conv.i8`), so the kernel never unfolds `callStep`
+        -- or `List.mapM` over complex argument expressions.
+        let hasComplexArg := (args[5]!.find? fun e =>
+          e.isConstOf ``ite || e.isConstOf ``dite || e.isConstOf ``BitVec.signExtend ||
+          e.isConstOf ``BitVec.zeroExtend || e.isConstOf `CIL.Safety.ArgumentView.word).isSome
+        if hasComplexArg then
+          if let some #[methodExpr, prefixesExpr] :=
+              argumentsOf? args[1]! ``CIL.Instruction.call 2 then
+            let savedDirect ← saveState
+            try
+              let countExpr ← reduce (mkApp (mkConst ``CIL.Extraction.MethodRef.argumentCount)
+                methodExpr)
+              let tailExpr ← whnf (mkApp (mkConst ``CIL.CallPrefixes.tail) prefixesExpr)
+              if tailExpr.isConstOf ``Bool.false then
+                if let some count ← getNatValue? countExpr then
+                  let mut cursor := args[5]!
+                  let mut revArgs : Array Expr := #[]
+                  let mut splitOk := true
+                  for _ in [:count] do
+                    if let some #[_, head, tail] := argumentsOf? cursor ``List.cons 3 then
+                      revArgs := revArgs.push head
+                      cursor := tail
+                    else
+                      splitOk := false
+                      break
+                  if splitOk then
+                    let emptyVals := mkApp (mkConst ``List.nil [Level.zero])
+                      (mkConst ``CIL.Safety.Value)
+                    let rawList ← revArgs.foldlM (init := emptyVals) fun acc item =>
+                      mkAppM ``List.cons #[item, acc]
+                    let rawTerm ← Term.exprToSyntax rawList
+                    let restTerm ← Term.exprToSyntax cursor
+                    let link ← Term.exprToSyntax proof
+                    evalTactic (← `(tactic| cil_strict (
+                      apply CIL.Safety.step_call_direct_of_checked _ _ _ _ _
+                        (raw := $rawTerm) (rest := $restTerm) rfl rfl $link
+                      · repeat (first
+                          | exact CIL.Safety.callArguments_nil _ _
+                          | (apply CIL.Safety.callArguments_cons
+                             · first
+                               | exact CIL.Safety.callArgument_i64 _ _ _
+                               | exact CIL.Safety.callArgument_i32 _ _ _
+                               | exact CIL.Safety.callArgument_aggregate _ _ _
+                               | exact CIL.Safety.callArgument_v128 _ _ _
+                               | exact CIL.Safety.callArgument_v256 _ _ _
+                               | exact CIL.Safety.callArgument_v512 _ _ _
+                               | (cil_try_simp_only [cil_step, cil_guard, cil_checked, cil_side,
+                                    $[$facts:term],*]; rfl)))
+                      · repeat (first
+                          | exact CIL.Safety.arguments_known_nil
+                          | (apply CIL.Safety.arguments_known_cons
+                             · first
+                               | exact CIL.Safety.value_known_i64 _
+                               | exact CIL.Safety.value_known_i32 _
+                               | exact CIL.Safety.value_known_aggregate _
+                               | exact CIL.Safety.value_known_v128 _
+                               | exact CIL.Safety.value_known_v256 _
+                               | exact CIL.Safety.value_known_v512 _
+                               | (cil_try_simp_only [cil_guard, $[$facts:term],*]; rfl))))))
+                    return
+            catch _ => savedDirect.restore
         -- The direct equation consumes the site proof. Reuse the caller's simplification
         -- context unless an operand also needs this site's link rewritten.
         let saved ← saveState
@@ -2416,15 +2451,8 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
         | some #[s], some #[t] => pure (s, t)
         | _, _ => return facts
     let some #[reference] := argumentsOf? addrExpr ``ManagedReference.address 1 | return facts
-    let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
-    let some calleeRef := argument? opcode 0 | return facts
-    let some modelFact ← stepModelFact? bodyExpr calleeRef ``CIL.CallOpcode.call facts
-      | return facts
-    let some (_, _, modelRhs) := (← instantiateMVars (← inferType modelFact)).eq? | return facts
-    let some #[_, modelVal] := argumentsOf? (← whnf modelRhs) ``Option.some 2 | return facts
-    let some #[memOp] := argumentsOf? (← whnf modelVal) ``CIL.RuntimeModel.memory 1 | return facts
-    let some #[elemSizeExpr, _] := argumentsOf? (← whnf memOp) ``CIL.MemoryOp.add 2 | return facts
-    let elemSizeExpr ← whnf elemSizeExpr
+    -- Check that the scalar offset is a closed literal and `reference` is a `ValidCall` output
+    -- BEFORE calling `stepModelFact?`, so ordinary helper calls pay no model lookup cost.
     let extractBitVecNat (bits : Expr) : MetaM (Option Nat) := do
       if let some ⟨_, v⟩ ← getBitVecValue? bits then return some v.toNat
       let bitsW ← whnf bits
@@ -2442,30 +2470,46 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
       | (``CIL.Value.i64, #[bits]) => extractBitVecNat bits
       | _ => pure none
     let some countNat := countNat? | return facts
-    let elemSizeTerm ← Term.exprToSyntax elemSizeExpr
-    let countTerm := Syntax.mkNumLit (toString countNat)
+    let mut matchedView? : Option (LocalDecl × Nat × Expr) := none
     for declaration in ← getLCtx do
       if declaration.isImplementationDetail then continue
-      let type ← instantiateMVars declaration.type
+      let rawType := declaration.type.consumeMData
+      unless rawType.hasMVar || rawType.isAppOfArity `CIL.Safety.ValidCall 3 do continue
+      let type ← instantiateMVars rawType
       let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | continue
       unless ← withNewMCtxDepth <| isDefEq callMemory memory do continue
       for (position, view) in ← listEntries outputs do
         let view ← whnf view
         let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
-        unless ← withNewMCtxDepth <| isDefEq viewed reference do continue
-        let saved ← saveState
-        try
-          let call ← Term.exprToSyntax declaration.toExpr
-          let viewTerm ← Term.exprToSyntax view
-          let addrName := mkIdent (← mkFreshUserName `elemAddr)
-          let proof := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_element_add)
-            #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
-              elemSizeTerm, countTerm, ← `(by dsimp only; first | decide | omega),
-              ← `(by dsimp only; first | decide | omega)]
-          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-            have $addrName:ident := $proof))
-          return facts.push addrName
-        catch _ => saved.restore
+        if ← withNewMCtxDepth <| isDefEq viewed reference then
+          matchedView? := some (declaration, position, view)
+          break
+      if matchedView?.isSome then break
+    let some (declaration, position, view) := matchedView? | return facts
+    let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
+    let some calleeRef := argument? opcode 0 | return facts
+    let some modelFact ← stepModelFact? bodyExpr calleeRef ``CIL.CallOpcode.call facts
+      | return facts
+    let some (_, _, modelRhs) := (← instantiateMVars (← inferType modelFact)).eq? | return facts
+    let some #[_, modelVal] := argumentsOf? (← whnf modelRhs) ``Option.some 2 | return facts
+    let some #[memOp] := argumentsOf? (← whnf modelVal) ``CIL.RuntimeModel.memory 1 | return facts
+    let some #[elemSizeExpr, _] := argumentsOf? (← whnf memOp) ``CIL.MemoryOp.add 2 | return facts
+    let elemSizeExpr ← whnf elemSizeExpr
+    let elemSizeTerm ← Term.exprToSyntax elemSizeExpr
+    let countTerm := Syntax.mkNumLit (toString countNat)
+    let saved ← saveState
+    try
+      let call ← Term.exprToSyntax declaration.toExpr
+      let viewTerm ← Term.exprToSyntax view
+      let addrName := mkIdent (← mkFreshUserName `elemAddr)
+      let proof := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_element_add)
+        #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
+          elemSizeTerm, countTerm, ← `(by dsimp only; first | decide | omega),
+          ← `(by dsimp only; first | decide | omega)]
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+        have $addrName:ident := $proof))
+      return facts.push addrName
+    catch _ => saved.restore
   return facts
 
 open Lean Elab Tactic Meta in
@@ -2542,6 +2586,12 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
       ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda,
       ``CIL.Instruction.call].contains operation do
     return facts
+  -- Return immediately with zero allocations when no `ValidCall` is in scope (except `initobj`,
+  -- which can also step from a local `access` hypothesis).
+  let hasValidCall := (← getLCtx).any fun decl =>
+    !decl.isImplementationDetail &&
+      (decl.type.hasMVar || decl.type.consumeMData.isAppOfArity `CIL.Safety.ValidCall 3)
+  if !hasValidCall && operation != ``CIL.Instruction.initobj then return facts
   let some execution := (← instantiateMVars (← getMainTarget)).find?
       (·.isAppOfArity ``run 8) | return facts
   let #[program, _, methodIdx, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts
