@@ -1066,7 +1066,7 @@ partial class Program
         }
     }
 
-    /// <summary>Compare the typed raw bodies and the canonical methods they produce at this profile.</summary>
+    /// <summary>Compare the semantically normalized raw bodies and decoded methods at this profile.</summary>
     static string ProgramRelation(TemplateEmitter.Variant left, TemplateEmitter.Variant right)
     {
         if (left.Methods.Length != right.Methods.Length) return "different";
@@ -1079,21 +1079,33 @@ partial class Program
         if (left.DecoderInputs == right.DecoderInputs) return namesMatch ? "same" : "renamed";
 
         // An appended CoreLib row has no source definition of its own; its image definition is its raw body.
-        var checks = Enumerable.Range(0, left.Methods.Length).Select(index => left.ImageRow(index) is { } row ? $"""
-            (Left.constructorImage.methods[{row}]?.map Prod.snd ==
-               Right.constructorImage.methods[{row}]?.map Prod.snd &&
-             decide (Left.method{index} = Right.method{index}))
-            """ : $"""
-            (body Left.method{index}Original == body Right.method{index}Original &&
-             body Left.method{index}Closed == body Right.method{index}Closed &&
-             decide (Left.method{index} = Right.method{index}))
-            """);
+        var imageChecks = Enumerable.Range(0, left.Methods.Length)
+            .Select(index => left.ImageRow(index))
+            .OfType<int>()
+            .Select(row =>
+                $"(Left.constructorImage.methods[{row}]?.map Prod.snd == " +
+                $"Right.constructorImage.methods[{row}]?.map Prod.snd)")
+            .ToArray();
+        static string ProgramExpr(string side, TemplateEmitter.Variant variant)
+        {
+            var methods = string.Join(", ",
+                Enumerable.Range(0, variant.Methods.Length).Select(index => $"{side}.method{index}"));
+            var originals = string.Join(", ", Enumerable.Range(0, variant.Methods.Length)
+                .Select(index => variant.ImageRow(index) is null ? $"some {side}.method{index}Original" : "none"));
+            var closeds = string.Join(", ", Enumerable.Range(0, variant.Methods.Length)
+                .Select(index => variant.ImageRow(index) is null ? $"some {side}.method{index}Closed" : "none"));
+            return $"{{ methods := [{methods}], originals := [{originals}], closeds := [{closeds}] }}";
+        }
         var size = Math.Max(left.Methods.Max(method => method.Opcodes.Length),
             right.Methods.Max(method => method.Opcodes.Length));
         const string marker = "Gate bodies equal: ";
+        var imageCheckExpr = imageChecks.Length == 0
+            ? "true"
+            : $"[{string.Join(",\n  ", imageChecks)}].all id";
         var query = $$"""
             import CIL.Extraction.TemplateCode
             import CIL.Extraction.Translation
+            import CIL.Extraction.GateComparison
             {{(left.ImageRows > 0 ? "import CIL.Runtime.Net11WinX64.RangeConstructor" : "")}}
 
             namespace GateComparison
@@ -1106,10 +1118,13 @@ partial class Program
             {{right.DecoderInputs}}
             end Right
 
-            /-- A gate permits renumbering or renaming the body being compared. -/
-            private def body (raw : Extraction.RawMethod) : Extraction.RawMethod :=
-              { raw with token := 0, owner := "" }
-            #eval IO.println ("{{marker}}" ++ toString ([{{string.Join(",\n  ", checks)}}].all id))
+            private def leftProgram : Extraction.GateComparison.GateProgram :=
+              {{ProgramExpr("Left", left)}}
+            private def rightProgram : Extraction.GateComparison.GateProgram :=
+              {{ProgramExpr("Right", right)}}
+            #eval IO.println ("{{marker}}" ++ toString (
+              Extraction.GateComparison.gateProgramEqual leftProgram rightProgram &&
+              {{imageCheckExpr}}))
             end GateComparison
             """;
         using var verifier = new Program();
