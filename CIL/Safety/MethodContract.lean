@@ -701,6 +701,26 @@ theorem Confined.across_frame {footprint inner : List (Reference × Nat)}
 
 #print axioms Confined.across_frame
 
+/-- A frame owning arbitrary fresh allocations (such as local homes and `newobj` temporaries)
+    confines `callerFootprint` across frame entry and `leaveFrame` when every entry of the
+    body's footprint is either fresh or contained within `callerFootprint`. -/
+theorem Confined.frame_round_trip_owned {memory entered final : Memory} {frame : Frame}
+    {bodyFootprint callerFootprint : List (Reference × Nat)}
+    (entryBelow : MemoryBelow memory.nextIdentity memory entered)
+    (entryGrows : memory.nextIdentity ≤ entered.nextIdentity)
+    (bodyConfined : Confined bodyFootprint entered final)
+    (ownedFresh : ∀ id ∈ frame.owned, memory.nextIdentity ≤ id)
+    (covered : ∀ entry ∈ bodyFootprint,
+      memory.nextIdentity ≤ entry.1.allocation ∨
+        ∃ outer ∈ callerFootprint, Within entry outer) :
+    Confined callerFootprint memory (leaveFrame frame final) :=
+  Confined.across_frame entryBelow entryGrows bodyConfined
+    (leaveFrame_preserves_memory_below frame final _ ownedFresh)
+    (Nat.le_of_eq (leaveFrame_nextIdentity frame final).symm)
+    covered
+
+#print axioms Confined.frame_round_trip_owned
+
 /-- `exported` follows from `internal`: same encodings, weaker pre, covering footprint,
     implied post. -/
 structure MethodContract.Refines {Input Output : Type}

@@ -33,16 +33,110 @@ structure ConstructStorage (memory updated : Memory) (temporary : Reference) (si
   fresh : temporary.allocation = memory.nextIdentity
   formed : updated.WellFormed
 
+/-- Allocation identity bound for `omega` and freshness checks. -/
+theorem ConstructStorage.fresh_le {memory updated : Memory} {temporary : Reference} {size : Nat}
+    (storage : ConstructStorage memory updated temporary size) :
+    memory.nextIdentity ≤ temporary.allocation :=
+  Nat.le_of_eq storage.fresh.symm
+
+/-- Allocation identity strictly below the post-`newobj` watermark. -/
+theorem ConstructStorage.fresh_lt {memory updated : Memory} {temporary : Reference} {size : Nat}
+    (storage : ConstructStorage memory updated temporary size) :
+    temporary.allocation < updated.nextIdentity :=
+  storage.formed.access_bound storage.writable
+
+/-- Allocating the temporary advances the memory's allocation watermark. -/
+theorem ConstructStorage.grown {memory updated : Memory} {temporary : Reference} {size : Nat}
+    (storage : ConstructStorage memory updated temporary size) :
+    memory.nextIdentity ≤ updated.nextIdentity := by
+  have bound := storage.fresh_lt
+  rw [storage.fresh] at bound
+  exact Nat.le_of_lt bound
+
 /-- A constructor's footprint, seen from the caller's memory before `newobj` allocated its
     storage. -/
 theorem ConstructStorage.confined {memory updated final : Memory} {temporary : Reference}
     {size : Nat} {footprint : List (Reference × Nat)}
     (storage : ConstructStorage memory updated temporary size)
-    (framed : Confined footprint updated final) : Confined footprint memory final := by
-  have bound := storage.formed.access_bound storage.writable
-  rw [storage.fresh] at bound
-  exact (Confined.ofMemoryBelow storage.preserved (Nat.le_refl _) (Nat.le_of_lt bound)).trans
-    framed
+    (framed : Confined footprint updated final) : Confined footprint memory final :=
+  (Confined.ofMemoryBelow storage.preserved (Nat.le_refl _) storage.grown).trans framed
+
+/-- A constructor confined to its temporary changes no caller-visible storage. -/
+theorem ConstructStorage.confined_nil {memory updated final : Memory} {temporary : Reference}
+    {size : Nat} (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final) : Confined [] memory final :=
+  (storage.confined framed).forget_fresh (fresh := [(temporary, size)])
+    (by simp [storage.fresh])
+
+/-- Access to a caller allocation survives `newobj` and a constructor confined to its temporary. -/
+theorem ConstructStorage.after_construct_access {memory updated final : Memory}
+    {temporary target : Reference} {size width alignment : Nat} {writing : Bool}
+    (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final)
+    (ready : access memory target width alignment writing = .ok ())
+    (old : target.allocation < memory.nextIdentity) :
+    access final target width alignment writing = .ok () :=
+  ((storage.confined_nil framed).nil_memoryBelow.access target old width alignment writing).trans
+    ready
+
+/-- Formation of a caller reference survives `newobj` and a constructor confined to its
+    temporary. -/
+theorem ConstructStorage.after_construct_form {memory updated final : Memory}
+    {temporary target : Reference} {size : Nat}
+    (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final)
+    (formedTarget : form memory target = .ok target)
+    (old : target.allocation < memory.nextIdentity) :
+    form final target = .ok target :=
+  ((storage.confined_nil framed).nil_memoryBelow.form target old).trans formedTarget
+
+/-- Store constructed bytes into a caller output and retire the frame owning `temporary` and
+    any other fresh allocations: yields the write at `final`, output formation, confinement to
+    `[(output, size)]`, and readback after `leaveFrame`. -/
+theorem ConstructStorage.store_output {memory updated final : Memory}
+    {temporary output : Reference} {size : Nat} {bytes : List (BitVec 8)} {frame : Frame}
+    (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final)
+    (writable : access memory output size 1 true = .ok ())
+    (old : output.allocation < memory.nextIdentity)
+    (sized : bytes.length = size)
+    (ownedFresh : ∀ id ∈ frame.owned, memory.nextIdentity ≤ id) :
+    ∃ stored,
+      write final output bytes 1 = .ok stored ∧
+      form final output = .ok output ∧
+      Confined [(output, size)] memory
+        (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored) ∧
+      read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
+        output size 1 = .ok bytes := by
+  have readyFinal := storage.after_construct_access framed writable old
+  obtain ⟨stored, written⟩ := write_succeeds (bytes := bytes) (by simpa only [sized] using readyFinal)
+  have formedOut := access_reference_valid _ _ _ _ _ readyFinal
+  have confinedAll : Confined [(output, size)] memory stored :=
+    ((storage.confined_nil framed).widen (fun _ h => nomatch h)).trans
+      (Confined.write written (by simp [sized]))
+  have allFresh : ∀ id ∈ ({ frame with owned := temporary.allocation :: frame.owned } : Frame).owned,
+      memory.nextIdentity ≤ id := by
+    intro id member
+    simp only [List.mem_cons] at member
+    rcases member with rfl | rest
+    · exact storage.fresh_le
+    · exact ownedFresh id rest
+  have confinedLeft := confinedAll.after_leaveFrame allFresh
+  have readStored : read stored output size 1 = .ok bytes := by
+    simpa only [sized] using write_readback _ _ _ _ _ written
+  have exitBelow := leaveFrame_preserves_memory_below
+    { frame with owned := temporary.allocation :: frame.owned } stored _ allFresh
+  have readLeft : read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
+      output size 1 = .ok bytes := (exitBelow.read output old size 1).trans readStored
+  exact ⟨stored, written, formedOut, confinedLeft, readLeft⟩
+
+#print axioms ConstructStorage.fresh_le
+#print axioms ConstructStorage.fresh_lt
+#print axioms ConstructStorage.grown
+#print axioms ConstructStorage.confined_nil
+#print axioms ConstructStorage.after_construct_access
+#print axioms ConstructStorage.after_construct_form
+#print axioms ConstructStorage.store_output
 
 /-- Compose a fetched constructor through its contract: it returns void, and the continuation
     resumes on the read-back value. -/
@@ -196,8 +290,352 @@ theorem run_newobj_aggregate_of_contract {Input Output : Type} {c : MethodContra
 #print axioms run_construct_of_contract_formed
 #print axioms run_newobj_aggregate_of_contract
 
+/-- Little-endian byte concatenation of a list of 64-bit words. -/
+def sequentialWordBytes (words : List CIL.W64) : List (BitVec 8) :=
+  words.flatMap fun word => numberBytes word.toNat 8
+
+@[simp] theorem sequentialWordBytes_nil : sequentialWordBytes [] = [] := rfl
+
+@[simp] theorem sequentialWordBytes_cons (word : CIL.W64) (rest : List CIL.W64) :
+    sequentialWordBytes (word :: rest) = numberBytes word.toNat 8 ++ sequentialWordBytes rest :=
+  rfl
+
+@[simp] theorem sequentialWordBytes_length (words : List CIL.W64) :
+    (sequentialWordBytes words).length = 8 * words.length := by
+  induction words with
+  | nil => rfl
+  | cons word rest ih =>
+    simp only [sequentialWordBytes_cons, List.length_append, numberBytes_length, ih,
+      List.length_cons]
+    omega
+
+/-- The field-store instruction sequence `ldarg 0; ldarg (start + i); stfld fields[i]` for a
+    sequential word-field constructor. -/
+def wordFieldsStoreCode : List CIL.Extraction.FieldRef → Nat → List CIL.Instruction
+  | [], _ => []
+  | field :: rest, argIndex =>
+    .ldarg 0 :: .ldarg argIndex :: .stfld field :: wordFieldsStoreCode rest (argIndex + 1)
+
+/-- The body of a constructor that assigns each 64-bit word field in order and returns. -/
+def wordFieldsConstructorCode (fields : List CIL.Extraction.FieldRef) : List CIL.Instruction :=
+  wordFieldsStoreCode fields 1 ++ [.ret]
+
+/-- Generic contract for a constructor that assigns `count` sequential 8-byte word fields in
+    order on `this`, writing `8 * count` bytes. -/
+def wordFieldsContract (count : Nat) : MethodContract (Reference × List CIL.W64) Unit where
+  args input := .reference (.address input.1) :: input.2.map fun word => .scalar (.i64 word)
+  results _ := []
+  pre input memory :=
+    input.2.length = count ∧ memory.WellFormed ∧
+      access memory input.1 (8 * count) 1 true = .ok ()
+  footprint input := [(input.1, 8 * count)]
+  post input _ final _ :=
+    read final input.1 (8 * count) 1 = .ok (sequentialWordBytes input.2)
+
+/-- `wordFieldsContract` satisfies `MethodContract.Constructs` at `8 * count` bytes. -/
+theorem wordFieldsContract_constructs (count : Nat) (sized : 8 * count < 2 ^ 64) :
+    (wordFieldsContract count).Constructs ⟨8 * count, sized⟩ Prod.fst
+      fun input _ => sequentialWordBytes input.2 :=
+  ⟨fun _ => rfl, fun _ _ _ _ readback => readback⟩
+
+/-- Structural witness that `body` is an allocating-free constructor assigning each 8-byte field
+    of `fields` in order at offsets `0, 8, ..., 8 * (fields.length - 1)`. -/
+structure SequentialWordFields (body : CIL.Method) (fields : List CIL.Extraction.FieldRef) :
+    Prop where
+  nonempty : fields ≠ []
+  code : body.code = wordFieldsConstructorCode fields
+  locals : body.locals = []
+  localKinds : body.localKinds = []
+  parameterHomes : body.parameterHomes = []
+  opaqueVectorLocals : body.opaqueVectorLocals = []
+  returnsValue : body.returnsValue = false
+  returnNarrow : body.returnNarrow = none
+  shapes : ∀ (index : Nat) (h : index < fields.length),
+    body.fieldShape fields[index] = .value (8 * index) 8 false
+  plainThis : body.argumentAccess 0 = .value none
+  plainWords : ∀ (index : Nat), index < fields.length →
+    body.argumentAccess (index + 1) = .value none
+
+private theorem wordFieldsStoreCode_length (fields : List CIL.Extraction.FieldRef) (argIndex : Nat) :
+    (wordFieldsStoreCode fields argIndex).length = 3 * fields.length := by
+  induction fields generalizing argIndex with
+  | nil => rfl
+  | cons _ rest ih =>
+    simp only [wordFieldsStoreCode, List.length_cons, ih]
+    omega
+
+private theorem run_wordFieldsStoreCode {program : CIL.Program} {callee : Nat}
+    {body : CIL.Method} {this : Reference} {total activation : Nat} {allArgs : List Value}
+    (found : program[callee]? = some body)
+    (thisArg : allArgs[0]? = some (.reference (.address this)))
+    (plainThis : body.argumentAccess 0 = .value none)
+    (retAt : body.code[3 * total]? = some .ret)
+    (returnsVoid : body.returnsValue = false)
+    (returnNarrow : body.returnNarrow = none) :
+    ∀ (fields : List CIL.Extraction.FieldRef) (words : List CIL.W64)
+      (startIndex : Nat) (memory : Memory) (allocation : Allocation),
+      fields ≠ [] →
+      (sameLen : words.length = fields.length) →
+      startIndex + fields.length = total →
+      memory.WellFormed →
+      AccessRequirements memory this (8 * total) 1 true allocation →
+      (∀ (i : Nat) (hi : i < fields.length),
+        body.code[3 * (startIndex + i)]? = some (.ldarg 0) ∧
+        body.code[3 * (startIndex + i) + 1]? = some (.ldarg (startIndex + i + 1)) ∧
+        body.code[3 * (startIndex + i) + 2]? = some (.stfld fields[i]) ∧
+        body.fieldShape fields[i] = .value (8 * (startIndex + i)) 8 false ∧
+        body.argumentAccess (startIndex + i + 1) = .value none ∧
+        allArgs[startIndex + i + 1]? = some (.scalar (.i64 (words[i]'(sameLen.symm ▸ hi))))) →
+      ∃ fuel final,
+        run program fuel callee (3 * startIndex) allArgs ⟨activation, [], [], 0, []⟩ [] memory =
+          .ok (final, []) ∧
+        Confined [({ this with offset := this.offset + 8 * startIndex }, 8 * fields.length)]
+          memory final ∧
+        read final { this with offset := this.offset + 8 * startIndex } (8 * fields.length) 1 =
+          .ok (sequentialWordBytes words) := by
+  let frame : Frame := ⟨activation, [], [], 0, []⟩
+  intro fields
+  induction fields with
+  | nil => intro _ _ _ _ nonempty; exact (nonempty rfl).elim
+  | cons field rest ih =>
+    intro words startIndex memory allocation _ sameLen fitsTotal formed ready site
+    cases words with
+    | nil => cases sameLen
+    | cons word tailWords =>
+      have tailLen : tailWords.length = rest.length := Nat.succ.inj sameLen
+      obtain ⟨ld0, ldArg, stf, shape, plainWord, wordArg⟩ := site 0 (by simp)
+      simp only [Nat.add_zero] at ld0 ldArg stf shape plainWord wordArg
+      have slice8 := ready.slice formed (8 * startIndex) 8 (by decide) (by simp at fitsTotal; omega)
+      have add8 := ready.add_slice formed 1 (8 * startIndex) 8 (by decide)
+        (by simp at fitsTotal; omega)
+      simp only [Nat.one_mul] at add8
+      have len8 : (numberBytes word.toNat 8).length = 8 := numberBytes_length _ _
+      obtain ⟨m1, written⟩ := write_succeeds (bytes := numberBytes word.toNat 8)
+        (by simpa only [len8] using slice8.access)
+      have formed1 := write_preserves_wellFormed _ _ _ _ _ formed written
+      have ready1 := ready.after_write written
+      have formedThis := access_reference_valid _ _ _ _ _ ready.access
+      have step0 : step body (.ldarg 0) (3 * startIndex) allArgs frame [] memory =
+          .ok (.next (3 * startIndex + 1) [.reference (.address this)] frame memory) := by
+        rw [step_ldarg_value_eq body (3 * startIndex) allArgs frame memory 0 [] plainThis]
+        simp only [thisArg, checkedValue, formValue, checkedAt, formedThis, Except.mapError,
+          Bind.bind, Except.bind, Pure.pure, Except.pure]
+      have step1 : step body (.ldarg (startIndex + 1)) (3 * startIndex + 1) allArgs frame
+          [.reference (.address this)] memory =
+          .ok (.next (3 * startIndex + 1 + 1)
+            [.scalar (.i64 word), .reference (.address this)] frame memory) := by
+        rw [step_ldarg_value_eq body (3 * startIndex + 1) allArgs frame memory
+          (startIndex + 1) [.reference (.address this)] plainWord]
+        simp only [wordArg, List.getElem_cons_zero, checkedValue, numericValue, ite_true,
+          Bind.bind, Except.bind, Pure.pure, Except.pure]
+      have step2 : step body (.stfld field) (3 * startIndex + 2) allArgs frame
+          [.scalar (.i64 word), .reference (.address this)] memory =
+          .ok (.next (3 * startIndex + 2 + 1) [] frame m1) := by
+        rw [step_stfld_value_i64_eq body (3 * startIndex + 2) allArgs frame memory field
+          (8 * startIndex) false shape word this []]
+        simp only [checkedAt, add8, written, Except.mapError, Bind.bind, Except.bind,
+          Pure.pure, Except.pure]
+      have readHead1 : read m1 { this with offset := this.offset + 8 * startIndex } 8 1 =
+          .ok (numberBytes word.toNat 8) := by
+        simpa only [len8] using write_readback _ _ _ _ _ written
+      have confined1 :
+          Confined [({ this with offset := this.offset + 8 * startIndex },
+            8 * (field :: rest).length)] memory m1 :=
+        Confined.write_within written ⟨_, List.mem_singleton_self _, rfl, Nat.le_refl _,
+          by simp only [len8, List.length_cons]; omega⟩
+      cases rest with
+      | nil =>
+        cases tailWords with
+        | cons _ _ => cases tailLen
+        | nil =>
+          have endPc : 3 * startIndex + 2 + 1 = 3 * total := by simp at fitsTotal; omega
+          have stepRet : step body .ret (3 * total) allArgs frame [] m1 =
+              .ok (.returned [] m1) := by
+            simp only [step_ret_eq, returnNarrow, returnFrom_none_eq, unspecifiedOperands,
+              List.take_nil, List.any_nil, Bool.false_eq_true, ite_false, returnsVoid,
+              List.length_nil, ite_true, List.mapM_nil, Bind.bind, Except.bind, Pure.pure,
+              Except.pure]
+          have ran : ∃ fuel result returned,
+              run program fuel callee (3 * startIndex) allArgs frame [] memory =
+                .ok (result, returned) ∧
+              (result = m1 ∧ returned = []) := by
+            refine run_next_exists _ found ld0 step0 ?_
+            refine run_next_exists _ found ldArg step1 ?_
+            refine run_next_exists _ found stf step2 ?_
+            rw [endPc]
+            exact run_return_exists (post := fun r v => r = m1 ∧ v = []) found retAt stepRet
+              rfl ⟨rfl, rfl⟩
+          obtain ⟨fuel, res, vals, ranOk, eqRes, eqVals⟩ := ran
+          rw [eqRes, eqVals] at ranOk
+          refine ⟨fuel, m1, ranOk, confined1, ?_⟩
+          simpa [sequentialWordBytes] using readHead1
+      | cons nextField moreFields =>
+        have nextStep := ih tailWords (startIndex + 1) m1 allocation (by simp) tailLen
+          (by simp at fitsTotal ⊢; omega) formed1 ready1 (fun i hi => by
+            obtain ⟨c0, c1, c2, sh, pw, wa⟩ := site (i + 1) (by simp at hi ⊢; omega)
+            have idx : startIndex + (i + 1) = startIndex + 1 + i := by omega
+            simp only [idx] at c0 c1 c2 sh pw wa
+            exact ⟨c0, c1, c2, sh, pw, wa⟩)
+        obtain ⟨tailFuel, final, tailRan, tailConfined, tailRead⟩ := nextStep
+        have ran : ∃ fuel result returned,
+            run program fuel callee (3 * startIndex) allArgs frame [] memory =
+              .ok (result, returned) ∧
+            (result = final ∧ returned = []) := by
+          refine run_next_exists _ found ld0 step0 ?_
+          refine run_next_exists _ found ldArg step1 ?_
+          refine run_next_exists _ found stf step2 ?_
+          have nextPc : 3 * startIndex + 2 + 1 = 3 * (startIndex + 1) := by omega
+          rw [nextPc]
+          exact ⟨tailFuel, final, [], tailRan, rfl, rfl⟩
+        obtain ⟨fuel, res, vals, ranOk, eqRes, eqVals⟩ := ran
+        rw [eqRes, eqVals] at ranOk
+        have tailWidened :
+            Confined [({ this with offset := this.offset + 8 * startIndex },
+              8 * (field :: nextField :: moreFields).length)] m1 final :=
+          tailConfined.widen_within fun entry member => by
+            have same := List.mem_singleton.mp member
+            subst same
+            exact ⟨_, List.mem_singleton_self _, rfl, by simp; omega, by simp; omega⟩
+        have headFinal : read final { this with offset := this.offset + 8 * startIndex } 8 1 =
+            .ok (numberBytes word.toNat 8) :=
+          tailConfined.read_apart formed1 readHead1 fun entry member => by
+            have same := List.mem_singleton.mp member
+            subst same
+            exact Or.inr (Or.inl (by simp; omega))
+        have widthEq : 8 + 8 * (nextField :: moreFields).length =
+            8 * (field :: nextField :: moreFields).length := by
+          simp only [List.length_cons]; omega
+        have slice1 := ready1.slice formed1 (8 * startIndex)
+          (8 * (field :: nextField :: moreFields).length) (by simp)
+          (by simp at fitsTotal ⊢; omega)
+        have combinedAccess :
+            access final { this with offset := this.offset + 8 * startIndex }
+              (8 + 8 * (nextField :: moreFields).length) 1 true = .ok () := by
+          rw [widthEq]
+          exact (tailConfined.access_write _ (formed1.access_bound slice1.access) _ 1).trans
+            slice1.access
+        have combinedRead := read_append (left := 8)
+          (right := 8 * (nextField :: moreFields).length) combinedAccess headFinal
+          (by simpa [Nat.add_assoc, show 8 * startIndex + 8 = 8 * (startIndex + 1) by omega]
+            using tailRead)
+        rw [widthEq] at combinedRead
+        exact ⟨fuel, final, ranOk, confined1.trans tailWidened, combinedRead⟩
+
+private theorem wordFieldsStoreCode_getElem? (fields : List CIL.Extraction.FieldRef)
+    (argStart i : Nat) (hi : i < fields.length) :
+    (wordFieldsStoreCode fields argStart)[3 * i]? = some (.ldarg 0) ∧
+    (wordFieldsStoreCode fields argStart)[3 * i + 1]? = some (.ldarg (argStart + i)) ∧
+    (wordFieldsStoreCode fields argStart)[3 * i + 2]? = some (.stfld fields[i]) := by
+  induction fields generalizing argStart i with
+  | nil => cases hi
+  | cons field rest ih =>
+    cases i with
+    | zero => simp [wordFieldsStoreCode]
+    | succ k =>
+      have hk : k < rest.length := Nat.lt_of_succ_lt_succ hi
+      obtain ⟨h0, h1, h2⟩ := ih (argStart + 1) k hk
+      have a0 : 3 * (k + 1) = 3 * k + 3 := by omega
+      have argEq : argStart + 1 + k = argStart + (k + 1) := by omega
+      simp only [wordFieldsStoreCode, a0, List.getElem?_cons_succ, List.getElem_cons_succ, ← argEq]
+      exact ⟨h0, h1, h2⟩
+
+/-- Any constructor matching `SequentialWordFields body fields` satisfies
+    `wordFieldsContract fields.length`. -/
+theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : CIL.Method}
+    {fields : List CIL.Extraction.FieldRef}
+    (found : program[callee]? = some body)
+    (witness : SequentialWordFields body fields) :
+    (wordFieldsContract fields.length).Holds program callee := by
+  rintro ⟨this, words⟩ memory ⟨sameLen, formed, writable⟩
+  dsimp only [wordFieldsContract] at sameLen writable
+  obtain ⟨allocation, ready⟩ := access_requirements writable
+  have formedThis := access_reference_valid _ _ _ _ _ writable
+  have checkedArgs :
+      ((wordFieldsContract fields.length).args (this, words)).mapM (checkedValue memory) =
+        .ok ((wordFieldsContract fields.length).args (this, words)) := by
+    simp only [wordFieldsContract, List.mapM_cons, checkedValue, formValue, checkedAt, formedThis,
+      Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    have scalarChecked : ∀ (ws : List CIL.W64),
+        (ws.map fun w => Value.scalar (.i64 w)).mapM (checkedValue memory) =
+          .ok (ws.map fun w => Value.scalar (.i64 w)) := by
+      intro ws
+      induction ws with
+      | nil => rfl
+      | cons w rest ih =>
+        simp [checkedValue, numericValue, ih, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    rw [scalarChecked]
+  have setup : enterFrame body ((wordFieldsContract fields.length).args (this, words)) memory =
+      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory) := by
+    simp only [enterFrame, witness.opaqueVectorLocals, makeSelectedLocals, List.isEmpty_nil,
+      ite_true, witness.localKinds, witness.locals, makeLocals, witness.parameterHomes,
+      makeParameterHomes, List.map_nil, Bind.bind, Except.bind, Pure.pure, Except.pure,
+      List.append_nil]
+  have retAt : body.code[3 * fields.length]? = some .ret := by
+    rw [witness.code, wordFieldsConstructorCode,
+      List.getElem?_append_right (by rw [wordFieldsStoreCode_length]; exact Nat.le_refl _),
+      wordFieldsStoreCode_length, Nat.sub_self]
+    rfl
+  obtain ⟨fuel, final, ran, confined, readback⟩ :=
+    run_wordFieldsStoreCode found rfl witness.plainThis retAt witness.returnsValue
+      witness.returnNarrow fields words 0 memory allocation witness.nonempty sameLen
+      (Nat.zero_add _) formed ready (fun i hi => by
+        obtain ⟨c0, c1, c2⟩ := wordFieldsStoreCode_getElem? fields 1 i hi
+        have lenStore := wordFieldsStoreCode_length fields 1
+        have b0 : body.code[3 * (0 + i)]? = some (.ldarg 0) := by
+          rw [witness.code, wordFieldsConstructorCode,
+            List.getElem?_append_left (by rw [lenStore]; omega)]
+          simpa using c0
+        have b1 : body.code[3 * (0 + i) + 1]? = some (.ldarg (0 + i + 1)) := by
+          rw [witness.code, wordFieldsConstructorCode,
+            List.getElem?_append_left (by rw [lenStore]; omega)]
+          simpa [Nat.add_comm 1 i] using c1
+        have b2 : body.code[3 * (0 + i) + 2]? = some (.stfld fields[i]) := by
+          rw [witness.code, wordFieldsConstructorCode,
+            List.getElem?_append_left (by rw [lenStore]; omega)]
+          simpa using c2
+        have argAt : ((wordFieldsContract fields.length).args (this, words))[0 + i + 1]? =
+            some (.scalar (.i64 (words[i]'(sameLen.symm ▸ hi)))) := by
+          simp [wordFieldsContract, List.getElem?_eq_getElem (sameLen.symm ▸ hi)]
+        exact ⟨b0, b1, b2, by simpa using witness.shapes i hi,
+          by simpa using witness.plainWords i hi, argAt⟩)
+  have sameThis : ({ this with offset := this.offset + 8 * 0 } : Reference) = this := by
+    cases this; simp
+  rw [sameThis] at confined readback
+  apply WP.adequate.mpr
+  refine invoke_exists_of_run found checkedArgs setup ?_
+  refine ⟨fuel, final, [], by simpa using ran, ?_, (), rfl, ?_⟩
+  · simpa [wordFieldsContract, leaveFrame] using confined
+  · simpa [wordFieldsContract, leaveFrame] using readback
+
+#print axioms sequentialWordBytes_length
+#print axioms wordFieldsContract_constructs
+#print axioms wordFieldsContract_holds
+
+open Lean Elab Tactic Meta in
+/-- Normalize `List.drop (List.length constructor.parameters) stack` in the continuation goal
+    produced by `cil_contract_construct` without unfolding the constructed value. -/
+elab "cil_normalize_construct_stack" : tactic => do
+  let goal ← getMainGoal
+  goal.withContext do
+    let target ← instantiateMVars (← goal.getType)
+    let normalized ← Meta.transform target (pre := fun e => do
+      if let some #[_, nExpr, listExpr] := argumentsOf? e ``List.drop 3 then
+        if let some count ← getNatValue? (← Meta.reduce nExpr) then
+          let mut cursor := listExpr
+          let mut ok := true
+          for _ in [:count] do
+            if let some #[_, _, tail] := argumentsOf? cursor ``List.cons 3 then
+              cursor := tail
+            else
+              ok := false
+              break
+          if ok then return .done cursor
+      return .continue)
+    unless normalized == target do
+      replaceMainGoal [← goal.replaceTargetDefEq normalized]
+
 /-- Apply a constructor contract at the fetched `newobj`, leaving `wellFormed`, the
-    `precondition` and the continuation. -/
+    `precondition` and the continuation (with `stack.drop` normalized). -/
 syntax "cil_contract_construct" term:max term:max term:max "[" term,* "]" : tactic
 
 macro_rules
@@ -214,6 +652,7 @@ macro_rules
         (repeat constructor) <;> rfl))
       (by intro _; rfl) (by intro _; rfl) ?precondition ?_
       (by simp [CIL.Safety.Value.hasUnspecified, CIL.Value.hasUnspecified, $[$facts:term],*])
+    all_goals try cil_normalize_construct_stack
     cil_name_obligations $holds))
 
 end CIL.Safety

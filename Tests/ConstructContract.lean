@@ -437,8 +437,57 @@ example (halfHolds : halfContract.Holds Extracted.program pair) : rootContract.H
 
 end Rejected
 
+/-- The library sequential word-field contract proves `Word`'s four-field constructor directly. -/
+theorem word_fields_library_holds :
+    (wordFieldsContract 4).Holds Extracted.program word :=
+  wordFieldsContract_holds (fields := [Extracted.limb0, Extracted.limb1, Extracted.limb2,
+    Extracted.limb3]) word.found
+    { nonempty := by decide
+      code := rfl
+      locals := rfl
+      localKinds := rfl
+      parameterHomes := rfl
+      opaqueVectorLocals := rfl
+      returnsValue := rfl
+      returnNarrow := rfl
+      shapes := fun i hi => by
+        have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by simp at hi; omega
+        rcases h with rfl | rfl | rfl | rfl <;> rfl
+      plainThis := rfl
+      plainWords := fun i hi => by
+        have h : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by simp at hi; omega
+        rcases h with rfl | rfl | rfl | rfl <;> rfl }
+
+/-- `ConstructStorage.store_output` writes constructed bytes to a caller output and closes the
+    temporary's frame with readback and confinement. -/
+theorem construct_store_output_round_trip {memory updated final : Memory}
+    {temporary output : Reference} {bytes : List (BitVec 8)}
+    (storage : ConstructStorage memory updated temporary 32)
+    (framed : Confined [(temporary, 32)] updated final)
+    (writable : access memory output 32 1 true = .ok ())
+    (old : output.allocation < memory.nextIdentity)
+    (sized : bytes.length = 32) :
+    ∃ stored,
+      write final output bytes 1 = .ok stored ∧
+      form final output = .ok output ∧
+      Confined [(output, 32)] memory
+        (leaveFrame ⟨memory.nextIdentity, [], [temporary.allocation], 0, []⟩ stored) ∧
+      read (leaveFrame ⟨memory.nextIdentity, [], [temporary.allocation], 0, []⟩ stored)
+        output 32 1 = .ok bytes :=
+  storage.store_output (frame := { activation := memory.nextIdentity, locals := [], owned := [] })
+    framed writable old sized (fun _ h => nomatch h)
+
+/-- `ConstructStorage.fresh_le` and `grown` expose allocation-identity bounds directly to `omega`. -/
+theorem construct_fresh_omega {memory updated : Memory} {temporary : Reference}
+    (storage : ConstructStorage memory updated temporary 32) :
+    memory.nextIdentity ≤ temporary.allocation ∧ memory.nextIdentity ≤ updated.nextIdentity :=
+  ⟨storage.fresh_le, storage.grown⟩
+
 #print axioms pair_holds
 #print axioms word_holds
+#print axioms word_fields_library_holds
+#print axioms construct_store_output_round_trip
+#print axioms construct_fresh_omega
 #print axioms root_holds
 #print axioms root_correct
 #print axioms Defaults.low_holds
