@@ -1464,12 +1464,6 @@ elab_rules : tactic
               | (refine Eq.trans (step_ldobj_primitive _ _ _ _ _ (by first | assumption | rfl) _) ?_
                  simp [transfer_scalar_reference_eq, transfer_scalar_readOnlyReference_eq,
                    cil_guard, cil_checked, $[$facts:term],*] <;> rfl)
-              | (refine Eq.trans (step_ldobj_vector16 _ _ _ _ _ (by first | assumption | rfl) _) ?_
-                 cil_checked_memory_by_equations [$[$facts:term],*])
-              | (refine Eq.trans (step_ldobj_vector32 _ _ _ _ _ (by first | assumption | rfl) _) ?_
-                 cil_checked_memory_by_equations [$[$facts:term],*])
-              | (refine Eq.trans (step_ldobj_vector64 _ _ _ _ _ (by first | assumption | rfl) _) ?_
-                 cil_checked_memory_by_equations [$[$facts:term],*])
               | exact step_ldobj_aggregate_of_snapshot _ _ _ _ _ false _
                   (by first | assumption | rfl) (by solve_by_elim only [$[$facts:term],*])
               | exact step_ldobj_aggregate_of_snapshot _ _ _ _ _ true _
@@ -1483,7 +1477,56 @@ elab_rules : tactic
                   (by first | assumption | rfl) _
               all_goals simp [cil_guard, cil_checked, $[$facts:term],*] <;> rfl)))
             return
-          catch _ => saved.restore
+          catch _ =>
+            saved.restore
+            -- Try vector `ldobj` only when a local hypothesis mentions `ValueShape.vector` or
+            -- the concrete target type reduces to a vector shape, so failing aggregate loads
+            -- (including ones with abstract `TypeExpr` variables) pay no extra defeq checks.
+            let ldType := op.getArg! 0
+            let hasVecHyp := (← getLCtx).any fun decl =>
+              !decl.isImplementationDetail &&
+                (decl.type.find? (·.isConstOf ``CIL.ValueShape.vector)).isSome
+            let vecWidth? : Option Nat ← if hasVecHyp then pure (some 0)
+              else if ldType.isFVar || ldType.isAppOf ``CIL.Extraction.TypeExpr.aggregate then
+                pure none
+              else do
+                let savedCheck ← saveState
+                try
+                  let shape ← whnf (mkApp2 (mkConst ``CIL.Method.valueShape) body ldType)
+                  let w? ← match shape.getAppFnArgs with
+                    | (``CIL.ValueShape.vector, #[w]) => getNatValue? (← whnf w)
+                    | _ => pure none
+                  savedCheck.restore
+                  pure w?
+                catch _ =>
+                  savedCheck.restore
+                  pure none
+            if let some vecWidth := vecWidth? then
+              let savedVec ← saveState
+              try
+                let tryArm (lemmaName : Name) : TacticM Unit := do
+                  let lemmaId := mkCIdent lemmaName
+                  evalTactic (← `(tactic| (
+                    refine Eq.trans ($lemmaId _ _ _ _ _ (by first | assumption | rfl) _) ?_
+                    cil_checked_memory_by_equations [$[$facts:term],*])))
+                match vecWidth with
+                | 16 => tryArm ``step_ldobj_vector16
+                | 32 => tryArm ``step_ldobj_vector32
+                | 64 => tryArm ``step_ldobj_vector64
+                | _ =>
+                  evalTactic (← `(tactic| (
+                    first
+                    | (refine Eq.trans (step_ldobj_vector16 _ _ _ _ _
+                         (by first | assumption | rfl) _) ?_
+                       cil_checked_memory_by_equations [$[$facts:term],*])
+                    | (refine Eq.trans (step_ldobj_vector32 _ _ _ _ _
+                         (by first | assumption | rfl) _) ?_
+                       cil_checked_memory_by_equations [$[$facts:term],*])
+                    | (refine Eq.trans (step_ldobj_vector64 _ _ _ _ _
+                         (by first | assumption | rfl) _) ?_
+                       cil_checked_memory_by_equations [$[$facts:term],*]))))
+                return
+              catch _ => savedVec.restore
         if op.isAppOfArity ``CIL.Instruction.stobj 1 then
           let saved ← saveState
           try
@@ -2567,6 +2610,20 @@ open Lean Elab Tactic Meta in
     in scope at offset 0 or a constant byte offset. -/
 private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : Expr)
     (stack : Array (Nat × Expr)) (facts : Array Term) : TacticM (Array Term) := do
+  -- Skip immediately when no `read` hypothesis or no `WellFormed`/`ValidCall` exists in scope.
+  let context ← getLCtx
+  let mut hasRead := false
+  let mut hasFormed := false
+  for decl in context do
+    if decl.isImplementationDetail then continue
+    let raw := decl.type.consumeMData
+    if !hasRead && (raw.hasMVar || (raw.find? (·.isConstOf ``CIL.Safety.read)).isSome) then
+      hasRead := true
+    if !hasFormed && (raw.hasMVar || raw.isAppOfArity ``Memory.WellFormed 1 ||
+        raw.isAppOfArity `CIL.Safety.ValidCall 3) then
+      hasFormed := true
+    if hasRead && hasFormed then break
+  unless hasRead && hasFormed do return facts
   let some (_, top) := stack[0]? | return facts
   let topW ← whnf top
   let some addrExpr :=
@@ -2722,6 +2779,11 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
   if !hasValidCall && operation != ``CIL.Instruction.initobj &&
       operation != ``CIL.Instruction.ldobj && operation != ``CIL.Instruction.call then
     return facts
+  if operation == ``CIL.Instruction.ldobj && !hasValidCall then
+    let hasWellFormed := (← getLCtx).any fun decl =>
+      !decl.isImplementationDetail &&
+        (decl.type.hasMVar || decl.type.consumeMData.isAppOfArity ``Memory.WellFormed 1)
+    unless hasWellFormed do return facts
   let some execution := (← instantiateMVars (← getMainTarget)).find?
       (·.isAppOfArity ``run 8) | return facts
   let #[program, _, methodIdx, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts

@@ -1089,6 +1089,35 @@ private partial def matchContractArgs (lhs rhs : Expr) : MetaM Unit := do
     for i in [:lhsArgs.size] do
       matchContractArgs lhsArgs[i]! rhsArgs[i]!
 
+open Lean Meta in
+/-- Close a precondition conjunct by `True.intro` or a matching local hypothesis, filtering by the
+    proposition or equality LHS head constant before running `isDefEq` so `access`/`read`/`form`
+    are never unfolded against unrelated equalities. -/
+private def closeConjunctByHead (mvar : MVarId) : MetaM Bool :=
+  mvar.withContext do
+    let target ← instantiateMVars (← mvar.getType)
+    let target := target.consumeMData
+    if target.isConstOf ``True then
+      mvar.assign (mkConst ``True.intro)
+      return true
+    let targetHead? := match target.eq? with
+      | some (_, lhs, _) => lhs.consumeMData.getAppFn.constName?
+      | none => target.getAppFn.constName?
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      let dType := (← instantiateMVars decl.type).consumeMData
+      let dHead? := match dType.eq? with
+        | some (_, lhs, _) => lhs.consumeMData.getAppFn.constName?
+        | none => dType.getAppFn.constName?
+      if targetHead?.isSome && dHead?.isSome && targetHead? != dHead? then
+        continue
+      let saved ← saveState
+      if ← isDefEq dType target then
+        mvar.assign decl.toExpr
+        return true
+      saved.restore
+    return false
+
 open Lean Elab Tactic Meta in
 /-- Apply a matching contract and expose its `CallResult` to the caller continuation. -/
 def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) : TacticM Unit := do
@@ -1167,6 +1196,8 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
             let subgoals ← Tactic.run permitted do
               let target ← instantiateMVars (← getMainTarget)
               let targetW ← whnf target
+              unless targetW.isAppOfArity ``And 2 do
+                throwError "Precondition is not a conjunction"
               replaceMainGoal [← (← getMainGoal).replaceTargetDefEq targetW]
               evalTactic (← `(tactic| repeat (apply And.intro)))
               let mut unsolved : List MVarId := []
@@ -1174,11 +1205,21 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                 setGoals [subgoal]
                 let savedSub ← saveState
                 try
-                  evalTactic (← `(tactic| (
-                    try dsimp only [Prod.fst, Prod.snd]
-                    first | assumption | trivial | (simp [$[$facts:term],*]; done))))
+                  let curTarget ← instantiateMVars (← subgoal.getType)
+                  if (curTarget.find? fun e =>
+                      e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
+                    evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
+                  let curGoal ← getMainGoal
+                  if ← closeConjunctByHead curGoal then
+                    continue
+                  if hadGhostMVar then
+                    evalTactic (← `(tactic| (
+                      first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))
+                  else
+                    throwError "Conjunct remained open"
                 catch _ =>
                   savedSub.restore
+                  if !hadGhostMVar then throwError "Conjunct remained open"
                   unsolved := unsolved ++ [subgoal]
               setGoals unsolved
             if subgoals.isEmpty || (hadGhostMVar && !(← instantiateMVars input).hasExprMVar) then

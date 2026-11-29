@@ -257,38 +257,43 @@ private def resolveKnownHome (kind value : Expr) (facts : Array Term) :
   let kindTerm ← PrettyPrinter.delab kind
   let valueTerm ← PrettyPrinter.delab value
   let storage ← Meta.whnf kind
-  let scalar ← Meta.whnf value
   let result ← if storage.isAppOf ``CIL.LocalKind.narrow then
       `(localResult $kindTerm $valueTerm) else pure valueTerm
-  -- Keep aggregate byte encodings (such as `numberBytes v.toNat 32`) opaque rather than
-  -- reducing `localNumber` or `byteNumber` in `whnf`.
+  -- Keep symbolic aggregate byte encodings (such as `numberBytes v.toNat 32`) opaque rather than
+  -- reducing `localNumber` or `byteNumber` in `whnf`. Concrete literals fall through to `rfl`.
   if let (``CIL.LocalKind.aggregate, #[_]) := storage.getAppFnArgs then
+    let scalar ← Meta.whnf value
     if let (``CIL.Value.aggregate, #[bytes]) := scalar.getAppFnArgs then
-      let bytesTerm ← PrettyPrinter.delab bytes
-      let numberTerm ← `(byteNumber $bytesTerm)
-      let fitsProof ← `(by
-        change localNumber $kindTerm (CIL.Value.aggregate $bytesTerm) = .ok $numberTerm
-        simp only [localNumber, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false,
-          numberBytes_length, $[$facts:term],*]
-        first | rfl | (simp only [ite_true]) | decide)
-      let saved ← saveState
-      let ok ← try
-          let _ ← Term.withoutErrToSorry <|
-            Term.elabTermEnsuringType fitsProof
-              (← Term.elabType (← `(localNumber $kindTerm $valueTerm = .ok $numberTerm)))
-          Term.synthesizeSyntheticMVarsNoPostponing
-          pure true
-        catch _ => pure false
-      saved.restore
-      if ok then return some (numberTerm, result, fitsProof)
-      return none
+      if bytes.hasFVar || (bytes.find? (·.isConstOf ``CIL.Safety.numberBytes)).isSome then
+        let bytesTerm ← PrettyPrinter.delab bytes
+        let numberTerm ← `(byteNumber $bytesTerm)
+        let fitsProof ← `(by
+          change localNumber $kindTerm (CIL.Value.aggregate $bytesTerm) = .ok $numberTerm
+          simp only [localNumber, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false,
+            numberBytes_length, $[$facts:term],*]
+          first | rfl | (simp only [ite_true]) | decide)
+        let saved ← saveState
+        let ok ← try
+            let _ ← Term.withoutErrToSorry <|
+              Term.elabTermEnsuringType fitsProof
+                (← Term.elabType (← `(localNumber $kindTerm $valueTerm = .ok $numberTerm)))
+            Term.synthesizeSyntheticMVarsNoPostponing
+            pure true
+          catch _ => pure false
+        saved.restore
+        if ok then return some (numberTerm, result, fitsProof)
+        return none
   let outcome ← Meta.whnf (mkApp2 (mkConst ``localNumber) kind value)
   match outcome.getAppFnArgs with
   | (``Except.ok, #[_, _, number]) =>
     let compact ← if number.hasFVar then pure number else Meta.reduce number
     return some (← PrettyPrinter.delab compact, result, ← `(rfl))
   | _ =>
+    let scalar ← Meta.whnf value
     let candidate? : Option Term ← match storage.getAppFnArgs, scalar.getAppFnArgs with
+      | (``CIL.LocalKind.aggregate, #[_]), (``CIL.Value.aggregate, #[bytes]) =>
+        let bytesTerm ← PrettyPrinter.delab bytes
+        pure (some (← `(byteNumber $bytesTerm)))
       | (``CIL.LocalKind.byte, #[]), (``CIL.Value.i32, #[bits]) =>
         let bitsTerm ← PrettyPrinter.delab bits
         pure (some (← `(($bitsTerm).toNat)))
