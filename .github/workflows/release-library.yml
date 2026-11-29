@@ -116,17 +116,14 @@ jobs:
         include:
           - rid: linux-x64
             os: ubuntu-26.04
-            shell: bash
             elan_archive: elan-x86_64-unknown-linux-gnu.tar.gz
             elan_sha256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
           - rid: win-x64
             os: windows-latest
-            shell: pwsh
             elan_archive: elan-x86_64-pc-windows-msvc.zip
             elan_sha256: fad2e980a191c15884cc1d80d170ffc5fa84f3774541020145b66d1a644c6111
           - rid: osx-arm64
             os: macos-latest
-            shell: bash
             elan_archive: elan-aarch64-apple-darwin.tar.gz
             elan_sha256: 7ad829861392c718dfebde3a83b5c8508df47be02af68894b094b0b3952616e5
     env:
@@ -189,20 +186,16 @@ jobs:
         id: lean
         timeout-minutes: 3
         continue-on-error: true
-        shell: ${{ matrix.shell }}
         run: lean --version && lake --version
       - name: Wait before retrying the Lean toolchain install
         if: steps.lean.outcome == 'failure'
-        shell: ${{ matrix.shell }}
         run: sleep 30
       - name: Retry Lean toolchain install
         if: steps.lean.outcome == 'failure'
         timeout-minutes: 3
-        shell: ${{ matrix.shell }}
         run: lean --version && lake --version
       - name: Prepare certified Lean library
         id: certify
-        shell: ${{ matrix.shell }}
         run: dotnet run --file scripts/PrepareLibrary.cs -- artifacts/certified-library
       - name: Package certified library release asset (Unix)
         if: runner.os != 'Windows'
