@@ -148,10 +148,14 @@ jobs:
           curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
             "https://github.com/leanprover/elan/releases/download/v4.2.4/$ELAN_ARCHIVE" \
             --output "$archive"
-          if command -v sha256sum >/dev/null 2>&1; then
-            echo "$ELAN_SHA256  $archive" | sha256sum --check --status
+          if command -v shasum >/dev/null 2>&1; then
+            actual="$(shasum -a 256 "$archive" | awk '{print $1}')"
           else
-            echo "$ELAN_SHA256  $archive" | shasum -a 256 --check --status
+            actual="$(sha256sum "$archive" | awk '{print $1}')"
+          fi
+          if [ "$actual" != "$ELAN_SHA256" ]; then
+            echo "elan SHA-256 mismatch: expected $ELAN_SHA256, got $actual" >&2
+            exit 1
           fi
           mkdir -p "$RUNNER_TEMP/elan-installer"
           tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
