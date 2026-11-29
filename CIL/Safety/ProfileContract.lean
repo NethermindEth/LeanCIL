@@ -143,8 +143,31 @@ theorem OutcomeContract.HoldsCLR.reprofile {Input Output : Type}
   rw [invoke_uniform_reprofile_fun program p q uniform agreement]
   exact holds
 
+/-- Reprofile a proved contract using kernel-checked boolean uniformity and profile agreement,
+    eliminating manual `∀ body ∈ program` and `ProfileAgreement` proofs. -/
+theorem MethodContract.Holds.reprofile_decided {Input Output : Type}
+    {c : MethodContract Input Output} {program : CIL.Program} {method : Nat}
+    (p q : CIL.FeatureProfile) (holds : c.Holds program method)
+    (uniform : program.all (fun body => body.profile == p) = true := by decide +kernel)
+    (agree : program.profilesAgreeBool p q = true := by decide +kernel) :
+    c.Holds (CIL.reprofile program q) method :=
+  holds.reprofile p (fun body member => beq_iff_eq.mp ((List.all_eq_true.mp uniform) body member))
+    (CIL.Program.ProfileAgreement.of_bool program p q agree)
+
+/-- Reprofile a proved outcome contract using kernel-checked boolean uniformity and agreement. -/
+theorem OutcomeContract.Holds.reprofile_decided {Input Output : Type}
+    {c : OutcomeContract Input Output} {program : CIL.Program} {method : Nat}
+    (p q : CIL.FeatureProfile) (holds : c.Holds program method)
+    (uniform : program.all (fun body => body.profile == p) = true := by decide +kernel)
+    (agree : program.profilesAgreeBool p q = true := by decide +kernel) :
+    c.Holds (CIL.reprofile program q) method :=
+  holds.reprofile p (fun body member => beq_iff_eq.mp ((List.all_eq_true.mp uniform) body member))
+    (CIL.Program.ProfileAgreement.of_bool program p q agree)
+
 #print axioms invoke_uniform_reprofile_fun
 #print axioms MethodContract.Holds.reprofile
+#print axioms MethodContract.Holds.reprofile_decided
+#print axioms OutcomeContract.Holds.reprofile_decided
 #print axioms MethodContract.Holds.reprofile_statics
 #print axioms OutcomeContract.Holds.reprofile
 #print axioms OutcomeContract.Holds.reprofile_statics

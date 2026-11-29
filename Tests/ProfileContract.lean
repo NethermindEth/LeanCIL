@@ -1,4 +1,5 @@
 import CIL.Safety.ProfileContract
+import CIL.Safety.ProgramClosure
 import Tests.Support
 import Tests.Support.IntrinsicMethods
 
@@ -212,5 +213,43 @@ theorem intrinsic_disagrees : ¬ intrinsicProgram.ProfileAgreement avx512Profile
 #guard_msgs in #print axioms intrinsic_check_rejects
 /-- info: 'Tests.ProfileContract.intrinsic_disagrees' depends on axioms: [propext] -/
 #guard_msgs in #print axioms intrinsic_disagrees
+
+/-- `cil_profile_agreement` derives `ProfileAgreement` by kernel reduction. -/
+theorem intrinsic_agrees_tactic : intrinsicProgram.ProfileAgreement avx512Profile
+    { avx512Profile with vector256Accelerated := false } := by
+  cil_profile_agreement
+
+/-- `MethodContract.Holds.reprofile_decided` transports a contract in one line via
+    `decide +kernel`. -/
+theorem avx512_reprofile_decided : avx2Contract.Holds (reprofile program avx512Profile) 0 :=
+  avx2_holds.reprofile_decided avx2Profile avx512Profile
+
+/-- A leaf helper transfers to another program at a different index by body equality alone. -/
+theorem leaf_body_reused (other : CIL.Method) :
+    avx2Contract.Holds [other, program[0]'(by decide)] 1 :=
+  avx2_holds.of_leaf_body (sourceIndex := 0) (targetIndex := 1) rfl rfl rfl
+
+/-- Local link hypotheses are found by stepping without naming method indices. -/
+theorem index_independent_local_link (body : CIL.Method) (memory : CIL.Safety.Memory)
+    (frame : Frame) (callee : Nat)
+    (codeAt0 : body.code[0]? = some (.call (Tests.supportedGetter "X86.Avx2")))
+    (linkAt0 : body.linkAt 0 = some (.direct callee))
+    (calleeHolds : avx2Contract.Holds [body] callee)
+    (codeAt1 : body.code[1]? = some .ret)
+    (retFlag : body.returnsValue = true)
+    (noNarrow : body.returnNarrow = none) :
+    WP (Execution (fun fuel => run [body] fuel 0 0 [] frame [] memory))
+      (fun (_, values) => values = [.scalar (.i32 1)]) := by
+  have found : ([body] : CIL.Program)[0]? = some body := rfl
+  cil_contract_steps [found, codeAt0, codeAt1, retFlag, noNarrow, calleeHolds, avx2Contract]
+  have hOut : output = [.scalar (.i32 1)] := call.post
+  rw [hOut]
+  cil_contract_steps [found, codeAt1, retFlag, noNarrow]
+  rfl
+
+#print axioms intrinsic_agrees_tactic
+#print axioms avx512_reprofile_decided
+#print axioms leaf_body_reused
+#print axioms index_independent_local_link
 
 end Tests.ProfileContract

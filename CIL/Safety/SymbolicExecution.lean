@@ -1259,7 +1259,8 @@ private partial def exposeStackSpine (stack : Expr) : MetaM Expr := withIncRecDe
   return mkApp withHead (← exposeStackSpine tail)
 
 open Lean Elab Tactic Meta in
-/-- A caller's equation for the exact link or model lookup of the current instruction. -/
+/-- A caller's equation (in `facts` or local context) for the exact link or model lookup of the
+    current instruction. -/
 private def suppliedReadFact? (read : Expr) (facts : Array Term) : TacticM (Option Expr) := do
   for fact in facts do
     if ← suppliedFactSatisfies fact fun type => do
@@ -1268,14 +1269,22 @@ private def suppliedReadFact? (read : Expr) (facts : Array Term) : TacticM (Opti
       withNewMCtxDepth <| withDefault <| isDefEq lhs read
     then
       return some (← Term.withoutErrToSorry (Term.elabTerm fact none))
+  for declaration in ← getLCtx do
+    if declaration.isImplementationDetail then continue
+    let type := (← instantiateMVars declaration.type).consumeMData
+    let some (_, lhs, _) := type.eq? | continue
+    unless lhs.getAppFn == read.getAppFn do continue
+    if ← withNewMCtxDepth <| withDefault <| isDefEq lhs read then
+      return some declaration.toExpr
   return none
 
 open Lean Elab Tactic Meta in
 /-- A proof of `body.linkAt pc = link`, the link a call-family step reads, with `link` a
     constructor: a literal body's by evaluation, a named body's by its `@[cil_code]` fact and link
-    definition, and a named body without one by evaluating its table. Nothing when none decides
-    it, so a caller's fact must. -/
-def stepLinkFact? (body pc : Expr) (facts : Array Term := #[]) : TacticM (Option Expr) := withMainContext do
+    definition (including through a `bind_method` alias), and a named body without one by
+    evaluating its table or reading a matching local/supplied fact. -/
+def stepLinkFact? (body pc : Expr) (facts : Array Term := #[]) : TacticM (Option Expr) :=
+    withMainContext do
   let read := mkApp2 (mkConst ``CIL.Method.linkAt) body pc
   let byEvaluation (link : Expr) : TacticM Expr := do
     mkExpectedTypeHint (← mkEqRefl read) (← mkEq read link)
@@ -1288,13 +1297,24 @@ def stepLinkFact? (body pc : Expr) (facts : Array Term := #[]) : TacticM (Option
   if link.isAppOfArity ``Option.some 2 || link.isAppOfArity ``Option.none 1 then
     -- A fact proved by `rfl` rewrites without a proof term; the hint restores the read it states.
     return some (← mkExpectedTypeHint (← result.getProof) (← mkEq read result.expr))
+  -- Unfold a single `bind_method` alias (`def alias := Extracted.methodN`) to reach its `cil_code`
+  -- link facts without depending on the method index in user code.
+  if let some bodyName := (← instantiateMVars body).constName? then
+    if let some (.defnInfo info) := (← getEnv).find? bodyName then
+      if info.value.isConst then
+        let aliased := mkApp2 (mkConst ``CIL.Method.linkAt) info.value pc
+        let (aliasResult, _) ← simp aliased ctx simprocs
+        let aliasLink ← whnfR aliasResult.expr
+        if aliasLink.isAppOfArity ``Option.some 2 || aliasLink.isAppOfArity ``Option.none 1 then
+          return some (← mkExpectedTypeHint (← aliasResult.getProof)
+            (← mkEq read aliasResult.expr))
   -- Facts cover every extracted call site, so only a hand-written table is evaluated here.
   let link ← withDefault <| whnf read
   match_expr link with
   | Option.none _ => return some (← byEvaluation link)
   | Option.some _ value =>
     let value ← withDefault <| whnf value
-    unless value.getAppFn.isConst do return none
+    unless value.getAppFn.isConst do return ← suppliedReadFact? read facts
     return some (← byEvaluation (mkApp2 (mkConst ``Option.some [Level.zero])
       (mkConst ``CIL.Link) value))
   | _ => suppliedReadFact? read facts
@@ -1307,19 +1327,29 @@ def statesNone (fact : Expr) : MetaM Bool :=
 
 open Lean Elab Tactic Meta in
 /-- The runtime model of a call of `method` in `body` as a fact: the `cil_runtime_models` fact
-    of a named body, or the table's evaluation for a literal one, which may give no model. Nothing
-    when neither decides it. -/
-def stepModelFact? (body method : Expr) (opcode := ``CIL.CallOpcode.call) (facts : Array Term := #[]) :
-    TacticM (Option Expr) := withMainContext do
+    of a named body, a matching local/supplied fact, or direct evaluation of `runtimeModel` when
+    no pre-generated `methodN_modelK` theorem is in scope. -/
+def stepModelFact? (body method : Expr) (opcode := ``CIL.CallOpcode.call)
+    (facts : Array Term := #[]) : TacticM (Option Expr) := withMainContext do
   let read := mkApp3 (mkConst ``CIL.Extraction.runtimeModel)
     (mkApp (mkConst ``CIL.Method.environment) body) (mkConst opcode) method
   let normalize ← `(tactic| simp only [cil_code, CIL.Safety.reduceRuntimeModel])
   let { ctx, simprocs, .. } ← mkSimpContext normalize (eraseLocal := false)
   let (result, _) ← simp read ctx simprocs
   let model ← whnfR result.expr
-  unless model.isAppOfArity ``Option.some 2 || model.isAppOfArity ``Option.none 1 do
-    return ← suppliedReadFact? read facts
-  return some (← mkExpectedTypeHint (← result.getProof) (← mkEq read result.expr))
+  if model.isAppOfArity ``Option.some 2 || model.isAppOfArity ``Option.none 1 then
+    return some (← mkExpectedTypeHint (← result.getProof) (← mkEq read result.expr))
+  if let some supplied ← suppliedReadFact? read facts then return some supplied
+  let evaluated ← withDefault <| whnf read
+  match_expr evaluated with
+  | Option.none _ =>
+    return some (← mkExpectedTypeHint (← mkEqRefl read) (← mkEq read evaluated))
+  | Option.some _ value =>
+    let value ← withDefault <| whnf value
+    unless value.getAppFn.isConst do return none
+    let rhs := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``CIL.RuntimeModel) value
+    return some (← mkExpectedTypeHint (← mkEqRefl read) (← mkEq read rhs))
+  | _ => return none
 
 /-- Opcodes whose step reads the body's link at the step's pc. -/
 def linkedOpcodes : List Lean.Name :=
