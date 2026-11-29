@@ -44,6 +44,27 @@ using (var pinned = new PinnedMetadata(Assembly.LoadFrom(ExtractorPath), assembl
     {
         Console.WriteLine("PASS rejected foreign generic parameter owner");
     }
+
+    var spanType = module.GetType("Examples.SpanHelpers").Methods
+        .Single(method => method.Name == "Count").Parameters[0].ParameterType;
+    foreach (var (typeName, methodName) in new[]
+    {
+        ("ContractMethodMetadata", "OpenType"), ("ContractType", "Read")
+    })
+    {
+        var reader = specialization.Assembly.GetType("Nethermind.LeanCIL." + typeName)!
+            .GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
+        try
+        {
+            reader.Invoke(null, [spanType]);
+            throw new InvalidOperationException("Imported span signature was accepted by " + typeName);
+        }
+        catch (TargetInvocationException error) when (error.InnerException is InvalidDataException invalid &&
+            invalid.Message.Contains("Unsupported imported signature type", StringComparison.Ordinal))
+        {
+            Console.WriteLine("PASS imported span signature remains rejected by " + typeName);
+        }
+    }
 }
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.SymbolicExecution");
 var evidence = new GeneratedEvidence(root);
@@ -148,6 +169,52 @@ foreach (var (name, result) in spanCases)
     var proofPath = Path.Combine(root, name + ".lean");
     File.WriteAllText(proofPath, proof);
     evidence.Add(proofPath, "PASS generic span member call: " + name);
+}
+
+var spanEntries = new (string Name, string Selector, string[] Arguments, string Values, string Result)[]
+{
+    ("MethodSpanEntry", "Examples.SpanHelpers::First(System.ReadOnlySpan`1<T>&)",
+        ["System.UInt64"], ".bufferSpan ⟨.address ⟨0, 0⟩, 4, 8, false⟩", ".scalar (.i64 " + Word(0) + ")"),
+    ("OwnerSpanEntry", "Examples.OwnerHelper`1::First(System.ReadOnlySpan`1<T>)",
+        ["System.UInt64"], ".bufferSpan ⟨.address ⟨0, 0⟩, 4, 8, false⟩", ".scalar (.i64 " + Word(0) + ")"),
+    ("NestedSpanEntry", "Examples.OwnerOuter`1/Inner`1::First(System.ReadOnlySpan`1<U>)",
+        ["System.UInt32", "System.UInt64"], ".bufferSpan ⟨.address ⟨0, 0⟩, 4, 8, false⟩",
+        ".scalar (.i64 " + Word(0) + ")"),
+    ("SpanReturnEntry", "Examples.SpanHelpers::Tail(System.ReadOnlySpan`1<T>)",
+        ["System.UInt64"], ".bufferSpan ⟨.address ⟨0, 0⟩, 4, 8, false⟩",
+        ".bufferSpan ⟨.address ⟨0, 8⟩, 3, 8, false⟩"),
+    ("ClosedStructSpanEntry", "Examples.OwnerHelper`1::CopyFirst(System.ReadOnlySpan`1<byte>,System.Span`1<byte>)",
+        ["Examples.PackedLeaf"],
+        ".bufferSpan ⟨.address ⟨0, 0⟩, 1, 1, false⟩, .bufferSpan ⟨.address ⟨0, 16⟩, 1, 1, true⟩",
+        ".scalar (.i32 1)")
+};
+foreach (var (name, selector, arguments, values, result) in spanEntries)
+{
+    var output = Path.Combine(root, name);
+    Run(["dotnet", ExtractorPath, "extract", assembly, selector, output,
+        .. arguments.SelectMany(argument => new[] { "--type-argument", argument })]);
+    var source = File.ReadAllText(Path.Combine(output, "Extracted.lean"));
+    var proofPath = Path.Combine(root, name + ".lean");
+    File.WriteAllText(proofPath, source + spanMemory + $$"""
+
+        /-- A directly selected closed generic span entry executes with the supplied caller views. -/
+        theorem generic_span_entry :
+            (CIL.Safety.invoke Extracted.program 64 0 [{{values}}]
+              spanMemory).map Prod.snd = .ok [{{result}}] := by rfl
+        #print axioms generic_span_entry
+        """);
+    if (name == "ClosedStructSpanEntry")
+    {
+        File.AppendAllText(proofPath, $$"""
+
+            /-- The mutable span receives the source byte, replacing its original byte at offset 16. -/
+            theorem generic_span_write :
+                (CIL.Safety.invoke Extracted.program 64 0 [{{values}}]
+                  spanMemory).map (fun result => result.1.cells 0 16) = .ok ⟨0, true⟩ := by rfl
+            #print axioms generic_span_write
+            """);
+    }
+    evidence.Add(proofPath, "PASS closed generic span entry: " + name);
 }
 
 // Forged call targets must fail instantiation itself, not a later obligation.
