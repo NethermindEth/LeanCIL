@@ -569,10 +569,14 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
           pure (some (declaration.toExpr, entered, slots))
         else if let some #[entered, _, _, slots] :=
             argumentsOf? type ``CompleteWritableHomes 4 then
-          pure (some (← mkAppM ``CompleteWritableHomes.writable #[declaration.toExpr],
-            entered, slots))
+          if slots.consumeMData.isAppOf ``List.cons then
+            pure (some (← mkAppM ``CompleteWritableHomes.writable #[declaration.toExpr],
+              entered, slots))
+          else pure none
         else if let some #[entered, _, _, slots] := argumentsOf? type ``NumericHomes 4 then
-          pure (some (← mkAppM ``NumericHomes.writable #[declaration.toExpr], entered, slots))
+          if slots.consumeMData.isAppOf ``List.cons then
+            pure (some (← mkAppM ``NumericHomes.writable #[declaration.toExpr], entered, slots))
+          else pure none
         else pure none
       if let some (writableProof, entered, slots) := concreteWritable? then
         if ← withNewMCtxDepth (isDefEq slots locals) then
@@ -854,7 +858,9 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
   preserveSnapshotAccess scope written
   if automatic then
     withMainContext do
-      let writtenExpr ← Term.elabTerm written none
+      let writtenExpr ← match (← getLCtx).findFromUserName? written.getId with
+        | some decl => pure decl.toExpr
+        | none => Term.elabTerm written none
       let eqNext ← mkAppM ``write_nextIdentity #[writtenExpr]
       let symEq ← mkEqSymm eqNext
       let grown ← mkAppM ``Nat.le_of_eq #[symEq]

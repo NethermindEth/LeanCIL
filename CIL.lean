@@ -195,6 +195,7 @@ import CIL.Safety.SegmentContract
 import CIL.Safety.LocalCalls
 import CIL.Safety.EntryBinding
 import CIL.Runtime.EntryContract
+import CIL.Extraction.GateComparison
 
 /-!
 # LeanCIL

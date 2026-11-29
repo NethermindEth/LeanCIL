@@ -146,14 +146,20 @@ included.
 
 `program` compares the variant with production or the selected `programOf` variant on the same
 profile. For each method in program order, the gate compares its original and specialized raw
-body and the complete decoded method, including layouts, links, locals and static field sites.
-The raw body comparison ignores the method's own token and declaring owner. In an extraction of
-several methods, a CoreLib constructor row that an exception construction appends after the local
-methods compares by its CoreLib definition and its decoded method, and a row where the other
-program has a local method gives `different`. The gate compares
+body and the complete decoded method, including computed layouts, links, locals and static field
+sites. The comparison ignores packaging metadata that execution semantics do not read: each
+method's own metadata token, declaring owner, visibility and implementation flags (such as
+`AggressiveInlining`), callee tokens and local callee names at sites whose link targets a method
+within the compared program (or that decode to `unadmitted` under the profile), the tested
+assembly's scope and version, program-wide static-field identity hashes (retaining exact aliasing
+between sites), and struct layout declarations that do not change computed field offsets, sizes,
+alignments, storage types or `byRefLike` (such as `Sequential` vs `Explicit` layout kind and
+interface lists). In an extraction of several methods, a CoreLib constructor row that an exception
+construction appends after the local methods compares by its CoreLib definition and its decoded
+method, and a row where the other program has a local method gives `different`. The gate compares
 method signatures separately. Equal bodies and signatures give `same`. A signature change alone
-gives `renamed`, and a body or layout change gives `different`. A mismatch stops the variant at
-`program comparison` before proof checking.
+gives `renamed`, and a body or computed layout change gives `different`. A mismatch stops the
+variant at `program comparison` before proof checking.
 
 A template is a text file under `proofRoot`, or the name of a `templates` entry, whose `values`
 the use's own `values` replace name by name. A `template` string that names an entry refers to

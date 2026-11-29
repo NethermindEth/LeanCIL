@@ -434,6 +434,26 @@ theorem mixed_frame_setup (body : CIL.Method)
     rfl
   exact ⟨frame, result, setup, homes, below, formed⟩
 
+/-- An empty kind and slot list trivially has every kind backed by a byte slot. -/
+theorem CompleteWritableHomes.allByteSlots_nil :
+    ∀ (index : Nat) (kind : CIL.LocalKind), ([] : List CIL.LocalKind)[index]? = some kind →
+      ∃ reference : Reference, ([] : List LocalSlot)[index]? = some (.bytes kind reference) := by
+  intro _ _ h; cases h
+
+/-- Prepending a matching byte slot preserves that every kind is backed by a byte slot. -/
+theorem CompleteWritableHomes.allByteSlots_cons (kind : CIL.LocalKind) (reference : Reference)
+    {kinds : List CIL.LocalKind} {slots : List LocalSlot}
+    (tail : ∀ (index : Nat) (k : CIL.LocalKind), kinds[index]? = some k →
+      ∃ r : Reference, slots[index]? = some (.bytes k r)) :
+    ∀ (index : Nat) (k : CIL.LocalKind), (kind :: kinds)[index]? = some k →
+      ∃ r : Reference, (LocalSlot.bytes kind reference :: slots)[index]? = some (.bytes k r) := by
+  intro index k h
+  cases index with
+  | zero => cases h; exact ⟨reference, rfl⟩
+  | succ index => exact tail index k h
+
+#print axioms CompleteWritableHomes.allByteSlots_nil
+#print axioms CompleteWritableHomes.allByteSlots_cons
 #print axioms make_fitting_any_local
 #print axioms make_mixed_locals
 #print axioms mixed_frame_setup

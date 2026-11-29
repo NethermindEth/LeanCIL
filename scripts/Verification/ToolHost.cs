@@ -40,18 +40,25 @@ partial class Program
 
     static void LogAuditFused(bool? fused, string[] modules) { }
 
-    // A failed download never becomes a cache entry. The package-pinned archive digest is checked
-    // before extraction, then the producer manifest and full kernel replay authorize local reuse.
+    // A failed download never becomes a cache entry. The pinned archive digest (from the package-bundled
+    // descriptor or LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR) is checked before extraction, then the producer
+    // manifest and full kernel replay authorize local reuse.
     bool DownloadReleasedLibrary(string cached, string key)
     {
-        var descriptor = Path.Combine(Root, $"certified-library-release.{RuntimeInformation.RuntimeIdentifier}.json");
-        if (!File.Exists(descriptor)) return false;
+        var (descriptor, explicitDescriptor) = ResolveReleaseDescriptor(Root,
+            RuntimeInformation.RuntimeIdentifier,
+            Environment.GetEnvironmentVariable("LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR"));
+        if (descriptor is null || (!explicitDescriptor && !File.Exists(descriptor))) return false;
         var staging = cached + ".download-" + Guid.NewGuid().ToString("N");
         var archive = staging + ".zip";
         try
         {
+            if (!File.Exists(descriptor))
+                throw new FileNotFoundException("Certified library descriptor not found: " + descriptor);
             var asset = JsonSerializer.Deserialize<CertifiedReleaseAsset>(File.ReadAllBytes(descriptor));
-            if (asset is null || !ValidReleaseAsset(asset, key)) return false;
+            if (asset is null || !ValidReleaseAsset(asset, key))
+                throw new InvalidDataException(
+                    "Certified library descriptor does not match this runtime or library key");
             Console.Error.WriteLine("Downloading certified Lean verification library");
             using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(3) };
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));

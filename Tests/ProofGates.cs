@@ -689,6 +689,134 @@ NoRejectedCertificates(variantRows);
 Console.WriteLine("PASS a bound Rent compares its CoreLib rows, certifies a new message and refutes a null return");
 Console.WriteLine("PASS an unchanged Second certifies and an addition in place of its subtraction is refuted");
 
+// Reduced fixtures with shifted callee tokens, sequential vs explicit layout with identical computed
+// offsets, stripped interfaces, changed method impl flags and different assembly version/name must
+// match production semantically (`same` or `renamed`), while callee body or layout changes stay `different`.
+var semanticDir = Path.Combine(directory, "Semantic");
+var semanticProd = Path.Combine(semanticDir, "Prod");
+var semanticFix = Path.Combine(semanticDir, "Fixture");
+Directory.CreateDirectory(semanticProd);
+Directory.CreateDirectory(semanticFix);
+File.WriteAllText(Path.Combine(semanticProd, "SemanticProd.csproj"), """
+    <Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Optimize>true</Optimize>
+        <AssemblyVersion>2.3.4.5</AssemblyVersion>
+      </PropertyGroup>
+    </Project>
+    """);
+File.WriteAllText(Path.Combine(semanticProd, "Pair.cs"), """
+    using System.Runtime.CompilerServices;
+    using System.Runtime.InteropServices;
+    public interface IExtraMarker { }
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    public struct Pair : IExtraMarker
+    {
+        [FieldOffset(0)] public ulong Low;
+        [FieldOffset(8)] public ulong High;
+        public static ulong Pad1(ulong x) => x;
+        public static ulong Pad2(ulong x) => x;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Combine(in Pair value) => SetSum(value.Low, value.High);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ulong SetSum(ulong a, ulong b) => unchecked(a + b);
+    }
+    """);
+File.WriteAllText(Path.Combine(semanticFix, "SemanticFixture.csproj"), """
+    <Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Optimize>true</Optimize>
+        <AssemblyVersion>0.0.0.0</AssemblyVersion>
+        <DefineConstants>$(DefineConstants);$(SemanticCase)</DefineConstants>
+      </PropertyGroup>
+    </Project>
+    """);
+File.WriteAllText(Path.Combine(semanticFix, "Pair.cs"), """
+    using System.Runtime.CompilerServices;
+    using System.Runtime.InteropServices;
+    #if ChangedLayout
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    public struct Pair
+    {
+        [FieldOffset(0)] public ulong Low;
+        [FieldOffset(16)] public ulong High;
+        public static ulong Combine(in Pair value) => SetSum(value.Low, value.High);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ulong SetSum(ulong a, ulong b) => unchecked(a + b);
+    }
+    #else
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Pair
+    {
+        public ulong Low;
+        public ulong High;
+    #if RenamedCallee
+        public static ulong Combine(in Pair value) => AddLimbs(value.Low, value.High);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ulong AddLimbs(ulong a, ulong b) => unchecked(a + b);
+    #elif ChangedCallee
+        public static ulong Combine(in Pair value) => SetSum(value.Low, value.High);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ulong SetSum(ulong a, ulong b) => a ^ b;
+    #else
+        public static ulong Combine(in Pair value) => SetSum(value.Low, value.High);
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ulong SetSum(ulong a, ulong b) => unchecked(a + b);
+    #endif
+    }
+    #endif
+    """);
+var semanticManifest = Path.Combine(directory, "semantic-gates.json");
+var semanticResults = Path.Combine(directory, "semantic-results.json");
+File.WriteAllText(semanticManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = "Package", outputRoot = "SemanticOutputs", generatedRoot = "SemanticGenerated",
+    projects = new Dictionary<string, object>
+    {
+        ["prod"] = new { path = "Semantic/Prod/SemanticProd.csproj", assembly = "SemanticProd.dll",
+            properties = new Dictionary<string, string> { ["Configuration"] = "Release" } },
+        ["fixture"] = new { path = "Semantic/Fixture/SemanticFixture.csproj", assembly = "SemanticFixture.dll",
+            properties = new Dictionary<string, string> { ["Configuration"] = "Release" } }
+    },
+    gates = new object[]
+    {
+        new
+        {
+            name = "pair", build = new { project = "prod" }, method = "Pair::Combine(Pair&)",
+            profiles = scalar, proof = "Trivial.lean", theorem = "Trivial.holds",
+            variants = new object[]
+            {
+                new { name = "same-metadata", build = new { project = "fixture",
+                        properties = new Dictionary<string, string> { ["SemanticCase"] = "SameMetadata" } },
+                    expect = "unchanged", program = "same" },
+                new { name = "renamed-callee", build = new { project = "fixture",
+                        properties = new Dictionary<string, string> { ["SemanticCase"] = "RenamedCallee" } },
+                    expect = "unchanged", program = "renamed" },
+                new { name = "changed-callee", build = new { project = "fixture",
+                        properties = new Dictionary<string, string> { ["SemanticCase"] = "ChangedCallee" } },
+                    expect = "unchanged", program = "different" },
+                new { name = "changed-layout", build = new { project = "fixture",
+                        properties = new Dictionary<string, string> { ["SemanticCase"] = "ChangedLayout" } },
+                    expect = "unchanged", program = "different" }
+            }
+        }
+    }
+}));
+var semanticRun = Execute([.. cli, "gates", semanticManifest, "--results", semanticResults]);
+Expect(semanticRun.Code == 0, "Semantic program comparison gate failed:\n" + semanticRun.Output);
+var semanticRows = JsonDocument.Parse(File.ReadAllText(semanticResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().ToArray();
+foreach (var variantName in new[] { "same-metadata", "renamed-callee", "changed-callee", "changed-layout" })
+{
+    var variantRow = Row(semanticRows, variantName, gate: "pair");
+    Expect(Text(variantRow, "status") == "unchanged" && Text(variantRow, "program") == "passed",
+        $"Semantic program variant {variantName} did not classify as expected", variantRow);
+}
+Console.WriteLine("PASS program comparison ignores callee tokens, layout kind, interfaces, " +
+    "impl flags and assembly version");
+
 static void CheckContractSpineScaling()
 {
     const int shortSpine = 2_000;

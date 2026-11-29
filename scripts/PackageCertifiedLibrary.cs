@@ -10,9 +10,22 @@
 using System.IO.Compression;
 using System.Text.Json;
 
+if (args is ["--key"])
+{
+    using var probe = new Program();
+    var (probeKey, _) = probe.LibraryIdentity(CommonInputs(libraryOnly: true));
+    var probeRuntime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+    var probeTag = MainReleaseTag(probeKey);
+    Console.WriteLine($"library-key={probeKey}");
+    Console.WriteLine($"runtime={probeRuntime}");
+    Console.WriteLine($"release-tag={probeTag}");
+    Console.WriteLine($"archive-name={ReleaseAssetName(probeRuntime, probeKey)}");
+    Console.WriteLine($"descriptor-name={ReleaseDescriptorName(probeRuntime)}");
+    return;
+}
 if (args is not [_, _, _, _])
-    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs <certified-directory> " +
-        "<trusted-manifest-sha256> <release-tag> <output-directory>");
+    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs --key | " +
+        "<certified-directory> <trusted-manifest-sha256> <release-tag> <output-directory>");
 var directory = Path.GetFullPath(args[0]);
 var digest = args[1];
 var tag = args[2];
@@ -27,7 +40,7 @@ if (verifier.ReplayPreparedLibrary(directory, digest) is null)
     throw new InvalidDataException("Release input does not match the authenticated producer or current sources");
 Directory.CreateDirectory(output);
 var archive = Path.Combine(output, archiveName);
-var descriptor = Path.Combine(output, $"certified-library-release.{runtime}.json");
+var descriptor = Path.Combine(output, ReleaseDescriptorName(runtime));
 if (File.Exists(archive) || File.Exists(descriptor))
     throw new IOException("Release output already exists");
 var staged = Path.Combine(Path.GetTempPath(), "leancil-release-check-" + Guid.NewGuid().ToString("N"));
