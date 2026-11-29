@@ -306,7 +306,8 @@ theorem ValidCall.input_vector128_pack_read {memory : Memory} {inputs outputs : 
     (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
     (sized : input.width = 16) :
     read memory input.reference 16 1 =
-      .ok (numberBytes (CIL.Vector.pack128 (input.word memory 0) (input.word memory 8)).toNat 16) := by
+      .ok (numberBytes
+        (CIL.Vector.pack128 (input.word memory 0) (input.word memory 8)).toNat 16) := by
   rw [input.pack128_eq_ofNat memory sized]
   exact call.input_vector128_read input member sized
 
@@ -350,5 +351,64 @@ theorem ValidCall.initobj_output {memory : Memory} {inputs outputs : List Argume
   exact ⟨after, stepped, written, readback, call.after_write written⟩
 
 #print axioms ValidCall.initobj_output
+
+/-- Storing `bytes` at `offset` within a valid output view preserves `ValidCall` and provides
+    the `add`, `write`, and `read` equations for displaced `stobj` and `stind` stepping. -/
+theorem ValidCall.store_bytes {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (offset : Nat) (bytes : List (BitVec 8)) (nonempty : 0 < bytes.length)
+    (within : offset + bytes.length ≤ output.width) :
+    ∃ after,
+      add memory output.reference 1 (BitVec.ofNat 64 offset) =
+        .ok { output.reference with offset := output.reference.offset + offset } ∧
+      write memory { output.reference with offset := output.reference.offset + offset }
+        bytes 1 = .ok after ∧
+      read after { output.reference with offset := output.reference.offset + offset }
+        bytes.length 1 = .ok bytes ∧
+      ValidCall after inputs outputs := by
+  have ready := call.output_slice output member offset bytes.length nonempty within
+  obtain ⟨after, written⟩ := write_succeeds ready
+  exact ⟨after, field_address call.wellFormed (call.writable output member) nonempty within,
+    written, write_readback _ _ _ _ _ written, call.after_write written⟩
+
+/-- Storing `bytes` at offset 0 of a valid output view uses the bare reference without an
+    `offset + 0` projection, matching `stobj` on output references directly. -/
+theorem ValidCall.store_bytes_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (bytes : List (BitVec 8)) (nonempty : 0 < bytes.length)
+    (within : bytes.length ≤ output.width) :
+    ∃ after,
+      write memory output.reference bytes 1 = .ok after ∧
+      read after output.reference bytes.length 1 = .ok bytes ∧
+      ValidCall after inputs outputs := by
+  have ready : access memory output.reference bytes.length 1 true = .ok () := by
+    simpa using call.output_slice output member 0 bytes.length nonempty (by simpa using within)
+  obtain ⟨after, written⟩ := write_succeeds ready
+  exact ⟨after, written, write_readback _ _ _ _ _ written, call.after_write written⟩
+
+/-- Element pointer arithmetic (`Unsafe.Add`) by `count` elements of `elementSize` bytes inside a
+    valid output view succeeds and yields `{ output.reference with offset := ... }`. -/
+theorem ValidCall.output_element_add {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (elementSize count : Nat) (positive : 0 < elementSize)
+    (within : elementSize * count + elementSize ≤ output.width) :
+    add memory output.reference elementSize (BitVec.ofNat 64 count) =
+      .ok { output.reference with offset := output.reference.offset + elementSize * count } := by
+  obtain ⟨_, requirements⟩ := access_requirements (call.writable output member)
+  exact requirements.add_slice call.wellFormed elementSize count elementSize positive within
+
+/-- Taking the address of a field of width `width` at `offset` inside a valid output view
+    (`ldflda`) succeeds and yields `{ output.reference with offset := ... + offset }`. -/
+theorem ValidCall.output_field_address {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (offset width : Nat) (positive : 0 < width) (within : offset + width ≤ output.width) :
+    add memory output.reference 1 (BitVec.ofNat 64 offset) =
+      .ok { output.reference with offset := output.reference.offset + offset } :=
+  field_address call.wellFormed (call.writable output member) positive within
+
+#print axioms ValidCall.store_bytes
+#print axioms ValidCall.store_bytes_zero
+#print axioms ValidCall.output_element_add
+#print axioms ValidCall.output_field_address
 
 end CIL.Safety

@@ -804,4 +804,300 @@ theorem initobj_output_in_snapshot_mode (memory : Memory) (slots : List LocalSlo
 
 #print axioms initobj_output_in_snapshot_mode
 
+/-- `Vector128<ulong>` type expression for `stobj` snapshot tests. -/
+@[cil_code] def vector128UInt64 : CIL.Extraction.TypeExpr :=
+  .apply (.constructor CIL.Extraction.intrinsicsScope "System.Runtime.Intrinsics.Vector128`1")
+    (.primitive .uint64)
+
+/-- A method that stores a local, writes a 128-bit vector to an output view via `stobj`, and
+    reloads the saved local. -/
+@[cil_code] def stobjOutputWithLocal : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .ldarg 2, .stobj vector128UInt64, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- `stobj` of a 128-bit vector into a valid output view steps cleanly in snapshot mode and
+    preserves earlier local snapshots. -/
+theorem stobj_output_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] slots)
+    (output : Reference) (valid : ValidCall memory [] [pair output])
+    (word : CIL.W64) (vec : BitVec 128) :
+    WP (Execution (fun fuel => run [stobjOutputWithLocal] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output), .scalar (.v128 vec)]
+      ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms stobj_output_in_snapshot_mode
+
+/-- A synthetic `Unsafe.Add<ulong>` call reference. -/
+private def unsafeAddUInt64Ref : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := CIL.Extraction.unsafeOwner, name := name!"Add", hasThis := false,
+    genericArity := 1, methodArguments := [word],
+    parameters := [.byref word, .primitive .int32], returnType := .byref word }
+
+/-- A method that stores a local, displaces an output view with `Unsafe.Add<ulong>` by 1 element,
+    stores a 64-bit word with `stind.i8`, and reloads the local. -/
+@[cil_code] def unsafeAddOutputWithLocal : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .ldc_i4 1, .call unsafeAddUInt64Ref {},
+    .ldarg 0, .stind .i8, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- `Unsafe.Add`-displaced `stind.i8` into a valid output view steps in snapshot mode without
+    hand-supplied element-add or write facts. -/
+theorem unsafe_add_output_store_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] slots)
+    (output : Reference) (valid : ValidCall memory [] [pair output]) (word : CIL.W64) :
+    WP (Execution (fun fuel => run [unsafeAddOutputWithLocal] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output)] ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms unsafe_add_output_store_in_snapshot_mode
+
+/-- A method that stores a local, writes both fields of a pair output via `ldflda` + `stind.i8`,
+    and reloads the local. -/
+@[cil_code] def repeatedLdfldaOutput : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .stloc 0,
+    .ldarg 1, .ldflda Tests.WordFields.low, .ldarg 0, .stind .i8,
+    .ldarg 1, .ldflda Tests.WordFields.high, .ldarg 2, .stind .i8,
+    .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- Repeated `ldflda` + `stind.i8` stores into fields of an output view step in snapshot mode
+    without hand-supplied address or write facts after the first store. -/
+theorem repeated_ldflda_stind_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] slots)
+    (output : Reference) (valid : ValidCall memory [] [pair output]) (lo hi : CIL.W64) :
+    WP (Execution (fun fuel => run [repeatedLdfldaOutput] fuel 0 0
+      [.scalar (.i64 lo), .reference (.address output), .scalar (.i64 hi)]
+      ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 lo)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms repeated_ldflda_stind_in_snapshot_mode
+
+/-- Local stores carry `StaticWorldValid`, emit `localGrown`, and archive earlier `MemoryBelow`
+    hypotheses under fresh names while keeping the latest chain under its original name. -/
+theorem snapshot_static_world_grown_and_below_history (memory : Memory) (slots : List LocalSlot)
+    (boundary : Nat) (descriptors : List CIL.StaticDescriptor)
+    (homes : CompleteWritableHomes memory boundary twoStores.localKinds slots)
+    (formed : memory.WellFormed) (world : StaticWorldValid descriptors memory)
+    (first second : BitVec 64) :
+    WP (Execution (fun fuel => run [twoStores] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 second)] ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => StaticWorldValid descriptors result.1 ∧
+        MemoryBelow boundary memory result.1 ∧
+        memory.nextIdentity ≤ result.1.nextIdentity) := by
+  have preserved := MemoryBelow.refl boundary memory
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  have _ : MemoryBelow boundary memory memory := preserved_1
+  exact ⟨world, preserved, Nat.le_trans localGrown localGrown_1⟩
+
+#print axioms snapshot_static_world_grown_and_below_history
+
+/-- A method whose locals interleave two `word64` homes around a `reference` slot. -/
+@[cil_code] def interleavedHomesMethod : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 2, .ldloc 0, .pop, .ldloc 2, .ret]
+  locals := [.i64 0, .i64 0, .i64 0]
+  localKinds := [.word64, .reference, .word64], returnsValue := true }
+
+/-- Interleaved `WritableHomes` with a non-home slot between byte homes step stores and reloads
+    in snapshot mode. -/
+theorem interleaved_writable_homes_snapshot (memory : Memory) (home0 home2 : Reference)
+    (boundary : Nat)
+    (homes : WritableHomes memory boundary interleavedHomesMethod.localKinds
+      [.bytes .word64 home0, .root none, .bytes .word64 home2])
+    (formed : memory.WellFormed) (first second : BitVec 64) :
+    WP (Execution (fun fuel => run [interleavedHomesMethod] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 second)]
+      ⟨0, [.bytes .word64 home0, .root none, .bytes .word64 home2], [], 0, []⟩
+      [] memory))
+      (fun result => result.2 = [.scalar (.i64 second)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms interleaved_writable_homes_snapshot
+
+/-- A method that stores a local and returns its address via `ldloca`. -/
+@[cil_code] def storeAndTakeAddress : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldloca 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- `ldloca` on a byte-backed local steps in snapshot mode using the home facts in scope. -/
+theorem ldloca_in_snapshot_mode (memory : Memory) (home : Reference) (boundary : Nat)
+    (homes : CompleteWritableHomes memory boundary [.word64] [.bytes .word64 home])
+    (formed : memory.WellFormed) (word : BitVec 64) :
+    WP (Execution (fun fuel => run [storeAndTakeAddress] fuel 0 0
+      [.scalar (.i64 word)] ⟨0, [.bytes .word64 home], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.reference (.address home)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms ldloca_in_snapshot_mode
+
+/-- Helper method reference for snapshot call propagation tests. -/
+private def snapshotHelperRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"Helper", hasThis := false,
+    genericArity := 0, parameters := [word], returnType := word }
+
+/-- A method that stores a local, calls a memory-preserving helper, and reloads the local. -/
+@[cil_code] def callEqualPostCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 0, .call snapshotHelperRef {}, .pop, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(3, .direct 1)] }
+
+/-- A trivial helper that returns its argument without modifying memory. -/
+@[cil_code] def equalPostHelper : CIL.Method := {
+  code := [.ldarg 0, .ret], locals := [], returnsValue := true }
+
+/-- A helper contract whose postcondition equates `after = before`. -/
+def equalPostContract : MethodContract (BitVec 64) (BitVec 64) where
+  args w := [.scalar (.i64 w)]
+  results w := [.scalar (.i64 w)]
+  pre _ _ := True
+  footprint _ := []
+  post w before after result := after = before ∧ result = w
+
+theorem equalPostContract_holds :
+    equalPostContract.Holds [callEqualPostCaller, equalPostHelper] 1 := by
+  intro w memory _
+  refine ⟨3, (memory, [.scalar (.i64 w)]), ?_, Confined.refl [] memory, w, rfl, rfl, rfl⟩
+  cil_checked_steps []
+
+#print axioms equalPostContract_holds
+
+/-- A callee with an equality postcondition (`after = before`) keeps `LocalSnapshots` and
+    `StaticWorldValid` alive across the call in snapshot mode. -/
+theorem equality_post_call_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (boundary : Nat) (descriptors : List CIL.StaticDescriptor)
+    (homes : CompleteWritableHomes memory boundary [.word64] slots)
+    (formed : memory.WellFormed) (world : StaticWorldValid descriptors memory)
+    (word : BitVec 64) :
+    WP (Execution (fun fuel => run [callEqualPostCaller, equalPostHelper] fuel 0 0
+      [.scalar (.i64 word)] ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        StaticWorldValid descriptors result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [equalPostContract_holds]
+  exact ⟨rfl, world⟩
+
+#print axioms equality_post_call_in_snapshot_mode
+
+/-- Helper method reference taking a `byref uint64` and a `uint64`. -/
+private def writeHomeHelperRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"WriteHome", hasThis := false,
+    genericArity := 0, parameters := [.byref word, word], returnType := .void }
+
+/-- A method that stores two locals, calls a helper that writes local 0 by address, and reloads
+    both local 1 (preserved) and local 0 (updated). -/
+@[cil_code] def callPrivateHomeCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1,
+    .ldloca 0, .ldarg 2, .call writeHomeHelperRef {},
+    .ldloc 1, .pop, .ldloc 0, .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.word64, .word64], returnsValue := true
+  links := [(6, .direct 1)] }
+
+/-- A helper that writes its second argument into the `uint64` reference passed as arg 0. -/
+@[cil_code] def writeHomeHelper : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .stind .i8, .ret], locals := [], returnsValue := false }
+
+/-- Contract for a helper writing a single 8-byte reference and reading back `numberBytes`. -/
+def writeHomeContract : MethodContract (Reference × BitVec 64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input memory := memory.WellFormed ∧ access memory input.1 8 1 true = .ok ()
+  footprint input := [(input.1, 8)]
+  post input _ after _ := read after input.1 8 1 = .ok (numberBytes input.2.toNat 8)
+
+theorem writeHomeContract_holds :
+    writeHomeContract.Holds [callPrivateHomeCaller, writeHomeHelper] 1 := by
+  intro input memory pre
+  rcases input with ⟨target, w⟩
+  rcases pre with ⟨formed, ready⟩
+  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+    simpa [numberBytes_length] using ready
+  obtain ⟨after, written⟩ := write_succeeds readyBytes
+  have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
+    simpa [numberBytes_length] using write_readback _ _ _ _ _ written
+  have confined : Confined [(target, 8)] memory after := by
+    have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
+      (by simp)
+    simpa [numberBytes_length] using c
+  have refFormed := access_reference_valid _ _ _ _ _ ready
+  refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
+  cil_checked_steps [refFormed, written]
+
+#print axioms writeHomeContract_holds
+
+/-- A helper call writing a single private local home updates that home's snapshot via
+    `LocalSnapshots.after_helper_write` and preserves other homes' snapshots. -/
+theorem private_home_helper_call_in_snapshot_mode (memory : Memory) (home0 home1 : Reference)
+    (boundary : Nat)
+    (homes : CompleteWritableHomes memory boundary [.word64, .word64]
+      [.bytes .word64 home0, .bytes .word64 home1])
+    (formed : memory.WellFormed) (first second updated : BitVec 64) :
+    WP (Execution (fun fuel => run [callPrivateHomeCaller, writeHomeHelper] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 second), .scalar (.i64 updated)]
+      ⟨0, [.bytes .word64 home0, .bytes .word64 home1], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 updated)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [writeHomeContract_holds]
+  rfl
+
+#print axioms private_home_helper_call_in_snapshot_mode
+
+/-- A method that stores a local, calls a helper writing an external output reference, and
+    reloads the local. -/
+@[cil_code] def callApartOutputCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .ldarg 0, .call writeHomeHelperRef {}, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(4, .direct 1)] }
+
+theorem writeHomeContract_holds_apart :
+    writeHomeContract.Holds [callApartOutputCaller, writeHomeHelper] 1 := by
+  intro input memory pre
+  rcases input with ⟨target, w⟩
+  rcases pre with ⟨formed, ready⟩
+  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+    simpa [numberBytes_length] using ready
+  obtain ⟨after, written⟩ := write_succeeds readyBytes
+  have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
+    simpa [numberBytes_length] using write_readback _ _ _ _ _ written
+  have confined : Confined [(target, 8)] memory after := by
+    have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
+      (by simp)
+    simpa [numberBytes_length] using c
+  have refFormed := access_reference_valid _ _ _ _ _ ready
+  refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
+  cil_checked_steps [refFormed, written]
+
+#print axioms writeHomeContract_holds_apart
+
+/-- A helper call whose footprint allocations all lie below the local homes' boundary preserves
+    all local snapshots via `LocalSnapshots.after_confined_below`. -/
+theorem apart_footprint_call_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] slots)
+    (output : Reference) (valid : ValidCall memory [] [pair output]) (word : CIL.W64) :
+    WP (Execution (fun fuel => run [callApartOutputCaller, writeHomeHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output)]
+      ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [writeHomeContract_holds_apart]
+  · rfl
+  · refine ⟨by assumption, ?_⟩
+    simpa [pair] using valid.output_slice (pair output) (by simp) 0 8 (by decide) (by simp [pair])
+
+#print axioms apart_footprint_call_in_snapshot_mode
+
 end Tests.LocalSnapshotSteps

@@ -1144,6 +1144,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         evalTactic (← `(tactic| (
           intro $called:ident $output:ident $call:ident
           cil_unfold_contracts
+          try dsimp only [Prod.fst, Prod.snd]
           cil_stack_cleanup)))
         let remaining ← getGoals
         setGoals (remaining ++ (if ← permitted.isAssigned then [] else [permitted]) ++ siblings)
@@ -1187,8 +1188,9 @@ elab_rules : tactic
           $methodFound $instructionFound
           (by cil_checked_step_normalized [$[$facts:term],*]) ?_
         cil_stack_cleanup)))
-    unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj,
-        ``CIL.Instruction.stfld, ``CIL.Instruction.initobj].contains operation do
+    unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
+        ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda,
+        ``CIL.Instruction.call].contains operation do
       advance facts
       return
     let saved ← saveState
