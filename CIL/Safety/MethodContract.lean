@@ -1146,7 +1146,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
           cil_unfold_contracts
           cil_stack_cleanup)))
         let remaining ← getGoals
-        setGoals ((if ← permitted.isAssigned then [] else [permitted]) ++ remaining ++ siblings)
+        setGoals (remaining ++ (if ← permitted.isAssigned then [] else [permitted]) ++ siblings)
         return
       catch _ => saved.restore
   throwError "No matching contract with an established precondition"
@@ -1188,7 +1188,7 @@ elab_rules : tactic
           (by cil_checked_step_normalized [$[$facts:term],*]) ?_
         cil_stack_cleanup)))
     unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj,
-        ``CIL.Instruction.stfld].contains operation do
+        ``CIL.Instruction.stfld, ``CIL.Instruction.initobj].contains operation do
       advance facts
       return
     let saved ← saveState
@@ -1267,6 +1267,41 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
     pure (continuation, ← `(tactic| first
       | exact $continuation | exact CIL.Safety.WP.adequate.mp $continuation))
 
+open Lean Elab Tactic Meta in
+/-- Build an informative error message when `cil_contract_steps ... with` finishes without
+    composing a contract call, naming the stopped pc and fetched opcode when available. -/
+private def cilNoCallDiagnostic : TacticM MessageData := do
+  let goals ← getGoals
+  let some goal := goals.head?
+    | return m!"cil_contract_steps composed no call to name \
+        (goal closed without calling a contract)"
+  goal.withContext do
+    let target ← instantiateMVars (← goal.getType)
+    if let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) then
+      let args := runApp.getAppArgs
+      let program := args[0]!
+      let methodIdx := args[2]!
+      let pcExpr := args[3]!
+      let pcMsg : MessageData := match ← (Meta.evalNat pcExpr).run with
+        | some pc => m!"{pc}"
+        | none => m!"{pcExpr}"
+      let opMsg ← try
+          let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+          let some #[_, body] := argumentsOf? (← whnf lookup) ``Option.some 2 | pure m!""
+          let code ← mkAppM ``CIL.Method.code #[body]
+          let instr ← mkAppM ``GetElem?.getElem? #[code, pcExpr]
+          let some #[_, op] := argumentsOf? (← whnf instr) ``Option.some 2 | pure m!""
+          let opName := op.getAppFn.constName?.getD .anonymous
+          let hint := if callsCallee opName then
+              m!"; verify the callee's link, contract, and precondition facts are in scope"
+            else m!""
+          pure m!" ({op}){hint}"
+        catch _ => pure m!""
+      return m!"cil_contract_steps composed no call to name; stopped at pc {pcMsg}{opMsg}"
+    let tag ← goal.getTag
+    let tagMsg := if tag.isAnonymous then m!"" else m!" ({tag})"
+    return m!"cil_contract_steps composed no call to name; stopped at non-run goal{tagMsg}"
+
 open Lean Elab Tactic in
 elab_rules : tactic
   | `(tactic| cil_contract_steps [$facts:term,*] with $called:ident $output:ident $call:ident) =>
@@ -1274,7 +1309,7 @@ elab_rules : tactic
     let before := (← getLCtx).getFVarIds
     evalTactic (← `(tactic| cil_contract_steps [$facts,*]))
     unless ← cilNameCall before called.getId output.getId call.getId do
-      throwError "cil_contract_steps composed no call to name"
+      throwError (← cilNoCallDiagnostic)
   | `(tactic| cil_contract_steps [$facts:term,*]) => do
     let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems

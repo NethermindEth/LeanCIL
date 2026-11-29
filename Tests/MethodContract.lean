@@ -623,4 +623,26 @@ theorem normalization_lemmas_check (bytes : List (BitVec 8)) (flag : Bool) :
 
 #print axioms normalization_lemmas_check
 
+/-- `cil_contract_steps ... with` names the stopped pc and opcode when no call is composed. -/
+theorem no_call_diagnostic_reports_pc : True := by
+  run_tac do
+    let target ← Lean.Elab.Term.elabType (← `(
+      ∃ fuel result returned,
+        run [factoredAddBody] fuel 0 0 [.scalar (.i64 1)]
+          ⟨0, [], [], 0, []⟩ [] Memory.empty =
+          .ok (result, returned) ∧ returned = [.scalar (.i64 1)]))
+    let mvar ← Lean.Meta.mkFreshExprMVar target
+    let msg ← try
+        let _ ← Lean.Elab.Tactic.run mvar.mvarId!
+          (Lean.Elab.Tactic.evalTactic (← `(tactic|
+            cil_contract_steps [] with called out call)))
+        pure ""
+      catch err => err.toMessageData.toString
+    unless (msg.splitOn "stopped at pc 1").length > 1 &&
+        (msg.splitOn "ldarg").length > 1 do
+      throwError "unexpected diagnostic: {msg}"
+  trivial
+
+#print axioms no_call_diagnostic_reports_pc
+
 end Tests.MethodContract

@@ -2183,23 +2183,121 @@ def cilOnlyInputFacts (operation : Name) (facts : Array Term) : TacticM Bool :=
     return op.isAppOf ``CIL.Instruction.ldfld && operation != ``CIL.Instruction.ldfld
 
 open Lean Elab Tactic Meta in
-/-- Materialize a checked output-word write in the outer continuation. Only the fetched store
-    and a `ValidCall` at its current memory are considered; permissions remain real premises. -/
+/-- Materialize a checked `initobj` zeroing write on a valid output view or writable reference. -/
+private def cilPrepareInitobj (program methodIdx instruction opcode memory : Expr)
+    (stack : Array (Nat × Expr)) (facts : Array Term) : TacticM (Array Term) := do
+  let some (_, address) := stack[0]? | return facts
+  let address ← whnf address
+  let some #[target] := argumentsOf? address ``Value.reference 1 | return facts
+  let some #[reference] := argumentsOf? target ``ManagedReference.address 1 | return facts
+  let bodyExpr ← match instruction.find? (·.isAppOfArity ``CIL.Method.code 1) with
+    | some code => pure code.appArg!
+    | none =>
+      let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+      let some #[_, body] := argumentsOf? (← whnf lookup) ``Option.some 2 | return facts
+      pure body
+  let some typeExpr := lastArgument? opcode | return facts
+  let shape := mkApp2 (mkConst ``CIL.Method.valueShape) bodyExpr typeExpr
+  let (shapeExpr, shapeProof?) ←
+    match ← ResolutionFacts.sharedShape? ``CIL.Method.valueShape shape with
+    | some (.done resolved) => pure (resolved.expr, some (← resolved.getProof))
+    | _ => pure (← whnf shape, none)
+  let sizeOpt ← whnf (mkApp (mkConst ``CIL.ValueShape.size?) shapeExpr)
+  let some #[_, sizeExpr] := argumentsOf? sizeOpt ``Option.some 2 | return facts
+  let sizeExpr ← whnf sizeExpr
+  let sizeProofExpr ← match shapeProof? with
+    | some proof => mkCongrArg (mkConst ``CIL.ValueShape.size?) proof
+    | none => mkEqRefl sizeOpt
+  let addInitStep (initialized : Ident) : TacticM Term := withMainContext do
+    let initExpr ← Term.elabTerm initialized none
+    let specExpr := mkApp3 initExpr bodyExpr typeExpr sizeProofExpr
+    let specType ← instantiateMVars (← inferType specExpr)
+    let specName ← mkFreshUserName `initobjStep
+    replaceMainGoal [(← addFact (← getMainGoal) specName specType specExpr).2]
+    return mkIdent specName
+  if (← getEnv).contains `CIL.Safety.ValidCall.initobj_output then
+    for declaration in ← getLCtx do
+      if declaration.isImplementationDetail then continue
+      let type ← instantiateMVars declaration.type
+      let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | continue
+      unless ← withNewMCtxDepth <| isDefEq callMemory memory do continue
+      for (position, view) in ← listEntries outputs do
+        let view ← whnf view
+        let some #[viewed, width] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
+        unless ← withNewMCtxDepth <| isDefEq viewed reference do continue
+        unless ← withNewMCtxDepth <| isDefEq width sizeExpr do continue
+        let saved ← saveState
+        try
+          let call ← Term.exprToSyntax declaration.toExpr
+          let refTerm ← Term.exprToSyntax reference
+          let sizeTerm ← Term.exprToSyntax sizeExpr
+          let bases := #["stored", "initialized", "written", "readback", "storedCall"]
+          let index := firstUnusedSuffix (← getLCtx) bases
+          let names := bases.map (fun base => mkIdent (suffixedName index base))
+          let #[after, initialized, written, readback, retained] := names
+            | throwError "cilPrepareInitobj: expected a name for each of {bases}"
+          let init := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.initobj_output)
+            #[call, refTerm, sizeTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl)]
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+            obtain ⟨$after, $initialized, $written, $readback, $retained⟩ := $init))
+          discard <| assertLoopFact `cilOutputCall retained #[]
+          let spec ← addInitStep initialized
+          return facts.push spec
+        catch _ => saved.restore
+  if (← getEnv).contains `CIL.Safety.step_initobj_home then
+    for declaration in ← getLCtx do
+      if declaration.isImplementationDetail then continue
+      let type := (← instantiateMVars declaration.type).consumeMData
+      let some (_, accessApp, okTerm) := type.eq? | continue
+      unless okTerm.isAppOf ``Except.ok do continue
+      let some #[accMem, accRef, accSize, accAlign, accWrite] :=
+          argumentsOf? accessApp ``CIL.Safety.access 5 | continue
+      unless ← withNewMCtxDepth <| isDefEq accMem memory do continue
+      unless ← withNewMCtxDepth <| isDefEq accRef reference do continue
+      unless ← withNewMCtxDepth <| isDefEq accSize sizeExpr do continue
+      unless ← withNewMCtxDepth <| isDefEq accAlign (mkNatLit 1) do continue
+      unless ← withNewMCtxDepth <| isDefEq accWrite (mkConst ``Bool.true) do continue
+      let saved ← saveState
+      try
+        let acc ← Term.exprToSyntax declaration.toExpr
+        let bases := #["stored", "initialized", "written", "readback"]
+        let index := firstUnusedSuffix (← getLCtx) bases
+        let names := bases.map (fun base => mkIdent (suffixedName index base))
+        let #[after, initialized, written, readback] := names
+          | throwError "cilPrepareInitobj: expected a name for each of {bases}"
+        let init := Syntax.mkApp (mkCIdent `CIL.Safety.step_initobj_home) #[acc]
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+          obtain ⟨$after, $initialized, $written, $readback⟩ := $init))
+        let spec ← addInitStep initialized
+        return facts.push spec
+      catch _ => saved.restore
+  return facts
+
+open Lean Elab Tactic Meta in
+/-- Materialize a checked output-word store or `initobj` write in the outer continuation. Only the
+    fetched store and a `ValidCall` (or direct write access for `initobj`) at its current memory
+    are considered; permissions remain real premises. -/
 def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
     (facts : Array Term) : TacticM (Array Term) := withMainContext do
   unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj,
-      ``CIL.Instruction.stfld].contains operation do
+      ``CIL.Instruction.stfld, ``CIL.Instruction.initobj].contains operation do
     return facts
+  let some execution := (← instantiateMVars (← getMainTarget)).find?
+      (·.isAppOfArity ``run 8) | return facts
+  let #[program, _, methodIdx, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts
+  let stack ← listEntries stackTerm
+  let instruction ← inferType (← Term.elabTerm instructionFound none)
+  let some (_, _, found) := instruction.eq? | return facts
+  let some fetchedOp := lastArgument? found | return facts
+  let opcode ← whnf fetchedOp
+  if operation == ``CIL.Instruction.initobj then
+    return ← cilPrepareInitobj program methodIdx instruction opcode memory stack facts
   unless (← getEnv).contains `CIL.Safety.ValidCall.store_word do return facts
   let calls ← ((← getLCtx).decls.toArray.filterMap id).filterMapM fun declaration => do
     let type ← instantiateMVars declaration.type
     let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | return none
     return some (declaration, callMemory, outputs)
   if calls.isEmpty then return facts
-  let some execution := (← instantiateMVars (← getMainTarget)).find?
-      (·.isAppOfArity ``run 8) | return facts
-  let #[_, _, _, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts
-  let stack ← listEntries stackTerm
   let some (_, value) := stack[0]? | return facts
   let some (_, address) := stack[1]? | return facts
   let value ← whnf value
@@ -2209,10 +2307,6 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
   let some #[target] := argumentsOf? address ``Value.reference 1 | return facts
   let some #[reference] := argumentsOf? target ``ManagedReference.address 1 | return facts
   let word ← Term.exprToSyntax wordValue
-  let instruction ← inferType (← Term.elabTerm instructionFound none)
-  let some (_, _, found) := instruction.eq? | return facts
-  let some fetchedOp := lastArgument? found | return facts
-  let opcode ← whnf fetchedOp
   let mut offset := mkNatLit 0
   if operation == ``CIL.Instruction.stobj then
     let some code := instruction.find? (·.isAppOfArity ``CIL.Method.code 1) | return facts

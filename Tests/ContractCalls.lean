@@ -240,7 +240,7 @@ theorem tuple_input (program : Program) (memory : Safety.Memory) (left right : W
   rfl
 #print axioms tuple_input
 
-/-- A missing precondition stays an obligation before the already-prepared continuation. -/
+/-- A missing precondition stays a tagged obligation while stepping continues to the return. -/
 theorem explicit_precondition (program : Program) (memory : Safety.Memory) (left right : W32)
     (found : program[0]? = some pairCaller) (holds : orderedPair.Holds program 1)
     (later : Unit → left < right) :
@@ -249,13 +249,12 @@ theorem explicit_precondition (program : Program) (memory : Safety.Memory) (left
         ⟨0, [], [], 0, []⟩ [] memory = .ok (result, returned) ∧
         returned = [.scalar (.i32 (left + right))] := by
   cil_contract_steps [found, holds, orderedPair]
-  case precondition =>
-    change left < right
-    exact later ()
-  cil_contract_steps [found, orderedPair]
   case postcondition =>
     obtain rfl := call.post
     rfl
+  case precondition =>
+    change left < right
+    exact later ()
 #print axioms explicit_precondition
 
 /-- A registered interface may depend on an explicitly checked method binding. -/

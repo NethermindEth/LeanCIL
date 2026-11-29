@@ -769,4 +769,39 @@ example (left right : Nat) (atLeast : left ≥ right) : right ≤ left := by cil
 example (left right : Nat) (atMost : right ≤ left) : left ≥ right := by cil_cheap_assumption
 example (left right : Nat) (apart : left ≠ right) : ¬ left = right := by cil_cheap_assumption
 example (left right : Nat) (apart : ¬ left = right) : left ≠ right := by cil_cheap_assumption
+
+/-- Anonymous elaborated snapshot expressions (`LocalSnapshots.empty _ _`) work directly in
+    `cil_contract_steps (snapshots := ...)`. -/
+theorem anonymous_snapshot_term (memory : Memory) (slots : List LocalSlot) (boundary : Nat)
+    (homes : CompleteWritableHomes memory boundary [.word64] slots)
+    (formed : memory.WellFormed) (word : BitVec 64) :
+    WP (Execution (fun fuel => run [reloadWord] fuel 0 0
+      [.scalar (.i64 word)] ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms anonymous_snapshot_term
+
+/-- A method that stores a local, zeroes an output aggregate reference with `initobj`, and then
+    reloads the saved local. -/
+@[cil_code] def initobjOutputWithLocal : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .initobj (.aggregate "T::Pair" 0), .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- `initobj` on a valid output argument reference steps cleanly in snapshot mode and preserves
+    earlier local snapshots across the zeroing write. -/
+theorem initobj_output_in_snapshot_mode (memory : Memory) (slots : List LocalSlot)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] slots)
+    (output : Reference) (valid : ValidCall memory [] [pair output]) (word : CIL.W64) :
+    WP (Execution (fun fuel => run [initobjOutputWithLocal] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output)] ⟨0, slots, [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms initobj_output_in_snapshot_mode
+
 end Tests.LocalSnapshotSteps

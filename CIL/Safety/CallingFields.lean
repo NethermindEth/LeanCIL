@@ -329,4 +329,26 @@ theorem ValidCall.input_vector256_pack_read {memory : Memory} {inputs outputs : 
 #print axioms ValidCall.input_vector128_pack_read
 #print axioms ValidCall.input_vector256_pack_read
 
+/-- `initobj` on a valid output view of exact width `size` zeroes its bytes, preserves
+    `ValidCall`, and yields the step, `write`, and zero-byte readback equations. -/
+theorem ValidCall.initobj_output {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (reference : Reference) (size : Nat)
+    (member : ArgumentView.mk reference size ∈ outputs) :
+    ∃ after,
+      (∀ (body : CIL.Method) (type : Extraction.TypeExpr),
+        (body.valueShape type).size? = some size →
+        ∀ pc args frame rest,
+          step body (.initobj type) pc args frame
+            (.reference (.address reference) :: rest) memory =
+            .ok (.next (pc + 1) rest frame after)) ∧
+      write memory reference (List.replicate size 0) 1 = .ok after ∧
+      read after reference size 1 = .ok (List.replicate size 0) ∧
+      ValidCall after inputs outputs := by
+  have writable : access memory reference size 1 true = .ok () :=
+    call.writable ⟨reference, size⟩ member
+  obtain ⟨after, stepped, written, readback⟩ := step_initobj_home writable
+  exact ⟨after, stepped, written, readback, call.after_write written⟩
+
+#print axioms ValidCall.initobj_output
+
 end CIL.Safety
