@@ -492,5 +492,12 @@ the extractor in `Release` and runs
 any method the extractor admits and reporting refused methods and diagnostics in the job summary
 and uploaded `artifacts/SelfAdmission/` files.
 
+The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushed
+`v*` tags and on manual dispatch. It installs the pinned Lean toolchain, certifies `CIL` and
+`StrictBinding` with `scripts/PrepareLibrary.cs`, packages the release archive and descriptor with
+`scripts/PackageCertifiedLibrary.cs`, verifies the release roundtrip with `Tests/LibraryRelease.cs`,
+packs `Extractor/Extractor.csproj` with the generated descriptor embedded, and uploads the release
+assets to the tag's GitHub release.
+
 Downstream libraries check their own compatibility with LeanCIL in their own CI, pinning a
 LeanCIL revision and advancing it through a reviewed change; LeanCIL's checks build no consumer.
