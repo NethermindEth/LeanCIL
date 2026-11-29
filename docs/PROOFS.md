@@ -109,10 +109,11 @@ These commands name parts of an extraction:
 
 ## Public proof surface
 
-`import CIL` is the supported import for a consumer proof and exports the interfaces below. Import
-these opt-in libraries separately when a proof uses them: `CIL.Embedding.Tactic` and
-`CIL.Safety.Embedding.*` (body embeddings and transports), `CIL.Safety.LoopScaffold` (`bind_entry`,
-`bind_cutpoint`), `CIL.Observe` and `CIL.Safety.AllocationRefinement`.
+`import CIL` is the supported import for a consumer proof and exports the interfaces below
+(including `bind_entry`). Import these opt-in libraries separately when a proof uses them:
+`CIL.Embedding.Tactic` and `CIL.Safety.Embedding.*` (body embeddings and transports),
+`CIL.Safety.LoopScaffold` (`bind_cutpoint` and loop frame tactics), `CIL.Observe` and
+`CIL.Safety.AllocationRefinement`.
 
 | Purpose | Consumer interfaces |
 | --- | --- |

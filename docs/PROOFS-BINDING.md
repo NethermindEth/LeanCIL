@@ -8,8 +8,9 @@ or a frame layout, or must hold for several extractions of one method.
 
 ## Generate loop entry and cutpoint scaffolding
 
-Import `CIL.Safety.LoopScaffold` to derive a concrete checked entry and a uniquely identified
-instruction from an extracted method:
+`bind_entry` is re-exported by `import CIL`. Import `CIL.Safety.LoopScaffold` as well for
+`bind_cutpoint` and loop frame stepping to derive a concrete checked entry and a uniquely
+identified instruction from an extracted method:
 
 ```lean extracted
 bind_entry entry := Extracted.method0 with [] from CIL.Safety.Memory.empty

@@ -95,4 +95,86 @@ theorem ValidCall.after_confined {memory result : Memory} {inputs outputs : List
 #print axioms ValidCall.after_enterFrame
 #print axioms ValidCall.after_confined
 
+/-- Every input reference passes `checkedValue` unchanged. -/
+theorem ValidCall.checked_input {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) {input : ArgumentView} (member : input ∈ inputs) :
+    checkedValue memory (.reference (.address input.reference)) =
+      .ok (.reference (.address input.reference)) := by
+  obtain ⟨bytes, loaded⟩ := valid.readable input member
+  have formed := read_reference_valid _ _ _ _ _ loaded
+  simp [checkedValue, formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+
+/-- Every input read-only reference passes `checkedValue` unchanged. -/
+theorem ValidCall.checked_input_readOnly {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) {input : ArgumentView} (member : input ∈ inputs) :
+    checkedValue memory (.readOnlyReference (.address input.reference)) =
+      .ok (.readOnlyReference (.address input.reference)) := by
+  obtain ⟨bytes, loaded⟩ := valid.readable input member
+  have formed := read_reference_valid _ _ _ _ _ loaded
+  simp [checkedValue, formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+
+/-- Every output reference passes `checkedValue` unchanged. -/
+theorem ValidCall.checked_output {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) {output : ArgumentView} (member : output ∈ outputs) :
+    checkedValue memory (.reference (.address output.reference)) =
+      .ok (.reference (.address output.reference)) := by
+  have formed := access_reference_valid _ _ _ _ _ (valid.writable output member)
+  simp [checkedValue, formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+
+/-- An argument list whose every element checks unchanged under `checkedValue` satisfies
+    `WP.enter`'s `checked` premise. Combine with `ValidCall.checked_input`,
+    `ValidCall.checked_output` and `rfl` on numeric scalars. -/
+theorem ValidCall.checked_args {memory : Memory} {args : List Value}
+    (each : ∀ value ∈ args, checkedValue memory value = .ok value) :
+    args.mapM (checkedValue memory) = .ok args := by
+  induction args with
+  | nil => rfl
+  | cons head tail ih =>
+    simp only [List.mapM_cons, each head (List.mem_cons_self),
+      ih (fun value member => each value (List.mem_cons_of_mem _ member)),
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+/-- An input reference stays formed across any memory keeping allocations below
+    `memory.nextIdentity` (such as `EntryMemory.kept`). -/
+theorem ValidCall.input_formed_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after)
+    (input : ArgumentView) (member : input ∈ inputs) :
+    form after input.reference = .ok input.reference := by
+  obtain ⟨bytes, loaded⟩ := valid.readable input member
+  exact (below.form input.reference (valid.input_bound member)).trans
+    (read_reference_valid _ _ _ _ _ loaded)
+
+/-- An output reference stays formed across any memory keeping allocations below
+    `memory.nextIdentity` (such as `EntryMemory.kept`). -/
+theorem ValidCall.output_formed_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after)
+    (output : ArgumentView) (member : output ∈ outputs) :
+    form after output.reference = .ok output.reference :=
+  (below.form output.reference (valid.output_bound member)).trans
+    (access_reference_valid _ _ _ _ _ (valid.writable output member))
+
+/-- Memory keeping allocations below `memory.nextIdentity` preserves `ValidCall` when the
+    resulting memory is well formed. -/
+theorem ValidCall.after_memoryBelow {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after)
+    (formed : after.WellFormed) : ValidCall after inputs outputs :=
+  valid.after_below below.accessBelow (Nat.le_refl _) formed
+
+#print axioms ValidCall.checked_input
+#print axioms ValidCall.checked_input_readOnly
+#print axioms ValidCall.checked_output
+#print axioms ValidCall.checked_args
+#print axioms ValidCall.input_formed_after_below
+#print axioms ValidCall.output_formed_after_below
+#print axioms ValidCall.after_memoryBelow
+
 end CIL.Safety

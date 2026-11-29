@@ -11,6 +11,7 @@ import CIL.Safety.WordFootprint
 import CIL.Safety.ExecutionInvariants
 import CIL.Safety.FrameInvariants
 import CIL.Safety.WeakestPrecondition
+import CIL.Safety.UnknownHomes
 import CIL.TermAccess
 
 /-!
@@ -792,8 +793,85 @@ theorem MethodContract.Holds.weaken {Input Output : Type}
 #print axioms invoke_ok_unique
 #print axioms invoke_ok_observation_unique
 
+/-- Enters a frame with any interleaving of fitting byte-backed and reference/object/span locals
+    (and no parameter homes or opaque vector locals), providing the entered frame, memory,
+    `WritableHomes`, caller `MemoryBelow`, and `WellFormed` to the body proof. -/
+theorem invoke_exists_of_mixed_entry {program : CIL.Program} {method : Nat} {body : CIL.Method}
+    {args : List Value} {memory : Memory} {post : Memory → List Value → Prop}
+    (found : program[method]? = some body)
+    (checked : args.mapM (checkedValue memory) = .ok args)
+    (wellFormed : memory.WellFormed)
+    (sameLength : body.localKinds.length = body.locals.length)
+    (fits : ∀ pair ∈ body.localKinds.zip body.locals, InitializerFits pair.1 pair.2)
+    (parameters : body.parameterHomes = [])
+    (opaqueLocals : body.opaqueVectorLocals = [])
+    (executed : ∀ frame entered,
+      enterFrame body args memory = .ok (frame, entered) →
+      WritableHomes entered memory.nextIdentity body.localKinds frame.locals →
+      MemoryBelow memory.nextIdentity memory entered →
+      entered.WellFormed →
+      ∃ fuel result returned,
+        run program fuel method 0 args frame [] entered = .ok (result, returned) ∧
+          post result returned) :
+    ∃ fuel result returned,
+      invoke program fuel method args memory = .ok (result, returned) ∧ post result returned := by
+  obtain ⟨frame, entered, setup, homes, below, formed⟩ :=
+    mixed_frame_setup body sameLength fits parameters opaqueLocals memory args wellFormed
+  exact invoke_exists_of_run found checked setup (executed frame entered setup homes below formed)
+#print axioms invoke_exists_of_mixed_entry
+
+open Lean Elab Tactic Meta in
+/-- Closes a `Memory.WellFormed` goal from a local hypothesis or a `ValidCall` / `EntryMemory`
+    hypothesis in scope without requiring those modules to be imported here. -/
+elab "cil_well_formed_side" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  let some #[memory] := argumentsOf? target ``Memory.WellFormed 1
+    | throwError "Expected a Memory.WellFormed goal"
+  for declaration in ← getLCtx do
+    if declaration.isImplementationDetail then continue
+    let type := (← instantiateMVars declaration.type).consumeMData
+    if ← isDefEq type target then
+      (← getMainGoal).assign declaration.toExpr
+      return
+    if let some #[callMem, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+      if ← isDefEq callMem memory then
+        let proj ← mkAppM `CIL.Safety.ValidCall.wellFormed #[declaration.toExpr]
+        (← getMainGoal).assign proj
+        return
+    if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+      if ← isDefEq entryMem memory then
+        let proj ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr]
+        (← getMainGoal).assign proj
+        return
+  throwError "No Memory.WellFormed evidence found in local context"
+
+open Lean Elab Tactic Meta in
+/-- Enters a mixed allocating frame via `invoke_exists_of_mixed_entry`, introducing clean
+    unshadowed local names so subsequent `prepareStepFacts` and user proofs can refer to them. -/
+elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMainContext do
+  let idx := firstUnusedSuffix (← getLCtx)
+    #["frame", "entered", "entrySetup", "entryHomes", "entryBelow", "entryFormed"]
+  let frameId := mkIdent (suffixedName idx "frame")
+  let enteredId := mkIdent (suffixedName idx "entered")
+  let setupId := mkIdent (suffixedName idx "entrySetup")
+  let homesId := mkIdent (suffixedName idx "entryHomes")
+  let belowId := mkIdent (suffixedName idx "entryBelow")
+  let formedId := mkIdent (suffixedName idx "entryFormed")
+  evalTactic (← `(tactic|
+    cil_strict refine CIL.Safety.invoke_exists_of_mixed_entry
+      (by cil_lookup [$[$facts:term],*])
+      (by cil_checked_side [$[$facts:term],*])
+      (by cil_well_formed_side)
+      (by simp [CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
+      (by simp [CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
+        $[$facts:term],*])
+      (by simp [CIL.Method.parameterHomes, $[$facts:term],*])
+      (by simp [CIL.Method.opaqueVectorLocals, $[$facts:term],*])
+      (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
+
 /-- Opens a contract goal: tidies the stack and, for an `invoke` goal, enters the frame via
-    `invoke_exists_of_run` so stepping can start at pc 0. Used by `cil_contract_steps`. -/
+    `invoke_exists_of_run` (or `invoke_exists_of_mixed_entry` when the method allocates locals)
+    so stepping can start at pc 0. Used by `cil_contract_steps`. -/
 macro "cil_contract_prepare" "[" facts:term,* "]" : tactic =>
   `(tactic| (
     -- A contract continuation resumes at `pc + 1` on `results ++ rest` with projected inputs.
@@ -801,10 +879,12 @@ macro "cil_contract_prepare" "[" facts:term,* "]" : tactic =>
     try apply CIL.Safety.WP.adequate.mpr
     try dsimp only [Nat.reduceAdd]
     cil_stack_cleanup
-    try (cil_strict refine CIL.Safety.invoke_exists_of_run
-           (by cil_lookup [$[$facts:term],*])
-           (by cil_checked_side [$[$facts:term],*])
-           (by cil_checked_side [$[$facts:term],*]) ?_)))
+    try (first
+      | cil_strict refine CIL.Safety.invoke_exists_of_run
+          (by cil_lookup [$[$facts:term],*])
+          (by cil_checked_side [$[$facts:term],*])
+          (by cil_checked_side [$[$facts:term],*]) ?_
+      | cil_contract_prepare_allocating [$[$facts:term],*])))
 
 /-- One contract step with facts already normalised, selecting the composition rule from the
     fetched opcode. -/
@@ -1196,16 +1276,26 @@ elab_rules : tactic
     unless ← cilNameCall before called.getId output.getId call.getId do
       throwError "cil_contract_steps composed no call to name"
   | `(tactic| cil_contract_steps [$facts:term,*]) => do
+    let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems
+    withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+    let afterCount ← withMainContext do return (← getLCtx).size
+    let prepared ← if afterCount != initialCount then
+        prepareStepFacts facts.getElems
+      else pure prepared
     withMainContext <| evalTactic (← `(tactic| (
-      cil_contract_prepare [$[$prepared:term],*]
       cil_normal_run
         cil_steps_from "cil_contract_steps took no step: the method or instruction lookup, or \
           the first step, did not close; pass the lookup hypothesis, feature facts or step facts"
           cil_contract_step_normalized [$[$prepared:term],*])))
   | `(tactic| cil_contract_steps $count:num [$facts:term,*]) => do
+    let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+    let afterCount ← withMainContext do return (← getLCtx).size
+    let prepared ← if afterCount != initialCount then
+        prepareStepFacts facts.getElems
+      else pure prepared
     let next ← `(tactic| cil_contract_step_normalized [$[$prepared:term],*])
     withNormalRun do
       for _ in [:count.getNat] do
@@ -1216,16 +1306,23 @@ elab_rules : tactic
           saved.restore
           break
   | `(tactic| cil_contract_steps [$facts:term,*] until $continuation) => do
+    let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems
     let (direct, finish) ← cilContractContinuation continuation
     withMainContext <| evalTactic (← `(tactic| (first
       | (cil_strict exact $direct)
       | (
-        cil_contract_prepare [$[$prepared:term],*]
+        cil_contract_prepare [$[$prepared:term],*]))))
+    unless (← getGoals).isEmpty do
+      let afterCount ← withMainContext do return (← getLCtx).size
+      let prepared ← if afterCount != initialCount then
+          prepareStepFacts facts.getElems
+        else pure prepared
+      withMainContext <| evalTactic (← `(tactic| (
         cil_normal_run
           repeat first
           | (cil_strict $finish)
-          | cil_contract_step_normalized [$[$prepared:term],*]))))
+          | cil_contract_step_normalized [$[$prepared:term],*])))
 
 /-- Apply a proved contract at the fetched call, optionally checked against a `bind_call`
     site: leaves the `precondition`, then the continuation over the callee's final memory,

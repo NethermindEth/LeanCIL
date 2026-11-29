@@ -126,6 +126,32 @@ theorem ValidCall.input_word_step {memory : Memory} {inputs outputs : List Argum
 
 #print axioms ValidCall.input_word_step
 
+/-- Reading an aligned 8-byte word field from an input after frame entry (or any `MemoryBelow`
+    keeping allocations below `memory.nextIdentity`) produces the caller's `input.word memory`. -/
+theorem ValidCall.input_word_step_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after) (formed : after.WellFormed)
+    (input : ArgumentView) (member : input ∈ inputs)
+    (index : Fin (input.width / 8)) (body : CIL.Method) (operand : Extraction.FieldRef)
+    (shape : body.fieldShape operand = .value (8 * index.val) 8 false)
+    (pc : Nat) (args : List Value) (frame : Frame) (rest : List Value) :
+    step body (.ldfld operand) pc args frame
+      (.reference (.address input.reference) :: rest) after =
+      .ok (.next (pc + 1) (.scalar (.i64 (input.word memory (8 * index.val))) :: rest)
+        frame after) := by
+  have length : (input.bytes memory).length = input.width := by simp [ArgumentView.bytes]
+  have loaded : read after input.reference input.width 1 = .ok (input.bytes memory) := by
+    rw [below.read input.reference (call.input_bound member) input.width 1]
+    exact call.input_snapshot input member
+  rw [← length] at loaded
+  rw [ArgumentView.word_eq]
+  exact step_ldfld_unsigned_home (field := { offset := 8 * index.val, width := 8 })
+    formed loaded (by have := index.isLt; simp only [length]; omega)
+    (show ScalarWidth 8 by decide) body operand shape pc args frame rest
+
+#print axioms ValidCall.input_word_step_after_below
+
 /-- The snapshot byte list of an argument view has length `view.width`. -/
 @[simp] theorem ArgumentView.bytes_length (view : ArgumentView) (memory : Memory) :
     (view.bytes memory).length = view.width := by

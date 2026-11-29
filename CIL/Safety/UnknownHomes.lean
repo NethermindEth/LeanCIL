@@ -1,5 +1,6 @@
 import CIL.Safety.FrameProgress
 import CIL.Safety.FrameMemoryBelow
+import CIL.Safety.AccessBelow
 
 /-!
 # Frames with unmodeled locals
@@ -251,4 +252,190 @@ theorem WritableHomes.ordered {memory : Memory} {lower : Nat} {kinds slots}
 #print axioms WritableHomes.home_at
 #print axioms unknown_frame_setup
 #print axioms WritableHomes.ordered
+
+/-- Storing a scalar into a byte local keeps the slot unchanged and preserves write access
+    and `nextIdentity`. -/
+private theorem storeLocal_bytes_scalar {allocated stored : Memory} {kind : CIL.LocalKind}
+    {reference : Reference} {initial : CIL.Value} {slot2 : LocalSlot} {entry : Allocation}
+    (ready : AccessRequirements allocated reference (localWidth kind) 1 true entry)
+    (bound : reference.allocation < allocated.nextIdentity)
+    (notSnapshot : ∀ shape bytes, initial ≠ .snapshot shape bytes)
+    (hStore : storeLocal allocated (.bytes kind reference) (.scalar initial) =
+      .ok (slot2, stored)) :
+    slot2 = .bytes kind reference ∧
+      access stored reference (localWidth kind) 1 true = .ok () ∧
+      stored.nextIdentity = allocated.nextIdentity := by
+  cases initial with
+  | snapshot shape bytes => exact (notSnapshot shape bytes rfl).elim
+  | _ =>
+    simp only [storeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at hStore
+    split at hStore
+    · cases hStore
+    · split at hStore
+      · cases hStore
+      · rename_i number hNum
+        cases hWrite : write allocated reference (numberBytes number (localWidth kind)) 1 with
+        | error _ => simp [hWrite, checkedAt, Except.mapError] at hStore
+        | ok m2 =>
+          simp only [hWrite, checkedAt, Except.mapError] at hStore
+          cases hStore
+          exact ⟨rfl,
+            (write_preserves_access_below hWrite allocated.nextIdentity).access ready.access bound,
+            write_nextIdentity hWrite⟩
+
+/-- Creating one fitting local of any kind either allocates a fresh writable byte home
+    or creates a non-byte slot without allocating memory. -/
+theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.LocalKind)
+    (initial : CIL.Value) (wellFormed : memory.WellFormed)
+    (fits : InitializerFits kind initial) :
+    ∃ slot owned result,
+      makeLocal activation kind initial memory = .ok (slot, owned, result) ∧
+      ((∃ reference, slot = .bytes kind reference ∧
+          memory.nextIdentity ≤ reference.allocation ∧
+          access result reference (localWidth kind) 1 true = .ok () ∧
+          reference.allocation + 1 ≤ result.nextIdentity) ∨
+        (∀ stored reference, slot ≠ .bytes stored reference)) ∧
+      MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  cases kind with
+  | reference =>
+    cases initial <;> simp [InitializerFits] at fits
+    · exact ⟨.root (some .null), [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+    · exact ⟨.root none, [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+  | object =>
+    rcases fits with rfl | rfl
+    · exact ⟨.object none, [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+    · exact ⟨.object (some .null), [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+  | methodPointer sig =>
+    rcases fits with rfl | rfl
+    · exact ⟨.methodPointer sig none, [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+    · exact ⟨.methodPointer sig (some ⟨sig, none⟩), [], memory, rfl,
+        Or.inr (by intro _ _ h; cases h), MemoryBelow.refl _ _, wellFormed⟩
+  | methodTable sig =>
+    rcases fits with rfl | rfl
+    · exact ⟨.methodTable sig none, [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+    · exact ⟨.methodTable sig (some { signature := sig, targets := none, entryCount := 0 }), [],
+        memory, rfl, Or.inr (by intro _ _ h; cases h), MemoryBelow.refl _ _, wellFormed⟩
+  | array elem =>
+    rcases fits with rfl | ⟨⟨pos, bound⟩, rfl⟩
+    · exact ⟨.array elem none, [], memory, rfl, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+    · refine ⟨.array elem (some ⟨.null, 0, elem⟩), [], memory, ?_,
+        Or.inr (by intro _ _ h; cases h), MemoryBelow.refl _ _, wellFormed⟩
+      simp [makeLocal, pos, bound]
+  | span width writable =>
+    rcases fits with ⟨⟨pos, bound⟩, rfl | rfl⟩
+    · refine ⟨.span width writable none, [], memory, ?_, Or.inr (by intro _ _ h; cases h),
+        MemoryBelow.refl _ _, wellFormed⟩
+      simp [makeLocal, pos, bound]
+    · refine ⟨.span width writable (some ⟨.null, 0, width, writable⟩), [], memory, ?_,
+        Or.inr (by intro _ _ h; cases h), MemoryBelow.refl _ _, wellFormed⟩
+      simp [makeLocal, pos, bound]
+  | narrow _ | aggregate _ | byte | word32 | word64 | vector128 | vector256 | vector512 =>
+    obtain ⟨slot, owned, result, made⟩ := makeLocal_succeeds memory activation _ initial
+      wellFormed fits
+    have formed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made
+    have below := makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made
+    -- Extract the `.bytes` reference and write access from `makeLocal`.
+    have madeRaw := made
+    dsimp only [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at madeRaw
+    cases hAlloc : allocateHome memory activation (localWidth _) (localAlignment _) with
+    | error err => rw [hAlloc] at madeRaw; cases madeRaw
+    | ok pair =>
+      obtain ⟨reference, allocated⟩ := pair
+      have allocFresh := (allocateHome_fresh _ _ _ _ _ hAlloc).2
+      have ready := allocateHome_write_access _ _ _ _ _ hAlloc
+      rw [hAlloc] at madeRaw
+      dsimp only at madeRaw
+      split at madeRaw
+      · cases madeRaw
+        exact ⟨.bytes _ reference, [reference.allocation], result, made,
+          Or.inl ⟨reference, rfl, Nat.le_of_eq allocFresh.1.symm, ready.access, allocFresh.2⟩,
+          below, formed⟩
+      · cases hStore : storeLocal allocated (.bytes _ reference) (.scalar initial) with
+        | error err => rw [hStore] at madeRaw; cases madeRaw
+        | ok pair2 =>
+          obtain ⟨slot2, stored⟩ := pair2
+          rw [hStore] at madeRaw
+          cases madeRaw
+          obtain ⟨eqSlot, writeAccess, sameNext⟩ := storeLocal_bytes_scalar ready allocFresh.2
+            (fun _ _ h => by subst h; simp [InitializerFits] at fits) hStore
+          subst eqSlot
+          exact ⟨.bytes _ reference, [reference.allocation], stored, made,
+            Or.inl ⟨reference, rfl, Nat.le_of_eq allocFresh.1.symm, writeAccess,
+              by rw [sameNext]; exact allocFresh.2⟩, below, formed⟩
+
+/-- Creating any interleaving of byte-backed and non-byte locals produces `WritableHomes` over
+    the frame's slots and preserves caller memory below `memory.nextIdentity`. -/
+theorem make_mixed_locals (memory : Memory) (activation : Nat)
+    (kinds : List CIL.LocalKind) (initializers : List CIL.Value)
+    (wellFormed : memory.WellFormed)
+    (sameLength : kinds.length = initializers.length)
+    (fits : ∀ pair ∈ kinds.zip initializers, InitializerFits pair.1 pair.2) :
+    ∃ slots owned result,
+      makeLocals activation kinds initializers memory = .ok (slots, owned, result) ∧
+      WritableHomes result memory.nextIdentity kinds slots ∧
+      MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  induction kinds generalizing initializers memory with
+  | nil =>
+    cases initializers with
+    | nil => exact ⟨[], [], memory, rfl, .nil _, MemoryBelow.refl _ _, wellFormed⟩
+    | cons _ _ => cases sameLength
+  | cons kind rest ih =>
+    cases initializers with
+    | nil => cases sameLength
+    | cons initial restInit =>
+      have fitHead : InitializerFits kind initial := fits (kind, initial) (by simp)
+      obtain ⟨slot, owned1, mid, made1, shape1, below1, formed1⟩ :=
+        make_fitting_any_local memory activation kind initial wellFormed fitHead
+      obtain ⟨slots2, owned2, result, made2, homes2, below2, formed2⟩ :=
+        ih mid restInit formed1 (Nat.succ.inj sameLength)
+          (fun pair member => fits pair (by simp [member]))
+      have made : makeLocals activation (kind :: rest) (initial :: restInit) memory =
+          .ok (slot :: slots2, owned1 ++ owned2, result) := by
+        simp only [makeLocals, made1, made2, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      have grows1 := (makeLocal_fresh _ _ _ _ _ _ _ made1).1.next
+      have totalBelow := below1.trans (below2.weaken grows1)
+      refine ⟨slot :: slots2, owned1 ++ owned2, result, made, ?_, totalBelow, formed2⟩
+      rcases shape1 with ⟨reference, rfl, fresh, writable, nextBound⟩ | notHome
+      · have refBound : reference.allocation < mid.nextIdentity :=
+          Nat.lt_of_lt_of_le (Nat.lt_of_succ_le nextBound) (Nat.le_refl _)
+        have writableAfter : access result reference (localWidth kind) 1 true = .ok () :=
+          (below2.access reference refBound (localWidth kind) 1 true).trans writable
+        exact .cons reference kind fresh writableAfter (homes2.weaken nextBound)
+      · exact .skip notHome (homes2.weaken grows1)
+
+/-- Entering a method with any interleaving of fitting byte-backed and reference/object/span
+    locals (and no parameter homes or opaque vector locals) succeeds, gives `WritableHomes`,
+    keeps caller memory below `memory.nextIdentity`, and remains well formed. -/
+theorem mixed_frame_setup (body : CIL.Method)
+    (sameLength : body.localKinds.length = body.locals.length)
+    (fits : ∀ pair ∈ body.localKinds.zip body.locals, InitializerFits pair.1 pair.2)
+    (parameters : body.parameterHomes = [])
+    (opaqueLocals : body.opaqueVectorLocals = []) (memory : Memory) (args : List Value)
+    (wellFormed : memory.WellFormed) :
+    ∃ frame result,
+      enterFrame body args memory = .ok (frame, result) ∧
+      WritableHomes result memory.nextIdentity body.localKinds frame.locals ∧
+      MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  obtain ⟨slots, owned, result, made, homes, below, formed⟩ :=
+    make_mixed_locals memory memory.nextIdentity body.localKinds body.locals wellFormed
+      sameLength fits
+  let frame : Frame := ⟨memory.nextIdentity, slots, owned, 0, []⟩
+  have setup : enterFrame body args memory = .ok (frame, result) := by
+    simp only [enterFrame, opaqueLocals, makeSelectedLocals, List.isEmpty_nil, ite_true,
+      made, parameters, makeParameterHomes, List.map_nil, Bind.bind, Except.bind,
+      Pure.pure, Except.pure, List.append_nil]
+    rfl
+  exact ⟨frame, result, setup, homes, below, formed⟩
+
+#print axioms make_fitting_any_local
+#print axioms make_mixed_locals
+#print axioms mixed_frame_setup
+
 end CIL.Safety
