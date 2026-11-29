@@ -2130,7 +2130,7 @@ run_meta do
   let info ← getConstInfo ``modelled_then_linked
   let some proof := info.value? (allowOpaque := true) | throwError "no proof"
   let used := proof.getUsedConstants
-  for name in [``CIL.Safety.step_call_model, ``CIL.Safety.step_call_direct] do
+  for name in [``CIL.Safety.step_call_model, ``CIL.Safety.step_call_direct_of_checked] do
     unless used.contains name do throwError "modelled_then_linked does not use {name}"
 
 /-- A return whose list spine depends on the flag. -/

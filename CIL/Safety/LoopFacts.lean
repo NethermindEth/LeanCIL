@@ -529,6 +529,47 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     if let some #[memory, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
       for (base, derived, view) in ← validCallArgumentFacts fact type do
         candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
+      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`).
+      if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
+        let some #[_, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | pure ()
+        let belowProofs ← typed.filterMapM fun (other, otherType) => do
+          if let some #[_, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
+            if before == memory then
+              let formed? := typed.findSome? fun (fName, fType) =>
+                if fType.isAppOfArity ``Memory.WellFormed 1 &&
+                    lastArgument? fType == some after then
+                  some (named fName)
+                else none
+              return some (named other, after, formed?)
+          if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
+            if before == memory then
+              return some (← `(($(named other)).kept), after,
+                some (← `(($(named other)).wellFormed)))
+          return none
+        for (belowTerm, after, formed?) in belowProofs do
+          if let some formedTerm := formed? then
+            if (← getEnv).contains `CIL.Safety.ValidCall.input_word_step_after_below then
+              for (position, view) in ← listEntries inputs do
+                let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+                let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
+                candidates := candidates.push (`argumentRead,
+                  Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
+                    #[fact, belowTerm, formedTerm, viewTerm, member],
+                  variables #[view], #[after], #[])
+          for (position, view) in ← listEntries inputs do
+            let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+            let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
+            candidates := candidates.push (`argumentForm,
+              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed_after_below)
+                #[fact, belowTerm, viewTerm, member],
+              variables #[view], #[after], #[])
+          for (position, view) in ← listEntries outputs do
+            let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+            let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
+            candidates := candidates.push (`argumentForm,
+              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_formed_after_below)
+                #[fact, belowTerm, viewTerm, member],
+              variables #[view], #[after], #[])
     for (side, evidence, stated) in objectEvidenceIn type do
       -- A straight-line goal names the object but not each memory its steps pass through.
       let some memory := argument? stated evidence.memory | continue

@@ -20,10 +20,13 @@ forwarder body is stepped by hand. Its frame allocates nothing, so the
 callee's precondition, footprint and postcondition carry over verbatim.
 
 `MethodContract.Holds.forward_out` covers `ldarg*; ldloca 0; call callee; ret`, which also
-passes a fresh local as an out argument and drops it. The local may be uninitialized or
-zero-initialized, as the extractor emits it without or with `InitLocals`. The callee then
-runs in the memory after frame entry and its result is read after the local expires, so the
-forwarder's contract is related to the callee's by premises over those two memories.
+passes a fresh local as an out argument and drops it. `MethodContract.Holds.forward_out_return`
+covers `ldarg*; ldloca 0; call callee; ldloc 0; ret`, where the void callee fills that local
+and the forwarder loads and returns it (the shape compiled from C# operators over `out`
+helpers). In both forms the local may be uninitialized or zero-initialized, as the extractor
+emits it without or with `InitLocals`. The callee then runs in the memory after frame entry
+and its result is read after the local expires, so the forwarder's contract is related to the
+callee's by premises over those two memories.
 -/
 
 namespace CIL.Safety
@@ -591,5 +594,244 @@ theorem MethodContract.Holds.forward_out {Outer Inner Output : Type}
         framed confined satisfied⟩
 
 #print axioms MethodContract.Holds.forward_out
+
+/-- The body that loads the arguments at `loads` in order, loads the address of local 0,
+    calls `method` with them, loads local 0 and returns it through `ret`. -/
+def outReturnForwarderCode (loads : List Nat) (method : CIL.Extraction.MethodRef) :
+    List CIL.Instruction :=
+  loads.map .ldarg ++ [.ldloca 0, .call method {}, .ldloc 0, .ret]
+
+/-- `body` forwards the arguments it loads by `loads` to `method`, linked to the void `callee`,
+    with the address of its only local (a byte home of `kind` created from `initial`) as a last
+    out argument, then loads and returns that local with return storage `narrow`. -/
+structure ForwardsOutReturn (body calleeBody : CIL.Method) (loads : List Nat)
+    (method : CIL.Extraction.MethodRef) (callee : Nat) (narrow : Option CIL.NarrowKind)
+    (kind : CIL.LocalKind) (initial : CIL.Value) : Prop where
+  code : body.code = outReturnForwarderCode loads method
+  arity : method.argumentCount = loads.length + 1
+  linked : body.linkAt (loads.length + 1) = some (.direct callee)
+  locals : body.locals = [initial]
+  localKinds : body.localKinds = [kind]
+  numeric : kind ≠ .reference
+  notSpan : ∀ width writable, kind ≠ .span width writable
+  notArray : ∀ element, kind ≠ .array element
+  notPointer : ∀ signature, kind ≠ .methodPointer signature
+  notTable : ∀ signature, kind ≠ .methodTable signature
+  notObject : kind ≠ .object
+  fits : InitializerFits kind initial
+  opaqueVectorLocals : body.opaqueVectorLocals = []
+  parameterHomes : body.parameterHomes = []
+  calleeVoid : calleeBody.returnsValue = false
+  returnsValue : body.returnsValue = true
+  returnNarrow : body.returnNarrow = narrow
+
+/-- Entering a `ForwardsOutReturn` body creates its local as one fresh writable home holding its
+    initializer, keeps the caller's memory below `nextIdentity` and stays well formed. -/
+theorem ForwardsOutReturn.enterFrame {body calleeBody : CIL.Method}
+    {loads : List Nat} {method : CIL.Extraction.MethodRef} {callee : Nat}
+    {narrow : Option CIL.NarrowKind} {kind : CIL.LocalKind} {initial : CIL.Value}
+    (forwards : ForwardsOutReturn body calleeBody loads method callee narrow kind initial)
+    (args : List Value) (memory : Memory) (wellFormed : memory.WellFormed) :
+    ∃ home result,
+      CIL.Safety.enterFrame body args memory =
+        .ok (⟨memory.nextIdentity, [.bytes kind home], [home.allocation], 0, []⟩, result) ∧
+      memory.nextIdentity ≤ home.allocation ∧
+      access result home (localWidth kind) 1 true = .ok () ∧
+      LocalHolds kind initial result home ∧
+      MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  obtain ⟨home, result, made, writable, holds⟩ :=
+    make_fitting_local memory memory.nextIdentity kind initial wellFormed forwards.numeric
+      forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
+      forwards.fits
+  have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
+  refine ⟨home, result, ?_, fresh.1, writable, holds,
+    makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
+    makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made⟩
+  simp only [CIL.Safety.enterFrame, forwards.opaqueVectorLocals, makeSelectedLocals,
+    List.isEmpty_nil, ite_true, forwards.localKinds, forwards.locals, makeLocals, made,
+    forwards.parameterHomes, makeParameterHomes,
+    List.map_nil, Bind.bind, Except.bind, Pure.pure, Except.pure, List.append_nil]
+
+#print axioms ForwardsOutReturn.enterFrame
+
+/-- A forwarder that passes a fresh byte local as a last out argument to a void callee, loads
+    that local and returns it meets `outer` when its callee meets `inner` at `extend input home`.
+    The callee's postcondition must establish the bytes read back from `home` over `localWidth
+    kind`, matching `outer.results` via `localScalar kind` (for an aggregate local, the raw
+    `.aggregate bytes`). -/
+theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
+    {outer : MethodContract Outer Output} {inner : MethodContract Inner Output}
+    {program : CIL.Program} {method callee : Nat} {body calleeBody : CIL.Method}
+    {loads : List Nat} {called : CIL.Extraction.MethodRef} {narrow : Option CIL.NarrowKind}
+    {kind : CIL.LocalKind} {initial : CIL.Value}
+    (extend : Outer → Reference → Inner)
+    (holds : inner.Holds program callee)
+    (found : program[method]? = some body) (calleeFound : program[callee]? = some calleeBody)
+    (forwards : ForwardsOutReturn body calleeBody loads called callee narrow kind initial)
+    (selected : ∀ input home,
+      loads.map (fun index => (outer.args input)[index]?) ++
+          [some (.reference (.address home))] =
+        (inner.args (extend input home)).map some)
+    (checked : ∀ input memory, outer.pre input memory →
+      memory.WellFormed ∧ ValuesValid memory (outer.args input) ∧
+        ∀ value ∈ outer.args input, value.isHome = false)
+    (narrowed : ∀ input memory home, outer.pre input memory →
+      ∀ pair ∈ loads.zip (inner.args (extend input home)), LoadsUnchanged body pair.1 pair.2)
+    (known : ∀ input memory home, outer.pre input memory →
+      (inner.args (extend input home)).any Value.hasUnspecified = false)
+    (unchanged : ∀ input memory home entered final out, outer.pre input memory →
+      inner.post (extend input home) entered final out →
+      ReturnsUnchanged narrow (outer.results out))
+    (prepared : ∀ input memory entered home, outer.pre input memory →
+      MemoryBelow memory.nextIdentity memory entered → entered.WellFormed →
+      memory.nextIdentity ≤ home.allocation →
+      access entered home (localWidth kind) 1 true = .ok () →
+      LocalHolds kind initial entered home →
+      inner.pre (extend input home) entered)
+    (loaded : ∀ input memory entered final home out, outer.pre input memory →
+      MemoryBelow memory.nextIdentity memory entered → memory.nextIdentity ≤ home.allocation →
+      inner.post (extend input home) entered final out →
+      ∃ bytes, read final home (localWidth kind) 1 = .ok bytes ∧
+        outer.results out = [.scalar (localScalar kind bytes)])
+    (footprint : ∀ input memory home, outer.pre input memory →
+      memory.nextIdentity ≤ home.allocation →
+      ∀ entry ∈ inner.footprint (extend input home),
+        memory.nextIdentity ≤ entry.1.allocation ∨
+          ∃ outerEntry ∈ outer.footprint input, Within entry outerEntry)
+    (returned : ∀ input memory entered final left home out, outer.pre input memory →
+      MemoryBelow memory.nextIdentity memory entered →
+      MemoryBelow memory.nextIdentity final left → memory.nextIdentity ≤ home.allocation →
+      Confined (inner.footprint (extend input home)) entered final →
+      Confined (outer.footprint input) memory left →
+      inner.post (extend input home) entered final out → outer.post input memory left out) :
+    outer.Holds program method := by
+  intro input memory permitted
+  obtain ⟨formed, outerValid, outerFree⟩ := checked input memory permitted
+  obtain ⟨home, entered, setup, fresh, writable, initialized, entryBelow, enteredFormed⟩ :=
+    forwards.enterFrame (outer.args input) memory formed
+  have owned := enterFrame_fresh _ _ _ _ _ setup
+  have calleePre := prepared input memory entered home permitted entryBelow enteredFormed fresh
+    writable initialized
+  obtain ⟨loadedArgs, rest, split, loadedSome, restSome⟩ :=
+    List.map_eq_append_iff.mp (selected input home).symm
+  have restHome : rest = [.reference (.address home)] := by
+    cases rest with
+    | nil => cases restSome
+    | cons value more =>
+      cases more with
+      | nil => simpa using restSome
+      | cons _ _ => cases restSome
+  subst restHome
+  have length : (inner.args (extend input home)).length = loads.length + 1 := by
+    rw [split]; simpa using (congrArg List.length loadedSome)
+  have fetched : ∀ pc : Nat,
+      body.code[pc]? = (outReturnForwarderCode loads called)[pc]? := by
+    rw [forwards.code]; exact fun _ => rfl
+  have loadedNarrowed : ∀ pair ∈ loads.zip loadedArgs, LoadsUnchanged body pair.1 pair.2 := by
+    intro pair member
+    refine narrowed input memory home permitted pair ?_
+    have same : loads.length = loadedArgs.length := by
+      have lengths := congrArg List.length loadedSome
+      simp only [List.length_map] at lengths
+      omega
+    rw [split, ← List.append_nil loads, List.zip_append same]
+    exact List.mem_append_left _ member
+  have enteredValid := outerValid.preserve formed owned.1
+  apply WP.adequate.mpr
+  refine invoke_exists_of_run found (checkedValues_of_valid outerValid outerFree) setup ?_
+  refine run_load_arguments found enteredValid outerFree loads 0 [] loadedArgs
+    (fun position load located => ?_) loadedSome.symm loadedNarrowed ?_
+  · have bound : position < loads.length := (List.getElem?_eq_some_iff.mp located).1
+    rw [Nat.zero_add, fetched, outReturnForwarderCode,
+      List.getElem?_append_left (by simpa using bound), List.getElem?_map, located]
+    rfl
+  rw [Nat.zero_add, List.append_nil]
+  let frame : Frame := ⟨memory.nextIdentity, [.bytes kind home], [home.allocation], 0, []⟩
+  have addressed : step body (.ldloca 0) loads.length (outer.args input) frame
+      loadedArgs.reverse entered =
+        .ok (.next (loads.length + 1) (.reference (.address home) :: loadedArgs.reverse) frame
+          entered) := by
+    have formedHome := access_reference_valid _ _ _ _ _ writable
+    simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
+      Bool.false_eq_true, ↓reduceIte, frame, List.getElem?_cons_zero,
+      localAddress, formValue, checkedAt, formedHome, Except.mapError, Bind.bind, Except.bind,
+      Pure.pure, Except.pure]
+  refine run_next_exists _ found (by simp [fetched, outReturnForwarderCode]) addressed ?_
+  have stack : .reference (.address home) :: loadedArgs.reverse =
+      (inner.args (extend input home)).reverse := by
+    rw [split]; simp
+  rw [stack]
+  obtain ⟨_, _, invoked, _, _⟩ := holds (extend input home) entered calleePre
+  obtain ⟨_, _, _, _, _, calleeChecked, _, _⟩ := invoke_success_setup invoked
+  have calleeValid : ValuesValid entered (inner.args (extend input home)) := by
+    obtain ⟨same, valid⟩ := checkedValues_valid _ _ _ calleeChecked
+    exact same ▸ valid
+  have calleeFree : ∀ value ∈ inner.args (extend input home), value.isHome = false := by
+    have free := checkedValues_not_spanHome calleeChecked
+    obtain ⟨same, _⟩ := checkedValues_valid _ _ _ calleeChecked
+    rwa [same] at free
+  have callFetched : body.code[loads.length + 1]? = some (.call called {}) := by
+    simp [fetched, outReturnForwarderCode]
+  refine run_call_of_contract holds (extend input home) found callFetched
+    (step_call_loaded rfl (by rw [forwards.arity, length]) forwards.linked calleeValid calleeFree
+      (known input memory home permitted)) rfl calleePre ?_
+  intro final out call
+  obtain ⟨_, invokedCall⟩ := call.invoked
+  have emptyResults : inner.results out = [] := by
+    obtain ⟨_, _, _, _, _, _, _, ran⟩ := invoke_success_setup invokedCall
+    have arity := run_return_length _ _ _ _ _ _ _ _ _ _ _ calleeFound ran
+    rw [forwards.calleeVoid] at arity
+    exact List.eq_nil_of_length_eq_zero arity
+  rw [emptyResults, List.nil_append]
+  obtain ⟨bytes, readHome, resultEq⟩ :=
+    loaded input memory entered final home out permitted entryBelow fresh call.post
+  have loadFetched : body.code[loads.length + 1 + 1]? = some (.ldloc 0) := by
+    rw [fetched, outReturnForwarderCode, List.getElem?_append_right (by simp; omega)]
+    simp [show loads.length + 1 + 1 - loads.length = 2 by omega]
+  have loadedStep : step body (.ldloc 0) (loads.length + 1 + 1) (outer.args input) frame [] final =
+      .ok (.next (loads.length + 1 + 1 + 1) [.scalar (localScalar kind bytes)] frame final) := by
+    have loadedLocal := loadLocal_of_read_numeric readHome forwards.numeric forwards.notSpan
+      forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
+    simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
+      Bool.false_eq_true, ↓reduceIte, frame, List.getElem?_cons_zero, loadedLocal,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
+  refine run_next_exists _ found loadFetched loadedStep ?_
+  have retFetched : body.code[loads.length + 1 + 1 + 1]? = some .ret := by
+    rw [fetched, outReturnForwarderCode, List.getElem?_append_right (by simp; omega)]
+    simp [show loads.length + 1 + 1 + 1 - loads.length = 3 by omega]
+  have scalarKnown : [Value.scalar (localScalar kind bytes)].any Value.hasUnspecified = false := by
+    simp [Value.hasUnspecified, localScalar_hasUnspecified forwards.numeric forwards.notSpan
+      forwards.notArray forwards.notPointer forwards.notTable forwards.notObject]
+  have scalarNumeric : numericValue (localScalar kind bytes) = true := by
+    cases kind with
+    | reference => exact (forwards.numeric rfl).elim
+    | span width writableSpan => exact (forwards.notSpan width writableSpan rfl).elim
+    | array element => exact (forwards.notArray element rfl).elim
+    | methodPointer signature => exact (forwards.notPointer signature rfl).elim
+    | methodTable signature => exact (forwards.notTable signature rfl).elim
+    | object => exact (forwards.notObject rfl).elim
+    | _ => rfl
+  have scalarChecked : ∀ m, [Value.scalar (localScalar kind bytes)].mapM (checkedValue m) =
+      .ok [.scalar (localScalar kind bytes)] := by
+    intro m
+    simp [checkedValue, scalarNumeric, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  have retStep : step body .ret (loads.length + 1 + 1 + 1) (outer.args input) frame
+      [.scalar (localScalar kind bytes)] final =
+      .ok (.returned [.scalar (localScalar kind bytes)] final) :=
+    step_return_unchanged forwards.returnNarrow
+      (by simp [forwards.returnsValue]) scalarKnown (scalarChecked final)
+      (resultEq ▸ unchanged input memory home entered final out permitted call.post)
+  have exitFresh : ∀ id ∈ frame.owned, memory.nextIdentity ≤ id :=
+    fun id member => (owned.2 id member).1
+  refine run_return_exists found retFetched retStep (scalarChecked (leaveFrame frame final)) ?_
+  have exitBelow := leaveFrame_preserves_memory_below frame final _ exitFresh
+  have confined := Confined.across_frame entryBelow owned.1.next call.framed exitBelow
+    (Nat.le_of_eq (leaveFrame_nextIdentity frame final).symm)
+    (footprint input memory home permitted fresh)
+  exact ⟨confined, out, resultEq.symm,
+    returned input memory entered final _ home out permitted entryBelow exitBelow fresh
+      call.framed confined call.post⟩
+
+#print axioms MethodContract.Holds.forward_out_return
 
 end CIL.Safety

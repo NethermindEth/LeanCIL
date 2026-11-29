@@ -596,4 +596,85 @@ theorem DecodedSummary.relocate {Input Output : Type} {contract : MethodContract
 
 #print axioms DecodedSummary.relocate
 
+/-- A leaf method (`body.callees = []`) forms a closed singleton program that relocates into any
+    program containing that body at `index`. -/
+private theorem leaf_closed_relocates {program : CIL.Program} {index : Nat} {body : CIL.Method}
+    (found : program[index]? = some body) (leaf : body.callees = []) :
+    Closed [body] ∧ RelocatesInto [body] program (fun _ => index) := by
+  refine ⟨?_, ?_⟩
+  · intro i m atI entry member callee linked
+    have eqBody : body = m := by
+      cases i with
+      | zero => simpa using atI
+      | succ _ => simp at atI
+    subst eqBody
+    have inCallees : callee ∈ CIL.Method.callees body :=
+      List.mem_flatMap.mpr ⟨entry, member, linked⟩
+    simp [leaf] at inCallees
+  · intro i bound
+    have reloc : body.relocate (fun _ => index) = body :=
+      CIL.Method.relocate_of_fixes fun callee member => by simp [leaf] at member
+    cases i with
+    | zero => simpa [reloc] using found
+    | succ _ => simp at bound
+
+/-- A contract proved for a leaf method (`body.callees = []`) transfers directly to any other
+    program containing the same body at any index `targetIndex`. -/
+theorem MethodContract.Holds.of_leaf_body {Input Output : Type}
+    {c : MethodContract Input Output} {source target : CIL.Program}
+    {sourceIndex targetIndex : Nat} {body : CIL.Method}
+    (holds : c.Holds source sourceIndex)
+    (sourceFound : source[sourceIndex]? = some body)
+    (targetFound : target[targetIndex]? = some body)
+    (leaf : body.callees = [])
+    (free : HandlerFree [body] := by handler_free) :
+    c.Holds target targetIndex := by
+  obtain ⟨closed, relocSource⟩ := leaf_closed_relocates sourceFound leaf
+  obtain ⟨_, relocTarget⟩ := leaf_closed_relocates targetFound leaf
+  have singleton : c.Holds [body] 0 :=
+    holds.restrict (f := fun _ => sourceIndex) closed relocSource (by simp) free
+  exact singleton.relocate closed relocTarget free
+
+/-- An outcome contract proved for a leaf method (`body.callees = []`) transfers directly to any
+    other program containing the same body at any index `targetIndex`. -/
+theorem OutcomeContract.Holds.of_leaf_body {Input Output : Type}
+    {c : OutcomeContract Input Output} {source target : CIL.Program}
+    {sourceIndex targetIndex : Nat} {body : CIL.Method}
+    (holds : c.Holds source sourceIndex)
+    (sourceFound : source[sourceIndex]? = some body)
+    (targetFound : target[targetIndex]? = some body)
+    (leaf : body.callees = [])
+    (free : HandlerFree [body] := by handler_free) :
+    c.Holds target targetIndex := by
+  obtain ⟨closed, relocSource⟩ := leaf_closed_relocates sourceFound leaf
+  obtain ⟨_, relocTarget⟩ := leaf_closed_relocates targetFound leaf
+  have singleton : c.Holds [body] 0 := by
+    intro input initial permitted
+    have outcome := holds input initial permitted
+    revert outcome
+    cases c.raises input initial with
+    | some exception =>
+      intro ⟨fuel, fault, invoked, thrown⟩
+      rw [invoke_relocate closed relocSource fuel 0 _ initial (by simp)] at invoked
+      cases ran : invoke [body] fuel 0 (c.args input) initial with
+      | ok _ => simp [ran, Except.mapError] at invoked
+      | error inner =>
+        simp only [ran, Except.mapError, Except.error.injEq] at invoked
+        subst invoked
+        refine ⟨fuel, inner, ran, ?_⟩
+        simpa [LocatedFault.relocateMethod] using thrown
+    | none =>
+      intro ⟨fuel, final, values, invoked, framed, returns⟩
+      rw [invoke_relocate closed relocSource fuel 0 _ initial (by simp)] at invoked
+      cases ran : invoke [body] fuel 0 (c.args input) initial with
+      | error _ => simp [ran, Except.mapError] at invoked
+      | ok pair =>
+        simp only [ran, Except.mapError, Except.ok.injEq] at invoked
+        cases invoked
+        exact ⟨fuel, final, values, ran, framed, returns⟩
+  exact singleton.relocate closed relocTarget free
+
+#print axioms MethodContract.Holds.of_leaf_body
+#print axioms OutcomeContract.Holds.of_leaf_body
+
 end CIL.Safety

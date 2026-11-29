@@ -1,4 +1,5 @@
 import CIL.Safety.LocalCalls
+import CIL.Safety.Forwarders
 import CIL.Safety.WideMultiply
 import Tests.LoopFrames
 import Tests.Support
@@ -297,5 +298,94 @@ theorem changed_arithmetic_helper_rejected (memory : Memory) (output : Reference
   exact (by decide : ([.scalar (.i32 1)] : List Value) ≠ [.scalar (.i32 0)]) equal
 
 #print axioms changed_arithmetic_helper_rejected
+
+/-- Method reference for `FillAggregate(ulong, ulong, out Pair16)`. -/
+private def fillAggregateMethod : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom CIL.Extraction.runtimeScope "Sample" .classType, name := name!"FillAggregate",
+    hasThis := false, genericArity := 0, parameters := [word, word, .byref word],
+    returnType := .void }
+
+/-- A void helper that fills a 16-byte aggregate output with two caller-supplied words. -/
+def fillAggregateBody : CIL.Method where
+  returnsValue := false
+  code := [.ldarg 2, .ldarg 0, .stind .i8, .ldarg 2, .ldc_i4 8, .conv_i, .add, .ldarg 1,
+    .stind .i8, .ret]
+  locals := []
+  localKinds := []
+
+/-- An operator-shaped forwarder that passes a fresh 16-byte aggregate local to `FillAggregate`,
+    then loads and returns it. -/
+def aggregateForwarderBody : CIL.Method where
+  returnsValue := true
+  code := outReturnForwarderCode [0, 1] fillAggregateMethod
+  locals := [.unmodeled]
+  localKinds := [.aggregate 16]
+  links := [(3, .direct 1)]
+
+/-- `FillAggregate` writes `left` and `right` as 16 bytes into its output reference. -/
+def fillAggregateContract : MethodContract (CIL.W64 × CIL.W64 × Reference) Unit where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2.1),
+    .reference (.address input.2.2)]
+  results _ := []
+  pre input memory := memory.WellFormed ∧ access memory input.2.2 16 1 true = .ok ()
+  footprint input := [(input.2.2, 16)]
+  post input _ final _ := read final input.2.2 16 1 =
+    .ok (numberBytes input.1.toNat 8 ++ numberBytes input.2.1.toNat 8)
+
+/-- Returning-aggregate contract whose output carries the 16-byte payload. -/
+def aggregateReturnContract : MethodContract (CIL.W64 × CIL.W64) (List (BitVec 8)) where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
+  results bytes := [.scalar (.aggregate bytes)]
+  pre _ memory := memory.WellFormed
+  footprint _ := []
+  post input _ _ bytes := bytes = numberBytes input.1.toNat 8 ++ numberBytes input.2.1.toNat 8
+
+/-- `localWidth` simplifies on concrete aggregate kinds so readback goals match numeric widths. -/
+theorem localWidth_aggregate_simpa (memory : Memory) (home : Reference)
+    (bytes : List (BitVec 8)) (readback : read memory home 32 1 = .ok bytes) :
+    read memory home (localWidth (.aggregate 32)) 1 = .ok bytes := by
+  simpa using readback
+
+#print axioms localWidth_aggregate_simpa
+
+/-- `forward_out_return` lifts any void helper that fills a private aggregate local into a
+    returning operator contract with an empty footprint. -/
+theorem aggregate_forwarder_holds
+    (innerHolds : fillAggregateContract.Holds [aggregateForwarderBody, fillAggregateBody] 1) :
+    aggregateReturnContract.Holds [aggregateForwarderBody, fillAggregateBody] 0 :=
+  MethodContract.Holds.forward_out_return
+    (outer := aggregateReturnContract)
+    (inner := { fillAggregateContract with
+      results := fun (_ : List (BitVec 8)) => []
+      post := fun input _ final out =>
+        out = numberBytes input.1.toNat 8 ++ numberBytes input.2.1.toNat 8 ∧
+        read final input.2.2 16 1 = .ok out })
+    (loads := [0, 1]) (narrow := none) (kind := .aggregate 16) (initial := .unmodeled)
+    (fun input home => (input.1, input.2, home))
+    (by
+      intro input memory pre
+      obtain ⟨fuel, res, invoked, framed, _, same, readback⟩ := innerHolds input memory pre
+      exact ⟨fuel, res, invoked, framed,
+        numberBytes input.1.toNat 8 ++ numberBytes input.2.1.toNat 8, same, rfl, readback⟩)
+    rfl rfl
+    ⟨rfl, rfl, rfl, rfl, rfl, nofun, fun _ _ => nofun, fun _ => nofun, fun _ => nofun,
+      fun _ => nofun, nofun, .inl rfl, rfl, rfl, rfl, rfl, rfl⟩
+    (fun _ _ => rfl)
+    (fun _ _ formed => ⟨formed, fun value member => by
+      simp only [aggregateReturnContract, List.mem_cons, List.not_mem_nil, or_false] at member
+      rcases member with rfl | rfl <;> trivial,
+      fun value member => by
+        simp only [aggregateReturnContract, List.mem_cons, List.not_mem_nil, or_false] at member
+        rcases member with rfl | rfl <;> rfl⟩)
+    (fun _ _ _ _ => plainLoads_unchanged (by decide) _)
+    (fun _ _ _ _ => rfl)
+    (fun _ _ _ _ _ _ _ _ => trivial)
+    (fun _ _ _ _ _ _ enteredFormed _ writable _ => ⟨enteredFormed, by simpa using writable⟩)
+    (fun _ _ _ _ _ _ _ _ _ ⟨_, readback⟩ => ⟨_, by simpa using readback, rfl⟩)
+    (fun _ _ _ _ fresh _ member => Or.inl (List.mem_singleton.mp member ▸ fresh))
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨eq, _⟩ => eq)
+
+#print axioms aggregate_forwarder_holds
 
 end Tests.LocalCalls

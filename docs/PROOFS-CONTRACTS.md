@@ -1262,6 +1262,13 @@ premises over those memories:
 The home's alignment is not surfaced, so a callee whose precondition requires it cannot be
 composed.
 
+`MethodContract.Holds.forward_out_return` covers `ldarg*; ldloca 0; call k; ldloc 0; ret`,
+where a void callee fills a fresh byte-backed local (such as a struct out parameter) and the
+forwarder loads and returns it. Its `ForwardsOutReturn` witness has the same local-kind
+exclusions as `ForwardsOut`, and its `loaded` premise relates the callee's postcondition to a
+read of `home` over `localWidth kind` whose `localScalar kind` value matches `outer.results`
+(for `.aggregate size`, the raw `.aggregate bytes`).
+
 ## Compose through imported contracts
 
 A callee from another assembly has no body in the caller's extraction. Give it an import slot

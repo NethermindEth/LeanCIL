@@ -75,6 +75,20 @@ var bindings = Path.Combine(proofs, "Bindings");
 Expect(!Directory.Exists(bindings), "Generated sources existed before the first run");
 var counted = Plan("--plan", "3");
 Expect(Directory.GetFiles(bindings, "*.lean").Length == 4, "Planning did not generate the catalog's sources first");
+// Editing a catalog template regenerates stale binding files, and stray files under generatedRoot are rejected.
+var templatePath = Path.Combine(proofs, "Binding.lean.in");
+var originalTemplate = File.ReadAllText(templatePath);
+var sampleBinding = Directory.GetFiles(bindings, "*.lean").Order(StringComparer.Ordinal).First();
+File.WriteAllText(templatePath, "-- refreshed\n" + originalTemplate);
+_ = Plan("--plan", "3");
+Expect(File.ReadAllText(sampleBinding).StartsWith("-- refreshed\n",
+    StringComparison.Ordinal), "leancil gates did not regenerate a stale binding source after a template edit");
+File.WriteAllText(templatePath, originalTemplate);
+_ = Plan("--plan", "3");
+var strayBinding = Path.Combine(bindings, "Stale.lean");
+File.WriteAllText(strayBinding, "-- stale\n");
+Fails(Gates("--plan", "3"), "No catalog row produces", "leancil gates accepted a stray file in generatedRoot");
+File.Delete(strayBinding);
 Expect(Strings(counted["selected"]).SequenceEqual(all), "The plan did not select every row in manifest order");
 Expect(Groups(counted).Select(group => group.Cost).SequenceEqual([3.0, 2.0, 2.0]) &&
     Groups(counted).Select(group => group.Id).SequenceEqual(["job-1", "job-2", "job-3"]),

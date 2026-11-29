@@ -63,10 +63,11 @@ FixtureSite Site(object instruction) => instruction switch
     string code => new(code),
     _ => throw new ArgumentException("Unrecognised template fixture instruction")
 };
-object FrameOf(bool returnsValue, params object[] sites) => Create("FrameMetadata", returnsValue,
+const string voidSignature = "{ parameters := [], returnType := .void }";
+object FrameOf(bool returnsValue, params object[] sites) => Declaring(returnsValue, voidSignature, sites);
+object Declaring(bool returnsValue, string declared, params object[] sites) => Create("FrameMetadata", returnsValue,
     Listed(Model("InitialValue"), []), Listed(Model("LocalKind"), []), Listed(typeof(int), []),
-    Listed(Model("ParameterHome"), []), Listed(Model("StaticSite"), sites),
-    "{ parameters := [], returnType := .void }");
+    Listed(Model("ParameterHome"), []), Listed(Model("StaticSite"), sites), declared);
 object MethodIn(string identity, object frame, int[] linked, params object[] ops)
 {
     var sites = ops.Select(Site).ToArray();
@@ -80,7 +81,9 @@ object MethodIn(string identity, object frame, int[] linked, params object[] ops
     var prefix = firstOther < 0 ? sites.Length : firstOther;
     var code = "[" + string.Join(", ", sites.Skip(prefix).Select(site => site.Code)) + "]";
     if (prefix > 0) code = $"List.replicate {prefix} .nop ++ " + code;
-    bodies.Add(method, $"{{ code := {code}, locals := [], returnsValue := false, links := [{links}] }}");
+    var declared = (string)frame.GetType().GetProperty("Declared")!.GetValue(frame)!;
+    bodies.Add(method,
+        $"{{ code := {code}, locals := [], returnsValue := false, links := [{links}], declared := {declared} }}");
     return method;
 }
 object Method(string identity, params object[] ops) => MethodIn(identity, FrameOf(false), [], ops);
@@ -293,14 +296,45 @@ string Differing(string identity, object leftFrame, object[] left, object rightF
     variants[two] = Variant(two, true, [MethodIn(identity, rightFrame, [], right)]);
     return Rejected(() => run.Invoke(null, [(string[])[shared, one, two], read]));
 }
+string Disagreement(string field, string identity) => $"Template inputs disagree on the {field} of {identity}:\n  " +
+    Path.Combine(root, "Differing" + identity, "First") + "\n  " + Path.Combine(root, "Differing" + identity, "Second");
 if (!Differing("Frame", FrameOf(false), [".ret"], FrameOf(true), [".ret"])
-        .Contains("Template metadata or instruction count differs between profiles: Frame") ||
+        .Contains(Disagreement("return kind", "Frame")) ||
     !Differing("Count", FrameOf(false), [".ret"], FrameOf(false), [".nop", ".ret"])
-        .Contains("Template metadata or instruction count differs between profiles: Count") ||
+        .Contains(Disagreement("raw opcodes", "Count")) ||
     !Differing("Leaf", FrameOf(false), [".nop", ".ret"], FrameOf(false), [".ret", ".ret"])
         .Contains("Profiles with identical observed flags emit different instructions: Leaf at pc 0"))
     throw new Exception("Profiles that differ in frame, length or an unflagged instruction were merged");
 Console.WriteLine("PASS template merge rejects differing frames, lengths and unflagged instructions");
+
+// Entries that share a helper spell its declared aggregate as one literal when their extraction has one layout
+// and as a scope-and-name append otherwise; the template binds both, and only a different value is rejected.
+const string spelledOnce = "{ parameters := [.byref (.aggregate \"Fixture::Limbs\" 0)], returnType := .void }";
+string SharedHelper(string name, string otherDeclared)
+{
+    var directory = Path.Combine(root, name);
+    var (one, two, shared) = (Path.Combine(directory, "First"), Path.Combine(directory, "Second"),
+        Path.Combine(directory, "Shared"));
+    object Helper(string declared) => MethodIn("StoreLimbs", Declaring(false, declared), [],
+        ScalarCall("Math", "BigMul", "int64", "int32", "int32"), ".ret");
+    variants[one] = Variant(one, false, [Helper(spelledOnce), Linked("AddEntry", 0, "call 0", ".ret")]);
+    variants[two] = Variant(two, false, [Method("Target", ".ret"),
+        MethodIn("MultiplyEntry", FrameOf(false), [2], new FixtureSite(".call (.arity 0)", ".direct 2"), ".ret"),
+        Helper(otherDeclared)]);
+    run.Invoke(null, [(string[])[shared, one, two], read]);
+    return File.ReadAllText(Path.Combine(shared, "Templates.lean"));
+}
+var appended = spelledOnce.Replace("\"Fixture::Limbs\"", "(\"Fixture::\" ++ \"Limbs\")");
+if (!SharedHelper("SharedHelper", appended).Contains("@[cil_code] def method2 (profile : FeatureProfile) " +
+        "(environment : LayoutEnvironment) : Method := { Input0.method0 with", StringComparison.Ordinal))
+    throw new Exception("A helper shared by two entries did not take one template from its first input");
+string HelperDisagreement(string name) => "Template inputs disagree on the declared signature of StoreLimbs:\n  " +
+    Path.Combine(root, name, "First") + "\n  " + Path.Combine(root, name, "Second");
+foreach (var (name, declared) in new[] { ("OtherAggregate", appended.Replace("Limbs", "Other")),
+    ("OtherLayout", appended.Replace(") 0)]", ") 1)]")) })
+    if (!Rejected(() => SharedHelper(name, declared)).Contains(HelperDisagreement(name), StringComparison.Ordinal))
+        throw new Exception($"A shared helper whose declared signature differs in value was merged: {name}");
+Console.WriteLine("PASS a helper shared by two entries compares its declared signature by value");
 
 // At 64x instructions, a quadratic merge or renderer costs 4096x, above the 256x bound.
 TimeSpan EmitTime(int length, ref int iterations, bool calibrate)

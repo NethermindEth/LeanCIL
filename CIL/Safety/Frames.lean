@@ -25,6 +25,27 @@ def localWidth : CIL.LocalKind → Nat
   | .vector512 => 64
   | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object => 0
 
+@[simp] theorem localWidth_narrow (kind : CIL.NarrowKind) :
+    localWidth (.narrow kind) = kind.width := rfl
+
+@[simp] theorem localWidth_aggregate_ofNat (n : Nat) :
+    localWidth (.aggregate (no_index (OfNat.ofNat n))) = n % 2 ^ 64 := rfl
+
+@[simp low] theorem localWidth_aggregate (size : Fin (2 ^ 64)) :
+    localWidth (.aggregate size) = size.val := rfl
+
+@[simp] theorem localWidth_byte : localWidth .byte = 1 := rfl
+
+@[simp] theorem localWidth_word32 : localWidth .word32 = 4 := rfl
+
+@[simp] theorem localWidth_word64 : localWidth .word64 = 8 := rfl
+
+@[simp] theorem localWidth_vector128 : localWidth .vector128 = 16 := rfl
+
+@[simp] theorem localWidth_vector256 : localWidth .vector256 = 32 := rfl
+
+@[simp] theorem localWidth_vector512 : localWidth .vector512 = 64 := rfl
+
 /-- The contents of an opaque 128-bit vector local: fully known bits, or only the low 64
     bits known. -/
 inductive Opaque128Value where
@@ -260,6 +281,59 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
   simp only [loadLocal, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind,
     Pure.pure, Except.pure]
   cases kind <;> rfl
+
+/-- The scalar stack value decoded from `bytes` read out of a byte-backed local of `kind`. -/
+@[reducible] def localScalar (kind : CIL.LocalKind) (bytes : List (BitVec 8)) : CIL.Value :=
+  match kind with
+  | .narrow k => .i32 (k.extend (BitVec.ofNat 32 (byteNumber bytes)))
+  | .aggregate _ => .aggregate bytes
+  | .byte | .word32 => .i32 (BitVec.ofNat 32 (byteNumber bytes))
+  | .word64 => .i64 (BitVec.ofNat 64 (byteNumber bytes))
+  | .vector128 => .v128 (BitVec.ofNat 128 (byteNumber bytes))
+  | .vector256 => .v256 (BitVec.ofNat 256 (byteNumber bytes))
+  | .vector512 => .v512 (BitVec.ofNat 512 (byteNumber bytes))
+  | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object => .unmodeled
+
+/-- A scalar decoded from a byte-backed local carries no unspecified vector bytes. -/
+theorem localScalar_hasUnspecified {kind : CIL.LocalKind} {bytes : List (BitVec 8)}
+    (numeric : kind ≠ .reference)
+    (notSpan : ∀ width writable, kind ≠ .span width writable)
+    (notArray : ∀ element, kind ≠ .array element)
+    (notPointer : ∀ signature, kind ≠ .methodPointer signature)
+    (notTable : ∀ signature, kind ≠ .methodTable signature)
+    (notObject : kind ≠ .object) :
+    (localScalar kind bytes).hasUnspecified = false := by
+  cases kind with
+  | reference => exact (numeric rfl).elim
+  | span width writable => exact (notSpan width writable rfl).elim
+  | array element => exact (notArray element rfl).elim
+  | methodPointer signature => exact (notPointer signature rfl).elim
+  | methodTable signature => exact (notTable signature rfl).elim
+  | object => exact (notObject rfl).elim
+  | _ => rfl
+
+/-- Loading a byte-backed local whose storage reads `bytes` produces `localScalar kind bytes`. -/
+theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : CIL.LocalKind}
+    {bytes : List (BitVec 8)} (loaded : read m reference (localWidth kind) 1 = .ok bytes)
+    (numeric : kind ≠ .reference)
+    (notSpan : ∀ width writable, kind ≠ .span width writable)
+    (notArray : ∀ element, kind ≠ .array element)
+    (notPointer : ∀ signature, kind ≠ .methodPointer signature)
+    (notTable : ∀ signature, kind ≠ .methodTable signature)
+    (notObject : kind ≠ .object) :
+    loadLocal m (.bytes kind reference) = .ok (.scalar (localScalar kind bytes)) := by
+  rw [loadLocal_of_read loaded]
+  cases kind with
+  | reference => exact (numeric rfl).elim
+  | span width writable => exact (notSpan width writable rfl).elim
+  | array element => exact (notArray element rfl).elim
+  | methodPointer signature => exact (notPointer signature rfl).elim
+  | methodTable signature => exact (notTable signature rfl).elim
+  | object => exact (notObject rfl).elim
+  | _ => rfl
+
+#print axioms localScalar_hasUnspecified
+#print axioms loadLocal_of_read_numeric
 
 /-- Create one typed local without treating unknown bytes as initialized. -/
 def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m : Memory) :

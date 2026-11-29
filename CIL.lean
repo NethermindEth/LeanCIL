@@ -193,6 +193,7 @@ import CIL.Safety.RuntimeTypeSegment
 import CIL.Safety.SegmentLocals
 import CIL.Safety.SegmentContract
 import CIL.Safety.LocalCalls
+import CIL.Safety.EntryBinding
 import CIL.Runtime.EntryContract
 
 /-!

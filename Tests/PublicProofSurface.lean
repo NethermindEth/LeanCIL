@@ -117,7 +117,6 @@ theorem aggregate_boolean_return (memory : Memory) (frame : Frame) (input : Refe
         [.scalar (.i32 (if BitVec.ofNat 256 (byteNumber ((List.range 32).map byte)) = 0
           then 1 else 0))]) := by
   cil_checked_steps [loaded]
-  simp only [Function.comp_def]
 #print axioms aggregate_boolean_return
 
 /-- A vector comparison returns its scalar Boolean through the narrow return instruction. -/
@@ -256,5 +255,50 @@ theorem loop_cutpoint (memory : Memory) (frame : Frame) (value : CIL.W32)
       ⟨0, frame, [.scalar (.i32 (value - 1))], memory⟩ := by
   cil_loop_steps [nonzero]
 #print axioms loop_cutpoint
+
+/-- A method with a byte-backed local and a by-value aggregate parameter home. -/
+@[cil_code] def aggregateParamBody : CIL.Method :=
+  { locals := [.i64 0], localKinds := [.word64],
+    parameterHomes := [(0, .aggregate 16)],
+    returnsValue := true, code := [.ldloc 0, .ret] }
+
+bind_entry aggregateParamEntry (memory : Memory) (wellFormed : memory.WellFormed)
+    (bytes : List (BitVec 8)) (bytesLen : bytes.length = 16) :=
+  aggregateParamBody with [.scalar (.aggregate bytes)] from memory
+  allocating wellFormed simplifying [bytesLen]
+
+/-- `bind_entry ... allocating` is available from `import CIL`, supports by-value aggregate
+    parameter homes, and exports `wellFormed`, `writableHomes`, and `completeHomes`. -/
+theorem allocating_entry_exports (memory : Memory) (wellFormed : memory.WellFormed)
+    (bytes : List (BitVec 8)) (bytesLen : bytes.length = 16) :
+    ∃ home0 home1 entered,
+      enterFrame aggregateParamBody [.scalar (.aggregate bytes)] memory =
+        .ok (aggregateParamEntry.frame memory home0 home1, entered) ∧
+      entered.WellFormed ∧
+      CompleteWritableHomes entered memory.nextIdentity [.word64, .aggregate 16]
+        [.bytes .word64 home0, .bytes (.aggregate 16) home1] := by
+  obtain ⟨home0, home1, entered, entry⟩ :=
+    aggregateParamEntry.checked memory wellFormed bytes bytesLen
+  exact ⟨home0, home1, entered, entry.setup, entry.wellFormed, entry.completeHomes⟩
+#print axioms allocating_entry_exports
+
+/-- A method with mixed byte-backed and reference locals reads a caller field and returns it. -/
+@[cil_code] def mixedAllocRead : CIL.Method :=
+  { environment := pairEnvironment,
+    locals := [.i64 0, .nullRef], localKinds := [.word64, .reference],
+    returnsValue := true,
+    code := [.ldarg 0, .ldfld low, .ret] }
+
+cil_instruction_equations Tests.PublicProofSurface.mixedAllocRead
+
+/-- `cil_contract_steps` enters a mixed allocating frame and preserves caller `ValidCall` facts. -/
+theorem contract_steps_mixed_allocating (memory : Memory) (left : Reference)
+    (call : ValidCall memory [pairView left] []) :
+    WP (Execution (fun fuel => invoke [mixedAllocRead] fuel 0
+      [.reference (.address left)] memory))
+      (fun (_, values) => values = [.scalar (.i64 ((pairView left).word memory 0))]) := by
+  cil_contract_steps []
+  rfl
+#print axioms contract_steps_mixed_allocating
 
 end Tests.PublicProofSurface

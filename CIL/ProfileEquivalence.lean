@@ -187,8 +187,26 @@ theorem Program.ProfileAgreement.of_flags (program : Program) (p q : FeatureProf
       reads featureId (by simp [Instruction.profileReads, found, read])
   | _ => trivial
 
+/-- Boolean decision procedure for `ProfileAgreement` over every feature flag `program` reads,
+    suitable for fast kernel checking via `decide +kernel`. -/
+def Program.profilesAgreeBool (program : Program) (p q : FeatureProfile) : Bool :=
+  program.profileReads.all fun featureId => p.evaluate featureId == q.evaluate featureId
+
+/-- If `program.profilesAgreeBool p q = true`, then `p` and `q` agree on `program`. -/
+theorem Program.ProfileAgreement.of_bool (program : Program) (p q : FeatureProfile)
+    (agree : program.profilesAgreeBool p q = true) :
+    program.ProfileAgreement p q := by
+  apply Program.ProfileAgreement.of_flags
+  intro featureId member
+  exact beq_iff_eq.mp ((List.all_eq_true.mp agree) featureId member)
+
+/-- Prove a `Program.ProfileAgreement` goal by kernel reduction on `Program.profilesAgreeBool`. -/
+macro "cil_profile_agreement" : tactic =>
+  `(tactic| exact CIL.Program.ProfileAgreement.of_bool _ _ _ (by decide +kernel))
+
 #print axioms Intrinsic.available_eq_of_required
 #print axioms Program.ProfileAgreement.of_flags
 #print axioms RuntimeModel.ProfileAgreement.of_flags
+#print axioms Program.ProfileAgreement.of_bool
 
 end CIL

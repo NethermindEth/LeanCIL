@@ -331,4 +331,34 @@ theorem aggregate_view_forward (bytes : List (BitVec 8)) :
 
 #print axioms aggregate_view_forward
 
+/-- `ValidCall.input_vector256_pack_read` bridges a 32-byte view to `numberBytes` of `pack256`. -/
+theorem vector256_pack_bridge (memory : Memory) (input : Reference)
+    (call : ValidCall memory [words input] []) :
+    read memory input 32 1 =
+      .ok (numberBytes (CIL.Vector.pack256 ((words input).word memory 0)
+        ((words input).word memory 8) ((words input).word memory 16)
+        ((words input).word memory 24)).toNat 32) :=
+  call.input_vector256_pack_read (words input) (by simp) rfl
+
+#print axioms vector256_pack_bridge
+
+/-- `ValidCall.checked_args` checks mixed input, output, and scalar arguments in one step. -/
+theorem valid_call_checked_args (memory : Memory) (left out : Reference) (n : CIL.W64)
+    (call : ValidCall memory [words left] [words out]) :
+    ([.reference (.address left), .readOnlyReference (.address left),
+      .reference (.address out), .scalar (.i64 n)] : List Value).mapM (checkedValue memory) =
+      .ok [.reference (.address left), .readOnlyReference (.address left),
+        .reference (.address out), .scalar (.i64 n)] := by
+  apply ValidCall.checked_args
+  intro value member
+  rcases List.mem_cons.mp member with rfl | member
+  · exact call.checked_input (List.mem_cons_self)
+  rcases List.mem_cons.mp member with rfl | member
+  · exact call.checked_input_readOnly (List.mem_cons_self)
+  rcases List.mem_cons.mp member with rfl | member
+  · exact call.checked_output (List.mem_cons_self)
+  rcases List.mem_singleton.mp member with rfl
+  rfl
+#print axioms valid_call_checked_args
+
 end Tests.CallingFields

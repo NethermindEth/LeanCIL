@@ -510,4 +510,139 @@ example (left : CIL.W64) (operation : CIL.Instruction) :
     symbolicBranchBody.code[if ¬left = 0#64 then 6 else 4]? = some operation := by
   cil_lookup []
 
+/-- A four-word helper reference used to test `clt.un` + `conv.i8` call arguments. -/
+private def fourWordRef : CIL.Extraction.MethodRef :=
+  let w := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom CIL.Extraction.runtimeScope "Sample" .classType, name := name!"Combine",
+    hasThis := false, genericArity := 0, parameters := [w, w, w, w], returnType := w }
+
+@[cil_code] private def fourWordCallee : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldarg 0, .ldarg 1, .add, .ldarg 2, .add, .ldarg 3, .add, .ret] }
+
+@[cil_code] private def carryCallCaller : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldarg 0, .ldarg 1, .add, .ldarg 0, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 1, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 0, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 1, .clt_un, .conv_i8,
+             .call fourWordRef {}, .ret],
+    links := [(24, .direct 1)] }
+
+private def fourWordContract :
+    MethodContract (CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) CIL.W64 where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2.1),
+    .scalar (.i64 input.2.2.1), .scalar (.i64 input.2.2.2)]
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value = input.1 + input.2.1 + input.2.2.1 + input.2.2.2
+
+private def carryCallContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value =
+    BitVec.signExtend 64 (if input.1 + input.2 < input.1 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.2 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.1 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.2 then 1#32 else 0#32)
+
+/-- Calls whose arguments come from `clt.un` and `conv.i8` keep `BitVec.signExtend` folded and
+    pass the kernel at default `maxRecDepth`. -/
+theorem carry_call_arguments_checked
+    (calleeHolds : fourWordContract.Holds [carryCallCaller, fourWordCallee] 1) :
+    carryCallContract.Holds [carryCallCaller, fourWordCallee] 0 := by
+  intro input memory _
+  cil_contract_steps [calleeHolds, carryCallContract, fourWordContract] with called out call
+  exact ⟨call.framed, out, rfl, call.post⟩
+
+#print axioms carry_call_arguments_checked
+
+/-- Symbolic 32-byte encoding passed to `stobj` does not unfold `numberBytes` under `whnf`. -/
+private def symbolicWordPack (u0 u1 u2 u3 : CIL.W64) : BitVec 256 :=
+  u3 ++ u2 ++ u1 ++ u0
+
+private def aggregateTypeRef : CIL.Extraction.TypeExpr :=
+  .atom CIL.Extraction.runtimeScope "Sample.Word256" .valueType
+
+theorem stobj_symbolic_numberBytes_fast (body : CIL.Method) (u0 u1 u2 u3 : CIL.W64)
+    (memory after : Memory) (output : Reference) (frame : Frame)
+    (shape : body.valueShape aggregateTypeRef = .aggregate 32)
+    (written : write memory output (numberBytes (symbolicWordPack u0 u1 u2 u3).toNat 32) 1 =
+      .ok after) :
+    step body (.stobj aggregateTypeRef) 0 [] frame
+      [.scalar (.aggregate (numberBytes (symbolicWordPack u0 u1 u2 u3).toNat 32)),
+       .reference (.address output)] memory =
+      .ok (.next 1 [] frame after) := by
+  cil_checked_step [shape, written]
+
+#print axioms stobj_symbolic_numberBytes_fast
+
+/-- Factored argument helper is unfolded transitively by `cil_contract_steps`. -/
+private def factoredArgs (pair : CIL.W64 × CIL.W64) : List Value :=
+  [.scalar (.i64 pair.1), .scalar (.i64 pair.2)]
+
+private def factoredContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
+  args := factoredArgs
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value = input.1 + input.2
+
+@[cil_code] private def factoredAddBody : CIL.Method :=
+  { locals := [], returnsValue := true, code := [.ldarg 0, .ldarg 1, .add, .ret] }
+
+theorem factored_args_steps : factoredContract.Holds [factoredAddBody] 0 := by
+  intro input memory _
+  cil_contract_steps []
+  exact ⟨Confined.refl [] memory, _, rfl, rfl⟩
+
+#print axioms factored_args_steps
+
+/-- A closed bit-vector branch condition reduces automatically during stepping. -/
+@[cil_code] private def closedBranchBody : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldc_i4 1, .conv_i8, .ldc_i4 0, .conv_i8, .blt_un 7, .ldc_i4 42, .ret,
+      .ldc_i4 99, .ret] }
+
+theorem closed_branch_decides (memory : Memory) :
+    invoke [closedBranchBody] 16 0 [] memory = .ok (memory, [.scalar (.i32 42)]) := by
+  cil_checked_steps
+
+#print axioms closed_branch_decides
+
+/-- Known snapshot bytes normalize through `snapshotValue_known_aggregate`, and narrowed boolean
+    returns normalize through `NarrowKind.extend_ite_one_zero`. -/
+theorem normalization_lemmas_check (bytes : List (BitVec 8)) (flag : Bool) :
+    snapshotValue (.aggregate 32) (bytes.map fun b => (b, true)) = .aggregate bytes ∧
+    CIL.NarrowKind.unsigned8.extend (if flag = true then 1 else 0) =
+      (if flag = true then 1 else 0) := by
+  exact ⟨by simp, by simp⟩
+
+#print axioms normalization_lemmas_check
+
+/-- `cil_contract_steps ... with` names the stopped pc and opcode when no call is composed. -/
+theorem no_call_diagnostic_reports_pc : True := by
+  run_tac do
+    let target ← Lean.Elab.Term.elabType (← `(
+      ∃ fuel result returned,
+        run [factoredAddBody] fuel 0 0 [.scalar (.i64 1)]
+          ⟨0, [], [], 0, []⟩ [] Memory.empty =
+          .ok (result, returned) ∧ returned = [.scalar (.i64 1)]))
+    let mvar ← Lean.Meta.mkFreshExprMVar target
+    let msg ← try
+        let _ ← Lean.Elab.Tactic.run mvar.mvarId!
+          (Lean.Elab.Tactic.evalTactic (← `(tactic|
+            cil_contract_steps [] with called out call)))
+        pure ""
+      catch err => err.toMessageData.toString
+    unless (msg.splitOn "stopped at pc 1").length > 1 &&
+        (msg.splitOn "ldarg").length > 1 do
+      throwError "unexpected diagnostic: {msg}"
+  trivial
+
+#print axioms no_call_diagnostic_reports_pc
+
 end Tests.MethodContract
