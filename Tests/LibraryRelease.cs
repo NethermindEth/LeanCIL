@@ -75,3 +75,19 @@ using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
 using (var writer = new StreamWriter(zip.CreateEntry("cache-manifest.json").Open())) writer.Write("{}");
 asset = asset with { ArchiveBytes = new FileInfo(archive).Length, ArchiveSha256 = Sha(archive) };
 Reject("self-described-manifest", asset);
+
+var (defaultDescriptor, isDefaultExplicit) = ResolveReleaseDescriptor(root, runtime, null);
+if (defaultDescriptor != Path.Combine(root, ReleaseDescriptorName(runtime)) || isDefaultExplicit)
+    throw new Exception("Default release descriptor resolution drifted");
+var customDescriptor = Path.Combine(root, "pinned-descriptor.json");
+var (resolvedCustom, isCustomExplicit) = ResolveReleaseDescriptor(root, runtime, customDescriptor);
+if (resolvedCustom != Path.GetFullPath(customDescriptor) || !isCustomExplicit)
+    throw new Exception("Explicit LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR resolution drifted");
+if (MainReleaseTag(key) != $"certified-library-{key[..12]}" ||
+    !ValidReleaseAsset(asset with { Tag = MainReleaseTag(key) }, key))
+    throw new Exception("Main certified library release tag is not accepted by release validation");
+var keyProbe = Run(["dotnet", "run", "--file", At("scripts/PackageCertifiedLibrary.cs"), "--", "--key"]);
+if (!keyProbe.Contains($"library-key={key}", StringComparison.Ordinal) ||
+    !keyProbe.Contains($"release-tag={MainReleaseTag(key)}", StringComparison.Ordinal))
+    throw new Exception("PackageCertifiedLibrary --key did not report expected library identity:\n" + keyProbe);
+Console.WriteLine("PASS release descriptor override and main-branch key tags validate");

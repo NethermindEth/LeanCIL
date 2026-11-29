@@ -1045,13 +1045,15 @@ and `LEANCIL_CERTIFIED_LIBRARY_SHA256` to the independently trusted SHA-256 of i
 or any mismatch fails the run. It is hashed against its manifest before a package requires it by
 path, and `--rebuild-library` does not bypass it.
 
-A release package can include a certified-library descriptor for the current runtime. On the first
-cache miss, the tool downloads that exact release asset from the official LeanCIL GitHub
-repository. The installed package pins its archive hash, producer manifest hash, runtime and
-source/toolchain key. The download is validated and independently kernel-replayed before it
-receives a local cache receipt. A missing descriptor, incompatible library or unavailable download
-falls back to building the packaged sources. `--rebuild-library` bypasses this download and the
-local library cache. Whoever packs a release produces the descriptor and its archive as
+A release package can include a certified-library descriptor for the current runtime, or a
+consumer pinning a `main` commit can point `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` at the pinned
+`certified-library-release.<runtime>.json` published for that library key. On the first cache
+miss, the tool downloads that exact release asset from the official LeanCIL GitHub repository.
+The descriptor pins its archive hash, producer manifest hash, runtime and source/toolchain key.
+The download is validated and independently kernel-replayed before it receives a local cache
+receipt. A missing descriptor, incompatible library or unavailable download falls back to
+building the packaged sources. `--rebuild-library` bypasses this download and the local library
+cache. Whoever packs a release produces the descriptor and its archive as
 [release assets](performance/LibraryDistribution.md#release-assets) describes.
 
 ### Saved settings

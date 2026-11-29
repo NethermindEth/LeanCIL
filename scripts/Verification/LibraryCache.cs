@@ -331,6 +331,15 @@ partial class Program
 
     static string ReleaseAssetName(string runtime, string key) => $"leancil-library-{runtime}-{key}.zip";
 
+    static string ReleaseDescriptorName(string runtime) => $"certified-library-release.{runtime}.json";
+
+    static string MainReleaseTag(string key) => $"certified-library-{key[..12]}";
+
+    static (string? Path, bool Explicit) ResolveReleaseDescriptor(string root, string runtime, string? overridePath) =>
+        !string.IsNullOrWhiteSpace(overridePath)
+            ? (Path.GetFullPath(overridePath), true)
+            : (Path.Combine(root, ReleaseDescriptorName(runtime)), false);
+
     static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key) => asset.Schema == 1 &&
         asset.Runtime == RuntimeInformation.RuntimeIdentifier && asset.LibraryKey == key &&
         asset.Tag is not null && Regex.IsMatch(asset.Tag, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") &&
