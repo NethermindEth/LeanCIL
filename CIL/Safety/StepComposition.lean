@@ -436,6 +436,104 @@ theorem step_call_direct {method : Extraction.MethodRef} {prefixes : CallPrefixe
 
 #print axioms step_call_direct
 
+/-- Checking no call arguments succeeds with the empty list. -/
+theorem callArguments_nil :
+    ([] : List Value).mapM (callArgument frame memory) = .ok [] := rfl
+
+/-- Checking a list of call arguments checks its head and tail independently. -/
+theorem callArguments_cons {head head' : Value} {tail tail' : List Value}
+    (checkedHead : callArgument frame memory head = .ok head')
+    (checkedTail : tail.mapM (callArgument frame memory) = .ok tail') :
+    (head :: tail).mapM (callArgument frame memory) = .ok (head' :: tail') := by
+  simp [List.mapM_cons, checkedHead, checkedTail, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+/-- Checking a 64-bit integer scalar call argument succeeds unchanged. -/
+theorem callArgument_i64 (value : CIL.W64) :
+    callArgument frame memory (.scalar (.i64 value)) = .ok (.scalar (.i64 value)) := rfl
+
+/-- Checking a 32-bit integer scalar call argument succeeds unchanged. -/
+theorem callArgument_i32 (value : CIL.W32) :
+    callArgument frame memory (.scalar (.i32 value)) = .ok (.scalar (.i32 value)) := rfl
+
+/-- Checking an aggregate scalar call argument succeeds unchanged. -/
+theorem callArgument_aggregate (bytes : List (BitVec 8)) :
+    callArgument frame memory (.scalar (.aggregate bytes)) =
+      .ok (.scalar (.aggregate bytes)) := rfl
+
+/-- Checking a 128-bit vector scalar call argument succeeds unchanged. -/
+theorem callArgument_v128 (value : BitVec 128) :
+    callArgument frame memory (.scalar (.v128 value)) = .ok (.scalar (.v128 value)) := rfl
+
+/-- Checking a 256-bit vector scalar call argument succeeds unchanged. -/
+theorem callArgument_v256 (value : BitVec 256) :
+    callArgument frame memory (.scalar (.v256 value)) = .ok (.scalar (.v256 value)) := rfl
+
+/-- Checking a 512-bit vector scalar call argument succeeds unchanged. -/
+theorem callArgument_v512 (value : BitVec 512) :
+    callArgument frame memory (.scalar (.v512 value)) = .ok (.scalar (.v512 value)) := rfl
+
+/-- An empty argument list has no unspecified vector bits. -/
+theorem arguments_known_nil : ([] : List Value).any Value.hasUnspecified = false := rfl
+
+/-- A nonempty argument list has no unspecified vector bits when neither its head nor tail does. -/
+theorem arguments_known_cons {head : Value} {tail : List Value}
+    (knownHead : head.hasUnspecified = false)
+    (knownTail : tail.any Value.hasUnspecified = false) :
+    (head :: tail).any Value.hasUnspecified = false := by
+  simp [knownHead, knownTail]
+
+/-- A 64-bit integer scalar has no unspecified vector bits. -/
+theorem value_known_i64 (value : CIL.W64) : (Value.scalar (.i64 value)).hasUnspecified = false :=
+  rfl
+
+/-- A 32-bit integer scalar has no unspecified vector bits. -/
+theorem value_known_i32 (value : CIL.W32) : (Value.scalar (.i32 value)).hasUnspecified = false :=
+  rfl
+
+/-- An aggregate scalar has no unspecified vector bits. -/
+theorem value_known_aggregate (bytes : List (BitVec 8)) :
+    (Value.scalar (.aggregate bytes)).hasUnspecified = false := rfl
+
+/-- A 128-bit vector scalar has no unspecified vector bits. -/
+theorem value_known_v128 (value : BitVec 128) :
+    (Value.scalar (.v128 value)).hasUnspecified = false := rfl
+
+/-- A 256-bit vector scalar has no unspecified vector bits. -/
+theorem value_known_v256 (value : BitVec 256) :
+    (Value.scalar (.v256 value)).hasUnspecified = false := rfl
+
+/-- A 512-bit vector scalar has no unspecified vector bits. -/
+theorem value_known_v512 (value : BitVec 512) :
+    (Value.scalar (.v512 value)).hasUnspecified = false := rfl
+
+/-- A direct call without `tail.` whose top `raw.length` stack values check through
+    `callArgument` to `checked` and carry no unspecified vector bits passes `checked` to
+    `callee` in push order and leaves `rest` on the stack, without unfolding `callStep` or
+    `List.mapM` on the argument terms. -/
+theorem step_call_direct_of_checked {method : Extraction.MethodRef}
+    {prefixes : CallPrefixes} {callee : Nat} {raw checked rest : List Value}
+    (plain : prefixes.tail = false) (arity : method.argumentCount = raw.length)
+    (linked : body.linkAt pc = some (.direct callee))
+    (checkedArgs : raw.mapM (callArgument frame memory) = .ok checked)
+    (known : raw.any Value.hasUnspecified = false) :
+    step body (.call method prefixes) pc args frame (raw.reverse ++ rest) memory =
+      .ok (.call callee checked rest memory) := by
+  have taken : (raw.reverse ++ rest).take raw.length = raw.reverse := by
+    rw [List.take_append_of_le_length (by simp), List.take_of_length_le (by simp)]
+  have dropped : (raw.reverse ++ rest).drop raw.length = rest := by
+    rw [List.drop_append_of_le_length (by simp), List.drop_of_length_le (by simp), List.nil_append]
+  have exposed : unspecifiedOperands raw.length (raw.reverse ++ rest) = false := by
+    rw [unspecifiedOperands, taken, List.any_reverse, known]
+  rw [step_call_direct body pc args frame memory linked]
+  simp only [arity, exposed, Bool.false_eq_true, ite_false, plain, callStep,
+    List.length_append, List.length_reverse, show ¬ raw.length + rest.length < raw.length by omega,
+    taken, List.reverse_reverse, checkedArgs, dropped, Bind.bind, Except.bind, Pure.pure,
+    Except.pure]
+
+#print axioms callArguments_cons
+#print axioms arguments_known_cons
+#print axioms step_call_direct_of_checked
+
 /-- A call without a link whose method has no runtime model faults. -/
 @[cil_step] theorem modelStep_none (stack : List Value) :
     modelStep none body pc frame stack memory = .error unlinkedCall := rfl

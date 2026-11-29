@@ -16,9 +16,20 @@ def ArgumentView.bytes (view : ArgumentView) (memory : Memory) : List (BitVec 8)
   (List.range view.width).map fun offset =>
     (memory.cells view.reference.allocation (view.reference.offset + offset)).bits
 
-/-- The current unsigned word at a byte offset within an argument's snapshot. -/
-def ArgumentView.word (view : ArgumentView) (memory : Memory) (offset : Nat) : CIL.W64 :=
+/-- The current unsigned word at a byte offset within an argument's snapshot. Kept irreducible
+    so stepping and unification do not unfold it into `Fin`/`byteNumber` terms. -/
+@[irreducible] def ArgumentView.word (view : ArgumentView) (memory : Memory) (offset : Nat) :
+    CIL.W64 :=
   BitVec.ofNat 64 (byteNumber (((view.bytes memory).drop offset).take 8))
+
+/-- Definitional equation for `ArgumentView.word` when a proof explicitly computes from bytes. -/
+theorem ArgumentView.word_eq (view : ArgumentView) (memory : Memory) (offset : Nat) :
+    view.word memory offset =
+      BitVec.ofNat 64 (byteNumber (((view.bytes memory).drop offset).take 8)) := by
+  unfold ArgumentView.word
+  rfl
+
+#print axioms ArgumentView.word_eq
 
 /-- Memory kept below a watermark keeps the bytes of an argument range allocated below it. -/
 theorem ArgumentView.bytes_below {watermark : Nat} {before after : Memory}
@@ -34,7 +45,7 @@ theorem ArgumentView.word_below {watermark : Nat} {before after : Memory}
     (preserved : MemoryBelow watermark before after) (view : ArgumentView)
     (old : view.reference.allocation < watermark) (offset : Nat) :
     view.word after offset = view.word before offset := by
-  simp only [ArgumentView.word, view.bytes_below preserved old]
+  simp only [ArgumentView.word_eq, view.bytes_below preserved old]
 
 #print axioms ArgumentView.word_below
 
@@ -108,6 +119,7 @@ theorem ValidCall.input_word_step {memory : Memory} {inputs outputs : List Argum
   have length : (input.bytes memory).length = input.width := by simp [ArgumentView.bytes]
   have loaded := call.input_snapshot input member
   rw [← length] at loaded
+  rw [ArgumentView.word_eq]
   exact step_ldfld_unsigned_home (field := { offset := 8 * index.val, width := 8 })
     call.wellFormed loaded (by have := index.isLt; simp only [length]; omega)
     (show ScalarWidth 8 by decide) body operand shape pc args frame rest

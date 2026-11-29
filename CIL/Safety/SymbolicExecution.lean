@@ -1399,6 +1399,10 @@ elab_rules : tactic
           try
             evalTactic (← `(tactic| (
               first
+              | (refine step_stobj_of_write (by first | assumption | rfl)
+                   (by simp only [numberBytes_length, List.length_append, List.length_replicate,
+                     List.length_cons, List.length_nil, Nat.reduceAdd, $[$facts:term],*])
+                   (by solve_by_elim only [$[$facts:term],*]))
               | (refine Eq.trans (step_stobj_primitive _ _ _ _ _ (by first | assumption | rfl) _) ?_
                  solve_by_elim only [$[$facts:term],*])
               | refine Eq.trans (step_stobj_initialized_eq _ _ _ _ _ _ (by first | assumption | rfl) _ _ _) ?_
@@ -1567,6 +1571,63 @@ elab_rules : tactic
     if let (true, some proof) := (operation == ``CIL.Instruction.call &&
         instructionFacts.isEmpty, linkProof) then
       unless ← statesNone proof do
+        -- Prefer the compositional direct-call rule so the kernel never unfolds `callStep` or
+        -- `List.mapM` over complex argument expressions (such as `clt.un` + `conv.i8`).
+        if let some #[methodExpr, prefixesExpr] :=
+            argumentsOf? args[1]! ``CIL.Instruction.call 2 then
+          let savedDirect ← saveState
+          try
+            let countExpr ← reduce (mkApp (mkConst ``CIL.Extraction.MethodRef.argumentCount)
+              methodExpr)
+            let tailExpr ← whnf (mkApp (mkConst ``CIL.CallPrefixes.tail) prefixesExpr)
+            if tailExpr.isConstOf ``Bool.false then
+              if let some count ← getNatValue? countExpr then
+                let mut cursor := args[5]!
+                let mut revArgs : Array Expr := #[]
+                let mut splitOk := true
+                for _ in [:count] do
+                  if let some #[_, head, tail] := argumentsOf? cursor ``List.cons 3 then
+                    revArgs := revArgs.push head
+                    cursor := tail
+                  else
+                    splitOk := false
+                    break
+                if splitOk then
+                  let emptyVals := mkApp (mkConst ``List.nil [Level.zero])
+                    (mkConst ``CIL.Safety.Value)
+                  let rawList ← revArgs.foldlM (init := emptyVals) fun acc item =>
+                    mkAppM ``List.cons #[item, acc]
+                  let rawTerm ← Term.exprToSyntax rawList
+                  let restTerm ← Term.exprToSyntax cursor
+                  let link ← Term.exprToSyntax proof
+                  evalTactic (← `(tactic| cil_strict (
+                    apply CIL.Safety.step_call_direct_of_checked _ _ _ _ _
+                      (raw := $rawTerm) (rest := $restTerm) rfl rfl $link
+                    · repeat (first
+                        | exact CIL.Safety.callArguments_nil _ _
+                        | (apply CIL.Safety.callArguments_cons
+                           · first
+                             | exact CIL.Safety.callArgument_i64 _ _ _
+                             | exact CIL.Safety.callArgument_i32 _ _ _
+                             | exact CIL.Safety.callArgument_aggregate _ _ _
+                             | exact CIL.Safety.callArgument_v128 _ _ _
+                             | exact CIL.Safety.callArgument_v256 _ _ _
+                             | exact CIL.Safety.callArgument_v512 _ _ _
+                             | (cil_try_simp_only [cil_step, cil_guard, cil_checked, cil_side,
+                                  $[$facts:term],*]; rfl)))
+                    · repeat (first
+                        | exact CIL.Safety.arguments_known_nil
+                        | (apply CIL.Safety.arguments_known_cons
+                           · first
+                             | exact CIL.Safety.value_known_i64 _
+                             | exact CIL.Safety.value_known_i32 _
+                             | exact CIL.Safety.value_known_aggregate _
+                             | exact CIL.Safety.value_known_v128 _
+                             | exact CIL.Safety.value_known_v256 _
+                             | exact CIL.Safety.value_known_v512 _
+                             | (cil_try_simp_only [cil_guard, $[$facts:term],*]; rfl))))))
+                  return
+          catch _ => savedDirect.restore
         -- The direct equation consumes the site proof. Reuse the caller's simplification
         -- context unless an operand also needs this site's link rewritten.
         let saved ← saveState

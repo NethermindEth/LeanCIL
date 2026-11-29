@@ -94,6 +94,9 @@ starts at the caller's next instruction. `cil_checked_steps`, `cil_contract_step
   `MemoryBelow.frame_round_trip` carries caller memory across `enterFrame` and `leaveFrame` when
   the callee body keeps it. For a method contract with an empty footprint, `Confined.frame_round_trip`
   uses the same preservation fact and the growth of the allocation counter during the call.
+- Concrete decidable witnesses over extracted programs (such as accepted-safety or static-flag
+  predicates) can exhaust elaborator `whnf` heartbeats under `rfl` or `decide`. Close them with
+  `decide +kernel` instead; it is checked directly by the Lean kernel and adds no axioms.
 
 ### Lookups
 

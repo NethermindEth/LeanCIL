@@ -510,4 +510,74 @@ example (left : CIL.W64) (operation : CIL.Instruction) :
     symbolicBranchBody.code[if ¬left = 0#64 then 6 else 4]? = some operation := by
   cil_lookup []
 
+/-- A four-word helper reference used to test `clt.un` + `conv.i8` call arguments. -/
+private def fourWordRef : CIL.Extraction.MethodRef :=
+  let w := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom CIL.Extraction.runtimeScope "Sample" .classType, name := name!"Combine",
+    hasThis := false, genericArity := 0, parameters := [w, w, w, w], returnType := w }
+
+@[cil_code] private def fourWordCallee : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldarg 0, .ldarg 1, .add, .ldarg 2, .add, .ldarg 3, .add, .ret] }
+
+@[cil_code] private def carryCallCaller : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldarg 0, .ldarg 1, .add, .ldarg 0, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 1, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 0, .clt_un, .conv_i8,
+             .ldarg 0, .ldarg 1, .add, .ldarg 1, .clt_un, .conv_i8,
+             .call fourWordRef {}, .ret],
+    links := [(24, .direct 1)] }
+
+private def fourWordContract :
+    MethodContract (CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) CIL.W64 where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2.1),
+    .scalar (.i64 input.2.2.1), .scalar (.i64 input.2.2.2)]
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value = input.1 + input.2.1 + input.2.2.1 + input.2.2.2
+
+private def carryCallContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
+  results value := [.scalar (.i64 value)]
+  pre _ _ := True
+  footprint _ := []
+  post input _ _ value := value =
+    BitVec.signExtend 64 (if input.1 + input.2 < input.1 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.2 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.1 then 1#32 else 0#32) +
+    BitVec.signExtend 64 (if input.1 + input.2 < input.2 then 1#32 else 0#32)
+
+/-- Calls whose arguments come from `clt.un` and `conv.i8` keep `BitVec.signExtend` folded and
+    pass the kernel at default `maxRecDepth`. -/
+theorem carry_call_arguments_checked
+    (calleeHolds : fourWordContract.Holds [carryCallCaller, fourWordCallee] 1) :
+    carryCallContract.Holds [carryCallCaller, fourWordCallee] 0 := by
+  intro input memory _
+  cil_contract_steps [calleeHolds, carryCallContract, fourWordContract] with called out call
+  exact ⟨call.framed, out, rfl, call.post⟩
+
+#print axioms carry_call_arguments_checked
+
+/-- Symbolic 32-byte encoding passed to `stobj` does not unfold `numberBytes` under `whnf`. -/
+private def symbolicWordPack (u0 u1 u2 u3 : CIL.W64) : BitVec 256 :=
+  u3 ++ u2 ++ u1 ++ u0
+
+private def aggregateTypeRef : CIL.Extraction.TypeExpr :=
+  .atom CIL.Extraction.runtimeScope "Sample.Word256" .valueType
+
+theorem stobj_symbolic_numberBytes_fast (body : CIL.Method) (u0 u1 u2 u3 : CIL.W64)
+    (memory after : Memory) (output : Reference) (frame : Frame)
+    (shape : body.valueShape aggregateTypeRef = .aggregate 32)
+    (written : write memory output (numberBytes (symbolicWordPack u0 u1 u2 u3).toNat 32) 1 =
+      .ok after) :
+    step body (.stobj aggregateTypeRef) 0 [] frame
+      [.scalar (.aggregate (numberBytes (symbolicWordPack u0 u1 u2 u3).toNat 32)),
+       .reference (.address output)] memory =
+      .ok (.next 1 [] frame after) := by
+  cil_checked_step [shape, written]
+
+#print axioms stobj_symbolic_numberBytes_fast
+
 end Tests.MethodContract

@@ -123,6 +123,22 @@ theorem step_stobj_initialized_eq {type : CIL.Extraction.TypeExpr} (width : Nat)
   split <;> first | rfl | simp_all only [ordinaryAccessAlignment, bind_assoc, pure_bind]
 #print axioms step_stobj_initialized_eq
 
+/-- An initialized aggregate store writes `bytes` to `reference` when the write succeeds and
+    its length matches the aggregate width, without unfolding `bytes`. -/
+theorem step_stobj_of_write {type : CIL.Extraction.TypeExpr} {width : Nat}
+    {bytes : List (BitVec 8)} {reference : Reference} {after : Memory} {rest : List Value}
+    (shape : body.valueShape type = .aggregate width)
+    (sized : bytes.length = width)
+    (written : write memory reference bytes 1 = .ok after) :
+    step body (.stobj type) pc args frame
+      (.scalar (.aggregate bytes) :: .reference (.address reference) :: rest) memory =
+      .ok (.next (pc + 1) rest frame after) := by
+  rw [step_stobj_initialized_eq body pc args frame memory width shape bytes (.address reference)
+    rest]
+  simp [sized, referenceAt, checkedAt, written, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+    Except.pure]
+#print axioms step_stobj_of_write
+
 /-- A snapshot store checks both widths and preserves its initialization flags. -/
 @[cil_instruction_step high]
 theorem step_stobj_snapshot_eq {type : CIL.Extraction.TypeExpr} (width actual : Nat)

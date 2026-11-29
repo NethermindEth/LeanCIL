@@ -920,6 +920,61 @@ def cilCallNames : MetaM (Ident × Ident × Ident) := do
   return (mkIdent (suffixedName index "called"), mkIdent (suffixedName index "output"),
     mkIdent (suffixedName index "call"))
 
+open Lean Meta in
+/-- Reduce structure projections, `MethodContract.args` and helper definitions producing
+    `List Value`, `Value`, `CIL.Value` or `ManagedReference`, without unfolding scalar
+    expressions. -/
+private partial def reduceContractArgRhs (rhs : Expr) : MetaM Expr := do
+  let rhs := (← instantiateMVars rhs).consumeMData
+  if rhs.isMVar then return rhs
+  if let some reduced ← reduceProj? rhs then
+    return ← reduceContractArgRhs reduced
+  let fn := rhs.getAppFn
+  let args := rhs.getAppArgs
+  if let some name := fn.constName? then
+    if name == ``CIL.Safety.MethodContract.args then
+      let unfolded ← unfoldContractProjections rhs
+      if unfolded != rhs then return ← reduceContractArgRhs unfolded
+    if let some info ← getProjectionFnInfo? name then
+      if info.numParams < args.size then
+        let structArg ← reduceContractArgRhs args[info.numParams]!
+        let ctorArgs := structArg.getAppArgs
+        if let some ctorName := structArg.getAppFn.constName? then
+          if ctorName == info.ctorName && info.numParams + info.i < ctorArgs.size then
+            let field := ctorArgs[info.numParams + info.i]!
+            let trailing := args.extract (info.numParams + 1) args.size
+            return ← reduceContractArgRhs (mkAppN field trailing).headBeta
+    let ty ← instantiateMVars (← inferType rhs)
+    let wrapperType :=
+      ty.isAppOf ``List || ty.isConstOf ``CIL.Safety.Value ||
+      ty.isConstOf ``CIL.Value || ty.isConstOf ``CIL.Safety.ManagedReference
+    if wrapperType then
+      if let some (.defnInfo _) := (← getEnv).find? name then
+        if let some unfolded ← unfoldDefinition? rhs then
+          return ← reduceContractArgRhs unfolded.headBeta
+  return rhs
+
+open Lean Meta in
+/-- Assign metavariables in `rhs` (an unfolded `c.args input`) directly to the matching
+    unreduced subterms of `lhs` (the call's checked arguments), so `rfl` keeps expressions such
+    as `BitVec.signExtend` and `ArgumentView.word` folded. -/
+private partial def matchContractArgs (lhs rhs : Expr) : MetaM Unit := do
+  let lhs := (← instantiateMVars lhs).consumeMData
+  let rhs ← reduceContractArgRhs rhs
+  if rhs.isMVar then
+    let mvarId := rhs.mvarId!
+    if !(← mvarId.isAssigned) && (lhs.findMVar? (· == mvarId)).isNone then
+      if ← isDefEq (← inferType lhs) (← inferType rhs) then
+        mvarId.assign lhs
+    return
+  let lhsFn := lhs.getAppFn
+  let rhsFn := rhs.getAppFn
+  let lhsArgs := lhs.getAppArgs
+  let rhsArgs := rhs.getAppArgs
+  if lhsFn == rhsFn && lhsArgs.size == rhsArgs.size then
+    for i in [:lhsArgs.size] do
+      matchContractArgs lhsArgs[i]! rhsArgs[i]!
+
 open Lean Elab Tactic Meta in
 /-- Apply a matching contract and expose its `CallResult` to the caller continuation. -/
 def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) : TacticM Unit := do
@@ -953,7 +1008,15 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         evalTactic (← `(tactic| (
           cil_strict cil_refine_by CIL.Safety.run_call_of_contract $proofSyntax $inputSyntax
             $methodFound $instructionFound
-            (by cil_checked_step_normalized [$facts,*]) (by rfl) ?_ ?_)))
+            (by cil_checked_step_normalized [$facts,*]) ?_ ?_ ?_)))
+        let encodedGoal :: restGoals ← getGoals
+          | throwError "The contract input could not be inferred from the call arguments"
+        encodedGoal.withContext do
+          if let some (_, lhs, rhs) := (← instantiateMVars (← encodedGoal.getType)).eq? then
+            matchContractArgs lhs rhs
+        setGoals [encodedGoal]
+        evalTactic (← `(tactic| rfl))
+        setGoals restGoals
         for parameter in parameters do
           let .mvar binding := parameter
             | throwError "The contract binding is not a metavariable:{indentExpr parameter}"
