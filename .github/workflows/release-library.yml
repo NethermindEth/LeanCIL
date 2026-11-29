@@ -41,6 +41,39 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+      - name: Install pinned elan
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/elan.tar.gz"
+          curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
+            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output "$archive"
+          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum --check --status
+          mkdir -p "$RUNNER_TEMP/elan-installer"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
+          "$RUNNER_TEMP/elan-installer/elan-init" -y --default-toolchain none --no-modify-path
+          "$HOME/.elan/bin/elan" --version
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install Lean toolchain
+        id: lean
+        timeout-minutes: 3
+        continue-on-error: true
+        shell: bash
+        run: |
+          lean --version
+          lake --version
+      - name: Wait before retrying the Lean toolchain install
+        if: steps.lean.outcome == 'failure'
+        shell: bash
+        run: sleep 30
+      - name: Retry Lean toolchain install
+        if: steps.lean.outcome == 'failure'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          lean --version
+          lake --version
       - name: Determine certified library identity and release tag
         id: identity
         shell: bash
@@ -51,6 +84,11 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          identity_output="$(dotnet run --file scripts/PackageCertifiedLibrary.cs -- --key)"
+          library_key=""
+          release_tag=""
+          archive_name=""
+          descriptor_name=""
           while IFS='=' read -r k v; do
             v="${v%$'\r'}"
             case "$k" in
@@ -59,7 +97,12 @@ jobs:
               archive-name) archive_name="$v" ;;
               descriptor-name) descriptor_name="$v" ;;
             esac
-          done < <(dotnet run --file scripts/PackageCertifiedLibrary.cs -- --key)
+          done <<< "$identity_output"
+          if [[ -z "$library_key" || -z "$release_tag" || -z "$archive_name" || -z "$descriptor_name" ]]; then
+            echo "Failed to determine certified library identity:" >&2
+            printf '%s\n' "$identity_output" >&2
+            exit 1
+          fi
           if [[ "$REF" == refs/tags/v* ]]; then
             tag="$REF_NAME"
             version="${tag#v}"
@@ -72,6 +115,10 @@ jobs:
             tag="${INPUT_TAG:-v0.0.0-manual}"
             version="${tag#v}"
             prerelease="true"
+          fi
+          if [[ -z "$tag" || -z "$version" ]]; then
+            echo "Failed to determine release tag or package version." >&2
+            exit 1
           fi
           publish_needed="true"
           if [[ "$REF" == refs/heads/main && "$EVENT_NAME" == "push" ]]; then
@@ -89,41 +136,6 @@ jobs:
             echo "prerelease=$prerelease"
             echo "publish-needed=$publish_needed"
           } >> "$GITHUB_OUTPUT"
-      - name: Install pinned elan
-        if: steps.identity.outputs.publish-needed == 'true'
-        timeout-minutes: 6
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/elan.tar.gz"
-          curl --fail --location --retry 1 --retry-all-errors --retry-delay 30 --max-time 150 \
-            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
-            --output "$archive"
-          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  $archive" | sha256sum --check --status
-          mkdir -p "$RUNNER_TEMP/elan-installer"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/elan-installer"
-          "$RUNNER_TEMP/elan-installer/elan-init" -y --default-toolchain none --no-modify-path
-          "$HOME/.elan/bin/elan" --version
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Install Lean toolchain
-        if: steps.identity.outputs.publish-needed == 'true'
-        id: lean
-        timeout-minutes: 3
-        continue-on-error: true
-        shell: bash
-        run: |
-          lean --version
-          lake --version
-      - name: Wait before retrying the Lean toolchain install
-        if: steps.identity.outputs.publish-needed == 'true' && steps.lean.outcome == 'failure'
-        shell: bash
-        run: sleep 30
-      - name: Retry Lean toolchain install
-        if: steps.identity.outputs.publish-needed == 'true' && steps.lean.outcome == 'failure'
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          lean --version
-          lake --version
       - name: Prepare certified Lean library
         if: steps.identity.outputs.publish-needed == 'true'
         id: certify
