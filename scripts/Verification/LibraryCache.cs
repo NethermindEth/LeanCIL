@@ -333,12 +333,19 @@ partial class Program
 
     static string ReleaseDescriptorName(string runtime) => $"certified-library-release.{runtime}.json";
 
-    static string MainReleaseTag(string key) => $"certified-library-{key[..12]}";
+    /// <summary>Platform-independent digest of the certified library sources and toolchain pin.</summary>
+    static string LibrarySourceKey(SortedDictionary<string, string> common) =>
+        ContentKey("leancil-library-sources-v1\n" + JsonSerializer.Serialize(LibrarySources(common)));
 
-    static (string? Path, bool Explicit) ResolveReleaseDescriptor(string root, string runtime, string? overridePath) =>
-        !string.IsNullOrWhiteSpace(overridePath)
-            ? (Path.GetFullPath(overridePath), true)
-            : (Path.Combine(root, ReleaseDescriptorName(runtime)), false);
+    static string MainReleaseTag(string sourceKey) => $"certified-library-{sourceKey[..12]}";
+
+    static (string? Path, bool Explicit) ResolveReleaseDescriptor(string root, string runtime, string? overridePath)
+    {
+        if (string.IsNullOrWhiteSpace(overridePath))
+            return (Path.Combine(root, ReleaseDescriptorName(runtime)), false);
+        var full = Path.GetFullPath(overridePath);
+        return (Directory.Exists(full) ? Path.Combine(full, ReleaseDescriptorName(runtime)) : full, true);
+    }
 
     static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key) => asset.Schema == 1 &&
         asset.Runtime == RuntimeInformation.RuntimeIdentifier && asset.LibraryKey == key &&

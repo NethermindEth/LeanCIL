@@ -53,13 +53,15 @@ dotnet pack Extractor -c Release -p:CertifiedLibraryReleaseDirectory=/absolute/p
 Publish the generated ZIP files as assets of the named release in `NethermindEth/LeanCIL` and
 distribute the CLI package through the normal trusted package channel. The descriptor is either
 part of the installed package or pinned explicitly by the consumer via
-`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR`, so neither a mutable release asset nor a manifest inside
-its ZIP can authorize replacement bytes. On `main`, `.github/workflows/release-library.yml`
-computes the current library key (`dotnet run --file scripts/PackageCertifiedLibrary.cs -- --key`)
-and publishes the archive, descriptor and packed tool package under the prerelease tag
-`certified-library-<key-prefix>` whenever a commit changes the certified library inputs, skipping
-rebuilds when that key is already published. These commands prepare files and neither publish a
-release nor upload a package. A build without descriptors builds the library locally.
+`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` (file or directory), so neither a mutable release asset
+nor a manifest inside its ZIP can authorize replacement bytes. On `main`,
+`.github/workflows/release-library.yml` computes the platform-independent library source key
+(`dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag`), skips rebuilding when
+`certified-library-<source-key-prefix>` already holds all three runtime descriptors, and otherwise
+certifies `linux-x64`, `win-x64` and `osx-arm64` in parallel and publishes their archives,
+descriptors and a single cross-platform `.nupkg` tool package under that prerelease tag. These
+commands prepare files and neither publish a release nor upload a package. A build without
+descriptors builds the library locally.
 
 ## Measuring
 

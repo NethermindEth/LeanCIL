@@ -635,8 +635,10 @@ Reuse is authenticated and local to the machine:
 - Concurrent verifiers publish through an atomic rename. On Windows, publication retries for
   up to one second when a reader blocks the rename. Republishing the same module set is a no-op.
 - [`--fresh`](CLI.md#verify) disables both consumer caches.
-- On another machine, `LEANCIL_CERTIFIED_LIBRARY` can supply the base library; see
-  [library cache](CLI.md#library-cache).
+- On another machine, `LEANCIL_CERTIFIED_LIBRARY` can supply a prepared base library, or
+  `LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR` can point at a pinned release descriptor file or
+  directory so `leancil` downloads and replays the certified library for the current runtime
+  instead of building cold; see [library cache](CLI.md#library-cache).
 
 Entries are stored in `success-v1` under the [library cache](CLI.md#library-cache) directory:
 
