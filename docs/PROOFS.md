@@ -27,7 +27,12 @@ initial-memory assumptions and permitted writes. Use `CIL.Safety.invoke`, `WP`, 
    does not establish termination for arbitrary input.
 5. End each theorem with `#print axioms`, then run `leancil verify` on the extracted artifact
    with `--proof`. Verification checks the extraction binding and replays the compiled proof;
-   elaboration alone is insufficient.
+   elaboration alone is insufficient. The theorem audit admits only `propext`, `Quot.sound` and
+   `Classical.choice`. Tactics that emit native-evaluation trust axioms—in particular `bv_decide`
+   when a goal reaches bit-blasting—are rejected even when sibling goals closed during
+   preprocessing pass. Prove bit-vector identities with kernel-checked tactics instead:
+   bit-by-bit `ext` with `BitVec.getElem_*` lemmas and `cases`, `BitVec.toNat` with `omega`, or
+   `decide +kernel` for concrete decidable witnesses.
 
 The [addition walkthrough](GETTING-STARTED.md) shows the extraction, proof and verification
 commands. [Soundness](SOUNDNESS.md) states the trust boundary.
