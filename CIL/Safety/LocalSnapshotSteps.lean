@@ -2135,13 +2135,17 @@ private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMain
         found := found.push (mkIdent decl.userName)
   return found
 
-/-- Find `enterFrame body args caller = .ok (entryFrame, entered)` whose frame or `owned` list
-    matches `frame` in the local context, either directly or as the `.setup` projection of a
-    `bind_entry` `Checked` fact. Returns `(setupProof, caller, entered, exactFrame)`. -/
-private def findEnterFrameSetup (frame : Expr) :
-    MetaM (Option (Expr × Expr × Expr × Bool)) := do
+/-- Find all `enterFrame body args caller = .ok (entryFrame, entered)` hypotheses whose frame or
+    `owned` list matches `frame` in the local context, either directly or as the `.setup`
+    projection of a `bind_entry` `Checked` fact. Exact frame matches are returned before
+    `frame.owned`-only matches so callers prefer exact setups and can fall back if an earlier
+    setup's entry memory cannot be connected to the final memory. -/
+private def findEnterFrameSetups (frame : Expr) :
+    MetaM (Array (Expr × Expr × Expr × Bool)) := do
   let frameOwned := mkApp (mkConst ``Frame.owned) frame
-  let matchSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr × Bool)) := do
+  let mut exactMatches : Array (Expr × Expr × Expr × Bool) := #[]
+  let mut ownedMatches : Array (Expr × Expr × Expr × Bool) := #[]
+  let checkSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr × Bool)) := do
     let some (_, lhs, rhs) := type.consumeMData.eq? | return none
     let some #[_, _, caller] := argumentsOf? lhs ``enterFrame 3 | return none
     let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | return none
@@ -2156,7 +2160,10 @@ private def findEnterFrameSetup (frame : Expr) :
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
     let type := (← instantiateMVars decl.type).consumeMData
-    if let some hit ← matchSetup decl.toExpr type then return some hit
+    if let some hit@(_, _, _, isExact) ← checkSetup decl.toExpr type then
+      if isExact then exactMatches := exactMatches.push hit
+      else ownedMatches := ownedMatches.push hit
+      continue
     let head := type.getAppFn
     if let .const structName _ := head then
       if let some info := getStructureInfo? env structName then
@@ -2164,9 +2171,11 @@ private def findEnterFrameSetup (frame : Expr) :
           try
             let proj ← mkProjection decl.toExpr `setup
             let projType ← instantiateMVars (← inferType proj)
-            if let some hit ← matchSetup proj projType then return some hit
+            if let some hit@(_, _, _, isExact) ← checkSetup proj projType then
+              if isExact then exactMatches := exactMatches.push hit
+              else ownedMatches := ownedMatches.push hit
           catch _ => pure ()
-  return none
+  return exactMatches ++ ownedMatches
 
 /-- Prove `MemoryBelow watermark src dst` by chaining `MemoryBelow` hypotheses at `watermark` in
     the local context. -/
@@ -2259,32 +2268,34 @@ private def assertFrameConfined : TacticM Unit := do
   if (target.find? (·.isConstOf ``run)).isSome then return
   let some leaveExpr := target.find? (·.isAppOfArity ``leaveFrame 2) | return
   let #[frame, final] := leaveExpr.getAppArgs | return
-  let saved ← saveState
-  try
-    let some (setupProof, caller, entered, exactFrame) ← findEnterFrameSetup frame | return
-    let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
-    let some preserved ← proveMemoryBelow callerNext entered final | return
-    let some grows ← proveNextIdentityLe entered final | return
-    let confined ← if exactFrame then
-        mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
-      else
-        let frameOwned := mkApp (mkConst ``Frame.owned) frame
-        let sameOwned ← mkEqRefl frameOwned
-        mkAppOptM ``Confined.frame_round_trip_same_owned
-          #[none, none, none, none, none, none, some frame,
-            some setupProof, some sameOwned, some preserved, some grows]
-    let confinedType ← instantiateMVars (← inferType confined)
-    if ← withNewMCtxDepth (isDefEq target confinedType) then
-      (← getMainGoal).assign confined
+  let candidates ← findEnterFrameSetups frame
+  for (setupProof, caller, entered, exactFrame) in candidates do
+    let saved ← saveState
+    try
+      let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
+      let some preserved ← proveMemoryBelow callerNext entered final | continue
+      let some grows ← proveNextIdentityLe entered final | continue
+      let confined ← if exactFrame then
+          mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
+        else
+          let frameOwned := mkApp (mkConst ``Frame.owned) frame
+          let sameOwned ← mkEqRefl frameOwned
+          mkAppOptM ``Confined.frame_round_trip_same_owned
+            #[none, none, none, none, none, none, some frame,
+              some setupProof, some sameOwned, some preserved, some grows]
+      let confinedType ← instantiateMVars (← inferType confined)
+      if ← withNewMCtxDepth (isDefEq target confinedType) then
+        (← getMainGoal).assign confined
+        return
+      let alreadyPresent ← (← getLCtx).anyM fun decl => do
+        if decl.isImplementationDetail then return false
+        withNewMCtxDepth (isDefEq (← instantiateMVars decl.type) confinedType)
+      if alreadyPresent then return
+      let idx := firstUnusedSuffix (← getLCtx) #["frameConfined"]
+      let name := suffixedName idx "frameConfined"
+      replaceMainGoal [(← addFact (← getMainGoal) name confinedType confined).2]
       return
-    let alreadyPresent ← (← getLCtx).anyM fun decl => do
-      if decl.isImplementationDetail then return false
-      withNewMCtxDepth (isDefEq (← instantiateMVars decl.type) confinedType)
-    if alreadyPresent then return
-    let idx := firstUnusedSuffix (← getLCtx) #["frameConfined"]
-    let name := suffixedName idx "frameConfined"
-    replaceMainGoal [(← addFact (← getMainGoal) name confinedType confined).2]
-  catch _ => saved.restore
+    catch _ => saved.restore
 
 /-- The frame of the goal's `run`, when the goal has one. -/
 private def snapshotRunFrame : TacticM (Option Expr) := do

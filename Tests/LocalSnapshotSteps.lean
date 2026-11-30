@@ -1767,6 +1767,31 @@ theorem root_store_preserves_frameConfined (caller entered : Memory) (ref h1 : R
 
 #print axioms root_store_preserves_frameConfined
 
+/-- When an earlier `enterFrame` hypothesis shares the same `owned` list but its entry memory
+    cannot connect to the final memory, `assertFrameConfined` continues to the later matching
+    setup and still derives `frameConfined`. -/
+theorem frameConfined_skips_unconnected_earlier_setup (unrelatedCaller unrelatedEntered : Memory)
+    (caller entered : Memory) (ref h1 : Reference) (word : BitVec 64)
+    (_unrelatedSetup : enterFrame rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] unrelatedCaller =
+      .ok (⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩,
+        unrelatedEntered))
+    (enter : CheckedWrapper rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] caller entered
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩)
+    (homes : WritableHomes entered caller.nextIdentity [.reference, .word64]
+      [.root (some .null), .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (refFormed : form entered ref = .ok ref) :
+    WP (Execution (fun fuel => run [rootAndHomeWrapper] fuel 0 0
+      [.reference (.address ref), .scalar (.i64 word)]
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [refFormed]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms frameConfined_skips_unconnected_earlier_setup
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

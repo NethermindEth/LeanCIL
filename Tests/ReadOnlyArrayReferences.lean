@@ -50,10 +50,15 @@ theorem alias_update_visible :
         pure values) = (Except.ok [.scalar (.i32 7)] : ExecutionResult (List Value)) := rfl
 #print axioms alias_update_visible
 
-/-- An unsafe reference adapter cannot silently remove the restriction. -/
+/-- An unsafe reference adapter preserves the readonly restriction and still rejects stores
+    despite the backing allocation's write authority. -/
 theorem asRef_cannot_strip_restriction :
     memoryInstruction .asRef [.readOnlyReference (.address ⟨0, 4⟩)] memory =
-      .error .invalidState := rfl
+      .ok (memory, [.readOnlyReference (.address ⟨0, 4⟩)]) ∧
+    (do let (after, stack) ←
+          memoryInstruction .asRef [.readOnlyReference (.address ⟨0, 4⟩)] memory
+        instruction (.stind .i4) (.scalar (.i32 7) :: stack) after) =
+      .error (.memory .unwritable (.address ⟨0, 4⟩) 4) := ⟨rfl, rfl⟩
 #print axioms asRef_cannot_strip_restriction
 
 /-- A readonly view's `GetReference` keeps the restriction instead of granting a `ref T`. -/
