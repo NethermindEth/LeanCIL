@@ -1585,143 +1585,137 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
             catch error =>
           innerSaved.restore
           trace[CIL.snapshots] "carrySnapshotsAcrossCall Case 1b failed: {error.toMessageData}"
+    -- Classify each footprint entry once as either a private local home or an allocation below
+    -- `boundary`, so mixed/multi-home calls (Case 1b) and all-below calls (Case 2) share the
+    -- same classification pass without recomputing `proveAllocationBelow`.
+    let mut classified : Array FootprintEntryKind := #[]
+    let mut privateHomes : Array (Nat × Expr × Expr × Option (Expr × Expr × Expr)) := #[]
+    let mut belowProofs : Array Expr := #[]
+    let mut allPrivate := true
+    let mut classifiedOk := true
+    for (_, entry) in fpEntries do
+      let some #[_, _, targetRef, _] := argumentsOf? (← whnf entry) ``Prod.mk 4
+        | classifiedOk := false; break
+      let mut matchedHome : Option (Nat × Expr × Expr) := none
+      for (idx, slotExpr) in slotEntries do
+        let some #[kindExpr, homeRef] := argumentsOf? (← whnf slotExpr) ``LocalSlot.bytes 2
+          | continue
+        if ← withNewMCtxDepth (isDefEq homeRef targetRef) then
+          matchedHome := some (idx, kindExpr, homeRef)
+          break
+      if let some (idx, kindExpr, homeRef) := matchedHome then
+        let rb? ← extractReadback? conjuncts after kindExpr homeRef
+        classified := classified.push (.privateHome idx kindExpr homeRef rb?)
+        privateHomes := privateHomes.push (idx, kindExpr, homeRef, rb?)
+      else
+        allPrivate := false
+        try
+          let bp ← proveAllocationBelow targetRef boundary
+          classified := classified.push (.belowBoundary bp)
+          belowProofs := belowProofs.push bp
+        catch _ =>
+          classifiedOk := false
+          break
     -- Case 1b: general footprint of one or more private homes (optionally mixed with caller
     -- allocations below `boundary`). Each private home with a readback replaces its snapshot;
     -- untouched homes remain valid by `WritableHomes.distinct` and boundary separation.
-    if !fpEntries.isEmpty then
-      let mut classified : Array FootprintEntryKind := #[]
-      let mut privateHomes : Array (Nat × Expr × Expr × Option (Expr × Expr × Expr)) := #[]
-      let mut allPrivate := true
-      let mut classifiedOk := true
-      for (_, entry) in fpEntries do
-        let some #[_, _, targetRef, _] := argumentsOf? (← whnf entry) ``Prod.mk 4
-          | classifiedOk := false; break
-        let mut matchedHome : Option (Nat × Expr × Expr) := none
-        for (idx, slotExpr) in slotEntries do
-          let some #[kindExpr, homeRef] := argumentsOf? (← whnf slotExpr) ``LocalSlot.bytes 2
-            | continue
-          if ← withNewMCtxDepth (isDefEq homeRef targetRef) then
-            matchedHome := some (idx, kindExpr, homeRef)
-            break
-        if let some (idx, kindExpr, homeRef) := matchedHome then
-          let rb? ← extractReadback? conjuncts after kindExpr homeRef
-          classified := classified.push (.privateHome idx kindExpr homeRef rb?)
-          privateHomes := privateHomes.push (idx, kindExpr, homeRef, rb?)
-        else
-          allPrivate := false
-          try
-            let bp ← proveAllocationBelow targetRef boundary
-            classified := classified.push (.belowBoundary bp)
-          catch _ =>
-            classifiedOk := false
-            break
-      if classifiedOk && !privateHomes.isEmpty then
-        let innerSaved ← saveState
-        try
-          let writtenListExpr ← privateHomes.foldrM
-            (init := mkApp (mkConst ``List.nil [Level.zero]) (mkConst ``Nat))
-            fun (idx, _, _, _) tail =>
-              return mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``Nat) (mkNatLit idx) tail
-          let forgottenKnown := mkApp2 (mkConst ``forgetLocals) writtenListExpr
-            snapType.getAppArgs[2]!
-          let baseMVar ← mkFreshExprMVar (← mkAppM ``LocalSnapshots #[after, slots, forgottenKnown])
-          let snapTerm ← Term.exprToSyntax snapProof
-          let homesTerm ← Term.exprToSyntax homesExpr
-          let formedTerm ← Term.exprToSyntax formedBefore
-          let framedTerm ← Term.exprToSyntax framedClean
-          let writtenTerms := privateHomes.map fun (idx, _, _, _) => Syntax.mkNumLit (toString idx)
-          let otherId := mkIdent (← mkFreshUserName `other)
-          let otherKindId := mkIdent (← mkFreshUserName `otherKind)
-          let otherHomeId := mkIdent (← mkFreshUserName `otherHome)
-          let notWrittenId := mkIdent (← mkFreshUserName `notWritten)
-          let otherSlotId := mkIdent (← mkFreshUserName `otherSlot)
-          let entryId := mkIdent (← mkFreshUserName `entry)
-          let memberId := mkIdent (← mkFreshUserName `member)
-          let eqId := mkIdent (← mkFreshUserName `eqEntry)
-          let rem ← Tactic.run baseMVar.mvarId! do
-            evalTactic (← `(tactic|
-              refine LocalSnapshots.after_confined_except [$[$writtenTerms:term],*]
-                $snapTerm $formedTerm $framedTerm
-                (fun $otherId:ident _ $otherKindId:ident $otherHomeId:ident
-                  $notWrittenId:ident _ $otherSlotId:ident $entryId:ident $memberId:ident => ?_)))
-            evalTactic (← `(tactic|
-              simp only [List.mem_cons, List.not_mem_nil, or_false] at $memberId:ident))
-            let mut pos := 0
-            for item in classified do
-              if (← getGoals).isEmpty then break
-              let branchProof ← match item with
-                | .privateHome idx kindExpr homeRef _ =>
-                  let idxTerm := Syntax.mkNumLit (toString idx)
-                  let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
-                  let homeTerm ← Term.exprToSyntax homeRef
-                  `(term| Or.inl (WritableHomes.distinct $homesTerm $otherId:ident $idxTerm
-                    $otherKindId:ident $kindTerm $otherHomeId:ident $homeTerm
-                    (by intro hEq; subst hEq; exact Bool.noConfusion $notWrittenId:ident)
-                    $otherSlotId:ident (Eq.refl _)))
-                | .belowBoundary bp =>
-                  let bpTerm ← Term.exprToSyntax bp
-                  `(term| Or.inl (Nat.ne_of_gt (Nat.lt_of_lt_of_le $bpTerm
-                    (WritableHomes.home_bound $homesTerm $otherId:ident $otherKindId:ident
-                      $otherHomeId:ident $otherSlotId:ident))))
-              if pos + 1 < classified.size then
-                evalTactic (← `(tactic|
-                  refine Or.elim $memberId:ident
-                    (fun $eqId:ident => by subst $eqId:ident; exact $branchProof)
-                    (fun $memberId:ident => ?_)))
-              else
-                evalTactic (← `(tactic| (subst $memberId:ident; exact $branchProof)))
-              pos := pos + 1
-          if rem.isEmpty then
-            let mut curSnap ← instantiateMVars baseMVar
-            for (idx, kindExpr, homeRef, rb?) in privateHomes do
-              let some (readProof, storedVal, numExpr) := rb? | continue
-              let curTerm ← Term.exprToSyntax curSnap
-              let idxTerm := Syntax.mkNumLit (toString idx)
-              let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
-              let homeTerm ← Term.exprToSyntax homeRef
-              let storedTerm ← Term.exprToSyntax storedVal
-              let numTerm ← Term.exprToSyntax numExpr
-              let readTerm ← Term.exprToSyntax readProof
-              let nextTerm ← `(term|
-                LocalSnapshots.remember_at $curTerm $idxTerm $kindTerm $homeTerm $storedTerm
-                  $numTerm rfl rfl $readTerm)
-              curSnap ← instantiateMVars (← Term.withoutErrToSorry <| Term.elabTerm nextTerm none)
-            let snapTermOut ← assertSnapshotFact scope `localSnapshots curSnap
-            let snapName : Ident := ⟨snapTermOut.raw⟩
-            -- Reduce `localResult` on each remembered update so `snapshotLoad` reads values by rfl.
-            withMainContext do
-              if let some declaration := (← getLCtx).findFromUserName? snapName.getId then
-                let stated ← instantiateMVars declaration.type
-                if let some #[produced, sSlots, chain] :=
-                    argumentsOf? stated ``LocalSnapshots 3 then
-                  let reduced ← reduceSnapshotChain chain
-                  unless reduced == chain do
-                    let restated := mkApp3 stated.getAppFn produced sSlots reduced
-                    replaceMainGoal
-                      [← (← getMainGoal).replaceLocalDeclDefEq declaration.fvarId restated]
-            let privArg := if allPrivate then
-                some (framedClean, homesExpr, boundary,
-                  privateHomes.map fun (idx, k, h, _) => (idx, k, h))
-              else none
-            let callBelow? ← carryFactsAcrossCall scope callDecl before after privArg
-            clearSuperseded (← scope.superseded.get)
-            return some (snapName, true, callBelow?)
-        catch error =>
-          innerSaved.restore
-          trace[CIL.snapshots] "carrySnapshotsAcrossCall Case 1b failed: {error.toMessageData}"
-    -- Case 2: every footprint allocation lies below the local homes' boundary.
-    let mut allBelow := true
-    let mut belowProofs : Array Expr := #[]
-    for (_, entry) in fpEntries do
-      let some #[_, _, targetRef, _] := argumentsOf? (← whnf entry) ``Prod.mk 4
-        | allBelow := false; break
+    if classifiedOk && !privateHomes.isEmpty then
+      let innerSaved ← saveState
       try
-        let p ← proveAllocationBelow targetRef boundary
-        belowProofs := belowProofs.push p
-      catch _ =>
-        allBelow := false
-        break
-    if allBelow then
+        let writtenListExpr ← privateHomes.foldrM
+          (init := mkApp (mkConst ``List.nil [Level.zero]) (mkConst ``Nat))
+          fun (idx, _, _, _) tail =>
+            return mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``Nat) (mkNatLit idx) tail
+        let forgottenKnown := mkApp2 (mkConst ``forgetLocals) writtenListExpr
+          snapType.getAppArgs[2]!
+        let baseMVar ← mkFreshExprMVar (← mkAppM ``LocalSnapshots #[after, slots, forgottenKnown])
+        let snapTerm ← Term.exprToSyntax snapProof
+        let homesTerm ← Term.exprToSyntax homesExpr
+        let formedTerm ← Term.exprToSyntax formedBefore
+        let framedTerm ← Term.exprToSyntax framedClean
+        let writtenTerms := privateHomes.map fun (idx, _, _, _) => Syntax.mkNumLit (toString idx)
+        let otherId := mkIdent (← mkFreshUserName `other)
+        let otherKindId := mkIdent (← mkFreshUserName `otherKind)
+        let otherHomeId := mkIdent (← mkFreshUserName `otherHome)
+        let notWrittenId := mkIdent (← mkFreshUserName `notWritten)
+        let otherSlotId := mkIdent (← mkFreshUserName `otherSlot)
+        let entryId := mkIdent (← mkFreshUserName `entry)
+        let memberId := mkIdent (← mkFreshUserName `member)
+        let eqId := mkIdent (← mkFreshUserName `eqEntry)
+        let rem ← Tactic.run baseMVar.mvarId! do
+          evalTactic (← `(tactic|
+            refine LocalSnapshots.after_confined_except [$[$writtenTerms:term],*]
+              $snapTerm $formedTerm $framedTerm
+              (fun $otherId:ident _ $otherKindId:ident $otherHomeId:ident
+                $notWrittenId:ident _ $otherSlotId:ident $entryId:ident $memberId:ident => ?_)))
+          evalTactic (← `(tactic|
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at $memberId:ident))
+          let mut pos := 0
+          for item in classified do
+            if (← getGoals).isEmpty then break
+            let branchProof ← match item with
+              | .privateHome idx kindExpr homeRef _ =>
+                let idxTerm := Syntax.mkNumLit (toString idx)
+                let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
+                let homeTerm ← Term.exprToSyntax homeRef
+                `(term| Or.inl (WritableHomes.distinct $homesTerm $otherId:ident $idxTerm
+                  $otherKindId:ident $kindTerm $otherHomeId:ident $homeTerm
+                  (by intro hEq; subst hEq; exact Bool.noConfusion $notWrittenId:ident)
+                  $otherSlotId:ident (Eq.refl _)))
+              | .belowBoundary bp =>
+                let bpTerm ← Term.exprToSyntax bp
+                `(term| Or.inl (Nat.ne_of_gt (Nat.lt_of_lt_of_le $bpTerm
+                  (WritableHomes.home_bound $homesTerm $otherId:ident $otherKindId:ident
+                    $otherHomeId:ident $otherSlotId:ident))))
+            if pos + 1 < classified.size then
+              evalTactic (← `(tactic|
+                refine Or.elim $memberId:ident
+                  (fun $eqId:ident => by subst $eqId:ident; exact $branchProof)
+                  (fun $memberId:ident => ?_)))
+            else
+              evalTactic (← `(tactic| (subst $memberId:ident; exact $branchProof)))
+            pos := pos + 1
+        if rem.isEmpty then
+          let mut curSnap ← instantiateMVars baseMVar
+          for (idx, kindExpr, homeRef, rb?) in privateHomes do
+            let some (readProof, storedVal, numExpr) := rb? | continue
+            let curTerm ← Term.exprToSyntax curSnap
+            let idxTerm := Syntax.mkNumLit (toString idx)
+            let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
+            let homeTerm ← Term.exprToSyntax homeRef
+            let storedTerm ← Term.exprToSyntax storedVal
+            let numTerm ← Term.exprToSyntax numExpr
+            let readTerm ← Term.exprToSyntax readProof
+            let nextTerm ← `(term|
+              LocalSnapshots.remember_at $curTerm $idxTerm $kindTerm $homeTerm $storedTerm
+                $numTerm rfl rfl $readTerm)
+            curSnap ← instantiateMVars (← Term.withoutErrToSorry <| Term.elabTerm nextTerm none)
+          let snapTermOut ← assertSnapshotFact scope `localSnapshots curSnap
+          let snapName : Ident := ⟨snapTermOut.raw⟩
+          -- Reduce `localResult` on each remembered update so `snapshotLoad` reads values by rfl.
+          withMainContext do
+            if let some declaration := (← getLCtx).findFromUserName? snapName.getId then
+              let stated ← instantiateMVars declaration.type
+              if let some #[produced, sSlots, chain] :=
+                  argumentsOf? stated ``LocalSnapshots 3 then
+                let reduced ← reduceSnapshotChain chain
+                unless reduced == chain do
+                  let restated := mkApp3 stated.getAppFn produced sSlots reduced
+                  replaceMainGoal
+                    [← (← getMainGoal).replaceLocalDeclDefEq declaration.fvarId restated]
+          let privArg := if allPrivate then
+              some (framedClean, homesExpr, boundary,
+                privateHomes.map fun (idx, k, h, _) => (idx, k, h))
+            else none
+          let callBelow? ← carryFactsAcrossCall scope callDecl before after privArg
+          clearSuperseded (← scope.superseded.get)
+          return some (snapName, true, callBelow?)
+      catch error =>
+        innerSaved.restore
+        trace[CIL.snapshots] "carrySnapshotsAcrossCall Case 1b failed: {error.toMessageData}"
+    -- Case 2: every footprint allocation lies below the local homes' boundary (including empty
+    -- footprints).
+    if classifiedOk && privateHomes.isEmpty then
       let mvar ← mkFreshExprMVar
         (← mkAppM ``LocalSnapshots #[after, slots, snapType.getAppArgs[2]!])
       let snapTerm ← Term.exprToSyntax snapProof

@@ -645,4 +645,89 @@ theorem no_call_diagnostic_reports_pc : True := by
 
 #print axioms no_call_diagnostic_reports_pc
 
+/-- Caller invoking a one-argument helper at method 1 and returning its result. -/
+@[cil_code] private def unaryCallBody : CIL.Method :=
+  { locals := [], returnsValue := true,
+    code := [.ldarg 0, .call (Tests.callee 1) {}, .ret],
+    links := [(1, .direct 1)] }
+
+/-- Single-equality precondition closed by simplifying with a supplied rewrite after unfolding
+    `MethodContract.pre`. -/
+private def singleSimpPreContract (F G : CIL.W32 → CIL.W32) : MethodContract CIL.W32 CIL.W32 where
+  args value := [.scalar (.i32 value)]
+  results out := [.scalar (.i32 out)]
+  pre value _ := F (G value) = F value
+  footprint _ := []
+  post value _ _ out := out = value
+
+theorem single_precondition_simplified_after_unfold (F G : CIL.W32 → CIL.W32) (callee : CIL.Method)
+    (holds : (singleSimpPreContract F G).Holds [unaryCallBody, callee] 1)
+    (value : CIL.W32) (memory : Memory) (hg : G value = value) :
+    WP (Execution (fun fuel => run [unaryCallBody, callee] fuel 0 0 [.scalar (.i32 value)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 value)]) := by
+  cil_contract_steps [holds, hg]
+  simpa [singleSimpPreContract] using call.post
+
+#print axioms single_precondition_simplified_after_unfold
+
+/-- Conjoined precondition mixing a supplied rewrite (`F (G value) = F value`) with a local
+    hypothesis (`Q value`). -/
+private def mixedPreContract (F G : CIL.W32 → CIL.W32) (Q : CIL.W32 → Prop) :
+    MethodContract CIL.W32 CIL.W32 where
+  args value := [.scalar (.i32 value)]
+  results out := [.scalar (.i32 out)]
+  pre value _ := F (G value) = F value ∧ Q value
+  footprint _ := []
+  post value _ _ out := out = value
+
+theorem conjoined_precondition_mixes_simp_and_assumption (F G : CIL.W32 → CIL.W32)
+    (Q : CIL.W32 → Prop) (callee : CIL.Method)
+    (holds : (mixedPreContract F G Q).Holds [unaryCallBody, callee] 1)
+    (value : CIL.W32) (memory : Memory) (hg : G value = value) (_hQ : Q value) :
+    WP (Execution (fun fuel => run [unaryCallBody, callee] fuel 0 0 [.scalar (.i32 value)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 value)]) := by
+  cil_contract_steps [holds, hg]
+  simpa [mixedPreContract] using call.post
+
+#print axioms conjoined_precondition_mixes_simp_and_assumption
+
+/-- Conjoined precondition satisfied directly by a local proof of the whole conjunction. -/
+private def pairPreContract (P Q : CIL.W32 → Prop) : MethodContract CIL.W32 CIL.W32 where
+  args value := [.scalar (.i32 value)]
+  results out := [.scalar (.i32 out)]
+  pre value _ := P value ∧ Q value
+  footprint _ := []
+  post value _ _ out := out = value
+
+theorem whole_conjunction_precondition_closed_by_assumption (P Q : CIL.W32 → Prop)
+    (callee : CIL.Method) (holds : (pairPreContract P Q).Holds [unaryCallBody, callee] 1)
+    (value : CIL.W32) (memory : Memory) (_hpq : P value ∧ Q value) :
+    WP (Execution (fun fuel => run [unaryCallBody, callee] fuel 0 0 [.scalar (.i32 value)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 value)]) := by
+  cil_contract_steps [holds]
+  simpa [pairPreContract] using call.post
+
+#print axioms whole_conjunction_precondition_closed_by_assumption
+
+/-- Definitionally equal alias for a precondition conjunct. -/
+private abbrev AliasP (P : CIL.W32 → Prop) (x : CIL.W32) : Prop := P x
+
+/-- A named predicate for the head-constant check on the first conjunct. -/
+private opaque FirstConjunct : CIL.W32 → Prop
+
+theorem abbrev_conjunct_precondition_closed_by_assumption (Q : CIL.W32 → Prop)
+    (callee : CIL.Method)
+    (holds : (pairPreContract FirstConjunct Q).Holds [unaryCallBody, callee] 1)
+    (value : CIL.W32) (memory : Memory) (_hp : AliasP FirstConjunct value) (_hq : Q value) :
+    WP (Execution (fun fuel => run [unaryCallBody, callee] fuel 0 0 [.scalar (.i32 value)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 value)]) := by
+  cil_contract_steps [holds]
+  simpa [pairPreContract] using call.post
+
+#print axioms abbrev_conjunct_precondition_closed_by_assumption
+
 end Tests.MethodContract
