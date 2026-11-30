@@ -677,6 +677,31 @@ theorem step_call_vector128StoreAt_snapshot_eq {method : Extraction.MethodRef}
   memory_step_proof
 
 -- Spans.
+/-- Constructing a span from a pointer and non-negative length validates its view and pushes it. -/
+@[cil_step high] theorem step_memory_spanFromReference_eq (width : Nat) (writable : Bool)
+    (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.spanFromReference width writable))) body pc frame
+      (.scalar (.i32 length) :: .reference reference :: rest) memory =
+      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      else do
+        let view : SpanView := ⟨reference, length.toNat, width, writable⟩
+        let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  memory_step_proof
+
+/-- Constructing a readonly span from a readonly pointer and non-negative length validates its
+    view and pushes it. -/
+@[cil_step high] theorem step_memory_spanFromReference_readOnly_eq (width : Nat)
+    (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.spanFromReference width false))) body pc frame
+      (.scalar (.i32 length) :: .readOnlyReference reference :: rest) memory =
+      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      else do
+        let view : SpanView := ⟨reference, length.toNat, width, false⟩
+        let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  memory_step_proof
+
 @[cil_step high] theorem step_memory_spanReference_eq (r : ManagedReference) (length : Nat)
     (rest : List Value) :
     modelStep (some (.memory .spanReference)) body pc frame (.span r length :: rest) memory = do
@@ -959,6 +984,8 @@ end MemoryEquations
 #print axioms step_memory_bitcastValue_eq
 #print axioms step_memory_bitcastByteBool_i32_eq
 #print axioms step_memory_bitcastByteBool_i8_eq
+#print axioms step_memory_spanFromReference_eq
+#print axioms step_memory_spanFromReference_readOnly_eq
 #print axioms step_memory_spanReference_eq
 #print axioms step_memory_spanReference_view_eq
 #print axioms step_memory_spanReference_readOnlyView_eq

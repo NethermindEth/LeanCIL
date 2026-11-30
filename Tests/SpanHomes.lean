@@ -233,9 +233,8 @@ private def byteLength : MethodRef := {
 private def byteLocal (code : List Instruction) : Method := {
   code, locals := [.nullRef], localKinds := [.span 1 false], returnsValue := true }
 
-/-- In place, `ReadOnlySpan<byte>(void*, int)` views the bytes the pointer names, in the caller's
-    storage or in `localloc` storage, and the length reads 3 or 8. `newobj` of the same
-    constructor views only extracted static data, so over caller storage it faults. -/
+/-- Both in-place calls and `newobj` of `ReadOnlySpan<byte>(void*, int)` view any readable bytes
+    the pointer names, in the caller's storage or in `localloc` storage, and read length 3 or 8. -/
 theorem byte_pointer_constructor_in_place :
     (invoke [byteLocal [.ldloca 0, .ldarg 0, .ldc_i4 3, .call bytePointerConstructor {},
         .ldloca 0, .call byteLength {}, .ret]] 16 0 [element] memory).map Prod.snd =
@@ -246,8 +245,12 @@ theorem byte_pointer_constructor_in_place :
         { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] ∧
     (invoke [byteLocal [.ldarg 0, .ldc_i4 3, .newobj bytePointerConstructor, .stloc 0,
         .ldloca 0, .call byteLength {}, .ret]] 16 0 [element] memory).map Prod.snd =
-      .error ⟨0, 2, .unsupported "Span pointer constructor outside extracted static data"⟩ :=
-  ⟨rfl, rfl, rfl⟩
+      .ok [.scalar (.i32 3)] ∧
+    (invoke [{ byteLocal [.ldc_i4 8, .localloc, .stloc 1, .ldloc 1, .ldc_i4 8,
+        .newobj bytePointerConstructor, .stloc 0, .ldloca 0, .call byteLength {}, .ret] with
+        locals := [.nullRef, .nullRef], localKinds := [.span 1 false, .reference] }] 16 0 []
+        { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] :=
+  ⟨rfl, rfl, rfl, rfl⟩
 #print axioms byte_pointer_constructor_in_place
 
 /-- Whether a step succeeds. -/
