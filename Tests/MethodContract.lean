@@ -715,9 +715,13 @@ theorem whole_conjunction_precondition_closed_by_assumption (P Q : CIL.W32 → P
 /-- Definitionally equal alias for a precondition conjunct. -/
 private abbrev AliasP (P : CIL.W32 → Prop) (x : CIL.W32) : Prop := P x
 
-theorem abbrev_conjunct_precondition_closed_by_assumption (P Q : CIL.W32 → Prop)
-    (callee : CIL.Method) (holds : (pairPreContract P Q).Holds [unaryCallBody, callee] 1)
-    (value : CIL.W32) (memory : Memory) (_hp : AliasP P value) (_hq : Q value) :
+/-- A named predicate for the head-constant check on the first conjunct. -/
+private opaque FirstConjunct : CIL.W32 → Prop
+
+theorem abbrev_conjunct_precondition_closed_by_assumption (Q : CIL.W32 → Prop)
+    (callee : CIL.Method)
+    (holds : (pairPreContract FirstConjunct Q).Holds [unaryCallBody, callee] 1)
+    (value : CIL.W32) (memory : Memory) (_hp : AliasP FirstConjunct value) (_hq : Q value) :
     WP (Execution (fun fuel => run [unaryCallBody, callee] fuel 0 0 [.scalar (.i32 value)]
       ⟨0, [], [], 0, []⟩ [] memory))
       (fun result => result.2 = [.scalar (.i32 value)]) := by
