@@ -44,6 +44,8 @@ public static class SpanHelpers
     public static int Count<T>(ReadOnlySpan<T> values) => values.Length;
 
     public static T Second<T>(ReadOnlySpan<T> values) where T : unmanaged => values.Slice(1)[0];
+
+    public static ReadOnlySpan<T> Tail<T>(ReadOnlySpan<T> values) where T : unmanaged => values.Slice(1);
 }
 
 public static class OwnerHelper<T> where T : unmanaged
@@ -53,6 +55,12 @@ public static class OwnerHelper<T> where T : unmanaged
     public static U Select<U>(U value, T unused) where U : unmanaged => value;
 
     public static T First(ReadOnlySpan<T> values) => values[0];
+
+    public static int CopyFirst(ReadOnlySpan<byte> source, Span<byte> destination)
+    {
+        destination[0] = source[0];
+        return 1;
+    }
 }
 
 public static class OwnerOuter<T> where T : unmanaged

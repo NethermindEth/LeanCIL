@@ -203,6 +203,8 @@ leancil extract App.dll 'App.Algo`1::Run(ulong)' artifacts/Run --type-argument A
 ```
 
 Instance methods of generic classes are rejected as entries and as callees.
+Closed generic entries accept supported `Span<T>` and `ReadOnlySpan<T>` parameters and return types, including `in` parameters.
+Their type arguments remain part of the extraction identity; typed contract imports retain their own signature restrictions.
 
 ## Report extraction blockers
 

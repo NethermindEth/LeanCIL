@@ -295,13 +295,14 @@ internal static class ContractMethodMetadata
     static string DefinitionKey(MethodDefinition definition, bool entry)
     {
         Func<TypeReference, string> parameterKey = entry ? EntryParameter : OpenParameter;
+        Func<TypeReference, string> returnKey = entry ? EntryType : OpenType;
         StringBuilder key = new("contract-definition-v1:");
         string owner = Part(LayoutEvidence.Scope(definition.DeclaringType)) + Part(definition.DeclaringType.FullName);
         key.Append(Part(owner)).Append(Part(definition.Name))
             .Append(Part(definition.GenericParameters.Count.ToString(CultureInfo.InvariantCulture)))
             .Append(Part(((byte)definition.CallingConvention).ToString(CultureInfo.InvariantCulture)))
             .Append(Part(definition.HasThis ? "1" : "0")).Append(Part(definition.ExplicitThis ? "1" : "0"))
-            .Append(Part(OpenType(definition.ReturnType)))
+            .Append(Part(returnKey(definition.ReturnType)))
             .Append(Part(definition.Parameters.Count.ToString(CultureInfo.InvariantCulture)));
         foreach (ParameterDefinition parameter in definition.Parameters)
             key.Append(Part(parameterKey(parameter.ParameterType)));
@@ -315,8 +316,8 @@ internal static class ContractMethodMetadata
     static string OpenParameter(TypeReference type) =>
         InReferences.Unwrap(type) is { } reference ? "in:" + Part(OpenType(reference)) : OpenType(type);
 
-    // An entry parameter may also be a vector or pointer over a managed function pointer, the
-    // handler-table shapes; imported signatures keep the stricter encoding below.
+    // Entry identities describe specialization inputs; metadata validation still checks supported shapes.
+    // Imported signatures keep the stricter encoding below.
     static string EntryParameter(TypeReference type) =>
         InReferences.Unwrap(type) is { } reference ? "in:" + Part(EntryType(reference)) : EntryType(type);
 
@@ -325,6 +326,9 @@ internal static class ContractMethodMetadata
         RejectModifiers(type);
         return type switch
         {
+            GenericInstanceType generic => "generic:" + Part(EntryType(generic.ElementType)) +
+                Part(generic.GenericArguments.Count.ToString(CultureInfo.InvariantCulture)) +
+                string.Concat(generic.GenericArguments.Select(argument => Part(EntryType(argument)))),
             ByReferenceType reference => "byref:" + Part(EntryType(reference.ElementType)),
             ArrayType { IsVector: true } array => "vector:" + Part(EntryType(array.ElementType)),
             PointerType pointer => "pointer:" + Part(EntryType(pointer.ElementType)),
