@@ -142,23 +142,57 @@ syntax (docComment)? "bind_entry " ident bracketedBinder* " := " term:max
   " with " term:max " from " term:max (" using " term:max)? (" allocating " term:max)?
   (" simplifying " "[" term,* "]")? : command
 
-/-- The constant `body` names and each constant its definition names in turn, so frame setup
-    unfolds a bound method such as a `bind_method` body down to the extracted literal; a body
-    that is not a name has none. -/
+/-- Rewrites for the four `CIL.Method` fields that `enterFrame` reads (`opaqueVectorLocals`,
+    `localKinds`, `locals`, `parameterHomes`), avoiding unfolding a large method body's `code`
+    list inside `simp` (which would exceed default `maxRecDepth` on ~740-instruction methods).
+    Falls back to unfolding the constant chain when the body depends on local binders. -/
 private def bodyDefinitions (body : Term) : CommandElabM (Array Term) := do
   unless body.raw.isIdent do return #[]
   let mut name ← liftCoreM <| realizeGlobalConstNoOverload body
-  let mut found : Array Term := #[body]
+  let mut chain : Array Lean.Name := #[name]
+  let mut terms : Array Term := #[body]
   repeat
     match (← getEnv).find? name with
     | some (.defnInfo info) =>
       match info.value with
       | .const next _ =>
-        found := found.push ⟨(mkCIdent next).raw⟩
+        chain := chain.push next
+        terms := terms.push ⟨(mkCIdent next).raw⟩
         name := next
       | _ => break
     | _ => break
-  return found
+  let env ← getEnv
+  -- Prefer kernel-checked field theorems already emitted by `cil_decoded_method` when present.
+  let suffixNames := #["opaqueVectorLocals", "localKinds", "locals", "parameterHomes"]
+  let generated := suffixNames.map fun suffix =>
+    Lean.Name.str name.getPrefix (name.getString! ++ "_" ++ suffix)
+  if generated.all env.contains then
+    let aliases := terms.pop
+    return aliases ++ generated.map fun thm => ⟨(mkCIdent thm).raw⟩
+  -- Otherwise, for any closed concrete `CIL.Method` definition, project the four fields via `whnf`
+  -- so `simp` rewrites each projection directly without traversing `body.code`.
+  if let some (.defnInfo info) := env.find? name then
+    if info.levelParams.isEmpty && info.type == mkConst ``CIL.Method then
+      let bodyExpr := mkConst name
+      let fields := #[
+        ``CIL.Method.opaqueVectorLocals,
+        ``CIL.Method.localKinds,
+        ``CIL.Method.locals,
+        ``CIL.Method.parameterHomes]
+      let eqs? : Option (Array Term) ← liftTermElabM do
+        let mut eqs : Array Term := #[]
+        for field in fields do
+          let proj := mkApp (mkConst field) bodyExpr
+          let val ← Meta.whnf proj
+          if val.isAppOf field then return none
+          let valTerm ← PrettyPrinter.delab val
+          let fieldId := mkCIdent field
+          let nameId : Term := ⟨(mkCIdent name).raw⟩
+          eqs := eqs.push (← `(show $fieldId $nameId = $valTerm from rfl))
+        return some eqs
+      if let some eqs := eqs? then
+        return terms.pop ++ eqs
+  return terms
 
 /-- Normalize frame setup with explicit storage facts, retaining checked allocation semantics;
     `definitions` unfold the method body. -/

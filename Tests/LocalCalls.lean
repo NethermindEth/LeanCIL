@@ -419,4 +419,29 @@ bind_entry mixedReferenceLocalEntry (memory : Memory) (formed : memory.WellForme
 
 #print axioms mixedReferenceLocalEntry.checked
 
+open Lean Elab Term in
+/-- Elaborate a literal `n`-deep `List.cons` spine of `.nop` instructions followed by `.ret`,
+    exceeding default `maxRecDepth` (512) if `simp` ever traverses `body.code`. -/
+local elab "literal_nop_code " n:num : term => do
+  let instTy := Lean.mkConst ``CIL.Instruction
+  let mut list := Lean.mkApp3 (Lean.mkConst ``List.cons [Lean.Level.zero]) instTy
+    (Lean.mkConst ``CIL.Instruction.ret)
+    (Lean.mkApp (Lean.mkConst ``List.nil [Lean.Level.zero]) instTy)
+  for _ in [:n.getNat] do
+    list := Lean.mkApp3 (Lean.mkConst ``List.cons [Lean.Level.zero]) instTy
+      (Lean.mkConst ``CIL.Instruction.nop) list
+  return list
+
+set_option maxRecDepth 4096 in
+private def longBodyMethod : CIL.Method := {
+  code := literal_nop_code 750
+  locals := [.i64 0, .i64 0]
+  localKinds := [.word64, .word64]
+  returnsValue := false }
+
+bind_entry longBodyEntry (memory : Memory) (formed : memory.WellFormed) :=
+  longBodyMethod with [] from memory allocating formed
+
+#print axioms longBodyEntry.checked
+
 end Tests.LocalCalls
