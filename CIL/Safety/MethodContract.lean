@@ -1090,6 +1090,20 @@ private partial def matchContractArgs (lhs rhs : Expr) : MetaM Unit := do
       matchContractArgs lhsArgs[i]! rhsArgs[i]!
 
 open Lean Meta in
+/-- Unfold `MethodContract.pre` and recursively split every `And` goal into its atomic conjuncts. -/
+private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) := do
+  let mut out : List MVarId := []
+  for goal in goals do
+    let target ← goal.withContext do whnf (← instantiateMVars (← goal.getType))
+    let goal' ← goal.replaceTargetDefEq target
+    if target.isAppOfArity ``And 2 then
+      let subgoals ← goal'.apply (mkConst ``And.intro)
+      out := out ++ (← splitAndGoals subgoals)
+    else
+      out := out ++ [goal']
+  return out
+
+open Lean Meta in
 /-- Close a precondition conjunct by `True.intro` or a matching local hypothesis, filtering by the
     proposition or equality LHS head constant before running `isDefEq` so `access`/`read`/`form`
     are never unfolded against unrelated equalities. -/
@@ -1180,53 +1194,55 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         permitted.setTag (preconditionTag type)
         continuation.setTag tag
         let mut remainingPre : List MVarId := []
-        let beforePrecondition ← saveState
-        try
-          evalTactic (← `(tactic| focus
-            first | assumption | trivial | (simp [$[$facts:term],*]; done)))
-        catch _ =>
-          beforePrecondition.restore
-          -- Split conjunctions so individual `read` or `access` conjuncts can discharge and
-          -- instantiate ghost contract inputs (e.g. a local home's remembered value). Keep a
-          -- partial split only when it resolved ghost metavariables; otherwise leave the
-          -- precondition goal untouched when not every conjunct closed.
-          let hadGhostMVar := (← instantiateMVars input).hasExprMVar
-          let savedSplit ← saveState
-          try
-            let subgoals ← Tactic.run permitted do
-              let target ← instantiateMVars (← getMainTarget)
-              let targetW ← whnf target
-              unless targetW.isAppOfArity ``And 2 do
-                throwError "Precondition is not a conjunction"
-              replaceMainGoal [← (← getMainGoal).replaceTargetDefEq targetW]
-              evalTactic (← `(tactic| repeat (apply And.intro)))
-              let mut unsolved : List MVarId := []
-              for subgoal in ← getGoals do
-                setGoals [subgoal]
-                let savedSub ← saveState
-                try
-                  let curTarget ← instantiateMVars (← subgoal.getType)
-                  if (curTarget.find? fun e =>
-                      e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
-                    evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
-                  let curGoal ← getMainGoal
-                  if ← closeConjunctByHead curGoal then
-                    continue
-                  if hadGhostMVar then
-                    evalTactic (← `(tactic| (
-                      first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))
-                  else
-                    throwError "Conjunct remained open"
-                catch _ =>
-                  savedSub.restore
-                  if !hadGhostMVar then throwError "Conjunct remained open"
-                  unsolved := unsolved ++ [subgoal]
-              setGoals unsolved
-            if subgoals.isEmpty || (hadGhostMVar && !(← instantiateMVars input).hasExprMVar) then
-              remainingPre := subgoals
-            else
-              savedSplit.restore
-          catch _ => savedSplit.restore
+        let hadGhostMVar := (← instantiateMVars input).hasExprMVar
+        let closedDirectly ← if hadGhostMVar then pure false else closeConjunctByHead permitted
+        if !closedDirectly then
+          let beforePrecondition ← saveState
+          let closedBySimpOnly ←
+            if facts.isEmpty then pure false
+            else try
+                evalTactic (← `(tactic| focus (simp only [$[$facts:term],*]; done)))
+                pure true
+              catch _ =>
+                beforePrecondition.restore
+                pure false
+          if !closedBySimpOnly then
+            -- Unfold `MethodContract.pre` and split conjunctions so single preconditions and
+            -- individual conjuncts can discharge via direct hypothesis lookup or `simp`, and
+            -- instantiate ghost contract inputs (e.g. a local home's remembered value). Keep a
+            -- partial split only when it resolved ghost metavariables; otherwise leave the
+            -- original precondition goal untouched when not every conjunct closed.
+            let savedSplit ← saveState
+            try
+              let subgoals ← Tactic.run permitted do
+                let splitGoals ← splitAndGoals [← getMainGoal]
+                let mut unsolved : List MVarId := []
+                for subgoal in splitGoals do
+                  setGoals [subgoal]
+                  let savedSub ← saveState
+                  try
+                    let curTarget ← instantiateMVars (← subgoal.getType)
+                    if (curTarget.find? fun e =>
+                        e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
+                      evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
+                    let curGoal ← getMainGoal
+                    if ← closeConjunctByHead curGoal then
+                      continue
+                    if hadGhostMVar then
+                      evalTactic (← `(tactic| (
+                        first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))
+                    else
+                      evalTactic (← `(tactic| (simp [$[$facts:term],*]; done)))
+                  catch _ =>
+                    savedSub.restore
+                    if !hadGhostMVar then throwError "Conjunct remained open"
+                    unsolved := unsolved ++ [subgoal]
+                setGoals unsolved
+              if subgoals.isEmpty || (hadGhostMVar && !(← instantiateMVars input).hasExprMVar) then
+                remainingPre := subgoals
+              else
+                savedSplit.restore
+            catch _ => savedSplit.restore
         if (← instantiateMVars input).hasExprMVar then
           throwError "The contract input has fields not determined by the call or precondition"
         setGoals [continuation]
