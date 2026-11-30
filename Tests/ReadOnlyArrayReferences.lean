@@ -55,10 +55,10 @@ theorem alias_update_visible :
 theorem asRef_cannot_strip_restriction :
     memoryInstruction .asRef [.readOnlyReference (.address ⟨0, 4⟩)] memory =
       .ok (memory, [.readOnlyReference (.address ⟨0, 4⟩)]) ∧
-    (do let (after, stack) ←
-          memoryInstruction .asRef [.readOnlyReference (.address ⟨0, 4⟩)] memory
-        instruction (.stind .i4) (.scalar (.i32 7) :: stack) after) =
-      .error (.memory .unwritable (.address ⟨0, 4⟩) 4) := ⟨rfl, rfl⟩
+    instruction (.stind .i4)
+      [.scalar (.i32 7), .readOnlyReference (.address ⟨0, 4⟩)] memory =
+      .error (.memory .unwritable (.address ⟨0, 4⟩) 4) :=
+  ⟨rfl, restricted_store_rejected⟩
 #print axioms asRef_cannot_strip_restriction
 
 /-- A readonly view's `GetReference` keeps the restriction instead of granting a `ref T`. -/

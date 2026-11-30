@@ -1833,6 +1833,25 @@ theorem frameConfined_closes_matching_postcondition_caller (otherCaller caller e
 
 #print axioms frameConfined_closes_matching_postcondition_caller
 
+/-- For an implication postcondition `Confined [] otherCaller result.1 → Confined [] caller
+    result.1`, `assertFrameConfined` skips the premise and prefers the conclusion's caller even
+    when `otherCaller`'s setup appears first. -/
+theorem frameConfined_skips_implication_premise_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => Confined [] otherCaller result.1 → Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  intro _
+  exact frameConfined
+
+#print axioms frameConfined_skips_implication_premise_caller
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

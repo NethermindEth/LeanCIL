@@ -143,21 +143,36 @@ syntax (docComment)? "bind_entry " ident bracketedBinder* " := " term:max
   " with " term:max " from " term:max (" using " term:max)? (" allocating " term:max)?
   (" simplifying " "[" term,* "]")? : command
 
+/-- Whether `value` is a concrete `CIL.Method.mk` literal whose `code` list has at most `limit`
+    explicit `List.cons` elements. Small literals unfold cheaply in `simp`; larger or computed
+    code lists use field projections so `simp` never traverses `body.code`. -/
+private def isShortMethodLiteral (value : Expr) (limit : Nat := 64) : Bool :=
+  let (fn, args) := value.consumeMData.getAppFnArgs
+  if fn != ``CIL.Method.mk || args.size < 2 then false
+  else
+    let rec count (list : Expr) : Nat → Bool
+      | 0 => (list.consumeMData.getAppFnArgs).1 == ``List.nil
+      | remaining + 1 =>
+        match list.consumeMData.getAppFnArgs with
+        | (``List.nil, _) => true
+        | (``List.cons, #[_, _, tail]) => count tail remaining
+        | _ => false
+    count args[1]! limit
+
 /-- Rewrites for the four `CIL.Method` fields that `enterFrame` reads (`opaqueVectorLocals`,
     `localKinds`, `locals`, `parameterHomes`), avoiding unfolding a large method body's `code`
     list inside `simp` (which would exceed default `maxRecDepth` on ~740-instruction methods).
-    Falls back to unfolding the constant chain when the body depends on local binders. -/
+    Small concrete method literals unfold directly as before to avoid per-field elaboration
+    overhead. -/
 private def bodyDefinitions (body : Term) : CommandElabM (Array Term) := do
   unless body.raw.isIdent do return #[]
   let mut name ← liftCoreM <| realizeGlobalConstNoOverload body
-  let mut chain : Array Lean.Name := #[name]
   let mut terms : Array Term := #[body]
   repeat
     match (← getEnv).find? name with
     | some (.defnInfo info) =>
       match info.value with
       | .const next _ =>
-        chain := chain.push next
         terms := terms.push ⟨(mkCIdent next).raw⟩
         name := next
       | _ => break
@@ -170,10 +185,12 @@ private def bodyDefinitions (body : Term) : CommandElabM (Array Term) := do
   if generated.all env.contains then
     let aliases := terms.pop
     return aliases ++ generated.map fun thm => ⟨(mkCIdent thm).raw⟩
-  -- Otherwise, for any closed concrete `CIL.Method` definition, project the four fields via `whnf`
-  -- so `simp` rewrites each projection directly without traversing `body.code`.
+  -- For large or computed concrete `CIL.Method` definitions without generated field theorems,
+  -- project the four fields via `whnf` so `simp` rewrites each projection without traversing
+  -- `body.code`.
   if let some (.defnInfo info) := env.find? name then
-    if info.levelParams.isEmpty && info.type == mkConst ``CIL.Method then
+    if info.levelParams.isEmpty && info.type == mkConst ``CIL.Method &&
+        !isShortMethodLiteral info.value then
       let bodyExpr := mkConst name
       let fields := #[
         ``CIL.Method.opaqueVectorLocals,
@@ -653,26 +670,34 @@ private def elabAllocatingEntry (name : Ident)
           levelParams := entryInfo.levelParams, type, value })
     if let some setupInfo := env.find? (evidenceFullName ++ `setup) then
       Meta.forallTelescope setupInfo.type fun xs setupTarget => do
-        if let some (_, lhs, _) := setupTarget.consumeMData.eq? then
+        if let some (_, lhs, rhs) := setupTarget.consumeMData.eq? then
           if lhs.isAppOfArity ``enterFrame 3 then
-            let memExpr := lhs.getAppArgs[2]!
-            let levels := setupInfo.levelParams.map Level.param
-            let setupApp := mkAppN (mkConst (evidenceFullName ++ `setup) levels) xs
-            let descType := mkApp (mkConst ``List [Level.zero]) (mkConst ``CIL.StaticDescriptor)
-            Meta.withLocalDeclD `descriptors descType fun descriptors => do
-              let formedType := mkApp (mkConst ``Memory.WellFormed) memExpr
-              Meta.withLocalDeclD `formed formedType fun formed => do
-                let worldType := mkApp2 (mkConst ``StaticWorldValid) descriptors memExpr
-                Meta.withLocalDeclD `world worldType fun world => do
-                  let proof ← Meta.mkAppOptM ``enterFrame_preserves_static_world
-                    #[some descriptors, none, none, none, none, none,
-                      some formed, some world, some setupApp]
-                  let binders := xs ++ #[descriptors, formed, world]
-                  let type ← Meta.mkForallFVars binders (← Meta.inferType proof)
-                  let value ← Meta.mkLambdaFVars binders proof
-                  Lean.addDecl (.thmDecl {
-                    name := evidenceFullName ++ `staticWorld
-                    levelParams := setupInfo.levelParams, type, value })
+            let #[bodyExpr, argsExpr, memExpr] := lhs.getAppArgs | pure ()
+            let rhs := rhs.consumeMData
+            if rhs.isAppOfArity ``Except.ok 3 then
+              let pair := (rhs.getArg! 2).consumeMData
+              if pair.isAppOfArity ``Prod.mk 4 then
+                let frameExpr := pair.getArg! 2
+                let enteredExpr := pair.getArg! 3
+                let levels := setupInfo.levelParams.map Level.param
+                let setupApp := mkAppN (mkConst (evidenceFullName ++ `setup) levels) xs
+                let descType :=
+                  mkApp (mkConst ``List [Level.zero]) (mkConst ``CIL.StaticDescriptor)
+                Meta.withLocalDeclD `descriptors descType fun descriptors => do
+                  let formedType := mkApp (mkConst ``Memory.WellFormed) memExpr
+                  Meta.withLocalDeclD `formed formedType fun formed => do
+                    let worldType := mkApp2 (mkConst ``StaticWorldValid) descriptors memExpr
+                    Meta.withLocalDeclD `world worldType fun world => do
+                      let proof := mkAppN (mkConst ``enterFrame_preserves_static_world)
+                        #[descriptors, bodyExpr, argsExpr, memExpr, enteredExpr, frameExpr,
+                          formed, world, setupApp]
+                      let binders := xs ++ #[descriptors, formed, world]
+                      let target := mkApp2 (mkConst ``StaticWorldValid) descriptors enteredExpr
+                      let type ← Meta.mkForallFVars binders target
+                      let value ← Meta.mkLambdaFVars binders proof
+                      Lean.addDecl (.thmDecl {
+                        name := evidenceFullName ++ `staticWorld
+                        levelParams := setupInfo.levelParams, type, value })
     if let some frameInfo := env.find? (evidenceFullName ++ `frame) then
       Meta.forallTelescope frameInfo.type fun allXs _ => do
         -- `frame` takes the structure parameters, `self`, and then `footprint`.

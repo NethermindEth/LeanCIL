@@ -2504,10 +2504,22 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
     let some (_, top) := stack[0]? | return facts
     let topW ← whnf top
     -- Unary `Unsafe.AsRef` / `Unsafe.As` (`MemoryOp.asRef`): derive `form memory reference` for
-    -- an in-bounds offset of a `ValidCall` output or input view (such as after `ldflda`).
+    -- an in-bounds offset of a `ValidCall` output or input view (such as after `ldflda`). Filter
+    -- on the callee's method name first so unrelated calls (like `Unsafe.SkipInit`) pay no
+    -- `ValidCall` scan or `stepModelFact?` lookup.
+    let isAsRefCandidate : Bool ← match argument? opcode 0 with
+      | none => pure false
+      | some calleeRef => do
+        let nameCode ← whnf (mkApp (mkConst ``CIL.MetadataName.code)
+          (mkApp (mkConst ``CIL.Extraction.MethodRef.name) calleeRef))
+        match ← getNatValue? nameCode with
+        | some code => pure (code == (name!"As").code || code == (name!"AsRef").code)
+        | none => pure true
     let topTarget? :=
-      (argumentsOf? topW ``Value.reference 1).bind (·[0]?) <|>
-      (argumentsOf? topW ``Value.readOnlyReference 1).bind (·[0]?)
+      if !isAsRefCandidate then none
+      else
+        (argumentsOf? topW ``Value.reference 1).bind (·[0]?) <|>
+        (argumentsOf? topW ``Value.readOnlyReference 1).bind (·[0]?)
     if let some topTarget := topTarget? then
       if let some #[topRef] := argumentsOf? (← whnf topTarget) ``ManagedReference.address 1 then
         let env ← getEnv

@@ -2256,14 +2256,17 @@ private def proveNextIdentityLe (src dst : Expr) : MetaM (Option Expr) := do
         frontier := frontier.push (b, some nextProof)
   return none
 
-/-- Collect caller memories named in `Confined _ caller after` propositions inside `target` whose
-    post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
-    wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first. -/
+/-- Collect caller memories named in positive `Confined _ caller after` positions inside `target`
+    whose post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
+    wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first, while
+    implication premises (`P → Q`) and negations (`¬ P`) are skipped. -/
 private partial def collectConfinedCallers (target leaveExpr : Expr) :
     MetaM (Array Expr × Array Expr) := do
   let rec visit (e : Expr) (acc : Array Expr × Array Expr) :
       MetaM (Array Expr × Array Expr) := do
     let e := e.consumeMData.headBeta
+    if e.isAppOfArity ``Not 1 then
+      return acc
     let mut (nilCallers, otherCallers) := acc
     if let some #[footprint, callerExpr, afterExpr] := argumentsOf? e ``Confined 3 then
       if !callerExpr.hasLooseBVars && !afterExpr.hasLooseBVars then
@@ -2276,16 +2279,9 @@ private partial def collectConfinedCallers (target leaveExpr : Expr) :
     | .app fn arg =>
       let acc ← visit fn (nilCallers, otherCallers)
       visit arg acc
-    | .lam _ domain body _ =>
-      let acc ← visit domain (nilCallers, otherCallers)
-      visit body acc
-    | .forallE _ domain body _ =>
-      let acc ← visit domain (nilCallers, otherCallers)
-      visit body acc
-    | .letE _ type value body _ =>
-      let acc ← visit type (nilCallers, otherCallers)
-      let acc ← visit value acc
-      visit body acc
+    | .lam _ _ body _ => visit body (nilCallers, otherCallers)
+    | .forallE _ _ body _ => visit body (nilCallers, otherCallers)
+    | .letE _ _ _ body _ => visit body (nilCallers, otherCallers)
     | .proj _ _ struct => visit struct (nilCallers, otherCallers)
     | _ => return (nilCallers, otherCallers)
   visit target (#[], #[])

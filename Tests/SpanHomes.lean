@@ -249,8 +249,8 @@ theorem byte_pointer_constructor_in_place :
     (invoke [{ byteLocal [.ldc_i4 8, .localloc, .stloc 1, .ldloc 1, .ldc_i4 8,
         .newobj bytePointerConstructor, .stloc 0, .ldloca 0, .call byteLength {}, .ret] with
         locals := [.nullRef, .nullRef], localKinds := [.span 1 false, .reference] }] 16 0 []
-        { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] :=
-  ⟨rfl, rfl, rfl, rfl⟩
+        { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] := by
+  decide +kernel
 #print axioms byte_pointer_constructor_in_place
 
 /-- `MemoryMarshal.GetReference<byte>(ReadOnlySpan<byte>)`. -/
