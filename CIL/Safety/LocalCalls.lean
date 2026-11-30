@@ -116,6 +116,49 @@ theorem LocalSnapshots.remember_at {after : Memory} {slots : List LocalSlot}
   · simp only [rememberLocal, same, ite_false] at specified
     exact snapshots other value specified
 
+/-- Record a checked readback for one aggregate private home on top of snapshots already at
+    `after`. -/
+theorem LocalSnapshots.remember_at_aggregate {after : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots after slots known)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home))
+    (loaded : read after home width.val 1 = .ok bytes) :
+    LocalSnapshots after slots (rememberLocal known index (.aggregate bytes)) := by
+  have hLen : bytes.length = width.val := by rw [read_result_snapshot loaded]; simp
+  have fits : localNumber (.aggregate width) (.aggregate bytes) = .ok (byteNumber bytes) := by
+    simp [localNumber, CIL.Value.hasUnspecified, hLen]
+  have loadedNum :
+      read after home (localWidth (.aggregate width)) 1 =
+        .ok (numberBytes (byteNumber bytes) (localWidth (.aggregate width))) := by
+    simpa [localWidth, ← hLen, numberBytes_byteNumber] using loaded
+  exact LocalSnapshots.remember_at snapshots index (.aggregate width) home
+    (.aggregate bytes) (byteNumber bytes) slot fits loadedNum
+
+/-- A confined call writing one private aggregate home replaces its snapshot with the checked
+    readback bytes while preserving all snapshots apart from `footprint`. -/
+theorem LocalSnapshots.after_helper_write_aggregate {before after : Memory}
+    {slots : List LocalSlot} {known : Nat → Option CIL.Value}
+    {footprint : List (Reference × Nat)}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (confined : Confined footprint before after)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home))
+    (loaded : read after home width.val 1 = .ok bytes)
+    (apart : ∀ other value otherKind otherHome, other ≠ index → known other = some value →
+      slots[other]? = some (.bytes otherKind otherHome) →
+      ∀ entry ∈ footprint, Apart otherHome (localWidth otherKind) entry) :
+    LocalSnapshots after slots (rememberLocal known index (.aggregate bytes)) := by
+  have hLen : bytes.length = width.val := by rw [read_result_snapshot loaded]; simp
+  have fits : localNumber (.aggregate width) (.aggregate bytes) = .ok (byteNumber bytes) := by
+    simp [localNumber, CIL.Value.hasUnspecified, hLen]
+  have loadedNum :
+      read after home (localWidth (.aggregate width)) 1 =
+        .ok (numberBytes (byteNumber bytes) (localWidth (.aggregate width))) := by
+    simpa [localWidth, ← hLen, numberBytes_byteNumber] using loaded
+  exact LocalSnapshots.after_helper_write snapshots formed confined index (.aggregate width)
+    home (.aggregate bytes) (byteNumber bytes) slot fits loadedNum apart
+
 /-- A confined call preserves every local snapshot whose slot index is not listed in `written`,
     provided every non-`written` home is apart from every entry of `footprint`. -/
 theorem LocalSnapshots.after_confined_except {before after : Memory}
@@ -165,6 +208,8 @@ theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {bef
 #print axioms LocalSnapshots.read_numeric
 #print axioms LocalSnapshots.read_aggregate
 #print axioms LocalSnapshots.remember_at
+#print axioms LocalSnapshots.remember_at_aggregate
+#print axioms LocalSnapshots.after_helper_write_aggregate
 #print axioms LocalSnapshots.after_confined_except
 #print axioms Confined.memoryBelow_of_above
 

@@ -1488,4 +1488,52 @@ theorem stobj_output_resumes_at_stloc_and_keeps_access (memory : Memory) (h0 out
 
 #print axioms stobj_output_resumes_at_stloc_and_keeps_access
 
+/-- Helper reference writing a 32-byte aggregate result through an `out` byref. -/
+private def writeAggregateOutRef : CIL.Extraction.MethodRef :=
+  let agg := CIL.Extraction.TypeExpr.atom "T" "Agg32" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"WriteAggregateOut", hasThis := false,
+    genericArity := 0, parameters := [.byref agg], returnType := .void }
+
+/-- Contract writing `expectedBytes` into an aggregate `out` home. -/
+private def writeAggregateOutContract (expectedBytes : List (BitVec 8)) :
+    MethodContract Reference Unit where
+  args outRef := [.reference (.address outRef)]
+  results _ := []
+  pre outRef memory := memory.WellFormed ∧ access memory outRef 32 1 true = .ok ()
+  footprint outRef := [(outRef, 32)]
+  post outRef _ after _ := read after outRef 32 1 = .ok expectedBytes
+
+/-- Operator wrapper shape (`op_LeftShift` / `op_BitwiseAnd`): passes `ldloca 0` of a 32-byte
+    aggregate local to a helper, reloads local 0, and returns it by value. -/
+@[cil_code] def aggregateWrapperCaller : CIL.Method := {
+  code := [.ldloca 0, .call writeAggregateOutRef {}, .ldloc 0, .ret]
+  locals := [.aggregate (List.replicate 32 0)], localKinds := [.aggregate 32],
+  returnsValue := true, links := [(1, .direct 1)] }
+
+/-- Minimal `Checked`-style wrapper carrying `setup : enterFrame ...` to test `.setup` discovery. -/
+private structure CheckedWrapper (body : CIL.Method) (args : List Value)
+    (caller entered : Memory) (frame : Frame) : Prop where
+  setup : enterFrame body args caller = .ok (frame, entered)
+
+/-- A local call writing an `.aggregate` home through `ldloca` remembers the exact readback bytes
+    for the following `ldloc` and derives `frameConfined : Confined [] caller (leaveFrame ...)`
+    at return without a `WP.local_call` workaround. -/
+theorem aggregate_ldloca_helper_call_and_confined_closure (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (enter : CheckedWrapper aggregateWrapperCaller [] caller entered
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.aggregate 32]
+      [.bytes (.aggregate 32) h0])
+    (formed : entered.WellFormed)
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)] ∧
+        Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms aggregate_ldloca_helper_call_and_confined_closure
+
 end Tests.LocalSnapshotSteps
