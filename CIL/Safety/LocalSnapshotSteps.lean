@@ -2256,6 +2256,25 @@ private def proveNextIdentityLe (src dst : Expr) : MetaM (Option Expr) := do
         frontier := frontier.push (b, some nextProof)
   return none
 
+/-- Collect `leaveFrame frame final` subexpressions appearing in positive positions inside `target`,
+    skipping implication premises (`P → Q`), negations (`¬ P`), and binder/let types and values. -/
+private partial def collectPositiveLeaveFrames (target : Expr) : Array Expr :=
+  let rec visit (e : Expr) (acc : Array Expr) : Array Expr :=
+    let e := e.consumeMData.headBeta
+    if e.isAppOfArity ``Not 1 then
+      acc
+    else if e.isAppOfArity ``leaveFrame 2 && !e.hasLooseBVars then
+      if acc.contains e then acc else acc.push e
+    else
+      match e with
+      | .app fn arg => visit arg (visit fn acc)
+      | .lam _ _ body _ => visit body acc
+      | .forallE _ _ body _ => visit body acc
+      | .letE _ _ _ body _ => visit body acc
+      | .proj _ _ struct => visit struct acc
+      | _ => acc
+  visit target #[]
+
 /-- Collect caller memories named in positive `Confined _ caller after` positions inside `target`
     whose post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
     wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first, while
@@ -2289,30 +2308,34 @@ private partial def collectConfinedCallers (target leaveExpr : Expr) :
 /-- After a snapshot walk returns from an allocating frame (`leaveFrame frame final`), derive
     `frameConfined : Confined [] caller (leaveFrame frame final)` via `Confined.frame_round_trip`
     when `enterFrame`, `MemoryBelow caller.nextIdentity entered final`, and
-    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Prefers setups
-    whose caller memory matches a `Confined` proposition required by the goal (including inside a
-    conjunction), and closes the goal directly when the entire goal is that `Confined []`
-    proposition. -/
+    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Considers only
+    `leaveFrame` terms in positive positions (skipping implication premises and negations), prefers
+    setups whose caller memory matches a positive `Confined` proposition in the goal, and closes
+    the goal directly when the entire goal is that `Confined []` proposition. -/
 private def assertFrameConfined : TacticM Unit := do
   if (← getGoals).isEmpty then return
   withMainContext do
   let target ← instantiateMVars (← getMainTarget)
   if (target.find? (·.isConstOf ``run)).isSome then return
-  let some leaveExpr := target.find? (·.isAppOfArity ``leaveFrame 2) | return
-  let #[frame, final] := leaveExpr.getAppArgs | return
-  let candidates ← findEnterFrameSetups frame
-  let (nilCallers, otherCallers) ← collectConfinedCallers target leaveExpr
-  let mut nilPreferred : Array (Expr × Expr × Expr × Bool) := #[]
-  let mut otherPreferred : Array (Expr × Expr × Expr × Bool) := #[]
-  let mut fallback : Array (Expr × Expr × Expr × Bool) := #[]
-  for candidate@(_, caller, _, _) in candidates do
-    if ← nilCallers.anyM (memoryMatches caller ·) then
-      nilPreferred := nilPreferred.push candidate
-    else if ← otherCallers.anyM (memoryMatches caller ·) then
-      otherPreferred := otherPreferred.push candidate
-    else
-      fallback := fallback.push candidate
-  for (setupProof, caller, entered, exactFrame) in nilPreferred ++ otherPreferred ++ fallback do
+  let leaveExprs := collectPositiveLeaveFrames target
+  if leaveExprs.isEmpty then return
+  let mut nilPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  let mut otherPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  let mut fallback : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  for leaveExpr in leaveExprs do
+    let #[frame, final] := leaveExpr.getAppArgs | continue
+    let candidates ← findEnterFrameSetups frame
+    let (nilCallers, otherCallers) ← collectConfinedCallers target leaveExpr
+    for (setupProof, caller, entered, exactFrame) in candidates do
+      let entry := (frame, final, setupProof, caller, entered, exactFrame)
+      if ← nilCallers.anyM (memoryMatches caller ·) then
+        nilPreferred := nilPreferred.push entry
+      else if ← otherCallers.anyM (memoryMatches caller ·) then
+        otherPreferred := otherPreferred.push entry
+      else
+        fallback := fallback.push entry
+  for (frame, final, setupProof, caller, entered, exactFrame) in
+      nilPreferred ++ otherPreferred ++ fallback do
     let saved ← saveState
     try
       let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
