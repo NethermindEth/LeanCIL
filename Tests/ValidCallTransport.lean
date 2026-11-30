@@ -44,7 +44,7 @@ theorem formed_of_view {views : List View} (inside : views = [⟨0, 0, size, tru
     allocations := fun id allocation found => ?_
     views := fun view member => ?_
     slots := fun _ _ _ held => nomatch held
-    pools := fun _ member => nomatch member }
+    pools := fun _ member => False.elim (List.not_mem_nil member) }
   · by_cases zero : id = 0
     · subst zero
       simp only [sample, ite_true, Option.some.injEq] at found

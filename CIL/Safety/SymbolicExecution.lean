@@ -1879,15 +1879,19 @@ elab_rules : tactic
           if featureCall then (feature, intrinsic, evaluate)
           else if preferIntrinsic then (intrinsic, evaluate, feature)
           else (evaluate, intrinsic, feature)
+        let virtualStep ← if operation == ``CIL.Instruction.callvirt then
+            `(tactic| (
+              refine Eq.trans (CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model _) ?_
+              cil_try_simp_only [cil_step, cil_guard, cil_checked, $[$stepFacts:term],*]
+              all_goals rfl))
+          else `(tactic| fail)
         `(tactic| cil_strict (first
           | $firstStep:tactic
           | $secondStep:tactic
           | (apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
              assumption)
           | $thirdStep:tactic
-          | (refine Eq.trans (CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model _) ?_
-             cil_try_simp_only [cil_step, cil_guard, cil_checked, $[$stepFacts:term],*]
-             all_goals rfl)
+          | $virtualStep:tactic
           | (refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
              cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
                CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]

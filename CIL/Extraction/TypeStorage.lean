@@ -27,7 +27,7 @@ def integerVectorWidth : TypeExpr → Option Nat
 /-- The exact runtime ArrayPool class instantiated with primitive integer storage. -/
 def arrayPoolElement : TypeExpr → Option ArrayElement
   | .apply (.objectConstructor scope name) (.primitive element) =>
-    if scope == runtimeScope && name == "System.Buffers.ArrayPool`1" then
+    if name == "System.Buffers.ArrayPool`1" && scope == runtimeScope then
       match element with
       | .sbyte => some .signed8 | .byte => some .unsigned8
       | .int16 => some .signed16 | .uint16 => some .unsigned16

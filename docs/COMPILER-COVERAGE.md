@@ -56,11 +56,12 @@ Lean certification. `--whole-only` checks the pinned whole-corpus baseline alone
 Neither scan establishes coverage over arbitrary programs or future compiler releases.
 
 Run `dotnet run --file Tests/RuntimeModelInventory.cs` to check runtime-call translation against pinned metadata.
-The checked-in [catalog](../Tests/RuntimeModelInventory.txt) contains 503 admitted method definitions in 52 API-owner groups.
-The fixed primitive domain produces 2,036 admitted closed instances.
+The checked-in [catalog](../Tests/RuntimeModelInventory.txt) contains 510 admitted method definitions in 53 API-owner groups.
+The fixed primitive domain produces 2,108 admitted closed instances.
 These are reported separately so that a generic instantiation does not count as a new definition.
 The artifact `artifacts/RuntimeModelInventory/inventory.json` records the complete inventory and counts by API owner.
 Additions and removals fail with a diff; after reviewing the model and its assumptions, update the catalog with `--update`.
+The catalog includes the virtual `ArrayPool<T>.Rent` and `Return` models alongside ordinary calls.
 
 The probe covers public methods in System.Runtime, System.Memory and System.Runtime.Intrinsics,
 up to one owner type parameter and two method type parameters, instantiated over the fixed

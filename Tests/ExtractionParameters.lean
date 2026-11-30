@@ -186,11 +186,18 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
   case apply constructor element =>
     cases constructor
     case constructor scope name => exact typeStorage_apply_span stored
+    case objectConstructor scope name =>
+      simp only [typeStorage, typeStorageAt] at stored
+      split at stored
+      · cases stored
+        rfl
+      · cases stored
     all_goals simp [typeStorage, typeStorageAt] at stored
   case primitive primitive =>
-    cases primitive <;> cases storage <;>
-      simp_all [typeStorage, typeStorageAt, PrimitiveType.fieldType?, spanStored, spanLocal,
-        spanStorage]
+    cases primitive <;>
+      simp only [typeStorage, typeStorageAt, PrimitiveType.fieldType?,
+        Functor.map, Option.map] at stored <;>
+      cases stored <;> rfl
   case pointer element =>
     simp only [spanLocal, spanStorage]
     cases element <;> simp only [typeStorage, typeStorageAt] at stored <;>
@@ -204,6 +211,13 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     · obtain ⟨field, -, rfl⟩ := Option.map_eq_some_iff.mp stored
       rfl
     · cases stored
+  case aggregate identity index =>
+    simp only [typeStorage, typeStorageAt] at stored
+    obtain ⟨metadata, -, found⟩ := Option.bind_eq_some_iff.mp stored
+    split at found
+    · cases found
+      rfl
+    · cases found
   all_goals unfold typeStorage typeStorageAt at stored
   all_goals (try split at stored) <;> cases storage <;>
     simp_all [spanStored, spanLocal, spanStorage, bind, Option.bind_eq_some_iff]

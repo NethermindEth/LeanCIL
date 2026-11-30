@@ -22,6 +22,7 @@ theorem initial_formed : initial.WellFormed where
   allocations := AllocationRenaming.caller_formed.allocations
   views := AllocationRenaming.caller_formed.views
   slots := AllocationRenaming.caller_formed.slots
+  pools := AllocationRenaming.caller_formed.pools
 #print axioms initial_formed
 
 /-- Two retained declarations are interleaved with three private numeric homes. -/
