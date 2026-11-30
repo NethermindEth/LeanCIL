@@ -1326,4 +1326,35 @@ theorem hygienic_macro_contract_steps (memory : Memory) :
 
 #print axioms hygienic_macro_contract_steps
 
+/-- Synthetic `Unsafe.AsRef<uint64>(ref uint64)` call reference. -/
+private def unsafeAsRefUInt64 : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := CIL.Extraction.unsafeOwner, name := name!"AsRef", hasThis := false,
+    genericArity := 1, methodArguments := [word], parameters := [.byref word],
+    returnType := .byref word }
+
+/-- Takes the address of field `word1` of an output struct, passes it through `Unsafe.AsRef`, and
+    stores a word there. -/
+@[cil_code] def storeLimbThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {},
+    .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- `call Unsafe.AsRef` over `ldflda` of a `ValidCall` output derives its field-address `form` fact
+    automatically without a hand-supplied `limb_form` lemma. -/
+theorem asRef_over_ldflda_of_output_in_snapshot_mode (memory : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall memory [] [pair output]) :
+    WP (Execution (fun fuel => run [storeLimbThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 8 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_over_ldflda_of_output_in_snapshot_mode
+
 end Tests.LocalSnapshotSteps
