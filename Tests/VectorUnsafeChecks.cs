@@ -49,7 +49,13 @@ partial class Program
         }
         CheckTransferSignatures(methods["Load256UInt64At"]);
         CheckTransferSignatures(methods["Store256UInt64At"]);
+        CheckTransferProfiles(verification, assembly, methods, root);
+        CheckRejectedTransfers(assembly, methods.Values, root);
+    }
 
+    static void CheckTransferProfiles(Program verification, string assembly,
+        IReadOnlyDictionary<string, MethodDefinition> methods, string root)
+    {
         foreach (var profile in new[] { "scalar", "x64-sse42", "x64-v3", "arm64-advsimd" })
         {
             foreach (var element in VectorElements)
@@ -92,7 +98,11 @@ partial class Program
             }
         }
 
-        foreach (var method in methods.Values.Where(method => method.Name.StartsWith("Rejected")))
+    }
+
+    static void CheckRejectedTransfers(string assembly, IEnumerable<MethodDefinition> methods, string root)
+    {
+        foreach (var method in methods.Where(method => method.Name.StartsWith("Rejected")))
         {
             var output = Path.Combine(root, "Rejected", method.Name);
             Directory.CreateDirectory(output);
