@@ -2743,7 +2743,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
         if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
           if ← withNewMCtxDepth <| isDefEq rMem memory then
             if let some fullWidth ← getNatValue? (← whnf widthExpr) then
-              if subWidth < fullWidth then
+              if subWidth ≤ fullWidth then
                 readDecls := readDecls.push (decl, baseRef, fullWidth)
   let some formedExpr := formedExpr? | return facts
   let formedTerm ← Term.exprToSyntax formedExpr
@@ -2755,7 +2755,9 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
     let saved ← saveState
     try
       let readTerm ← Term.exprToSyntax readDecl.toExpr
-      let sliceProof ← if deltaNat == 0 then
+      let sliceProof ← if deltaNat == 0 && subWidth == fullWidth then
+          pure readTerm
+        else if deltaNat == 0 then
           pure (Syntax.mkApp (mkCIdent ``CIL.Safety.read_slice_bytes_zero)
             #[formedTerm, readTerm, subWidthTerm, ← `(by decide), ← `(by decide)])
         else
@@ -2816,8 +2818,9 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
           let store := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.store_bytes_zero)
             #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
               bytesTerm, lengthProof, lengthProof]
-          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-            obtain ⟨$after, $written, $readback, $retained⟩ := $store))
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+            obtain ⟨$after, $written, $readback, $retained⟩ := $store
+            try simp only [CIL.Safety.numberBytes_length] at $readback:ident)))
           discard <| assertLoopFact `cilOutputCall retained #[]
           return facts ++ (← prepareOperationFacts #[written])
         else
@@ -2830,8 +2833,9 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
           let store := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.store_bytes)
             #[call, viewTerm, ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
               deltaTerm, bytesTerm, lengthProof, lengthProof]
-          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-            obtain ⟨$after, $addressed, $written, $readback, $retained⟩ := $store))
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+            obtain ⟨$after, $addressed, $written, $readback, $retained⟩ := $store
+            try simp only [CIL.Safety.numberBytes_length] at $readback:ident)))
           discard <| assertLoopFact `cilOutputCall retained #[]
           return facts ++ (← prepareOperationFacts #[addressed, written])
       catch _ => saved.restore

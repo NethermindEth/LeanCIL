@@ -73,6 +73,31 @@ theorem LocalSnapshots.read_numeric {memory : Memory} {slots : List LocalSlot}
   cases fits'
   exact loaded
 
+/-- Read back the exact bytes stored in a remembered aggregate local home. -/
+theorem LocalSnapshots.read_aggregate {memory : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots memory slots known)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (remembered : known index = some (.aggregate bytes))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home)) :
+    read memory home width.val 1 = .ok bytes := by
+  obtain ⟨kind', home', stored, num', slot', fits', result', loaded⟩ :=
+    snapshots index (CIL.Value.aggregate bytes) remembered
+  rw [slot] at slot'
+  cases slot'
+  have sameStored : stored = .aggregate bytes := by
+    simpa [localResult] using result'
+  subst sameStored
+  simp only [localNumber, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false] at fits'
+  split at fits'
+  · rename_i hLen
+    cases fits'
+    have hBytes : numberBytes (byteNumber bytes) width.val = bytes := by
+      rw [← hLen]
+      exact numberBytes_byteNumber bytes
+    simpa [localWidth, hBytes] using loaded
+  · cases fits'
+
 /-- Record a checked readback for one private home on top of snapshots already at `after`. -/
 theorem LocalSnapshots.remember_at {after : Memory} {slots : List LocalSlot}
     {known : Nat → Option CIL.Value}
@@ -138,6 +163,7 @@ theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {bef
     exact framed.readable id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound)
 
 #print axioms LocalSnapshots.read_numeric
+#print axioms LocalSnapshots.read_aggregate
 #print axioms LocalSnapshots.remember_at
 #print axioms LocalSnapshots.after_confined_except
 #print axioms Confined.memoryBelow_of_above

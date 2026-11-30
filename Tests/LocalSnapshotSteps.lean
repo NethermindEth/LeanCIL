@@ -1357,4 +1357,135 @@ theorem asRef_over_ldflda_of_output_in_snapshot_mode (memory : Memory) (output :
 
 #print axioms asRef_over_ldflda_of_output_in_snapshot_mode
 
+/-- Helper reference for a pure `uint64 -> uint64` helper. -/
+private def pureIncrementRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"PureIncrement", hasThis := false,
+    genericArity := 0, parameters := [word], returnType := word }
+
+/-- Pure helper with an empty footprint returning `x + 1`. -/
+private def pureIncrementContract : MethodContract (BitVec 64) (BitVec 64) where
+  args x := [.scalar (.i64 x)]
+  results out := [.scalar (.i64 out)]
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ out := out = x + 1
+
+/-- Caller storing a local, calling a pure empty-footprint helper, and reading a caller input. -/
+@[cil_code] def pureCallThenReadCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldloc 0, .call pureIncrementRef {}, .pop,
+    .ldarg 1, .ldind .i8, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(3, .direct 1)] }
+
+/-- An empty-footprint (`Confined []`) call carries `MemoryBelow` and caller reads to the next
+    instruction without a hand-supplied transport step. -/
+theorem empty_footprint_call_carries_caller_read (memory : Memory) (h0 inRef : Reference)
+    (word inputWord : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [pair inRef] [])
+    (callerRead : read memory inRef 8 1 = .ok (numberBytes inputWord.toNat 8))
+    (hPure : pureIncrementContract.Holds [pureCallThenReadCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [pureCallThenReadCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 inputWord)]) := by
+  have formed := valid.wellFormed
+  have inBound : inRef.allocation < memory.nextIdentity :=
+    valid.input_bound (input := pair inRef) (by simp)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, callerRead]
+  rfl
+
+#print axioms empty_footprint_call_carries_caller_read
+
+/-- Helper reference taking an aggregate byref. -/
+private def readAggregateRef : CIL.Extraction.MethodRef :=
+  let agg := CIL.Extraction.TypeExpr.atom "T" "Agg32" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"ReadAggregate", hasThis := false,
+    genericArity := 0, parameters := [.byref agg], returnType := .void }
+
+/-- Helper contract taking an aggregate reference whose precondition reads its 32 bytes. -/
+private def readAggregateContract (bytes : List (BitVec 8)) :
+    MethodContract Reference Unit where
+  args ref := [.reference (.address ref)]
+  results _ := []
+  pre ref memory := read memory ref 32 1 = .ok bytes
+  footprint _ := []
+  post _ _ _ _ := True
+
+/-- Caller taking `ldarga 0` of a homed 32-byte aggregate parameter and passing it to a callee. -/
+@[cil_code] def ldargaAggregateCaller : CIL.Method := {
+  code := [.ldarga 0, .call readAggregateRef {}, .ret]
+  locals := [], localKinds := [], parameterHomes := [(0, .aggregate 32)], returnsValue := false
+  links := [(1, .direct 1)] }
+
+/-- `ldarga` of a homed aggregate parameter steps in snapshot mode and offers its remembered bytes
+    to a callee precondition. -/
+theorem ldarga_and_aggregate_param_home_read_in_snapshot_mode (memory : Memory)
+    (p0 : Reference) (bytes : List (BitVec 8))
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.aggregate 32]
+      [.bytes (.aggregate 32) p0])
+    (snaps : LocalSnapshots memory [.bytes (.aggregate 32) p0]
+      (knownLocals [some (.aggregate bytes)]))
+    (hCallee : (readAggregateContract bytes).Holds [ldargaAggregateCaller, stubHelper] 1)
+    (formed : memory.WellFormed) :
+    WP (Execution (fun fuel => run [ldargaAggregateCaller, stubHelper] fuel 0 0
+      [.scalar (.aggregate bytes)]
+      ⟨0, [.bytes (.aggregate 32) p0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = []) := by
+  cil_contract_steps (snapshots := snaps) [hCallee]
+  rfl
+
+#print axioms ldarga_and_aggregate_param_home_read_in_snapshot_mode
+
+/-- Full-width `Vector256<ulong>` type expression. -/
+@[cil_code] def vector256UInt64 : CIL.Extraction.TypeExpr :=
+  .apply (.constructor CIL.Extraction.intrinsicsScope "System.Runtime.Intrinsics.Vector256`1")
+    (.primitive .uint64)
+
+/-- Loads a full 32-byte `Vector256<ulong>` from a readonly input reference. -/
+@[cil_code] def loadFullVector256 : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- A full-width `ldobj Vector256` steps directly from a matching 32-byte `read` without needing
+    an explicit `loadValue_of_read` term. -/
+theorem full_width_vector256_load_from_read (memory : Memory) (src : Reference)
+    (bytes : List (BitVec 8))
+    (valid : ValidCall memory [⟨src, 32⟩] [])
+    (loaded : read memory src 32 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [loadFullVector256] fuel 0 0
+      [.readOnlyReference (.address src)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256 (byteNumber bytes)))]) := by
+  have srcFormed : form memory src = .ok src := read_reference_valid _ _ _ _ _ loaded
+  cil_contract_steps [srcFormed]
+  rfl
+
+#print axioms full_width_vector256_load_from_read
+
+/-- Writes a `Vector256<ulong>` into an output via `stobj`, then stores and reloads a local. -/
+@[cil_code] def stobjOutputThenStloc : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64, .ldarg 2, .stloc 0, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- After an output `stobj` in snapshot mode, `readback` has literal width 32, caller output
+    `access` survives the following `stloc`, and the walk resumes cleanly at `stloc`. -/
+theorem stobj_output_resumes_at_stloc_and_keeps_access (memory : Memory) (h0 outRef : Reference)
+    (vec : BitVec 256) (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [] [⟨outRef, 32⟩])
+    (outAcc : access memory outRef 32 1 true = .ok ()) :
+    WP (Execution (fun fuel => run [stobjOutputThenStloc] fuel 0 0
+      [.reference (.address outRef), .scalar (.v256 vec), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        access result.1 outRef 32 1 true = .ok ()) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, outAcc⟩
+
+#print axioms stobj_output_resumes_at_stloc_and_keeps_access
+
 end Tests.LocalSnapshotSteps
