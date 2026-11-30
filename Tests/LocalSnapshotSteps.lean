@@ -1792,6 +1792,47 @@ theorem frameConfined_skips_unconnected_earlier_setup (unrelatedCaller unrelated
 
 #print axioms frameConfined_skips_unconnected_earlier_setup
 
+/-- An allocating method that returns its argument directly without mutating memory, so two
+    `enterFrame` hypotheses sharing `(entryFrame, entered)` both satisfy `MemoryBelow.refl`. -/
+@[cil_code] def returnArgInHomedFrame : CIL.Method := {
+  code := [.ldarg 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- When two `enterFrame` hypotheses share the same entry frame and entry memory but have
+    different caller memories, `assertFrameConfined` prefers the caller required by the
+    postcondition's `Confined []` clause even when it appears inside a conjunction. -/
+theorem frameConfined_prefers_postcondition_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms frameConfined_prefers_postcondition_caller
+
+/-- When the entire postcondition is `Confined [] caller result.1` and an earlier `enterFrame`
+    hypothesis names a different caller memory for the same `(entryFrame, entered)`,
+    `assertFrameConfined` selects the matching caller and closes the goal directly. -/
+theorem frameConfined_closes_matching_postcondition_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+
+#print axioms frameConfined_closes_matching_postcondition_caller
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

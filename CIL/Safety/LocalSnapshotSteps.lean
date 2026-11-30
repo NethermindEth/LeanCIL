@@ -2256,11 +2256,47 @@ private def proveNextIdentityLe (src dst : Expr) : MetaM (Option Expr) := do
         frontier := frontier.push (b, some nextProof)
   return none
 
+/-- Collect caller memories named in `Confined _ caller after` propositions inside `target` whose
+    post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
+    wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first. -/
+private partial def collectConfinedCallers (target leaveExpr : Expr) :
+    MetaM (Array Expr × Array Expr) := do
+  let rec visit (e : Expr) (acc : Array Expr × Array Expr) :
+      MetaM (Array Expr × Array Expr) := do
+    let e := e.consumeMData.headBeta
+    let mut (nilCallers, otherCallers) := acc
+    if let some #[footprint, callerExpr, afterExpr] := argumentsOf? e ``Confined 3 then
+      if !callerExpr.hasLooseBVars && !afterExpr.hasLooseBVars then
+        if ← memoryMatches afterExpr leaveExpr then
+          if (argumentsOf? (← whnfR footprint) ``List.nil 1).isSome then
+            nilCallers := nilCallers.push callerExpr
+          else
+            otherCallers := otherCallers.push callerExpr
+    match e with
+    | .app fn arg =>
+      let acc ← visit fn (nilCallers, otherCallers)
+      visit arg acc
+    | .lam _ domain body _ =>
+      let acc ← visit domain (nilCallers, otherCallers)
+      visit body acc
+    | .forallE _ domain body _ =>
+      let acc ← visit domain (nilCallers, otherCallers)
+      visit body acc
+    | .letE _ type value body _ =>
+      let acc ← visit type (nilCallers, otherCallers)
+      let acc ← visit value acc
+      visit body acc
+    | .proj _ _ struct => visit struct (nilCallers, otherCallers)
+    | _ => return (nilCallers, otherCallers)
+  visit target (#[], #[])
+
 /-- After a snapshot walk returns from an allocating frame (`leaveFrame frame final`), derive
     `frameConfined : Confined [] caller (leaveFrame frame final)` via `Confined.frame_round_trip`
     when `enterFrame`, `MemoryBelow caller.nextIdentity entered final`, and
-    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Closes the goal
-    directly when the entire goal is that `Confined []` proposition. -/
+    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Prefers setups
+    whose caller memory matches a `Confined` proposition required by the goal (including inside a
+    conjunction), and closes the goal directly when the entire goal is that `Confined []`
+    proposition. -/
 private def assertFrameConfined : TacticM Unit := do
   if (← getGoals).isEmpty then return
   withMainContext do
@@ -2269,7 +2305,18 @@ private def assertFrameConfined : TacticM Unit := do
   let some leaveExpr := target.find? (·.isAppOfArity ``leaveFrame 2) | return
   let #[frame, final] := leaveExpr.getAppArgs | return
   let candidates ← findEnterFrameSetups frame
-  for (setupProof, caller, entered, exactFrame) in candidates do
+  let (nilCallers, otherCallers) ← collectConfinedCallers target leaveExpr
+  let mut nilPreferred : Array (Expr × Expr × Expr × Bool) := #[]
+  let mut otherPreferred : Array (Expr × Expr × Expr × Bool) := #[]
+  let mut fallback : Array (Expr × Expr × Expr × Bool) := #[]
+  for candidate@(_, caller, _, _) in candidates do
+    if ← nilCallers.anyM (memoryMatches caller ·) then
+      nilPreferred := nilPreferred.push candidate
+    else if ← otherCallers.anyM (memoryMatches caller ·) then
+      otherPreferred := otherPreferred.push candidate
+    else
+      fallback := fallback.push candidate
+  for (setupProof, caller, entered, exactFrame) in nilPreferred ++ otherPreferred ++ fallback do
     let saved ← saveState
     try
       let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
