@@ -1,5 +1,6 @@
 import CIL.Safety.LoopAutomation
 import CIL.Safety.FrameProgress
+import CIL.Safety.FrameStaticWorld
 import CIL.Safety.NumericLocals
 import CIL.Safety.LoopFrames
 import CIL.Safety.UnknownHomes
@@ -650,6 +651,28 @@ private def elabAllocatingEntry (name : Ident)
         Lean.addDecl (.thmDecl {
           name := evidenceFullName ++ `wellFormed
           levelParams := entryInfo.levelParams, type, value })
+    if let some setupInfo := env.find? (evidenceFullName ++ `setup) then
+      Meta.forallTelescope setupInfo.type fun xs setupTarget => do
+        if let some (_, lhs, _) := setupTarget.consumeMData.eq? then
+          if lhs.isAppOfArity ``enterFrame 3 then
+            let memExpr := lhs.getAppArgs[2]!
+            let levels := setupInfo.levelParams.map Level.param
+            let setupApp := mkAppN (mkConst (evidenceFullName ++ `setup) levels) xs
+            let descType := mkApp (mkConst ``List [Level.zero]) (mkConst ``CIL.StaticDescriptor)
+            Meta.withLocalDeclD `descriptors descType fun descriptors => do
+              let formedType := mkApp (mkConst ``Memory.WellFormed) memExpr
+              Meta.withLocalDeclD `formed formedType fun formed => do
+                let worldType := mkApp2 (mkConst ``StaticWorldValid) descriptors memExpr
+                Meta.withLocalDeclD `world worldType fun world => do
+                  let proof ← Meta.mkAppOptM ``enterFrame_preserves_static_world
+                    #[some descriptors, none, none, none, none, none,
+                      some formed, some world, some setupApp]
+                  let binders := xs ++ #[descriptors, formed, world]
+                  let type ← Meta.mkForallFVars binders (← Meta.inferType proof)
+                  let value ← Meta.mkLambdaFVars binders proof
+                  Lean.addDecl (.thmDecl {
+                    name := evidenceFullName ++ `staticWorld
+                    levelParams := setupInfo.levelParams, type, value })
     if let some frameInfo := env.find? (evidenceFullName ++ `frame) then
       Meta.forallTelescope frameInfo.type fun allXs _ => do
         -- `frame` takes the structure parameters, `self`, and then `footprint`.

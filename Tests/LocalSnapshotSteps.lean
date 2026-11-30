@@ -1536,4 +1536,107 @@ theorem aggregate_ldloca_helper_call_and_confined_closure (caller entered : Memo
 
 #print axioms aggregate_ldloca_helper_call_and_confined_closure
 
+/-- Consumer-style `CallingConditions` structure bundling `ValidCall` and `StaticWorldValid`. -/
+private structure TestCallingConditions (descriptors : List CIL.StaticDescriptor)
+    (memory : Memory) (inputs outputs : List ArgumentView) : Prop where
+  valid : ValidCall memory inputs outputs
+  world : StaticWorldValid descriptors memory
+
+/-- Constructor contract producing a 16-byte pair from one 64-bit word. -/
+private def pairFromWordBytes (word : BitVec 64) : List (BitVec 8) :=
+  numberBytes word.toNat 8 ++ List.replicate 8 0
+
+private def pairCtorContract : MethodContract (Reference × BitVec 64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input m := m.WellFormed ∧ access m input.1 16 1 true = .ok ()
+  footprint input := [(input.1, 16)]
+  post input _ final _ := read final input.1 16 1 = .ok (pairFromWordBytes input.2)
+
+private theorem pairCtor_constructs :
+    pairCtorContract.Constructs 16 Prod.fst fun input _ => pairFromWordBytes input.2 :=
+  ⟨fun _ => rfl, fun _ _ _ _ readback => readback⟩
+
+/-- Helper reference taking `this` and a second pair byref and returning a boolean word. -/
+private def equalsPairRef : CIL.Extraction.MethodRef :=
+  let pairTy := CIL.Extraction.TypeExpr.atom "T" "Pair16" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"EqualsPair", hasThis := false,
+    genericArity := 0, parameters := [.byref pairTy, .byref pairTy],
+    returnType := .primitive .int32 }
+
+/-- Equality helper whose precondition is `TestCallingConditions` over both inputs. -/
+private def equalsPairContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × Reference) (BitVec 32) where
+  args input := [.reference (.address input.1), .reference (.address input.2)]
+  results out := [.scalar (.i32 out)]
+  pre input m := TestCallingConditions descriptors m [pair input.1, pair input.2] []
+  footprint _ := []
+  post _ _ _ out := out = 1#32
+
+/-- Forwarder matching `Equals(uint64)`: constructs a temporary 16-byte aggregate via `newobj`,
+    stores it in local 0, and calls `EqualsPair(this, in local0)`. -/
+@[cil_code] def constructAndCompareForwarder : CIL.Method := {
+  code := [
+    .ldarg 1, .newobj (.arity 1), .stloc 0,
+    .ldarg 0, .ldloca 0, .call equalsPairRef {}, .ret]
+  locals := [.aggregate (List.replicate 16 0)], localKinds := [.aggregate 16],
+  returnsValue := true, links := [(1, .aggregate 1 16), (5, .direct 2)] }
+
+/-- Directly verifies that `cil_contract_prepare` carries `world : StaticWorldValid` to the
+    entered memory. -/
+theorem prepare_entry_carries_static_world
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (thisRef : Reference)
+    (word : BitVec 64)
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid descriptors memory) :
+    (∀ frame entered,
+      enterFrame constructAndCompareForwarder
+        [.reference (.address thisRef), .scalar (.i64 word)] memory = .ok (frame, entered) →
+      StaticWorldValid descriptors entered →
+      ∃ fuel result returned,
+        run [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0 0
+          [.reference (.address thisRef), .scalar (.i64 word)] frame [] entered =
+          .ok (result, returned) ∧
+        True) →
+    WP (Execution (fun fuel => invoke [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0
+      [.reference (.address thisRef), .scalar (.i64 word)] memory))
+      (fun _ => True) := by
+  intro cont
+  have thisFormed : form memory thisRef = .ok thisRef :=
+    valid.input_formed (input := pair thisRef) (by simp)
+  cil_contract_prepare [thisFormed]
+  exact cont frame entered entrySetup world
+
+#print axioms prepare_entry_carries_static_world
+
+/-- Constructing a temporary into an aggregate local via `cil_contract_construct (snapshots := ..)`
+    carries `LocalSnapshots`, `CompleteWritableHomes`, `ValidCall`, `StaticWorldValid`, and
+    `WellFormed` across `newobj`, and discharges the callee's `TestCallingConditions` from the
+    stored local's readback and caller `ValidCall`/`StaticWorldValid` automatically. -/
+theorem construct_carries_state_and_discharges_calling_conditions
+    (memory : Memory) (thisRef h0 : Reference) (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.aggregate 16]
+      [.bytes (.aggregate 16) h0])
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid
+      (programStaticDescriptors [constructAndCompareForwarder, stubHelper, stubHelper]) memory)
+    (hCtor : pairCtorContract.Holds [constructAndCompareForwarder, stubHelper, stubHelper] 1)
+    (hEq : (equalsPairContract
+      (programStaticDescriptors [constructAndCompareForwarder, stubHelper, stubHelper])).Holds
+      [constructAndCompareForwarder, stubHelper, stubHelper] 2) :
+    WP (Execution (fun fuel => run [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0 0
+      [.reference (.address thisRef), .scalar (.i64 word)]
+      ⟨0, [.bytes (.aggregate 16) h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 1#32)]) := by
+  have hLen : (pairFromWordBytes word).length = 16 := by
+    simp [pairFromWordBytes, numberBytes_length]
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) 1 []
+  cil_contract_construct (snapshots := LocalSnapshots.empty _ _) hCtor pairCtor_constructs
+    (fun this => (this, word)) []
+  cil_contract_steps (snapshots := localSnapshots) [hEq, hLen]
+  have hOut : output = 1#32 := call.post
+  rw [hOut]
+
+#print axioms construct_carries_state_and_discharges_calling_conditions
+
 end Tests.LocalSnapshotSteps

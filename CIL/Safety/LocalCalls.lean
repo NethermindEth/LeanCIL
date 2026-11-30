@@ -183,6 +183,18 @@ theorem LocalSnapshots.after_confined_except {before after : Memory}
       confined.read_apart formed loaded
         (apart other value kind home hMem specified slot)⟩
 
+/-- An empty-footprint confined call preserves every local snapshot without altering `known`. -/
+theorem LocalSnapshots.after_confined_nil {before after : Memory}
+    {slots : List LocalSlot} {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (confined : Confined [] before after) :
+    LocalSnapshots after slots known := by
+  intro other value specified
+  obtain ⟨kind, home, stored, number, slot, fits, result, loaded⟩ :=
+    snapshots other value specified
+  exact ⟨kind, home, stored, number, slot, fits, result,
+    confined.read_apart formed loaded (fun _ member => nomatch member)⟩
+
 /-- A call confined to allocations at or above `boundary` keeps all memory below `boundary`
     unchanged when `boundary ≤ before.nextIdentity`. -/
 theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {before after : Memory}
@@ -211,6 +223,7 @@ theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {bef
 #print axioms LocalSnapshots.remember_at_aggregate
 #print axioms LocalSnapshots.after_helper_write_aggregate
 #print axioms LocalSnapshots.after_confined_except
+#print axioms LocalSnapshots.after_confined_nil
 #print axioms Confined.memoryBelow_of_above
 
 /-- A helper may write one private home and the caller footprint. The home readback replaces

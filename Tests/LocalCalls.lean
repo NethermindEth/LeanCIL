@@ -419,6 +419,18 @@ bind_entry mixedReferenceLocalEntry (memory : Memory) (formed : memory.WellForme
 
 #print axioms mixedReferenceLocalEntry.checked
 
+/-- `bind_entry` emits `Checked.staticWorld` so consumers can carry `StaticWorldValid` across
+    entry without hand-invoking `enterFrame_preserves_static_world`. -/
+theorem mixedReferenceLocalEntry_carries_static_world (descriptors : List CIL.StaticDescriptor)
+    (memory : Memory) (formed : memory.WellFormed)
+    (world : StaticWorldValid descriptors memory) :
+    ∃ h0 h2 entered, StaticWorldValid descriptors entered ∧
+      mixedReferenceLocalEntry.Checked memory formed h0 h2 entered := by
+  obtain ⟨h0, h2, entered, enter⟩ := mixedReferenceLocalEntry.checked memory formed
+  exact ⟨h0, h2, entered, enter.staticWorld descriptors formed world, enter⟩
+
+#print axioms mixedReferenceLocalEntry_carries_static_world
+
 open Lean Elab Term in
 /-- Elaborate a literal `n`-deep `List.cons` spine of `.nop` instructions followed by `.ret`,
     exceeding default `maxRecDepth` (512) if `simp` ever traverses `body.code`. -/

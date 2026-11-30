@@ -10,6 +10,7 @@ import CIL.Safety.AccessSlices
 import CIL.Safety.WordFootprint
 import CIL.Safety.ExecutionInvariants
 import CIL.Safety.FrameInvariants
+import CIL.Safety.FrameStaticWorld
 import CIL.Safety.WeakestPrecondition
 import CIL.Safety.UnknownHomes
 import CIL.TermAccess
@@ -869,12 +870,47 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       (by cil_lookup [$[$facts:term],*])
       (by cil_checked_side [$[$facts:term],*])
       (by cil_well_formed_side)
-      (by simp [CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
-      (by simp [CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
-        $[$facts:term],*])
-      (by simp [CIL.Method.parameterHomes, $[$facts:term],*])
-      (by simp [CIL.Method.opaqueVectorLocals, $[$facts:term],*])
+      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
+      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
+        $[$facts:term],*]; try decide)
+      (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
+      (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
       (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
+  -- Carry any `StaticWorldValid` hypothesis in scope across the newly entered frame.
+  withMainContext do
+    let some setupDecl := (← getLCtx).findFromUserName? setupId.getId | return
+    let setupType := (← instantiateMVars setupDecl.type).consumeMData
+    let some (_, lhs, _) := setupType.eq? | return
+    let some #[_, _, callerMem] := argumentsOf? lhs ``CIL.Safety.enterFrame 3 | return
+    let mut callerFormed? : Option Expr := none
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      let dt := (← instantiateMVars decl.type).consumeMData
+      if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
+        if ← withNewMCtxDepth (isDefEq m callerMem) then
+          callerFormed? := some decl.toExpr; break
+      else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+        if ← withNewMCtxDepth (isDefEq m callerMem) then
+          callerFormed? := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[decl.toExpr]); break
+      else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+        if ← withNewMCtxDepth (isDefEq m callerMem) then
+          callerFormed? := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[decl.toExpr]); break
+    let some callerFormed := callerFormed? | return
+    let decls := (← getLCtx).decls.toArray
+    for decl? in decls do
+      let some decl := decl? | continue
+      if decl.isImplementationDetail then continue
+      let dt := (← instantiateMVars decl.type).consumeMData
+      if let some #[descriptors, m] := argumentsOf? dt ``StaticWorldValid 2 then
+        if ← withNewMCtxDepth (isDefEq m callerMem) then
+          let saved ← saveState
+          try
+            let proof ← mkAppOptM ``enterFrame_preserves_static_world
+              #[some descriptors, none, none, none, none, none,
+                some callerFormed, some decl.toExpr, some setupDecl.toExpr]
+            let proofType ← instantiateMVars (← inferType proof)
+            replaceMainGoal [(← addFact (← getMainGoal) decl.userName proofType proof).2]
+          catch _ => saved.restore
 
 open Lean Elab Tactic Meta in
 /-- Enters a method invocation frame when the goal is not already a `run` goal, trying
@@ -1094,8 +1130,29 @@ private partial def matchContractArgs (lhs rhs : Expr) : MetaM Unit := do
       matchContractArgs lhsArgs[i]! rhsArgs[i]!
 
 open Lean Meta in
-/-- Unfold `MethodContract.pre` and recursively split every `And` goal into its atomic conjuncts,
-    closing any whole conjunction already proved by an assumption before splitting it. -/
+/-- Whether `name` is a non-CIL `Prop` structure whose fields are all non-dependent `Prop`s
+    (such as a consumer's `CallingConditions` bundling `ValidCall` and `StaticWorldValid`). -/
+private def isSplitPropStructure (name : Name) : MetaM Bool := do
+  if name == ``And || name == ``Exists || name == ``Eq || name == `CIL.Safety.ValidCall then
+    return false
+  if name.getRoot == `CIL then return false
+  let env ← getEnv
+  let some info := getStructureInfo? env name | return false
+  if info.fieldNames.isEmpty then return false
+  let some (.inductInfo ind) := env.find? name | return false
+  let [ctorName] := ind.ctors | return false
+  let some (.ctorInfo ctor) := env.find? ctorName | return false
+  forallTelescope ctor.type fun xs _ => do
+    if xs.size < ind.numParams + info.fieldNames.size then return false
+    for i in [ind.numParams : xs.size] do
+      let fType ← inferType xs[i]!
+      if !(← isProp fType) then return false
+    return true
+
+open Lean Meta in
+/-- Unfold `MethodContract.pre` and recursively split every `And` goal (and consumer `Prop`
+    structures whose fields are propositions) into atomic conjuncts, closing any whole
+    conjunction already proved by an assumption before splitting it. -/
 private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) := do
   let mut out : List MVarId := []
   for goal in goals do
@@ -1105,6 +1162,15 @@ private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) :=
       if ← goal'.assumptionCore then continue
       let subgoals ← goal'.apply (mkConst ``And.intro)
       out := out ++ (← splitAndGoals subgoals)
+    else if let .const structName _ := target.getAppFn then
+      if ← isSplitPropStructure structName then
+        if ← goal'.assumptionCore then continue
+        let some (.inductInfo ind) := (← getEnv).find? structName | out := out ++ [goal']; continue
+        let [ctorName] := ind.ctors | out := out ++ [goal']; continue
+        let subgoals ← goal'.apply (mkConst ctorName)
+        out := out ++ (← splitAndGoals subgoals)
+      else
+        out := out ++ [goal']
     else
       out := out ++ [goal']
   return out
@@ -1136,6 +1202,138 @@ private def closeConjunctByHead (mvar : MVarId) : MetaM Bool :=
         mvar.assign decl.toExpr
         return true
       saved.restore
+    return false
+
+open Lean Elab Tactic Meta in
+/-- Discharge a `ValidCall memory inputs outputs` goal from `Memory.WellFormed`, existing
+    `ValidCall` views, and checked `read`/`access` hypotheses (such as materialized local home
+    readbacks) in the local context. -/
+private def closeValidCallGoal (mvar : MVarId) : TacticM Bool := do
+  let saved ← saveState
+  try
+    mvar.withContext do
+      let target ← whnf (← instantiateMVars (← mvar.getType))
+      let some #[mem, inputsExpr, outputsExpr] := argumentsOf? target `CIL.Safety.ValidCall 3
+        | return false
+      if ← closeConjunctByHead mvar then return true
+      let mut formed? : Option Expr := none
+      let mut reads : Array (Expr × Expr × Expr × Expr) := #[]
+      let mut writes : Array (Expr × Expr × Expr) := #[]
+      let mut validCalls : Array (Expr × Array (Nat × Expr) × Array (Nat × Expr)) := #[]
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        if formed?.isNone && dt.isAppOfArity ``Memory.WellFormed 1 then
+          if ← withNewMCtxDepth (isDefEq dt.appArg! mem) then formed? := some decl.toExpr
+        if let some #[vMem, vIn, vOut] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+          if ← withNewMCtxDepth (isDefEq vMem mem) then
+            if formed?.isNone then
+              formed? := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[decl.toExpr])
+            let inEntries ← try listEntries vIn catch _ => pure #[]
+            let outEntries ← try listEntries vOut catch _ => pure #[]
+            validCalls := validCalls.push (decl.toExpr, inEntries, outEntries)
+        else if formed?.isNone then
+          if let some #[_, eMem] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+            if ← withNewMCtxDepth (isDefEq eMem mem) then
+              formed? := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[decl.toExpr])
+        if let some (_, lhs, rhs) := dt.eq? then
+          if let some #[rMem, rRef, rWidth, rAlign] := argumentsOf? lhs ``CIL.Safety.read 4 then
+            if (← withNewMCtxDepth (isDefEq rMem mem)) &&
+                (← getNatValue? (← whnf rAlign)) == some 1 then
+              if let some #[_, _, bytes] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
+                reads := reads.push (rRef, rWidth, bytes, decl.toExpr)
+          else if let some #[aMem, aRef, aWidth, aAlign, aWr] :=
+              argumentsOf? lhs ``CIL.Safety.access 5 then
+            if (← withNewMCtxDepth (isDefEq aMem mem)) &&
+                (← getNatValue? (← whnf aAlign)) == some 1 &&
+                (← whnf aWr).isConstOf ``Bool.true then
+              if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+                writes := writes.push (aRef, aWidth, decl.toExpr)
+      let some formedProof := formed? | return false
+      let inItems ← listEntries inputsExpr
+      let outItems ← listEntries outputsExpr
+      let mut inWitnesses : Array Term := #[]
+      for (_, item) in inItems do
+        let itemW ← whnf item
+        let mut hit? : Option Term := none
+        for (vDecl, vIn, _) in validCalls do
+          for (pos, vItem) in vIn do
+            if ← withNewMCtxDepth (isDefEq vItem item) then
+              let vTerm ← Term.exprToSyntax vDecl
+              hit? := some (← `(term|
+                CIL.Safety.ValidCall.readable $vTerm _
+                  (List.mem_of_getElem? (i := $(quote pos)) rfl)))
+              break
+          if hit?.isSome then break
+        if hit?.isNone then
+          if let some #[ref, width] := argumentsOf? itemW `CIL.Safety.ArgumentView.mk 2 then
+            for (rRef, rWidth, bytes, rDecl) in reads do
+              if (← withNewMCtxDepth (isDefEq rRef ref)) &&
+                  (← withNewMCtxDepth (isDefEq rWidth width)) then
+                let bTerm ← Term.exprToSyntax bytes
+                let rTerm ← Term.exprToSyntax rDecl
+                hit? := some (← `(term| ⟨$bTerm, $rTerm⟩))
+                break
+        let some hit := hit? | return false
+        inWitnesses := inWitnesses.push hit
+      let mut outWitnesses : Array Term := #[]
+      for (_, item) in outItems do
+        let itemW ← whnf item
+        let mut hit? : Option Term := none
+        for (vDecl, _, vOut) in validCalls do
+          for (pos, vItem) in vOut do
+            if ← withNewMCtxDepth (isDefEq vItem item) then
+              let vTerm ← Term.exprToSyntax vDecl
+              hit? := some (← `(term|
+                CIL.Safety.ValidCall.writable $vTerm _
+                  (List.mem_of_getElem? (i := $(quote pos)) rfl)))
+              break
+          if hit?.isSome then break
+        if hit?.isNone then
+          if let some #[ref, width] := argumentsOf? itemW `CIL.Safety.ArgumentView.mk 2 then
+            for (aRef, aWidth, aDecl) in writes do
+              if (← withNewMCtxDepth (isDefEq aRef ref)) &&
+                  (← withNewMCtxDepth (isDefEq aWidth width)) then
+                hit? := some (← Term.exprToSyntax aDecl)
+                break
+        let some hit := hit? | return false
+        outWitnesses := outWitnesses.push hit
+      let formedTerm ← Term.exprToSyntax formedProof
+      let solveList (witnesses : Array Term) : TacticM Unit := do
+        if witnesses.isEmpty then
+          evalTactic (← `(tactic| (intro _ h; exact nomatch h)))
+        else
+          let memId := mkIdent (← mkFreshUserName `member)
+          let eqId := mkIdent (← mkFreshUserName `eqView)
+          evalTactic (← `(tactic| (
+            intro _ $memId:ident
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at $memId:ident)))
+          for i in [:witnesses.size] do
+            let w := witnesses[i]!
+            if i + 1 < witnesses.size then
+              evalTactic (← `(tactic|
+                refine Or.elim $memId:ident
+                  (fun $eqId:ident => by subst $eqId:ident; exact $w)
+                  (fun $memId:ident => ?_)))
+            else
+              evalTactic (← `(tactic| (subst $memId:ident; exact $w)))
+      let rem ← Tactic.run mvar do
+        evalTactic (← `(tactic|
+          refine CIL.Safety.ValidCall.mk $formedTerm ?_ ?_))
+        let [gIn, gOut] ← getGoals | throwError "Expected readable and writable subgoals"
+        setGoals [gIn]
+        solveList inWitnesses
+        let rIn ← getGoals
+        setGoals [gOut]
+        solveList outWitnesses
+        let rOut ← getGoals
+        setGoals (rIn ++ rOut)
+      if rem.isEmpty then
+        return true
+      saved.restore
+      return false
+  catch _ =>
+    saved.restore
     return false
 
 open Lean Elab Tactic Meta in
@@ -1201,7 +1399,8 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         continuation.setTag tag
         let mut remainingPre : List MVarId := []
         let hadGhostMVar := (← instantiateMVars input).hasExprMVar
-        let closedDirectly ← if hadGhostMVar then pure false else closeConjunctByHead permitted
+        let closedDirectly ← if hadGhostMVar then pure false else do
+          if ← closeConjunctByHead permitted then pure true else closeValidCallGoal permitted
         if !closedDirectly then
           let beforePrecondition ← saveState
           let closedBySimpOnly ←
@@ -1232,8 +1431,8 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                         e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
                       evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
                     let curGoal ← getMainGoal
-                    if ← closeConjunctByHead curGoal then
-                      continue
+                    if ← closeConjunctByHead curGoal then continue
+                    if ← closeValidCallGoal curGoal then continue
                     if hadGhostMVar then
                       evalTactic (← `(tactic| (
                         first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))

@@ -4,6 +4,7 @@ import CIL.Safety.CallingTransport
 import CIL.Safety.StaticInstructionWorld
 import CIL.Safety.ExecutionStaticWorld
 import CIL.Safety.LocalCalls
+import CIL.Safety.ConstructContract
 import CIL.TermAccess
 
 /-!
@@ -2463,5 +2464,256 @@ elab_rules : tactic
   | `(tactic| cil_contract_steps (snapshots := $initial) $count:num [$facts:term,*]) =>
     focus do
       discard <| snapshotContractWalk initial facts.getElems none (some count.getNat)
+
+/-- Carry `LocalSnapshots`, `CompleteWritableHomes`, `WritableHomes`, `ValidCall`,
+    `StaticWorldValid`, `Memory.WellFormed`, `MemoryBelow`, `AccessBelow`, `localGrown`, and
+    caller reads/access/form facts across a completed `cil_contract_construct` step using
+    `ConstructStorage.confined_nil` and `FrameInvariants`. -/
+private def carryFactsAcrossConstruct (snapshot? : Option Term := none) : TacticM Unit :=
+  withMainContext do
+    let context ← getLCtx
+    -- Locate the most recent `ConstructStorage memory updated temporary size`.
+    let mut storageInfo? : Option (LocalDecl × Expr × Expr × Expr × Expr) := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[mem, upd, temp, sz] := argumentsOf? type ``ConstructStorage 4 then
+        storageInfo? := some (decl, mem, upd, temp, sz)
+        break
+    let some (storageDecl, before, updated, temporary, sizeExpr) := storageInfo?
+      | throwError "cil_carry_construct: no ConstructStorage hypothesis in scope"
+    -- Locate matching `CallResult ... updated final _` and `FrameInvariants _ before final`.
+    let mut callDecl? : Option (LocalDecl × Expr) := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      unless type.isAppOf ``CallResult do continue
+      let args := type.getAppArgs
+      if args.size < 3 then continue
+      if ← memoryMatches args[args.size - 3]! updated then
+        callDecl? := some (decl, args[args.size - 2]!)
+        break
+    let some (callDecl, after) := callDecl?
+      | throwError "cil_carry_construct: no CallResult matching ConstructStorage in scope"
+    let mut keptDecl? : Option LocalDecl := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[_, fBefore, fAfter] := argumentsOf? type ``FrameInvariants 3 then
+        if (← memoryMatches fBefore before) && (← memoryMatches fAfter after) then
+          keptDecl? := some decl
+          break
+    let some keptDecl := keptDecl?
+      | throwError "cil_carry_construct: no FrameInvariants matching ConstructStorage in scope"
+    let some formedBefore ← findWellFormedAt before
+      | throwError "cil_carry_construct: no Memory.WellFormed hypothesis at pre-construct memory"
+    let framedRaw ← mkAppM ``CallResult.framed #[callDecl.toExpr]
+    let entryType ← mkAppM ``Prod #[mkConst ``Reference, mkConst ``Nat]
+    let singlePair ← mkAppM ``Prod.mk #[temporary, sizeExpr]
+    let singleList := mkApp3 (mkConst ``List.cons [Level.zero]) entryType singlePair
+      (mkApp (mkConst ``List.nil [Level.zero]) entryType)
+    let framedClean ← mkExpectedTypeHint framedRaw
+      (mkApp3 (mkConst ``Confined) singleList updated after)
+    let confinedNil ← mkAppM ``ConstructStorage.confined_nil #[storageDecl.toExpr, framedClean]
+    let belowProof ← mkAppM ``Confined.nil_memoryBelow #[confinedNil]
+    let formedAfter ← mkAppM ``FrameInvariants.formed #[keptDecl.toExpr]
+    let grownProof ← mkAppM ``Confined.grows #[confinedNil]
+    let scope ← SnapshotScope.start
+    discard <| assertSnapshotFact scope `localFormed formedAfter
+    discard <| assertSnapshotFact scope `localGrown grownProof
+    let belowTerm ← assertSnapshotFact scope `localBelow belowProof
+    let belowIdent : Ident := ⟨belowTerm.raw⟩
+    let confinedTerm ← Term.exprToSyntax confinedNil
+    let formedAfterTerm ← Term.exprToSyntax formedAfter
+    let mut carriedSnapshot := false
+    let snapIdx := firstUnusedSuffix (← getLCtx) #["localSnapshots"]
+    let snapOutName := suffixedName snapIdx "localSnapshots"
+    -- If a specific snapshot term was given (e.g. `LocalSnapshots.empty _ _`), carry it first.
+    if let some snapTerm := snapshot? then
+      let savedSnap ← saveState
+      try
+        let snapProof ← Term.withoutErrToSorry <| Term.elabTerm snapTerm none
+        let snapType ← instantiateMVars (← inferType snapProof)
+        if let some #[m, _, _] := argumentsOf? snapType ``LocalSnapshots 3 then
+          if ← memoryMatches m before then
+            let carried ← mkAppM ``LocalSnapshots.after_confined_nil
+              #[snapProof, formedBefore, confinedNil]
+            discard <| assertSnapshotFact scope snapOutName carried (named := true)
+            carriedSnapshot := true
+      catch _ => savedSnap.restore
+    let decls := (← getLCtx).decls.toArray
+    for decl? in decls do
+      let some decl := decl? | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      let innerSaved ← saveState
+      try
+        if !carriedSnapshot && type.isAppOfArity ``LocalSnapshots 3 then
+          let m := type.getAppArgs[0]!
+          if ← memoryMatches m before then
+            let carried ← mkAppM ``LocalSnapshots.after_confined_nil
+              #[decl.toExpr, formedBefore, confinedNil]
+            discard <| assertSnapshotFact scope snapOutName carried (named := true)
+            carriedSnapshot := true
+        else if let some #[m, _, _, _] := argumentsOf? type ``CompleteWritableHomes 4 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``CompleteWritableHomes.after_confined
+              #[decl.toExpr, confinedNil, formedBefore]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``WritableHomes.after_confined
+              #[decl.toExpr, confinedNil, formedBefore]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[_, m] := argumentsOf? type ``StaticWorldValid 2 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``FrameInvariants.staticWorld #[keptDecl.toExpr, decl.toExpr]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
+          if ← memoryMatches m before then
+            let dTerm ← Term.exprToSyntax decl.toExpr
+            let next ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm (← `(
+              ValidCall.after_confined $dTerm $confinedTerm $formedAfterTerm
+                (fun _ _ _ h => nomatch h))) none
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[w, _, m] := argumentsOf? type ``MemoryBelow 3 then
+          if ← memoryMatches m before then
+            let step? : Option Expr ← do
+              let bNext := mkApp (mkConst ``Memory.nextIdentity) before
+              if ← withNewMCtxDepth (isDefEq w bNext) then
+                pure (some belowProof)
+              else if let some #[srcMem] := argumentsOf? w ``Memory.nextIdentity 1 then
+                match ← proveNextIdentityLe srcMem before with
+                | some within =>
+                  let wTerm ← Term.exprToSyntax within
+                  pure (some (← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                    (← `(Confined.memoryBelow_of_above $confinedTerm $wTerm (fun _ h => nomatch h)))
+                    none))
+                | none => pure none
+              else pure none
+            if let some step := step? then
+              let nextBelow ← mkAppM ``MemoryBelow.trans #[decl.toExpr, step]
+              let keepEarlier := !isSnapshotStoreName decl.userName && !decl.userName.hasMacroScopes
+              if keepEarlier then
+                let base := decl.userName.toString
+                let archiveIdx := firstUnusedSuffix (← getLCtx) #[base]
+                let archiveName := suffixedName archiveIdx base
+                replaceMainGoal [← (← getMainGoal).rename decl.fvarId archiveName]
+              discard <| assertSnapshotFact scope decl.userName nextBelow
+                (named := !isSnapshotStoreName decl.userName)
+        else if let some #[w, _, m] := argumentsOf? type ``AccessBelow 3 then
+          if ← memoryMatches m before then
+            let bNext := mkApp (mkConst ``Memory.nextIdentity) before
+            let step? : Option Expr ← do
+              if ← withNewMCtxDepth (isDefEq w bNext) then
+                pure (some (← mkAppM ``MemoryBelow.accessBelow #[belowProof]))
+              else if let some #[srcMem] := argumentsOf? w ``Memory.nextIdentity 1 then
+                match ← proveNextIdentityLe srcMem before with
+                | some within =>
+                  let wTerm ← Term.exprToSyntax within
+                  let bW ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                    (← `(Confined.memoryBelow_of_above $confinedTerm $wTerm (fun _ h => nomatch h)))
+                    none
+                  pure (some (← mkAppM ``MemoryBelow.accessBelow #[bW]))
+                | none => pure none
+              else pure none
+            if let some step := step? then
+              let nextAcc ← mkAppM ``AccessBelow.trans #[decl.toExpr, step]
+              discard <| assertSnapshotFact scope decl.userName nextAcc
+                (named := !isSnapshotStoreName decl.userName)
+        else if let some (_, op, _) := type.eq? then
+          if let some #[m, _, _, _, _] := argumentsOf? op ``access 5 then
+            if ← memoryMatches m before then
+              let old ← mkAppM ``Memory.WellFormed.access_bound #[formedBefore, decl.toExpr]
+              let nextAcc ← mkAppM ``ConstructStorage.after_construct_access
+                #[storageDecl.toExpr, framedClean, decl.toExpr, old]
+              let isOwn := isSnapshotOwnName decl.userName || decl.userName.hasMacroScopes
+              let base := if isOwn then `snapshotAccess else decl.userName
+              discard <| assertSnapshotFact scope base nextAcc (named := !isOwn)
+      catch _ => innerSaved.restore
+    loopCarryBelow before belowIdent scope.superseded
+    carrySnapshotReads scope before belowIdent
+    clearSuperseded (← scope.superseded.get)
+
+/-- Carry snapshot/walk state (`LocalSnapshots`, `WritableHomes`, `ValidCall`, `StaticWorldValid`,
+    `Memory.WellFormed`, `MemoryBelow`, `AccessBelow`, caller reads/access/form) across the most
+    recent `cil_contract_construct` step. -/
+elab "cil_carry_construct" : tactic => carryFactsAcrossConstruct none
+
+/-- Apply a constructor contract at `newobj` in snapshot mode: discharges `wellFormed` and
+    standard storage preconditions (`storage.formed`, `storage.writable`, `storage.zeroed`),
+    introduces the constructed continuation state, and carries `LocalSnapshots` and all walk
+    invariants to the post-construction memory. -/
+syntax "cil_contract_construct" "(" &"snapshots" ":=" term ")"
+  term:max term:max term:max "[" term,* "]" : tactic
+
+elab_rules : tactic
+  | `(tactic| cil_contract_construct (snapshots := $snap)
+        $holds $constructs $input [$facts:term,*]) => focus do
+    evalTactic (← `(tactic|
+      cil_contract_construct $holds $constructs $input [$facts,*]))
+    let goals ← getGoals
+    let mut remaining : List MVarId := []
+    let mut continuation? : Option MVarId := none
+    for g in goals do
+      let tag ← g.getTag
+      if tag == `wellFormed || tag.getRoot == `wellFormed then
+        let rem ← Tactic.run g (evalTactic (← `(tactic| try cil_well_formed_side)))
+        remaining := remaining ++ rem
+      else if tag == `precondition || tag.getRoot == `precondition then
+        let rem ← Tactic.run g do
+          let savedPre ← saveState
+          try
+            let sId := mkIdent (← mkFreshUserName `storage)
+            evalTactic (← `(tactic| intro _ _ $sId:ident))
+            let mut work := [← getMainGoal]
+            let mut openGoals : List MVarId := []
+            while !work.isEmpty do
+              let cur :: rest := work | break
+              work := rest
+              let curTarget ← cur.withContext do whnf (← instantiateMVars (← cur.getType))
+              let cur ← cur.replaceTargetDefEq curTarget
+              if curTarget.isAppOfArity ``And 2 then
+                work := (← cur.apply (mkConst ``And.intro)) ++ work
+              else
+                let r ← Tactic.run cur (evalTactic (← `(tactic| first
+                  | exact ($sId).formed
+                  | exact ($sId).writable
+                  | exact ($sId).zeroed
+                  | (simpa using ($sId).writable)
+                  | (simpa using ($sId).zeroed)
+                  | assumption)))
+                openGoals := openGoals ++ r
+            if openGoals.isEmpty then setGoals [] else savedPre.restore
+          catch _ => savedPre.restore
+        remaining := remaining ++ rem
+      else
+        continuation? := some g
+    if let some cont := continuation? then
+      let idx := firstUnusedSuffix (← cont.withContext getLCtx)
+        #["temporary", "allocated", "constructed", "constructedOut",
+          "storage", "constructedCall", "kept"]
+      let tempId := mkIdent (suffixedName idx "temporary")
+      let allocId := mkIdent (suffixedName idx "allocated")
+      let finalId := mkIdent (suffixedName idx "constructed")
+      let outId := mkIdent (suffixedName idx "constructedOut")
+      let storageId := mkIdent (suffixedName idx "storage")
+      let callId := mkIdent (suffixedName idx "constructedCall")
+      let keptId := mkIdent (suffixedName idx "kept")
+      let rem ← Tactic.run cont do
+        evalTactic (← `(tactic| (
+          intro $tempId $allocId $finalId $outId $storageId $callId $keptId
+          try dsimp only [Nat.reduceAdd, Prod.fst, Prod.snd])))
+        carryFactsAcrossConstruct (some snap)
+      setGoals (remaining ++ rem)
+    else
+      setGoals remaining
 
 end CIL.Safety
