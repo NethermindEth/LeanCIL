@@ -2512,7 +2512,7 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
       if let some #[topRef] := argumentsOf? (← whnf topTarget) ``ManagedReference.address 1 then
         let env ← getEnv
         if env.contains `CIL.Safety.ValidCall.output_offset_formed then
-          let mut asRefCandidate? : Option (Name × LocalDecl × Nat × Expr × Option Expr) := none
+          let mut asRefCandidates : Array (Name × LocalDecl × Nat × Expr × Option Expr) := #[]
           for declaration in ← getLCtx do
             if declaration.isImplementationDetail then continue
             let rawType := declaration.type.consumeMData
@@ -2526,20 +2526,16 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
               let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
               if let some deltaExpr ← cilMatchOutputReference viewed topRef then
                 let delta? := if (← getNatValue? deltaExpr) == some 0 then none else some deltaExpr
-                asRefCandidate? := some (`CIL.Safety.ValidCall.output_offset_formed, declaration,
-                  position, view, delta?)
-                break
-            if asRefCandidate?.isSome then break
+                asRefCandidates := asRefCandidates.push
+                  (`CIL.Safety.ValidCall.output_offset_formed, declaration, position, view, delta?)
             for (position, view) in ← listEntries inputs do
               let view ← whnf view
               let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
               if let some deltaExpr ← cilMatchOutputReference viewed topRef then
                 let delta? := if (← getNatValue? deltaExpr) == some 0 then none else some deltaExpr
-                asRefCandidate? := some (`CIL.Safety.ValidCall.input_offset_formed, declaration,
-                  position, view, delta?)
-                break
-            if asRefCandidate?.isSome then break
-          if let some (lemmaName, declaration, position, view, delta?) := asRefCandidate? then
+                asRefCandidates := asRefCandidates.push
+                  (`CIL.Safety.ValidCall.input_offset_formed, declaration, position, view, delta?)
+          if !asRefCandidates.isEmpty then
             if let some bodyExpr ← cilLookupBody program methodIdx instruction then
               if let some calleeRef := argument? opcode 0 then
                 if let some modelFact ← stepModelFact? bodyExpr calleeRef ``CIL.CallOpcode.call
@@ -2550,30 +2546,31 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
                       if let some #[memOp] := argumentsOf? (← whnf model)
                           ``CIL.RuntimeModel.memory 1 then
                         if (← whnf memOp).isConstOf ``CIL.MemoryOp.asRef then
-                          let saved ← saveState
-                          try
-                            let call ← Term.exprToSyntax declaration.toExpr
-                            let viewTerm ← Term.exprToSyntax view
-                            let formName := mkIdent (← mkFreshUserName `fieldForm)
-                            let proof ← match delta? with
-                              | none =>
-                                let baseLemma :=
-                                  if lemmaName == `CIL.Safety.ValidCall.output_offset_formed then
-                                    `CIL.Safety.ValidCall.output_formed
-                                  else `CIL.Safety.ValidCall.input_formed
-                                pure (Syntax.mkApp (mkCIdent baseLemma)
-                                  #[call, viewTerm,
-                                    ← `(List.mem_of_getElem? (i := $(quote position)) rfl)])
-                              | some deltaExpr =>
-                                let deltaTerm ← Term.exprToSyntax deltaExpr
-                                pure (Syntax.mkApp (mkCIdent lemmaName)
-                                  #[call, viewTerm,
-                                    ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
-                                    deltaTerm, ← `(by dsimp only; first | decide | omega)])
-                            Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-                              have $formName:ident := $proof))
-                            return facts.push formName
-                          catch _ => saved.restore
+                          for (lemmaName, declaration, position, view, delta?) in asRefCandidates do
+                            let saved ← saveState
+                            try
+                              let call ← Term.exprToSyntax declaration.toExpr
+                              let viewTerm ← Term.exprToSyntax view
+                              let formName := mkIdent (← mkFreshUserName `fieldForm)
+                              let proof ← match delta? with
+                                | none =>
+                                  let baseLemma :=
+                                    if lemmaName == `CIL.Safety.ValidCall.output_offset_formed then
+                                      `CIL.Safety.ValidCall.output_formed
+                                    else `CIL.Safety.ValidCall.input_formed
+                                  pure (Syntax.mkApp (mkCIdent baseLemma)
+                                    #[call, viewTerm,
+                                      ← `(List.mem_of_getElem? (i := $(quote position)) rfl)])
+                                | some deltaExpr =>
+                                  let deltaTerm ← Term.exprToSyntax deltaExpr
+                                  pure (Syntax.mkApp (mkCIdent lemmaName)
+                                    #[call, viewTerm,
+                                      ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
+                                      deltaTerm, ← `(by dsimp only; first | decide | omega)])
+                              Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+                                have $formName:ident := $proof))
+                              return facts.push formName
+                            catch _ => saved.restore
     let some (_, belowTop) := stack[1]? | return facts
     let belowW ← whnf belowTop
     let addrOf (v : Expr) : Option Expr :=

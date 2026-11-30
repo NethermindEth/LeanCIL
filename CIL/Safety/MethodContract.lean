@@ -111,6 +111,21 @@ theorem Confined.frame_round_trip {body : CIL.Method} {args : List Value}
   exact Nat.le_trans (enterFrame_fresh _ _ _ _ _ setup).1.1 grows
 #print axioms Confined.frame_round_trip
 
+/-- Updating a frame's locals (for example, storing a managed-reference `.root` local) keeps
+    `leaveFrame` unchanged because `leaveFrame` retires only `frame.owned`. -/
+theorem Confined.frame_round_trip_same_owned {body : CIL.Method} {args : List Value}
+    {before entered updated : Memory} {entryFrame finalFrame : Frame}
+    (setup : enterFrame body args before = .ok (entryFrame, entered))
+    (sameOwned : finalFrame.owned = entryFrame.owned)
+    (preserved : MemoryBelow before.nextIdentity entered updated)
+    (grows : entered.nextIdentity ≤ updated.nextIdentity) :
+    Confined [] before (leaveFrame finalFrame updated) := by
+  have sameLeave : leaveFrame finalFrame updated = leaveFrame entryFrame updated := by
+    simp [leaveFrame, sameOwned]
+  rw [sameLeave]
+  exact Confined.frame_round_trip setup preserved grows
+#print axioms Confined.frame_round_trip_same_owned
+
 /-- A change confined to no storage keeps all memory that existed before it. -/
 theorem Confined.nil_memoryBelow {before after : Memory} (framed : Confined [] before after) :
     MemoryBelow before.nextIdentity before after :=
@@ -407,7 +422,8 @@ theorem MethodContract.Refuted.not_holds {Input Output : Type}
 
 /-- A located definite fault on an input meeting the precondition refutes the contract.
     For concrete aggregate-home or large-frame witnesses, prefer `(by decide +kernel)` over
-    `(by rfl)` on `failed` to avoid elaborator `whnf` heartbeat or memory exhaustion. -/
+    `(by rfl)` on decidable fault observations (such as `(invoke ...).map (fun _ => ()) = .error f`)
+    rather than raw `invoke` equalities mentioning `Memory`. -/
 theorem MethodContract.Refuted.of_fault {Input Output : Type}
     {c : MethodContract Input Output} {program : CIL.Program} {method observed : Nat}
     {input : Input} {initial : Memory} {fault : LocatedFault}
@@ -418,7 +434,9 @@ theorem MethodContract.Refuted.of_fault {Input Output : Type}
 
 /-- A return outside the footprint or the postcondition refutes the contract.
     For concrete aggregate-home or large-frame witnesses, prefer `(by decide +kernel)` over
-    `(by rfl)` on `ran` to avoid elaborator `whnf` heartbeat or memory exhaustion. -/
+    `(by rfl)` on decidable return observations (such as `(invoke ...).map Prod.snd = .ok ...`
+    via `invoke_ok_observation_unique`); raw `invoke ... = .ok (final, values)` includes `Memory`,
+    which has no `DecidableEq` instance. -/
 theorem MethodContract.Refuted.of_return {Input Output : Type}
     {c : MethodContract Input Output} {program : CIL.Program} {method fuel : Nat}
     {input : Input} {initial final : Memory} {values : List Value}
@@ -1162,12 +1180,12 @@ private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) :=
       if ← goal'.assumptionCore then continue
       let subgoals ← goal'.apply (mkConst ``And.intro)
       out := out ++ (← splitAndGoals subgoals)
-    else if let .const structName _ := target.getAppFn then
+    else if let .const structName levels := target.getAppFn then
       if ← isSplitPropStructure structName then
         if ← goal'.assumptionCore then continue
         let some (.inductInfo ind) := (← getEnv).find? structName | out := out ++ [goal']; continue
         let [ctorName] := ind.ctors | out := out ++ [goal']; continue
-        let subgoals ← goal'.apply (mkConst ctorName)
+        let subgoals ← goal'.apply (mkConst ctorName levels)
         out := out ++ (← splitAndGoals subgoals)
       else
         out := out ++ [goal']

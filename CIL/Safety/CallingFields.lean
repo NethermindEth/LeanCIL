@@ -102,7 +102,8 @@ theorem ValidCall.input_offset_formed {memory : Memory} {inputs outputs : List A
     form memory { input.reference with offset := input.reference.offset + offset } =
       .ok { input.reference with offset := input.reference.offset + offset } :=
   read_reference_valid _ _ _ _ _
-    (read_slice_bytes call.wellFormed (call.input_snapshot input member) offset 1 (by decide) within)
+    (read_slice_bytes call.wellFormed (call.input_snapshot input member) offset 1
+      (by decide) within)
 
 #print axioms ValidCall.input_offset_formed
 

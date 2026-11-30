@@ -2135,17 +2135,22 @@ private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMain
         found := found.push (mkIdent decl.userName)
   return found
 
-/-- Find `enterFrame body args caller = .ok (frame, entered)` matching `frame` in the local
-    context, either directly or as the `.setup` projection of a `bind_entry` `Checked` fact. -/
+/-- Find `enterFrame body args caller = .ok (entryFrame, entered)` whose frame or `owned` list
+    matches `frame` in the local context, either directly or as the `.setup` projection of a
+    `bind_entry` `Checked` fact. Returns `(setupProof, caller, entered, exactFrame)`. -/
 private def findEnterFrameSetup (frame : Expr) :
-    MetaM (Option (Expr × Expr × Expr)) := do
-  let matchSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+    MetaM (Option (Expr × Expr × Expr × Bool)) := do
+  let frameOwned := mkApp (mkConst ``Frame.owned) frame
+  let matchSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr × Bool)) := do
     let some (_, lhs, rhs) := type.consumeMData.eq? | return none
     let some #[_, _, caller] := argumentsOf? lhs ``enterFrame 3 | return none
     let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | return none
     let some #[_, _, f, entered] := argumentsOf? (← whnfR pair) ``Prod.mk 4 | return none
     if ← withNewMCtxDepth (isDefEq f frame) then
-      return some (proof, caller, entered)
+      return some (proof, caller, entered, true)
+    let fOwned := mkApp (mkConst ``Frame.owned) f
+    if ← withNewMCtxDepth (isDefEq frameOwned fOwned) then
+      return some (proof, caller, entered, false)
     return none
   let env ← getEnv
   for decl in ← getLCtx do
@@ -2256,11 +2261,18 @@ private def assertFrameConfined : TacticM Unit := do
   let #[frame, final] := leaveExpr.getAppArgs | return
   let saved ← saveState
   try
-    let some (setupProof, caller, entered) ← findEnterFrameSetup frame | return
+    let some (setupProof, caller, entered, exactFrame) ← findEnterFrameSetup frame | return
     let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
     let some preserved ← proveMemoryBelow callerNext entered final | return
     let some grows ← proveNextIdentityLe entered final | return
-    let confined ← mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
+    let confined ← if exactFrame then
+        mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
+      else
+        let frameOwned := mkApp (mkConst ``Frame.owned) frame
+        let sameOwned ← mkEqRefl frameOwned
+        mkAppOptM ``Confined.frame_round_trip_same_owned
+          #[none, none, none, none, none, none, some frame,
+            some setupProof, some sameOwned, some preserved, some grows]
     let confinedType ← instantiateMVars (← inferType confined)
     if ← withNewMCtxDepth (isDefEq target confinedType) then
       (← getMainGoal).assign confined

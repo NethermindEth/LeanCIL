@@ -481,6 +481,13 @@ theorem step_call_vector128StoreAt_snapshot_eq {method : Extraction.MethodRef}
       return .next (pc + 1) (value :: rest) frame memory := by
   memory_step_proof
 
+/-- `Unsafe.As` / `Unsafe.AsRef` on a read-only reference preserves the read-only restriction. -/
+@[cil_step high] theorem step_memory_asRef_readOnly_eq (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory .asRef)) body pc frame (.readOnlyReference r :: rest) memory = do
+      let _ ← formValue memory r
+      return .next (pc + 1) (.readOnlyReference r :: rest) frame memory := by
+  memory_step_proof
+
 /-- Adding a signed 32-bit byte offset preserves the reference checks. -/
 @[cil_step high] theorem step_add_reference_i32_eq (offset : CIL.W32)
     (reference : ManagedReference) (rest : List Value) :
@@ -975,6 +982,7 @@ end MemoryEquations
 #print axioms step_memory_vector128StoreAt_eq
 #print axioms step_memory_vector128StoreAt_snapshot_eq
 #print axioms step_memory_asRef_eq
+#print axioms step_memory_asRef_readOnly_eq
 #print axioms step_memory_add_signed_i32_eq
 #print axioms step_memory_add_signed_i64_eq
 #print axioms step_memory_add_unsigned_i64_eq

@@ -1741,4 +1741,85 @@ theorem twenty_four_local_root_walk_with_loopframe (caller entered : Memory)
 
 #print axioms twenty_four_local_root_walk_with_loopframe
 
+/-- Allocating method with one `.root` local and one byte home: stores a reference into slot 0,
+    writes a word into slot 1, and returns slot 1. -/
+@[cil_code] def rootAndHomeWrapper : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1, .ldloc 1, .ret]
+  locals := [.nullRef, .i64 0], localKinds := [.reference, .word64], returnsValue := true }
+
+/-- Storing into a `.root` local changes `frame.locals` without changing `frame.owned`, so
+    `frameConfined : Confined [] caller (leaveFrame ...)` is still derived at return. -/
+theorem root_store_preserves_frameConfined (caller entered : Memory) (ref h1 : Reference)
+    (word : BitVec 64)
+    (enter : CheckedWrapper rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] caller entered
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩)
+    (homes : WritableHomes entered caller.nextIdentity [.reference, .word64]
+      [.root (some .null), .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (refFormed : form entered ref = .ok ref) :
+    WP (Execution (fun fuel => run [rootAndHomeWrapper] fuel 0 0
+      [.reference (.address ref), .scalar (.i64 word)]
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [refFormed]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms root_store_preserves_frameConfined
+
+/-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
+    reference to find the covering 16-byte output view. -/
+theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall memory [] [⟨output, 4⟩, pair output]) :
+    WP (Execution (fun fuel => run [storeLimbThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 8 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_continues_past_narrow_view_to_wider_view
+
+/-- Universe-polymorphic consumer `Prop` structure parameterized by `α : Type u`. -/
+private structure PolyCallingConditions.{u} (α : Type u)
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory)
+    (inputs outputs : List ArgumentView) (_witness : α) : Prop where
+  valid : ValidCall memory inputs outputs
+  world : StaticWorldValid descriptors memory
+
+/-- Contract whose precondition is a universe-polymorphic `Prop` structure instantiated at
+    `CIL.W32`. -/
+private def polyPreContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × CIL.W32) CIL.W32 where
+  args input := [.reference (.address input.1), .scalar (.i32 input.2)]
+  results out := [.scalar (.i32 out)]
+  pre input m := PolyCallingConditions CIL.W32 descriptors m [pair input.1] [] input.2
+  footprint _ := []
+  post input _ _ out := out = input.2
+
+/-- Caller forwarding a reference and `W32` to a contract with a universe-polymorphic `Prop`
+    structure precondition. -/
+@[cil_code] def polyPreCaller : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call equalsPairRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true, links := [(2, .direct 1)] }
+
+/-- Contract stepping splits universe-polymorphic `Prop` structures by preserving the target's
+    universe levels when applying the structure constructor. -/
+theorem universe_polymorphic_prop_structure_precondition
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (ref : Reference)
+    (tag : CIL.W32)
+    (valid : ValidCall memory [pair ref] [])
+    (world : StaticWorldValid descriptors memory)
+    (hCallee : (polyPreContract descriptors).Holds [polyPreCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [polyPreCaller, stubHelper] fuel 0 0
+      [.reference (.address ref), .scalar (.i32 tag)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 tag)]) := by
+  cil_contract_steps [hCallee]
+  have hOut : output = tag := call.post
+  rw [hOut]
+
+#print axioms universe_polymorphic_prop_structure_precondition
+
 end Tests.LocalSnapshotSteps
