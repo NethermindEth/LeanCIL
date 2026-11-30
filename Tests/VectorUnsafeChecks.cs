@@ -99,8 +99,10 @@ partial class Program
             var extracted = Path.Combine(output, "Extracted.lean");
             File.Delete(extracted);
             var rejected = Execute(Extract("extract", assembly, "Examples", method.FullName, output, "scalar"));
+            var diagnostic = method.Name == "RejectedDouble"
+                ? "Unsupported type: System.Double" : "Rejected external call:";
             if (rejected.Code == 0 || File.Exists(extracted) ||
-                !rejected.Output.Contains("Rejected external call:", StringComparison.Ordinal))
+                !rejected.Output.Contains(diagnostic, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"Unsupported vector transfer admitted: {method.Name}");
             }
