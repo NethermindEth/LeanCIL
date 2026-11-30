@@ -36,6 +36,7 @@ the model's semantics and makes no claim about how a JIT implements them.
 
 | API / operation | Accepted element types / overloads | Model |
 | --- | --- | --- |
+| `Vector128<T>.Count`, `Vector256<T>.Count` | `T = byte`, `int`, `uint`, `long`, `ulong` | Fixed vector width divided by element width, returned as `int`; independent of hardware acceleration and available under `scalar` |
 | `Vector128<T>` / `Vector256<T>` operators `+`, `-` | `T = ulong` | Per-lane wrapping 64-bit addition/subtraction |
 | Operators `&`, `\|`, `^`, `~` | `T = byte`, `int`, `uint`, `long`, `ulong` | Bitwise operations on the complete vector |
 | Operator `==` | `T = byte`, `int`, `uint`, `long`, `ulong` | Boolean equality of all bits; `!=` is not mapped |

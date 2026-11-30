@@ -634,7 +634,8 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact runtimeTypeEntries_yields (property := CIL.RuntimeModel.StepRenamed)
       typeFromHandle_stepRenamed typeEquality_stepRenamed entry member
   · exact vectorEntries_yields intrinsic_stepRenamed entry member
-  · exact vectorHelperEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
+  · exact vectorHelperEntries_yields intrinsic_stepRenamed constant_stepRenamed
+      memory_stepRenamed entry member
   · exact hardwareEntries_yields intrinsic_stepRenamed entry member
   · exact integerMathEntries_yields intrinsic_stepRenamed entry member
   · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
