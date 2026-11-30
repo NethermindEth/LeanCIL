@@ -404,7 +404,9 @@ theorem MethodContract.Refuted.not_holds {Input Output : Type}
   obtain ⟨fuel, ⟨final, values⟩, ran, returned⟩ := holds input initial permitted
   exact counter.violates (outcome := .ok (final, values)) trivial ran returned
 
-/-- A located definite fault on an input meeting the precondition refutes the contract. -/
+/-- A located definite fault on an input meeting the precondition refutes the contract.
+    For concrete aggregate-home or large-frame witnesses, prefer `(by decide +kernel)` over
+    `(by rfl)` on `failed` to avoid elaborator `whnf` heartbeat or memory exhaustion. -/
 theorem MethodContract.Refuted.of_fault {Input Output : Type}
     {c : MethodContract Input Output} {program : CIL.Program} {method observed : Nat}
     {input : Input} {initial : Memory} {fault : LocatedFault}
@@ -413,7 +415,9 @@ theorem MethodContract.Refuted.of_fault {Input Output : Type}
     c.Refuted program method :=
   ⟨input, initial, permitted, .inl ⟨observed, _, failed, definite, trivial⟩⟩
 
-/-- A return outside the footprint or the postcondition refutes the contract. -/
+/-- A return outside the footprint or the postcondition refutes the contract.
+    For concrete aggregate-home or large-frame witnesses, prefer `(by decide +kernel)` over
+    `(by rfl)` on `ran` to avoid elaborator `whnf` heartbeat or memory exhaustion. -/
 theorem MethodContract.Refuted.of_return {Input Output : Type}
     {c : MethodContract Input Output} {program : CIL.Program} {method fuel : Nat}
     {input : Input} {initial final : Memory} {values : List Value}

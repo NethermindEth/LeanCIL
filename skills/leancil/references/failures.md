@@ -120,6 +120,7 @@ and [traces](https://github.com/NethermindEth/LeanCIL/blob/main/docs/CLI.md#trac
 | `no extracted method has signature` | A `bind_method` or `bind_callee` signature is not in this extraction; the message lists the extracted methods with that name | Copy a listed signature |
 | `Case tag ... not found` | A `case` names no open goal; the message lists the open tags | Use a listed tag |
 | ``Tactic `rfl` failed`` on an `invoke` equality | The stated result is not what the method computes for those arguments, or the fuel literal is smaller than the number of steps the run takes | Compare the statement with the C#; raise the fuel |
+| Heartbeat timeout or high memory under `by rfl` on a concrete `invoke` or refutation witness | Aggregate-home or large-frame concrete runs can exhaust elaborator `whnf` under `rfl` | Close the decidable `invoke` equality with `by decide +kernel` instead of `by rfl` |
 
 `cil_checked_steps`, `cil_contract_steps` and `cil_raise_steps` stop at the first instruction
 they cannot step and leave its goal, and fail when they cannot take a first step. Rerun with
