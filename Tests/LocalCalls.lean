@@ -407,4 +407,16 @@ bind_entry byValueAggregateEntry (this : Reference) (bits : BitVec 256) (memory 
 
 #print axioms byValueAggregateEntry.checked
 
+/-- A method mixing byte-backed numeric locals with a null managed-reference local. -/
+private def mixedReferenceLocalMethod : CIL.Method := {
+  code := [.ret]
+  locals := [.i64 0, .nullRef, .i64 0]
+  localKinds := [.word64, .reference, .word64]
+  returnsValue := false }
+
+bind_entry mixedReferenceLocalEntry (memory : Memory) (formed : memory.WellFormed) :=
+  mixedReferenceLocalMethod with [] from memory allocating formed
+
+#print axioms mixedReferenceLocalEntry.checked
+
 end Tests.LocalCalls

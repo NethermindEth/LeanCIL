@@ -41,6 +41,12 @@ theorem makeLocal_object_null (activation : Nat) (memory : Memory) :
     makeLocal activation .object .nullRef memory = .ok (.object (some .null), [], memory) := rfl
 #print axioms makeLocal_object_null
 
+/-- A null managed-reference local is a root slot holding null; it allocates nothing and keeps
+    memory. -/
+theorem makeLocal_reference_null (activation : Nat) (memory : Memory) :
+    makeLocal activation .reference .nullRef memory = .ok (.root (some .null), [], memory) := rfl
+#print axioms makeLocal_reference_null
+
 /-- A default span local is a slot holding the null span; it allocates nothing and keeps memory.
     Its width conditions are literal comparisons, which `Nat.reduceLT` discharges. -/
 theorem makeLocal_span_null (activation width : Nat) (writable : Bool) (memory : Memory)
@@ -173,8 +179,8 @@ private def allocationSimplifier {m : Type → Type} [Monad m] [MonadQuotation m
   let unfolded := definitions ++ facts ++ made
   let normalizer ← entrySimplifier definitions (facts ++ made)
   `(tactic| ((simp only [enterFrame, makeSelectedLocals, makeLocals, makeParameterHomes_nil,
-    List.isEmpty, ite_true, makeLocal_object_null, makeLocal_span_null, Nat.reduceLT,
-    Nat.reducePow, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    List.isEmpty, ite_true, makeLocal_object_null, makeLocal_reference_null, makeLocal_span_null,
+    Nat.reduceLT, Nat.reducePow, Bind.bind, Except.bind, Pure.pure, Except.pure,
     $[$unfolded:term],*]) <;> $normalizer:tactic))
 
 /-- A local slot's generated facts: its index and slot, typed load and store facts for span, root
