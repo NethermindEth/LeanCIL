@@ -1090,13 +1090,15 @@ private partial def matchContractArgs (lhs rhs : Expr) : MetaM Unit := do
       matchContractArgs lhsArgs[i]! rhsArgs[i]!
 
 open Lean Meta in
-/-- Unfold `MethodContract.pre` and recursively split every `And` goal into its atomic conjuncts. -/
+/-- Unfold `MethodContract.pre` and recursively split every `And` goal into its atomic conjuncts,
+    closing any whole conjunction already proved by an assumption before splitting it. -/
 private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) := do
   let mut out : List MVarId := []
   for goal in goals do
     let target ← goal.withContext do whnf (← instantiateMVars (← goal.getType))
     let goal' ← goal.replaceTargetDefEq target
     if target.isAppOfArity ``And 2 then
+      if ← goal'.assumptionCore then continue
       let subgoals ← goal'.apply (mkConst ``And.intro)
       out := out ++ (← splitAndGoals subgoals)
     else
@@ -1232,7 +1234,8 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                       evalTactic (← `(tactic| (
                         first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))
                     else
-                      evalTactic (← `(tactic| (simp [$[$facts:term],*]; done)))
+                      evalTactic (← `(tactic|
+                        first | assumption | (simp [$[$facts:term],*]; done)))
                   catch _ =>
                     savedSub.restore
                     if !hadGhostMVar then throwError "Conjunct remained open"
