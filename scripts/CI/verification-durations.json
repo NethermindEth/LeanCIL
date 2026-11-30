@@ -1,10 +1,11 @@
 {
   "workflowRun": "46134120005",
-  "source": "Complete automatic suite, library and proof-cost timings from run 46134120005 (setupSeconds is the median across its 8 Verify jobs). Manual suites retain their last measured durations for local estimation.",
+  "source": "Complete automatic suite, library and proof-cost timings from run 46134120005 (setupSeconds is the median across its 8 Verify jobs). The arraypool suite was measured locally on 2026-11-30 with a prepared certified library. Manual suites retain their last measured durations for local estimation.",
   "setupSeconds": 45,
   "librarySeconds": 666,
   "seconds": {
     "arguments": 66,
+    "arraypool": 71,
     "assemblies": 2093,
     "audit": 907,
     "bits": 226,

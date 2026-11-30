@@ -26,14 +26,15 @@ structure Memory.Equivalent (left right : Memory) : Prop where
   heapBudget : left.heapBudget = right.heapBudget
   slots : left.slots = right.slots
   literals : left.literals = right.literals
+  pools : left.pools = right.pools
 
 theorem Memory.Equivalent.refl (m : Memory) : m.Equivalent m :=
-  ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Memory.Equivalent.symm {m n : Memory} (same : m.Equivalent n) : n.Equivalent m :=
   ⟨same.allocations.symm, same.cells.symm, fun w r => (same.permissions w r).symm,
     same.nextIdentity.symm, same.staticBindings.symm, same.stackLimit.symm, same.heapBudget.symm,
-    same.slots.symm, same.literals.symm⟩
+    same.slots.symm, same.literals.symm, same.pools.symm⟩
 
 theorem Memory.Equivalent.trans {m n p : Memory} (first : m.Equivalent n)
     (second : n.Equivalent p) : m.Equivalent p :=
@@ -42,7 +43,7 @@ theorem Memory.Equivalent.trans {m n p : Memory} (first : m.Equivalent n)
     first.nextIdentity.trans second.nextIdentity,
     first.staticBindings.trans second.staticBindings, first.stackLimit.trans second.stackLimit,
     first.heapBudget.trans second.heapBudget, first.slots.trans second.slots,
-    first.literals.trans second.literals⟩
+    first.literals.trans second.literals, first.pools.trans second.pools⟩
 
 /-- Errors, including their exact payloads, must coincide. -/
 inductive ResultEquivalent (relation : α → β → Prop) : Except ε α → Except ε β → Prop where
@@ -114,7 +115,7 @@ theorem Memory.Equivalent.prependView {m n : Memory} (same : m.Equivalent n) (vi
     Memory.Equivalent { m with views := view :: m.views }
       { n with views := view :: n.views } := by
   refine ⟨same.allocations, same.cells, ?_, same.nextIdentity, same.staticBindings,
-      same.stackLimit, same.heapBudget, same.slots, same.literals⟩
+      same.stackLimit, same.heapBudget, same.slots, same.literals, same.pools⟩
   intro writing reference
   simp only [permitted, List.any_cons]
   exact congrArg (fun rest => (viewContains view reference &&
@@ -124,7 +125,7 @@ theorem Memory.Equivalent.prependView {m n : Memory} (same : m.Equivalent n) (vi
 theorem Memory.Equivalent.expire {m n : Memory} (same : m.Equivalent n) (id : AllocationId) :
     Memory.Equivalent (CIL.Safety.expire m id) (CIL.Safety.expire n id) := by
   refine ⟨?_, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
-      same.stackLimit, same.heapBudget, same.slots, same.literals⟩
+      same.stackLimit, same.heapBudget, same.slots, same.literals, same.pools⟩
   simp only [CIL.Safety.expire, same.allocations]
 
 theorem Memory.Equivalent.write {m n : Memory} (same : m.Equivalent n)
@@ -139,7 +140,7 @@ theorem Memory.Equivalent.write {m n : Memory} (same : m.Equivalent n)
     cases value
     apply ResultEquivalent.ok
     refine ⟨same.allocations, ?_, ?_, same.nextIdentity, same.staticBindings,
-        same.stackLimit, same.heapBudget, same.slots, same.literals⟩
+        same.stackLimit, same.heapBudget, same.slots, same.literals, same.pools⟩
     · simp only [same.cells]
     · intro writing reference
       change permitted { m with views := writeViews m r bytes.length } writing reference =
@@ -166,7 +167,7 @@ theorem Memory.Equivalent.allocate {m n : Memory} (same : m.Equivalent n) (a : A
     · exact .error _
     · apply ResultEquivalent.ok
       refine ⟨rfl, ?_, ?_, same.permissions, rfl, same.staticBindings,
-          same.stackLimit, same.heapBudget, ?_, same.literals⟩
+          same.stackLimit, same.heapBudget, ?_, same.literals, same.pools⟩
       · rfl
       · simp only [same.cells]
       · simp only [same.slots]
@@ -201,7 +202,7 @@ theorem write_equivalent_alwaysPrepend (m : Memory) (r : Reference)
   | ok value =>
     cases value
     apply ResultEquivalent.ok
-    refine ⟨rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     intro writing reference
     exact writeViews_permitted m r bytes.length writing reference
 

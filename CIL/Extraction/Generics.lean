@@ -869,6 +869,9 @@ def _root_.CIL.Instruction.linkFits (modelled : CallOpcode × MethodRef → Bool
     | some (.direct _) => !modelled (.call, method)
     | none => modelled (.call, method)
     | some _ => false
+  | .callvirt method => match link with
+    | none => modelled (.callvirt, method)
+    | _ => !modelled (.callvirt, method) && operandLinkFits emitted link
   | _ => operandLinkFits emitted link
 
 /-- A live call that states no link keeps the call its raw site makes: a `call` of an external
@@ -878,12 +881,15 @@ def validateModelCall (raw : RawInstruction) (live : Bool) (emitted : Instructio
   | 40, .call site, .call method prefixes =>
     (site.target matches .external _) && method == site.method && !prefixes.tail &&
       prefixes.constrained.isNone
+  | 111, .call site, .callvirt method =>
+    (site.target matches .external _) && method == site.method && site.hasThis
   | _, _, _ => false
 
 /-- A raw call or construction claims the runtime model registered for that opcode. -/
 def modelledCallSite (modelled : CallOpcode × MethodRef → Bool) (raw : RawInstruction) : Bool :=
   match raw.opcode, raw.operand with
   | 40, .call site => modelled (.call, site.method)
+  | 111, .call site => modelled (.callvirt, site.method)
   | 115, .call site => modelled (.newobj, site.method)
   | _, _ => false
 
@@ -908,6 +914,10 @@ def validateLinkedCallWith (modelled : CallOpcode × MethodRef → Bool) (method
         ((!live || !modelledCallSite modelled raw) &&
           validateManagedCallWith methodCount methods imports raw live link emitted)
     | .call .., some _ => false
+    | .callvirt method, none => modelled (.callvirt, method) && validateModelCall raw live emitted
+    | .callvirt method, some _ => !modelled (.callvirt, method) && operandLinkFits emitted link &&
+        ((!live || !modelledCallSite modelled raw) &&
+          validateManagedCallWith methodCount methods imports raw live link emitted)
     | _, _ => operandLinkFits emitted link &&
         ((!live || !modelledCallSite modelled raw) &&
           validateManagedCallWith methodCount methods imports raw live link emitted)
@@ -928,13 +938,20 @@ theorem validateLinkedCallWith_linkFits {modelled : CallOpcode × MethodRef → 
   · simp only [Bool.and_eq_true] at checked
     simp [Instruction.linkFits, checked.1]
   · simp at checked
-  · rename_i noModel _ noOther
+  · simp only [Bool.and_eq_true] at checked
+    simpa [Instruction.linkFits] using checked.1
+  · simp only [Bool.and_eq_true] at checked
+    simpa [Instruction.linkFits, Bool.and_eq_true] using checked.1
+  · rename_i noModel _ noOther noVirtual noVirtualOther
     simp only [Bool.and_eq_true] at checked
     unfold Instruction.linkFits
     split
     · cases link with
       | none => exact (noModel _ _ rfl rfl).elim
       | some _ => exact (noOther _ _ _ rfl rfl).elim
+    · cases link with
+      | none => exact (noVirtual _ rfl rfl).elim
+      | some _ => exact (noVirtualOther _ _ rfl rfl).elim
     · exact checked.1
 
 #print axioms validateLinkedCallWith_linkFits

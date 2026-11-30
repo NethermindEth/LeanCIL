@@ -133,8 +133,9 @@ def ModelTable.entry? (table : ModelTable) (opcode : CallOpcode) (method : Metho
   let entries ← table.find? method.name.code
   entries.find? fun entry =>
     entry.name == method.name && entry.opcode == opcode &&
-      entry.owner == (if entry.ownsName && !(entry.owner matches .constructor ..) then method.owner
-        else method.owner.genericHead)
+      entry.owner == (if entry.ownsName &&
+          !(entry.owner matches .constructor .. | .objectConstructor ..) then
+        method.owner else method.owner.genericHead)
 
 /-- The model of a call under `opcode` to the closed reference `method`. -/
 def ModelTable.find (table : ModelTable) (environment : LayoutEnvironment)
@@ -236,6 +237,7 @@ structure ModelCatalog where
 /-- The call opcodes a model can stand for, by raw opcode. -/
 def callOpcode? : Nat → Option CallOpcode
   | 40 => some .call
+  | 111 => some .callvirt
   | 115 => some .newobj
   | _ => none
 

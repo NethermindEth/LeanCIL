@@ -1,5 +1,6 @@
 import CIL.TypeExpr
 import CIL.Safety.CellIndex
+import CIL.Safety.PoolTypes
 
 /-!
 # Allocation-aware memory
@@ -110,6 +111,8 @@ structure Memory where
       never allocated here. One text loads one object (ECMA-335 III.4.16); nothing assumes that
       distinct texts load distinct objects, or that a literal differs from a caller's string. -/
   literals : List (String × Reference) := []
+  /-- Pool outcomes are explicit runtime inputs; an empty supply grants no rentals. -/
+  pools : PoolState := {}
 
 /-- Caller memory with no allocations, views or static bindings. It describes a caller that
     passes only scalars, so it grants no storage a method could read or write. -/
@@ -155,12 +158,15 @@ structure Memory.WellFormed (m : Memory) : Prop where
   /-- Every view lies inside an existing allocation. -/
   views : ∀ view ∈ m.views, ∃ a, m.allocations view.allocation = some a ∧
     view.start + view.length ≤ a.layout.size
+  /-- Pool metadata cannot acquire meaning when an unrelated future allocation is issued. -/
+  pools : m.pools.Bounded m.nextIdentity
 
 /-- Memory with no allocations or views is well formed. -/
 theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
   allocations _ _ absent := nomatch absent
   views _ member := nomatch member
   slots _ _ _ held := nomatch held
+  pools _ member := nomatch member
 #print axioms Memory.empty_wellFormed
 
 /-- The allocation `id`, failing if it is missing or has expired. -/

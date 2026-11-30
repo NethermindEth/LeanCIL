@@ -32,6 +32,8 @@ def Instruction.ProfileAgreement (environment : LayoutEnvironment) (op : Instruc
   match op with
   | .call method _ => ∀ model, Extraction.runtimeModel environment .call method = some model →
       model.ProfileAgreement p q
+  | .callvirt method => ∀ model, Extraction.runtimeModel environment .callvirt method = some model →
+      model.ProfileAgreement p q
   | .newobj method => ∀ model, Extraction.runtimeModel environment .newobj method = some model →
       model.ProfileAgreement p q
   | _ => True
@@ -116,14 +118,15 @@ theorem Instruction.ProfileAgreement.symm (environment : LayoutEnvironment) (op 
     (p q : FeatureProfile) (h : op.ProfileAgreement environment p q) :
     op.ProfileAgreement environment q p := by
   cases op <;> try trivial
-  case call | newobj => exact fun model found => (h model found).symm
+  case call | callvirt | newobj => exact fun model found => (h model found).symm
   all_goals exact Eq.symm h
 
 theorem Instruction.ProfileAgreement.trans (environment : LayoutEnvironment) (op : Instruction)
     (p q r : FeatureProfile) (hpq : op.ProfileAgreement environment p q)
     (hqr : op.ProfileAgreement environment q r) : op.ProfileAgreement environment p r := by
   cases op <;> try trivial
-  case call | newobj => exact fun model found => (hpq model found).trans _ _ _ _ (hqr model found)
+  case call | callvirt | newobj =>
+    exact fun model found => (hpq model found).trans _ _ _ _ (hqr model found)
   all_goals exact Eq.trans hpq hqr
 
 /-- An intrinsic's availability is fixed by the features it needs: two profiles that agree on
@@ -150,6 +153,8 @@ def RuntimeModel.profileReads : RuntimeModel → List Feature
 def Instruction.profileReads (environment : LayoutEnvironment) : Instruction → List Feature
   | .call method _ =>
     ((Extraction.runtimeModel environment .call method).map RuntimeModel.profileReads).getD []
+  | .callvirt method =>
+    ((Extraction.runtimeModel environment .callvirt method).map RuntimeModel.profileReads).getD []
   | .newobj method =>
     ((Extraction.runtimeModel environment .newobj method).map RuntimeModel.profileReads).getD []
   -- A new profile-reading op breaks `step_profile_eq`; covering it in `ProfileAgreement`
@@ -181,7 +186,7 @@ theorem Program.ProfileAgreement.of_flags (program : Program) (p q : FeatureProf
     fun featureId read => agree featureId (List.mem_flatMap.mpr
       ⟨body, member, List.mem_flatMap.mpr ⟨op, instruction, read⟩⟩)
   cases op with
-  | call method _ | newobj method =>
+  | call method _ | callvirt method | newobj method =>
     intro model found
     exact RuntimeModel.ProfileAgreement.of_flags model p q fun featureId read =>
       reads featureId (by simp [Instruction.profileReads, found, read])

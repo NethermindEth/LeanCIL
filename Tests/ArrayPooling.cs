@@ -1,0 +1,204 @@
+#!/usr/bin/env dotnet
+#:property PublishAot=false
+#:package Mono.Cecil
+#:include ../scripts/Verification/Verification.cs
+#:include ../scripts/Checking/DeepChecks.cs
+#:include ../scripts/Checking/FailureReports.cs
+#:include ../scripts/Checking/LeanDiagnostics.cs
+#:include ../scripts/Checking/BindingImage.cs
+#:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ../scripts/Checking/BatchVerification.cs
+#:include GeneratedEvidence.cs
+#:include RejectedEvidence.cs
+#:include PinnedMetadata.cs
+
+using System.Reflection;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+using Program verification = new();
+verification.EnsureExtractorBuilt();
+var assembly = At("Examples/Assembly/bin/Examples.dll");
+using var metadata = ModuleDefinition.ReadModule(assembly);
+var methods = metadata.GetType("Examples.ArrayPooling").Methods.ToDictionary(method => method.Name);
+CheckPoolSignatures(assembly, methods);
+CheckPoolHost(assembly);
+Run(["lake", "build", "Tests.ArrayPools", "Tests.ArrayPoolCalls"], verification.CheckoutPackage());
+var root = At("artifacts/ArrayPooling");
+var cases = new[]
+{
+    new PoolCase("FinallyReturns", "[.scalar (.i32 3), .scalar (.i32 1)]",
+        ".ok [.scalar (.i32 37)]", 0, "[List.replicate 16 0]"),
+    new PoolCase("FinallyReturns", "[.scalar (.i32 3), .scalar (.i32 0)]",
+        ".error (.arithmetic .divideByZero)", 0, "[List.replicate 16 0]"),
+    new PoolCase("EarlyReturn", "[.scalar (.i32 3), .scalar (.i32 1)]",
+        ".ok [.scalar (.i32 3)]", 0, "[List.replicate 16 93]"),
+    new PoolCase("EarlyReturn", "[.scalar (.i32 3), .scalar (.i32 0)]",
+        ".ok [.scalar (.i32 23)]", 0, "[23 :: List.replicate 15 93]"),
+    new PoolCase("ForgotToReturn", "[.scalar (.i32 3)]", ".ok [.scalar (.i32 41)]", 1, "[41 :: List.replicate 15 93]"),
+    new PoolCase("NestedFinally", "[.scalar (.i32 3), .scalar (.i32 3)]",
+        ".ok []", 0, "[List.replicate 16 0, List.replicate 16 0]"),
+    new PoolCase("NestedFinally", "[.scalar (.i32 3), .scalar (.i32 (-1))]",
+        ".error (.thrown .argumentOutOfRange)", 0, "[List.replicate 16 0]"),
+    new PoolCase("ReturnTwice", "[.scalar (.i32 3)]",
+        ".error (poolViolation \"rental has already been returned\")", 0, "[List.replicate 16 93]"),
+    new PoolCase("ReadReturnedSpan", "[.scalar (.i32 3)]",
+        ".error (.memory .unreadable (.address ⟨1, 0⟩) 1)", 0, "[19 :: List.replicate 15 93]"),
+    new PoolCase("WriteReturnedSpan", "[.scalar (.i32 3)]",
+        ".error (.memory .unwritable (.address ⟨1, 0⟩) 1)", 0, "[List.replicate 16 93]"),
+    new PoolCase("ReturnNewArray", "[.scalar (.i32 3)]",
+        ".error (poolViolation \"array has no rental obligation\")", 0, "[]"),
+    new PoolCase("ReturnUnrented", "[.array ⟨.null, 0, .unsigned8⟩]",
+        ".error (.thrown .argumentNull)", 0, "[]"),
+    new PoolCase("ReturnToPool", "[.object .null, .array ⟨.null, 0, .unsigned8⟩]",
+        ".error (.thrown .nullReference)", 0, "[]"),
+    new PoolCase("RentCharacters", "[.scalar (.i32 3)]",
+        ".ok [.array ⟨.address ⟨1, 0⟩, 16, .character⟩]", 1, "[List.replicate 32 93]", ".character"),
+    new PoolCase("RentIntegers", "[.scalar (.i32 3)]",
+        ".ok [.array ⟨.address ⟨1, 0⟩, 16, .signed32⟩]", 1, "[List.replicate 64 93]", ".signed32")
+};
+var pending = new GeneratedQueue(verification, assembly);
+foreach (var group in cases.GroupBy(sample => sample.Method))
+{
+    var method = methods[group.Key];
+    var output = Path.Combine(root, group.Key);
+    Run(Extract("extract", assembly, "Examples", method.FullName, output, "scalar"));
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, PoolProof(group));
+    pending.Add(new(method.FullName, proof, output, Profile: "scalar"),
+        () => Console.WriteLine($"PASS compiled pool cleanup: {group.Key}"));
+}
+pending.Flush();
+foreach (var method in methods.Values.Where(method => method.Name.StartsWith("Unsupported", StringComparison.Ordinal)))
+{
+    var output = Path.Combine(root, "Rejected", method.Name);
+    Directory.CreateDirectory(output);
+    var extracted = Path.Combine(output, "Extracted.lean");
+    File.Delete(extracted);
+    var rejected = Execute(Extract("extract", assembly, "Examples", method.FullName, output, "scalar"));
+    if (rejected.Code == 0 || File.Exists(extracted))
+    {
+        throw new InvalidOperationException($"Unsupported pool admitted: {method.FullName}");
+    }
+}
+Console.WriteLine("PASS unsupported pool element types and custom pools rejected");
+
+partial class Program
+{
+    private sealed record PoolCase(string Method, string Arguments, string Result, int Outstanding, string Bytes,
+        string Element = ".unsigned8");
+
+    private static string PoolProof(IEnumerable<PoolCase> cases)
+    {
+        var statements = cases.Select(sample => $"observe {sample.Arguments} = " +
+            $"({sample.Result}, {sample.Outstanding}, {sample.Bytes})");
+        return """
+            import Extracted
+            import CIL.Safety.Execution
+
+            /-! Compiled pool calls preserve contents and expose their cleanup obligations. -/
+
+            namespace ExampleProof
+            open CIL CIL.Safety
+
+            /-- Two available rentals with excess capacity and nonzero prior contents. -/
+            private def initial : Safety.Memory :=
+              { Memory.empty with
+                allocations := fun identity => if identity == 0 then
+                  some ⟨.object ⟨.objectConstructor "Fixture" "Pool", []⟩, ⟨0, 8, []⟩, true, [0]⟩
+                  else none
+                nextIdentity := 1
+                pools := {
+                  shared := [(ELEMENT, 0)]
+                  choices := List.replicate 2 ⟨0, 16, .supplied (fun _ => 93), true⟩ } }
+
+            /-- Observe returned values or the exact fault, outstanding rentals and all rental bytes. -/
+            private def observe (arguments : List Safety.Value) :
+                ExecutionResult (List Safety.Value) × Nat × List (List Nat) :=
+              let result := invokeWithFaultState Extracted.program 1000 0 arguments initial
+              let (outcome, memory) : ExecutionResult (List Safety.Value) × Safety.Memory :=
+                match result with
+                | .ok (memory, values) => (.ok values, memory)
+                | .error fault => (.error fault.location.fault, fault.unwoundMemory)
+              (outcome, memory.pools.obligations.length, memory.pools.leases.map fun lease =>
+                (List.range (lease.length * lease.element.width)).map fun offset =>
+                  (memory.cells lease.identity offset).bits.toNat)
+
+            set_option maxRecDepth 32768 in
+            /-- Each exit has the expected result, cleanup obligation count and complete buffer contents. -/
+            theorem correctness :
+            """.Replace("ELEMENT", cases.First().Element, StringComparison.Ordinal) +
+            "\n    " + string.Join(" ∧\n    ", statements) + " := by\n" +
+            "  repeat' constructor\n  all_goals with_unfolding_all rfl\n" +
+            "#print axioms correctness\nend ExampleProof\n";
+    }
+
+    private static void CheckPoolHost(string assembly)
+    {
+        var fixture = Assembly.LoadFile(assembly).GetType("Examples.ArrayPooling")!;
+        var normal = fixture.GetMethod("FinallyReturns")!;
+        if ((int)normal.Invoke(null, [3, 1])! != 37 ||
+            (int)fixture.GetMethod("EarlyReturn")!.Invoke(null, [3, true])! != 3 ||
+            (int)fixture.GetMethod("EarlyReturn")!.Invoke(null, [3, false])! != 23)
+        {
+            throw new InvalidOperationException("Host pool results differ from the compiled proof cases");
+        }
+        try
+        {
+            normal.Invoke(null, [3, 0]);
+            throw new InvalidOperationException("Host division unexpectedly succeeded");
+        }
+        catch (TargetInvocationException exception) when (exception.InnerException is DivideByZeroException)
+        {
+        }
+        Console.WriteLine("PASS independent host return values and division exception");
+    }
+
+    private static void CheckPoolSignatures(string assembly, IReadOnlyDictionary<string, MethodDefinition> methods)
+    {
+        var extractor = Assembly.Load(File.ReadAllBytes(ExtractorPath));
+        var admits = extractor.GetType("Nethermind.LeanCIL.ArrayPools", true)!
+            .GetMethod("CallModel", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var mutations = new (string Name, Action<MethodReference, ModuleDefinition> Change)[]
+        {
+            ("instance flag", (call, _) => call.HasThis = !call.HasThis),
+            ("explicit this", (call, _) => call.ExplicitThis = true),
+            ("vararg", (call, _) => call.CallingConvention = MethodCallingConvention.VarArg),
+            ("method generic", (call, _) => call.GenericParameters.Add(new GenericParameter(call))),
+            ("extra parameter", (call, module) =>
+                call.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32))),
+            ("wrong result", (call, module) => call.ReturnType = module.TypeSystem.Int32),
+            ("floating element", (call, module) =>
+                ((GenericInstanceType)call.DeclaringType).GenericArguments[0] = module.TypeSystem.Double),
+            ("reference element", (call, module) =>
+                ((GenericInstanceType)call.DeclaringType).GenericArguments[0] = module.TypeSystem.String)
+        };
+        foreach (var name in new[] { "get_Shared", "Rent", "Return" })
+        {
+            foreach (var (mutation, change) in mutations)
+            {
+                using var metadata = new PinnedMetadata(extractor, assembly);
+                var fixture = metadata.Module.GetType(methods["FinallyReturns"].DeclaringType.FullName).Methods
+                    .Single(method => method.Name == "FinallyReturns");
+                var instruction = fixture.Body.Instructions.First(instruction =>
+                    instruction.Operand is MethodReference call && call.Name == name);
+                var call = (MethodReference)instruction.Operand;
+                if (!(bool)admits.Invoke(null, [call, instruction.OpCode.Code])!)
+                {
+                    throw new InvalidOperationException($"Original pool signature rejected: {name}");
+                }
+                var wrongOpcode = instruction.OpCode.Code == Code.Call ? Code.Callvirt : Code.Call;
+                if ((bool)admits.Invoke(null, [call, wrongOpcode])!)
+                {
+                    throw new InvalidOperationException($"Wrong pool opcode admitted: {name}");
+                }
+                change(call, metadata.Module);
+                if ((bool)admits.Invoke(null, [call, instruction.OpCode.Code])!)
+                {
+                    throw new InvalidOperationException($"Malformed pool signature admitted: {name}, {mutation}");
+                }
+            }
+        }
+        Console.WriteLine("PASS exact pool signatures and opcodes");
+    }
+}

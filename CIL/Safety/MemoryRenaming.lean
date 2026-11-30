@@ -33,6 +33,8 @@ structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat �
     (fun binding => (binding.1, mapping.reference binding.2))
   /-- Literals name caller objects, so a later allocation never changes where one maps. -/
   literalsIssued : ∀ binding ∈ source.literals, binding.2.allocation < mapping.sourceLimit
+  pools : target.pools = source.pools.mapIds mapping.image
+  poolsIssued : source.pools.Bounded mapping.sourceLimit
 
 /-- Every string literal the caller binds names an identity already issued. -/
 def Memory.LiteralsBounded (memory : Memory) : Prop :=
@@ -40,9 +42,10 @@ def Memory.LiteralsBounded (memory : Memory) : Prop :=
 
 /-- Identical caller memory is related by the initial identity map. -/
 theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
-    (literals : memory.LiteralsBounded) :
+    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
     Memory.Renamed (.identity memory.nextIdentity) scopes memory memory := by
-  refine ⟨rfl, rfl, ?_, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_, rfl, rfl, ?_, ?_, literals⟩
+  refine ⟨rfl, rfl, ?_, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_, rfl, rfl, ?_, ?_, literals,
+    (PoolState.mapIds_id memory.pools).symm, pools⟩
   · intro identity _
     change Option.Rel (Allocation.Related scopes) (memory.allocations identity)
       (memory.allocations identity)
@@ -56,6 +59,26 @@ theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
         AllocationRenaming.identity]
   · simp [AllocationRenaming.reference, AllocationRenaming.identity]
 #print axioms Memory.Renamed.refl
+
+/-- Renaming preserves whether an issued rental has already been returned. -/
+theorem Memory.Renamed.retired {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target)
+    (identity : Nat) (issued : identity < mapping.sourceLimit) :
+    target.pools.retired (mapping.image identity) = source.pools.retired identity := by
+  rw [related.pools]
+  simp only [PoolState.retired, PoolState.mapIds, List.any_map]
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true, Function.comp_apply, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨lease, member, returned, same⟩
+    have bound : lease.identity < mapping.sourceLimit := related.poolsIssued _ (by
+      simp [PoolState.identities]
+      exact Or.inr (Or.inr ⟨lease, member, by simp⟩))
+    exact ⟨lease, member, returned, mapping.injective _ _ bound issued same⟩
+  · rintro ⟨lease, member, returned, same⟩
+    exact ⟨lease, member, returned, congrArg mapping.image same⟩
+
+#print axioms Memory.Renamed.retired
 
 /-- Reference formation preserves its result after mapping an allocated identity. -/
 theorem Memory.Renamed.form {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
@@ -139,7 +162,7 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
     Memory.Renamed mapping after source target := by
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
-    related.literals, related.literalsIssued⟩
+    related.literals, related.literalsIssued, related.pools, related.poolsIssued⟩
   intro identity bound
   have lift : ∀ left right, Option.Rel (Allocation.Related before) left right →
       Option.Rel (Allocation.Related after) left right := by

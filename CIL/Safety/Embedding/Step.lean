@@ -410,13 +410,20 @@ theorem step_relabel_call (method : CIL.Extraction.MethodRef) (prefixes : CallPr
 
 #print axioms step_relabel_call
 
-/-- A receiver call uses the same direct body or virtual table at the relocated pc. -/
+/-- Receiver calls preserve direct, virtual and modeled execution at the relocated pc. -/
 theorem step_relabel_callvirt (method : CIL.Extraction.MethodRef) :
     StepRelabel (.callvirt method) := by
   plain_cases
   rw [context.link]
-  split at h <;> try cases h
-  all_goals try simp only [‹expected.linkAt pc = _›]
+  rcases linked : expected.linkAt pc with _ | link
+  · simp only [linked] at h
+    rw [context.environment]
+    obtain ⟨values, final, changed, rfl, _⟩ := modelStep_frame h
+    simp only [FrameAction.relabel]
+    rw [context.next (by simp [CIL.Instruction.continues])]
+    exact modelStep_move context.profile h
+  simp only [linked] at h ⊢
+  cases link <;> try cases h
   all_goals
     by_cases short : stack.length < method.argumentCount
     · simp [short] at h
@@ -1021,13 +1028,17 @@ theorem step_raise_call (method : CIL.Extraction.MethodRef) (prefixes : CallPref
 
 #print axioms step_raise_call
 
-/-- A null receiver raises the same exception at the relocated pc under either link kind. -/
+/-- Receiver checks and runtime models raise the same exception at the relocated pc. -/
 theorem step_raise_callvirt (method : CIL.Extraction.MethodRef) :
     StepRaise (.callvirt method) := by
   plain_cases
   rw [context.link]
-  split at h <;> try cases h
-  all_goals try simp only [‹expected.linkAt pc = _›]
+  rcases linked : expected.linkAt pc with _ | link
+  · simp only [linked] at h
+    rw [context.environment]
+    exact modelStep_move_error context.profile h
+  simp only [linked] at h ⊢
+  cases link <;> try cases h
   all_goals
     by_cases short : stack.length < method.argumentCount
     · simp [short] at h

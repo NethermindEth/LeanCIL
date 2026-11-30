@@ -2,6 +2,7 @@ import CIL.Safety.FixedStepHelpers
 import CIL.Safety.NativeMethodTableRenaming
 import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
+import CIL.Safety.PoolRenaming
 
 /-! Argument loads, calls and returns preserve checked values and control flow. -/
 
@@ -218,31 +219,516 @@ private theorem Memory.Renamed.stepTypeTest {indices : LocalIndexMap}
         split <;> exact .error _)
 #print axioms Memory.Renamed.stepTypeTest
 
-/-- A virtual call transports as a call: renaming keeps a receiver null exactly when it was and
-    keeps a live receiver's class, so both runs throw, fault alike or enter the same body. -/
+
+
+/-- Running `model` for a call without a link transports under every allocation renaming:
+    related bodies, well-formed source memories, frames and stacks whose source run succeeds or
+    throws step to related results. -/
+def _root_.CIL.RuntimeModel.FixedStepRenamed (model : CIL.RuntimeModel) : Prop :=
+  ∀ {indices : LocalIndexMap} {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} {sourceFrame targetFrame : Frame},
+    Memory.Renamed mapping scopes source target →
+    Frame.Renamed indices mapping scopes sourceFrame targetFrame → source.WellFormed →
+    ∀ (sourceBody targetBody : CIL.Method), StepMetadata sourceBody targetBody →
+    ∀ (pc : Nat) (stack : List Value), (∀ value ∈ stack, value.Below mapping.sourceLimit) →
+    SuccessOrThrow (modelStep (some model) sourceBody pc sourceFrame stack source) →
+    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+      (modelStep (some model) sourceBody pc sourceFrame stack source)
+      (modelStep (some model) targetBody pc targetFrame (stack.map (indices.value mapping)) target)
+
+/-- Runtime calls may extend the allocation map while retaining every earlier correspondence. -/
+def _root_.CIL.RuntimeModel.StepRenamed (model : CIL.RuntimeModel) : Prop :=
+  ∀ {indices : LocalIndexMap} {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} {sourceFrame targetFrame : Frame},
+    Memory.Renamed mapping scopes source target →
+    Frame.Renamed indices mapping scopes sourceFrame targetFrame →
+    source.WellFormed → target.WellFormed →
+    (∀ binding ∈ source.staticBindings, binding.2.allocation < mapping.sourceLimit) →
+    ∀ (sourceBody targetBody : CIL.Method), StepMetadata sourceBody targetBody →
+    ∀ (pc : Nat) (stack : List Value), (∀ value ∈ stack, value.Below mapping.sourceLimit) →
+    SuccessOrThrow (modelStep (some model) sourceBody pc sourceFrame stack source) →
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later (FrameAction.Renamed indices later scopes)
+        (modelStep (some model) sourceBody pc sourceFrame stack source)
+        (modelStep (some model) targetBody pc targetFrame
+          (stack.map (indices.value mapping)) target)
+
+/-- A runtime call that retains its allocation map also satisfies the allocating-call contract. -/
+theorem _root_.CIL.RuntimeModel.FixedStepRenamed.extending {model : CIL.RuntimeModel}
+    (fixed : model.FixedStepRenamed) : model.StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _
+    sourceBody targetBody metadata pc stack bounds observable
+  exact ⟨mapping, .refl _, fixed related frames formed sourceBody targetBody metadata
+    pc stack bounds observable⟩
+
+#print axioms CIL.RuntimeModel.FixedStepRenamed.extending
+
+/-- The `System.Object` constructor's model drops the receiver alike on both sides. -/
+theorem objectConstructor_stepRenamed : CIL.RuntimeModel.objectConstructor.FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact .error _
+  cases stack with
+  | nil => exact .error _
+  | cons value rest => exact .ok (.next related frames)
+
+#print axioms objectConstructor_stepRenamed
+
+/-- An intrinsic's model reads only scalar operands and the profile, which related bodies share,
+    so both sides fault alike or push the same value. -/
+theorem intrinsic_stepRenamed (operation : CIL.Intrinsic) (argc : Nat) :
+    (CIL.RuntimeModel.intrinsic operation argc).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ sourceBody
+    targetBody metadata pc stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel, intrinsicCall,
+    metadata.profile, List.length_map, ← List.map_take, ← List.map_drop, ← List.map_reverse]
+  split
+  · exact .error _
+  split
+  · exact .error _
+  split
+  · exact .error _
+  apply (indices.scalarOperands mapping _).bind
+  intro values otherValues same
+  subst otherValues
+  apply (mapping.checkedIntrinsic _ _).bind
+  intro value otherValue same
+  subst otherValue
+  apply (related.checkedValue _ (by trivial)).bindWithSuccess
+  intro checked otherChecked checkedStep same
+  subst otherChecked
+  rw [indices.push_of_not_home mapping _ (checkedValue_not_spanHome checkedStep)]
+  exact .ok (.next related frames)
+
+#print axioms intrinsic_stepRenamed
+
+/-- A memory operation's model runs as that operation, which transports its successful effect or
+    named throw on the corresponding allocations. -/
+theorem memory_stepRenamed (operation : CIL.MemoryOp) :
+    (CIL.RuntimeModel.memory operation).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
+    pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount] at observable ⊢
+  by_cases observed : unspecifiedOperands operation.argumentCount stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
+  apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindWithSuccess
+  intro viewed otherViewed sourceViewed operandsRelated
+  obtain ⟨rfl, viewedBounds⟩ := operandsRelated
+  apply (related.memoryInstructionResult operation formed viewed viewedBounds
+    (observable.bind_right sourceViewed).bind_left).bind
+  intro left right ⟨memories, values⟩
+  rw [values]
+  exact .ok (.next memories frames)
+
+#print axioms memory_stepRenamed
+
+/-- A typed transfer reads or writes the corresponding bytes in the renamed allocations. -/
+theorem typedTransfer_stepRenamed (kind : CIL.TransferKind) (store : Bool) :
+    (CIL.RuntimeModel.typedTransfer kind store).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
+    pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    typedTransferCall, CIL.RuntimeModel.observerCount] at observable ⊢
+  by_cases observed : unspecifiedOperands (if store then 2 else 1) stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
+  apply (related.observedTransferResult kind store formed stack bounds observable.bind_left).bind
+  intro left right ⟨memories, values⟩
+  rw [values]
+  exact .ok (.next memories frames)
+
+#print axioms typedTransfer_stepRenamed
+
+/-- A constant's model pushes the same scalar on both sides and touches no memory. -/
+theorem constant_stepRenamed (value : CIL.W32) :
+    (CIL.RuntimeModel.constant value).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact .error _
+  exact .ok (.next related frames)
+
+#print axioms constant_stepRenamed
+
+/-- GetTypeFromHandle preserves the handle's type across allocation renaming. -/
+theorem typeFromHandle_stepRenamed : CIL.RuntimeModel.typeFromHandle.FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames
+    _ _ _ _ pc stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact .error _
+  cases stack with
+  | nil => exact .error _
+  | cons head rest => cases head <;> first | exact .error _ | exact .ok (.next related frames)
+
+#print axioms typeFromHandle_stepRenamed
+
+/-- Runtime type equality reads scoped type identities, which are invariant under renaming. -/
+theorem typeEquality_stepRenamed (equal : Bool) :
+    (CIL.RuntimeModel.typeEquality equal).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames
+    _ _ _ _ pc stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact .error _
+  rcases stack with _ | ⟨right, _ | ⟨left, rest⟩⟩
+  · exact .error _
+  · cases right <;> exact .error _
+  cases right <;> try exact .error _
+  cases left <;> try exact .error _
+  simp only [List.map_cons, LocalIndexMap.value]
+  apply (mapping.runtimeTypeEqual _ _).bind
+  intro first second same
+  subst second
+  exact .ok (.next related frames)
+
+#print axioms typeEquality_stepRenamed
+
+/-- A feature getter reads the common profile and preserves both frames and memories. -/
+theorem feature_stepRenamed (feature : CIL.Feature) :
+    (CIL.RuntimeModel.feature feature).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ sourceBody
+    targetBody metadata pc stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel, featureCall,
+    metadata.profile]
+  split
+  · exact .error _
+  exact .ok (.next related frames)
+
+#print axioms feature_stepRenamed
+
+/-- A reference comparison reads the renamed references of the same allocations, so both sides
+    fault alike or push the same flag. -/
+theorem referenceCompare_stepRenamed (relation : CIL.ReferenceRelation) :
+    (CIL.RuntimeModel.referenceCompare relation).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack bounds _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount]
+  by_cases observed : unspecifiedOperands 2 stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false]
+  rcases stack with _ | ⟨right, _ | ⟨left, rest⟩⟩
+  · exact .error _
+  · cases right <;> exact .error _
+  have rightBound := bounds right (by simp)
+  have leftBound := bounds left (by simp)
+  cases right <;> cases left <;>
+    simp only [List.map_cons, LocalIndexMap.value,
+      referenceCompareCall] <;>
+    first
+    | exact .error _
+    | (simp only [Value.Below] at rightBound leftBound
+       cases relation
+       · apply (related.referenceEqual _ _ leftBound rightBound).bind
+         intro holds other same; cases same; exact .ok (.next related frames)
+       · apply (related.referenceLess _ _ leftBound rightBound).bind
+         intro holds other same; cases same; exact .ok (.next related frames)
+       · apply (related.referenceLess _ _ rightBound leftBound).bind
+         intro holds other same; cases same; exact .ok (.next related frames))
+
+#print axioms referenceCompare_stepRenamed
+
+/-- Reference subtraction preserves the mapped address and its readonly restriction. -/
+theorem referenceSubtract_stepRenamed : CIL.RuntimeModel.referenceSubtract.FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack bounds _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount]
+  by_cases observed : unspecifiedOperands 2 stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false]
+  rcases stack with _ | ⟨offset, _ | ⟨reference, rest⟩⟩
+  · exact .error _
+  · cases offset <;> exact .error _
+  have bound := bounds reference (by simp)
+  cases offset <;> cases reference <;>
+    simp only [List.map_cons, LocalIndexMap.value,
+      referenceSubtractCall] <;>
+    first
+    | exact .error _
+    | (apply (related.referenceSubtract _ bound _).bind
+       intro value other same
+       cases same
+       exact .ok (.next related frames))
+
+#print axioms referenceSubtract_stepRenamed
+
+/-- `SkipInit` forms its renamed out reference on both sides and writes nothing. -/
+theorem skipInit_stepRenamed : CIL.RuntimeModel.skipInit.FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack bounds _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount]
+  by_cases observed : unspecifiedOperands 1 stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false]
+  rcases stack with _ | ⟨top, rest⟩
+  · exact .error _
+  have bound := bounds top (by simp)
+  cases top <;>
+    simp only [List.map_cons, LocalIndexMap.value, skipInitCall] <;>
+    first
+    | exact .error _
+    | (simp only [Value.Below] at bound
+       apply (related.formValue _ bound).bind
+       intro formed other same
+       exact .ok (.next related frames))
+
+#print axioms skipInit_stepRenamed
+
+/-- A span constructor run in place builds related views and stores them in the slot the renamed
+    home names, or faults alike on both sides. -/
+theorem spanInPlace_stepRenamed (constructor : CIL.SpanConstructor) :
+    (CIL.RuntimeModel.spanInPlace constructor).FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
+    pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount] at observable ⊢
+  by_cases observed : unspecifiedOperands constructor.operation.argumentCount stack = true
+  · simp only [observed, ite_true]
+    exact .error _
+  simp only [observed, Bool.false_eq_true, ite_false, spanInPlaceCall] at observable ⊢
+  apply (related.memoryInstructionResult _ formed stack bounds
+    observable.bind_left).bindWithSuccess
+  intro result otherResult constructed results
+  obtain ⟨after, values⟩ := result
+  obtain ⟨otherAfter, otherValues⟩ := otherResult
+  obtain ⟨memories, rfl⟩ := results
+  rcases values with _ | ⟨value, _ | ⟨home, rest⟩⟩
+  · exact .error .invalidState
+  · exact .error .invalidState
+  cases home
+  case spanHome position =>
+    simp only [List.map_cons, LocalIndexMap.value]
+    obtain ⟨rfl, valid⟩ :=
+      spanConstructor_result constructor source after stack value _ constructed
+    have valueBound : value.Below mapping.sourceLimit := by
+      rw [related.sourceLimit]
+      exact valid.below formed
+    have slots := frames.locals.getElem?_all position
+    generalize sourceFound : sourceFrame.locals[position]? = sourceSlot at slots ⊢
+    generalize targetFound : targetFrame.locals[indices.index position]? = targetSlot at slots ⊢
+    cases slots with
+    | none => exact .error .invalidState
+    | @some slot otherSlot slots =>
+      rcases slots with ⟨bounded, rfl⟩
+      cases slot with
+      | span width writable view =>
+        by_cases shaped : (constructor.shape != (width, writable)) = true
+        · simp only [AllocationRenaming.localSlot, shaped, ite_true]
+          exact .error _
+        simp only [AllocationRenaming.localSlot, shaped, Bool.false_eq_true, ite_false]
+        apply (memories.storeLocal (indices := indices) (.span width writable view) value bounded
+          valueBound).bindWithSuccess
+        intro result otherResult stored results
+        obtain ⟨slotAfter, sourceAfter⟩ := result
+        obtain ⟨otherSlotAfter, targetAfter⟩ := otherResult
+        rcases results with ⟨slotsEqual, storedMemories⟩
+        change otherSlotAfter = mapping.localSlot slotAfter at slotsEqual
+        subst otherSlotAfter
+        have positionBound : position < indices.sourceLength := by
+          rw [← frames.locals.lengths.1]
+          exact (List.getElem?_eq_some_iff.mp sourceFound).1
+        exact .ok (.next storedMemories (frames.setLocal position positionBound slotAfter
+          (storeLocal_below bounded valueBound stored)))
+      | _ => exact .error .invalidState
+  all_goals exact .error .invalidState
+
+#print axioms spanInPlace_stepRenamed
+
+/-- Pool calls preserve checked ownership while Rent extends the allocation correspondence. -/
+theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CIL.ArrayElement) :
+    (CIL.RuntimeModel.arrayPool operation element).StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed
+    targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact ⟨mapping, .refl _, .error _⟩
+  rename_i guarded
+  clear guarded observable
+  cases operation with
+  | shared =>
+    refine ⟨mapping, .refl _, ?_⟩
+    simp only [arrayPoolInstruction]
+    have result := related.sharedPool element
+    generalize sharedPool source element = left at result ⊢
+    generalize sharedPool target element = right at result ⊢
+    cases result with
+    | error fault => exact .error fault
+    | ok same =>
+      subst_vars
+      exact .ok (.next related frames)
+  | rent =>
+    cases stack with
+    | nil => exact ⟨mapping, .refl _, .error _⟩
+    | cons value rest =>
+      cases value <;> try exact ⟨mapping, .refl _, .error _⟩
+      rename_i scalar
+      cases scalar <;> try exact ⟨mapping, .refl _, .error _⟩
+      rename_i minimumLength
+      cases rest with
+      | nil => exact ⟨mapping, .refl _, .error _⟩
+      | cons value rest =>
+        cases value <;> try exact ⟨mapping, .refl _, .error _⟩
+        rename_i receiver
+        have receiverBound : receiver.Below mapping.sourceLimit :=
+          bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+        have restBounds : ∀ value ∈ rest, value.Below mapping.sourceLimit := fun value member =>
+          bounds value (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member))
+        simp only [arrayPoolInstruction, List.map_cons, LocalIndexMap.value]
+        obtain ⟨later, extension, result⟩ := related.rentArray formed targetFormed staticBounds
+          element receiver minimumLength receiverBound
+        refine ⟨later, extension, ?_⟩
+        generalize rentArray source element receiver minimumLength = left at result ⊢
+        generalize rentArray target element (mapping.managedReference receiver) minimumLength =
+          right at result ⊢
+        cases result with
+        | error fault => exact .error fault
+        | @ok left right same =>
+          obtain ⟨view, memory⟩ := left
+          obtain ⟨otherView, otherMemory⟩ := right
+          obtain ⟨rfl, memories⟩ := same
+          simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+          rw [← indices.values_extends extension rest restBounds]
+          exact .ok (.next memories (frames.extend extension (fun _ _ proof => proof)))
+  | release =>
+    refine ⟨mapping, .refl _, ?_⟩
+    cases stack with
+    | nil => exact .error _
+    | cons value rest =>
+      cases value <;> try exact .error _
+      rename_i scalar
+      cases scalar <;> try exact .error _
+      rename_i clear
+      cases rest with
+      | nil => exact .error _
+      | cons value rest =>
+        cases value <;> try exact .error _
+        rename_i view
+        cases rest with
+        | nil => exact .error _
+        | cons value rest =>
+          cases value <;> try exact .error _
+          rename_i receiver
+          have receiverBound : receiver.Below mapping.sourceLimit :=
+            bounds (.object receiver) (by simp)
+          have viewBound : view.reference.Below mapping.sourceLimit :=
+            bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+          simp only [arrayPoolInstruction, List.map_cons, LocalIndexMap.value]
+          have result := related.returnArray formed element receiver view (clear != 0)
+            receiverBound viewBound
+          generalize returnArray source element receiver view (clear != 0) = left at result ⊢
+          generalize returnArray target element (mapping.managedReference receiver)
+            (mapping.arrayView view) (clear != 0) = right at result ⊢
+          cases result with
+          | error fault => exact .error fault
+          | ok memories => exact .ok (.next memories frames)
+
+#print axioms arrayPool_stepRenamed
+
+/-- A catalog entry whose calls do not allocate also preserves an extensible allocation map. -/
+private theorem fixedEntry_stepRenamed {entry : CIL.Extraction.ModelEntry}
+    (fixed : entry.Yields CIL.RuntimeModel.FixedStepRenamed) :
+    entry.Yields CIL.RuntimeModel.StepRenamed := by
+  intro environment method model resolved
+  exact CIL.RuntimeModel.FixedStepRenamed.extending (fixed environment method model resolved)
+
+#print axioms fixedEntry_stepRenamed
+
+open CIL.Extraction in
+/-- Every model of a registered family transports under an allocation renaming. -/
+theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
+    {opcode : CIL.CallOpcode} {method : CIL.Extraction.MethodRef} {model : CIL.RuntimeModel}
+    (found : CIL.Extraction.runtimeModel environment opcode method = some model) :
+    model.StepRenamed := by
+  refine runtimeModel_yields (property := CIL.RuntimeModel.StepRenamed) ?_ found
+  intro entry member
+  obtain ⟨family, listed, member⟩ := List.mem_flatten.mp member
+  simp only [modelFamilies, List.mem_cons, List.not_mem_nil] at listed
+  repeat' rcases listed with rfl | listed
+  all_goals first
+    | exact arrayPoolEntries_yields arrayPool_stepRenamed entry member
+    | apply fixedEntry_stepRenamed
+  · obtain rfl := List.mem_singleton.mp member
+    exact ModelEntry.exact_yields.mpr objectConstructor_stepRenamed
+  · exact runtimeTypeEntries_yields (property := CIL.RuntimeModel.FixedStepRenamed)
+      typeFromHandle_stepRenamed typeEquality_stepRenamed entry member
+  · exact vectorEntries_yields intrinsic_stepRenamed entry member
+  · exact vectorHelperEntries_yields intrinsic_stepRenamed constant_stepRenamed
+      memory_stepRenamed entry member
+  · exact hardwareEntries_yields intrinsic_stepRenamed entry member
+  · exact integerMathEntries_yields intrinsic_stepRenamed entry member
+  · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
+  · exact binaryEntries_yields memory_stepRenamed entry member
+  · exact bitEntries_yields intrinsic_stepRenamed entry member
+  · exact unsafeEntries_yields constant_stepRenamed referenceCompare_stepRenamed
+      skipInit_stepRenamed entry member
+  · exact platformEntries_yields feature_stepRenamed constant_stepRenamed entry member
+  · exact referenceContentEntries_yields constant_stepRenamed entry member
+  · exact guardEntries_yields memory_stepRenamed entry member
+  · exact marshalEntries_yields memory_stepRenamed entry member
+  · exact unsafeReinterpretEntries_yields memory_stepRenamed entry member
+  · exact unsafeReferenceEntries_yields memory_stepRenamed entry member
+  · exact unsafeOffsetEntries_yields (property := CIL.RuntimeModel.FixedStepRenamed)
+      memory_stepRenamed referenceSubtract_stepRenamed entry member
+  · exact unsafeTransferEntries_yields memory_stepRenamed typedTransfer_stepRenamed entry member
+  · exact unsafeBlockEntries_yields memory_stepRenamed entry member
+  · exact spanEntries_yields memory_stepRenamed entry member
+  · exact asSpanEntries_yields memory_stepRenamed entry member
+  · obtain rfl := List.mem_singleton.mp member
+    exact staticSpanEntry_yields memory_stepRenamed
+  · exact spanBulkEntries_yields memory_stepRenamed entry member
+  · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+
+#print axioms runtimeModel_stepRenamed
+
+/-- Virtual calls preserve receiver checks and extend the allocation map for modeled rentals. -/
 private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
     {sourceFrame targetFrame : Frame} (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed)
+    (formed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
     (sourceBody targetBody : CIL.Method) (method : CIL.Extraction.MethodRef) (pc : Nat)
-    (linked : targetBody.linkAt pc = sourceBody.linkAt pc)
-    (arguments stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+    (metadata : StepMetadata sourceBody targetBody)
+    (arguments stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow
+      (step sourceBody (.callvirt method) pc arguments sourceFrame stack source)) :
+    ∃ later, mapping.Extends later ∧
+    ResultRenamed later (FrameAction.Renamed indices later scopes)
       (step sourceBody (.callvirt method) pc arguments sourceFrame stack source)
       (step targetBody (.callvirt method) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
-  simp only [step, indices.unspecifiedOperands mapping, List.length_map, linked,
-    ← List.map_take, ← List.map_drop, ← List.map_reverse]
+  simp only [step, indices.unspecifiedOperands mapping, List.length_map, metadata.linkAt pc,
+    metadata.environment,
+    ← List.map_take, ← List.map_drop, ← List.map_reverse] at observable ⊢
   by_cases guard : unspecifiedOperands (observerCount (.callvirt method)) stack = true
   · simp only [guard, ite_true]
-    exact .error _
-  · simp only [guard, Bool.false_eq_true, ite_false]
+    exact ⟨mapping, .refl _, .error _⟩
+  · simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     -- The dispatch table is the link's; both bodies read the same one.
-    generalize method.argumentCount = argc
-    generalize sourceBody.linkAt pc = link
+    generalize method.argumentCount = argc at observable ⊢
+    generalize sourceBody.linkAt pc = link at observable ⊢
     rcases link with _ | link
-    · exact .error _
+    · cases found : CIL.Extraction.runtimeModel sourceBody.environment .callvirt method with
+      | none => exact ⟨mapping, .refl _, .error _⟩
+      | some model =>
+        rw [found] at observable
+        exact runtimeModel_stepRenamed found related frames formed targetFormed staticBounds
+          sourceBody targetBody metadata pc stack bounds observable
+    refine ⟨mapping, .refl _, ?_⟩
     cases link <;> try exact .error _
     case direct callee =>
       try dsimp only
@@ -322,346 +808,6 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
             exact .error _
 #print axioms Memory.Renamed.stepCallvirt
 
-/-- Running `model` for a call without a link transports under every allocation renaming:
-    related bodies, well-formed source memories, frames and stacks whose source run succeeds or
-    throws step to related results. -/
-def _root_.CIL.RuntimeModel.StepRenamed (model : CIL.RuntimeModel) : Prop :=
-  ∀ {indices : LocalIndexMap} {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
-    {source target : Memory} {sourceFrame targetFrame : Frame},
-    Memory.Renamed mapping scopes source target →
-    Frame.Renamed indices mapping scopes sourceFrame targetFrame → source.WellFormed →
-    ∀ (sourceBody targetBody : CIL.Method), StepMetadata sourceBody targetBody →
-    ∀ (pc : Nat) (stack : List Value), (∀ value ∈ stack, value.Below mapping.sourceLimit) →
-    SuccessOrThrow (modelStep (some model) sourceBody pc sourceFrame stack source) →
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
-      (modelStep (some model) sourceBody pc sourceFrame stack source)
-      (modelStep (some model) targetBody pc targetFrame (stack.map (indices.value mapping)) target)
-
-/-- The `System.Object` constructor's model drops the receiver alike on both sides. -/
-theorem objectConstructor_stepRenamed : CIL.RuntimeModel.objectConstructor.StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
-    stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
-  split
-  · exact .error _
-  cases stack with
-  | nil => exact .error _
-  | cons value rest => exact .ok (.next related frames)
-
-#print axioms objectConstructor_stepRenamed
-
-/-- An intrinsic's model reads only scalar operands and the profile, which related bodies share,
-    so both sides fault alike or push the same value. -/
-theorem intrinsic_stepRenamed (operation : CIL.Intrinsic) (argc : Nat) :
-    (CIL.RuntimeModel.intrinsic operation argc).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ sourceBody
-    targetBody metadata pc stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel, intrinsicCall,
-    metadata.profile, List.length_map, ← List.map_take, ← List.map_drop, ← List.map_reverse]
-  split
-  · exact .error _
-  split
-  · exact .error _
-  split
-  · exact .error _
-  apply (indices.scalarOperands mapping _).bind
-  intro values otherValues same
-  subst otherValues
-  apply (mapping.checkedIntrinsic _ _).bind
-  intro value otherValue same
-  subst otherValue
-  apply (related.checkedValue _ (by trivial)).bindWithSuccess
-  intro checked otherChecked checkedStep same
-  subst otherChecked
-  rw [indices.push_of_not_home mapping _ (checkedValue_not_spanHome checkedStep)]
-  exact .ok (.next related frames)
-
-#print axioms intrinsic_stepRenamed
-
-/-- A memory operation's model runs as that operation, which transports its successful effect or
-    named throw on the corresponding allocations. -/
-theorem memory_stepRenamed (operation : CIL.MemoryOp) :
-    (CIL.RuntimeModel.memory operation).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
-    pc stack bounds observable
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    CIL.RuntimeModel.observerCount] at observable ⊢
-  by_cases observed : unspecifiedOperands operation.argumentCount stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
-  apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindWithSuccess
-  intro viewed otherViewed sourceViewed operandsRelated
-  obtain ⟨rfl, viewedBounds⟩ := operandsRelated
-  apply (related.memoryInstructionResult operation formed viewed viewedBounds
-    (observable.bind_right sourceViewed).bind_left).bind
-  intro left right ⟨memories, values⟩
-  rw [values]
-  exact .ok (.next memories frames)
-
-#print axioms memory_stepRenamed
-
-/-- A typed transfer reads or writes the corresponding bytes in the renamed allocations. -/
-theorem typedTransfer_stepRenamed (kind : CIL.TransferKind) (store : Bool) :
-    (CIL.RuntimeModel.typedTransfer kind store).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
-    pc stack bounds observable
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    typedTransferCall, CIL.RuntimeModel.observerCount] at observable ⊢
-  by_cases observed : unspecifiedOperands (if store then 2 else 1) stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
-  apply (related.observedTransferResult kind store formed stack bounds observable.bind_left).bind
-  intro left right ⟨memories, values⟩
-  rw [values]
-  exact .ok (.next memories frames)
-
-#print axioms typedTransfer_stepRenamed
-
-/-- A constant's model pushes the same scalar on both sides and touches no memory. -/
-theorem constant_stepRenamed (value : CIL.W32) :
-    (CIL.RuntimeModel.constant value).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
-    stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
-  split
-  · exact .error _
-  exact .ok (.next related frames)
-
-#print axioms constant_stepRenamed
-
-/-- GetTypeFromHandle preserves the handle's type across allocation renaming. -/
-theorem typeFromHandle_stepRenamed : CIL.RuntimeModel.typeFromHandle.StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
-  split
-  · exact .error _
-  cases stack with
-  | nil => exact .error _
-  | cons head rest => cases head <;> first | exact .error _ | exact .ok (.next related frames)
-
-#print axioms typeFromHandle_stepRenamed
-
-/-- Runtime type equality reads only the scoped type identities, which are invariant under renaming. -/
-theorem typeEquality_stepRenamed (equal : Bool) : (CIL.RuntimeModel.typeEquality equal).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
-  split
-  · exact .error _
-  rcases stack with _ | ⟨right, _ | ⟨left, rest⟩⟩
-  · exact .error _
-  · cases right <;> exact .error _
-  cases right <;> try exact .error _
-  cases left <;> try exact .error _
-  simp only [List.map_cons, LocalIndexMap.value]
-  apply (mapping.runtimeTypeEqual _ _).bind
-  intro first second same
-  subst second
-  exact .ok (.next related frames)
-
-#print axioms typeEquality_stepRenamed
-
-/-- A feature getter reads the common profile and preserves both frames and memories. -/
-theorem feature_stepRenamed (feature : CIL.Feature) :
-    (CIL.RuntimeModel.feature feature).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ sourceBody
-    targetBody metadata pc stack _ _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel, featureCall,
-    metadata.profile]
-  split
-  · exact .error _
-  exact .ok (.next related frames)
-
-#print axioms feature_stepRenamed
-
-/-- A reference comparison reads the renamed references of the same allocations, so both sides
-    fault alike or push the same flag. -/
-theorem referenceCompare_stepRenamed (relation : CIL.ReferenceRelation) :
-    (CIL.RuntimeModel.referenceCompare relation).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
-    stack bounds _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    CIL.RuntimeModel.observerCount]
-  by_cases observed : unspecifiedOperands 2 stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false]
-  rcases stack with _ | ⟨right, _ | ⟨left, rest⟩⟩
-  · exact .error _
-  · cases right <;> exact .error _
-  have rightBound := bounds right (by simp)
-  have leftBound := bounds left (by simp)
-  cases right <;> cases left <;>
-    simp only [List.map_cons, LocalIndexMap.value,
-      referenceCompareCall] <;>
-    first
-    | exact .error _
-    | (simp only [Value.Below] at rightBound leftBound
-       cases relation
-       · apply (related.referenceEqual _ _ leftBound rightBound).bind
-         intro holds other same; cases same; exact .ok (.next related frames)
-       · apply (related.referenceLess _ _ leftBound rightBound).bind
-         intro holds other same; cases same; exact .ok (.next related frames)
-       · apply (related.referenceLess _ _ rightBound leftBound).bind
-         intro holds other same; cases same; exact .ok (.next related frames))
-
-#print axioms referenceCompare_stepRenamed
-
-/-- Reference subtraction preserves the mapped address and its readonly restriction. -/
-theorem referenceSubtract_stepRenamed : CIL.RuntimeModel.referenceSubtract.StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
-    stack bounds _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    CIL.RuntimeModel.observerCount]
-  by_cases observed : unspecifiedOperands 2 stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false]
-  rcases stack with _ | ⟨offset, _ | ⟨reference, rest⟩⟩
-  · exact .error _
-  · cases offset <;> exact .error _
-  have bound := bounds reference (by simp)
-  cases offset <;> cases reference <;>
-    simp only [List.map_cons, LocalIndexMap.value,
-      referenceSubtractCall] <;>
-    first
-    | exact .error _
-    | (apply (related.referenceSubtract _ bound _).bind
-       intro value other same
-       cases same
-       exact .ok (.next related frames))
-
-#print axioms referenceSubtract_stepRenamed
-
-/-- `SkipInit` forms its renamed out reference on both sides and writes nothing. -/
-theorem skipInit_stepRenamed : CIL.RuntimeModel.skipInit.StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
-    stack bounds _
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    CIL.RuntimeModel.observerCount]
-  by_cases observed : unspecifiedOperands 1 stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false]
-  rcases stack with _ | ⟨top, rest⟩
-  · exact .error _
-  have bound := bounds top (by simp)
-  cases top <;>
-    simp only [List.map_cons, LocalIndexMap.value, skipInitCall] <;>
-    first
-    | exact .error _
-    | (simp only [Value.Below] at bound
-       apply (related.formValue _ bound).bind
-       intro formed other same
-       exact .ok (.next related frames))
-
-#print axioms skipInit_stepRenamed
-
-/-- A span constructor run in place builds related views and stores them in the slot the renamed
-    home names, or faults alike on both sides. -/
-theorem spanInPlace_stepRenamed (constructor : CIL.SpanConstructor) :
-    (CIL.RuntimeModel.spanInPlace constructor).StepRenamed := by
-  intro indices mapping scopes source target sourceFrame targetFrame related frames formed _ _ _
-    pc stack bounds observable
-  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
-    CIL.RuntimeModel.observerCount] at observable ⊢
-  by_cases observed : unspecifiedOperands constructor.operation.argumentCount stack = true
-  · simp only [observed, ite_true]
-    exact .error _
-  simp only [observed, Bool.false_eq_true, ite_false, spanInPlaceCall] at observable ⊢
-  apply (related.memoryInstructionResult _ formed stack bounds
-    observable.bind_left).bindWithSuccess
-  intro result otherResult constructed results
-  obtain ⟨after, values⟩ := result
-  obtain ⟨otherAfter, otherValues⟩ := otherResult
-  obtain ⟨memories, rfl⟩ := results
-  rcases values with _ | ⟨value, _ | ⟨home, rest⟩⟩
-  · exact .error .invalidState
-  · exact .error .invalidState
-  cases home
-  case spanHome position =>
-    simp only [List.map_cons, LocalIndexMap.value]
-    obtain ⟨rfl, valid⟩ :=
-      spanConstructor_result constructor source after stack value _ constructed
-    have valueBound : value.Below mapping.sourceLimit := by
-      rw [related.sourceLimit]
-      exact valid.below formed
-    have slots := frames.locals.getElem?_all position
-    generalize sourceFound : sourceFrame.locals[position]? = sourceSlot at slots ⊢
-    generalize targetFound : targetFrame.locals[indices.index position]? = targetSlot at slots ⊢
-    cases slots with
-    | none => exact .error .invalidState
-    | @some slot otherSlot slots =>
-      rcases slots with ⟨bounded, rfl⟩
-      cases slot with
-      | span width writable view =>
-        by_cases shaped : (constructor.shape != (width, writable)) = true
-        · simp only [AllocationRenaming.localSlot, shaped, ite_true]
-          exact .error _
-        simp only [AllocationRenaming.localSlot, shaped, Bool.false_eq_true, ite_false]
-        apply (memories.storeLocal (indices := indices) (.span width writable view) value bounded
-          valueBound).bindWithSuccess
-        intro result otherResult stored results
-        obtain ⟨slotAfter, sourceAfter⟩ := result
-        obtain ⟨otherSlotAfter, targetAfter⟩ := otherResult
-        rcases results with ⟨slotsEqual, storedMemories⟩
-        change otherSlotAfter = mapping.localSlot slotAfter at slotsEqual
-        subst otherSlotAfter
-        have positionBound : position < indices.sourceLength := by
-          rw [← frames.locals.lengths.1]
-          exact (List.getElem?_eq_some_iff.mp sourceFound).1
-        exact .ok (.next storedMemories (frames.setLocal position positionBound slotAfter
-          (storeLocal_below bounded valueBound stored)))
-      | _ => exact .error .invalidState
-  all_goals exact .error .invalidState
-
-#print axioms spanInPlace_stepRenamed
-
-open CIL.Extraction in
-/-- Every model of a registered family transports under an allocation renaming. -/
-theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
-    {opcode : CIL.CallOpcode} {method : CIL.Extraction.MethodRef} {model : CIL.RuntimeModel}
-    (found : CIL.Extraction.runtimeModel environment opcode method = some model) :
-    model.StepRenamed := by
-  refine runtimeModel_yields (property := CIL.RuntimeModel.StepRenamed) ?_ found
-  intro entry member
-  obtain ⟨family, listed, member⟩ := List.mem_flatten.mp member
-  simp only [modelFamilies, List.mem_cons, List.not_mem_nil] at listed
-  repeat' rcases listed with rfl | listed
-  · obtain rfl := List.mem_singleton.mp member
-    exact ModelEntry.exact_yields.mpr objectConstructor_stepRenamed
-  · exact runtimeTypeEntries_yields (property := CIL.RuntimeModel.StepRenamed)
-      typeFromHandle_stepRenamed typeEquality_stepRenamed entry member
-  · exact vectorEntries_yields intrinsic_stepRenamed entry member
-  · exact vectorHelperEntries_yields intrinsic_stepRenamed constant_stepRenamed
-      memory_stepRenamed entry member
-  · exact hardwareEntries_yields intrinsic_stepRenamed entry member
-  · exact integerMathEntries_yields intrinsic_stepRenamed entry member
-  · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
-  · exact binaryEntries_yields memory_stepRenamed entry member
-  · exact bitEntries_yields intrinsic_stepRenamed entry member
-  · exact unsafeEntries_yields constant_stepRenamed referenceCompare_stepRenamed
-      skipInit_stepRenamed entry member
-  · exact platformEntries_yields feature_stepRenamed constant_stepRenamed entry member
-  · exact referenceContentEntries_yields constant_stepRenamed entry member
-  · exact guardEntries_yields memory_stepRenamed entry member
-  · exact marshalEntries_yields memory_stepRenamed entry member
-  · exact unsafeReinterpretEntries_yields memory_stepRenamed entry member
-  · exact unsafeReferenceEntries_yields memory_stepRenamed entry member
-  · exact unsafeOffsetEntries_yields (property := CIL.RuntimeModel.StepRenamed)
-      memory_stepRenamed referenceSubtract_stepRenamed entry member
-  · exact unsafeTransferEntries_yields memory_stepRenamed typedTransfer_stepRenamed entry member
-  · exact unsafeBlockEntries_yields memory_stepRenamed entry member
-  · exact spanEntries_yields memory_stepRenamed entry member
-  · exact asSpanEntries_yields memory_stepRenamed entry member
-  · obtain rfl := List.mem_singleton.mp member
-    exact staticSpanEntry_yields memory_stepRenamed
-  · exact spanBulkEntries_yields memory_stepRenamed entry member
-  · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
-
-#print axioms runtimeModel_stepRenamed
-
 /-- A direct call transports as a call or, under `tail.`, as a tail call: both bodies link its
     pc to the same callee, so both runs enter it with related arguments or fault alike. Without a
     link both run the model one environment gives its method, which continues at the next pc. -/
@@ -669,13 +815,16 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
     {sourceFrame targetFrame : Frame} (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) (sourceBody targetBody : CIL.Method)
+    (formed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit) (sourceBody targetBody : CIL.Method)
     (method : CIL.Extraction.MethodRef) (prefixes : CIL.CallPrefixes) (pc : Nat)
     (metadata : StepMetadata sourceBody targetBody)
     (arguments stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (observable : SuccessOrThrow
       (step sourceBody (.call method prefixes) pc arguments sourceFrame stack source)) :
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+    ∃ later, mapping.Extends later ∧
+    ResultRenamed later (FrameAction.Renamed indices later scopes)
       (step sourceBody (.call method prefixes) pc arguments sourceFrame stack source)
       (step targetBody (.call method prefixes) pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
@@ -688,15 +837,17 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
   · dsimp only at observable ⊢
     by_cases tail : prefixes.tail = true
     · simp only [tail, ite_true]
-      exact .error _
+      exact ⟨mapping, .refl _, .error _⟩
     simp only [tail, Bool.false_eq_true, ite_false] at observable ⊢
     cases found : CIL.Extraction.runtimeModel sourceBody.environment .call method with
-    | none => exact .error _
+    | none => exact ⟨mapping, .refl _, .error _⟩
     | some model =>
       rw [found] at observable
-      exact runtimeModel_stepRenamed found related frames formed sourceBody targetBody metadata
+      exact runtimeModel_stepRenamed found related frames formed targetFormed staticBounds
+        sourceBody targetBody metadata
         pc stack bounds observable
-  · by_cases guard : unspecifiedOperands method.argumentCount stack = true
+  · refine ⟨mapping, .refl _, ?_⟩
+    by_cases guard : unspecifiedOperands method.argumentCount stack = true
     · simp only [guard, ite_true]
       exact .error _
     simp only [guard, Bool.false_eq_true, ite_false]
@@ -804,17 +955,30 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) (sourceBody targetBody : CIL.Method)
+    (formed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit) (sourceBody targetBody : CIL.Method)
     (metadata : StepMetadata sourceBody targetBody) (operation : CIL.Instruction)
     (family : fixedStepFamily operation = .boundary) (pc : Nat) (arguments stack : List Value)
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (argumentBounds : ∀ value ∈ arguments, value.Below mapping.sourceLimit)
     (observable : SuccessOrThrow
       (step sourceBody operation pc arguments sourceFrame stack source)) :
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+    ∃ later, mapping.Extends later ∧
+    ResultRenamed later (FrameAction.Renamed indices later scopes)
       (step sourceBody operation pc arguments sourceFrame stack source)
       (step targetBody operation pc (arguments.map mapping.value)
         targetFrame (stack.map (indices.value mapping)) target) := by
+  by_cases direct : ∃ method prefixes, operation = .call method prefixes
+  · rcases direct with ⟨method, prefixes, rfl⟩
+    exact related.stepCall frames formed targetFormed staticBounds sourceBody targetBody
+      method prefixes pc metadata arguments stack bounds observable
+  by_cases receiverChecked : ∃ method, operation = .callvirt method
+  · rcases receiverChecked with ⟨method, rfl⟩
+    exact related.stepCallvirt frames formed targetFormed staticBounds
+      sourceBody targetBody method pc metadata
+      arguments stack bounds observable
+  refine ⟨mapping, .refl _, ?_⟩
   by_cases raising : ∃ folded, operation = .throw folded
   · obtain ⟨folded, rfl⟩ := raising
     cases folded with
@@ -839,14 +1003,6 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
     · simp only [guarded, Bool.false_eq_true, ite_false] at observable ⊢
       rw [metadata.linkAt pc]
       exact related.calliStep frames signature tail _ stack bounds observable
-  by_cases direct : ∃ method prefixes, operation = .call method prefixes
-  · rcases direct with ⟨method, prefixes, rfl⟩
-    exact related.stepCall frames formed sourceBody targetBody method prefixes pc metadata
-      arguments stack bounds observable
-  by_cases receiverChecked : ∃ method, operation = .callvirt method
-  · rcases receiverChecked with ⟨method, rfl⟩
-    exact related.stepCallvirt frames formed sourceBody targetBody method pc (metadata.linkAt pc)
-      arguments stack bounds
   by_cases casting : ∃ type, operation = .castclass type
   · rcases casting with ⟨type, rfl⟩
     exact related.stepTypeTest frames sourceBody targetBody _ type true (.inl ⟨rfl, rfl⟩) pc

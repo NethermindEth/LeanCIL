@@ -86,6 +86,10 @@ internal static class OutlineInstructions
             return;
         }
         if (callSites.VirtualTargets(i) is not null) return;
+        if (i.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, i.OpCode.Code))
+        {
+            return;
+        }
         if (i.OpCode.Code is Code.Call or Code.Newobj || receiverCall)
         {
             var r = (MethodReference)i.Operand;

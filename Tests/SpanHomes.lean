@@ -211,7 +211,8 @@ theorem shifted_home_renamed :
       .ok [.scalar (.i32 2)] ∧
     (invoke [passesHomeShifted, reader] 32 0 [view 2, view 1] memory).map Prod.snd =
       .ok [.scalar (.i32 1)] :=
-  ⟨shiftedFrames.spanView (Memory.Renamed.refl memory Eq fun _ member => nomatch member)
+  ⟨shiftedFrames.spanView (Memory.Renamed.refl memory Eq
+      (fun _ member => nomatch member) (fun _ member => nomatch member))
       (.spanHome 0) trivial, rfl, rfl, rfl, rfl⟩
 #print axioms shifted_home_renamed
 

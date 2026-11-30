@@ -23,9 +23,9 @@ structure Memory.RenamedBelow (watermark : Nat) (mapping : AllocationRenaming)
 
 /-- The original caller memory satisfies the exact-prefix relation. -/
 theorem Memory.RenamedBelow.refl (memory : Memory) (scopes : Nat → Nat → Prop)
-    (literals : memory.LiteralsBounded) :
+    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
     Memory.RenamedBelow memory.nextIdentity (.identity memory.nextIdentity) scopes memory memory :=
-  ⟨Memory.Renamed.refl memory scopes literals, Nat.le_refl _, Nat.le_refl _, fun _ _ => rfl,
+  ⟨Memory.Renamed.refl memory scopes literals pools, Nat.le_refl _, Nat.le_refl _, fun _ _ => rfl,
     fun _ _ => rfl⟩
 #print axioms Memory.RenamedBelow.refl
 

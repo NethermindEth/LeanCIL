@@ -40,8 +40,11 @@ internal static class RuntimeModels
 
     // A primitive's own TypeDef occurs as the signature element inside CoreLib itself.
     internal static bool CoreIntegerDefinition(TypeReference type) =>
-        type is TypeDefinition { IsValueType: true, DeclaringType: null, Namespace: "System",
-            BaseType: TypeDefinition { Namespace: "System", Name: "ValueType", DeclaringType: null } parent } &&
+        type is TypeDefinition
+        {
+            IsValueType: true, DeclaringType: null, Namespace: "System",
+            BaseType: TypeDefinition { Namespace: "System", Name: "ValueType", DeclaringType: null } parent
+        } &&
         parent.Module == type.Module && type.MetadataType is not (MetadataType.Single or MetadataType.Double) &&
         PrimitiveType.OfElementType(type.MetadataType) is { } primitive && primitive.Name == type.Name &&
         PinnedAssemblies.Active is { } pins &&
@@ -151,6 +154,10 @@ internal static class RuntimeModels
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
+        {
+            return true;
+        }
         if (FeatureProfile.PlatformConstant(reference) is not null) return true;
         if (FeatureProfile.Getter(reference) is not null) return true;
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;

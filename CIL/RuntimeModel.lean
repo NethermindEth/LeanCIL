@@ -15,13 +15,18 @@ namespace CIL
 
 /-- The opcode of a call site whose target a runtime model can stand for. -/
 inductive CallOpcode where
-  | call | newobj
+  | call | callvirt | newobj
   deriving DecidableEq, Repr
 
 /-- The order of two references that `Unsafe.AreSame` (`same`), `IsAddressLessThan`
     (`less`: the first below the second) and `IsAddressGreaterThan` (`greater`) test. -/
 inductive ReferenceRelation where
   | same | less | greater
+  deriving DecidableEq, Repr
+
+/-- Shared-pool access, rental acquisition and return of ownership. -/
+inductive ArrayPoolOperation where
+  | shared | rent | release
   deriving DecidableEq, Repr
 
 /-- What a call to a modelled runtime method does. -/
@@ -51,6 +56,8 @@ inductive RuntimeModel where
   /-- A span constructor called on the home of a span local or homed parameter: `constructor`
       builds the span from the explicit arguments and the slot the home names then holds it. -/
   | spanInPlace (constructor : SpanConstructor)
+  /-- An exact shared-array-pool operation on a supported reference-free element type. -/
+  | arrayPool (operation : ArrayPoolOperation) (element : ArrayElement)
   deriving DecidableEq, Repr
 
 /-- Operands a model observes; the checked interpreter rejects the call when any of them has
@@ -63,6 +70,9 @@ def RuntimeModel.observerCount : RuntimeModel → Nat
   | .typedTransfer _ store => if store then 2 else 1
   | .skipInit | .typeFromHandle => 1
   | .typeEquality _ => 2
+  | .arrayPool .shared _ => 0
+  | .arrayPool .rent _ => 2
+  | .arrayPool .release _ => 3
 
 /-- Whether `profile` may run `model`: an intrinsic must be available in it, and every other
     model runs under any profile. -/

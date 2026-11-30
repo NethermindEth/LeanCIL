@@ -99,8 +99,7 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
           (kind := .aggregate size) memories owned freshBound)
 #print axioms Memory.Renamed.constructAggregate
 
-/-- Related bodies construct with the same link or runtime model. Only a linked construction
-    can extend the allocation renaming. -/
+/-- Related bodies construct with the same link or runtime model and retain earlier mappings. -/
 theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
@@ -127,13 +126,12 @@ theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : Allocatio
     rcases link with _ | link
     · dsimp only at observable ⊢
       rw [metadata.environment]
-      refine ⟨mapping, .refl mapping, ?_⟩
       cases found : CIL.Extraction.runtimeModel sourceBody.environment .newobj constructor with
-      | none => exact .error _
+      | none => exact ⟨mapping, .refl _, .error _⟩
       | some model =>
         rw [found] at observable
-        exact runtimeModel_stepRenamed found related frames sourceFormed sourceBody targetBody
-          metadata pc stack bounds observable
+        exact runtimeModel_stepRenamed found related frames sourceFormed targetFormed staticBounds
+          sourceBody targetBody metadata pc stack bounds observable
     cases link <;> try exact ⟨mapping, .refl mapping, .error _⟩
     · exact related.constructAggregate frames sourceFormed targetFormed staticBounds _ _ _ stack
         bounds

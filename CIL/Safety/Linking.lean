@@ -240,7 +240,7 @@ theorem step_relocate (f : Nat → Nat) (body : CIL.Method) (op : CIL.Instructio
         rfl
       simp only [unknown, Bool.false_eq_true, ite_false]
       rcases body.linkAt pc with _ | link
-      · rfl
+      · exact modelStep_relocate f _ body pc frame stack m
       cases link <;> try rfl
       case direct index =>
         simp only [Option.map_some, CIL.Link.relocate]

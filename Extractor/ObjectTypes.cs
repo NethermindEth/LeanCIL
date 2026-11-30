@@ -108,16 +108,15 @@ internal static class ObjectTypes
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
 
     /// <summary>
-    /// A type whose values are object references on the stack and in argument and local roots: an admitted class,
-    /// the CoreLib root object, or <c>string</c>.
+    /// Object roots include admitted classes, CoreLib Object, strings and supported shared array pools.
     /// </summary>
-    internal static bool Reference(TypeReference type) => Is(type) || IsString(type) || IsObjectDefinition(type);
+    internal static bool Reference(TypeReference type) =>
+        Is(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type);
 
     /// <summary>
-    /// A candidate class or <c>string</c>: its values live in roots without byte storage, so neither an argument,
-    /// a local nor a by-reference type may address one.
+    /// Class, string and pool handles live in roots without addressable byte storage.
     /// </summary>
-    internal static bool Rooted(TypeReference type) => Candidate(type) || IsString(type);
+    internal static bool Rooted(TypeReference type) => Candidate(type) || IsString(type) || ArrayPools.Reference(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:

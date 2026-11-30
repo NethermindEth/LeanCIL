@@ -4,6 +4,7 @@ import CIL.Safety.ArrayAllocation
 import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
+import CIL.Safety.ArrayPool
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -473,6 +474,9 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
     | _ :: rest => .ok (.next (pc + 1) rest frame memory)
     | [] => .error (.unsupported "Not a memory instruction")
   | .spanInPlace constructor => spanInPlaceCall constructor pc frame stack memory
+  | .arrayPool operation element => do
+    let (memory, values) ← arrayPoolInstruction operation element stack memory
+    return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
     checking the operands the model observes; without one it faults with `unlinkedCall`. -/
@@ -981,6 +985,9 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
   | .callvirt method, _ =>
     let argc := method.argumentCount
     match body.linkAt pc with
+    | none =>
+      modelStep (CIL.Extraction.runtimeModel body.environment .callvirt method)
+        body pc frame stack m
     | some (.direct callee) =>
       if stack.length < argc then .error .invalidState else
         let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)

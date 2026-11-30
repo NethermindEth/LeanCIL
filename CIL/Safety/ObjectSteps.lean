@@ -154,6 +154,8 @@ def virtualCall (targets : List (CIL.Extraction.TypeExpr × Nat)) (arguments res
       if unspecifiedOperands argc stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else match body.linkAt pc with
+        | none => modelStep (Extraction.runtimeModel body.environment .callvirt method)
+            body pc frame stack memory
         | some (.direct callee) =>
           if stack.length < argc then .error .invalidState
           else (do

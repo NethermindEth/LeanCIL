@@ -62,7 +62,11 @@ theorem ArrayAllocationEffect.wellFormed {memory result : Memory} {view : ArrayV
   cases effect with
   | fresh _ _ allocation =>
     have ready := allocate_preserves_wellFormed _ _ _ _ valid allocation
-    refine { allocations := ready.allocations, views := ?_, slots := ready.slots }
+    refine {
+      allocations := ready.allocations
+      views := ?_
+      slots := ready.slots
+      pools := ready.pools }
     intro permission member
     rcases List.mem_cons.mp member with rfl | member
     · have found := allocation_lookup _ _ _ _ allocation

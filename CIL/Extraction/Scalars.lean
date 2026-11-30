@@ -55,6 +55,8 @@ def scalarType : TypeExpr → ScalarKind
     | none => (arrayElementType element).map ScalarKind.array |>.getD .other
   | type@(.functionPointer ..) => (managedSignature type).map ScalarKind.methodPointer |>.getD .other
   | .object .. => .object
+  | type@(.apply (.objectConstructor ..) _) =>
+    if (arrayPoolElement type).isSome then .object else .other
   | type@(.apply _ element@(.enum ..)) =>
     match spanStorage type, arrayElementType element with
     | some (.span _ writable), some identity => .enumSpan identity writable false
@@ -78,7 +80,8 @@ def scalarType : TypeExpr → ScalarKind
 def receiverKind (owner : TypeExpr) : ScalarKind :=
   match owner with
   | .object .. => .object
-  | _ => if owner == .atom runtimeScope "System.Object" .classType then .object
+  | _ => if owner == .atom runtimeScope "System.Object" .classType ||
+        (arrayPoolElement owner).isSome then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -625,7 +628,7 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
       if !name.isEmpty && (name ++ [32]).isPrefixOf signature then scalarType site.returnType
       else .other
-    | .apply .. =>
+    | .apply .. | .array _ =>
       match scalarTypeBytes site.returnType with
       | some name => if (name ++ [32]).isPrefixOf signature then scalarType site.returnType
           else .other

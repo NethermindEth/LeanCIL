@@ -35,6 +35,7 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
   have effect := step_effect _ _ _ _ _ _ _ _ h
   generalize action.frameAfter frame = final, action.memory = result at effect ⊢
   cases effect with
+  | pool effect => exact (effect.immutable hm).world descriptors world effect.registry
   | arrayAllocation effect =>
     apply PreservesImmutable.world (m := m) (result := result) ?_ descriptors world effect.registry
     intro identity allocation present _

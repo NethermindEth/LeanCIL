@@ -2,6 +2,7 @@ import CIL.Safety.StaticMemoryEquivalence
 import CIL.Safety.NativeMethodTableEquivalence
 import CIL.Safety.HandlerSteps
 import CIL.Safety.StackAllocationEquivalence
+import CIL.Safety.ArrayPoolLemmas
 
 /-!
 # The checked interpreter respects memory equivalence
@@ -24,7 +25,8 @@ theorem Memory.Equivalent.referenceNonNull {m n : Memory} (same : m.Equivalent n
 /-- Reference equality ignores permission-list representation and byte contents. -/
 theorem Memory.Equivalent.referenceEqual {m n : Memory} (same : m.Equivalent n)
     (left right : ManagedReference) : referenceEqual m left right = referenceEqual n left right := by
-  simp only [CIL.Safety.referenceEqual, same.formValue, liveAllocation, same.allocations]
+  simp only [CIL.Safety.referenceEqual, same.formValue, liveAllocation, same.allocations,
+    same.pools]
 
 #print axioms Memory.Equivalent.referenceEqual
 
@@ -162,7 +164,8 @@ theorem Memory.Equivalent.allocateArray {m n : Memory} (same : m.Equivalent n)
                if other == identity then ⟨0, true⟩ else target.cells other offset } :=
          ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
            equivalent.nextIdentity, equivalent.staticBindings,
-               equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals⟩
+               equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
+               equivalent.pools⟩
        exact initialized.prependView _)
     | unfold checkedAt
     | split
@@ -173,7 +176,7 @@ theorem Memory.Equivalent.withHeapBudget {m n : Memory} (same : m.Equivalent n)
     (budget : Option Nat) :
     Memory.Equivalent { m with heapBudget := budget } { n with heapBudget := budget } :=
   ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
-    same.stackLimit, rfl, same.slots, same.literals⟩
+    same.stackLimit, rfl, same.slots, same.literals, same.pools⟩
 #print axioms Memory.Equivalent.withHeapBudget
 
 /-- Object allocation charges equal budgets and grants the same fresh zeroed storage. -/
@@ -201,7 +204,8 @@ theorem Memory.Equivalent.allocateObject {m n : Memory} (same : m.Equivalent n)
                if other == identity then ⟨0, true⟩ else target.cells other offset } :=
          ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
            equivalent.nextIdentity, equivalent.staticBindings,
-               equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals⟩
+               equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
+               equivalent.pools⟩
        exact (initialized.prependView _).withHeapBudget _)
     | unfold checkedAt
     | split
@@ -399,6 +403,119 @@ theorem Memory.Equivalent.spanInPlaceCall {m n : Memory} (same : m.Equivalent n)
   · exact .error _
 #print axioms Memory.Equivalent.spanInPlaceCall
 
+/-- Shared pool lookup depends only on the bound receiver and its allocation metadata. -/
+theorem Memory.Equivalent.sharedPool {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) : sharedPool left element = sharedPool right element := by
+  simp only [CIL.Safety.sharedPool, same.pools, same.formObject]
+
+#print axioms Memory.Equivalent.sharedPool
+
+/-- Equivalent memories accept exactly the same pool receivers. -/
+theorem Memory.Equivalent.poolReceiver {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) (receiver : ManagedReference) :
+    poolReceiver left element receiver = poolReceiver right element receiver := by
+  simp only [CIL.Safety.poolReceiver, same.sharedPool]
+
+#print axioms Memory.Equivalent.poolReceiver
+
+/-- A runtime rent outcome observes the same prior bytes in equivalent memories. -/
+theorem Memory.Equivalent.poolContents {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) (choice : PoolRentChoice) :
+    poolContents left element choice = poolContents right element choice := by
+  simp only [CIL.Safety.poolContents, same.pools, liveAllocation, same.allocations, same.cells]
+
+#print axioms Memory.Equivalent.poolContents
+
+/-- Fresh rental contents and obligations preserve equivalence of the allocated storage. -/
+theorem Memory.Equivalent.rentedMemory {left right allocatedLeft allocatedRight : Memory}
+    (same : left.Equivalent right) (allocated : allocatedLeft.Equivalent allocatedRight)
+    (view : ArrayView) (identity : Nat) (choice : PoolRentChoice)
+    (remaining : List PoolRentChoice) (cells : Nat → Cell) :
+    (rentedMemory left allocatedLeft view identity choice remaining cells).Equivalent
+      (rentedMemory right allocatedRight view identity choice remaining cells) := by
+  refine ⟨allocated.allocations, ?_, allocated.permissions, allocated.nextIdentity,
+    allocated.staticBindings, allocated.stackLimit, allocated.heapBudget, allocated.slots,
+    allocated.literals, ?_⟩
+  · simp only [CIL.Safety.rentedMemory, allocated.cells]
+  · simp only [CIL.Safety.rentedMemory, same.pools]
+
+#print axioms Memory.Equivalent.rentedMemory
+
+/-- Equivalent memories revoke the same rental authority and clear the same retained bytes. -/
+theorem Memory.Equivalent.returnedMemory {left right : Memory} (same : left.Equivalent right)
+    (lease : PoolLease) (clear : Bool) :
+    (returnedMemory left lease clear).Equivalent (returnedMemory right lease clear) := by
+  refine ⟨same.allocations, ?_, ?_, same.nextIdentity, same.staticBindings, same.stackLimit,
+    same.heapBudget, same.slots, same.literals, ?_⟩
+  · simp only [CIL.Safety.returnedMemory, same.cells]
+  · intro writing reference
+    by_cases returned : reference.allocation = lease.identity
+    · cases reference
+      subst_vars
+      rw [returnedMemory_noAuthority, returnedMemory_noAuthority]
+    · rw [returnedMemory_otherAuthority _ _ _ _ _ returned,
+        returnedMemory_otherAuthority _ _ _ _ _ returned, same.permissions]
+  · simp only [CIL.Safety.returnedMemory, same.pools]
+
+#print axioms Memory.Equivalent.returnedMemory
+
+/-- Identical runtime choices rent equivalent arrays, including their excess capacity and bytes. -/
+theorem Memory.Equivalent.rentArray {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) (receiver : ManagedReference) (minimum : BitVec 32) :
+    ResultEquivalent MemoryLastEquivalent (rentArray left element receiver minimum)
+      (rentArray right element receiver minimum) := by
+  unfold CIL.Safety.rentArray
+  simp only [same.poolReceiver, same.pools, same.nextIdentity, same.poolContents]
+  repeat first
+    | exact .error _
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind (same.allocateArray _ _)
+       intro first second related
+       obtain ⟨view, allocatedLeft⟩ := first
+       obtain ⟨otherView, allocatedRight⟩ := second
+       obtain ⟨rfl, allocated⟩ := related
+       exact .ok ⟨rfl, same.rentedMemory allocated _ _ _ _ _⟩)
+    | split
+
+#print axioms Memory.Equivalent.rentArray
+
+/-- Return's protocol, clearing and authority effects respect memory equivalence. -/
+theorem Memory.Equivalent.returnArray {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) (receiver : ManagedReference) (view : ArrayView) (clear : Bool) :
+    ResultEquivalent Memory.Equivalent (returnArray left element receiver view clear)
+      (returnArray right element receiver view clear) := by
+  unfold CIL.Safety.returnArray
+  simp only [same.poolReceiver, same.pools, liveAllocation, same.allocations, same.access]
+  repeat first
+    | exact .error _
+    | exact .ok (same.returnedMemory _ _)
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+
+#print axioms Memory.Equivalent.returnArray
+
+/-- Pool stack operations retain the same values and equivalent memory. -/
+theorem Memory.Equivalent.arrayPoolInstruction {left right : Memory}
+    (same : left.Equivalent right) (operation : CIL.ArrayPoolOperation)
+    (element : CIL.ArrayElement) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (arrayPoolInstruction operation element stack left)
+      (arrayPoolInstruction operation element stack right) := by
+  unfold CIL.Safety.arrayPoolInstruction
+  split
+  · rw [same.sharedPool]
+    apply ResultEquivalent.bind_same
+    intro receiver
+    exact .ok ⟨same, rfl⟩
+  · apply ResultEquivalent.bind (same.rentArray _ _ _)
+    rintro ⟨view, memory⟩ ⟨otherView, otherMemory⟩ ⟨rfl, memories⟩
+    exact .ok ⟨memories, rfl⟩
+  · apply ResultEquivalent.bind (same.returnArray _ _ _ _)
+    intro memory otherMemory memories
+    exact .ok ⟨memories, rfl⟩
+  · exact .error _
+
+#print axioms Memory.Equivalent.arrayPoolInstruction
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -412,6 +529,9 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
   all_goals try simp only [same.checkedValue, same.referenceEqual, same.referenceLess,
     same.referenceSubtract, same.formValue, same.viewOperands]
   all_goals repeat' first
+    | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
     | exact .error _
     | exact .ok (.next same _ _ _)
     | exact same.spanInPlaceCall _ _ _ _
