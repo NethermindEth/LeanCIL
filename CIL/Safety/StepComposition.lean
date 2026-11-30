@@ -362,12 +362,12 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
     (receiver : ManagedReference) (view : ArrayView) (clear : BitVec 32) (rest : List Value) :
     modelStep (some (.arrayPool .release element)) body pc frame
       (.scalar (.i32 clear) :: .array view :: .object receiver :: rest) memory = (do
-      let result ← returnArray memory element receiver view (clear != 0)
+      let result ← returnArray memory element receiver view (clear.setWidth 8 != 0)
       return .next (pc + 1) rest frame result) := by
   dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction,
     CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
     Value.hasUnspecified, CIL.Value.hasUnspecified]
-  cases returnArray memory element receiver view (clear != 0) <;> rfl
+  cases returnArray memory element receiver view (clear.setWidth 8 != 0) <;> rfl
 
 #print axioms modelStep_arrayPool_return
 

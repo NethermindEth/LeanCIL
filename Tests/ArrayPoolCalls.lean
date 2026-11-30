@@ -166,7 +166,7 @@ open CIL.Safety in
 /-- Symbolic stepping uses the ownership-release contract with the requested clearing flag. -/
 theorem symbolic_return (memory result : Safety.Memory) (frame : Frame)
     (receiver : ManagedReference) (view : ArrayView) (clear : BitVec 32)
-    (returned : returnArray memory .unsigned8 receiver view (clear != 0) = .ok result) :
+    (returned : returnArray memory .unsigned8 receiver view (clear.setWidth 8 != 0) = .ok result) :
     step returnBody (.callvirt (method .release .byte)) 0 [] frame
       [.scalar (.i32 clear), .array view, .object receiver] memory =
       .ok (.next 1 [] frame result) := by

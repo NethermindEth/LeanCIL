@@ -140,7 +140,7 @@ def arrayPoolInstruction (operation : CIL.ArrayPoolOperation) (element : CIL.Arr
     let (view, memory) ← rentArray memory element receiver minimumLength
     return (memory, .array view :: rest)
   | .release, .scalar (.i32 clear) :: .array view :: .object receiver :: rest =>
-    return (← returnArray memory element receiver view (clear != 0), rest)
+    return (← returnArray memory element receiver view (clear.setWidth 8 != 0), rest)
   | _, _ => .error .invalidState
 
 end CIL.Safety

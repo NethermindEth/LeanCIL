@@ -65,6 +65,18 @@ theorem return_without_clearing :
 
 #print axioms return_without_clearing
 
+/-- The Boolean call argument uses its low byte, including noncanonical nonzero values. -/
+theorem return_clear_argument_is_byte_sized :
+    ([256, 257, 258, 0xFFFFFF00, 0xFFFFFFFF] : List (BitVec 32)).map (fun clear => do
+      let (view, rented) ← rentArray (memory [supplied true]) .unsigned8 receiver 3
+      let (returned, _) ← arrayPoolInstruction .release .unsigned8
+        [.scalar (.i32 clear), .array view, .object receiver] rented
+      return returned.cells 1 15) =
+      [.ok ⟨93, true⟩, .ok ⟨0, true⟩, .ok ⟨0, true⟩, .ok ⟨93, true⟩, .ok ⟨0, true⟩] := by
+  rfl
+
+#print axioms return_clear_argument_is_byte_sized
+
 /-- Forgetting Return leaves an obligation that a balanced method postcondition rejects. -/
 theorem forgotten_return_leaves_obligation :
     (rentArray (memory [supplied true]) .unsigned8 receiver 3).map

@@ -626,11 +626,12 @@ theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CI
           have viewBound : view.reference.Below mapping.sourceLimit :=
             bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
           simp only [arrayPoolInstruction, List.map_cons, LocalIndexMap.value]
-          have result := related.returnArray formed element receiver view (clear != 0)
+          have result := related.returnArray formed element receiver view (clear.setWidth 8 != 0)
             receiverBound viewBound
-          generalize returnArray source element receiver view (clear != 0) = left at result ⊢
+          generalize returnArray source element receiver view (clear.setWidth 8 != 0) = left
+            at result ⊢
           generalize returnArray target element (mapping.managedReference receiver)
-            (mapping.arrayView view) (clear != 0) = right at result ⊢
+            (mapping.arrayView view) (clear.setWidth 8 != 0) = right at result ⊢
           cases result with
           | error fault => exact .error fault
           | ok memories => exact .ok (.next memories frames)

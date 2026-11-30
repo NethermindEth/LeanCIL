@@ -32,6 +32,7 @@ Omitting Return can still produce a correct value; the outstanding obligation pr
 This checks cleanup on terminating paths, not eventual Return by a nonterminating program.
 
 `Return(array, clearArray: true)` clears the entire capacity when the pool retains the array.
+The call narrows `clearArray` to a Boolean byte before testing whether it is nonzero.
 A pool that discards it need not clear it, so this API does not guarantee secure erasure.
 This follows the [ArrayPool.Return contract](https://learn.microsoft.com/dotnet/api/system.buffers.arraypool-1.return?view=net-11.0).
 

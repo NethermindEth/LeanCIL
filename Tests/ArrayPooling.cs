@@ -13,8 +13,10 @@
 #:include PinnedMetadata.cs
 
 using System.Reflection;
+using System.Reflection.Emit;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using EmitOpCodes = System.Reflection.Emit.OpCodes;
 
 using Program verification = new();
 verification.EnsureExtractorBuilt();
@@ -23,6 +25,7 @@ using var metadata = ModuleDefinition.ReadModule(assembly);
 var methods = metadata.GetType("Examples.ArrayPooling").Methods.ToDictionary(method => method.Name);
 CheckPoolSignatures(assembly, methods);
 CheckPoolHost(assembly);
+CheckBooleanCallBoundary();
 Run(["lake", "build", "Tests.ArrayPools", "Tests.ArrayPoolCalls"], verification.CheckoutPackage());
 var root = At("artifacts/ArrayPooling");
 var cases = new[]
@@ -154,7 +157,30 @@ partial class Program
         Console.WriteLine("PASS independent host return values and division exception");
     }
 
-    private static void CheckPoolSignatures(string assembly, IReadOnlyDictionary<string, MethodDefinition> methods)
+    private static void CheckBooleanCallBoundary()
+    {
+        var callee = new DynamicMethod("BooleanValue", typeof(int), [typeof(bool)]);
+        var body = callee.GetILGenerator();
+        body.Emit(EmitOpCodes.Ldarg_0);
+        body.Emit(EmitOpCodes.Ret);
+        foreach (var (argument, expected) in new[] { (256, 0), (257, 1), (258, 2), (-256, 0), (-1, 255) })
+        {
+            var caller = new DynamicMethod("CallBoolean", typeof(int), Type.EmptyTypes);
+            var instructions = caller.GetILGenerator();
+            instructions.Emit(EmitOpCodes.Ldc_I4, argument);
+            instructions.Emit(EmitOpCodes.Call, callee);
+            instructions.Emit(EmitOpCodes.Ret);
+            var actual = caller.CreateDelegate<Func<int>>()();
+            if (actual != expected)
+            {
+                throw new InvalidOperationException(
+                    $"Boolean call argument {argument}: expected {expected}, got {actual}");
+            }
+        }
+        Console.WriteLine("PASS independent host Boolean call argument narrowing");
+    }
+
+    private static void CheckPoolSignatures(string assembly, Dictionary<string, MethodDefinition> methods)
     {
         var extractor = Assembly.Load(File.ReadAllBytes(ExtractorPath));
         var admits = extractor.GetType("Nethermind.LeanCIL.ArrayPools", true)!
