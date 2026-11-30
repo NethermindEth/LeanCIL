@@ -73,6 +73,31 @@ theorem LocalSnapshots.read_numeric {memory : Memory} {slots : List LocalSlot}
   cases fits'
   exact loaded
 
+/-- Read back the exact bytes stored in a remembered aggregate local home. -/
+theorem LocalSnapshots.read_aggregate {memory : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots memory slots known)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (remembered : known index = some (.aggregate bytes))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home)) :
+    read memory home width.val 1 = .ok bytes := by
+  obtain ⟨kind', home', stored, num', slot', fits', result', loaded⟩ :=
+    snapshots index (CIL.Value.aggregate bytes) remembered
+  rw [slot] at slot'
+  cases slot'
+  have sameStored : stored = .aggregate bytes := by
+    simpa [localResult] using result'
+  subst sameStored
+  simp only [localNumber, CIL.Value.hasUnspecified, Bool.false_eq_true, ite_false] at fits'
+  split at fits'
+  · rename_i hLen
+    cases fits'
+    have hBytes : numberBytes (byteNumber bytes) width.val = bytes := by
+      rw [← hLen]
+      exact numberBytes_byteNumber bytes
+    simpa [localWidth, hBytes] using loaded
+  · cases fits'
+
 /-- Record a checked readback for one private home on top of snapshots already at `after`. -/
 theorem LocalSnapshots.remember_at {after : Memory} {slots : List LocalSlot}
     {known : Nat → Option CIL.Value}
@@ -90,6 +115,49 @@ theorem LocalSnapshots.remember_at {after : Memory} {slots : List LocalSlot}
     exact ⟨kind, home, stored, number, slot, fits, rfl, loaded⟩
   · simp only [rememberLocal, same, ite_false] at specified
     exact snapshots other value specified
+
+/-- Record a checked readback for one aggregate private home on top of snapshots already at
+    `after`. -/
+theorem LocalSnapshots.remember_at_aggregate {after : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots after slots known)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home))
+    (loaded : read after home width.val 1 = .ok bytes) :
+    LocalSnapshots after slots (rememberLocal known index (.aggregate bytes)) := by
+  have hLen : bytes.length = width.val := by rw [read_result_snapshot loaded]; simp
+  have fits : localNumber (.aggregate width) (.aggregate bytes) = .ok (byteNumber bytes) := by
+    simp [localNumber, CIL.Value.hasUnspecified, hLen]
+  have loadedNum :
+      read after home (localWidth (.aggregate width)) 1 =
+        .ok (numberBytes (byteNumber bytes) (localWidth (.aggregate width))) := by
+    simpa [localWidth, ← hLen, numberBytes_byteNumber] using loaded
+  exact LocalSnapshots.remember_at snapshots index (.aggregate width) home
+    (.aggregate bytes) (byteNumber bytes) slot fits loadedNum
+
+/-- A confined call writing one private aggregate home replaces its snapshot with the checked
+    readback bytes while preserving all snapshots apart from `footprint`. -/
+theorem LocalSnapshots.after_helper_write_aggregate {before after : Memory}
+    {slots : List LocalSlot} {known : Nat → Option CIL.Value}
+    {footprint : List (Reference × Nat)}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (confined : Confined footprint before after)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference) (bytes : List (BitVec 8))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home))
+    (loaded : read after home width.val 1 = .ok bytes)
+    (apart : ∀ other value otherKind otherHome, other ≠ index → known other = some value →
+      slots[other]? = some (.bytes otherKind otherHome) →
+      ∀ entry ∈ footprint, Apart otherHome (localWidth otherKind) entry) :
+    LocalSnapshots after slots (rememberLocal known index (.aggregate bytes)) := by
+  have hLen : bytes.length = width.val := by rw [read_result_snapshot loaded]; simp
+  have fits : localNumber (.aggregate width) (.aggregate bytes) = .ok (byteNumber bytes) := by
+    simp [localNumber, CIL.Value.hasUnspecified, hLen]
+  have loadedNum :
+      read after home (localWidth (.aggregate width)) 1 =
+        .ok (numberBytes (byteNumber bytes) (localWidth (.aggregate width))) := by
+    simpa [localWidth, ← hLen, numberBytes_byteNumber] using loaded
+  exact LocalSnapshots.after_helper_write snapshots formed confined index (.aggregate width)
+    home (.aggregate bytes) (byteNumber bytes) slot fits loadedNum apart
 
 /-- A confined call preserves every local snapshot whose slot index is not listed in `written`,
     provided every non-`written` home is apart from every entry of `footprint`. -/
@@ -115,6 +183,18 @@ theorem LocalSnapshots.after_confined_except {before after : Memory}
       confined.read_apart formed loaded
         (apart other value kind home hMem specified slot)⟩
 
+/-- An empty-footprint confined call preserves every local snapshot without altering `known`. -/
+theorem LocalSnapshots.after_confined_nil {before after : Memory}
+    {slots : List LocalSlot} {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (confined : Confined [] before after) :
+    LocalSnapshots after slots known := by
+  intro other value specified
+  obtain ⟨kind, home, stored, number, slot, fits, result, loaded⟩ :=
+    snapshots other value specified
+  exact ⟨kind, home, stored, number, slot, fits, result,
+    confined.read_apart formed loaded (fun _ member => nomatch member)⟩
+
 /-- A call confined to allocations at or above `boundary` keeps all memory below `boundary`
     unchanged when `boundary ≤ before.nextIdentity`. -/
 theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {before after : Memory}
@@ -137,10 +217,136 @@ theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {bef
   | false =>
     exact framed.readable id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound)
 
+/-- Any confined call keeps every formed reference formed because `Confined` preserves every
+    pre-existing allocation descriptor. -/
+theorem Confined.form {footprint : List (Reference × Nat)} {before after : Memory}
+    {r : Reference} (framed : Confined footprint before after) (formed : before.WellFormed)
+    (valid : form before r = .ok r) : form after r = .ok r := by
+  unfold CIL.Safety.form liveAllocation at valid ⊢
+  cases hAlloc : before.allocations r.allocation with
+  | none => simp [hAlloc, Bind.bind, Except.bind] at valid
+  | some alloc =>
+    have old : r.allocation < before.nextIdentity :=
+      (formed.allocations r.allocation alloc hAlloc).1
+    rw [framed.allocations r.allocation old]
+    exact valid
+
+/-- Storing a formed mutable managed reference into a `.root` local slot updates that slot via
+    `List.set` without modifying memory. -/
+theorem step_stloc_root_address {body : CIL.Method} {pc index : Nat} {args stack : List Value}
+    {frame : Frame} {memory : Memory} {previous : Option ManagedReference} {r : Reference}
+    (slot : frame.locals[index]? = some (.root previous))
+    (formed : form memory r = .ok r) :
+    step body (.stloc index) pc args frame (.reference (.address r) :: stack) memory =
+      .ok (.next (pc + 1) stack
+        { frame with locals := frame.locals.set index (.root (some (.address r))) } memory) := by
+  simp [step, storeLocal, formValue, checkedAt, slot, formed, Value.hasUnspecified,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Storing a formed mutable managed reference into a `.readOnlyRoot` local slot updates that
+    slot to `.root (some (.address r))` without modifying memory. -/
+theorem step_stloc_root_from_readOnlyRoot_address {body : CIL.Method} {pc index : Nat}
+    {args stack : List Value} {frame : Frame} {memory : Memory}
+    {previous : ManagedReference} {r : Reference}
+    (slot : frame.locals[index]? = some (.readOnlyRoot previous))
+    (formed : form memory r = .ok r) :
+    step body (.stloc index) pc args frame (.reference (.address r) :: stack) memory =
+      .ok (.next (pc + 1) stack
+        { frame with locals := frame.locals.set index (.root (some (.address r))) } memory) := by
+  simp [step, storeLocal, formValue, checkedAt, slot, formed, Value.hasUnspecified,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Storing a formed read-only managed reference into a `.root` local slot updates that slot to
+    `.readOnlyRoot (.address r)` without modifying memory. -/
+theorem step_stloc_readOnlyRoot_address {body : CIL.Method} {pc index : Nat}
+    {args stack : List Value} {frame : Frame} {memory : Memory}
+    {previous : Option ManagedReference} {r : Reference}
+    (slot : frame.locals[index]? = some (.root previous))
+    (formed : form memory r = .ok r) :
+    step body (.stloc index) pc args frame (.readOnlyReference (.address r) :: stack) memory =
+      .ok (.next (pc + 1) stack
+        { frame with locals := frame.locals.set index (.readOnlyRoot (.address r)) } memory) := by
+  simp [step, storeLocal, formValue, checkedAt, slot, formed, Value.hasUnspecified,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Storing a formed read-only managed reference into a `.readOnlyRoot` local slot updates that
+    slot without modifying memory. -/
+theorem step_stloc_readOnlyRoot_from_readOnlyRoot_address {body : CIL.Method} {pc index : Nat}
+    {args stack : List Value} {frame : Frame} {memory : Memory}
+    {previous : ManagedReference} {r : Reference}
+    (slot : frame.locals[index]? = some (.readOnlyRoot previous))
+    (formed : form memory r = .ok r) :
+    step body (.stloc index) pc args frame (.readOnlyReference (.address r) :: stack) memory =
+      .ok (.next (pc + 1) stack
+        { frame with locals := frame.locals.set index (.readOnlyRoot (.address r)) } memory) := by
+  simp [step, storeLocal, formValue, checkedAt, slot, formed, Value.hasUnspecified,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Storing a null managed reference into a `.root` local slot updates that slot without
+    modifying memory. -/
+theorem step_stloc_root_null {body : CIL.Method} {pc index : Nat} {args stack : List Value}
+    {frame : Frame} {memory : Memory} {previous : Option ManagedReference}
+    (slot : frame.locals[index]? = some (.root previous)) :
+    step body (.stloc index) pc args frame (.reference .null :: stack) memory =
+      .ok (.next (pc + 1) stack
+        { frame with locals := frame.locals.set index (.root (some .null)) } memory) := by
+  simp [step, storeLocal, formValue, slot, Value.hasUnspecified,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+/-- Loading a `.root (some (.address r))` local slot pushes `.reference (.address r)` once `r`
+    is formed in `memory`. -/
+theorem step_ldloc_root_address {body : CIL.Method} {pc index : Nat} {args stack : List Value}
+    {frame : Frame} {memory : Memory} {r : Reference}
+    (slot : frame.locals[index]? = some (.root (some (.address r))))
+    (formed : form memory r = .ok r) :
+    step body (.ldloc index) pc args frame stack memory =
+      .ok (.next (pc + 1) (.reference (.address r) :: stack) frame memory) := by
+  simp [step, loadLocal, formValue, checkedAt, slot, formed,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Loading a `.readOnlyRoot (.address r)` local slot pushes `.readOnlyReference (.address r)`
+    once `r` is formed in `memory`. -/
+theorem step_ldloc_readOnlyRoot_address {body : CIL.Method} {pc index : Nat}
+    {args stack : List Value} {frame : Frame} {memory : Memory} {r : Reference}
+    (slot : frame.locals[index]? = some (.readOnlyRoot (.address r)))
+    (formed : form memory r = .ok r) :
+    step body (.ldloc index) pc args frame stack memory =
+      .ok (.next (pc + 1) (.readOnlyReference (.address r) :: stack) frame memory) := by
+  simp [step, loadLocal, formValue, checkedAt, slot, formed,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    Except.mapError]
+
+/-- Loading a `.root (some .null)` local slot pushes `.reference .null`. -/
+theorem step_ldloc_root_null {body : CIL.Method} {pc index : Nat} {args stack : List Value}
+    {frame : Frame} {memory : Memory}
+    (slot : frame.locals[index]? = some (.root (some .null))) :
+    step body (.ldloc index) pc args frame stack memory =
+      .ok (.next (pc + 1) (.reference .null :: stack) frame memory) := by
+  simp [step, loadLocal, formValue, slot,
+    unspecifiedOperands, observerCount, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
 #print axioms LocalSnapshots.read_numeric
+#print axioms LocalSnapshots.read_aggregate
 #print axioms LocalSnapshots.remember_at
+#print axioms LocalSnapshots.remember_at_aggregate
+#print axioms LocalSnapshots.after_helper_write_aggregate
 #print axioms LocalSnapshots.after_confined_except
+#print axioms LocalSnapshots.after_confined_nil
 #print axioms Confined.memoryBelow_of_above
+#print axioms Confined.form
+#print axioms step_stloc_root_address
+#print axioms step_stloc_root_from_readOnlyRoot_address
+#print axioms step_stloc_readOnlyRoot_address
+#print axioms step_stloc_readOnlyRoot_from_readOnlyRoot_address
+#print axioms step_stloc_root_null
+#print axioms step_ldloc_root_address
+#print axioms step_ldloc_readOnlyRoot_address
+#print axioms step_ldloc_root_null
 
 /-- A helper may write one private home and the caller footprint. The home readback replaces
     its snapshot; other homes remain known only with full helper-footprint separation. -/

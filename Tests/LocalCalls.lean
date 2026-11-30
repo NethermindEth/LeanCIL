@@ -407,4 +407,53 @@ bind_entry byValueAggregateEntry (this : Reference) (bits : BitVec 256) (memory 
 
 #print axioms byValueAggregateEntry.checked
 
+/-- A method mixing byte-backed numeric locals with a null managed-reference local. -/
+private def mixedReferenceLocalMethod : CIL.Method := {
+  code := [.ret]
+  locals := [.i64 0, .nullRef, .i64 0]
+  localKinds := [.word64, .reference, .word64]
+  returnsValue := false }
+
+bind_entry mixedReferenceLocalEntry (memory : Memory) (formed : memory.WellFormed) :=
+  mixedReferenceLocalMethod with [] from memory allocating formed
+
+#print axioms mixedReferenceLocalEntry.checked
+
+/-- `bind_entry` emits `Checked.staticWorld` so consumers can carry `StaticWorldValid` across
+    entry without hand-invoking `enterFrame_preserves_static_world`. -/
+theorem mixedReferenceLocalEntry_carries_static_world (descriptors : List CIL.StaticDescriptor)
+    (memory : Memory) (formed : memory.WellFormed)
+    (world : StaticWorldValid descriptors memory) :
+    ∃ h0 h2 entered, StaticWorldValid descriptors entered ∧
+      mixedReferenceLocalEntry.Checked memory formed h0 h2 entered := by
+  obtain ⟨h0, h2, entered, enter⟩ := mixedReferenceLocalEntry.checked memory formed
+  exact ⟨h0, h2, entered, enter.staticWorld descriptors formed world, enter⟩
+
+#print axioms mixedReferenceLocalEntry_carries_static_world
+
+open Lean Elab Term in
+/-- Elaborate a literal `n`-deep `List.cons` spine of `.nop` instructions followed by `.ret`,
+    exceeding default `maxRecDepth` (512) if `simp` ever traverses `body.code`. -/
+local elab "literal_nop_code " n:num : term => do
+  let instTy := Lean.mkConst ``CIL.Instruction
+  let mut list := Lean.mkApp3 (Lean.mkConst ``List.cons [Lean.Level.zero]) instTy
+    (Lean.mkConst ``CIL.Instruction.ret)
+    (Lean.mkApp (Lean.mkConst ``List.nil [Lean.Level.zero]) instTy)
+  for _ in [:n.getNat] do
+    list := Lean.mkApp3 (Lean.mkConst ``List.cons [Lean.Level.zero]) instTy
+      (Lean.mkConst ``CIL.Instruction.nop) list
+  return list
+
+set_option maxRecDepth 4096 in
+private def longBodyMethod : CIL.Method := {
+  code := literal_nop_code 750
+  locals := [.i64 0, .i64 0]
+  localKinds := [.word64, .word64]
+  returnsValue := false }
+
+bind_entry longBodyEntry (memory : Memory) (formed : memory.WellFormed) :=
+  longBodyMethod with [] from memory allocating formed
+
+#print axioms longBodyEntry.checked
+
 end Tests.LocalCalls

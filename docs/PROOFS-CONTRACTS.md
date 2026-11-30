@@ -750,6 +750,15 @@ contract does not allow, or fuel exhaustion at every budget (`CIL.Safety.Diverge
 | `invoke_ok_unique` | Ties a computed run to the contract's existential one |
 | `invoke_ok_observation_unique` | The same for one observation of the run, such as the returned values, so the refutation never compares memories |
 
+For concrete witness invocations — especially methods with aggregate homes or large frames —
+prefer `(by decide +kernel)` over `(by rfl)` on **decidable observations** of the run, such as
+`(invoke ...).map Prod.snd = .ok ...` (via `invoke_ok_observation_unique`) or
+`(invoke ...).map (fun _ => ()) = .error fault`. Raw `invoke ... = .ok (final, values)` equalities
+include `Memory` (which has no `DecidableEq` instance), so `decide +kernel` applies to the
+decidable observation rather than the raw pair equality. Elaborator `whnf` under `rfl` can exhaust
+heartbeats or memory on aggregate-home runs, whereas `decide +kernel` evaluates the decidable
+observation directly in the Lean kernel without adding axioms.
+
 Every settled outcome is a success or a fault other than fuel exhaustion and `unsupported`
 (`Settled`). An `unsupported` fault, such as a hole (`.unadmitted`), marks a run the model does
 not cover, and one exhausted budget says nothing about a larger one, so neither is a

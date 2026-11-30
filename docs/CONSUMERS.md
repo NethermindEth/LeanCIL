@@ -192,6 +192,13 @@ theorem Witness.refuted : Witness.contract.Refuted Extracted.program 0 :=
     (by rintro ⟨-, out, rfl, -, wrong⟩; revert wrong; decide)
 ```
 
+For concrete safety invocations or refutation witnesses over methods with aggregate homes or large
+frames, prove a decidable observation of `invoke` with `(by decide +kernel)` (for example
+`(by decide +kernel : (invoke ...).map Prod.snd = .ok ...)` via `invoke_ok_observation_unique`)
+instead of `rfl`; raw `invoke ... = .ok (final, values)` includes `Memory`, which has no
+`DecidableEq` instance, and elaborator `whnf` under `rfl` can exhaust memory or heartbeats where
+kernel reduction completes in seconds.
+
 Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds` or
 `OutcomeContract.HoldsCLR` of a contract, and a refutation states the matching `Refuted` with
 the same arguments: a definite counterexample, as in
