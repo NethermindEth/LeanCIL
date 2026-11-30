@@ -1875,6 +1875,25 @@ theorem frameConfined_skips_implication_premise_leaveFrame
 
 #print axioms frameConfined_skips_implication_premise_leaveFrame
 
+/-- When the postcondition mentions a separate `run` (for example, in an implication premise),
+    `assertFrameConfined` scopes its active-execution guard to the execution being stepped and
+    still derives `frameConfined` after the method returns. -/
+theorem frameConfined_allows_separate_run_in_postcondition (caller entered other : Memory)
+    (h1 : Reference) (word : BitVec 64) (fuel : Nat) (f : Frame)
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun budget => run [returnArgInHomedFrame] budget 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result =>
+        run [returnArgInHomedFrame] fuel 0 0 [] f [] other = .ok (other, []) →
+        Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  intro _
+  exact frameConfined
+
+#print axioms frameConfined_allows_separate_run_in_postcondition
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

@@ -988,12 +988,60 @@ private def snapshotLoad (snapshot methodFound instructionFound : Term)
       (frame := $frame) (stack := $stack) (index := $index) $snapshot $value $checked)
   bridged loaded
 
-/-- The memory of the goal's run, when the goal has one. -/
+/-- Extract the `run` or `invoke` call of the execution currently being stepped from `target`
+    (either under `WP (Execution (fun fuel => ...))` or as the left conjunct of
+    `∃ fuel ..., run/invoke ... = .ok _ ∧ post`), ignoring any unrelated `run` or `invoke`
+    occurring inside the postcondition itself. -/
+private def activeExecutionCall? (target : Expr) : Option Expr :=
+  let target := target.consumeMData
+  if target.isAppOfArity ``WP 3 then
+    let exec := (target.getArg! 1).consumeMData
+    if exec.isAppOfArity ``Execution 1 then
+      match (exec.getArg! 0).consumeMData with
+      | .lam _ _ body _ =>
+        let body := body.consumeMData
+        if body.isAppOfArity ``run 8 || body.isAppOfArity ``invoke 5 then some body else none
+      | _ => none
+    else none
+  else
+    let rec peelExists : Expr → Nat → Expr × Nat
+      | .mdata _ inner, depth => peelExists inner depth
+      | .app (.app (.const ``Exists _) _) (.lam _ _ body _), depth => peelExists body (depth + 1)
+      | other, depth => (other, depth)
+    let (body, depth) := peelExists target 0
+    if depth == 0 then none
+    else
+      let eqTerm := match body.consumeMData.getAppFnArgs with
+        | (``And, #[lhs, _]) => lhs.consumeMData
+        | _ => body.consumeMData
+      match eqTerm.eq? with
+      | some (_, lhs, _) =>
+        let head := lhs.consumeMData
+        if head.isAppOfArity ``run 8 || head.isAppOfArity ``invoke 5 then
+          match (head.getArg! 1).consumeMData with
+          | .bvar i => if i < depth then some head else none
+          | _ => none
+        else none
+      | none => none
+
+/-- Extract the active `run` term being stepped from `target`, ignoring any unrelated `run` in
+    the postcondition. -/
+private def activeRunTerm? (target : Expr) : Option Expr :=
+  match activeExecutionCall? target with
+  | some call => if call.isAppOfArity ``run 8 then some call else none
+  | none => none
+
+/-- Whether `target` is still an active execution goal (`WP`, or existential `run`/`invoke`)
+    rather than a returned postcondition. -/
+private def isActiveExecutionGoal (target : Expr) : Bool :=
+  target.consumeMData.isAppOf ``WP || (activeExecutionCall? target).isSome
+
+/-- The memory of the goal's active `run`, when the goal is still stepping one. -/
 private def snapshotRunMemory : TacticM (Option Expr) := do
   if (← getGoals).isEmpty then return none
   withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    return (target.find? (·.isAppOfArity ``run 8)).bind (argument? · 7)
+    return (activeRunTerm? target).bind (argument? · 7)
 
 /-- State the program counter of the goal's run as a numeral when it is closed arithmetic,
     such as the `22 + 1` a snapshot load leaves, so the next lookup meets a numeral. -/
@@ -2316,7 +2364,7 @@ private def assertFrameConfined : TacticM Unit := do
   if (← getGoals).isEmpty then return
   withMainContext do
   let target ← instantiateMVars (← getMainTarget)
-  if (target.find? (·.isConstOf ``run)).isSome then return
+  if isActiveExecutionGoal target then return
   let leaveExprs := collectPositiveLeaveFrames target
   if leaveExprs.isEmpty then return
   let mut nilPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
@@ -2363,12 +2411,11 @@ private def assertFrameConfined : TacticM Unit := do
       return
     catch _ => saved.restore
 
-/-- The frame of the goal's `run`, when the goal has one. -/
+/-- The frame of the goal's active `run`, when the goal is still stepping one. -/
 private def snapshotRunFrame : TacticM (Option Expr) := do
   if (← getGoals).isEmpty then return none
   withMainContext do
-    let some runTerm := (← instantiateMVars (← getMainTarget)).find? (·.isAppOfArity ``run 8)
-      | return none
+    let some runTerm := activeRunTerm? (← instantiateMVars (← getMainTarget)) | return none
     return some runTerm.getAppArgs[5]!
 
 /-- Find or derive `form memory r = .ok r` from `form`, `read`, `access`, `ValidCall`, or
