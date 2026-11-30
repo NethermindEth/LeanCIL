@@ -81,7 +81,7 @@ def MemoryOp.callReached : MemoryOp → Bool
   | .arraySpan .. => true
   -- Transfers and wide arithmetic
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..
-  | .vector128Unsafe .. | .bigMul64 _ | .divRemOut _ => true
+  | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _ => true
   -- References, bit casts and guards
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
   | .throwIfNull | .zeroGuard .. | .comparisonGuard .. => true

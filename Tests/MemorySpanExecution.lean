@@ -102,12 +102,13 @@ private def start : ManagedReference := .address ⟨0, 0⟩
 /-- Loads read sixteen little-endian bytes at the byte offset, through either reference kind;
     sixteen bytes past offset 17 would cross the end of the allocation. -/
 theorem vector128_loads :
-    (memoryInstruction (.vector128Unsafe false false) [.reference start] counting).map Prod.snd =
+    (memoryInstruction (.vectorUnsafe .vector128 1 false false)
+      [.reference start] counting).map Prod.snd =
       .ok [.scalar (.v128 0x0f0e0d0c0b0a09080706050403020100)] ∧
-    (memoryInstruction (.vector128Unsafe false true)
+    (memoryInstruction (.vectorUnsafe .vector128 1 false true)
       [.scalar (.i64 16), .readOnlyReference start] counting).map Prod.snd =
       .ok [.scalar (.v128 0x1f1e1d1c1b1a19181716151413121110)] ∧
-    memoryInstruction (.vector128Unsafe false true)
+    memoryInstruction (.vectorUnsafe .vector128 1 false true)
       [.scalar (.i64 17), .readOnlyReference start] counting =
       .error (.memory .outsideAllocation (.address ⟨0, 17⟩) 16) := by
   exact ⟨rfl, rfl, rfl⟩
@@ -115,7 +116,7 @@ theorem vector128_loads :
 
 /-- A store at offset 16 writes the vector's bytes low first and leaves the first half alone. -/
 theorem vector128_store_at :
-    (memoryInstruction (.vector128Unsafe true true)
+    (memoryInstruction (.vectorUnsafe .vector128 1 true true)
       [.scalar (.i64 16), .reference start, .scalar (.v128 0xaabbccddeeff00112233445566778899)]
       counting).map (fun (written, stack) =>
         ((List.range 32).map fun offset => (written.cells 0 offset).1.toNat, stack)) =
@@ -127,13 +128,14 @@ theorem vector128_store_at :
 
 /-- A store past the end, through a readonly reference, or of a non-vector value faults. -/
 theorem vector128_store_faults :
-    memoryInstruction (.vector128Unsafe true true)
+    memoryInstruction (.vectorUnsafe .vector128 1 true true)
       [.scalar (.i64 17), .reference start, .scalar (.v128 0)] counting =
       .error (.memory .outsideAllocation (.address ⟨0, 17⟩) 16) ∧
-    memoryInstruction (.vector128Unsafe true false)
+    memoryInstruction (.vectorUnsafe .vector128 1 true false)
       [.readOnlyReference start, .scalar (.v128 0)] counting =
       .error (.memory .unwritable start 16) ∧
-    memoryInstruction (.vector128Unsafe true false) [.reference start, .scalar (.i64 0)] counting =
+    memoryInstruction (.vectorUnsafe .vector128 1 true false)
+      [.reference start, .scalar (.i64 0)] counting =
       .error .invalidState := by
   exact ⟨rfl, rfl, rfl⟩
 #print axioms vector128_store_faults

@@ -1206,82 +1206,148 @@ theorem pointerTransferInstruction_contract (kind : CIL.TransferKind) (alignment
     | split at transferred
 #print axioms pointerTransferInstruction_contract
 
-/-- Vector128 byte loads and stores have the checked load and store effects of `load128` and
-    `store128` and return only valid scalars. -/
-theorem vector128UnsafeInstruction_contract (store offset : Bool) (stack values : List Value)
+/-- Unsafe vector transfers preserve memory well-formedness and return only valid scalars. -/
+theorem vectorUnsafeInstruction_contract (width : CIL.UnsafeVectorWidth) (elementSize : Nat)
+    (store offset : Bool) (stack values : List Value)
     (memory result : Memory)
-    (transferred : vector128UnsafeInstruction store offset stack memory = .ok (result, values)) :
+    (transferred : vectorUnsafeInstruction width elementSize store offset stack memory =
+      .ok (result, values)) :
     InstructionContract memory result stack values := by
-  unfold vector128UnsafeInstruction displaceReference at transferred
+  unfold vectorUnsafeInstruction displaceReference at transferred
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at transferred
   repeat' first
     | solve | cases transferred; instruction_contract_close
     | cases transferred
     | split at transferred
-#print axioms vector128UnsafeInstruction_contract
+#print axioms vectorUnsafeInstruction_contract
 
 /-- `Vector128.LoadUnsafe(ref source)` is the checked `load128`. -/
-theorem vector128Load_eq_load128 (reference : ManagedReference) (rest : List Value)
-    (memory : Memory) :
-    memoryInstruction (.vector128Unsafe false false) (.reference reference :: rest) memory =
+theorem vector128Load_eq_load128 (elementSize : Nat) (reference : ManagedReference)
+    (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector128 elementSize false false)
+      (.reference reference :: rest) memory =
       memoryInstruction .load128 (.reference reference :: rest) memory := by
-  simp [memoryInstruction, vector128UnsafeInstruction, otherMemoryInstruction,
-    unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified]
+  simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+    otherMemoryInstruction, unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified]
 #print axioms vector128Load_eq_load128
 
-/-- `Vector128.LoadUnsafe(ref source, offset)` is `Unsafe.Add` by `offset` bytes, then the
-    checked `load128` of the displaced reference. -/
-theorem vector128LoadAt_eq_add_load128 (offset : CIL.W64) (reference : ManagedReference)
-    (rest : List Value) (memory : Memory) :
-    memoryInstruction (.vector128Unsafe false true)
+/-- An element offset uses `Unsafe.Add<T>` before the checked 128-bit load. -/
+theorem vector128LoadAt_eq_add_load128 (elementSize : Nat) (offset : CIL.W64)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector128 elementSize false true)
       (.scalar (.i64 offset) :: .reference reference :: rest) memory =
-    (memoryInstruction (.add 1 false) (.scalar (.i64 offset) :: .reference reference :: rest)
-      memory).bind fun (added, stack) => memoryInstruction .load128 stack added := by
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .reference reference :: rest) memory).bind fun (added, stack) =>
+      memoryInstruction .load128 stack added := by
   rcases located : referenceAt reference with _ | address
-  · simp [memoryInstruction, vector128UnsafeInstruction, referenceAddInstruction,
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address 1 offset) with _ | target <;>
-    simp [memoryInstruction, vector128UnsafeInstruction, referenceAddInstruction,
-      otherMemoryInstruction, displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount,
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+      referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
       Except.bind, Pure.pure, Except.pure]
 #print axioms vector128LoadAt_eq_add_load128
 
-/-- `Vector128.StoreUnsafe(source, ref destination)` is the checked `store128`, which takes
-    its operands in the other order. -/
-theorem vector128Store_eq_store128 (bits : BitVec 128) (reference : ManagedReference)
-    (rest : List Value) (memory : Memory) :
-    memoryInstruction (.vector128Unsafe true false)
+/-- The checked store takes the vector above the reference on the stack. -/
+theorem vector128Store_eq_store128 (elementSize : Nat) (bits : BitVec 128)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector128 elementSize true false)
       (.reference reference :: .scalar (.v128 bits) :: rest) memory =
       memoryInstruction .store128 (.scalar (.v128 bits) :: .reference reference :: rest)
         memory := by
-  simp [memoryInstruction, vector128UnsafeInstruction, otherMemoryInstruction,
-    unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified,
+  simp [memoryInstruction, vectorUnsafeInstruction, otherMemoryInstruction, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount, Value.hasUnspecified,
     CIL.Value.hasUnspecified]
 #print axioms vector128Store_eq_store128
 
-/-- `Vector128.StoreUnsafe(source, ref destination, offset)` is `Unsafe.Add` by `offset`
-    bytes, then the checked `store128` through the displaced reference. -/
-theorem vector128StoreAt_eq_add_store128 (offset : CIL.W64) (bits : BitVec 128)
+/-- An element offset uses `Unsafe.Add<T>` before the checked 128-bit store. -/
+theorem vector128StoreAt_eq_add_store128 (elementSize : Nat) (offset : CIL.W64) (bits : BitVec 128)
     (reference : ManagedReference) (rest : List Value) (memory : Memory) :
-    memoryInstruction (.vector128Unsafe true true)
+    memoryInstruction (.vectorUnsafe .vector128 elementSize true true)
       (.scalar (.i64 offset) :: .reference reference :: .scalar (.v128 bits) :: rest) memory =
-    (memoryInstruction (.add 1 false) (.scalar (.i64 offset) :: .reference reference :: rest)
-      memory).bind fun (added, stack) => match stack with
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .reference reference :: rest) memory).bind fun (added, stack) =>
+      match stack with
         | .reference moved :: rest =>
           memoryInstruction .store128 (.scalar (.v128 bits) :: .reference moved :: rest) added
         | _ => .error .invalidState := by
   rcases located : referenceAt reference with _ | address
-  · simp [memoryInstruction, vector128UnsafeInstruction, referenceAddInstruction,
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address 1 offset) with _ | target <;>
-    simp [memoryInstruction, vector128UnsafeInstruction, referenceAddInstruction,
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       otherMemoryInstruction, displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
       Except.bind, Pure.pure, Except.pure]
 #print axioms vector128StoreAt_eq_add_store128
+
+/-- `Vector256.LoadUnsafe(ref source)` is the checked `load256`. -/
+theorem vector256Load_eq_load256 (elementSize : Nat) (reference : ManagedReference)
+    (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize false false)
+      (.reference reference :: rest) memory =
+      memoryInstruction .load256 (.reference reference :: rest) memory := by
+  simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+    otherMemoryInstruction, unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified]
+#print axioms vector256Load_eq_load256
+
+/-- An element offset uses `Unsafe.Add<T>` before the checked 256-bit load. -/
+theorem vector256LoadAt_eq_add_load256 (elementSize : Nat) (offset : CIL.W64)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize false true)
+      (.scalar (.i64 offset) :: .reference reference :: rest) memory =
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .reference reference :: rest) memory).bind fun (added, stack) =>
+      memoryInstruction .load256 stack added := by
+  rcases located : referenceAt reference with _ | address
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
+      displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
+      Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+      referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount,
+      CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
+      Except.bind, Pure.pure, Except.pure]
+#print axioms vector256LoadAt_eq_add_load256
+
+/-- The checked store takes the vector above the reference on the stack. -/
+theorem vector256Store_eq_store256 (elementSize : Nat) (bits : BitVec 256)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize true false)
+      (.reference reference :: .scalar (.v256 bits) :: rest) memory =
+      memoryInstruction .store256 (.scalar (.v256 bits) :: .reference reference :: rest)
+        memory := by
+  simp [memoryInstruction, vectorUnsafeInstruction, otherMemoryInstruction, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount, Value.hasUnspecified,
+    CIL.Value.hasUnspecified]
+#print axioms vector256Store_eq_store256
+
+/-- An element offset uses `Unsafe.Add<T>` before the checked 256-bit store. -/
+theorem vector256StoreAt_eq_add_store256 (elementSize : Nat) (offset : CIL.W64) (bits : BitVec 256)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize true true)
+      (.scalar (.i64 offset) :: .reference reference :: .scalar (.v256 bits) :: rest) memory =
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .reference reference :: rest) memory).bind fun (added, stack) =>
+      match stack with
+        | .reference moved :: rest =>
+          memoryInstruction .store256 (.scalar (.v256 bits) :: .reference moved :: rest) added
+        | _ => .error .invalidState := by
+  rcases located : referenceAt reference with _ | address
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
+      displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
+      Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
+      otherMemoryInstruction, displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount,
+      CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
+      Except.bind, Pure.pure, Except.pure]
+#print axioms vector256StoreAt_eq_add_store256
 
 /-- A reference that forms is a valid stack value in that memory. -/
 theorem formValue_reference_valid (m : Memory) (r : ManagedReference) (value : Value)
@@ -1324,7 +1390,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
   · split at h
     · exact referenceAddInstruction_contract _ _ _ _ _ _ h
     · exact pointerTransferInstruction_contract _ _ _ _ _ _ _ h
-    · exact vector128UnsafeInstruction_contract _ _ _ _ _ _ h
+    · exact vectorUnsafeInstruction_contract _ _ _ _ _ _ _ _ h
     · exact binaryTransferInstruction_contract _ _ _ _ _ _ _ _ _ h
     · exact binaryTransferInstruction_contract _ _ _ _ _ _ _ _ _ h
     · exact singleSpanInstruction_contract _ _ _ _ _ _ h

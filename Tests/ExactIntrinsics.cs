@@ -12,6 +12,7 @@
 #:include RejectedEvidence.cs
 #:include ModelOperandChecks.cs
 #:include VectorCountChecks.cs
+#:include VectorUnsafeChecks.cs
 #:include PinnedMetadata.cs
 #:include HardwareExamples.cs
 #:include ContractVariants.cs
@@ -26,12 +27,18 @@ using Mono.Cecil.Cil;
 using X86Aes = System.Runtime.Intrinsics.X86.Aes;
 
 using Program verification = new();
+if (args is ["--vector-transfers"])
+{
+    CheckVectorUnsafe(verification);
+    return;
+}
 if (args is ["--vector-counts"])
 {
     CheckVectorCounts(verification);
     return;
 }
 CheckVectorCounts(verification);
+CheckVectorUnsafe(verification);
 Run(["lake", "build", "Tests.ExactIntrinsics", "Tests.HalfSwapContract"], verification.CheckoutPackage());
 string assembly = At("Examples/Assembly/bin/Examples.dll");
 using ModuleDefinition metadata = ModuleDefinition.ReadModule(assembly);
@@ -1537,8 +1544,8 @@ static string? VectorModel(MethodReference call)
     return call.Name switch
     {
         "op_Equality" => $".intrinsic (.vector (.equalsAll {width})) 2",
-        "LoadUnsafe" => $".memory (.vector128Unsafe false {offset})",
-        "StoreUnsafe" => $".memory (.vector128Unsafe true {offset})",
+        "LoadUnsafe" => $".memory (.vectorUnsafe .vector128 1 false {offset})",
+        "StoreUnsafe" => $".memory (.vectorUnsafe .vector128 1 true {offset})",
         "Create" when width == 512 => ".intrinsic (.vector .combine256) 2",
         "Create" when call is GenericInstanceMethod => $".memory (.marshalRead (.snapshot .vector{width}) false)",
         "Create" when call.Parameters[0].ParameterType.MetadataType == MetadataType.UInt32 =>

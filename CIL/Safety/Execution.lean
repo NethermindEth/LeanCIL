@@ -157,7 +157,7 @@ def viewOperandCount (operation : CIL.MemoryOp) : Nat :=
   | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
   | .arraySpan .. => operation.argumentCount
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..
-  | .vector128Unsafe .. | .bigMul64 _ | .divRemOut _
+  | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
   | .throwIfNull | .zeroGuard .. | .comparisonGuard ..
   | .copyBlock _ | .initBlock _

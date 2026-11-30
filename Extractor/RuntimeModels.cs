@@ -346,6 +346,12 @@ internal static class RuntimeModels
                 if (width is 128 or 256)
                 {
                     signatures.Add($"System.Int32 {vector}::get_Count()");
+                    var source = Vector(width, "!!0");
+                    foreach (var suffix in new[] { "", ",System.UIntPtr" })
+                    {
+                        signatures.Add($"{source} {owner}::LoadUnsafe<System.{element}>(!!0&{suffix})");
+                        signatures.Add($"System.Void {owner}::StoreUnsafe<System.{element}>({source},!!0&{suffix})");
+                    }
                 }
             }
             if (width == 512)
@@ -363,12 +369,6 @@ internal static class RuntimeModels
             }
             var result = Vector(width, "!!0");
             signatures.Add($"{result} {owner}::Create<System.Byte>(System.ReadOnlySpan`1<!!0>)");
-        }
-        var source = Vector(128, "!!0");
-        foreach (var suffix in new[] { "", ",System.UIntPtr" })
-        {
-            signatures.Add($"{source} {Intrinsics}.Vector128::LoadUnsafe<System.Byte>(!!0&{suffix})");
-            signatures.Add($"System.Void {Intrinsics}.Vector128::StoreUnsafe<System.Byte>({source},!!0&{suffix})");
         }
         return signatures;
     }

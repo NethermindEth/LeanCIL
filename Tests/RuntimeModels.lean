@@ -171,7 +171,8 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
-    .arrayFill element false, .bigMul64 false, .divRemOut 32, .vector128Unsafe false false,
+    .arrayFill element false, .bigMul64 false, .divRemOut 32,
+    .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
     .marshalRead (.scalar 4 false) false, .marshalWrite (.scalar 4 false) false,
     .pointerTransfer (.scalar 4 false) 4 false, .bitcastByteBool,
