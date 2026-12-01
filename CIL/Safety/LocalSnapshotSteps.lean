@@ -291,14 +291,16 @@ private def writableHomesFromDecl? (decl : LocalDecl) :
     let proof ← mkAppM ``LoopFrame.homes #[decl.toExpr]
     return some (proof, current, mkApp (mkConst ``Memory.nextIdentity) caller, slots)
   if let .const structName levels := type.getAppFn then
-    let whName := structName ++ `writableHomes
-    if (← getEnv).contains whName then
-      try
-        let app := mkAppN (mkConst whName levels) (type.getAppArgs.push decl.toExpr)
-        let appType := (← instantiateMVars (← inferType app)).consumeMData
-        if let some #[m, boundary, _, slots] := argumentsOf? appType ``WritableHomes 4 then
-          return some (app, m, boundary, slots)
-      catch _ => pure ()
+    if structName.getRoot != `CIL && structName != ``Eq && structName != ``And &&
+        structName != ``LE.le && structName != ``LT.lt then
+      let whName := structName ++ `writableHomes
+      if (← getEnv).contains whName then
+        try
+          let app := mkAppN (mkConst whName levels) (type.getAppArgs.push decl.toExpr)
+          let appType := (← instantiateMVars (← inferType app)).consumeMData
+          if let some #[m, boundary, _, slots] := argumentsOf? appType ``WritableHomes 4 then
+            return some (app, m, boundary, slots)
+        catch _ => pure ()
   return none
 
 /-- Close an existing snapshot obligation using checked facts and concrete local encodings. -/
@@ -680,7 +682,9 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
     let env ← getEnv
     let stated := declaration.type.consumeMData
     let hasCheckedHomes := match stated.getAppFn.constName? with
-      | some n => env.contains (n ++ `writableHomes)
+      | some n =>
+        n.getRoot != `CIL && n != ``Eq && n != ``And && n != ``LE.le && n != ``LT.lt &&
+          env.contains (n ++ `writableHomes)
       | none => false
     unless declaration.type.hasMVar || stated.isAppOfArity ``NumericHomes 4 ||
         stated.isAppOfArity ``CompleteWritableHomes 4 ||

@@ -965,6 +965,35 @@ elab "cil_contract_prepare_entry" "[" facts:term,* "]" : tactic => withMainConte
           (by cil_checked_side [$[$facts:term],*]) ?_
       | cil_contract_prepare_allocating [$[$facts:term],*])))
 
+open Lean Meta in
+/-- Extract the active `run` term at the head of a `WP` or existential execution goal in O(1),
+    avoiding a full traversal of the postcondition. -/
+private def headRunTerm? (target : Expr) : Option Expr :=
+  let target := target.consumeMData
+  if target.isAppOfArity ``WP 3 then
+    let exec := (target.getArg! 1).consumeMData
+    if exec.isAppOfArity ``Execution 1 then
+      match (exec.getArg! 0).consumeMData with
+      | .lam _ _ body _ =>
+        let body := body.consumeMData
+        if body.isAppOfArity ``CIL.Safety.run 8 then some body else none
+      | _ => none
+    else none
+  else
+    let rec peel : Expr → Expr
+      | .mdata _ inner => peel inner
+      | .app (.app (.const ``Exists _) _) (.lam _ _ body _) => peel body
+      | other => other
+    let body := (peel target).consumeMData
+    let eqTerm := match body.getAppFnArgs with
+      | (``And, #[lhs, _]) => lhs.consumeMData
+      | _ => body
+    match eqTerm.eq? with
+    | some (_, lhs, _) =>
+      let head := lhs.consumeMData
+      if head.isAppOfArity ``CIL.Safety.run 8 then some head else none
+    | none => none
+
 open Lean Elab Tactic Meta in
 /-- Reduce the program counter of the active `run` in the goal when it is closed arithmetic or a
     decidable `ite`/`dite` (such as `if ¬ 1#32 = 0#32 then 20 else 14` or `if ¬ True then ...`
@@ -974,7 +1003,7 @@ def foldActiveRunPc : TacticM Unit := do
   withMainContext do
     let goal ← getMainGoal
     let target ← instantiateMVars (← goal.getType)
-    let some execution := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return
+    let some execution := headRunTerm? target | return
     let some counter := argument? execution 3 | return
     if counter.hasLooseBVars || (← getNatValue? counter).isSome then return
     if let some value ← (Lean.Meta.evalNat counter).run then
@@ -1257,7 +1286,8 @@ private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) :=
         rawHead.isConstOf `CIL.Safety.ValidCall ||
         rawHead.isConstOf ``Memory.WellFormed ||
         rawHead.isConstOf ``Eq then
-      if ← goal.assumptionCore then continue
+      -- Defer to `closeConjunctByHead` instead of running unfiltered `assumptionCore`, which
+      -- would unfold `read`/`access` equalities against unrelated hypotheses.
       out := out ++ [goal]
       continue
     if ← goal.assumptionCore then continue
@@ -1294,6 +1324,14 @@ private def closeConjunctByHead (mvar : MVarId) : MetaM Bool :=
     let targetHead? := match target.eq? with
       | some (_, lhs, _) => lhs.consumeMData.getAppFn.constName?
       | none => target.getAppFn.constName?
+    let targetMemRef? : Option (Expr × Expr) := match target.eq? with
+      | some (_, lhs, _) =>
+        let l := lhs.consumeMData
+        if l.isAppOfArity ``CIL.Safety.read 4 || l.isAppOfArity ``CIL.Safety.access 5 ||
+            l.isAppOfArity ``CIL.Safety.form 2 then
+          some (l.getAppArgs[0]!, l.getAppArgs[1]!)
+        else none
+      | none => none
     for decl in ← getLCtx do
       if decl.isImplementationDetail then continue
       let dType := (← instantiateMVars decl.type).consumeMData
@@ -1302,6 +1340,20 @@ private def closeConjunctByHead (mvar : MVarId) : MetaM Bool :=
         | none => dType.getAppFn.constName?
       if targetHead?.isSome && dHead?.isSome && targetHead? != dHead? then
         continue
+      if let some (tMem, tRef) := targetMemRef? then
+        let some (_, dlhs, _) := dType.eq? | continue
+        let dl := dlhs.consumeMData
+        if dl.getAppNumArgs < 2 then continue
+        let dMem := dl.getAppArgs[0]!.consumeMData
+        let dRef := dl.getAppArgs[1]!.consumeMData
+        let tMemC := tMem.consumeMData
+        let tRefC := tRef.consumeMData
+        -- Reject distinct non-let memory or reference variables before `isDefEq`, so `read`,
+        -- `access`, and `form` never unfold against unrelated operations.
+        if tMemC.isFVar && dMem.isFVar && tMemC != dMem &&
+            !(← tMemC.fvarId!.isLetVar) && !(← dMem.fvarId!.isLetVar) then continue
+        if tRefC.isFVar && dRef.isFVar && tRefC != dRef &&
+            !(← tRefC.fvarId!.isLetVar) && !(← dRef.fvarId!.isLetVar) then continue
       let saved ← saveState
       if ← isDefEq dType target then
         mvar.assign decl.toExpr
@@ -1573,11 +1625,20 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
               argumentsOf? lhs ``CIL.Safety.access 5 then
             if (← getNatValue? (← whnf alignExpr)) == some 1 then
               let isWrite := (← whnf writingExpr).isConstOf ``Bool.true
-              let (formedAt, enterSetups, belowEdges) ← collectMemoryContext
-              let mut formedAtMem? : Option Expr := none
-              for (fMem, fProof) in formedAt do
-                if ← withNewMCtxDepth (isDefEq fMem mem) then formedAtMem? := some fProof; break
               let widthNat? ← getNatValue? (← whnf widthExpr)
+              let memCtxCache ← IO.mkRef
+                (none : Option (Array (Expr × Expr) × Array (Expr × Expr × Expr) ×
+                  Array (Expr × Expr × Expr × Expr)))
+              let getMemCtx := do
+                if let some cached ← memCtxCache.get then return cached
+                let computed ← collectMemoryContext
+                memCtxCache.set (some computed)
+                return computed
+              let getFormedAtMem := do
+                let (formedAt, _, _) ← getMemCtx
+                for (fMem, fProof) in formedAt do
+                  if ← withNewMCtxDepth (isDefEq fMem mem) then return some fProof
+                return none
               if !isWrite then
                 -- `read_access` for readable access (exact or sliced from a wider read).
                 for decl in ← getLCtx do
@@ -1593,114 +1654,101 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                               (← withNewMCtxDepth (isDefEq rWidth widthExpr)) then
                             mvar.assign (← mkAppM ``CIL.Safety.read_access #[decl.toExpr])
                             return true
-                          if let (some formedProof, some wNat) := (formedAtMem?, widthNat?) then
+                          if let some wNat := widthNat? then
                             if let some (deltaExpr, isExactRef) ← matchViewOffset rRef ref then
                               if let (some deltaNat, some rwNat) :=
                                   (← getNatValue? (← whnf deltaExpr),
                                    ← getNatValue? (← whnf rWidth)) then
                                 if 0 < wNat && deltaNat + wNat ≤ rwNat then
-                                  let savedTry ← saveState
-                                  try
-                                    let fT ← Term.exprToSyntax formedProof
-                                    let rT ← Term.exprToSyntax decl.toExpr
-                                    let wT := Syntax.mkNumLit (toString wNat)
-                                    let slicedT ← if isExactRef && deltaNat == 0 then
-                                      pure (Syntax.mkApp
-                                        (mkCIdent ``CIL.Safety.read_slice_bytes_zero)
-                                        #[fT, rT, wT,
-                                          ← `(by (try dsimp only); first | decide | omega),
-                                          ← `(by (try dsimp only); first | decide | omega)])
-                                    else
-                                      let dT := Syntax.mkNumLit (toString deltaNat)
-                                      pure (Syntax.mkApp (mkCIdent ``CIL.Safety.read_slice_bytes)
-                                        #[fT, rT, dT, wT,
-                                          ← `(by (try dsimp only); first | decide | omega),
-                                          ← `(by (try dsimp only); first | decide | omega)])
-                                    let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
-                                      Term.elabTerm (← `(CIL.Safety.read_access $slicedT))
-                                        (some target)
-                                    let proof ← instantiateMVars proof
-                                    unless proof.hasMVar do
-                                      mvar.assign proof
-                                      return true
-                                    savedTry.restore
-                                  catch _ => savedTry.restore
+                                  if let some formedProof ← getFormedAtMem then
+                                    let savedTry ← saveState
+                                    try
+                                      let fT ← Term.exprToSyntax formedProof
+                                      let rT ← Term.exprToSyntax decl.toExpr
+                                      let wT := Syntax.mkNumLit (toString wNat)
+                                      let slicedT ← if isExactRef && deltaNat == 0 then
+                                        pure (Syntax.mkApp
+                                          (mkCIdent ``CIL.Safety.read_slice_bytes_zero)
+                                          #[fT, rT, wT,
+                                            ← `(by (try dsimp only); first | decide | omega),
+                                            ← `(by (try dsimp only); first | decide | omega)])
+                                      else
+                                        let dT := Syntax.mkNumLit (toString deltaNat)
+                                        pure (Syntax.mkApp (mkCIdent ``CIL.Safety.read_slice_bytes)
+                                          #[fT, rT, dT, wT,
+                                            ← `(by (try dsimp only); first | decide | omega),
+                                            ← `(by (try dsimp only); first | decide | omega)])
+                                      let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                                        Term.elabTerm (← `(CIL.Safety.read_access $slicedT))
+                                          (some target)
+                                      let proof ← instantiateMVars proof
+                                      unless proof.hasMVar do
+                                        mvar.assign proof
+                                        return true
+                                      savedTry.restore
+                                    catch _ => savedTry.restore
                 return false
-              -- Writable access: check `ValidCall` outputs (direct or transported) and homes.
-              let mut validAtMem : Array (Expr × Expr) := #[]
+              -- Writable access: try direct `ValidCall` outputs and matching writable homes first,
+              -- computing `collectMemoryContext` lazily only when transport or slicing is needed.
+              let mut directValids : Array (Expr × Expr) := #[]
+              let mut earlierValids : Array (Expr × Expr × Expr) := #[]
               for decl in ← getLCtx do
                 if decl.isImplementationDetail then continue
                 let dt := (← instantiateMVars decl.type).consumeMData
                 if let some #[vMem, _, outputs] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
                   if ← withNewMCtxDepth (isDefEq vMem mem) then
-                    validAtMem := validAtMem.push (decl.toExpr, outputs)
+                    directValids := directValids.push (decl.toExpr, outputs)
                   else
-                    let mut carried? : Option Expr := none
-                    if env.contains `CIL.Safety.ValidCall.after_enterFrame then
-                      for (caller, entered, setupProof) in enterSetups do
-                        if (← withNewMCtxDepth (isDefEq caller vMem)) &&
-                            (← withNewMCtxDepth (isDefEq entered mem)) then
-                          try
-                            carried? := some (← mkAppM `CIL.Safety.ValidCall.after_enterFrame
-                              #[decl.toExpr, setupProof])
-                            break
-                          catch _ => pure ()
-                    if carried?.isNone && env.contains `CIL.Safety.ValidCall.after_memoryBelow then
-                      if let some formedProof := formedAtMem? then
-                        let srcNext := mkApp (mkConst ``Memory.nextIdentity) vMem
-                        if let some belowProof ←
-                            chainPreconditionBelow belowEdges srcNext vMem mem then
-                          try
-                            carried? := some (← mkAppM `CIL.Safety.ValidCall.after_memoryBelow
-                              #[decl.toExpr, belowProof, formedProof])
-                          catch _ => pure ()
-                    if let some carried := carried? then
-                      validAtMem := validAtMem.push (carried, outputs)
-              for (vProof, outputs) in validAtMem do
-                for (pos, view) in ← listEntries outputs do
-                  let viewW ← whnf view
-                  let some #[viewed, viewWidthExpr] :=
-                    argumentsOf? viewW `CIL.Safety.ArgumentView.mk 2 | continue
-                  let some (deltaExpr, isExactRef) ← matchViewOffset viewed ref | continue
-                  let some deltaNat ← getNatValue? (← whnf deltaExpr) | continue
-                  let savedTry ← saveState
-                  try
-                    let callT ← Term.exprToSyntax vProof
-                    let viewT ← Term.exprToSyntax viewW
-                    let memT ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
-                    if isExactRef && (← withNewMCtxDepth (isDefEq viewWidthExpr widthExpr)) then
-                      let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
-                        (← `(CIL.Safety.ValidCall.writable $callT $viewT $memT)) (some target)
-                      let proof ← instantiateMVars proof
-                      unless proof.hasMVar do
-                        mvar.assign proof
-                        return true
-                    if let some wNat := widthNat? then
-                      if let some vwNat ← getNatValue? (← whnf viewWidthExpr) then
-                        if 0 < wNat && deltaNat + wNat ≤ vwNat then
-                          let wT := Syntax.mkNumLit (toString wNat)
-                          let proofT ← if isExactRef && deltaNat == 0 &&
-                              env.contains `CIL.Safety.ValidCall.output_slice_zero then
-                            pure (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_slice_zero)
-                              #[callT, viewT, memT, wT,
-                                ← `(by (try dsimp only); first | decide | omega),
-                                ← `(by (try dsimp only); first | decide | omega)])
-                          else if env.contains `CIL.Safety.ValidCall.output_slice then
-                            let dT := Syntax.mkNumLit (toString deltaNat)
-                            pure (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_slice)
-                              #[callT, viewT, memT, dT, wT,
-                                ← `(by (try dsimp only); first | decide | omega),
-                                ← `(by (try dsimp only); first | decide | omega)])
-                          else throwError "No output_slice lemma"
-                          let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
-                            Term.elabTerm proofT (some target)
-                          let proof ← instantiateMVars proof
-                          unless proof.hasMVar do
-                            mvar.assign proof
-                            return true
-                    savedTry.restore
-                  catch _ => savedTry.restore
-              -- Writable homes (exact or sliced) and wider raw writable `access` hypotheses.
+                    earlierValids := earlierValids.push (decl.toExpr, vMem, outputs)
+              let tryValidCalls (valids : Array (Expr × Expr)) : TacticM Bool := do
+                for (vProof, outputs) in valids do
+                  for (pos, view) in ← listEntries outputs do
+                    let viewW ← whnf view
+                    let some #[viewed, viewWidthExpr] :=
+                      argumentsOf? viewW `CIL.Safety.ArgumentView.mk 2 | continue
+                    let some (deltaExpr, isExactRef) ← matchViewOffset viewed ref | continue
+                    let some deltaNat ← getNatValue? (← whnf deltaExpr) | continue
+                    let savedTry ← saveState
+                    try
+                      let callT ← Term.exprToSyntax vProof
+                      let viewT ← Term.exprToSyntax viewW
+                      let memT ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
+                      if isExactRef && (← withNewMCtxDepth (isDefEq viewWidthExpr widthExpr)) then
+                        let proof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                          (← `(CIL.Safety.ValidCall.writable $callT $viewT $memT)) (some target)
+                        let proof ← instantiateMVars proof
+                        unless proof.hasMVar do
+                          mvar.assign proof
+                          return true
+                      if let some wNat := widthNat? then
+                        if let some vwNat ← getNatValue? (← whnf viewWidthExpr) then
+                          if 0 < wNat && deltaNat + wNat ≤ vwNat then
+                            let wT := Syntax.mkNumLit (toString wNat)
+                            let proofT ← if isExactRef && deltaNat == 0 &&
+                                env.contains `CIL.Safety.ValidCall.output_slice_zero then
+                              pure (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_slice_zero)
+                                #[callT, viewT, memT, wT,
+                                  ← `(by (try dsimp only); first | decide | omega),
+                                  ← `(by (try dsimp only); first | decide | omega)])
+                            else if env.contains `CIL.Safety.ValidCall.output_slice then
+                              let dT := Syntax.mkNumLit (toString deltaNat)
+                              pure (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_slice)
+                                #[callT, viewT, memT, dT, wT,
+                                  ← `(by (try dsimp only); first | decide | omega),
+                                  ← `(by (try dsimp only); first | decide | omega)])
+                            else throwError "No output_slice lemma"
+                            let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                              Term.elabTerm proofT (some target)
+                            let proof ← instantiateMVars proof
+                            unless proof.hasMVar do
+                              mvar.assign proof
+                              return true
+                      savedTry.restore
+                    catch _ => savedTry.restore
+                return false
+              if ← tryValidCalls directValids then return true
+              -- Writable homes (match reference offset BEFORE elaborating `writable_at`) and wider
+              -- raw writable `access` hypotheses.
               let trySliceWrite (baseRef baseWidthExpr baseAcc : Expr) : TacticM Bool := do
                 let some (deltaExpr, isExactRef) ← matchViewOffset baseRef ref | return false
                 let some deltaNat ← getNatValue? (← whnf deltaExpr) | return false
@@ -1708,9 +1756,10 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                   if ← isDefEq (← inferType baseAcc) target then
                     mvar.assign baseAcc
                     return true
-                let (some formedProof, some wNat) := (formedAtMem?, widthNat?) | return false
+                let some wNat := widthNat? | return false
                 let some bwNat ← getNatValue? (← whnf baseWidthExpr) | return false
                 unless 0 < wNat && deltaNat + wNat ≤ bwNat do return false
+                let some formedProof ← getFormedAtMem | return false
                 let savedTry ← saveState
                 try
                   let fT ← Term.exprToSyntax formedProof
@@ -1744,6 +1793,8 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                     for (slotIdx, slot) in ← listEntries slots do
                       let some #[kindExpr, homeRef] :=
                         argumentsOf? (← whnf slot) ``LocalSlot.bytes 2 | continue
+                      -- Check offset match before elaborating `WritableHomes.writable_at`.
+                      if (← matchViewOffset homeRef ref).isNone then continue
                       let savedTry ← saveState
                       try
                         let whT ← Term.exprToSyntax whProof
@@ -1765,6 +1816,33 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                           (← getNatValue? (← whnf aAlign)) == some 1 &&
                           (← whnf aWr).isConstOf ``Bool.true then
                         if ← trySliceWrite aRef aWidth decl.toExpr then return true
+              -- Finally transport earlier `ValidCall`s via `enterFrame` or `MemoryBelow`.
+              if !earlierValids.isEmpty then
+                let (_, enterSetups, belowEdges) ← getMemCtx
+                let mut transported : Array (Expr × Expr) := #[]
+                for (vDecl, vMem, outputs) in earlierValids do
+                  let mut carried? : Option Expr := none
+                  if env.contains `CIL.Safety.ValidCall.after_enterFrame then
+                    for (caller, entered, setupProof) in enterSetups do
+                      if (← withNewMCtxDepth (isDefEq caller vMem)) &&
+                          (← withNewMCtxDepth (isDefEq entered mem)) then
+                        try
+                          carried? := some (← mkAppM `CIL.Safety.ValidCall.after_enterFrame
+                            #[vDecl, setupProof])
+                          break
+                        catch _ => pure ()
+                  if carried?.isNone && env.contains `CIL.Safety.ValidCall.after_memoryBelow then
+                    if let some formedProof ← getFormedAtMem then
+                      let srcNext := mkApp (mkConst ``Memory.nextIdentity) vMem
+                      if let some belowProof ←
+                          chainPreconditionBelow belowEdges srcNext vMem mem then
+                        try
+                          carried? := some (← mkAppM `CIL.Safety.ValidCall.after_memoryBelow
+                            #[vDecl, belowProof, formedProof])
+                        catch _ => pure ()
+                  if let some carried := carried? then
+                    transported := transported.push (carried, outputs)
+                if ← tryValidCalls transported then return true
       saved.restore
       return false
   catch _ =>
@@ -1791,6 +1869,8 @@ private def closeValidCallGoal (mvar : MVarId) : TacticM Bool := do
       for (fMem, fProof) in formedAt do
         if ← withNewMCtxDepth (isDefEq fMem mem) then formed? := some fProof; break
       let some formedProof := formed? | return false
+      let inItems ← listEntries inputsExpr
+      let outItems ← listEntries outputsExpr
       let mut reads : Array (Expr × Expr × Expr × Expr) := #[]
       let mut earlierReads : Array (Expr × Expr × Expr × Expr × Expr) := #[]
       let mut writes : Array (Expr × Expr × Expr) := #[]
@@ -1806,8 +1886,8 @@ private def closeValidCallGoal (mvar : MVarId) : TacticM Bool := do
             validCalls := validCalls.push (decl.toExpr, inEntries, outEntries)
           else
             earlierValidCalls := earlierValidCalls.push (decl.toExpr, vMem, vIn, vOut)
-        -- Collect writable local homes at `mem`.
-        if env.contains `CIL.Safety.WritableHomes.writable_at then
+        -- Only elaborate `WritableHomes.writable_at` when `outputsExpr` is nonempty.
+        if !outItems.isEmpty && env.contains `CIL.Safety.WritableHomes.writable_at then
           if let some (whProof, slots) ← writableHomesAt? decl mem then
             for (slotIdx, slot) in ← listEntries slots do
               let some #[kindExpr, homeRef] :=
@@ -1903,8 +1983,6 @@ private def closeValidCallGoal (mvar : MVarId) : TacticM Bool := do
             let transported ← mkEqTrans eqRead rDecl
             reads := reads.push (rRef, rWidth, bytes, transported)
           catch _ => savedT.restore
-      let inItems ← listEntries inputsExpr
-      let outItems ← listEntries outputsExpr
       let formedTerm ← Term.exprToSyntax formedProof
       let mut inWitnesses : Array Term := #[]
       for (_, item) in inItems do
@@ -2160,7 +2238,18 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                     if ← closeConjunctByHead curGoal then continue
                     if ← closeValidCallGoal curGoal then continue
                     if ← closePreconditionConjunct curGoal then continue
-                    if hadGhostMVar then
+                    let curTy := (← instantiateMVars (← curGoal.getType)).consumeMData
+                    let isCheckedMemEq := match curTy.eq? with
+                      | some (_, lhs, _) =>
+                        let l := lhs.consumeMData
+                        l.isAppOfArity ``CIL.Safety.read 4 ||
+                        l.isAppOfArity ``CIL.Safety.access 5 ||
+                        l.isAppOfArity ``CIL.Safety.form 2
+                      | none => false
+                    if hadGhostMVar && isCheckedMemEq then
+                      if facts.isEmpty then throwError "Checked memory precondition remained open"
+                      evalTactic (← `(tactic| (simp [$[$facts:term],*]; done)))
+                    else if hadGhostMVar then
                       evalTactic (← `(tactic| (
                         first | assumption | trivial | rfl | (simp [$[$facts:term],*]; done))))
                     else
@@ -2218,13 +2307,26 @@ elab_rules : tactic
         try cilContractChild methodFound instructionFound facts
         catch firstErr =>
           saved.restore
-          -- Fallback: derive missing `form memory r = .ok r` for stack reference arguments from
-          -- local hypotheses (`form`, `read`, `access`, `WritableHomes`, `LoopFrame`, etc.).
+          -- Fallback: derive missing `form memory r = .ok r` for stack reference arguments that
+          -- are NOT already supplied in `facts`, so calls failing on ghost preconditions do not
+          -- pay a redundant `cilContractApply` retry.
           let mut extraForms : Array Term := #[]
-          if let some runApp := (← instantiateMVars (← getMainTarget)).find?
-              (·.isAppOfArity ``CIL.Safety.run 8) then
+          if let some runApp := headRunTerm? (← instantiateMVars (← getMainTarget)) then
             let stackExpr := runApp.getAppArgs[6]!
             let memory := runApp.getAppArgs[7]!
+            let mut suppliedForms : Array Expr := #[]
+            for f in facts do
+              let savedF ← saveState
+              try
+                let fExpr ← Term.withoutErrToSorry <| Term.elabTerm f none
+                let fType := (← instantiateMVars (← inferType fExpr)).consumeMData
+                if let some (_, lhs, rhs) := fType.eq? then
+                  if let some #[m, r] := argumentsOf? lhs ``CIL.Safety.form 2 then
+                    if (← withNewMCtxDepth (isDefEq m memory)) &&
+                        (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+                      suppliedForms := suppliedForms.push r
+              catch _ => pure ()
+              savedF.restore
             let stackEntries ← try listEntries stackExpr catch _ => pure #[]
             for (_, val) in stackEntries do
               let valW ← whnf val
@@ -2234,6 +2336,9 @@ elab_rules : tactic
               let some addrExpr := addrOpt? | continue
               let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
                 | continue
+              let alreadySupplied ← suppliedForms.anyM fun sr =>
+                withNewMCtxDepth (isDefEq sr refExpr)
+              if alreadySupplied then continue
               let mut hit? : Option Expr := none
               for d in ← getLCtx do
                 if d.isImplementationDetail then continue
@@ -2247,6 +2352,7 @@ elab_rules : tactic
                 hit? ← deriveFormFromContext memory refExpr
               if let some fp := hit? then
                 extraForms := extraForms.push (← Term.exprToSyntax fp)
+                suppliedForms := suppliedForms.push refExpr
           if extraForms.isEmpty then throw firstErr
           cilContractApply methodFound instructionFound (facts ++ extraForms)
       return
