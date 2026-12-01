@@ -18,6 +18,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | Audit a Lean library's theorems | [Library audits](#library-audits) |
 | Publish contracts for callers in other assemblies | [Publishing verified contracts](#publishing-verified-contracts) |
 | Verify a caller against published contracts | [Published contract imports](#published-contract-imports) |
+| Write consumer proofs with `bind_entry`, static spans and snapshot walks | [Consumer proof API conventions](#consumer-proof-api-conventions) |
 
 ## Run a proof catalog
 
@@ -1074,3 +1075,28 @@ the target program. Transitive graph implementation changes conservatively inval
 reuse. Initialization premises propagate through these conditional exports as the
 [sidecar schema](CONTRACT-INTERFACES.md#sidecar-schema-1) describes. Constructor-initialized
 field values cannot be exported.
+
+## Consumer proof API conventions
+
+Consumer proof packages targeting current LeanCIL follow four conventions that avoid brittle
+boilerplate and name clashes:
+
+- **`bind_entry` `Checked` theorems**: `bind_entry ... allocating` emits derived theorems
+  `Checked.wellFormed`, `Checked.staticWorld`, `Checked.writableHomes`, and `Checked.completeHomes`
+  alongside `setup`, `entryMemory`, and `frame` ([binding reference](PROOFS-BINDING.md)). Use
+  `enter.staticWorld valid.wellFormed world` rather than applying `enterFrame_preserves_static_world`
+  directly to `enter.setup`. Both snapshot and loop stepping discover `WritableHomes` and
+  `WellFormed` directly from `LoopFrame` and `Checked` hypotheses.
+- **Null-reference local initialization**: `CIL.Safety.makeLocal_reference_null` is provided by
+  `CIL.Safety`; remove any consumer-defined lemma with the same name under `open CIL.Safety`.
+- **Static byte-span getters**: `newobj ReadOnlySpan<byte>(void*, int)` returns a read-only
+  `.bufferSpan` view (`writable := false`), and `MemoryMarshal.GetReference` on it returns a
+  `.readOnlyReference` whose read-only restriction is preserved across `Unsafe.As` and `Unsafe.AsRef`.
+  State getter contracts over `.bufferSpan` with `SpanView.validate`, proved via
+  `StaticBindingValid.spanView_validate`, `SpanView.validate_of_access`, or
+  `SpanView.validate_of_read`. `cil_contract_steps` steps `ldsflda`, `newobj ReadOnlySpan<byte>`,
+  and `ret` automatically when `StaticWorldValid` and `WellFormed` are in scope.
+- **Carried-fact shadowing in snapshot walks**: `cil_contract_steps (snapshots := ..)` and
+  `cil_contract_prepare_allocating` restate `ValidCall` and `StaticWorldValid` under their original
+  names at each later memory, shadowing the entry-memory hypotheses. Extract any entry-memory facts
+  required after stepping (such as `memory.WellFormed`) before running the walk.
