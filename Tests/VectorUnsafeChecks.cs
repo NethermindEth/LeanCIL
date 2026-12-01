@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Text;
@@ -25,9 +26,11 @@ partial class Program
         new("Int64", typeof(long), 8), new("UInt64", typeof(ulong), 8)
     ];
 
-    static TransferCase[] TransferCases(int size, bool offset) => !offset ? [new(size, 0, size)] :
-        size == 1 ? [new(0, 3, 3), new(1, ulong.MaxValue, 0)] :
-        [new(0, 3, 3 * size), new(size, ulong.MaxValue, 0), new(0, ulong.MaxValue / (ulong)size + 2, size)];
+    static TransferCase[] TransferCases(int size, bool offset) => !offset ?
+        [new(size, 0, size), new(size + 1, 0, size + 1)] :
+        size == 1 ? [new(0, 3, 3), new(1, 0, 1), new(1, ulong.MaxValue, 0)] :
+        [new(0, 3, 3 * size), new(1, 0, 1), new(1, 1, size + 1),
+            new(size, ulong.MaxValue, 0), new(0, ulong.MaxValue / (ulong)size + 2, size)];
 
     static byte[] TransferInput() => Enumerable.Range(0, 96).Select(index => (byte)(index * 37 + 11)).ToArray();
     static byte[] TransferPayload(int width) =>
@@ -180,7 +183,7 @@ partial class Program
                         var expected = bytes.ToArray();
                         var payload = TransferPayload(width);
                         var actual = new byte[width / 8];
-                        ref var reference = ref MemoryMarshal.Cast<byte, T>(bytes)[sample.Reference / element.Size];
+                        ref var reference = ref Unsafe.As<byte, T>(ref bytes[sample.Reference]);
                         if (store)
                         {
                             payload.CopyTo(expected, sample.Destination);
@@ -238,7 +241,7 @@ partial class Program
                 }
             }
         }
-        Console.WriteLine($"PASS host vector transfers and native offset wrapping: {element.Name}");
+        Console.WriteLine($"PASS host vector transfers, unaligned references and native wrapping: {element.Name}");
     }
 
     static string TransferProof(int width, int size, bool store, bool offset)
@@ -284,7 +287,7 @@ partial class Program
                   .ok ([{{string.Join(", ", expected)}}], {{result}})
                 """);
         }
-        proof.AppendLine("/-- Ordinary, negative native and scaled wrapping offsets match independent byte slices. -/");
+        proof.AppendLine("/-- Unaligned references and native wrapping offsets match independent byte slices. -/");
         proof.AppendLine("theorem correctness :");
         proof.AppendLine(string.Join(" ∧\n", statements.Select(statement => "    " + statement.Replace("\n", "\n    "))));
         proof.AppendLine("    := by");
