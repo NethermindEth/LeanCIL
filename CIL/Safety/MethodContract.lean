@@ -1350,10 +1350,10 @@ private def closeConjunctByHead (mvar : MVarId) : MetaM Bool :=
         let tRefC := tRef.consumeMData
         -- Reject distinct non-let memory or reference variables before `isDefEq`, so `read`,
         -- `access`, and `form` never unfold against unrelated operations.
-        if tMemC.isFVar && dMem.isFVar && tMemC != dMem &&
-            !(← tMemC.fvarId!.isLetVar) && !(← dMem.fvarId!.isLetVar) then continue
-        if tRefC.isFVar && dRef.isFVar && tRefC != dRef &&
-            !(← tRefC.fvarId!.isLetVar) && !(← dRef.fvarId!.isLetVar) then continue
+        if tMemC.isFVar && dMem.isFVar && tMemC != dMem then
+          if !(← tMemC.fvarId!.isLetVar) && !(← dMem.fvarId!.isLetVar) then continue
+        if tRefC.isFVar && dRef.isFVar && tRefC != dRef then
+          if !(← tRefC.fvarId!.isLetVar) && !(← dRef.fvarId!.isLetVar) then continue
       let saved ← saveState
       if ← isDefEq dType target then
         mvar.assign decl.toExpr
