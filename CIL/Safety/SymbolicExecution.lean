@@ -829,14 +829,15 @@ elab_rules : tactic
       e.isConstOf ``BitVec || e.isConstOf ``ite || e.isConstOf ``dite).isSome
     if hasBitVecBranch then
       evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
-        bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, Bool.not_true, Bool.not_false,
+        bne_iff_ne, ne_eq, not_true_eq_false, not_false_eq_true, Bool.false_eq_true,
+        Bool.not_true, Bool.not_false,
         BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
         BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE, ite_true, ite_false,
         ↓reduceIte, $[$facts:term],*]))
     else
       evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd, Nat.reduceMul,
-        bne_iff_ne, ne_eq, not_false_eq_true, Bool.false_eq_true, ite_true, ite_false,
-        ↓reduceIte, $[$facts:term],*]))
+        bne_iff_ne, ne_eq, not_true_eq_false, not_false_eq_true, Bool.false_eq_true,
+        ite_true, ite_false, ↓reduceIte, $[$facts:term],*]))
     pruneSolvedGoals
     if (← getGoals).isEmpty then return
     -- No instruction is fetched at a branch the facts left undecided; evaluating the lookup
@@ -2590,10 +2591,11 @@ private def chainMemoryBelow (edges : Array (Expr × Expr × Expr × Expr))
   return none
 
 open Lean Elab Tactic Meta in
-/-- Derive `form memory targetRef = .ok targetRef` from a `read`, `access`, or nonempty
-    `SpanView.validate` hypothesis in `lctx` (including earlier memories connected via
-    `EntryMemory` / `MemoryBelow`). -/
-private def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
+/-- Derive `form memory targetRef = .ok targetRef` from a `read`, `access`, nonempty
+    `SpanView.validate`, or writable local home (`WritableHomes`, `CompleteWritableHomes`,
+    `LoopFrame.homes`, `Checked.writableHomes`) in `lctx` (including earlier memories connected
+    via `EntryMemory` / `MemoryBelow`). -/
+def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
     withMainContext do
   let env ← getEnv
   let mut belowEdges : Array (Expr × Expr × Expr × Expr) := #[]
@@ -2607,6 +2609,10 @@ private def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Ex
     else if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
       formedAt := formedAt.push (callMem, mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
         callMem inputs outputs decl.toExpr)
+    else if let some #[_, _, fMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
+      if env.contains `CIL.Safety.LoopFrame.wellFormed then
+        formedAt := formedAt.push (fMem,
+          ← mkAppM `CIL.Safety.LoopFrame.wellFormed #[decl.toExpr])
     else if let some #[srcMem, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
       if env.contains `CIL.Safety.EntryMemory.wellFormed then
         formedAt := formedAt.push (entryMem,
@@ -2632,6 +2638,54 @@ private def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Ex
                 belowEdges := belowEdges.push
                   (mkApp (mkConst ``Memory.nextIdentity) srcMem, srcMem, entryMem, kept)
           catch _ => pure ()
+    if env.contains `CIL.Safety.WritableHomes.writable_at &&
+        env.contains `CIL.Safety.access_reference_valid then
+      let homes? : Option (Expr × Expr) ←
+        if let some #[hMem, _, _, slots] := argumentsOf? type `CIL.Safety.WritableHomes 4 then
+          if ← withNewMCtxDepth (isDefEq hMem memory) then pure (some (decl.toExpr, slots))
+          else pure none
+        else if let some #[hMem, _, _, slots] :=
+            argumentsOf? type `CIL.Safety.CompleteWritableHomes 4 then
+          if (← withNewMCtxDepth (isDefEq hMem memory)) &&
+              env.contains `CIL.Safety.CompleteWritableHomes.writable then
+            pure (some (← mkAppM `CIL.Safety.CompleteWritableHomes.writable #[decl.toExpr], slots))
+          else pure none
+        else if let some #[_, _, fMem, _, slots, _] :=
+            argumentsOf? type `CIL.Safety.LoopFrame 6 then
+          if (← withNewMCtxDepth (isDefEq fMem memory)) &&
+              env.contains `CIL.Safety.LoopFrame.homes then
+            pure (some (← mkAppM `CIL.Safety.LoopFrame.homes #[decl.toExpr], slots))
+          else pure none
+        else if let .const structName levels := type.getAppFn then
+          let whName := structName ++ `writableHomes
+          if env.contains whName then
+            try
+              let app := mkAppN (mkConst whName levels) (type.getAppArgs.push decl.toExpr)
+              let appType := (← instantiateMVars (← inferType app)).consumeMData
+              if let some #[hMem, _, _, slots] :=
+                  argumentsOf? appType `CIL.Safety.WritableHomes 4 then
+                if ← withNewMCtxDepth (isDefEq hMem memory) then pure (some (app, slots))
+                else pure none
+              else pure none
+            catch _ => pure none
+          else pure none
+        else pure none
+      if let some (whProof, slots) := homes? then
+        for (slotIdx, slot) in ← listEntries slots do
+          let some #[_, homeRef] := argumentsOf? (← whnf slot) ``LocalSlot.bytes 2 | continue
+          if ← withNewMCtxDepth (isDefEq homeRef targetRef) then
+            let savedH ← saveState
+            try
+              let whT ← Term.exprToSyntax whProof
+              let slotEqT ← `(show _[$(quote slotIdx)]? = some _ from rfl)
+              let accProof ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                (← `($(mkCIdent `CIL.Safety.WritableHomes.writable_at) $whT $slotEqT)) none
+              let accProof ← instantiateMVars accProof
+              unless accProof.hasMVar do
+                return some (← mkAppOptM `CIL.Safety.access_reference_valid
+                  #[none, none, none, none, none, some accProof])
+            catch _ => pure ()
+            savedH.restore
     if let some (_, lhs, rhs) := type.eq? then
       let lhs := lhs.consumeMData
       if let some #[rMem, rRef, rWidth, _] := argumentsOf? lhs ``CIL.Safety.read 4 then

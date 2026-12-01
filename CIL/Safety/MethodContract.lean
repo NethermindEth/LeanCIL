@@ -844,9 +844,10 @@ theorem invoke_exists_of_mixed_entry {program : CIL.Program} {method : Nat} {bod
 #print axioms invoke_exists_of_mixed_entry
 
 open Lean Elab Tactic Meta in
-/-- Closes a `Memory.WellFormed` goal from a local hypothesis or a `ValidCall` / `EntryMemory`
-    hypothesis in scope without requiring those modules to be imported here. -/
+/-- Closes a `Memory.WellFormed` goal from a local hypothesis or a `ValidCall`, `EntryMemory`,
+    `LoopFrame`, or `Checked.entryMemory` hypothesis in scope. -/
 elab "cil_well_formed_side" : tactic => withMainContext do
+  let env ← getEnv
   let target ← instantiateMVars (← getMainTarget)
   let some #[memory] := argumentsOf? target ``Memory.WellFormed 1
     | throwError "Expected a Memory.WellFormed goal"
@@ -866,6 +867,24 @@ elab "cil_well_formed_side" : tactic => withMainContext do
         let proj ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr]
         (← getMainGoal).assign proj
         return
+    if let some #[_, _, fMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
+      if (← isDefEq fMem memory) && env.contains `CIL.Safety.LoopFrame.wellFormed then
+        let proj ← mkAppM `CIL.Safety.LoopFrame.wellFormed #[declaration.toExpr]
+        (← getMainGoal).assign proj
+        return
+    if let .const structName _ := type.getAppFn then
+      if let some info := getStructureInfo? env structName then
+        if info.fieldNames.contains `entryMemory && env.contains `CIL.Safety.EntryMemory.wellFormed
+            then
+          try
+            let proj ← mkProjection declaration.toExpr `entryMemory
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[_, entryMem] := argumentsOf? pType `CIL.Safety.EntryMemory 2 then
+              if ← isDefEq entryMem memory then
+                let wf ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proj]
+                (← getMainGoal).assign wf
+                return
+          catch _ => pure ()
   throwError "No Memory.WellFormed evidence found in local context"
 
 open Lean Elab Tactic Meta in
@@ -946,14 +965,69 @@ elab "cil_contract_prepare_entry" "[" facts:term,* "]" : tactic => withMainConte
           (by cil_checked_side [$[$facts:term],*]) ?_
       | cil_contract_prepare_allocating [$[$facts:term],*])))
 
-/-- Opens a contract goal: tidies the stack and, for an `invoke` goal, enters the frame via
-    `invoke_exists_of_run` (or `invoke_exists_of_mixed_entry` when the method allocates locals)
-    so stepping can start at pc 0. Used by `cil_contract_steps`. -/
+open Lean Elab Tactic Meta in
+/-- Reduce the program counter of the active `run` in the goal when it is closed arithmetic or a
+    decidable `ite`/`dite` (such as `if ¬ 1#32 = 0#32 then 20 else 14` or `if ¬ True then ...`
+    after `split`). Returns immediately when the counter is already a numeral. -/
+def foldActiveRunPc : TacticM Unit := do
+  if (← getGoals).isEmpty then return
+  withMainContext do
+    let goal ← getMainGoal
+    let target ← instantiateMVars (← goal.getType)
+    let some execution := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return
+    let some counter := argument? execution 3 | return
+    if counter.hasLooseBVars || (← getNatValue? counter).isSome then return
+    if let some value ← (Lean.Meta.evalNat counter).run then
+      let folded := mkAppN execution.getAppFn (execution.getAppArgs.set! 3 (mkNatLit value))
+      replaceMainGoal [← goal.replaceTargetDefEq
+        (target.replace fun term => if term == execution then some folded else none)]
+      return
+    let hasBranch := (counter.find? fun e =>
+      e.isConstOf ``ite || e.isConstOf ``dite).isSome
+    unless hasBranch do return
+    let saved ← saveState
+    try
+      let normTac ← `(tactic| simp only [
+        BitVec.reduceEq, BitVec.reduceLT, BitVec.reduceULT, BitVec.reduceSLT,
+        BitVec.reduceLE, BitVec.reduceULE, BitVec.reduceSLE,
+        bne_iff_ne, ne_eq, not_true_eq_false, not_false_eq_true,
+        Bool.false_eq_true, Bool.true_eq_false, Bool.not_true, Bool.not_false,
+        ite_true, ite_false, ↓reduceIte, Nat.reduceAdd, Nat.reduceMul])
+      let { ctx, simprocs, .. } ← mkSimpContext normTac (eraseLocal := false)
+      let (res, _) ← simp counter ctx simprocs
+      if res.expr == counter then
+        saved.restore
+        return
+      let foldedExec := mkAppN execution.getAppFn (execution.getAppArgs.set! 3 res.expr)
+      let newTarget := target.replace fun term =>
+        if term == execution then some foldedExec else none
+      match res.proof? with
+      | none =>
+        replaceMainGoal [← goal.replaceTargetDefEq newTarget]
+      | some eqProof =>
+        let motive ← withLocalDeclD `pc (mkConst ``Nat) fun pcVar => do
+          let bodyExec := mkAppN execution.getAppFn (execution.getAppArgs.set! 3 pcVar)
+          let body := target.replace fun term =>
+            if term == execution then some bodyExec else none
+          mkLambdaFVars #[pcVar] body
+        let targetEq ← mkCongrArg motive eqProof
+        replaceMainGoal [← goal.replaceTargetEq newTarget targetEq]
+    catch _ => saved.restore
+
+open Lean Elab Tactic in
+/-- Fold a closed arithmetic or decidable `ite`/`dite` program counter in the active `run` goal. -/
+elab "cil_fold_run_pc" : tactic => foldActiveRunPc
+
+/-- Opens a contract goal: tidies the stack, folds closed `run` program counters, and for an
+    `invoke` goal enters the frame via `invoke_exists_of_run` (or `invoke_exists_of_mixed_entry`
+    when the method allocates locals) so stepping can start at pc 0. Used by
+    `cil_contract_steps`. -/
 macro "cil_contract_prepare" "[" facts:term,* "]" : tactic =>
   `(tactic| (
     -- A contract continuation resumes at `pc + 1` on `results ++ rest` with projected inputs.
     cil_unfold_contracts
     try apply CIL.Safety.WP.adequate.mpr
+    cil_fold_run_pc
     try dsimp only [Nat.reduceAdd]
     cil_stack_cleanup
     cil_contract_prepare_entry [$[$facts:term],*]))
@@ -2030,11 +2104,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
           | throwError "The contract input could not be inferred from the call arguments"
         encodedGoal.withContext do
           if let some (_, lhs, rhs) := (← instantiateMVars (← encodedGoal.getType)).eq? then
-            let hasComplex := (lhs.find? fun e =>
-              e.isConstOf ``ite || e.isConstOf ``dite || e.isConstOf ``BitVec.signExtend ||
-              e.isConstOf ``BitVec.zeroExtend || e.isConstOf `CIL.Safety.ArgumentView.word).isSome
-            if hasComplex then
-              matchContractArgs lhs rhs
+            matchContractArgs lhs rhs
         setGoals [encodedGoal]
         evalTactic (← `(tactic| rfl))
         setGoals restGoals
@@ -2145,7 +2215,40 @@ elab_rules : tactic
       try cilContractApply methodFound instructionFound facts
       catch _ =>
         saved.restore
-        cilContractChild methodFound instructionFound facts
+        try cilContractChild methodFound instructionFound facts
+        catch firstErr =>
+          saved.restore
+          -- Fallback: derive missing `form memory r = .ok r` for stack reference arguments from
+          -- local hypotheses (`form`, `read`, `access`, `WritableHomes`, `LoopFrame`, etc.).
+          let mut extraForms : Array Term := #[]
+          if let some runApp := (← instantiateMVars (← getMainTarget)).find?
+              (·.isAppOfArity ``CIL.Safety.run 8) then
+            let stackExpr := runApp.getAppArgs[6]!
+            let memory := runApp.getAppArgs[7]!
+            let stackEntries ← try listEntries stackExpr catch _ => pure #[]
+            for (_, val) in stackEntries do
+              let valW ← whnf val
+              let addrOpt? :=
+                (argumentsOf? valW ``Value.reference 1).bind (·[0]?) <|>
+                (argumentsOf? valW ``Value.readOnlyReference 1).bind (·[0]?)
+              let some addrExpr := addrOpt? | continue
+              let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+                | continue
+              let mut hit? : Option Expr := none
+              for d in ← getLCtx do
+                if d.isImplementationDetail then continue
+                let some (_, lhs, rhs) := (← instantiateMVars d.type).consumeMData.eq? | continue
+                let some #[m, r] := argumentsOf? lhs ``CIL.Safety.form 2 | continue
+                if (← withNewMCtxDepth (isDefEq m memory)) &&
+                    (← withNewMCtxDepth (isDefEq r refExpr)) &&
+                    (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+                  hit? := some d.toExpr; break
+              if hit?.isNone then
+                hit? ← deriveFormFromContext memory refExpr
+              if let some fp := hit? then
+                extraForms := extraForms.push (← Term.exprToSyntax fp)
+          if extraForms.isEmpty then throw firstErr
+          cilContractApply methodFound instructionFound (facts ++ extraForms)
       return
     if operation == ``CIL.Instruction.ret then
       evalTactic (← `(tactic| cil_strict cil_refine_by CIL.Safety.run_return_exists
@@ -2343,28 +2446,139 @@ elab_rules : tactic
           | (cil_strict $finish)
           | cil_contract_step_normalized [$[$prepared:term],*])))
 
+open Lean Elab Tactic Meta in
+/-- Run `cil_contract_call` with fallback derivation of missing `Memory.WellFormed` and stack
+    reference `form` facts (including from `LoopFrame`), and a clear diagnostic on failure. -/
+private def cilContractCallElab (holds input : Term) (site? : Option Ident)
+    (facts : Array Term) : TacticM Unit := do
+  evalTactic (← `(tactic| try apply CIL.Safety.WP.adequate.mpr))
+  foldActiveRunPc
+  let tryCall (stepFacts : Array Term) : TacticM Unit := do
+    match site? with
+    | none =>
+      evalTactic (← `(tactic| (
+        cil_strict refine CIL.Safety.run_call_of_contract $holds $input
+          (by cil_lookup [$[$stepFacts:term],*])
+          (by cil_lookup [$[$stepFacts:term],*])
+          (by cil_checked_step [$[$stepFacts:term],*]) (by rfl) ?precondition ?_
+        cil_name_obligations $holds)))
+    | some site =>
+      evalTactic (← `(tactic| (
+        cil_strict refine CIL.Safety.run_call_of_contract $holds $input
+          (by cil_lookup [$[$stepFacts:term],*]) $(Lean.mkIdent (site.getId ++ `call))
+          (by cil_checked_step [$[$stepFacts:term],*]) (by rfl) ?precondition ?_
+        cil_name_obligations $holds)))
+  let saved ← saveState
+  try
+    tryCall facts
+    return
+  catch firstErr =>
+    saved.restore
+    -- Retry with any `Memory.WellFormed` and stack reference `form` facts derivable from context
+    -- (such as `LoopFrame.wellFormed`, `ValidCall`, `WritableHomes`, or `read`/`access`).
+    let retryResult ← withMainContext do
+      let target ← instantiateMVars (← getMainTarget)
+      let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return false
+      let args := runApp.getAppArgs
+      let stackExpr := args[6]!
+      let memory := args[7]!
+      let mut extraFacts : Array Term := #[]
+      let (formedAt, _, _) ← collectMemoryContext
+      let hasDirectFormed := (← getLCtx).any fun d =>
+        !d.isImplementationDetail && d.type.consumeMData.isAppOfArity ``Memory.WellFormed 1
+      if !hasDirectFormed then
+        for (fMem, fProof) in formedAt do
+          if ← withNewMCtxDepth (isDefEq fMem memory) then
+            extraFacts := extraFacts.push (← Term.exprToSyntax fProof)
+            break
+      let stackEntries ← try listEntries stackExpr catch _ => pure #[]
+      for (_, val) in stackEntries do
+        let valW ← whnf val
+        let addrOpt? :=
+          (argumentsOf? valW ``Value.reference 1).bind (·[0]?) <|>
+          (argumentsOf? valW ``Value.readOnlyReference 1).bind (·[0]?)
+        let some addrExpr := addrOpt? | continue
+        let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+          | continue
+        if let some formProof ← deriveFormFromContext memory refExpr then
+          extraFacts := extraFacts.push (← Term.exprToSyntax formProof)
+      if extraFacts.isEmpty then return false
+      let savedRetry ← saveState
+      try
+        tryCall (facts ++ extraFacts)
+        return true
+      catch _ =>
+        savedRetry.restore
+        return false
+    if retryResult then return
+    -- Diagnose why the call did not compose instead of leaking raw `` `simp` made no progress ``.
+    withMainContext do
+      let target ← instantiateMVars (← getMainTarget)
+      let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8)
+        | throwError "cil_contract_call: expected a `run` goal{← obligationNote}"
+      let args := runApp.getAppArgs
+      let program := args[0]!
+      let methodIdx := args[2]!
+      let pcExpr := args[3]!
+      let stackExpr := args[6]!
+      let memory := args[7]!
+      let pcMsg : MessageData := match ← (Meta.evalNat pcExpr).run with
+        | some pc => m!"{pc}"
+        | none => m!"{pcExpr}"
+      let op? : Option Expr ← try
+          let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+          let some #[_, body] := argumentsOf? (← whnf lookup) ``Option.some 2 | pure none
+          let code ← mkAppM ``CIL.Method.code #[body]
+          let instr ← mkAppM ``GetElem?.getElem? #[code, pcExpr]
+          let some #[_, op] := argumentsOf? (← whnf instr) ``Option.some 2 | pure none
+          pure (some op)
+        catch _ => pure none
+      let mut hints : Array MessageData := #[]
+      if let some op := op? then
+        let opName := op.getAppFn.constName?.getD .anonymous
+        unless callsCallee opName do
+          throwError "cil_contract_call: pc {pcMsg} is `{op}`, not a call instruction"
+      let (formedAt, _, _) ← collectMemoryContext
+      let hasFormed ← formedAt.anyM fun (m, _) => withNewMCtxDepth (isDefEq m memory)
+      if !hasFormed then
+        hints := hints.push m!"no `{memory}.WellFormed` hypothesis (or `LoopFrame`/`ValidCall`) \
+          is in scope"
+      let stackEntries ← try listEntries stackExpr catch _ => pure #[]
+      for (_, val) in stackEntries do
+        let valW ← whnf val
+        let addrOpt? :=
+          (argumentsOf? valW ``Value.reference 1).bind (·[0]?) <|>
+          (argumentsOf? valW ``Value.readOnlyReference 1).bind (·[0]?)
+        let some addrExpr := addrOpt? | continue
+        let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+          | continue
+        let hasForm ← (← getLCtx).anyM fun d => do
+          if d.isImplementationDetail then return false
+          let some (_, lhs, rhs) := (← instantiateMVars d.type).consumeMData.eq? | return false
+          let some #[m, r] := argumentsOf? lhs ``CIL.Safety.form 2 | return false
+          return (← withNewMCtxDepth (isDefEq m memory)) &&
+            (← withNewMCtxDepth (isDefEq r refExpr)) &&
+            (← whnfR rhs).isAppOfArity ``Except.ok 3
+        if !hasForm && (← deriveFormFromContext memory refExpr).isNone then
+          hints := hints.push m!"missing `form {memory} {refExpr} = .ok {refExpr}`"
+      let opPart := match op? with
+        | some op => m!" ({op})"
+        | none => m!""
+      let hintPart := if hints.isEmpty then
+          m!"; check the callee link at pc {pcMsg}, contract input encoding, and supplied facts \
+            ({firstErr.toMessageData})"
+        else
+          m!"; {MessageData.joinSep hints.toList "; "} ({firstErr.toMessageData})"
+      throwError "cil_contract_call: failed at pc {pcMsg}{opPart}{hintPart}"
+
 /-- Apply a proved contract at the fetched call, optionally checked against a `bind_call`
     site: leaves the `precondition`, then the continuation over the callee's final memory,
     typed output and `CallResult`. -/
 syntax "cil_contract_call" term:max term:max (" at " ident)? "[" term,* "]" : tactic
 
-macro_rules
-  | `(tactic| cil_contract_call $holds $input [$facts:term,*]) =>
-  `(tactic| (
-    try apply CIL.Safety.WP.adequate.mpr
-    refine CIL.Safety.run_call_of_contract $holds $input
-      (by cil_lookup [$[$facts:term],*])
-      (by cil_lookup [$[$facts:term],*])
-      (by cil_checked_step [$[$facts:term],*]) (by rfl) ?precondition ?_
-    cil_name_obligations $holds))
-  | `(tactic| cil_contract_call $holds $input at $site:ident [$facts:term,*]) =>
-  `(tactic| (
-    -- The site fixes the body, so the lookup may close during simplification.
-    try apply CIL.Safety.WP.adequate.mpr
-    refine CIL.Safety.run_call_of_contract $holds $input
-      (by cil_lookup [$[$facts:term],*]) $(Lean.mkIdent (site.getId ++ `call))
-      (by cil_checked_step [$[$facts:term],*]) (by rfl) ?precondition ?_
-    cil_name_obligations $holds))
+elab_rules : tactic
+  | `(tactic| cil_contract_call $holds $input $[at $site:ident]? [$facts:term,*]) =>
+    cilContractCallElab holds input site facts.getElems
 
 /-- `cil_contract_call` through `run_call_of_contract_formed`: leaves the `precondition`,
     the caller memory's `wellFormed`, then the continuation, which also takes the call's

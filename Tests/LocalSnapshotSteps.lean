@@ -2376,4 +2376,191 @@ theorem universe_polymorphic_prop_structure_precondition
 
 #print axioms universe_polymorphic_prop_structure_precondition
 
+/-- Pure helper contract with an empty footprint taking a 64-bit word. -/
+private def purePairContract : MethodContract CIL.W64 CIL.W64 where
+  args x := [.scalar (.i64 x)]
+  results r := [.scalar (.i64 r)]
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ r := r = x + 1
+
+private def purePairRef : CIL.Extraction.MethodRef :=
+  { owner := .atom "T" "Helpers" .classType, name := name!"PurePair", hasThis := false,
+    genericArity := 0, parameters := [.primitive .uint64], returnType := .primitive .uint64 }
+
+@[cil_code] def callPureThenLoadInput : CIL.Method := {
+  code := [.ldarg 1, .call purePairRef {}, .pop, .ldarg 0, .ldind .i8, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- An empty-footprint call carries both an entered `ValidCall` (whose memory differs from the
+    caller's watermark) via `ValidCall.after_confined` and entered reads via `Confined.read_apart`,
+    allowing subsequent `ldarg; ldind.i8` loads to step automatically. -/
+theorem empty_footprint_call_carries_entered_validCall
+    (caller entered : Memory) (inRef h0 : Reference) (word carry : CIL.W64)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (validIn : ValidCall entered [pair inRef] [])
+    (carryIn : read entered inRef 8 1 = .ok (numberBytes carry.toNat 8))
+    (hPure : purePairContract.Holds [callPureThenLoadInput, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callPureThenLoadInput, stubHelper] fuel 0 0
+      [.reference (.address inRef), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 carry)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, carryIn]
+  have _ : ValidCall called [pair inRef] [] := validIn
+  rfl
+
+#print axioms empty_footprint_call_carries_entered_validCall
+
+/-- Aggregate readback after a helper call works directly from `LoopFrame` without manually
+    extracting `have homes := context.homes` or `have formed := context.wellFormed`. -/
+theorem loopFrame_aggregate_readback_without_manual_homes (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (context : LoopFrame [] caller entered [.aggregate 32]
+      [.bytes (.aggregate 32) h0] (fun _ => none))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  rfl
+
+#print axioms loopFrame_aggregate_readback_without_manual_homes
+
+@[cil_code] def callAggregateThenRet : CIL.Method := {
+  code := [.call writeAggregateOutRef {}, .ret]
+  locals := [.aggregate (List.replicate 32 0)], localKinds := [.aggregate 32],
+  returnsValue := false, links := [(0, .direct 1)] }
+
+/-- `cil_contract_call` discovers `Memory.WellFormed` and reference `form` facts from `LoopFrame`
+    without needing manual `have := context.wellFormed` or `homeFormed` hypotheses. -/
+theorem cil_contract_call_discovers_loopFrame_wellFormed_and_form (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (context : LoopFrame [] caller entered [.aggregate 32]
+      [.bytes (.aggregate 32) h0] (fun _ => none))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [callAggregateThenRet, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callAggregateThenRet, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩
+      [.reference (.address h0)] entered))
+      (fun result => result.2 = []) := by
+  cil_contract_call hHelper h0 []
+  · exact ⟨context.wellFormed, WritableHomes.writable_at context.homes (index := 0) rfl⟩
+  intro _ _ _
+  cil_contract_steps []
+  rfl
+
+#print axioms cil_contract_call_discovers_loopFrame_wellFormed_and_form
+
+/-- `cil_contract_call` reports the stopped pc, opcode, and missing `form` fact instead of
+    `` `simp` made no progress `` when a reference argument lacks formation evidence. -/
+theorem cil_contract_call_reports_missing_form_diagnostic (memory : Memory) (r : Reference)
+    (expectedBytes : List (BitVec 8))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 1 []
+      ⟨0, [], [], 0, []⟩ [.reference (.address r)] memory))
+      (fun _ => True) → True := by
+  intro _
+  have check : ¬ True → WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper]
+      fuel 0 1 [] ⟨0, [], [], 0, []⟩ [.reference (.address r)] memory)) (fun _ => True) := by
+    intro hFalse
+    have _ := hHelper
+    fail_if_success cil_contract_call hHelper r []
+    exact False.elim (hFalse trivial)
+  trivial
+
+#print axioms cil_contract_call_reports_missing_form_diagnostic
+
+@[cil_code] def branchTargetBody : CIL.Method := {
+  code := [.ldc_i4 0, .ldc_i4 7, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- Closed `ite` branch pcs left after `split` (both `¬ 1#32 = 0#32` and `¬ True`) fold
+    automatically in snapshot and contract stepping without manual `simp`. -/
+theorem literal_branch_pc_folds_without_manual_simp (memory : Memory) :
+    WP (Execution (fun fuel => run [branchTargetBody] fuel 0
+      (if ¬ (1#32 = 0#32) then 1 else 0) [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 7#32)]) ∧
+    WP (Execution (fun fuel => run [branchTargetBody] fuel 0
+      (if ¬ True then 0 else 1) [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 7#32)]) := by
+  constructor
+  · cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+    rfl
+  · cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+    rfl
+
+#print axioms literal_branch_pc_folds_without_manual_simp
+
+private structure ZipFinishInput where
+  sum : CIL.Vector.V256
+  extra : CIL.W64
+
+private def zipFinishContract : MethodContract ZipFinishInput CIL.W64 where
+  args input := [.scalar (.v256 input.sum), .scalar (.i64 input.extra)]
+  results r := [.scalar (.i64 r)]
+  pre _ m := m.WellFormed
+  footprint _ := []
+  post input _ _ r := r = CIL.Vector.lane64 input.sum 0 + input.extra
+
+private def zipFinishRef : CIL.Extraction.MethodRef :=
+  { owner := .atom "T" "Helpers" .classType, name := name!"ZipFinish", hasThis := false,
+    genericArity := 0, parameters := [.primitive .uint64, .primitive .uint64],
+    returnType := .primitive .uint64 }
+
+@[cil_code] def callZipFinish : CIL.Method := {
+  code := [.call zipFinishRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(0, .direct 1)] }
+
+/-- Composing a structure-input contract keeps `CIL.Vector.zip256` syntactically folded in the
+    resulting `CallResult` rather than unfolding it into `lane64` concatenations. -/
+theorem callResult_keeps_zip256_folded_in_structure_input (memory : Memory)
+    (x y : CIL.Vector.V256) (w : CIL.W64) (formed : memory.WellFormed)
+    (hFinish : zipFinishContract.Holds [callZipFinish, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callZipFinish, stubHelper] fuel 0 0 []
+      ⟨0, [], [], 0, []⟩
+      [.scalar (.i64 w), .scalar (.v256 (CIL.Vector.zip256 (· + ·) x y))] memory))
+      (fun result => result.2 =
+        [.scalar (.i64 (CIL.Vector.lane64 (CIL.Vector.zip256 (· + ·) x y) 0 + w))]) := by
+  cil_contract_steps 1 [hFinish]
+  -- Confirm syntactically (not merely definitionally) that `zip256` stayed folded in `call`.
+  run_tac Lean.Elab.Tactic.withMainContext do
+    let decl := (← Lean.MonadLCtx.getLCtx).findFromUserName? `call |>.get!
+    let ty ← Lean.instantiateMVars decl.type
+    unless (ty.find? (·.isConstOf ``CIL.Vector.zip256)).isSome do
+      throwError "Expected `CIL.Vector.zip256` to remain folded in `call : {ty}`"
+  cil_contract_steps [hFinish]
+  have hOut : output = CIL.Vector.lane64 (CIL.Vector.zip256 (· + ·) x y) 0 + w := call.post
+  rw [hOut]
+
+#print axioms callResult_keeps_zip256_folded_in_structure_input
+
+@[cil_code] def ldlocaThenStlocThenCall : CIL.Method := {
+  code := [.ldloca 0, .ldarg 0, .stloc 1, .call writeAggregateOutRef {}, .ldloc 0, .ret]
+  locals := [.aggregate (List.replicate 32 0), .i64 0],
+  localKinds := [.aggregate 32, .word64], returnsValue := true,
+  links := [(3, .direct 1)] }
+
+/-- A `homeFormed` fact created by `ldloca 0` is retained across an intervening private `stloc 1`
+    so the subsequent helper call receiving local 0's address steps automatically. -/
+theorem homeFormed_retained_across_stloc_and_call (caller entered : Memory)
+    (h0 h1 : Reference) (word : CIL.W64) (expectedBytes : List (BitVec 8))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.aggregate 32, .word64]
+      [.bytes (.aggregate 32) h0, .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [ldlocaThenStlocThenCall, stubHelper] 1) :
+    WP (Execution (fun fuel => run [ldlocaThenStlocThenCall, stubHelper] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes (.aggregate 32) h0, .bytes .word64 h1],
+        [h0.allocation, h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  rfl
+
+#print axioms homeFormed_retained_across_stloc_and_call
+
 end Tests.LocalSnapshotSteps
