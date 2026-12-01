@@ -28,6 +28,7 @@ using X86Aes = System.Runtime.Intrinsics.X86.Aes;
 using Program verification = new();
 if (args is ["--vector-counts"])
 {
+    Run(["dotnet", "build", At("Examples/Assembly"), "-c", "Release"]);
     CheckVectorCounts(verification);
     return;
 }
