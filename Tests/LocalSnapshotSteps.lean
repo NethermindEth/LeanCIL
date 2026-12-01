@@ -1933,6 +1933,27 @@ theorem snapshot_store_carries_spanView_validate (memory : Memory) (h0 tableRef 
 
 #print axioms snapshot_store_carries_spanView_validate
 
+/-- Method storing a `Vector256<ulong>` to an output reference via `stobj` and immediately
+    reloading it via `ldobj`. -/
+@[cil_code] def stobjThenLdobjVec256 : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64,
+           .ldarg 0, .ldobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `stobj Vector256` followed by `ldobj Vector256` returns the stored vector directly (`x`)
+    instead of leaving an unreduced `BitVec.ofNat 256 (byteNumber (numberBytes x.toNat 32))`. -/
+theorem stobj_then_ldobj_vector256_returns_vector_directly (memory : Memory) (output : Reference)
+    (v : BitVec 256) (valid : ValidCall memory [] [⟨output, 32⟩]) :
+    WP (Execution (fun fuel => run [stobjThenLdobjVec256] fuel 0 0
+      [.reference (.address output), .scalar (.v256 v)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.v256 v)]) := by
+  cil_contract_steps []
+  rfl
+
+#print axioms stobj_then_ldobj_vector256_returns_vector_directly
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

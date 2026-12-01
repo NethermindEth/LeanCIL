@@ -2844,7 +2844,9 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
         #[← `(by decide), sliceProof]
       Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
         have $loadName:ident := $loadProof
-        simp only [CIL.Safety.numericOfWidth] at $loadName:ident)))
+        simp only [CIL.Safety.numericOfWidth, CIL.Safety.decode_word32,
+          CIL.Safety.decode_word64, CIL.Safety.decode_vector128,
+          CIL.Safety.decode_vector256, CIL.Safety.decode_vector512] at $loadName:ident)))
       return facts.push loadName
     catch _ => saved.restore
   return facts
