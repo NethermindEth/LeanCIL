@@ -1245,19 +1245,32 @@ def dispatchFacts (step : Expr) (function : Name) (facts : Array Term) :
   facts.filterM (suppliedFactSatisfies · (dispatchFactMatches wanted function))
 
 open Lean Elab Tactic Meta in
-/-- The result of a static read at `pc` of a named body, from the body's `@[cil_code]` site
-    fact: an initialized load's value, or an address's storage reference. Nothing for a literal
-    body, a pc without a site fact, or an opaque value, which a caller's fact must give. -/
-def stepStaticFact? (body pc memory : Expr) (load : Bool) : TacticM (Option Expr) :=
-    withMainContext do
-  if (← instantiateMVars body).isAppOf ``CIL.Method.mk then return none
+/-- Resolve `body.staticAt pc = some descriptor` via `@[cil_code]` rules or direct reduction of
+    a closed concrete method body and pc, returning `(descriptor, siteProof)`. -/
+def resolveStaticSite? (body pc : Expr) : TacticM (Option (Expr × Expr)) := withMainContext do
   let read := mkApp2 (mkConst ``CIL.Method.staticAt) body pc
   let normalize ← `(tactic| simp only [cil_code])
   let { ctx, simprocs, .. } ← mkSimpContext normalize (eraseLocal := false)
   let (result, _) ← simp read ctx simprocs
-  unless result.expr.isAppOfArity ``Option.some 2 do return none
-  let some site := result.proof? | return none
-  let site ← Term.exprToSyntax site
+  if result.expr.isAppOfArity ``Option.some 2 then
+    return some (result.expr.getArg! 1, ← result.getProof)
+  let bodyI ← instantiateMVars body
+  let pcI ← instantiateMVars pc
+  if bodyI.hasFVar || pcI.hasFVar then return none
+  let evaluated ← withDefault <| whnf read
+  if evaluated.isAppOfArity ``Option.some 2 then
+    let proof ← mkExpectedTypeHint (← mkEqRefl read) (← mkEq read evaluated)
+    return some (evaluated.getArg! 1, proof)
+  return none
+
+open Lean Elab Tactic Meta in
+/-- The result of a static read at `pc` of a named or closed body, from the body's static site
+    table: an initialized load's value, or an address's storage reference. Nothing for a pc
+    without a site entry or an opaque value, which a caller's fact must give. -/
+def stepStaticFact? (body pc memory : Expr) (load : Bool) : TacticM (Option Expr) :=
+    withMainContext do
+  let some (_, siteProof) ← resolveStaticSite? body pc | return none
+  let site ← Term.exprToSyntax siteProof
   let memory ← Term.exprToSyntax memory
   let fact ← if load then
       `(CIL.Safety.staticLoad_initialized (memory := $memory) $site rfl rfl rfl)
@@ -2919,21 +2932,134 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
   return facts
 
 open Lean Elab Tactic Meta in
-/-- Materialize a checked output store, `initobj`, or output address computation (`ldflda` /
-    `Unsafe.Add`) in the outer continuation. Permissions remain real premises. -/
+/-- Materialize `staticReference_valid_result` for an `ldsflda` instruction when
+    `StaticWorldValid descriptors memory` and `memory.WellFormed` are provable from the context.
+    Introduces the resolved memory, static reference, updated `StaticWorldValid`,
+    `StaticBindingValid`, `Memory.WellFormed`, `MemoryBelow`, growth bound, formed reference, and
+    byte `SpanView.validate` fact (registered for subsequent `newobj` and `ret` steps). -/
+private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory : Expr)
+    (facts : Array Term) : TacticM (Array Term) := withMainContext do
+  let env ← getEnv
+  unless env.contains `CIL.Safety.staticReference_valid_result do return facts
+  let mut worldDecl? : Option (LocalDecl × Expr) := none
+  let mut formedExpr? : Option Expr := none
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if worldDecl?.isNone then
+      if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
+        if ← withNewMCtxDepth (isDefEq wMem memory) then
+          worldDecl? := some (decl, descriptors)
+    if formedExpr?.isNone then
+      if type.isAppOfArity ``Memory.WellFormed 1 then
+        if ← withNewMCtxDepth (isDefEq type.appArg! memory) then
+          formedExpr? := some decl.toExpr
+      else if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+        if ← withNewMCtxDepth (isDefEq callMem memory) then
+          formedExpr? := some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
+            callMem inputs outputs decl.toExpr)
+      else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+        if ← withNewMCtxDepth (isDefEq entryMem memory) then
+          formedExpr? := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[decl.toExpr])
+      else if let some #[_, _, frameMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
+        if ← withNewMCtxDepth (isDefEq frameMem memory) then
+          formedExpr? := some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[decl.toExpr])
+  let (some (worldDecl, descriptors), some formedExpr) := (worldDecl?, formedExpr?) | return facts
+  let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
+  let some (descriptorExpr, siteProof) ← resolveStaticSite? bodyExpr pcExpr | return facts
+  let saved ← saveState
+  try
+    let memTerm ← Term.exprToSyntax memory
+    let descTerm ← Term.exprToSyntax descriptorExpr
+    let descsTerm ← Term.exprToSyntax descriptors
+    let formedTerm ← Term.exprToSyntax formedExpr
+    let worldTerm ← Term.exprToSyntax worldDecl.toExpr
+    let siteTerm ← Term.exprToSyntax siteProof
+    let mut selectedTerm? : Option Term := none
+    for (pos, entry) in ← listEntries descriptors do
+      if ← withNewMCtxDepth (isDefEq entry descriptorExpr) then
+        selectedTerm? := some (← `(List.mem_of_getElem? (i := $(quote pos)) rfl))
+        break
+    let selectedTerm ← match selectedTerm? with
+      | some t => pure t
+      | none =>
+        `(by first
+          | assumption
+          | (simp only [CIL.Safety.programStaticDescriptors, List.flatMap, List.map,
+              List.append, List.nil_append, List.cons_append, List.mem_cons,
+              or_true, true_or, cil_code]; first | rfl | trivial)
+          | decide)
+    let opaqueVal ← whnf (mkApp (mkConst ``CIL.StaticDescriptor.opaqueValue) descriptorExpr)
+    let boundTerm : Term ←
+      if opaqueVal.isConstOf ``Bool.false then
+        `(by intro h; simp only [cil_code] at h; cases h)
+      else
+        `(by assumption)
+    let after := mkIdent (← mkFreshUserName `staticMemory)
+    let ref := mkIdent (← mkFreshUserName `staticRef)
+    let resolved := mkIdent (← mkFreshUserName `staticResolved)
+    let nextWorld := mkIdent (← mkFreshUserName `staticWorld)
+    let binding := mkIdent (← mkFreshUserName `staticBinding)
+    let addr := mkIdent (← mkFreshUserName `staticAddress)
+    let formedAfter := mkIdent (← mkFreshUserName `staticFormed)
+    let below := mkIdent (← mkFreshUserName `staticBelow)
+    let grown := mkIdent (← mkFreshUserName `staticGrown)
+    let refFormed := mkIdent (← mkFreshUserName `staticRefFormed)
+    let resTerm := Syntax.mkApp (mkCIdent `CIL.Safety.staticReference_valid_result)
+      #[descTerm, descsTerm, memTerm, formedTerm, worldTerm, selectedTerm, boundTerm]
+    Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+      obtain ⟨$after, $ref, $resolved, $nextWorld, $binding⟩ := $resTerm
+      have $addr:ident := CIL.Safety.staticAddress_resolved $siteTerm $resolved
+      have $formedAfter:ident :=
+        CIL.Safety.staticReference_preserves_wellFormed _ _ _ _ $formedTerm $resolved)))
+    if env.contains `CIL.Safety.staticReference_preserves_memory_below then
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+        have $below:ident :=
+          $(mkCIdent `CIL.Safety.staticReference_preserves_memory_below) _ _ _ _ $resolved))
+    if env.contains `CIL.Safety.staticReference_nextIdentity_le then
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+        have $grown:ident :=
+          $(mkCIdent `CIL.Safety.staticReference_nextIdentity_le) _ _ _ _ $resolved))
+    if env.contains `CIL.Safety.StaticBindingValid.reference_valid then
+      Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+        have $refFormed:ident :=
+          $(mkCIdent `CIL.Safety.StaticBindingValid.reference_valid) $binding))
+      discard <| assertLoopFact `cilOutputFact refFormed #[]
+    if env.contains `CIL.Safety.StaticBindingValid.spanView_validate then
+      let savedSpan ← saveState
+      try
+        let spanValid := mkIdent (← mkFreshUserName `staticSpanValid)
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+          have $spanValid:ident :=
+            $(mkCIdent `CIL.Safety.StaticBindingValid.spanView_validate)
+              $formedAfter $binding (by dsimp only [cil_code]; decide)
+          try simp only [List.length_cons, List.length_nil, List.length_replicate,
+            Nat.reduceAdd, cil_code] at $spanValid:ident)))
+        discard <| assertLoopFact `cilOutputFact spanValid #[]
+      catch _ => savedSpan.restore
+    return facts.push addr
+  catch _ =>
+    saved.restore
+    return facts
+
+open Lean Elab Tactic Meta in
+/-- Materialize a checked output store, `initobj`, static address (`ldsflda`), or output address
+    computation (`ldflda` / `Unsafe.Add`) in the outer continuation. Permissions remain real
+    premises. -/
 def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
     (facts : Array Term) : TacticM (Array Term) := withMainContext do
   unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
       ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda, ``CIL.Instruction.ldobj,
-      ``CIL.Instruction.call].contains operation do
+      ``CIL.Instruction.ldsflda, ``CIL.Instruction.call].contains operation do
     return facts
   -- Return immediately with zero allocations when no `ValidCall` is in scope (except `initobj`,
-  -- `ldobj`, and `call`, which can also step from local `access` or `read` hypotheses).
+  -- `ldobj`, `ldsflda`, and `call`, which can also step from local `access`/`read`/`StaticWorld`).
   let hasValidCall := (← getLCtx).any fun decl =>
     !decl.isImplementationDetail &&
       (decl.type.hasMVar || decl.type.consumeMData.isAppOfArity `CIL.Safety.ValidCall 3)
   if !hasValidCall && operation != ``CIL.Instruction.initobj &&
-      operation != ``CIL.Instruction.ldobj && operation != ``CIL.Instruction.call then
+      operation != ``CIL.Instruction.ldobj && operation != ``CIL.Instruction.ldsflda &&
+      operation != ``CIL.Instruction.call then
     return facts
   if operation == ``CIL.Instruction.ldobj && !hasValidCall then
     let hasWellFormed := (← getLCtx).any fun decl =>
@@ -2944,9 +3070,12 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
     unless hasWellFormed do return facts
   let some execution := (← instantiateMVars (← getMainTarget)).find?
       (·.isAppOfArity ``run 8) | return facts
-  let #[program, _, methodIdx, _, _, _, stackTerm, memory] := execution.getAppArgs | return facts
-  let stack ← listEntries stackTerm
+  let #[program, _, methodIdx, pcExpr, _, _, stackTerm, memory] := execution.getAppArgs
+    | return facts
   let instruction ← inferType (← Term.elabTerm instructionFound none)
+  if operation == ``CIL.Instruction.ldsflda then
+    return ← cilPrepareStaticAddress program methodIdx pcExpr instruction memory facts
+  let stack ← listEntries stackTerm
   let some (_, _, found) := instruction.eq? | return facts
   let some fetchedOp := lastArgument? found | return facts
   let opcode ← whnf fetchedOp

@@ -3,6 +3,7 @@ import CIL.Safety.LoopFrameSteps
 import CIL.Safety.CallingTransport
 import CIL.Safety.StaticInstructionWorld
 import CIL.Safety.StaticReferences
+import CIL.Safety.StaticMemoryBelow
 import CIL.Safety.ExecutionStaticWorld
 import CIL.Safety.LocalCalls
 import CIL.Safety.ConstructContract
@@ -31,6 +32,33 @@ theorem CompleteWritableHomes.after_write {before after : Memory} {lower : Nat} 
   ⟨homes.writable.after_write written, homes.complete⟩
 
 #print axioms CompleteWritableHomes.after_write
+
+/-- Any memory-preserving extension (`MemoryBelow before.nextIdentity before after`) keeps every
+    writable home in `before` writable in `after`. -/
+theorem WritableHomes.after_below {before after : Memory} {lower : Nat} {kinds slots}
+    (homes : WritableHomes before lower kinds slots)
+    (formed : before.WellFormed)
+    (kept : MemoryBelow before.nextIdentity before after) :
+    WritableHomes after lower kinds slots := by
+  induction homes with
+  | nil lower => exact .nil lower
+  | cons reference kind fresh writable tail ih =>
+    have old := formed.access_bound writable
+    exact .cons reference kind fresh ((kept.access reference old _ 1 true).trans writable) ih
+  | skip notHome tail ih => exact .skip notHome ih
+
+#print axioms WritableHomes.after_below
+
+/-- Any memory-preserving extension (`MemoryBelow before.nextIdentity before after`) keeps every
+    complete writable home list writable in `after`. -/
+theorem CompleteWritableHomes.after_below {before after : Memory} {lower : Nat} {kinds slots}
+    (homes : CompleteWritableHomes before lower kinds slots)
+    (formed : before.WellFormed)
+    (kept : MemoryBelow before.nextIdentity before after) :
+    CompleteWritableHomes after lower kinds slots :=
+  ⟨homes.writable.after_below formed kept, homes.complete⟩
+
+#print axioms CompleteWritableHomes.after_below
 
 /-- A successful write preserves every previously justified access, including another home. -/
 theorem snapshot_access_after_write {before after : Memory} {target reference : Reference}
@@ -2502,6 +2530,64 @@ private def findReferenceForm (memory r : Expr) : TacticM (Option Expr) := withM
     if let some hit ← tryViews outputs false then return some hit
   return none
 
+/-- Carry `LocalSnapshots`, writable homes, `ValidCall`, and caller reads across an allocation-only
+    step (such as `ldsflda` opening `staticReference`) that established
+    `MemoryBelow before.nextIdentity before after`. -/
+private def carrySnapshotsAcrossMemoryBelow (snapshot : Term) (before after : Expr) :
+    TacticM (Option (Term × Ident)) := withMainContext do
+  let beforeNext := mkApp (mkConst ``Memory.nextIdentity) before
+  let mut belowDecl? : Option LocalDecl := none
+  let mut formedAfter? : Option Expr := none
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if belowDecl?.isNone then
+      if let some #[w, src, dst] := argumentsOf? type ``MemoryBelow 3 then
+        if (← memoryMatches src before) && (← memoryMatches dst after) &&
+            (← withNewMCtxDepth (isDefEq w beforeNext)) then
+          belowDecl? := some decl
+    if formedAfter?.isNone && type.isAppOfArity ``Memory.WellFormed 1 then
+      if ← memoryMatches type.appArg! after then
+        formedAfter? := some decl.toExpr
+  let some belowDecl := belowDecl? | return none
+  let some formedBefore ← findWellFormedAt before | return none
+  let scope ← SnapshotScope.start
+  let saved ← saveState
+  try
+    let snapExpr ← Term.withoutErrToSorry <| Term.elabTerm snapshot none
+    let belowExpr := belowDecl.toExpr
+    let carriedProof ← mkAppM ``LocalSnapshots.after_below #[snapExpr, belowExpr, formedBefore]
+    let carried ← assertSnapshotFact scope `localSnapshots carriedProof
+    let mut toCarry : Array (LocalDecl × Expr × Bool) := #[]
+    for decl in accessibleDeclarations (← getLCtx) (← memoryWindowStart before) do
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[m, _, _, _] := argumentsOf? type ``CompleteWritableHomes 4 then
+        if ← memoryMatches m before then
+          let p ← mkAppM ``CompleteWritableHomes.after_below #[decl.toExpr, formedBefore, belowExpr]
+          toCarry := toCarry.push (decl, p, true)
+      else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
+        if ← memoryMatches m before then
+          let p ← mkAppM ``WritableHomes.after_below #[decl.toExpr, formedBefore, belowExpr]
+          toCarry := toCarry.push (decl, p, true)
+      else if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
+        if ← memoryMatches m before then
+          if let some fAfter := formedAfter? then
+            let p ← mkAppM ``ValidCall.after_memoryBelow #[decl.toExpr, belowExpr, fAfter]
+            toCarry := toCarry.push (decl, p, true)
+    for (decl, proof, isNamed) in toCarry do
+      let savedOne ← saveState
+      try
+        discard <| assertSnapshotFact scope decl.userName proof (named := isNamed)
+      catch _ => savedOne.restore
+    let belowId := mkIdent belowDecl.userName
+    carrySnapshotReads scope before belowId
+    clearSuperseded (← scope.superseded.get)
+    return some (carried, belowId)
+  catch _ =>
+    saved.restore
+    return none
+
 /-- Step `stloc index` into a `.root` or `.readOnlyRoot` local slot (unfolding `bind_entry` frame
     definitions if needed), reduce `List.set` on `frame.locals`, transport `LocalSnapshots` and
     `WritableHomes` via `set_slot`, and record `rootFormed` so later home stores preserve it. -/
@@ -2821,6 +2907,11 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
             externalWrite := changed
             if let some belowId := belowOpt then
               callBelow? := some (before.get!, belowId)
+          else if let some (carriedSnap, belowId) ←
+              carrySnapshotsAcrossMemoryBelow snapshot before.get! after.get! then
+            snapshot := carriedSnap
+            externalWrite := true
+            callBelow? := some (before.get!, belowId)
       else if before == after && frameBefore.isSome && frameAfter.isSome &&
           frameBefore != frameAfter then
         let stepped ← saveState

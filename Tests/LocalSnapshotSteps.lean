@@ -1954,6 +1954,76 @@ theorem stobj_then_ldobj_vector256_returns_vector_directly (memory : Memory) (ou
 
 #print axioms stobj_then_ldobj_vector256_returns_vector_directly
 
+/-- Sample 4-byte RVA static table descriptor. -/
+private def rvaTableField : CIL.Extraction.FieldRef := {
+  owner := .atom "T" "Tables" .classType
+  name := name!"Lookup"
+  index := 0
+  type := .primitive .byte }
+
+@[cil_code] private def rvaTableDescriptor : CIL.StaticDescriptor := {
+  identity := 42
+  field := rvaTableField
+  bytes := [1#8, 2#8, 3#8, 4#8]
+  initializer := none
+  scalar := none
+  alignment := 1
+  opaqueValue := false }
+
+/-- `ReadOnlySpan<byte>(void*, int)` constructor reference. -/
+private def readOnlyByteSpanType : CIL.Extraction.TypeExpr :=
+  .apply (.constructor CIL.Extraction.runtimeScope "System.ReadOnlySpan`1") (.primitive .byte)
+
+private def readOnlyByteSpanCtor : CIL.Extraction.MethodRef := {
+  owner := readOnlyByteSpanType
+  name := name!".ctor"
+  hasThis := true
+  genericArity := 0
+  parameters := [.pointer .void, .primitive .int32]
+  returnType := .void }
+
+/-- Getter returning a `ReadOnlySpan<byte>` over RVA static data via `ldsflda` + `newobj`. -/
+@[cil_code] def rvaSpanGetter : CIL.Method := {
+  code := [.ldsflda rvaTableField, .ldc_i4 4, .newobj readOnlyByteSpanCtor, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  staticSites := [(0, rvaTableDescriptor)] }
+
+/-- `cil_contract_steps` steps `ldsflda`, `ldc_i4`, `newobj ReadOnlySpan<byte>(void*, int)`, and
+    `ret` in one call from `StaticWorldValid`, deriving `SpanView.validate` automatically. -/
+theorem ldsflda_static_span_getter_steps_automatically (memory : Memory)
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => invoke [rvaSpanGetter] fuel 0 [] memory))
+      (fun result => ∃ r,
+        result.2 = [.bufferSpan ⟨.address r, 4, 1, false⟩] ∧
+        SpanView.validate ⟨.address r, 4, 1, false⟩ result.1 = .ok () ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps []
+  exact ⟨_, rfl, by assumption, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_steps_automatically
+
+/-- Snapshot-mode `cil_contract_steps` also steps `ldsflda` and carries `LocalSnapshots` and
+    `WritableHomes` across `staticReference_preserves_memory_below`. -/
+theorem ldsflda_static_span_getter_in_snapshot_mode (memory : Memory) (h0 : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => run
+      [{ code := [.ldarg 0, .stloc 0, .ldsflda rvaTableField, .ldc_i4 4,
+                  .newobj readOnlyByteSpanCtor, .pop, .ldloc 0, .ret],
+         locals := [.i64 0], localKinds := [.word64], returnsValue := true,
+         staticSites := [(2, rvaTableDescriptor)] }]
+      fuel 0 0 [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_in_snapshot_mode
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

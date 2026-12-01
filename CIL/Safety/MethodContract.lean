@@ -1526,7 +1526,7 @@ elab_rules : tactic
         cil_stack_cleanup)))
     unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
         ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda, ``CIL.Instruction.ldobj,
-        ``CIL.Instruction.call].contains operation do
+        ``CIL.Instruction.ldsflda, ``CIL.Instruction.call].contains operation do
       advance facts
       return
     let saved ← saveState
