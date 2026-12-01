@@ -2612,4 +2612,23 @@ theorem getReference_continues_past_unproved_positivity_span_view (memory : Memo
 
 #print axioms getReference_continues_past_unproved_positivity_span_view
 
+/-- Getter taking the address of the field at offset 8 and returning `Unsafe.AsRef` of it. -/
+@[cil_code] def returnHighFieldAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `Unsafe.AsRef` over `ldflda` at offset 8 registers its derived `form` proof for the stack
+    reference as `cilOutputFact` so a following `ret` closes automatically. -/
+theorem ldflda_high_asRef_steps_through_ret (memory : Memory) (output : Reference)
+    (valid : ValidCall memory [] [⟨output, 16⟩]) :
+    WP (Execution (fun fuel => run [returnHighFieldAsRef] fuel 0 0
+      [.reference (.address output)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 =
+        [.reference (.address { output with offset := output.offset + 8 })]) := by
+  cil_contract_steps []
+  rfl
+
+#print axioms ldflda_high_asRef_steps_through_ret
+
 end Tests.LocalSnapshotSteps

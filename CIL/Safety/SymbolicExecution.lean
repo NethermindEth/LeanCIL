@@ -2923,7 +2923,6 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
                         try
                           let call ← Term.exprToSyntax declaration.toExpr
                           let viewTerm ← Term.exprToSyntax view
-                          let formName := mkIdent (← mkFreshUserName `fieldForm)
                           let proof ← match delta? with
                             | none =>
                               let baseLemma :=
@@ -2939,9 +2938,12 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
                                 #[call, viewTerm,
                                   ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
                                   deltaTerm, ← `(by dsimp only; first | decide | omega)])
-                          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-                            have $formName:ident := $proof))
-                          return facts.push formName
+                          let memTerm ← Term.exprToSyntax memory
+                          let refTerm ← Term.exprToSyntax topRef
+                          let formed ← `(show form $memTerm $refTerm = .ok $refTerm from $proof)
+                          if let some (fact, _) ← assertLoopFact `cilOutputFact formed #[] then
+                            return facts.push fact
+                          saved.restore
                         catch _ => saved.restore
                       if let some formProof ← deriveFormFromContext memory topRef then
                         let formType ← instantiateMVars (← inferType formProof)
