@@ -30,17 +30,6 @@ theorem WordSnapshots.empty (memory : Memory) (slots : List LocalSlot) :
   intro index value impossible
   cases impossible
 
-/-- Different slots of `WritableHomes` live in different allocations. -/
-theorem WritableHomes.distinct {memory : Memory} {lower : Nat} {kinds slots}
-    (homes : WritableHomes memory lower kinds slots) (i j : Nat)
-    (leftKind rightKind : CIL.LocalKind) (left right : Reference)
-    (different : i ≠ j) (first : slots[i]? = some (.bytes leftKind left))
-    (second : slots[j]? = some (.bytes rightKind right)) :
-    left.allocation ≠ right.allocation := by
-  rcases Nat.lt_or_gt_of_ne different with before | after
-  · exact Nat.ne_of_lt (homes.ordered i j leftKind rightKind left right before first second)
-  · exact Nat.ne_of_gt (homes.ordered j i rightKind leftKind right left after second first)
-
 /-- A helper's checked readback and memory effect update one snapshot while
     preserving every other private word, including across nested frame allocation. -/
 theorem WordSnapshots.after_effect {entered before after : Memory} {boundary : Nat}
