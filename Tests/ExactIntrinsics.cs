@@ -34,6 +34,7 @@ if (args is ["--vector-transfers"])
 }
 if (args is ["--vector-counts"])
 {
+    Run(["dotnet", "build", At("Examples/Assembly"), "-c", "Release"]);
     CheckVectorCounts(verification);
     return;
 }
