@@ -343,6 +343,10 @@ internal static class RuntimeModels
             {
                 var vector = Vector(width, $"System.{element}");
                 signatures.Add($"System.Boolean {vector}::op_Equality({open},{open})");
+                if (width is 128 or 256)
+                {
+                    signatures.Add($"System.Int32 {vector}::get_Count()");
+                }
             }
             if (width == 512)
             {

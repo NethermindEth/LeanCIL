@@ -106,6 +106,8 @@ System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.Sse41::g
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.Sse42::get_IsSupported()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.Ssse3::get_IsSupported()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.X86Base/X64::get_IsSupported()
+System.Runtime.Intrinsics::System.Int32 System.Runtime.Intrinsics.Vector128`1::get_Count()
+System.Runtime.Intrinsics::System.Int32 System.Runtime.Intrinsics.Vector256`1::get_Count()
 System.Runtime.Intrinsics::System.Int32 System.Runtime.Intrinsics.X86.Avx512DQ::MoveMask(System.Runtime.Intrinsics.Vector256`1<System.UInt64>)
 System.Runtime.Intrinsics::System.Int32 System.Runtime.Intrinsics.X86.Avx512DQ::MoveMask(System.Runtime.Intrinsics.Vector512`1<System.UInt64>)
 System.Runtime.Intrinsics::System.Int32 System.Runtime.Intrinsics.X86.Avx::MoveMask(System.Runtime.Intrinsics.Vector256`1<System.Double>)

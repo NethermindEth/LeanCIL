@@ -85,6 +85,11 @@ three missing sets, and a generated kernel-checked theorem proves it is not `Fea
 
 ### Exact intrinsics
 
+`Tests/VectorCountChecks.cs` compares all ten admitted 128/256-bit integer lane counts with the host.
+Compiled getter proofs preserve arbitrary caller memory under scalar, SSE4.2, AVX2 and ARM64 profiles.
+Malformed operands, unsupported element types and unsupported widths are rejected.
+Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vector-counts`.
+
 `Tests/ExactIntrinsics.cs` compares each intrinsic below with the host CPU, except where the row
 says otherwise. Where a row names wrong models, the test fails if its inputs do not separate the
 model from them:

@@ -11,6 +11,8 @@
 #:include GeneratedEvidence.cs
 #:include RejectedEvidence.cs
 #:include ModelOperandChecks.cs
+#:include VectorCountChecks.cs
+#:include PinnedMetadata.cs
 #:include HardwareExamples.cs
 #:include ContractVariants.cs
 
@@ -24,6 +26,13 @@ using Mono.Cecil.Cil;
 using X86Aes = System.Runtime.Intrinsics.X86.Aes;
 
 using Program verification = new();
+if (args is ["--vector-counts"])
+{
+    Run(["dotnet", "build", At("Examples/Assembly"), "-c", "Release"]);
+    CheckVectorCounts(verification);
+    return;
+}
+CheckVectorCounts(verification);
 Run(["lake", "build", "Tests.ExactIntrinsics", "Tests.HalfSwapContract"], verification.CheckoutPackage());
 string assembly = At("Examples/Assembly/bin/Examples.dll");
 using ModuleDefinition metadata = ModuleDefinition.ReadModule(assembly);
