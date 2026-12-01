@@ -801,6 +801,9 @@ def otherMemoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memo
     let offset ← referenceDifference memory target origin
     return (memory, .scalar (.i64 offset) :: rest)
   | .asRef, .reference r :: rest => return (memory, (← formValue memory r) :: rest)
+  | .asRef, .readOnlyReference r :: rest => do
+    let _ ← formValue memory r
+    return (memory, .readOnlyReference r :: rest)
   | .bitcastValue source target, .scalar value :: rest =>
     return (memory, .scalar (← bitcastValue source target value) :: rest)
   | .bitcastByteBool, .scalar (.i32 bits) :: rest =>

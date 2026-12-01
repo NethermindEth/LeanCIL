@@ -2238,4 +2238,18 @@ example : singleton[0]? = hit := by cil_lookup_equation
 
 end MethodLookup
 
+/-- `modelStep (.memory (.spanFromReference 1 false))` steps symbolically from a validated
+    `SpanView` for both writable and read-only pointer operands. -/
+theorem spanFromReference_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (ref : CIL.Safety.Reference)
+    (valid : CIL.Safety.SpanView.validate ⟨.address ref, 8, 1, false⟩ memory = .ok ()) :
+    CIL.Safety.modelStep (some (.memory (.spanFromReference 1 false))) body 0 frame
+      [.scalar (.i32 8), .reference (.address ref)] memory =
+      .ok (.next 1 [.bufferSpan ⟨.address ref, 8, 1, false⟩] frame memory) ∧
+    CIL.Safety.modelStep (some (.memory (.spanFromReference 1 false))) body 0 frame
+      [.scalar (.i32 8), .readOnlyReference (.address ref)] memory =
+      .ok (.next 1 [.bufferSpan ⟨.address ref, 8, 1, false⟩] frame memory) := by
+  constructor <;> cil_checked_step [valid]
+#print axioms spanFromReference_steps
+
 end Tests.Automation

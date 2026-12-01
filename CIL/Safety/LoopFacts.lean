@@ -859,4 +859,12 @@ def gatherEvidenceFacts (facts : Array Term) : TacticM (Array Term) :=
       return (← instantiateMVars declaration.type).isAppOfArity `CIL.Safety.LoopFrame 6
     return (← gatherLoopFactGroups facts (evidenceOnly := !framed)).all
 
+open Lean Elab Tactic in
+/-- Explicit facts and caller/object evidence without regenerating per-slot `LoopFrame` loads or
+    `cil_loop_unfold` lemmas, used by snapshot-mode walks that track locals through
+    `LocalSnapshots`. -/
+def gatherStraightLineEvidenceFacts (facts : Array Term) : TacticM (Array Term) :=
+  withMainContext do
+    return (← gatherLoopFactGroups facts (evidenceOnly := true)).all
+
 end CIL.Safety

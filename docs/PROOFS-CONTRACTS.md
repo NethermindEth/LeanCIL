@@ -238,13 +238,20 @@ the memory written to at the new memory, each under the name it already has:
 
 | Fact | Condition |
 | --- | --- |
-| `ValidCall`, `CompleteWritableHomes`, `AccessBelow` | None |
+| `ValidCall`, `CompleteWritableHomes`, `WritableHomes`, `StaticWorldValid`, `AccessBelow` | None |
 | `MemoryBelow` | Same watermark as the store's |
 | `Contents`, `Filled`, `Writable`, `LiveObject` and the `Readable`, `Owned` and `Holds` predicates of word and reference fields | The context shows the allocation below the homes' boundary, as `reference.allocation < boundary` |
-| `read memory reference width alignment = .ok bytes`, `form memory reference = .ok formed` | The same |
-| A read or formed reference supplied in `facts` as a term, such as `state.loaded` | The same; it is restated at `storedLocal` (`MemoryBelow.read`, `MemoryBelow.form`) |
+| `read memory reference width alignment = .ok bytes`, `form memory reference = .ok formed`, `SpanView.validate view memory = .ok ()` | The same |
+| A read, formed reference, or `SpanView.validate` supplied in `facts` as a term, such as `state.loaded` | The same; it is restated at `storedLocal` (`MemoryBelow.read`, `MemoryBelow.form`, `MemoryBelow.spanView_validate`) |
 
 A fact whose condition is not shown stays at the old memory.
+
+Restating `ValidCall`, `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes` and
+`AccessBelow` under their original names — across stores, composed calls, and
+`cil_contract_prepare_allocating` — means that after a walk the hypothesis name (`valid`, `world`,
+and so on) denotes the **latest** memory rather than the entry memory, shadowing the entry-memory
+hypothesis of the same name. If a proof needs facts stated at the entry memory after the walk (such
+as `valid.wellFormed : memory.WellFormed`), bind them before stepping.
 
 A restated fact replaces the fact it restates when that one is stated at a memory the walk
 introduced, the `storedLocal` of an earlier store: the hypothesis the new one shadows is cleared, so
@@ -292,11 +299,25 @@ When a composed call returns a `CallResult` in snapshot mode:
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
-  via `LocalSnapshots.after_confined_below`.
+  via `LocalSnapshots.after_confined_below`. An empty footprint (`[]`) also carries `ValidCall`
+  hypotheses at the pre-call memory via `ValidCall.after_confined` and entered `read` hypotheses
+  via `Confined.read_apart`, even when the call memory's watermark differs from the frame boundary.
 - `ldloca` of any writable home (stored or never stored) retains its write-access and `form` facts
-  for subsequent calls, and calls whose stack carries the address of a remembered local home offer
-  its checked readback to the callee's precondition (including ghost inputs read from `ref`
-  locals).
+  across intervening stores and calls, and calls whose stack carries the address of a remembered
+  local home offer its checked readback to the callee's precondition (including ghost inputs read
+  from `ref` locals).
+- Writable homes and `Memory.WellFormed` are discovered from `WritableHomes`,
+  `CompleteWritableHomes`, `LoopFrame` (`LoopFrame.homes`, `LoopFrame.wellFormed`), and
+  `bind_entry` `Checked` structures (`Checked.writableHomes`, `Checked.entryMemory`) without
+  manual projection hypotheses.
+- `ldsflda` of RVA static data steps automatically when `StaticWorldValid` and `WellFormed` are in
+  scope, carrying snapshots across `MemoryBelow` and supplying `form` and `SpanView.validate` for
+  subsequent `newobj ReadOnlySpan<byte>(void*, int)` and `MemoryMarshal.GetReference` steps.
+- Contract stepping folds closed arithmetic and decidable `ite`/`dite` program counters left by
+  `split`, preserves compound argument expressions (such as `CIL.Vector.zip256`) folded inside
+  `CallResult` inputs, accepts inline compound evidence terms in `[facts]`, and automatically
+  discharges stored-word (`Memory.WellFormed` and sliced `access`), extra-input, writable-home
+  output, and consumer `Prop`-structure preconditions (such as `CallingConditions`).
 
 #### Facts the walk does not carry
 
@@ -649,8 +670,14 @@ Outputs need write access but need not be initialized.
 
 With `CIL.Safety.CallingFields`, the stepping tactics derive formed references and eight-byte
 field reads from this evidence, including fields indexed by a finite bound of at most 64.
-`input_snapshot` records current bytes; `output_slice` supplies write access to an in-range
-slice.
+`input_snapshot` records current bytes; `output_slice` and `output_slice_zero` supply write access
+to an in-range slice. For static byte spans constructed with `newobj ReadOnlySpan<byte>(void*, int)`
+(which return `.bufferSpan` views whose `MemoryMarshal.GetReference` yields `.readOnlyReference`),
+`SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`,
+`StaticBindingValid.spanView_validate`, and `MemoryBelow.spanView_validate` establish and transport
+span validity without opening memory internals. Vector `stobj`/`ldobj` round trips simplify
+directly through the `@[simp]`/`@[cil_checked]` `decode_word32`, `decode_word64`,
+`decode_vector128`, `decode_vector256`, and `decode_vector512` lemmas.
 
 `CIL.Safety.CallingTransport` carries a `ValidCall` to later memory, so a caller can pass the same
 buffers again:
@@ -749,6 +776,15 @@ contract does not allow, or fuel exhaustion at every budget (`CIL.Safety.Diverge
 | `OutcomeContract.Refuted.of_fault`, `OutcomeContract.Refuted.of_return`, `OutcomeContract.Refuted.of_diverges` | The same for an outcome contract, where a fault other than the named exception, or any return when one is named, violates it; `OutcomeContract.RefutedCLR` has the same three for the CLR reading |
 | `invoke_ok_unique` | Ties a computed run to the contract's existential one |
 | `invoke_ok_observation_unique` | The same for one observation of the run, such as the returned values, so the refutation never compares memories |
+
+For concrete witness invocations — especially methods with aggregate homes or large frames —
+prefer `(by decide +kernel)` over `(by rfl)` on **decidable observations** of the run, such as
+`(invoke ...).map Prod.snd = .ok ...` (via `invoke_ok_observation_unique`) or
+`(invoke ...).map (fun _ => ()) = .error fault`. Raw `invoke ... = .ok (final, values)` equalities
+include `Memory` (which has no `DecidableEq` instance), so `decide +kernel` applies to the
+decidable observation rather than the raw pair equality. Elaborator `whnf` under `rfl` can exhaust
+heartbeats or memory on aggregate-home runs, whereas `decide +kernel` evaluates the decidable
+observation directly in the Lean kernel without adding axioms.
 
 Every settled outcome is a success or a fault other than fuel exhaustion and `unsupported`
 (`Settled`). An `unsupported` fault, such as a hole (`.unadmitted`), marks a run the model does

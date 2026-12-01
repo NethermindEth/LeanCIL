@@ -40,7 +40,8 @@ theorem load_vector512_of_read {memory : Memory} {reference : Reference} {bits :
 #print axioms load_vector512_of_read
 
 attribute [cil_checked] load_word64_of_read load_vector128_of_read load_vector256_of_read
-  load_vector512_of_read
+  load_vector512_of_read decode_word32 decode_word64 decode_vector128 decode_vector256
+  decode_vector512
 
 /-- A checked byte write advances a 128-bit store without assuming initialized destination
     contents. -/

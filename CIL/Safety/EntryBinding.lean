@@ -1,5 +1,6 @@
 import CIL.Safety.LoopAutomation
 import CIL.Safety.FrameProgress
+import CIL.Safety.FrameStaticWorld
 import CIL.Safety.NumericLocals
 import CIL.Safety.LoopFrames
 import CIL.Safety.UnknownHomes
@@ -40,6 +41,12 @@ theorem enterFrame_isSome (body : CIL.Method) (args : List Value) (memory : Memo
 theorem makeLocal_object_null (activation : Nat) (memory : Memory) :
     makeLocal activation .object .nullRef memory = .ok (.object (some .null), [], memory) := rfl
 #print axioms makeLocal_object_null
+
+/-- A null managed-reference local is a root slot holding null; it allocates nothing and keeps
+    memory. -/
+theorem makeLocal_reference_null (activation : Nat) (memory : Memory) :
+    makeLocal activation .reference .nullRef memory = .ok (.root (some .null), [], memory) := rfl
+#print axioms makeLocal_reference_null
 
 /-- A default span local is a slot holding the null span; it allocates nothing and keeps memory.
     Its width conditions are literal comparisons, which `Nat.reduceLT` discharges. -/
@@ -136,23 +143,74 @@ syntax (docComment)? "bind_entry " ident bracketedBinder* " := " term:max
   " with " term:max " from " term:max (" using " term:max)? (" allocating " term:max)?
   (" simplifying " "[" term,* "]")? : command
 
-/-- The constant `body` names and each constant its definition names in turn, so frame setup
-    unfolds a bound method such as a `bind_method` body down to the extracted literal; a body
-    that is not a name has none. -/
+/-- Whether `value` is a concrete `CIL.Method.mk` literal whose `code` list has at most `limit`
+    explicit `List.cons` elements. Small literals unfold cheaply in `simp`; larger or computed
+    code lists use field projections so `simp` never traverses `body.code`. -/
+private def isShortMethodLiteral (value : Expr) (limit : Nat := 64) : Bool :=
+  let (fn, args) := value.consumeMData.getAppFnArgs
+  if fn != ``CIL.Method.mk || args.size < 2 then false
+  else
+    let rec count (list : Expr) : Nat → Bool
+      | 0 => (list.consumeMData.getAppFnArgs).1 == ``List.nil
+      | remaining + 1 =>
+        match list.consumeMData.getAppFnArgs with
+        | (``List.nil, _) => true
+        | (``List.cons, #[_, _, tail]) => count tail remaining
+        | _ => false
+    count args[1]! limit
+
+/-- Rewrites for the four `CIL.Method` fields that `enterFrame` reads (`opaqueVectorLocals`,
+    `localKinds`, `locals`, `parameterHomes`), avoiding unfolding a large method body's `code`
+    list inside `simp` (which would exceed default `maxRecDepth` on ~740-instruction methods).
+    Small concrete method literals unfold directly as before to avoid per-field elaboration
+    overhead. -/
 private def bodyDefinitions (body : Term) : CommandElabM (Array Term) := do
   unless body.raw.isIdent do return #[]
   let mut name ← liftCoreM <| realizeGlobalConstNoOverload body
-  let mut found : Array Term := #[body]
+  let mut terms : Array Term := #[body]
   repeat
     match (← getEnv).find? name with
     | some (.defnInfo info) =>
       match info.value with
       | .const next _ =>
-        found := found.push ⟨(mkCIdent next).raw⟩
+        terms := terms.push ⟨(mkCIdent next).raw⟩
         name := next
       | _ => break
     | _ => break
-  return found
+  let env ← getEnv
+  -- Prefer kernel-checked field theorems already emitted by `cil_decoded_method` when present.
+  let suffixNames := #["opaqueVectorLocals", "localKinds", "locals", "parameterHomes"]
+  let generated := suffixNames.map fun suffix =>
+    Lean.Name.str name.getPrefix (name.getString! ++ "_" ++ suffix)
+  if generated.all env.contains then
+    let aliases := terms.pop
+    return aliases ++ generated.map fun thm => ⟨(mkCIdent thm).raw⟩
+  -- For large or computed concrete `CIL.Method` definitions without generated field theorems,
+  -- project the four fields via `whnf` so `simp` rewrites each projection without traversing
+  -- `body.code`.
+  if let some (.defnInfo info) := env.find? name then
+    if info.levelParams.isEmpty && info.type == mkConst ``CIL.Method &&
+        !isShortMethodLiteral info.value then
+      let bodyExpr := mkConst name
+      let fields := #[
+        ``CIL.Method.opaqueVectorLocals,
+        ``CIL.Method.localKinds,
+        ``CIL.Method.locals,
+        ``CIL.Method.parameterHomes]
+      let eqs? : Option (Array Term) ← liftTermElabM do
+        let mut eqs : Array Term := #[]
+        for field in fields do
+          let proj := mkApp (mkConst field) bodyExpr
+          let val ← Meta.whnf proj
+          if val.isAppOf field then return none
+          let valTerm ← PrettyPrinter.delab val
+          let fieldId := mkCIdent field
+          let nameId : Term := ⟨(mkCIdent name).raw⟩
+          eqs := eqs.push (← `(show $fieldId $nameId = $valTerm from rfl))
+        return some eqs
+      if let some eqs := eqs? then
+        return terms.pop ++ eqs
+  return terms
 
 /-- Normalize frame setup with explicit storage facts, retaining checked allocation semantics;
     `definitions` unfold the method body. -/
@@ -173,8 +231,8 @@ private def allocationSimplifier {m : Type → Type} [Monad m] [MonadQuotation m
   let unfolded := definitions ++ facts ++ made
   let normalizer ← entrySimplifier definitions (facts ++ made)
   `(tactic| ((simp only [enterFrame, makeSelectedLocals, makeLocals, makeParameterHomes_nil,
-    List.isEmpty, ite_true, makeLocal_object_null, makeLocal_span_null, Nat.reduceLT,
-    Nat.reducePow, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    List.isEmpty, ite_true, makeLocal_object_null, makeLocal_reference_null, makeLocal_span_null,
+    Nat.reduceLT, Nat.reducePow, Bind.bind, Except.bind, Pure.pure, Except.pure,
     $[$unfolded:term],*]) <;> $normalizer:tactic))
 
 /-- A local slot's generated facts: its index and slot, typed load and store facts for span, root
@@ -610,6 +668,36 @@ private def elabAllocatingEntry (name : Ident)
         Lean.addDecl (.thmDecl {
           name := evidenceFullName ++ `wellFormed
           levelParams := entryInfo.levelParams, type, value })
+    if let some setupInfo := env.find? (evidenceFullName ++ `setup) then
+      Meta.forallTelescope setupInfo.type fun xs setupTarget => do
+        if let some (_, lhs, rhs) := setupTarget.consumeMData.eq? then
+          if lhs.isAppOfArity ``enterFrame 3 then
+            let #[bodyExpr, argsExpr, memExpr] := lhs.getAppArgs | pure ()
+            let rhs := rhs.consumeMData
+            if rhs.isAppOfArity ``Except.ok 3 then
+              let pair := (rhs.getArg! 2).consumeMData
+              if pair.isAppOfArity ``Prod.mk 4 then
+                let frameExpr := pair.getArg! 2
+                let enteredExpr := pair.getArg! 3
+                let levels := setupInfo.levelParams.map Level.param
+                let setupApp := mkAppN (mkConst (evidenceFullName ++ `setup) levels) xs
+                let descType :=
+                  mkApp (mkConst ``List [Level.zero]) (mkConst ``CIL.StaticDescriptor)
+                Meta.withLocalDeclD `descriptors descType fun descriptors => do
+                  let formedType := mkApp (mkConst ``Memory.WellFormed) memExpr
+                  Meta.withLocalDeclD `formed formedType fun formed => do
+                    let worldType := mkApp2 (mkConst ``StaticWorldValid) descriptors memExpr
+                    Meta.withLocalDeclD `world worldType fun world => do
+                      let proof := mkAppN (mkConst ``enterFrame_preserves_static_world)
+                        #[descriptors, bodyExpr, argsExpr, memExpr, enteredExpr, frameExpr,
+                          formed, world, setupApp]
+                      let binders := xs ++ #[descriptors, formed, world]
+                      let target := mkApp2 (mkConst ``StaticWorldValid) descriptors enteredExpr
+                      let type ← Meta.mkForallFVars binders target
+                      let value ← Meta.mkLambdaFVars binders proof
+                      Lean.addDecl (.thmDecl {
+                        name := evidenceFullName ++ `staticWorld
+                        levelParams := setupInfo.levelParams, type, value })
     if let some frameInfo := env.find? (evidenceFullName ++ `frame) then
       Meta.forallTelescope frameInfo.type fun allXs _ => do
         -- `frame` takes the structure parameters, `self`, and then `footprint`.

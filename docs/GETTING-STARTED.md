@@ -186,8 +186,10 @@ The commands and output on this page are run and compared by the repository's `d
    `ExampleProof.correctness` unless `--theorem` names another theorem.
 
 `CIL.Safety.Ensures` expresses total correctness with successful finite execution. `VC` and
-`ensures_of_vc` expose a chosen finite execution condition. Simple concrete tests can use kernel
-reduction (`rfl`); symbolic proofs use ordinary Lean reasoning or `cil_checked_steps` from
+`ensures_of_vc` expose a chosen finite execution condition. Simple concrete tests can use `rfl`, or
+`decide +kernel` on decidable observations such as `(invoke ...).map Prod.snd = .ok ...` for
+aggregate-home or larger concrete invocations where elaborator `whnf` under `rfl` exhausts
+heartbeats or memory; symbolic proofs use ordinary Lean reasoning or `cil_checked_steps` from
 `CIL.Safety.SymbolicExecution`. [Writing proofs](PROOFS.md) describes the proof API, the
 [examples](EXAMPLES.md) list complete proofs to start from, and
 [consumer packages](CONSUMERS.md) covers proofs kept in your own Lake package.

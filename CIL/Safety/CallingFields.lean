@@ -85,6 +85,38 @@ theorem ValidCall.output_slice {memory : Memory} {inputs outputs : List Argument
 
 #print axioms ValidCall.output_slice
 
+/-- Every nonempty prefix of an output is writable at its base reference. -/
+theorem ValidCall.output_slice_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (width : Nat) (positive : 0 < width) (within : width ≤ output.width) :
+    access memory output.reference width 1 true = .ok () := by
+  simpa only [Nat.add_zero] using
+    call.output_slice output member 0 width positive (by simpa only [Nat.zero_add] using within)
+
+#print axioms ValidCall.output_slice_zero
+
+/-- Every in-bounds offset inside an output view is a formed reference. -/
+theorem ValidCall.output_offset_formed {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (offset : Nat) (within : offset + 1 ≤ output.width) :
+    form memory { output.reference with offset := output.reference.offset + offset } =
+      .ok { output.reference with offset := output.reference.offset + offset } :=
+  access_reference_valid _ _ _ _ _ (call.output_slice output member offset 1 (by decide) within)
+
+#print axioms ValidCall.output_offset_formed
+
+/-- Every in-bounds offset inside an input view is a formed reference. -/
+theorem ValidCall.input_offset_formed {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (offset : Nat) (within : offset + 1 ≤ input.width) :
+    form memory { input.reference with offset := input.reference.offset + offset } =
+      .ok { input.reference with offset := input.reference.offset + offset } :=
+  read_reference_valid _ _ _ _ _
+    (read_slice_bytes call.wellFormed (call.input_snapshot input member) offset 1
+      (by decide) within)
+
+#print axioms ValidCall.input_offset_formed
+
 /-- A word write initializes an output slice and keeps all argument access, including overlap.
     The checked address and write describe the actual new memory; no old contents are assumed. -/
 theorem ValidCall.store_word {memory : Memory} {inputs outputs : List ArgumentView}

@@ -105,9 +105,23 @@ whose facts a proof selects by field:
   [`LoopFrame`](../CIL/Safety/LoopFrames.lean) over the frame's locals, each home remembered as its
   initializer and every other local as `none`.
 
+Four derived theorems are emitted in the `entry.Checked` namespace so proofs read them directly
+without rebuilding frame lists:
+
+- `entry.Checked.wellFormed`: `entered.WellFormed`, from `enter.entryMemory`;
+- `entry.Checked.staticWorld`: carries `StaticWorldValid descriptors memory` across `enter.setup`
+  to `StaticWorldValid descriptors entered` (prefer `enter.staticWorld valid.wellFormed world` over
+  applying `enterFrame_preserves_static_world` directly to `enter.setup`, since `enter.setup`
+  projects the method's fields);
+- `entry.Checked.writableHomes`: `WritableHomes` over the entered frame's locals;
+- `entry.Checked.completeHomes`: `CompleteWritableHomes` when every local slot is a byte home.
+
 Open it with `obtain ⟨home0, entered, enter⟩ := entry.checked ...` and read `enter.setup`,
-`enter.frame` and the other fields by name; the loop tactics read the fields of an
-`entry.Checked` hypothesis as they read hypotheses. This form generates no `entry.result`,
+`enter.frame`, `enter.wellFormed`, `enter.staticWorld`, `enter.writableHomes` and the other fields
+by name; both the loop tactics and snapshot contract stepping read the fields and derived theorems
+of an `entry.Checked` hypothesis directly. `CIL.Safety` provides `makeLocal_reference_null`, so
+consumer proofs under `open CIL.Safety` need not define a local lemma of that name. This form
+generates no `entry.result`,
 `entry.memory` or `homeN` abbreviations, while span, root and object slots still get `slotN`,
 `loadN` and `storeN`. `entry.setup` is the setup equation given each home's allocation equation
 `madeN` and `kept`. A fact `valid : view.validate memory = .ok ()` is also supplied in the memory

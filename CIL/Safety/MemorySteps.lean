@@ -648,6 +648,13 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       return .next (pc + 1) (value :: rest) frame memory := by
   memory_step_proof
 
+/-- `Unsafe.As` / `Unsafe.AsRef` on a read-only reference preserves the read-only restriction. -/
+@[cil_step high] theorem step_memory_asRef_readOnly_eq (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory .asRef)) body pc frame (.readOnlyReference r :: rest) memory = do
+      let _ ← formValue memory r
+      return .next (pc + 1) (.readOnlyReference r :: rest) frame memory := by
+  memory_step_proof
+
 /-- Adding a signed 32-bit byte offset preserves the reference checks. -/
 @[cil_step high] theorem step_add_reference_i32_eq (offset : CIL.W32)
     (reference : ManagedReference) (rest : List Value) :
@@ -844,6 +851,31 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
   memory_step_proof
 
 -- Spans.
+/-- Constructing a span from a pointer and non-negative length validates its view and pushes it. -/
+@[cil_step high] theorem step_memory_spanFromReference_eq (width : Nat) (writable : Bool)
+    (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.spanFromReference width writable))) body pc frame
+      (.scalar (.i32 length) :: .reference reference :: rest) memory =
+      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      else do
+        let view : SpanView := ⟨reference, length.toNat, width, writable⟩
+        let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  memory_step_proof
+
+/-- Constructing a readonly span from a readonly pointer and non-negative length validates its
+    view and pushes it. -/
+@[cil_step high] theorem step_memory_spanFromReference_readOnly_eq (width : Nat)
+    (length : CIL.W32) (reference : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.spanFromReference width false))) body pc frame
+      (.scalar (.i32 length) :: .readOnlyReference reference :: rest) memory =
+      if length.toInt < 0 then .error (.thrown .argumentOutOfRange)
+      else do
+        let view : SpanView := ⟨reference, length.toNat, width, false⟩
+        let _ ← checkedAt reference (length.toNat * width) (view.validate memory)
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  memory_step_proof
+
 @[cil_step high] theorem step_memory_spanReference_eq (r : ManagedReference) (length : Nat)
     (rest : List Value) :
     modelStep (some (.memory .spanReference)) body pc frame (.span r length :: rest) memory = do
@@ -1117,6 +1149,7 @@ end MemoryEquations
 #print axioms step_memory_vector128StoreAt_eq
 #print axioms step_memory_vector128StoreAt_snapshot_eq
 #print axioms step_memory_asRef_eq
+#print axioms step_memory_asRef_readOnly_eq
 #print axioms step_memory_add_signed_i32_eq
 #print axioms step_memory_add_signed_i64_eq
 #print axioms step_memory_add_unsigned_i64_eq
@@ -1126,6 +1159,8 @@ end MemoryEquations
 #print axioms step_memory_bitcastValue_eq
 #print axioms step_memory_bitcastByteBool_i32_eq
 #print axioms step_memory_bitcastByteBool_i8_eq
+#print axioms step_memory_spanFromReference_eq
+#print axioms step_memory_spanFromReference_readOnly_eq
 #print axioms step_memory_spanReference_eq
 #print axioms step_memory_spanReference_view_eq
 #print axioms step_memory_spanReference_readOnlyView_eq

@@ -87,9 +87,39 @@ theorem ValidCall.after_confined {memory result : Memory} {inputs outputs : List
   · exact (framed.access_write _ (valid.output_bound member) _ _).trans
       (valid.writable output member)
 
+/-- An empty-buffer `ValidCall` follows immediately from `memory.WellFormed`. -/
+theorem ValidCall.of_wellFormed {memory : Memory} (formed : memory.WellFormed) :
+    ValidCall memory [] [] :=
+  ⟨formed, (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
+
+/-- Prepend a readable buffer (proved via `read memory reference width 1 = .ok bytes`) to an
+    existing `ValidCall`, such as when passing a stored local home to a callee. -/
+theorem ValidCall.with_readable_input {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) {reference : Reference} {width : Nat}
+    {bytes : List (BitVec 8)} (loaded : read memory reference width 1 = .ok bytes) :
+    ValidCall memory (⟨reference, width⟩ :: inputs) outputs := by
+  refine ⟨valid.wellFormed, fun input member => ?_, valid.writable⟩
+  rcases List.mem_cons.mp member with rfl | tail
+  · exact ⟨bytes, loaded⟩
+  · exact valid.readable input tail
+
+/-- Prepend a writable buffer (`access memory reference width 1 true = .ok ()`) to an existing
+    `ValidCall`, such as when passing a private output home to a callee. -/
+theorem ValidCall.with_writable_output {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) {reference : Reference} {width : Nat}
+    (ready : access memory reference width 1 true = .ok ()) :
+    ValidCall memory inputs (⟨reference, width⟩ :: outputs) := by
+  refine ⟨valid.wellFormed, valid.readable, fun output member => ?_⟩
+  rcases List.mem_cons.mp member with rfl | tail
+  · exact ready
+  · exact valid.writable output tail
+
 #print axioms ValidCall.input_bound
 #print axioms ValidCall.output_bound
 #print axioms ValidCall.mono
+#print axioms ValidCall.of_wellFormed
+#print axioms ValidCall.with_readable_input
+#print axioms ValidCall.with_writable_output
 #print axioms ValidCall.after_below
 #print axioms ValidCall.after_write
 #print axioms ValidCall.after_enterFrame
