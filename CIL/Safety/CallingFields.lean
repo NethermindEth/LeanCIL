@@ -228,15 +228,6 @@ theorem ValidCall.input_vector256_read {memory : Memory} {inputs outputs : List 
   rw [sized] at encoded
   simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound] using encoded
 
-private theorem byteNumber_append_local (low high : List (BitVec 8)) :
-    byteNumber (low ++ high) = byteNumber low + 256 ^ low.length * byteNumber high := by
-  induction low with
-  | nil => simp [byteNumber]
-  | cons byte rest ih =>
-    simp only [List.cons_append, byteNumber, List.foldr_cons, List.length_cons, Nat.pow_succ] at *
-    rw [ih, Nat.mul_add, ← Nat.mul_assoc, Nat.mul_comm 256 (256 ^ rest.length)]
-    omega
-
 /-- Packing the two 64-bit words of a 16-byte argument view recovers its 128-bit integer value. -/
 theorem ArgumentView.pack128_eq_ofNat (view : ArgumentView) (memory : Memory)
     (sized : view.width = 16) :
@@ -264,7 +255,7 @@ theorem ArgumentView.pack128_eq_ofNat (view : ArgumentView) (memory : Memory)
     BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
     BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
     Nat.mod_eq_of_lt b0, Nat.mod_eq_of_lt b1, Nat.mod_eq_of_lt bAll]
-  conv => rhs; rw [split, byteNumber_append_local, len0]
+  conv => rhs; rw [split, byteNumber_append, len0]
   have powEq : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
   rw [powEq]
   omega
@@ -320,8 +311,8 @@ theorem ArgumentView.pack256_eq_ofNat (view : ArgumentView) (memory : Memory)
     Nat.mod_eq_of_lt b3, Nat.mod_eq_of_lt bAll]
   change ((byteNumber c3 * 2 ^ 64 + byteNumber c2) * 2 ^ 128 +
       (byteNumber c1 * 2 ^ 64 + byteNumber c0)) = byteNumber bs
-  conv => rhs; rw [split, byteNumber_append_local, byteNumber_append_local,
-    byteNumber_append_local, List.length_append, l0, l1, l2]
+  conv => rhs; rw [split, byteNumber_append, byteNumber_append,
+    byteNumber_append, List.length_append, l0, l1, l2]
   have p8 : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
   have p16 : (256 : Nat) ^ (8 + 8) = 2 ^ 128 := by decide
   rw [p8, p16]

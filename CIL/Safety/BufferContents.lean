@@ -86,15 +86,6 @@ theorem element_value {width : Nat} (x : BitVec (8 * width)) :
 theorem byteNumber_cons (byte : BitVec 8) (bytes : List (BitVec 8)) :
     byteNumber (byte :: bytes) = byte.toNat + 256 * byteNumber bytes := rfl
 
-/-- Little-endian: the high bytes are scaled past every low byte. -/
-theorem byteNumber_append (low high : List (BitVec 8)) :
-    byteNumber (low ++ high) = byteNumber low + 256 ^ low.length * byteNumber high := by
-  induction low with
-  | nil => simp [byteNumber]
-  | cons byte low ih =>
-    rw [List.cons_append, byteNumber_cons, ih, byteNumber_cons, List.length_cons, Nat.pow_succ]
-    rw [Nat.mul_add]; ac_rfl
-
 /-- Decoding a typed buffer peels its lowest element, which is scaled by one element width. -/
 theorem byteNumber_elementBytes_cons (width : Nat) (x : BitVec (8 * width))
     (xs : List (BitVec (8 * width))) :

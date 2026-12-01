@@ -266,6 +266,71 @@ theorem Confined.write_within {footprint : List (Reference × Nat)} {m result : 
   (Confined.write h (List.mem_singleton_self _)).widen_within
     fun _ member => List.mem_singleton.mp member ▸ within
 
+/-- A checked write starting at `base` within `total` bytes is confined to `[(base, total)]`. -/
+theorem Confined.write_prefix {m result : Memory} {base : Reference} {bytes : List (BitVec 8)}
+    {alignment total : Nat} (h : CIL.Safety.write m base bytes alignment = .ok result)
+    (within : bytes.length ≤ total) : Confined [(base, total)] m result :=
+  Confined.write_within h ⟨(base, total), List.mem_singleton_self _, rfl, Nat.le_refl _,
+    by simp; omega⟩
+
+/-- A checked write at `base.offset + offset` within `total` bytes is confined to
+    `[(base, total)]`. -/
+theorem Confined.write_offset {m result : Memory} {base : Reference} {bytes : List (BitVec 8)}
+    {alignment offset total : Nat}
+    (h : CIL.Safety.write m { base with offset := base.offset + offset } bytes alignment =
+      .ok result) (within : offset + bytes.length ≤ total) :
+    Confined [(base, total)] m result :=
+  Confined.write_within h ⟨(base, total), List.mem_singleton_self _, rfl,
+    by simp, by simp; omega⟩
+
+/-- Widening a single-entry confinement at `base.offset + offset` to `[(base, total)]`. -/
+theorem Confined.widen_offset {before after : Memory} {base : Reference}
+    {offset width total : Nat}
+    (framed : Confined [({ base with offset := base.offset + offset }, width)] before after)
+    (within : offset + width ≤ total) : Confined [(base, total)] before after :=
+  framed.widen_within fun _ member =>
+    List.mem_singleton.mp member ▸ ⟨(base, total), List.mem_singleton_self _, rfl,
+      by simp, by simp; omega⟩
+
+/-- Two adjacent writes (at `base` of length `left` and at `base.offset + left` of length
+    `right`) compose into confinement on `[(base, left + right)]` and both the lower and
+    combined readbacks. -/
+theorem Confined.two_half_writes {m0 m1 m2 : Memory} {base : Reference}
+    {left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
+    (covered : access m2 base (left + right) 1 writing = .ok ())
+    (wLow : CIL.Safety.write m0 base first 1 = .ok m1) (lowLen : first.length = left)
+    (wHigh : CIL.Safety.write m1 { base with offset := base.offset + left } second 1 = .ok m2)
+    (highLen : second.length = right) :
+    Confined [(base, left + right)] m0 m2 ∧
+      read m2 base left 1 = .ok first ∧
+      read m2 base (left + right) 1 = .ok (first ++ second) := by
+  have cLow : Confined [(base, left + right)] m0 m1 := Confined.write_prefix wLow (by omega)
+  have cHigh : Confined [(base, left + right)] m1 m2 := Confined.write_offset wHigh (by omega)
+  have ⟨rLow, rFull⟩ := read_after_two_writes covered wLow lowLen wHigh highLen
+  exact ⟨cLow.trans cHigh, rLow, rFull⟩
+
+/-- After an initial confined write to `[(base, left + right)]` with lower readback `first`,
+    intervening allocations and writes above `watermark` followed by a rewrite of the upper
+    `right` bytes keep confinement on `[(base, left + right)]` and compose the full readback. -/
+theorem Confined.repair_upper_write {m0 m1 m2 m3 : Memory} {base : Reference}
+    {watermark left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
+    (initial : Confined [(base, left + right)] m0 m1)
+    (low : read m1 base left 1 = .ok first)
+    (below : MemoryBelow watermark m1 m2) (grown : m1.nextIdentity ≤ m2.nextIdentity)
+    (old : base.allocation < watermark) (within : m0.nextIdentity ≤ watermark)
+    (wHigh : CIL.Safety.write m2 { base with offset := base.offset + left } second 1 = .ok m3)
+    (highLen : second.length = right)
+    (covered : access m3 base (left + right) 1 writing = .ok ()) :
+    Confined [(base, left + right)] m0 m3 ∧
+      read m3 base left 1 = .ok first ∧
+      read m3 base (left + right) 1 = .ok (first ++ second) := by
+  have lowMid : read m2 base left 1 = .ok first := (below.read base old left 1).trans low
+  have cMid : Confined [(base, left + right)] m0 m2 :=
+    initial.then_below (below.weaken within) grown
+  have cHigh : Confined [(base, left + right)] m2 m3 := Confined.write_offset wHigh (by omega)
+  have ⟨rLow, rFull⟩ := read_after_high_write covered lowMid wHigh highLen
+  exact ⟨cMid.trans cHigh, rLow, rFull⟩
+
 /-- Write access to memory that existed before the call is unchanged. -/
 theorem Confined.access_write {footprint : List (Reference × Nat)} {before after : Memory}
     (framed : Confined footprint before after) (r : Reference)
@@ -360,6 +425,31 @@ theorem Confined.read_apart {footprint : List (Reference × Nat)} {before after 
     (apart : ∀ entry ∈ footprint, Apart r width entry) : read after r width alignment = .ok bytes :=
   (framed.read_eq r (formed.access_bound (read_access loaded)) width alignment
     (Outside.of_apart apart)).trans loaded
+
+/-- A confined write to a disjoint subrange of the same allocation preserves a read outside
+    that subrange. -/
+theorem Confined.read_of_disjoint_offset {before after : Memory} {base : Reference}
+    {writeOffset writeWidth readOffset readWidth alignment : Nat} {bytes : List (BitVec 8)}
+    (framed : Confined [({ base with offset := base.offset + writeOffset }, writeWidth)]
+      before after)
+    (formed : before.WellFormed)
+    (readable : read before { base with offset := base.offset + readOffset }
+      readWidth alignment = .ok bytes)
+    (disjoint : readOffset + readWidth ≤ writeOffset ∨ writeOffset + writeWidth ≤ readOffset) :
+    read after { base with offset := base.offset + readOffset } readWidth alignment =
+      .ok bytes := by
+  refine framed.read_apart formed readable fun entry member => ?_
+  cases List.mem_singleton.mp member
+  rcases disjoint with before | after
+  · exact Or.inr (Or.inl (by simp; omega))
+  · exact Or.inr (Or.inr (by simp; omega))
+
+#print axioms Confined.write_prefix
+#print axioms Confined.write_offset
+#print axioms Confined.widen_offset
+#print axioms Confined.two_half_writes
+#print axioms Confined.repair_upper_write
+#print axioms Confined.read_of_disjoint_offset
 
 /-- An old allocation that no footprint entry names keeps every byte. -/
 theorem Confined.cells_apart {footprint : List (Reference × Nat)} {before after : Memory}
