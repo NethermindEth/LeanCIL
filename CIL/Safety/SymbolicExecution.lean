@@ -2714,12 +2714,18 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
                 if let some #[baseRef] := argumentsOf? (← whnf refExpr) ``ManagedReference.address 1
                     then
                   if ← withNewMCtxDepth (isDefEq baseRef targetRef) then
-                    if let some lenNat ← getNatValue? (← whnf lenExpr) then
-                      if lenNat > 0 then
-                        let posType ← mkAppM ``LT.lt #[mkNatLit 0, lenExpr]
-                        let posProof ← Term.elabTerm (← `(by decide)) (some posType)
-                        return some (← mkAppM `CIL.Safety.SpanView.validate_reference_valid
-                          #[decl.toExpr, posProof])
+                    let savedPos ← saveState
+                    let posType ← mkAppM ``LT.lt #[mkNatLit 0, lenExpr]
+                    if let some posProof ← observing? <| Term.withoutErrToSorry <|
+                        withoutRecover <| Term.withSynthesize <| Term.elabTerm
+                          (← `(by first | assumption | decide)) (some posType) then
+                      let posProof ← instantiateMVars posProof
+                      if !posProof.hasMVar && !posProof.hasSorry then
+                        if let some formProof ← observing? <|
+                            mkAppM `CIL.Safety.SpanView.validate_reference_valid
+                              #[decl.toExpr, posProof] then
+                          return some formProof
+                    savedPos.restore
   if env.contains `CIL.Safety.MemoryBelow.form && env.contains `CIL.Safety.read_reference_valid then
     for (rDecl, rMem, rRef, _) in earlierReads do
       let srcNext := mkApp (mkConst ``Memory.nextIdentity) rMem
@@ -2864,7 +2870,7 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
           if let some #[baseRef] := argumentsOf? (← whnf refExpr) ``ManagedReference.address 1 then
             if let some formProof ← deriveFormFromContext memory baseRef then
               let formType ← instantiateMVars (← inferType formProof)
-              let formName ← mkFreshUserName `spanForm
+              let formName ← mkFreshUserName `cilOutputFact
               replaceMainGoal [(← addFact (← getMainGoal) formName formType formProof).2]
               return facts.push (mkIdent formName)
     let isAsRefCandidate : Bool := match calleeNameCode? with
@@ -2939,7 +2945,7 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
                         catch _ => saved.restore
                       if let some formProof ← deriveFormFromContext memory topRef then
                         let formType ← instantiateMVars (← inferType formProof)
-                        let formName ← mkFreshUserName `asRefForm
+                        let formName ← mkFreshUserName `cilOutputFact
                         replaceMainGoal [(← addFact (← getMainGoal) formName formType formProof).2]
                         return facts.push (mkIdent formName)
     let some (_, belowTop) := stack[1]? | return facts
@@ -3370,15 +3376,14 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
     (facts : Array Term) : TacticM (Array Term) := withMainContext do
   let env ← getEnv
   unless env.contains `CIL.Safety.staticReference_valid_result do return facts
-  let mut worldDecl? : Option (LocalDecl × Expr) := none
+  let mut worlds : Array (LocalDecl × Expr) := #[]
   let mut formedExpr? : Option Expr := none
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
     let type := (← instantiateMVars decl.type).consumeMData
-    if worldDecl?.isNone then
-      if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
-        if ← withNewMCtxDepth (isDefEq wMem memory) then
-          worldDecl? := some (decl, descriptors)
+    if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
+      if ← withNewMCtxDepth (isDefEq wMem memory) then
+        worlds := worlds.push (decl, descriptors)
     if formedExpr?.isNone then
       if type.isAppOfArity ``Memory.WellFormed 1 then
         if ← withNewMCtxDepth (isDefEq type.appArg! memory) then
@@ -3393,31 +3398,40 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
       else if let some #[_, _, frameMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
         if ← withNewMCtxDepth (isDefEq frameMem memory) then
           formedExpr? := some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[decl.toExpr])
-  let (some (worldDecl, descriptors), some formedExpr) := (worldDecl?, formedExpr?) | return facts
+  let some formedExpr := formedExpr? | return facts
+  if worlds.isEmpty then return facts
   let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
   let some (descriptorExpr, siteProof) ← resolveStaticSite? bodyExpr pcExpr | return facts
   let saved ← saveState
   try
     let memTerm ← Term.exprToSyntax memory
     let descTerm ← Term.exprToSyntax descriptorExpr
-    let descsTerm ← Term.exprToSyntax descriptors
     let formedTerm ← Term.exprToSyntax formedExpr
-    let worldTerm ← Term.exprToSyntax worldDecl.toExpr
     let siteTerm ← Term.exprToSyntax siteProof
-    let mut selectedTerm? : Option Term := none
-    for (pos, entry) in ← listEntries descriptors do
-      if ← withNewMCtxDepth (isDefEq entry descriptorExpr) then
-        selectedTerm? := some (← `(List.mem_of_getElem? (i := $(quote pos)) rfl))
-        break
-    let selectedTerm ← match selectedTerm? with
-      | some t => pure t
-      | none =>
-        `(by first
-          | assumption
-          | (simp only [CIL.Safety.programStaticDescriptors, List.flatMap, List.map,
-              List.append, List.nil_append, List.cons_append, List.mem_cons,
-              or_true, true_or, cil_code]; first | rfl | trivial)
-          | decide)
+    let selected? ← worlds.findSomeM? fun (world, descriptors) => do
+      for (pos, entry) in ← listEntries descriptors do
+        if ← withNewMCtxDepth (isDefEq entry descriptorExpr) then
+          let member ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
+          return some (world, descriptors, member)
+      let savedMem ← saveState
+      let membership ← mkAppM ``Membership.mem #[descriptors, descriptorExpr]
+      if let some proof ← observing? <| Term.withoutErrToSorry <| withoutRecover <|
+          Term.withSynthesize <| Term.elabTerm (← `(by first
+            | assumption
+            | (simp only [CIL.Safety.programStaticDescriptors, List.flatMap, List.map,
+                List.append, List.nil_append, List.cons_append, List.mem_cons,
+                or_true, true_or, cil_code]; first | rfl | trivial)
+            | decide)) (some membership) then
+        let proof ← instantiateMVars proof
+        if !proof.hasMVar && !proof.hasSorry then
+          return some (world, descriptors, ← Term.exprToSyntax proof)
+      savedMem.restore
+      return none
+    let some (worldDecl, descriptors, selectedTerm) := selected? | do
+      saved.restore
+      return facts
+    let descsTerm ← Term.exprToSyntax descriptors
+    let worldTerm ← Term.exprToSyntax worldDecl.toExpr
     let opaqueVal ← whnf (mkApp (mkConst ``CIL.StaticDescriptor.opaqueValue) descriptorExpr)
     let boundTerm : Term ←
       if opaqueVal.isConstOf ``Bool.false then

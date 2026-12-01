@@ -2563,4 +2563,53 @@ theorem homeFormed_retained_across_stloc_and_call (caller entered : Memory)
 
 #print axioms homeFormed_retained_across_stloc_and_call
 
+/-- `ldsflda` advances past an earlier `StaticWorldValid` at the same memory that does not contain
+    the target descriptor and selects the later matching world. -/
+theorem ldsflda_static_span_getter_skips_non_matching_static_world (memory : Memory)
+    (formed : memory.WellFormed)
+    (_emptyWorld : StaticWorldValid [] memory)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => invoke [rvaSpanGetter] fuel 0 [] memory))
+      (fun result => ∃ r,
+        result.2 = [.bufferSpan ⟨.address r, 4, 1, false⟩] ∧
+        SpanView.validate ⟨.address r, 4, 1, false⟩ result.1 = .ok () ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps []
+  exact ⟨_, rfl, by assumption, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_skips_non_matching_static_world
+
+/-- Method returning `MemoryMarshal.GetReference` of a `ReadOnlySpan<byte>` argument directly. -/
+@[cil_code] def returnSpanReference : CIL.Method := {
+  code := [.ldarg 0, .call byteGetRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `MemoryMarshal.GetReference` on a symbolic-length `ReadOnlySpan<byte>` derives `form` from
+    `SpanView.validate` and `0 < length`, and retains that `form` proof for the following `ret`. -/
+theorem getReference_symbolic_length_span_steps_through_ret (memory : Memory)
+    (baseRef : Reference) (length : Nat) (hn : 0 < length)
+    (viewValid : SpanView.validate ⟨.address baseRef, length, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => invoke [returnSpanReference] fuel 0
+      [.bufferSpan ⟨.address baseRef, length, 1, false⟩] memory))
+      (fun result => result.2 = [.readOnlyReference (.address baseRef)]) := by
+  cil_contract_steps [viewValid]
+  rfl
+
+#print axioms getReference_symbolic_length_span_steps_through_ret
+
+/-- When an earlier `SpanView.validate` for the same base reference lacks a positivity proof,
+    `deriveFormFromContext` continues to a later view whose length is provably positive. -/
+theorem getReference_continues_past_unproved_positivity_span_view (memory : Memory)
+    (baseRef : Reference) (unknownLen length : Nat) (hn : 0 < length)
+    (_unproved : SpanView.validate ⟨.address baseRef, unknownLen, 1, false⟩ memory = .ok ())
+    (viewValid : SpanView.validate ⟨.address baseRef, length, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => run [returnSpanReference] fuel 0 0
+      [.bufferSpan ⟨.address baseRef, length, 1, false⟩]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.readOnlyReference (.address baseRef)]) := by
+  cil_contract_steps [viewValid]
+  rfl
+
+#print axioms getReference_continues_past_unproved_positivity_span_view
+
 end Tests.LocalSnapshotSteps
