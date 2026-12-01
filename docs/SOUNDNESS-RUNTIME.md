@@ -65,9 +65,9 @@ hardware reference, `DivRem` among them, resolves through the rows of its own sl
 `runtimeModels_exactHardware` that every exact-family reference resolves to `exactIntrinsic` in
 every layout environment.
 The decoder checks availability under the method's profile. A live unresolved or unavailable
-call prevents construction of the decoded method. Portable
-vector constructors and byte-reference loads and stores retain their calls. Their model entries
-bind the exact external target, open declaration, closed element and operand types. Floating-point equality and unspecified-lane observations are excluded.
+call prevents construction of the decoded method.
+Portable vector constructors and typed `Vector128` / `Vector256` reference loads and stores retain their calls.
+Their model entries bind the exact external target, open declaration, closed element and operand types. Floating-point equality and unspecified-lane observations are excluded.
 
 `v128Low64 low` represents every vector with that low lane. `checkedIntrinsic` admits only consumers
 proved independent of the upper lane: reinterpretation, lane-zero extraction and the count operands

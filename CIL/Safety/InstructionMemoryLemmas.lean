@@ -1243,13 +1243,45 @@ theorem vector128LoadAt_eq_add_load128 (elementSize : Nat) (offset : CIL.W64)
   · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
     simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
       referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
       CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
       Except.bind, Pure.pure, Except.pure]
 #print axioms vector128LoadAt_eq_add_load128
+
+/-- A readonly source loads through the same checked `load128`. -/
+theorem vector128Load_readOnly_eq_load128 (elementSize : Nat) (reference : ManagedReference)
+    (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector128 elementSize false false)
+      (.readOnlyReference reference :: rest) memory =
+      memoryInstruction .load128 (.readOnlyReference reference :: rest) memory := by
+  simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+    otherMemoryInstruction, unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified]
+#print axioms vector128Load_readOnly_eq_load128
+
+/-- A readonly source keeps its restriction through `Unsafe.Add<T>` before the 128-bit load. -/
+theorem vector128LoadAt_readOnly_eq_add_load128 (elementSize : Nat) (offset : CIL.W64)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector128 elementSize false true)
+      (.scalar (.i64 offset) :: .readOnlyReference reference :: rest) memory =
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .readOnlyReference reference :: rest) memory).bind
+      fun (added, stack) => memoryInstruction .load128 stack added := by
+  rcases located : referenceAt reference with _ | address
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
+      displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
+      Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+      referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount,
+      CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
+      Except.bind, Pure.pure, Except.pure]
+#print axioms vector128LoadAt_readOnly_eq_add_load128
 
 /-- The checked store takes the vector above the reference on the stack. -/
 theorem vector128Store_eq_store128 (elementSize : Nat) (bits : BitVec 128)
@@ -1278,7 +1310,8 @@ theorem vector128StoreAt_eq_add_store128 (elementSize : Nat) (offset : CIL.W64) 
   · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
     simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       otherMemoryInstruction, displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
@@ -1307,13 +1340,45 @@ theorem vector256LoadAt_eq_add_load256 (elementSize : Nat) (offset : CIL.W64)
   · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
     simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
       referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
       CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
       Except.bind, Pure.pure, Except.pure]
 #print axioms vector256LoadAt_eq_add_load256
+
+/-- A readonly source loads through the same checked `load256`. -/
+theorem vector256Load_readOnly_eq_load256 (elementSize : Nat) (reference : ManagedReference)
+    (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize false false)
+      (.readOnlyReference reference :: rest) memory =
+      memoryInstruction .load256 (.readOnlyReference reference :: rest) memory := by
+  simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+    otherMemoryInstruction, unspecifiedOperands, CIL.MemoryOp.argumentCount, Value.hasUnspecified]
+#print axioms vector256Load_readOnly_eq_load256
+
+/-- A readonly source keeps its restriction through `Unsafe.Add<T>` before the 256-bit load. -/
+theorem vector256LoadAt_readOnly_eq_add_load256 (elementSize : Nat) (offset : CIL.W64)
+    (reference : ManagedReference) (rest : List Value) (memory : Memory) :
+    memoryInstruction (.vectorUnsafe .vector256 elementSize false true)
+      (.scalar (.i64 offset) :: .readOnlyReference reference :: rest) memory =
+    (memoryInstruction (.add elementSize false)
+      (.scalar (.i64 offset) :: .readOnlyReference reference :: rest) memory).bind
+      fun (added, stack) => memoryInstruction .load256 stack added := by
+  rcases located : referenceAt reference with _ | address
+  · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
+      displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
+      Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
+    simp [memoryInstruction, vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes,
+      referenceAddInstruction, otherMemoryInstruction, displaceReference, unspecifiedOperands,
+      CIL.MemoryOp.argumentCount,
+      CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,
+      Except.bind, Pure.pure, Except.pure]
+#print axioms vector256LoadAt_readOnly_eq_add_load256
 
 /-- The checked store takes the vector above the reference on the stack. -/
 theorem vector256Store_eq_store256 (elementSize : Nat) (bits : BitVec 256)
@@ -1342,7 +1407,8 @@ theorem vector256StoreAt_eq_add_store256 (elementSize : Nat) (offset : CIL.W64) 
   · simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.offsetValue,
       Value.hasUnspecified, CIL.Value.hasUnspecified, located, Bind.bind, Except.bind]
-  · rcases moved : checkedAt reference 0 (add memory address elementSize offset) with _ | target <;>
+  · rcases moved : checkedAt reference 0 (add memory address elementSize offset)
+      with _ | target <;>
     simp [memoryInstruction, vectorUnsafeInstruction, referenceAddInstruction,
       otherMemoryInstruction, displaceReference, unspecifiedOperands, CIL.MemoryOp.argumentCount,
       CIL.offsetValue, Value.hasUnspecified, CIL.Value.hasUnspecified, located, moved, Bind.bind,

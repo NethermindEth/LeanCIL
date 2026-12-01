@@ -16,6 +16,14 @@ partial class Program
     delegate void Store128At<T>(Vector128<T> source, ref T destination, nuint offset) where T : unmanaged;
     delegate void Store256<T>(Vector256<T> source, ref T destination) where T : unmanaged;
     delegate void Store256At<T>(Vector256<T> source, ref T destination, nuint offset) where T : unmanaged;
+    delegate void WordLoop(Span<uint> words);
+
+    const int TransferFuel = 8;
+
+    // Nine words take two vector iterations, at element offsets zero and four, and one scalar step.
+    const int LoopStart = 4;
+    const int LoopWords = 9;
+    const int LoopFuel = 256;
 
     readonly record struct TransferCase(int Reference, ulong Offset, int Destination);
     readonly record struct VectorElement(string Name, Type Type, int Size);
@@ -32,7 +40,13 @@ partial class Program
         [new(0, 3, 3 * size), new(1, 0, 1), new(1, 1, size + 1),
             new(size, ulong.MaxValue, 0), new(0, ulong.MaxValue / (ulong)size + 2, size)];
 
-    static byte[] TransferInput() => Enumerable.Range(0, 96).Select(index => (byte)(index * 37 + 11)).ToArray();
+    // An odd step keeps the caller's bytes distinct, so a transfer at the wrong address changes the result.
+    const int CallerBytes = 96;
+    const int ByteStep = 37;
+    const int ByteBias = 11;
+
+    static byte[] TransferInput() =>
+        Enumerable.Range(0, CallerBytes).Select(index => (byte)(index * ByteStep + ByteBias)).ToArray();
     static byte[] TransferPayload(int width) =>
         Enumerable.Range(0, width / 8).Select(index => (byte)(255 - index * 7)).ToArray();
 
@@ -53,7 +67,34 @@ partial class Program
         CheckTransferSignatures(methods["Load256UInt64At"]);
         CheckTransferSignatures(methods["Store256UInt64At"]);
         CheckTransferProfiles(verification, assembly, methods, root);
+        CheckComplementLoop(verification, assembly, methods["Complement"], runtime, root);
         CheckRejectedTransfers(assembly, methods.Values, root);
+    }
+
+    static void CheckComplementLoop(Program verification, string assembly, MethodDefinition method, Type runtime,
+        string root)
+    {
+        var length = LoopWords * sizeof(uint);
+        var expected = TransferInput();
+        foreach (ref var value in expected.AsSpan(LoopStart, length))
+        {
+            value = (byte)~value;
+        }
+        var bytes = TransferInput();
+        runtime.GetMethod(method.Name)!.CreateDelegate<WordLoop>()(
+            MemoryMarshal.Cast<byte, uint>(bytes.AsSpan(LoopStart, length)));
+        if (!bytes.AsSpan().SequenceEqual(expected))
+        {
+            throw new InvalidOperationException($"Host loop differs: {method.Name}");
+        }
+        var output = Path.Combine(root, "scalar", method.Name);
+        Directory.CreateDirectory(output);
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, LoopProof(expected));
+        var pending = new GeneratedQueue(verification, assembly);
+        pending.Add(new(method.FullName, proof, output, Profile: "scalar"),
+            () => Console.WriteLine($"PASS compiled vector transfer loop matches the host: {method.Name}"));
+        pending.Flush();
     }
 
     static void CheckTransferProfiles(Program verification, string assembly,
@@ -112,12 +153,12 @@ partial class Program
             var extracted = Path.Combine(output, "Extracted.lean");
             File.Delete(extracted);
             var rejected = Execute(Extract("extract", assembly, "Examples", method.FullName, output, "scalar"));
-            var diagnostic = method.Name == "RejectedDouble"
-                ? "Unsupported type: System.Double" : "Rejected external call:";
-            if (rejected.Code == 0 || File.Exists(extracted) ||
-                !rejected.Output.Contains(diagnostic, StringComparison.Ordinal))
+            var refusesTransfer = rejected.Output.Contains("Rejected external call:", StringComparison.Ordinal) &&
+                rejected.Output.Contains("::LoadUnsafe<", StringComparison.Ordinal);
+            if (rejected.Code == 0 || File.Exists(extracted) || !refusesTransfer)
             {
-                throw new InvalidOperationException($"Unsupported vector transfer admitted: {method.Name}");
+                throw new InvalidOperationException(
+                    $"Expected the transfer call to be rejected: {method.Name}: {rejected.Output}");
             }
         }
         Console.WriteLine("PASS unsupported vector transfer types and widths rejected");
@@ -192,7 +233,8 @@ partial class Program
                                 var vector = MemoryMarshal.Read<Vector128<T>>(payload);
                                 if (offset)
                                 {
-                                    method.CreateDelegate<Store128At<T>>()(vector, ref reference, (nuint)sample.Offset);
+                                    method.CreateDelegate<Store128At<T>>()(
+                                        vector, ref reference, (nuint)sample.Offset);
                                 }
                                 else
                                 {
@@ -204,7 +246,8 @@ partial class Program
                                 var vector = MemoryMarshal.Read<Vector256<T>>(payload);
                                 if (offset)
                                 {
-                                    method.CreateDelegate<Store256At<T>>()(vector, ref reference, (nuint)sample.Offset);
+                                    method.CreateDelegate<Store256At<T>>()(
+                                        vector, ref reference, (nuint)sample.Offset);
                                 }
                                 else
                                 {
@@ -244,24 +287,50 @@ partial class Program
         Console.WriteLine($"PASS host vector transfers, unaligned references and native wrapping: {element.Name}");
     }
 
+    // Opens a compiled proof over one caller allocation whose bytes are TransferInput.
+    static string TransferProofHeader(string summary) => $$"""
+        import Extracted
+        import CIL.Safety.Execution
+
+        /-! {{summary}} -/
+
+        namespace ExampleProof
+        open CIL CIL.Safety
+        private def memory : Safety.Memory := {
+          allocations := fun identity => if identity == 0 then
+            some ⟨.callerStack, ⟨{{CallerBytes}}, 1, []⟩, true, []⟩ else none
+          cells := fun _ offset => ⟨BitVec.ofNat 8 (offset * {{ByteStep}} + {{ByteBias}}), true⟩
+          views := [⟨0, 0, {{CallerBytes}}, true, true⟩]
+          nextIdentity := 1 }
+
+        """;
+
+    // Claims every byte of the allocation and the returned stack after the extracted method runs.
+    static string TransferOutcome(int fuel, string arguments, byte[] bytes, string stack) => $$"""
+        (invoke Extracted.program {{fuel}} 0 [{{arguments}}] memory).map
+          (fun (written, stack) => ((List.range {{CallerBytes}}).map
+            (fun index => (written.cells 0 index).1.toNat), stack)) =
+          .ok ([{{string.Join(", ", bytes)}}], {{stack}})
+        """;
+
+    static string LoopProof(byte[] expected)
+    {
+        var span = $".bufferSpan ⟨.address ⟨0, {LoopStart}⟩, {LoopWords}, {sizeof(uint)}, true⟩";
+        var proof = new StringBuilder(TransferProofHeader(
+            "The compiled loop complements each word of its span and preserves the surrounding bytes."));
+        proof.AppendLine("/-- Vector iterations at element offsets zero and four, then one scalar step. -/");
+        proof.AppendLine("theorem correctness :");
+        proof.AppendLine("    " + TransferOutcome(LoopFuel, span, expected, "[]").Replace("\n", "\n    ") + " := by");
+        proof.AppendLine("  cil_kernel_rfl");
+        proof.AppendLine("#print axioms correctness");
+        proof.AppendLine("end ExampleProof");
+        return proof.ToString();
+    }
+
     static string TransferProof(int width, int size, bool store, bool offset)
     {
-        var proof = new StringBuilder("""
-            import Extracted
-            import CIL.Safety.Execution
-
-            /-! Compiled transfers agree with independent byte slices and preserve surrounding bytes. -/
-
-            namespace ExampleProof
-            open CIL CIL.Safety
-            private def memory : Safety.Memory := {
-              allocations := fun identity => if identity == 0 then
-                some ⟨.callerStack, ⟨96, 1, []⟩, true, []⟩ else none
-              cells := fun _ offset => ⟨BitVec.ofNat 8 (offset * 37 + 11), true⟩
-              views := [⟨0, 0, 96, true, true⟩]
-              nextIdentity := 1 }
-
-            """);
+        var proof = new StringBuilder(TransferProofHeader(
+            "Compiled transfers agree with independent byte slices and preserve surrounding bytes."));
         var statements = new List<string>();
         foreach (var sample in TransferCases(size, offset))
         {
@@ -280,16 +349,12 @@ partial class Program
             }
             var result = store ? "[]" :
                 $"[.scalar (.v{width} {new BigInteger(expected.AsSpan(sample.Destination, width / 8), true)})]";
-            statements.Add($$"""
-                (invoke Extracted.program 8 0 [{{string.Join(", ", arguments)}}] memory).map
-                  (fun (written, stack) => ((List.range 96).map
-                    (fun index => (written.cells 0 index).1.toNat), stack)) =
-                  .ok ([{{string.Join(", ", expected)}}], {{result}})
-                """);
+            statements.Add(TransferOutcome(TransferFuel, string.Join(", ", arguments), expected, result));
         }
         proof.AppendLine("/-- Unaligned references and native wrapping offsets match independent byte slices. -/");
         proof.AppendLine("theorem correctness :");
-        proof.AppendLine(string.Join(" ∧\n", statements.Select(statement => "    " + statement.Replace("\n", "\n    "))));
+        proof.AppendLine(string.Join(" ∧\n",
+            statements.Select(statement => "    " + statement.Replace("\n", "\n    "))));
         proof.AppendLine("    := by");
         proof.AppendLine("  repeat' constructor");
         proof.AppendLine("  all_goals with_unfolding_all rfl");

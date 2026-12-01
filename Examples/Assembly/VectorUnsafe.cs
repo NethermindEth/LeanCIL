@@ -1,3 +1,5 @@
+using System;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
 namespace Examples;
@@ -124,11 +126,25 @@ public static class VectorUnsafe
     public static void Store256UInt64At(Vector256<ulong> source, ref ulong destination, nuint offset) =>
         source.StoreUnsafe(ref destination, offset);
 
+    // The runtime libraries' indexed loop: an int index widened to a native offset, then a scalar tail.
+    public static void Complement(Span<uint> words)
+    {
+        ref uint start = ref MemoryMarshal.GetReference(words);
+        int offset = 0;
+        while (words.Length - offset >= Vector128<uint>.Count)
+        {
+            Vector128<uint> complement = ~Vector128.LoadUnsafe(ref start, (nuint)offset);
+            Vector128.StoreUnsafe(complement, ref start, (nuint)offset);
+            offset += Vector128<uint>.Count;
+        }
+        for (; offset < words.Length; offset++)
+        {
+            words[offset] = ~words[offset];
+        }
+    }
+
     public static void RejectedBoolean(ref bool source) =>
         _ = Vector128.LoadUnsafe(ref source);
-
-    public static void RejectedDouble(ref double source) =>
-        _ = Vector256.LoadUnsafe(ref source);
 
     public static void RejectedNative(ref nuint source) =>
         _ = Vector256.LoadUnsafe(ref source);

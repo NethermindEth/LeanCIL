@@ -1543,11 +1543,16 @@ static string? VectorModel(MethodReference call)
     var count = call.Parameters.Count;
     var hasOffset = call.Parameters.LastOrDefault()?.ParameterType.MetadataType == MetadataType.UIntPtr;
     var offset = hasOffset ? "true" : "false";
+    var elementSize = (call as GenericInstanceMethod)?.GenericArguments[0].MetadataType switch
+    {
+        MetadataType.Byte => 1, MetadataType.Int32 or MetadataType.UInt32 => 4,
+        MetadataType.Int64 or MetadataType.UInt64 => 8, _ => 0
+    };
     return call.Name switch
     {
         "op_Equality" => $".intrinsic (.vector (.equalsAll {width})) 2",
-        "LoadUnsafe" => $".memory (.vectorUnsafe .vector128 1 false {offset})",
-        "StoreUnsafe" => $".memory (.vectorUnsafe .vector128 1 true {offset})",
+        "LoadUnsafe" => $".memory (.vectorUnsafe .vector{width} {elementSize} false {offset})",
+        "StoreUnsafe" => $".memory (.vectorUnsafe .vector{width} {elementSize} true {offset})",
         "Create" when width == 512 => ".intrinsic (.vector .combine256) 2",
         "Create" when call is GenericInstanceMethod => $".memory (.marshalRead (.snapshot .vector{width}) false)",
         "Create" when call.Parameters[0].ParameterType.MetadataType == MetadataType.UInt32 =>
