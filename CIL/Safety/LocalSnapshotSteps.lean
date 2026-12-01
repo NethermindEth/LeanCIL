@@ -2,6 +2,7 @@ import CIL.Safety.LocalSnapshots
 import CIL.Safety.LoopFrameSteps
 import CIL.Safety.CallingTransport
 import CIL.Safety.StaticInstructionWorld
+import CIL.Safety.StaticReferences
 import CIL.Safety.ExecutionStaticWorld
 import CIL.Safety.LocalCalls
 import CIL.Safety.ConstructContract
@@ -445,18 +446,29 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
       saved.restore
       trace[CIL.snapshots] "{declaration.userName}: {error.toMessageData}"
 
-/-- The transport of `fact`, a `read` or `form` equation of `memory`, across `below`, a store
-    that keeps that memory below its watermark; none for any other statement. -/
+/-- The transport of `fact`, a `read`, `form`, or `SpanView.validate` equation of `memory`, across
+    `below`, a store that keeps that memory below its watermark; none for any other statement. -/
 private def snapshotCarried? (memory : Expr) (below : Ident) (fact : Term) (type : Expr) :
     TacticM (Option Term) := do
   let some (_, operation, _) := type.consumeMData.eq? | return none
-  let reads := operation.isAppOfArity ``read 4
-  unless reads || operation.isAppOfArity ``form 2 do return none
-  let some stated := argument? operation 0 | return none
-  unless ← memoryMatches stated memory do return none
-  if reads then
+  if operation.isAppOfArity ``read 4 then
+    let some stated := argument? operation 0 | return none
+    unless ← memoryMatches stated memory do return none
     return some (← `((MemoryBelow.read $below _ (by cil_caller_allocation) _ _).trans $fact))
-  return some (← `((MemoryBelow.form $below _ (by cil_caller_allocation)).trans $fact))
+  if operation.isAppOfArity ``form 2 then
+    let some stated := argument? operation 0 | return none
+    unless ← memoryMatches stated memory do return none
+    return some (← `((MemoryBelow.form $below _ (by cil_caller_allocation)).trans $fact))
+  if operation.isAppOfArity ``SpanView.validate 2 then
+    let some viewExpr := argument? operation 0 | return none
+    let some stated := argument? operation 1 | return none
+    unless ← memoryMatches stated memory do return none
+    let viewW ← whnf viewExpr
+    if let some #[refExpr, _, _, _] := argumentsOf? viewW ``SpanView.mk 4 then
+      if (argumentsOf? (← whnf refExpr) ``ManagedReference.address 1).isSome then
+        return some
+          (← `((MemoryBelow.spanView_validate $below (by cil_caller_allocation)).trans $fact))
+  return none
 
 /-- Restate each named read or formed reference of `memory` below the watermark of `below`, a
     store that keeps that memory, at the memory after it and under the same name. A fact

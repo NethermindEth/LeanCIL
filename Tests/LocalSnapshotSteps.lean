@@ -1894,6 +1894,45 @@ theorem frameConfined_allows_separate_run_in_postcondition (caller entered other
 
 #print axioms frameConfined_allows_separate_run_in_postcondition
 
+/-- `SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`
+    and `StaticBindingValid.spanView_validate` derive span-view validity and reference formation
+    without consumer boilerplate, and snapshot stores transport `SpanView.validate` across
+    `MemoryBelow`. -/
+theorem span_view_validate_library_lemmas (memory : Memory) (reference : Reference)
+    (descriptor : CIL.StaticDescriptor) (formed : memory.WellFormed)
+    (ready : access memory reference (16 * 1) 1 false = .ok ())
+    (binding : StaticBindingValid memory descriptor reference)
+    (lengthOk : descriptor.bytes.length < 2 ^ 31) :
+    SpanView.validate ⟨.address reference, 16, 1, false⟩ memory = .ok () ∧
+    form memory reference = .ok reference ∧
+    SpanView.validate ⟨.address reference, descriptor.bytes.length, 1, false⟩ memory = .ok () := by
+  have viewValid := SpanView.validate_of_access (writable := false) formed ready (by decide)
+    (by decide)
+  exact ⟨viewValid, SpanView.validate_reference_valid viewValid (by decide),
+    binding.spanView_validate formed lengthOk⟩
+
+#print axioms span_view_validate_library_lemmas
+
+/-- A local store in snapshot mode transports a caller `SpanView.validate` hypothesis across
+    `MemoryBelow` automatically. -/
+theorem snapshot_store_carries_spanView_validate (memory : Memory) (h0 tableRef : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (tableOld : tableRef.allocation < memory.nextIdentity)
+    (tableView : SpanView.validate ⟨.address tableRef, 512, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => run
+      [{ code := [.ldarg 0, .stloc 0, .ldloc 0, .ret],
+         locals := [.i64 0], localKinds := [.word64], returnsValue := true }]
+      fuel 0 0 [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        SpanView.validate ⟨.address tableRef, 512, 1, false⟩ result.1 = .ok ()) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, tableView⟩
+
+#print axioms snapshot_store_carries_spanView_validate
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

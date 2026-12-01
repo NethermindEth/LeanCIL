@@ -1,5 +1,6 @@
 import CIL.Safety.ExecutionLifetime
 import CIL.Safety.StaticInitialization
+import CIL.Safety.SpanViewLemmas
 
 /-!
 # Static references are valid
@@ -16,6 +17,20 @@ theorem StaticBindingValid.reference_valid {m : Memory} {descriptor : CIL.Static
     form m reference = .ok reference := by
   obtain ⟨_, _, _, _, _, _, _, _, readable, _⟩ := valid
   exact read_reference_valid _ _ _ _ _ readable
+
+/-- A valid static binding in well-formed memory validates a read-only byte `SpanView` over its
+    byte length whenever that length fits in a CLR span (`< 2 ^ 31`). -/
+theorem StaticBindingValid.spanView_validate {m : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (formed : m.WellFormed)
+    (valid : StaticBindingValid m descriptor reference)
+    (lengthOk : descriptor.bytes.length < 2 ^ 31) :
+    SpanView.validate ⟨.address reference, descriptor.bytes.length, 1, false⟩ m = .ok () := by
+  obtain ⟨_, _, _, _, _, _, _, bytes, readable, _⟩ := valid
+  have readableMul : read m reference (descriptor.bytes.length * 1) 1 = .ok bytes := by
+    simpa only [Nat.mul_one] using readable
+  exact SpanView.validate_of_read formed readableMul (by decide) lengthOk
+
+#print axioms StaticBindingValid.spanView_validate
 
 /-- A successful static memory instruction pushes only values valid in the resulting memory. -/
 theorem staticInstruction_values_valid (body : CIL.Method) (pc : Nat) (operation : CIL.MemoryOp)
