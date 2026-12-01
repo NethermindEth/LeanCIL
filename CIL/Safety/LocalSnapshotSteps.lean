@@ -1463,16 +1463,53 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
             (named := !isSnapshotStoreName decl.userName)
       else if let some #[descriptors, m] := argumentsOf? type ``StaticWorldValid 2 then
         if ← memoryMatches m before then
-          let mvar ← mkFreshExprMVar (← mkAppM ``StaticWorldValid #[descriptors, after])
-          let invTerm ← Term.exprToSyntax invoked
-          let fTerm ← Term.exprToSyntax formedBefore
-          let wTerm ← Term.exprToSyntax decl.toExpr
-          let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
-            exact ($invTerm).elim fun _ hInv =>
-              CIL.Safety.invoke_preserves_static_world _ _ _ _ _ _ _ $fTerm $wTerm hInv)))
-          if rem.isEmpty then
-            discard <| assertSnapshotFact scope decl.userName (← instantiateMVars mvar)
+          -- First check whether the call's own `post` already establishes `StaticWorldValid`
+          -- for `descriptors` at `after` (avoiding `whnf` over `programStaticDescriptors`).
+          let rec findStaticWorldInPost (proof : Expr) : Nat → MetaM (Option Expr)
+            | 0 => return none
+            | depth + 1 => do
+              let pType := (← instantiateMVars (← inferType proof)).consumeMData
+              if let some #[d, a] := argumentsOf? pType ``StaticWorldValid 2 then
+                if (← memoryMatches a after) &&
+                    (← withReducible (withNewMCtxDepth (isDefEq d descriptors))) then
+                  return some proof
+              if pType.isAppOfArity ``And 2 then
+                if let some hit ← findStaticWorldInPost (← mkAppM ``And.left #[proof]) depth then
+                  return some hit
+                return ← findStaticWorldInPost (← mkAppM ``And.right #[proof]) depth
+              return none
+          let postProof? ← try
+              let rawPost ← mkAppM ``CallResult.post #[callDecl.toExpr]
+              let unfoldedPostType ←
+                unfoldContractProjections (← instantiateMVars (← inferType rawPost))
+              let typedPost ← mkExpectedTypeHint rawPost unfoldedPostType
+              findStaticWorldInPost typedPost 16
+            catch _ => pure none
+          if let some postWorld := postProof? then
+            discard <| assertSnapshotFact scope decl.userName postWorld
               (named := !isSnapshotStoreName decl.userName)
+          else
+            let invType ← instantiateMVars (← inferType invoked)
+            let prog? : Option Expr :=
+              match invType.find? (·.isAppOfArity ``invoke 5) with
+              | some invApp => some invApp.getAppArgs[0]!
+              | none => none
+            let sameProgramDescriptors ← match prog? with
+              | some prog =>
+                let progDescs := mkApp (mkConst ``programStaticDescriptors) prog
+                withReducible (withNewMCtxDepth (isDefEq descriptors progDescs))
+              | none => pure false
+            if sameProgramDescriptors then
+              let mvar ← mkFreshExprMVar (← mkAppM ``StaticWorldValid #[descriptors, after])
+              let invTerm ← Term.exprToSyntax invoked
+              let fTerm ← Term.exprToSyntax formedBefore
+              let wTerm ← Term.exprToSyntax decl.toExpr
+              let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
+                exact ($invTerm).elim fun _ hInv =>
+                  CIL.Safety.invoke_preserves_static_world _ _ _ _ _ _ _ $fTerm $wTerm hInv)))
+              if rem.isEmpty then
+                discard <| assertSnapshotFact scope decl.userName (← instantiateMVars mvar)
+                  (named := !isSnapshotStoreName decl.userName)
       else if isSnapshotOwnName decl.userName || !decl.userName.hasMacroScopes then
         if let some (_, accessTerm, _) := type.eq? then
           if let some #[m, ref, width, align, writing] := argumentsOf? accessTerm ``access 5 then

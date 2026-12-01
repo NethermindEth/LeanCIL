@@ -171,9 +171,12 @@ def unfoldContractProjections (term : Expr) : MetaM Expr := do
     let some info ← getProjectionFnInfo? projection | return .continue
     let some field := defined.getAppArgs[info.numParams + info.i]? | return .continue
     let applied ← whnfCore (mkAppN field (arguments.extract 3 arguments.size)).headBeta
-    if projection == `CIL.Safety.MethodContract.args then
-      return .visit (← expandArgsWrapper applied)
-    return .visit applied)
+    let result ← if projection == `CIL.Safety.MethodContract.args then
+        expandArgsWrapper applied
+      else pure applied
+    if (result.find? named).isNone then
+      return .done result
+    return .visit result)
 
 open Lean Elab Tactic Meta in
 /-- State the goal with the projections of each defined contract unfolded, as
@@ -331,13 +334,23 @@ def reduceLocalResults (term : Expr) (leaveAlone : Expr → Bool := fun _ => fal
       return .visit reduced
     return .continue)
 
+open Lean in
+/-- Whether `type` is a `MethodContract.Holds` / `HoldsWith` proposition, which is consumed only
+    by contract composition and never normalized or matched as a step equation. -/
+private def isContractHoldsType (type : Expr) : Bool :=
+  let body := type.getForallBody.consumeMData
+  body.isAppOf `CIL.Safety.MethodContract.Holds ||
+    body.isAppOf `CIL.Safety.MethodContract.HoldsWith
+
 open Lean Elab Tactic Meta in
 /-- `proof` and, for a fact over `Fin n` (n <= 64) or over every `Feature`, its instance at
     each value: the profile fields and indexed lemmas are reached only through concrete
     arguments. -/
 def factInstances (proof : Expr) : TermElabM (Array Expr) := do
   let mut instances := #[proof]
-  if let .forallE _ domain _ _ := ← whnf (← instantiateMVars (← inferType proof)) then
+  let rawType ← instantiateMVars (← inferType proof)
+  if isContractHoldsType rawType then return instances
+  if let .forallE _ domain _ _ := ← whnf rawType then
     let domain ← whnf domain
     if let some #[limit] := argumentsOf? domain ``Fin 1 then
       if let some size ← (Lean.Meta.evalNat (← reduce limit)).run then
@@ -421,15 +434,29 @@ def normaliseStepFacts (config : TSyntax `Lean.Parser.Tactic.optConfig)
           replaceMainGoal [(← addFact (← getMainGoal) name result.expr normalisedProof).2]
           names := names.push (mkIdent name)
       return names
+    let isContractHoldsTerm (fact : Term) : TacticM Bool := do
+      if fact.raw.isIdent then
+        if let some decl := (← getLCtx).findFromUserName? fact.raw.getId then
+          return isContractHoldsType (← instantiateMVars decl.type)
+        if let some name ← observing? <| realizeGlobalConstNoOverloadWithInfo fact.raw then
+          if let some info := (← getEnv).find? name then
+            return isContractHoldsType info.type
+      return false
+    let mut suppliedForSimp : Array Term := #[]
+    for fact in supplied do
+      unless ← isContractHoldsTerm fact do
+        suppliedForSimp := suppliedForSimp.push fact
     if !locals.isEmpty then
       -- `cil_step` reduces a pushed `evaluate` and a method's profile projection, so facts
       -- must land there too.
       let normaliser ← `(tactic| simp $config:optConfig [cil_guard, CIL.fin_val_three,
-        CIL.fin_mk_ofNat, cil_feature, CIL.Safety.reduceMethodProfile, $[$supplied:term],*])
+        CIL.fin_mk_ofNat, cil_feature, CIL.Safety.reduceMethodProfile, $[$suppliedForSimp:term],*])
       let { ctx, simprocs, .. } ← mkSimpContext normaliser (eraseLocal := false)
       for fact in locals do
         let some decl := (← getLCtx).findFromUserName? fact.raw.getId | continue
-        unless ← isProp (← instantiateMVars decl.type) do continue
+        let declType ← instantiateMVars decl.type
+        if isContractHoldsType declType then continue
+        unless ← isProp declType do continue
         trace[CIL.factNormalize] "{decl.userName}"
         normalised := normalised ++ (← assertInstances decl.toExpr decl.userName ctx simprocs)
     -- A proof term such as `(show p from h)` is normalised like a local fact, without itself
@@ -440,6 +467,7 @@ def normaliseStepFacts (config : TSyntax `Lean.Parser.Tactic.optConfig)
       if fact.raw.isIdent then
         let some name ← observing? <| realizeGlobalConstNoOverloadWithInfo fact.raw | continue
         let info ← getConstInfo name
+        if isContractHoldsType info.type then continue
         let mentions := (info.type.find? fun e =>
           e.isConstOf ``CIL.FeatureProfile.evaluate || e.isConstOf ``CIL.Method.profile).isSome
         unless mentions && (← isProp info.type) do continue
@@ -450,8 +478,10 @@ def normaliseStepFacts (config : TSyntax `Lean.Parser.Tactic.optConfig)
           let proof ← instantiateMVars proof
           pure (if proof.hasMVar then none else some proof)
         catch _ => pure none) | saved.restore; continue
-      unless ← isProp (← instantiateMVars (← inferType proof)) do saved.restore; continue
-      let others := supplied.filter (· != fact)
+      let proofType ← instantiateMVars (← inferType proof)
+      if isContractHoldsType proofType then saved.restore; continue
+      unless ← isProp proofType do saved.restore; continue
+      let others := suppliedForSimp.filter (· != fact)
       let normaliser ← `(tactic| simp $config:optConfig [cil_guard, CIL.fin_val_three,
         CIL.fin_mk_ofNat, cil_feature, CIL.Safety.reduceMethodProfile, $[$others:term],*])
       let { ctx, simprocs, .. } ← mkSimpContext normaliser (eraseLocal := false)
@@ -1110,6 +1140,7 @@ def stepFacts (target : Expr) (facts : Array Term) : TacticM (Array Term) := do
   let body := arguments[bodyIndex]!
   let head := (← whnfR arguments[opcodeIndex]!).getAppFn.constName?
   let states (type : Expr) : MetaM Bool := withNewMCtxDepth do
+    if isContractHoldsType type then return false
     let openParameters := type.hasMVar
     let (_, _, conclusion) ← forallMetaTelescopeReducing type
     let some (_, factLhs, _) := conclusion.eq? | return false
@@ -1184,6 +1215,7 @@ open Lean Elab Tactic Meta in
 /-- Match one dispatch equation, retaining quantified facts and conjunction-wrapped facts. -/
 private partial def dispatchFactMatches (wanted : Expr) (function : Name) (type : Expr) :
     MetaM Bool := withNewMCtxDepth do
+  if isContractHoldsType type then return false
   let (_, _, conclusion) ← forallMetaTelescopeReducing type
   if let some #[left, right] := argumentsOf? conclusion ``And 2 then
     return (← dispatchFactMatches wanted function left) ||

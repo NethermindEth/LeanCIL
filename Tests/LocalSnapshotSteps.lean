@@ -2024,6 +2024,61 @@ theorem ldsflda_static_span_getter_in_snapshot_mode (memory : Memory) (h0 : Refe
 
 #print axioms ldsflda_static_span_getter_in_snapshot_mode
 
+/-- 512-byte static lookup descriptor (exercising `List.cons` depth 512 under default
+    `maxRecDepth`). -/
+private def wideLookupBytes : List (BitVec 8) := List.replicate 512 7#8
+
+private def wideLookupDescriptor : CIL.StaticDescriptor := {
+  identity := 99
+  field := rvaTableField
+  bytes := wideLookupBytes
+  initializer := none
+  scalar := none
+  alignment := 1
+  opaqueValue := false }
+
+private def getLookupRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Tables" .classType
+  name := name!"get_BroadcastLookup"
+  hasThis := false
+  genericArity := 0
+  parameters := []
+  returnType := readOnlyByteSpanType }
+
+/-- Contract for a 0-argument getter returning a 512-byte `.bufferSpan` with `StaticWorldValid`
+    and a 512-byte `read` postcondition. -/
+private def wideLookupContract : MethodContract Unit Reference where
+  args _ := []
+  results r := [.bufferSpan ⟨.address r, 512, 1, false⟩]
+  pre _ m := m.WellFormed ∧ StaticWorldValid [wideLookupDescriptor] m
+  footprint _ := []
+  post _ _ after r :=
+    SpanView.validate ⟨.address r, 512, 1, false⟩ after = .ok () ∧
+    read after r 512 1 = .ok wideLookupBytes ∧
+    StaticWorldValid [wideLookupDescriptor] after
+
+@[cil_code] def wideLookupCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .call getLookupRef {}, .pop, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(2, .direct 1)] }
+
+/-- Composing a 512-byte static-table getter `Holds` directly inside snapshot-mode
+    `cil_contract_steps` completes at default `maxRecDepth` without `whnf` timeouts. -/
+theorem wide_static_table_getter_holds_in_snapshot_mode (memory : Memory) (h0 : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [wideLookupDescriptor] memory)
+    (hGetter : wideLookupContract.Holds [wideLookupCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [wideLookupCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 word)] ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        StaticWorldValid [wideLookupDescriptor] result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hGetter]
+  exact ⟨rfl, world⟩
+
+#print axioms wide_static_table_getter_holds_in_snapshot_mode
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)

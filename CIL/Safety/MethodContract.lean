@@ -1174,7 +1174,20 @@ open Lean Meta in
 private partial def splitAndGoals (goals : List MVarId) : MetaM (List MVarId) := do
   let mut out : List MVarId := []
   for goal in goals do
-    let target ← goal.withContext do whnf (← instantiateMVars (← goal.getType))
+    let raw ← goal.withContext do instantiateMVars (← goal.getType)
+    let rawHead := raw.consumeMData.getAppFn
+    -- Keep atomic CIL world/call/equality goals folded so `whnf` never unfolds `StaticWorldValid`
+    -- (and any large static descriptor lists inside it) into raw conjunctions.
+    if rawHead.isConstOf `CIL.Safety.StaticWorldValid ||
+        rawHead.isConstOf `CIL.Safety.StaticRegistryValid ||
+        rawHead.isConstOf `CIL.Safety.ValidCall ||
+        rawHead.isConstOf ``Memory.WellFormed ||
+        rawHead.isConstOf ``Eq then
+      if ← goal.assumptionCore then continue
+      out := out ++ [goal]
+      continue
+    if ← goal.assumptionCore then continue
+    let target ← goal.withContext do whnf raw
     let goal' ← goal.replaceTargetDefEq target
     if target.isAppOfArity ``And 2 then
       if ← goal'.assumptionCore then continue
