@@ -13,13 +13,46 @@ case the stepping lemmas for locals and fields build on.
 
 namespace CIL.Safety
 
-/-- Decoding the eight-byte little-endian encoding of a word gives the word back. -/
-theorem decode_word64 (word : BitVec 64) :
-    BitVec.ofNat 64 (byteNumber (numberBytes word.toNat 8)) = word := by
+/-- Decoding the `width`-byte little-endian encoding of a `BitVec (8 * width)` gives it back. -/
+theorem decode_bitvec {width : Nat} (value : BitVec (8 * width)) :
+    BitVec.ofNat (8 * width) (byteNumber (numberBytes value.toNat width)) = value := by
   rw [byteNumber_numberBytes]
-  have bound : word.toNat < 256^8 := word.isLt
+  have bound : value.toNat < 256 ^ width := by
+    have := value.isLt
+    rwa [Nat.pow_mul] at this
   rw [Nat.mod_eq_of_lt bound]
   simp
+#print axioms decode_bitvec
+
+/-- Decoding the four-byte little-endian encoding of a 32-bit word gives the word back. -/
+@[simp] theorem decode_word32 (word : BitVec 32) :
+    BitVec.ofNat 32 (byteNumber (numberBytes word.toNat 4)) = word :=
+  decode_bitvec (width := 4) word
+#print axioms decode_word32
+
+/-- Decoding the eight-byte little-endian encoding of a word gives the word back. -/
+@[simp] theorem decode_word64 (word : BitVec 64) :
+    BitVec.ofNat 64 (byteNumber (numberBytes word.toNat 8)) = word :=
+  decode_bitvec (width := 8) word
+#print axioms decode_word64
+
+/-- Decoding the 16-byte little-endian encoding of a 128-bit vector gives the vector back. -/
+@[simp] theorem decode_vector128 (bits : BitVec 128) :
+    BitVec.ofNat 128 (byteNumber (numberBytes bits.toNat 16)) = bits :=
+  decode_bitvec (width := 16) bits
+#print axioms decode_vector128
+
+/-- Decoding the 32-byte little-endian encoding of a 256-bit vector gives the vector back. -/
+@[simp] theorem decode_vector256 (bits : BitVec 256) :
+    BitVec.ofNat 256 (byteNumber (numberBytes bits.toNat 32)) = bits :=
+  decode_bitvec (width := 32) bits
+#print axioms decode_vector256
+
+/-- Decoding the 64-byte little-endian encoding of a 512-bit vector gives the vector back. -/
+@[simp] theorem decode_vector512 (bits : BitVec 512) :
+    BitVec.ofNat 512 (byteNumber (numberBytes bits.toNat 64)) = bits :=
+  decode_bitvec (width := 64) bits
+#print axioms decode_vector512
 
 theorem load_word64_of_read {memory : Memory} {reference : Reference} {word : BitVec 64}
     (loaded : read memory reference 8 1 = .ok (numberBytes word.toNat 8)) :

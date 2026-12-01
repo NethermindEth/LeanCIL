@@ -46,4 +46,33 @@ theorem staticReference_preserves_memory_below (descriptor : CIL.StaticDescripto
           retained.permissions other old offset writing
 
 #print axioms staticReference_preserves_memory_below
+
+/-- Resolving a readonly static field either reuses a cached binding or allocates fresh storage,
+    so `memory.nextIdentity` never decreases. -/
+theorem staticReference_nextIdentity_le (descriptor : CIL.StaticDescriptor)
+    (memory result : Memory) (reference : Reference)
+    (resolved : staticReference descriptor memory = .ok (result, reference)) :
+    memory.nextIdentity ≤ result.nextIdentity := by
+  cases cache : memory.staticBindings.find? (fun binding => binding.1 == descriptor.identity) with
+  | some binding =>
+    obtain ⟨_, _⟩ := binding
+    obtain ⟨rfl, _, _⟩ := cached_static_reference_checked _ _ _ _ _ _ cache resolved
+    exact Nat.le_refl _
+  | none =>
+    simp only [staticReference, cache] at resolved
+    split at resolved
+    · cases resolved
+    cases allocated : allocate memory ⟨.immutableStatic,
+        ⟨descriptor.bytes.length, descriptor.alignment, []⟩, true, [descriptor.bytes.length]⟩ <;>
+      simp only [allocated, checkedAt, Except.mapError, Bind.bind, Except.bind,
+        Pure.pure, Except.pure] at resolved
+    · cases resolved
+    · rename_i pair
+      obtain ⟨id, middle⟩ := pair
+      cases resolved
+      have grown := (allocation_identity_fresh _ _ _ _ allocated).2
+      change memory.nextIdentity ≤ middle.nextIdentity
+      omega
+
+#print axioms staticReference_nextIdentity_le
 end CIL.Safety
