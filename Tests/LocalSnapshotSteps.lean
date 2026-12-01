@@ -2079,6 +2079,140 @@ theorem wide_static_table_getter_holds_in_snapshot_mode (memory : Memory) (h0 : 
 
 #print axioms wide_static_table_getter_holds_in_snapshot_mode
 
+/-- Method reading both 16-byte `Vector128<ulong>` halves of a 32-byte input via `Unsafe.As` and
+    `Unsafe.Add(ref, 1)` after storing a local. -/
+private def unsafeAsVec128 : CIL.Extraction.MethodRef := {
+  owner := CIL.Extraction.unsafeOwner
+  name := name!"As"
+  hasThis := false
+  genericArity := 2
+  parameters := [.byref (.primitive .uint64)]
+  returnType := .byref vector128UInt64
+  methodArguments := [.primitive .uint64, vector128UInt64] }
+
+private def unsafeAddVec128 : CIL.Extraction.MethodRef := {
+  owner := CIL.Extraction.unsafeOwner
+  name := name!"Add"
+  hasThis := false
+  genericArity := 1
+  parameters := [.byref vector128UInt64, .primitive .int32]
+  returnType := .byref vector128UInt64
+  methodArguments := [vector128UInt64] }
+
+@[cil_code] def loadBothVec128Halves : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 1, .stloc 0,
+           .ldarg 0, .call unsafeAsVec128 {}, .ldobj vector128UInt64, .pop,
+           .ldarg 0, .call unsafeAsVec128 {}, .ldc_i4 1, .call unsafeAddVec128 {},
+           .ldobj vector128UInt64, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- Both 16-byte `Vector128<ulong>` halves of a 32-byte input step automatically after a local
+    store even when `EntryMemory` and `ValidCall` are introduced via untyped `have`s. -/
+theorem vector128_half_reads_of_32byte_input_with_untyped_have (caller entered : Memory)
+    (src h0 : Reference) (word : BitVec 64) (bytes : List (BitVec 8))
+    (valid : ValidCall caller [⟨src, 32⟩] [])
+    (entryMem : EntryMemory caller entered)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (loaded : read caller src 32 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [loadBothVec128Halves] fuel 0 0
+      [.readOnlyReference (.address src), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v128
+        (BitVec.ofNat 128 (byteNumber ((bytes.drop 16).take 16))))]) := by
+  have formed := entryMem.wellFormed
+  have callerValid := valid
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms vector128_half_reads_of_32byte_input_with_untyped_have
+
+/-- `ldflda` at offset 0 (`this.offset + 0`) followed by `Unsafe.AsRef` derives `form` at
+    `{ output with offset := output.offset + 0 }` without needing an extra user fact. -/
+@[cil_code] def storeLimbZeroThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldflda Tests.WordFields.low, .call unsafeAsRefUInt64 {},
+           .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+theorem asRef_over_ldflda_offset_zero (memory : Memory) (output : Reference) (word : CIL.W64)
+    (valid : ValidCall memory [] [pair output]) :
+    WP (Execution (fun fuel => run [storeLimbZeroThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 0 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_over_ldflda_offset_zero
+
+/-- Passing `valid.after_enterFrame enter.setup` inline in `cil_contract_steps [...]` asserts it
+    so output address/store preparation sees the entered `ValidCall`. -/
+theorem inline_validCall_term_in_fact_list (caller entered : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall caller [] [pair output])
+    (setup : enterFrame storeLimbZeroThroughAsRef
+      [.reference (.address output), .scalar (.i64 word)] caller =
+      .ok (⟨0, [], [], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [storeLimbZeroThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 0 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps [valid.after_enterFrame setup]
+  exact ⟨rfl, readback⟩
+
+#print axioms inline_validCall_term_in_fact_list
+
+/-- `MemoryMarshal.GetReference` on a `.bufferSpan` with `SpanView.validate` derives `form` via
+    `SpanView.validate_reference_valid` without requiring a separate `read_reference_valid`. -/
+private def byteGetRef : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.runtimeScope "System.Runtime.InteropServices.MemoryMarshal"
+    .classType
+  name := name!"GetReference"
+  hasThis := false
+  genericArity := 1
+  methodArguments := [.primitive .byte]
+  parameters := [readOnlyByteSpanType]
+  returnType := .byref (.primitive .byte) }
+
+@[cil_code] def readFirstByteOfSpan : CIL.Method := {
+  code := [.ldarg 0, .call byteGetRef {}, .ldind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+theorem getReference_from_spanView_without_read_reference_valid (memory : Memory)
+    (tableRef : Reference) (word : BitVec 64)
+    (viewValid : SpanView.validate ⟨.address tableRef, 512, 1, false⟩ memory = .ok ())
+    (loaded : read memory tableRef 8 1 = .ok (numberBytes word.toNat 8)) :
+    WP (Execution (fun fuel => run [readFirstByteOfSpan] fuel 0 0
+      [.bufferSpan ⟨.address tableRef, 512, 1, false⟩]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps [viewValid, loaded]
+  rfl
+
+#print axioms getReference_from_spanView_without_read_reference_valid
+
+/-- Non-snapshot `ldarga` on a by-value aggregate copy derives `form` from `read_reference_valid`
+    automatically. -/
+@[cil_code] def ldargaByValueCopy : CIL.Method := {
+  code := [.ldarga 0, .ldind .i8, .ret]
+  locals := [], localKinds := [], parameterHomes := [(0, .aggregate 16)], returnsValue := true }
+
+theorem ldarga_by_value_copy_derives_form_from_read (memory : Memory) (copyHome : Reference)
+    (word : BitVec 64)
+    (loaded : read memory copyHome 8 1 = .ok (numberBytes word.toNat 8)) :
+    WP (Execution (fun fuel => run [ldargaByValueCopy] fuel 0 0
+      [.scalar (.aggregate (numberBytes word.toNat 8 ++ numberBytes 0 8))]
+      ⟨0, [.bytes (.aggregate 16) copyHome], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps [loaded]
+  rfl
+
+#print axioms ldarga_by_value_copy_derives_form_from_read
+
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
 theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)
