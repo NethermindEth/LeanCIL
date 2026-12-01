@@ -85,6 +85,16 @@ theorem ValidCall.output_slice {memory : Memory} {inputs outputs : List Argument
 
 #print axioms ValidCall.output_slice
 
+/-- Every nonempty prefix of an output is writable at its base reference. -/
+theorem ValidCall.output_slice_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (width : Nat) (positive : 0 < width) (within : width ≤ output.width) :
+    access memory output.reference width 1 true = .ok () := by
+  simpa only [Nat.add_zero] using
+    call.output_slice output member 0 width positive (by simpa only [Nat.zero_add] using within)
+
+#print axioms ValidCall.output_slice_zero
+
 /-- Every in-bounds offset inside an output view is a formed reference. -/
 theorem ValidCall.output_offset_formed {memory : Memory} {inputs outputs : List ArgumentView}
     (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)

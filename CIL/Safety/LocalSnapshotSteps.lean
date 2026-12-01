@@ -1211,8 +1211,10 @@ private def proveAllocationBelow (target boundary : Expr) : TacticM Expr := with
   let mvar ← mkFreshExprMVar goalType
   let saved ← saveState
   try
-    let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic| cil_caller_allocation)))
-    if rem.isEmpty then return ← instantiateMVars mvar
+    let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic| cil_strict cil_caller_allocation)))
+    if rem.isEmpty then
+      let proof ← instantiateMVars mvar
+      unless proof.hasSorry do return proof
   catch _ => pure ()
   saved.restore
   for declaration in ← getLCtx do
@@ -1221,22 +1223,34 @@ private def proveAllocationBelow (target boundary : Expr) : TacticM Expr := with
     if let some #[callMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
       let callNext ← mkAppM ``Memory.nextIdentity #[callMem]
       if ← withNewMCtxDepth (isDefEq callNext boundary) then
-        for (pos, view) in ← listEntries outputs do
-          let view ← whnf view
+        for (pos, viewRaw) in ← listEntries outputs do
+          let view ← whnf viewRaw
           let some #[viewed, _] := argumentsOf? view ``ArgumentView.mk 2 | continue
           let viewedAlloc ← whnf (← mkAppM ``Reference.allocation #[viewed])
           if ← withNewMCtxDepth (isDefEq viewedAlloc alloc) then
-            let mem ← Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) none
-            let bound ← mkAppM ``ValidCall.output_bound #[declaration.toExpr, mem]
-            if ← isDefEq (← inferType bound) goalType then return bound
-        for (pos, view) in ← listEntries inputs do
-          let view ← whnf view
+            let savedM ← saveState
+            try
+              let memType ← mkAppM ``Membership.mem #[outputs, viewRaw]
+              let mem ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) (some memType)
+              let bound ← mkAppM ``ValidCall.output_bound #[declaration.toExpr, mem]
+              if ← isDefEq (← inferType bound) goalType then return bound
+            catch _ => pure ()
+            savedM.restore
+        for (pos, viewRaw) in ← listEntries inputs do
+          let view ← whnf viewRaw
           let some #[viewed, _] := argumentsOf? view ``ArgumentView.mk 2 | continue
           let viewedAlloc ← whnf (← mkAppM ``Reference.allocation #[viewed])
           if ← withNewMCtxDepth (isDefEq viewedAlloc alloc) then
-            let mem ← Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) none
-            let bound ← mkAppM ``ValidCall.input_bound #[declaration.toExpr, mem]
-            if ← isDefEq (← inferType bound) goalType then return bound
+            let savedM ← saveState
+            try
+              let memType ← mkAppM ``Membership.mem #[inputs, viewRaw]
+              let mem ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) (some memType)
+              let bound ← mkAppM ``ValidCall.input_bound #[declaration.toExpr, mem]
+              if ← isDefEq (← inferType bound) goalType then return bound
+            catch _ => pure ()
+            savedM.restore
   throwError "Could not prove written allocation lies below local home boundary"
 
 /-- Find a `Memory.WellFormed before` proof in the local context (directly or via `ValidCall`). -/

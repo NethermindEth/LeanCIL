@@ -1094,9 +1094,7 @@ theorem apart_footprint_call_in_snapshot_mode (memory : Memory) (slots : List Lo
       (fun result => result.2 = [.scalar (.i64 word)]) := by
   have formed := valid.wellFormed
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [writeHomeContract_holds_apart]
-  · rfl
-  · refine ⟨by assumption, ?_⟩
-    simpa [pair] using valid.output_slice (pair output) (by simp) 0 8 (by decide) (by simp [pair])
+  rfl
 
 #print axioms apart_footprint_call_in_snapshot_mode
 
@@ -2212,6 +2210,116 @@ theorem ldarga_by_value_copy_derives_form_from_read (memory : Memory) (copyHome 
   rfl
 
 #print axioms ldarga_by_value_copy_derives_form_from_read
+
+/-- Consumer-style `limbStore` / `wordContract` precondition definition: `WellFormed` and 8-byte
+    write access to an offset inside a wider output buffer. -/
+private def limbStorePre (target : Reference) (memory : Memory) : Prop :=
+  memory.WellFormed ∧ access memory target 8 1 true = .ok ()
+
+private def limbStoreContract : MethodContract (Reference × CIL.W64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input m := limbStorePre input.1 m
+  footprint input := [(input.1, 8)]
+  post input _ after _ := read after input.1 8 1 = .ok (numberBytes input.2.toNat 8)
+
+@[cil_code] def callLimbStoreAfterPrivateStore : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .ldloc 0, .call writeHomeHelperRef {}, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(4, .direct 1)] }
+
+/-- A stored-word callee whose precondition unfolds through a consumer `def` (`limbStorePre`) is
+    discharged automatically from a carried `ValidCall` output view after private stores. -/
+theorem stored_word_callee_pre_discharged_after_private_store (memory : Memory)
+    (h0 output : Reference) (word : CIL.W64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [] [pair output])
+    (hLimb : limbStoreContract.Holds [callLimbStoreAfterPrivateStore, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callLimbStoreAfterPrivateStore, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hLimb]
+  rfl
+
+#print axioms stored_word_callee_pre_discharged_after_private_store
+
+/-- Contract taking an extra readable input view (such as a by-value copy) alongside a caller
+    input view, plus a writable local home output and `StaticWorldValid`. -/
+private def extraInputAndHomeOutputContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × Reference × Reference) Unit where
+  args input := [
+    .reference (.address input.1),
+    .reference (.address input.2.1),
+    .reference (.address input.2.2)]
+  results _ := []
+  pre input m :=
+    TestCallingConditions descriptors m [pair input.1, pair input.2.1] [pair input.2.2]
+  footprint input := [(input.2.2, 16)]
+  post input _ after _ := read after input.2.2 16 1 = .ok (numberBytes 99 16)
+
+private def threeRefHelperRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"ThreeRef", hasThis := false,
+    genericArity := 0, parameters := [.byref word, .byref word, .byref word], returnType := .void }
+
+@[cil_code] def callWithExtraInputAndHomeOutput : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .ldloca 0, .call threeRefHelperRef {}, .ret]
+  locals := [.aggregate (numberBytes 0 16)], localKinds := [.aggregate 16], returnsValue := false
+  links := [(3, .direct 1)] }
+
+/-- `cilContractApply` assembles `CallingConditions` from a caller `ValidCall` (via
+    `ValidCall.after_enterFrame`), an extra readable input (`read`), a writable local home output
+    (`WritableHomes`), and `StaticWorldValid` (via `enterFrame_preserves_static_world`). -/
+theorem calling_conditions_extra_input_home_output_and_static_world
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory)
+    (inRef copyRef outHome : Reference)
+    (copyBytes : List (BitVec 8))
+    (setup : enterFrame callWithExtraInputAndHomeOutput
+      [.reference (.address inRef), .reference (.address copyRef)] caller =
+      .ok (⟨0, [.bytes (.aggregate 16) outHome], [outHome.allocation], 0, []⟩, entered))
+    (valid : ValidCall caller [pair inRef] [])
+    (world : StaticWorldValid descriptors caller)
+    (homes : WritableHomes entered caller.nextIdentity [.aggregate 16]
+      [.bytes (.aggregate 16) outHome])
+    (copyRead : read entered copyRef 16 1 = .ok copyBytes)
+    (hHelper : (extraInputAndHomeOutputContract descriptors).Holds
+      [callWithExtraInputAndHomeOutput, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callWithExtraInputAndHomeOutput, stubHelper] fuel 0 0
+      [.reference (.address inRef), .reference (.address copyRef)]
+      ⟨0, [.bytes (.aggregate 16) outHome], [outHome.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = []) := by
+  have inForm : form entered inRef = .ok inRef :=
+    (valid.after_enterFrame setup).input_formed (pair inRef) (by simp)
+  have copyForm := read_reference_valid _ _ _ _ _ copyRead
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper, inForm, copyForm]
+  rfl
+
+#print axioms calling_conditions_extra_input_home_output_and_static_world
+
+/-- When `ValidCall` is stated only at `caller` (not manually transported to `entered`), stepping
+    across a private local store still discharges a stored-word callee's precondition at the
+    post-store memory by chaining `enterFrame_preserves_caller_memory` and `localBelow`. -/
+theorem stored_word_callee_pre_discharged_from_caller_valid_after_store
+    (caller entered : Memory) (outRef h0 : Reference) (word : CIL.W64)
+    (setup : enterFrame callLimbStoreAfterPrivateStore
+      [.scalar (.i64 word), .reference (.address outRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall caller [] [⟨outRef, 32⟩])
+    (hLimb : limbStoreContract.Holds [callLimbStoreAfterPrivateStore, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callLimbStoreAfterPrivateStore, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address outRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := enterFrame_preserves_wellFormed _ _ _ _ _ valid.wellFormed setup
+  have outForm : form entered outRef = .ok outRef :=
+    (valid.after_enterFrame setup).output_formed ⟨outRef, 32⟩ (by simp)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hLimb, outForm]
+  rfl
+
+#print axioms stored_word_callee_pre_discharged_from_caller_valid_after_store
 
 /-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
     reference to find the covering 16-byte output view. -/
