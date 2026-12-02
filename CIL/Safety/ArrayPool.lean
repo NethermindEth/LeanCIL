@@ -35,10 +35,19 @@ def poolReceiver (memory : Memory) (element : CIL.ArrayElement)
   | .address reference => return reference.allocation
   | .null => .error (.thrown .nullReference)
 
-/-- A rental's initial bytes preserve a reused buffer's contents or use arbitrary supplied bytes. -/
+/-- .NET 11 may skip zeroing a fresh pool array for primitive elements other than Boolean. -/
+private def poolAllocationBytes (element : CIL.ArrayElement) (unspecified : Nat → BitVec 8) :
+    Nat → BitVec 8 :=
+  match element with
+  | .boolean | .enumeration .. | .aggregate .. | .vector .. => fun _ => 0
+  | .signed8 | .unsigned8 | .signed16 | .unsigned16 | .signed32 | .unsigned32
+  | .signed64 | .unsigned64 | .nativeInt | .nativeUInt | .character => unspecified
+
+/-- A rental starts with the bytes of its fresh allocation, supplied buffer or retained rental. -/
 def poolContents (memory : Memory) (element : CIL.ArrayElement) (choice : PoolRentChoice) :
     ExecutionResult (Nat → Cell) := do
   match choice.contents with
+  | .allocated bytes => return fun offset => ⟨poolAllocationBytes element bytes offset, true⟩
   | .supplied bytes => return fun offset => ⟨bytes offset, true⟩
   | .reused number =>
     let some lease := memory.pools.leases.find? (·.number == number)
@@ -58,7 +67,7 @@ def poolContents (memory : Memory) (element : CIL.ArrayElement) (choice : PoolRe
 /-- Reusing returned storage does not reactivate any alias of its former rental. -/
 def consumePoolStorage (contents : PoolContents) (leases : List PoolLease) : List PoolLease :=
   match contents with
-  | .supplied _ => leases
+  | .allocated _ | .supplied _ => leases
   | .reused number => leases.map fun lease =>
     if lease.number == number then { lease with reused := true } else lease
 

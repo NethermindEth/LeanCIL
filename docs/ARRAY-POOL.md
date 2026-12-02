@@ -1,10 +1,10 @@
 # Array pools
 
-LeanCIL models `ArrayPool<T>.Shared`, `Rent(int)` and `Return(T[], bool)` for integer, native integer, Boolean and char elements.
+LeanCIL models .NET 11's `ArrayPool<T>.Shared`, `Rent(int)` and `Return(T[], bool)` for integer, native integer, Boolean and char elements.
 Rent and Return retain their `callvirt` opcode and check that the receiver is the bound shared pool for the closed element type.
 A null receiver throws `NullReferenceException`, including when the array passed to Return is also null.
 Returning a null array to the bound pool throws `ArgumentNullException`.
-Custom pool implementations, `ArrayPool<T>.Create`, floating-point elements and reference-bearing elements are unsupported.
+Custom pool implementations and `ArrayPool<T>.Create` are unsupported. The model also excludes floating-point elements, reference elements and user-defined structs, including `readonly struct` types.
 
 ## Runtime inputs
 
@@ -16,11 +16,17 @@ Both checks precede selection of an outcome.
 For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
 Proofs covering arbitrary executions must quantify over the admitted outcomes.
 
-A reuse outcome names a previous rental number whose storage was returned and retained by the same pool.
-Supplied bytes describe storage with no existing borrower-visible allocation identity. Use a reuse outcome for previously represented storage.
-The new rental receives a fresh logical identity and the retained bytes.
-Its former aliases never regain byte authority. Equality between two non-null byrefs is unsupported when either names a returned rental.
-Logical rental identities do not assert that the runtime allocates a new physical array for every Rent.
+The source of the backing array determines its initial contents.
+
+- `PoolContents.allocated` describes a newly allocated backing array. Every element of a fresh `bool[]` starts false, including excess capacity. Other admitted primitive types, including `byte`, may use the supplied allocator bytes. [SharedArrayPool.Rent in .NET 11](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Buffers/SharedArrayPool.cs).
+- `PoolContents.supplied` describes an existing buffer whose earlier use is outside the modeled execution. The caller supplies its actual bytes, including any old contents.
+- `PoolContents.reused` names a rental previously returned to and retained by the same pool. The new rental sees the stored bytes and receives a fresh logical identity. Former aliases never regain byte authority.
+
+`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero.
+Storing the C# literals `false` and `true` writes the bytes `0` and `1`. A raw write or a copy from noncanonical storage can leave another byte in a retained array.
+ECMA-335 treats a nonzero Boolean byte as true. .NET warns that Boolean operations can behave unreliably on representations outside `0` and `1`. [CLI Boolean storage](https://ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf#page=319) and [Microsoft's Boolean representation guidance](https://learn.microsoft.com/en-us/dotnet/standard/unsafe-code/best-practices#21-bool---int-conversions).
+A caller that needs canonical bytes on every rent must establish that property for external contents and all writes that reach reuse, or initialize the exposed range before use.
+Equality between two non-null byrefs is unsupported when either names a returned rental.
 
 ## Ownership and cleanup
 
@@ -48,7 +54,7 @@ Allocation correspondence is proved in `CIL.Safety.PoolRenaming`.
 
 ## Assumptions
 
-Shared-pool bindings and runtime choices must describe the real execution, including prior contents and retention decisions.
+Shared-pool bindings and runtime choices must describe the real execution, including the backing array's origin, prior contents and retention decision.
 When a caller supplies existing rentals, their lease records and byte views must describe the ownership at entry.
 `Memory.WellFormed` requires all recorded pool identities to lie below `nextIdentity`.
 Memory equivalence includes pool state, and allocation renaming transports it along with the array storage.

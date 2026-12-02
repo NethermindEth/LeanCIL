@@ -9,9 +9,13 @@ Each rental has a fresh logical identity, even when its physical storage was use
 
 namespace CIL.Safety
 
-/-- The initial bytes of a rental, or the returned rental whose storage is reused. -/
+/-- The origin of the backing array determines which contents the borrower can rely on. -/
 inductive PoolContents where
+  /-- A pool miss on .NET 11. The allocator supplies bytes only where it may skip zeroing. -/
+  | allocated (unspecifiedBytes : Nat → BitVec 8)
+  /-- An existing array whose earlier rentals are outside the modeled execution. -/
   | supplied (bytes : Nat → BitVec 8)
+  /-- The backing array of a recorded rental retained by this pool. -/
   | reused (number : Nat)
 
 /-- One runtime rent outcome; retention describes what its eventual return will do. -/

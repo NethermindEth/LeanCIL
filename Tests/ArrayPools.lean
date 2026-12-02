@@ -12,13 +12,14 @@ namespace Tests.ArrayPools
 open CIL.Safety
 
 /-- Bound shared storage, runtime outcomes and an optional second live pool object. -/
-private def memory (choices : List PoolRentChoice) (otherPool : Bool := false) : Memory :=
+private def memory (choices : List PoolRentChoice) (otherPool : Bool := false)
+    (element : CIL.ArrayElement := .unsigned8) : Memory :=
   { Memory.empty with
     allocations := fun identity => if identity == 0 || (otherPool && identity == 1) then
       some ⟨.object ⟨.objectConstructor "Fixture" "Pool", []⟩, ⟨0, 8, []⟩, true, [0]⟩
       else none
     nextIdentity := if otherPool then 2 else 1
-    pools := { shared := [(.unsigned8, 0)], choices } }
+    pools := { shared := [(element, 0)], choices } }
 
 /-- The bound pool receiver. -/
 private def receiver : ManagedReference := .address ⟨0, 0⟩
@@ -42,6 +43,40 @@ theorem rent_capacity_and_contents :
   rfl
 
 #print axioms rent_capacity_and_contents
+
+/-- Reads a byte of a 4 KiB rental. CoreCLR can skip zeroing byte storage at this size. -/
+private def readRentedByte (element : CIL.ArrayElement) (contents : PoolContents) :
+    ExecutionResult (List (BitVec 8)) := do
+  let capacity := 4096
+  let choice := { supplied true with length := capacity, contents }
+  let (view, rented) ← rentArray (memory [choice] (element := element)) element receiver
+    (BitVec.ofNat 32 capacity)
+  checkedAt view.reference 1 (view.read rented 0)
+
+/-- Fresh Booleans start false. Fresh bytes and external Booleans keep their supplied bits. -/
+theorem allocated_and_external_bytes (bytes : Nat → BitVec 8) :
+    readRentedByte .boolean (.allocated bytes) = .ok [0] ∧
+    readRentedByte .unsigned8 (.allocated bytes) = .ok [bytes 0] ∧
+    readRentedByte .boolean (.supplied bytes) = .ok [bytes 0] := by
+  refine ⟨?_, ?_, ?_⟩ <;> cbv
+
+#print axioms allocated_and_external_bytes
+
+/-- A retained Boolean's raw byte survives reuse unless its previous borrower requested clearing. -/
+theorem reused_boolean_byte (stored : BitVec 8) (clear : Bool) :
+    (do
+      let first := { supplied true with contents := .allocated (fun _ => 0) }
+      let again := { first with contents := .reused 0 }
+      let (view, rented) ← rentArray (memory [first, again] (element := .boolean)) .boolean
+        receiver 1
+      let last := view.length - 1
+      let written ← checkedAt view.reference 1 (view.write rented last [stored])
+      let returned ← returnArray written .boolean receiver view clear
+      let (next, reused) ← rentArray returned .boolean receiver 1
+      checkedAt next.reference 1 (next.read reused last)) = .ok [if clear then 0 else stored] := by
+  cases clear <;> rfl'
+
+#print axioms reused_boolean_byte
 
 /-- Clearing retained storage covers excess capacity as well as the requested prefix. -/
 theorem clear_retained_capacity :

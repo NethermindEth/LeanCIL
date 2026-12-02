@@ -58,7 +58,7 @@ theorem PoolEffect.immutable {before after : Memory} (effect : PoolEffect before
     have old := (formed.allocations identity descriptor present).1
     refine ⟨(allocation.below.allocations identity old).trans present, ?_, ?_⟩
     · intro offset
-      simp only [rentedMemory, beq_iff_eq, if_neg (Nat.ne_of_lt old)]
+      simp only [rentedMemory, beq_iff_eq, ite_eq_right (Nat.ne_of_lt old)]
       exact allocation.below.cells identity old offset
     · intro offset
       exact allocation.below.permissions identity old offset false

@@ -271,7 +271,7 @@ theorem Memory.Renamed.poolContents {mapping : AllocationRenaming} {scopes : Nat
       (poolContents target element { choice with pool := mapping.image choice.pool }) := by
   unfold CIL.Safety.poolContents
   cases contents : choice.contents with
-  | supplied bytes => exact .ok rfl
+  | allocated bytes | supplied bytes => exact .ok rfl
   | reused number =>
     rw [related.pools]
     simp only [PoolState.mapIds, List.find?_map, Function.comp_def]
@@ -305,7 +305,7 @@ private theorem consumePoolStorage_map (contents : PoolContents) (leases : List 
     (consumePoolStorage contents leases).map (fun lease =>
       { lease with identity := mapping lease.identity, pool := mapping lease.pool }) := by
   cases contents with
-  | supplied => rfl
+  | allocated | supplied => rfl
   | reused number =>
     simp only [consumePoolStorage, List.map_map]
     apply List.map_congr_left

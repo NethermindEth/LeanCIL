@@ -60,6 +60,27 @@ theorem rentArray_obligation {memory result : Memory} {element : CIL.ArrayElemen
 
 #print axioms rentArray_obligation
 
+/-- Every in-bounds byte of a Boolean rental supplied by a fresh .NET 11 allocation is zero. -/
+theorem rentArray_allocated_boolean_zero {memory result : Memory} {receiver : ManagedReference}
+    {minimumLength : BitVec 32} {view : ArrayView} {choice : PoolRentChoice}
+    {remaining : List PoolRentChoice} {unspecified : Nat → BitVec 8}
+    (next : memory.pools.choices = choice :: remaining)
+    (allocated : choice.contents = .allocated unspecified)
+    (success : rentArray memory .boolean receiver minimumLength = .ok (view, result))
+    (offset : Nat) (_inBounds : offset < view.length) :
+    result.cells memory.nextIdentity offset = ⟨0, true⟩ := by
+  have contents : poolContents memory .boolean choice = .ok (fun _ => ⟨0, true⟩) := by
+    rw [poolContents, allocated]
+    rfl
+  unfold rentArray at success
+  simp only [next, contents, Bind.bind, Except.bind, Pure.pure, Except.pure] at success
+  repeat' first
+    | solve | cases success; simp [rentedMemory]
+    | cases success
+    | split at success
+
+#print axioms rentArray_allocated_boolean_zero
+
 /-- A successful Rent alone cannot satisfy a balanced-cleanup postcondition. -/
 theorem rentArray_not_balanced {memory result : Memory} {element : CIL.ArrayElement}
     {receiver : ManagedReference} {minimumLength : BitVec 32} {view : ArrayView}
