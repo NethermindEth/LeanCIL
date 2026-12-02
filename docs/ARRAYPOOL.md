@@ -14,7 +14,7 @@ The capacity can exceed the requested length and the contents can include old da
 A negative minimum throws `ArgumentOutOfRangeException`. A minimum above the modeled .NET array-length ceiling (`0x7fffffc7` elements) throws `OutOfMemoryException`.
 Both checks precede selection of an outcome.
 For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
-`rentArray_capacity` proves that a successful Rent returns at least the requested length with the exact closed element type.
+`CIL.Safety.rentArray_capacity` proves that a successful Rent returns at least the requested length with the exact closed element type.
 Proofs covering arbitrary executions must quantify over the admitted outcomes.
 A zero minimum returns the runtime's shared empty array, while each such rental receives a fresh logical identity.
 An empty array yields only end pointers, and comparing end pointers across allocations is unsupported, so the method cannot observe that these identities differ.
@@ -25,7 +25,7 @@ The source of the backing array determines its initial contents.
 - `PoolContents.supplied` describes an existing buffer whose earlier use is outside the modeled execution. The caller supplies its actual bytes, including any old contents.
 - `PoolContents.reused` names a rental that this execution returned and the same pool retained. The new rental sees the stored bytes and receives a fresh logical identity. Former aliases never regain byte authority.
 
-`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero.
+`CIL.Safety.rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero.
 
 Storing the C# literals `false` and `true` writes `0x00` and `0x01` respectively. A reused array can contain any mix of these values.
 A raw write or a copy from noncanonical storage can also leave a byte such as `0xFF` in a retained array.
