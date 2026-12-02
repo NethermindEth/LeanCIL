@@ -186,13 +186,11 @@ theorem caller_holds (subtract : Bool) {program : Program}
   rintro ⟨left, right⟩ memory _
   cil_contract_steps [caller]
   cil_contract_call (mask_holds subtract mask) (left, right) [caller]
-  case precondition => trivial
   intro masked flags maskResult
   obtain ⟨rfl, rfl⟩ := maskResult.post
   cil_contract_steps [caller]
   cil_contract_call (repair_holds subtract repair)
     (cascade subtract left right, left, right) [caller]
-  case precondition => trivial
   intro repairedMemory result repairResult
   obtain ⟨rfl, rfl⟩ := repairResult.post
   cil_contract_steps [caller]
@@ -253,7 +251,6 @@ theorem stored_holds (subtract : Bool) :
   cil_contract_steps [leftFormed, rightFormed, outputFormed, leftLoaded, rightLoaded]
   cil_contract_call (caller_holds subtract (by rfl) (by rfl) (by rfl))
     (input.leftValue, input.rightValue) []
-  case precondition => trivial
   intro current result called
   obtain ⟨rfl, rfl⟩ := called.post
   obtain ⟨final, written⟩ := write_succeeds

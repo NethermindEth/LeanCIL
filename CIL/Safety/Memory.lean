@@ -131,17 +131,18 @@ inductive Fault where
 abbrev Checked := Except Fault
 
 /-- An allocation fits the native address space, has a positive alignment, and its
-    sentinels and reference slots lie within its size. -/
+    sentinels and positive-width reference slots lie within its size. -/
 def Allocation.WellFormed (a : Allocation) : Prop :=
   a.layout.size < nativeLimit ∧ 0 < a.layout.alignment ∧
     (∀ offset ∈ a.sentinels, offset ≤ a.layout.size) ∧
-    ∀ slot ∈ a.layout.referenceSlots, slot.1 + slot.2 ≤ a.layout.size
+    ∀ slot ∈ a.layout.referenceSlots, 0 < slot.2 ∧ slot.1 + slot.2 ≤ a.layout.size
 
 /-- Decidable form of `Allocation.WellFormed`, checked by `allocate`. -/
 def Allocation.valid (a : Allocation) : Bool :=
   decide (a.layout.size < nativeLimit) && decide (0 < a.layout.alignment) &&
     a.sentinels.all (fun offset => decide (offset ≤ a.layout.size)) &&
-    a.layout.referenceSlots.all (fun slot => decide (slot.1 + slot.2 ≤ a.layout.size))
+    a.layout.referenceSlots.all
+      (fun slot => decide (0 < slot.2) && decide (slot.1 + slot.2 ≤ a.layout.size))
 
 /-- The invariants every reachable memory keeps: allocations, views and field references name
     existing, well-formed storage. -/

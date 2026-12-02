@@ -197,10 +197,56 @@ theorem read_append {m : Memory} {r : Reference} {left right : Nat} {writing : B
     · rw [List.getElem_append_right (by simpa using inside)]
       simp [show r.offset + left + (i - left) = r.offset + i by omega]
 
+/-- Adjacent byte-aligned reads in a well-formed memory compose into one read of the whole
+    interval without a separate full-width access witness. -/
+theorem read_append_of_wellFormed {m : Memory} {r : Reference} {left right : Nat}
+    {first second : List (BitVec 8)} (wellFormed : m.WellFormed)
+    (low : read m r left 1 = .ok first)
+    (high : read m { r with offset := r.offset + left } right 1 = .ok second) :
+    read m r (left + right) 1 = .ok (first ++ second) := by
+  have readable : ∀ {q width bytes},
+      read m q width 1 = .ok bytes → access m q width 1 false = .ok () := by
+    intro q width bytes h
+    unfold read at h
+    cases ha : access m q width 1 false with
+    | error fault => simp [ha, Bind.bind, Except.bind] at h
+    | ok value => cases value; rfl
+  obtain ⟨allocation, lower⟩ := access_requirements (readable low)
+  obtain ⟨allocation', upper⟩ := access_requirements (readable high)
+  have sameAlloc : allocation' = allocation := by
+    have hp : some allocation' = some allocation := upper.present.symm.trans lower.present
+    exact Option.some.inj hp
+  cases sameAlloc
+  have allocWF := (wellFormed.allocations r.allocation allocation lower.present).2
+  have wholeLayout : ∀ slot ∈ allocation.layout.referenceSlots,
+      ¬ (r.offset < slot.1 + slot.2 ∧ slot.1 < r.offset + (left + right)) := by
+    intro slot member overlap
+    have pos := (allocWF.2.2.2 slot member).1
+    by_cases splitSlot : slot.1 < r.offset + left
+    · exact lower.layout slot member ⟨overlap.1, splitSlot⟩
+    · exact upper.layout slot member ⟨by simp; omega, by simp; omega⟩
+  have wholeExtent : r.offset + (left + right) ≤ allocation.layout.size := by
+    have h := upper.extent
+    simp only at h
+    omega
+  have wholePerm : ∀ i < left + right,
+      permitted m false { r with offset := r.offset + i } = true := by
+    intro i bound
+    by_cases inside : i < left
+    · exact lower.permission i inside
+    · have permission := upper.permission (i - left) (by omega)
+      simp only at permission
+      rwa [show r.offset + left + (i - left) = r.offset + i by omega] at permission
+  have whole : AccessRequirements m r (left + right) 1 false allocation :=
+    ⟨lower.present, lower.live, lower.position, wholeLayout, wholeExtent,
+      lower.aligned, by simp, wholePerm⟩
+  exact read_append whole.access low high
+
 #print axioms read_slice_bytes
 #print axioms read_slice_bytes_zero
 #print axioms add_slice_of_read
 #print axioms read_append
+#print axioms read_append_of_wellFormed
 #print axioms access_requirements
 #print axioms Memory.WellFormed.access_bound
 #print axioms AccessRequirements.slice

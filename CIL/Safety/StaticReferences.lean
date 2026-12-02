@@ -51,6 +51,16 @@ theorem StaticBindingValid.read_of_length {m : Memory} {descriptor : CIL.StaticD
     CIL.Safety.read m reference width 1 = .ok descriptor.bytes :=
   sized ▸ valid.read concrete
 
+/-- A valid non-opaque static binding reads back an explicit byte list `expected` at length
+    `width` when `descriptor.bytes.length = width` and `descriptor.bytes = expected`. -/
+theorem StaticBindingValid.read_of_bytes {m : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} {width : Nat} {expected : List (BitVec 8)}
+    (valid : StaticBindingValid m descriptor reference)
+    (concrete : descriptor.opaqueValue = false) (sized : descriptor.bytes.length = width)
+    (bytesEq : descriptor.bytes = expected) :
+    CIL.Safety.read m reference width 1 = .ok expected :=
+  bytesEq ▸ valid.read_of_length concrete sized
+
 /-- A valid static binding in well-formed memory validates a read-only byte `SpanView` over its
     byte length whenever that length fits in a CLR span (`< 2 ^ 31`). -/
 theorem StaticBindingValid.spanView_validate {m : Memory} {descriptor : CIL.StaticDescriptor}
@@ -76,6 +86,7 @@ theorem StaticBindingValid.spanView_validate_of_length {m : Memory}
 #print axioms list_length_cons16
 #print axioms StaticBindingValid.read
 #print axioms StaticBindingValid.read_of_length
+#print axioms StaticBindingValid.read_of_bytes
 #print axioms StaticBindingValid.spanView_validate
 #print axioms StaticBindingValid.spanView_validate_of_length
 

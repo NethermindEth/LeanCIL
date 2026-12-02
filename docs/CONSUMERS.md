@@ -1098,17 +1098,24 @@ boilerplate and name clashes:
   and `ret` automatically at default `maxRecDepth` (including 512-byte literal tables) when
   `StaticWorldValid` and `WellFormed` are in scope, binding accessible names `staticMemory`,
   `staticRef`, `staticWorld`, `staticBinding`, `staticBelow`, `staticGrown`, `staticRead` (at the
-  concrete byte count), and `staticSpanValid`. Composing a getter's `Holds` inside a caller's
-  snapshot walk unpacks its `SpanView.validate`, `read`, and `form` postcondition facts so
-  `MemoryMarshal.GetReference` and `ldobj` continue in the same walk.
-- **Automatic precondition discharge and rereads**: `cil_contract_steps` unpacks bundled consumer
-  `Prop` structures (such as `CallingConditions`) and `bind_entry` `Checked` fields, derives
-  pairwise local-home distinctness and apartness from `WritableHomes`, discharges operand-word
-  reads across frame entry and private stores, carries `read` facts across apart writes and
-  `Confined` calls for `ldobj` rereads, continues across empty-footprint calls without local homes,
-  and substitutes `CallResult.post` output equalities before `ret` when returning an abstract call
-  output.
-- **Carried-fact shadowing in snapshot walks**: `cil_contract_steps (snapshots := ..)` and
-  `cil_contract_prepare_allocating` restate `ValidCall` and `StaticWorldValid` under their original
-  names at each later memory, shadowing the entry-memory hypotheses. Extract any entry-memory facts
-  required after stepping (such as `memory.WellFormed`) before running the walk.
+  concrete byte count, matched directly against a closed named byte table in the goal's
+  postcondition via `StaticBindingValid.read_of_bytes` when equal), and `staticSpanValid`.
+  Composing a getter's `Holds` inside a caller's snapshot walk unpacks its `SpanView.validate`,
+  `read`, and `form` postcondition facts so `MemoryMarshal.GetReference` and `ldobj` continue in
+  the same walk.
+- **Automatic precondition discharge and rereads**: `cil_contract_steps` and `cil_contract_call`
+  unpack bundled consumer `Prop` structures (such as `CallingConditions`), `MethodContract.pre`
+  hypotheses, and `bind_entry` `Checked` fields, support `EntryHome`/`NumericEntryHome`, non-literal
+  view lists and abstract `ValidCall` tails, derive pairwise (`List.Pairwise`, quantified, and
+  pointwise) local-home distinctness and apartness from `WritableHomes` (including opaque `slots`
+  witnessed by `slots[i]? = some (.bytes k h)`), discharge operand-word reads across frame entry,
+  `split` equalities, and watermark-weakened `MemoryBelow` chains, carry `read` facts across apart
+  writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads, continue across
+  empty-footprint calls without local homes, and substitute `CallResult.post` output equalities
+  (including through `def`-wrapped postconditions) before flag-negating `ceq`/`xor` and `ret` steps.
+- **Carried-fact shadowing in snapshot walks**: `cil_contract_steps (snapshots := ..)` carries
+  `ValidCall` under fresh inaccessible names across local stores and calls so the caller's `valid`
+  hypothesis stays unshadowed, while `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`,
+  and `AccessBelow` restate under their original names at each later memory (and
+  `cil_contract_prepare_allocating` restates `valid` and `world` at the entered memory). Extract
+  any entry-memory `world` or `homes` facts needed after stepping before running the walk.
