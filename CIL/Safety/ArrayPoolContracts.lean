@@ -42,6 +42,20 @@ theorem rentArray_capacity {memory result : Memory} {element : CIL.ArrayElement}
 
 #print axioms rentArray_capacity
 
+/-- A zero-minimum Rent returns an empty array, as .NET 11's shared pool returns its singleton. -/
+theorem rentArray_zero_empty {memory result : Memory} {element : CIL.ArrayElement}
+    {receiver : ManagedReference} {view : ArrayView}
+    (success : rentArray memory element receiver 0 = .ok (view, result)) : view.length = 0 := by
+  unfold rentArray at success
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at success
+  repeat' first | cases success | split at success
+  all_goals
+    rw [(allocatedArray_shape (by assumption)).1]
+    simp_all only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, beq_self_eq_true, ne_eq,
+      decide_eq_true_eq, not_or, Decidable.not_not, true_and]
+
+#print axioms rentArray_zero_empty
+
 /-- Every successful Rent creates an outstanding obligation for the returned array. -/
 theorem rentArray_obligation {memory result : Memory} {element : CIL.ArrayElement}
     {receiver : ManagedReference} {minimumLength : BitVec 32} {view : ArrayView}

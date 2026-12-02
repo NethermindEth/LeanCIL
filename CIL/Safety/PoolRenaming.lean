@@ -414,8 +414,6 @@ theorem Memory.Renamed.rentArray {mapping : AllocationRenaming} {scopes : Nat �
     · exact ⟨mapping, .refl _, .error _⟩
     split
     · exact ⟨mapping, .refl _, .error _⟩
-    split
-    · exact ⟨mapping, .refl _, .error _⟩
     apply (related.poolContents element choice choiceBound).bindExtending
     intro cells otherCells _ equal
     subst otherCells

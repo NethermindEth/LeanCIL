@@ -223,7 +223,7 @@ theorem zero_length_rent :
     (rentArray (memory [{ supplied true with length := 0 }]) .unsigned8 receiver 0).map
         (fun (view, _) => view.length) = .ok 0 ∧
       (rentArray (memory [supplied true]) .unsigned8 receiver 0).map (fun _ => ()) =
-        .error (poolViolation "zero-length rent requires an empty array") := by
+        .error (poolViolation "rent outcome does not fit the requested pool and length") := by
   constructor <;> rfl
 
 #print axioms zero_length_rent

@@ -96,11 +96,9 @@ def rentArray (memory : Memory) (element : CIL.ArrayElement) (receiver : Managed
   else pure ()
   let choice :: remaining := memory.pools.choices
     | .error (poolViolation "rent outcome is not supplied")
-  if minimumLength == 0 && choice.length != 0 then
-    .error (poolViolation "zero-length rent requires an empty array")
-  else pure ()
-  if choice.pool != pool || choice.length < minimumLength.toNat then
-    .error (poolViolation "rent outcome violates the requested pool or minimum length")
+  if choice.pool != pool || choice.length < minimumLength.toNat ||
+      minimumLength == 0 && choice.length != 0 then
+    .error (poolViolation "rent outcome does not fit the requested pool and length")
   else pure ()
   if choice.length > maxArrayLength then
     .error (poolViolation "rent outcome exceeds the maximum array length")
