@@ -205,6 +205,18 @@ theorem write_preserves_access {m result : Memory} {r q : Reference}
   obtain ⟨_, req⟩ := access_requirements ready
   exact (req.after_write h).access
 
+/-- A successful checked write preserves reference formation for every formed reference. -/
+theorem write_preserves_form {m result : Memory} {r q : Reference}
+    {bytes : List (BitVec 8)} {writeAlignment : Nat}
+    (h : write m r bytes writeAlignment = .ok result)
+    (valid : form m q = .ok q) :
+    form result q = .ok q := by
+  unfold CIL.Safety.form liveAllocation at valid ⊢
+  rw [write_allocations _ _ _ _ _ h]
+  exact valid
+
+#print axioms write_preserves_form
+
 /-- Writing the upper slice at `base.offset + left` preserves the lower `left` bytes and
     composes into a full `left + right` read at `base`. -/
 theorem read_after_high_write {mBefore mAfter : Memory} {base : Reference}

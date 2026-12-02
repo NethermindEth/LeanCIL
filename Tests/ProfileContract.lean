@@ -242,9 +242,6 @@ theorem index_independent_local_link (body : CIL.Method) (memory : CIL.Safety.Me
       (fun (_, values) => values = [.scalar (.i32 1)]) := by
   have found : ([body] : CIL.Program)[0]? = some body := rfl
   cil_contract_steps [found, codeAt0, codeAt1, retFlag, noNarrow, calleeHolds, avx2Contract]
-  have hOut : output = [.scalar (.i32 1)] := call.post
-  rw [hOut]
-  cil_contract_steps [found, codeAt1, retFlag, noNarrow]
   rfl
 
 #print axioms intrinsic_agrees_tactic

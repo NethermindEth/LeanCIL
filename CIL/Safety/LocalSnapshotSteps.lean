@@ -1599,8 +1599,8 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
   let savedPost ← saveState
   try
     let rawPost ← mkAppM ``CallResult.post #[callDecl.toExpr]
-    let unfoldedPostTy ← unfoldContractProjections (← instantiateMVars (← inferType rawPost))
-    let typedPost ← mkExpectedTypeHint rawPost unfoldedPostTy
+    let unfoldedPostTy ← reduceContractPostType (← instantiateMVars (← inferType rawPost))
+    let typedPost := mkApp2 (mkConst ``id [Level.zero]) unfoldedPostTy rawPost
     let postConjuncts ← flattenConjuncts typedPost
     for (cProof, cType) in postConjuncts do
       let cType := cType.consumeMData
@@ -3117,12 +3117,26 @@ private def snapshotRootLoad? (methodFound instructionFound : Term) :
     whether a step was taken. -/
 private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     (continuation : Option Term) (limit : Option Nat) : TacticM Bool := do
+  let initialCount ← withMainContext do return (← getLCtx).size
   let mut facts := facts
   let mut basePrepared ← prepareSnapshotStepFacts facts
   let mut prepared := basePrepared
   let finish ← continuation.mapM fun term => do
     return (← cilContractContinuation term).2
   evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+  -- Re-prepare step facts when `cil_contract_prepare` entered a new allocating frame so
+  -- post-entry `ValidCall` formation and read facts are immediately available at pc 0.
+  let enteredNewFrame ← withMainContext do
+    let lctx ← getLCtx
+    if lctx.size == initialCount then return false
+    for decl in lctx do
+      if decl.index ≥ initialCount && !decl.isImplementationDetail then
+        if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
+          return true
+    return false
+  if enteredNewFrame then
+    basePrepared ← prepareSnapshotStepFacts facts
+    prepared := basePrepared
   let mut snapshot ← bindInitialSnapshot initial
   foldRunPc
   if let some initialMem ← snapshotRunMemory then
@@ -3308,17 +3322,21 @@ private def snapshotContractWalk (initial : Term) (facts : Array Term)
 private def snapshotNoStepDiagnostic : TacticM MessageData := withMainContext do
   let context ← getLCtx
   let env ← getEnv
-  let hasHomes := context.any fun d => !d.isImplementationDetail &&
-    (d.type.consumeMData.isAppOfArity ``WritableHomes 4 ||
-     d.type.consumeMData.isAppOfArity ``CompleteWritableHomes 4 ||
-     d.type.consumeMData.isAppOfArity ``NumericHomes 4 ||
-     d.type.consumeMData.isAppOfArity ``LoopFrame 6 ||
-     (d.type.consumeMData.getAppFn.constName?.any fun n => env.contains (n ++ `writableHomes)))
-  let hasFormed := context.any fun d => !d.isImplementationDetail &&
-    (d.type.consumeMData.isAppOfArity ``Memory.WellFormed 1 ||
-     d.type.consumeMData.isAppOfArity ``ValidCall 3 ||
-     d.type.consumeMData.isAppOfArity ``EntryMemory 2 ||
-     d.type.consumeMData.isAppOfArity ``LoopFrame 6)
+  let hasHomes ← context.anyM fun d => do
+    if d.isImplementationDetail then return false
+    let dt := (← instantiateMVars d.type).consumeMData
+    return dt.isAppOfArity ``WritableHomes 4 ||
+      dt.isAppOfArity ``CompleteWritableHomes 4 ||
+      dt.isAppOfArity ``NumericHomes 4 ||
+      dt.isAppOfArity ``LoopFrame 6 ||
+      (dt.getAppFn.constName?.any fun n => env.contains (n ++ `writableHomes))
+  let hasFormed ← context.anyM fun d => do
+    if d.isImplementationDetail then return false
+    let dt := (← instantiateMVars d.type).consumeMData
+    return dt.isAppOfArity ``Memory.WellFormed 1 ||
+      dt.isAppOfArity ``ValidCall 3 ||
+      dt.isAppOfArity ``EntryMemory 2 ||
+      dt.isAppOfArity ``LoopFrame 6
   let mut parts : Array MessageData := #[]
   if let some runApp := activeRunTerm? (← instantiateMVars (← getMainTarget)) then
     let args := runApp.getAppArgs
@@ -3332,11 +3350,31 @@ private def snapshotNoStepDiagnostic : TacticM MessageData := withMainContext do
       | none => m!"{pcExpr}"
     let op? : Option Expr ← try
         let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
-        let some #[_, body] := argumentsOf? (← whnf lookup) ``Option.some 2 | pure none
+        let body? : Option Expr ← match argumentsOf? (← whnf lookup) ``Option.some 2 with
+          | some #[_, b] => pure (some b)
+          | _ => do
+            let mut foundBody : Option Expr := none
+            for d in context do
+              if d.isImplementationDetail then continue
+              if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
+                if ← withNewMCtxDepth (isDefEq l lookup) then
+                  if let some #[_, b] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                    foundBody := some b; break
+            pure foundBody
+        let some body := body? | pure none
         let code ← mkAppM ``CIL.Method.code #[body]
         let instr ← mkAppM ``GetElem?.getElem? #[code, pcExpr]
-        let some #[_, op] := argumentsOf? (← whnf instr) ``Option.some 2 | pure none
-        pure (some op)
+        match argumentsOf? (← whnf instr) ``Option.some 2 with
+        | some #[_, op] => pure (some op)
+        | _ => do
+          let mut foundOp : Option Expr := none
+          for d in context do
+            if d.isImplementationDetail then continue
+            if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
+              if ← withNewMCtxDepth (isDefEq l instr) then
+                if let some #[_, op] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                  foundOp := some op; break
+          pure foundOp
       catch _ => pure none
     match op? with
     | some op =>

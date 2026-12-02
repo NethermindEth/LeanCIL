@@ -568,6 +568,20 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
             if before == memory then
               return some (← `(($otherTerm).kept), after,
                 some (← `(($otherTerm).wellFormed)))
+          if let some (_, elhs, erhs) := otherType.eq? then
+            if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
+              if before == memory then
+                if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
+                  if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                    if (← getEnv).contains `CIL.Safety.enterFrame_preserves_caller_memory then
+                      let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
+                        _ _ _ _ _ $otherTerm)
+                      let formed? := typed.findSome? fun (_, fTerm, fType) =>
+                        if fType.isAppOfArity ``Memory.WellFormed 1 &&
+                            lastArgument? fType == some after then
+                          some fTerm
+                        else none
+                      return some (keptTerm, after, formed?)
           return none
         for (belowTerm, after, formed?) in belowProofs do
           if let some formedTerm := formed? then
