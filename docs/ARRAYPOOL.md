@@ -2,6 +2,7 @@
 
 LeanCIL models .NET 11's `ArrayPool<T>.Shared`, `Rent(int)` and `Return(T[], bool)` for integer, native integer, Boolean and char elements.
 Rent and Return retain their `callvirt` opcode and check that the receiver is the bound shared pool for the closed element type.
+The receiver can come from `Shared`, an argument or an instance field of a class.
 A null receiver throws `NullReferenceException`, including when the array passed to Return is also null.
 Returning a null array to the bound pool throws `ArgumentNullException`.
 Custom pool implementations and `ArrayPool<T>.Create` are unsupported. The model also excludes floating-point elements, reference elements and user-defined structs, including `readonly struct` types.
@@ -14,9 +15,10 @@ The capacity can exceed the requested length and the contents can include old da
 A negative minimum throws `ArgumentOutOfRangeException`. A minimum above the modeled .NET array-length ceiling (`0x7fffffc7` elements) throws `OutOfMemoryException`.
 Both checks precede selection of an outcome.
 For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
+A zero minimum admits only capacity zero, since the runtime then returns its shared empty array.
 `CIL.Safety.rentArray_capacity` proves that a successful Rent returns at least the requested length with the exact closed element type.
 Proofs covering arbitrary executions must quantify over the admitted outcomes.
-A zero minimum returns the runtime's shared empty array, while each such rental receives a fresh logical identity.
+Each zero-length rental receives a fresh logical identity, although the runtime returns the same empty array every time.
 An empty array yields only end pointers, and comparing end pointers across allocations is unsupported, so the method cannot observe that these identities differ.
 
 The source of the backing array determines its initial contents.
@@ -73,6 +75,7 @@ Shared-pool bindings and runtime choices must describe the real execution, inclu
 No argument or stored reference of the execution names an `allocated` or `supplied` backing array.
 A `reused` outcome requires that no other borrower rented the array after this execution returned it. Otherwise the outcome is `supplied` with the bytes that borrower left.
 When a caller supplies existing rentals, their lease records and byte views must describe the ownership at entry.
+Their rental numbers may have gaps. A new rental takes a number above every recorded one, which `CIL.Safety.PoolState.number_lt_nextNumber` states.
 `Memory.WellFormed` requires all recorded pool identities to lie below `nextIdentity`.
 Memory equivalence includes pool state, and allocation renaming transports it along with the array storage.
 Runtime-call correspondence may extend the allocation map when Rent creates a logical rental.
