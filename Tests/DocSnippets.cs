@@ -81,6 +81,10 @@ var document = $$"""
 
     Read back with `writeIndexed_readback`.
 
+    Decode with `decodedProgram?_eq_some`.
+
+    Decode with `decodedProgram?_eq_someX`.
+
     `List.set`, `BitVec.toNat`, `get_Item`, `X86.Aes.Encrypt` and `rfl` cite nothing of the library.
 
     ```lean
@@ -126,6 +130,7 @@ var currentBlock = Enumerable.Range(LinesOf("```lean")[0], Identity.Split('\n').
 foreach (var (lines, what) in new[] { (currentBlock, "current invoke form"),
              (LinesOf("`LoopFrame.store_field`"), "current prose names"),
              (LinesOf("`writeIndexed_readback`"), "current camelCase lemma name"),
+             (LinesOf("`decodedProgram?_eq_some`"), "current lemma name with a marked head"),
              (LinesOf("`List.set`"), "names outside the library"), (LinesOf("withImport"), "block with its import") })
     if (lines.FirstOrDefault(rejectedLines.Contains) is var line and > 0)
         throw new InvalidOperationException($"""
@@ -135,6 +140,7 @@ foreach (var (lines, what) in new[] { (currentBlock, "current invoke form"),
 foreach (var (line, what) in new[] { (LinesOf("invokeChecked")[0], "removed prose name"),
              (LinesOf("store_fieldX")[0], "renamed prose name"), (LinesOf("cil_loop_advanceX")[0], "removed tactic"),
              (LinesOf("writeIndexed_readbackX")[0], "renamed camelCase lemma name"),
+             (LinesOf("decodedProgram?_eq_someX")[0], "renamed lemma name with a marked head"),
              (LinesOf("invoke [identity] 4 0 [.i64 x]")[0], "pre-Except invoke form"),
              (LinesOf("withoutImport")[0], "name from a module the block does not import"),
              (LinesOf("removedField")[0], "removed name in an illustrative block") })
