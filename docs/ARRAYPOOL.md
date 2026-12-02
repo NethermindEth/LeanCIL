@@ -15,15 +15,16 @@ A negative minimum throws `ArgumentOutOfRangeException`. A minimum above the mod
 Both checks precede selection of an outcome.
 For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
 Proofs covering arbitrary executions must quantify over the admitted outcomes.
+A zero minimum returns the runtime's shared empty array, while each such rental receives a fresh logical identity.
+An empty array yields only end pointers, and comparing end pointers across allocations is unsupported, so the method cannot observe that these identities differ.
 
 The source of the backing array determines its initial contents.
 
-- `PoolContents.allocated` describes a newly allocated backing array. Every element of a fresh `bool[]` starts false, including excess capacity. Other admitted primitive types, including `byte`, may use the supplied allocator bytes. [SharedArrayPool.Rent in .NET 11](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Buffers/SharedArrayPool.cs).
+- `PoolContents.allocated` describes a newly allocated backing array. The shared pool zeroes a fresh `bool[]`, so every element starts false, including excess capacity. Other admitted primitive types, including `byte`, may use the supplied allocator bytes. [SharedArrayPool.Rent](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Buffers/SharedArrayPool.cs) and [its allocation rule](https://github.com/dotnet/runtime/pull/121851).
 - `PoolContents.supplied` describes an existing buffer whose earlier use is outside the modeled execution. The caller supplies its actual bytes, including any old contents.
-- `PoolContents.reused` names a rental previously returned to and retained by the same pool. The new rental sees the stored bytes and receives a fresh logical identity. Former aliases never regain byte authority.
+- `PoolContents.reused` names a rental that this execution returned and the same pool retained. The new rental sees the stored bytes and receives a fresh logical identity. Former aliases never regain byte authority.
 
-`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero in the .NET 11 model.
-The .NET 10 shared pool permits uninitialized allocation for `bool[]`. [.NET 10 allocation source](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Private.CoreLib/src/System/Buffers/SharedArrayPool.cs) and [.NET 11 runtime change](https://github.com/dotnet/runtime/pull/121851).
+`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero.
 
 Storing the C# literals `false` and `true` writes `0x00` and `0x01` respectively. A reused array can contain any mix of these values.
 A raw write or a copy from noncanonical storage can also leave a byte such as `0xFF` in a retained array.
@@ -31,7 +32,7 @@ ECMA-335 treats a nonzero Boolean byte as true. .NET warns that Boolean operatio
 A caller that needs canonical bytes on every rent must establish that property for external contents and all writes that reach reuse, or initialize the exposed range before use.
 Equality between two non-null byrefs is unsupported when either names a returned rental.
 
-For element types outside the model, .NET 11 also uses ordinary array allocation for classes and user-defined structs.
+For element types outside the model, the shared pool zeroes fresh arrays of classes and user-defined structs.
 A fresh or retained-and-cleared `MyPersonalClass[]` contains `null` in every slot. Objects still referenced elsewhere keep their fields.
 A fresh or retained-and-cleared array of a struct, including a `readonly struct`, contains `default(T)` in every slot. Each value-type field takes its default and each reference field is `null`. [C# default values](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/default-values).
 Another borrower of the same shared pool can return its array without clearing it. A wrapper that promises default values on every handoff can initialize the range it exposes.
@@ -50,9 +51,10 @@ A method that deliberately transfers a rental to its caller needs a postconditio
 Omitting Return can still produce a correct value while leaving an outstanding obligation.
 The postcondition checks cleanup on terminating paths.
 
-A value contract can state both the contents at handoff and the result at exit for every possible initial buffer.
-For example, `FinallyReturns` fills the rented span with `37` before reading element zero.
-If a positive-length rent succeeds and the divisor is nonzero, the method returns `37 / divisor` for any initial bytes. Its `finally` returns the rental. [Compiled pooling example](../Examples/Assembly/ArrayPooling.cs).
+A value contract should hold for every prior content of the rented buffer.
+For example, the compiled `FinallyReturns` fills its rental with `37` before reading element zero, and its `finally` returns the rental cleared. [Compiled pooling example](../Examples/Assembly/ArrayPooling.cs).
+The `arraypool` suite proves for arbitrary prior bytes that it returns `37` with divisor `1` and raises `DivideByZeroException` with divisor `0`.
+Both exits leave no outstanding rental and every byte of the returned array zero.
 
 `Return(array, clearArray: true)` clears the entire capacity when the pool retains the array.
 The call narrows `clearArray` to a Boolean byte before testing whether it is nonzero.
@@ -67,6 +69,8 @@ Allocation correspondence is proved in `CIL.Safety.PoolRenaming`.
 ## Assumptions
 
 Shared-pool bindings and runtime choices must describe the real execution, including the backing array's origin, prior contents and retention decision.
+No argument or stored reference of the execution names an `allocated` or `supplied` backing array.
+A `reused` outcome requires that no other borrower rented the array after this execution returned it. Otherwise the outcome is `supplied` with the bytes that borrower left.
 When a caller supplies existing rentals, their lease records and byte views must describe the ownership at entry.
 `Memory.WellFormed` requires all recorded pool identities to lie below `nextIdentity`.
 Memory equivalence includes pool state, and allocation renaming transports it along with the array storage.
