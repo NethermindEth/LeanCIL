@@ -47,8 +47,61 @@ theorem byteNumber_numberBytes (value width : Nat) :
         rw [Nat.add_mod, ← Nat.mul_mod_mul_left, Nat.mod_mod, ← Nat.add_mod]
       _ = _ := by rw [Nat.mod_add_div, Nat.mul_comm 256]
 
+/-- Little-endian: the high bytes are scaled past every low byte. -/
+theorem byteNumber_append (low high : List (BitVec 8)) :
+    byteNumber (low ++ high) = byteNumber low + 256 ^ low.length * byteNumber high := by
+  induction low with
+  | nil => simp [byteNumber]
+  | cons byte low ih =>
+    simp only [List.cons_append, byteNumber, List.foldr_cons, List.length_cons, Nat.pow_succ] at *
+    rw [ih, Nat.mul_add, ← Nat.mul_assoc, Nat.mul_comm 256 (256 ^ low.length)]
+    omega
+
+/-- Encoding a low part below `256^left` followed by a high part matches encoding the combined
+    value at `left + right`. -/
+theorem numberBytes_append {low high left right : Nat} (bound : low < 256 ^ left) :
+    numberBytes low left ++ numberBytes high right =
+      numberBytes (low + 256 ^ left * high) (left + right) := by
+  induction left generalizing low with
+  | zero =>
+    have zeroLow : low = 0 := by simpa using bound
+    subst zeroLow
+    simp [numberBytes]
+  | succ left ih =>
+    rw [numberBytes_succ, List.cons_append, Nat.succ_add, numberBytes_succ]
+    have modEq : (low + 256 ^ (left + 1) * high) % 256 = low % 256 := by
+      rw [Nat.pow_succ, Nat.mul_assoc, Nat.mul_comm 256 high, ← Nat.mul_assoc,
+        Nat.add_mul_mod_self_right]
+    have divEq : (low + 256 ^ (left + 1) * high) / 256 = low / 256 + 256 ^ left * high := by
+      rw [Nat.pow_succ, Nat.mul_assoc, Nat.mul_comm 256 high, ← Nat.mul_assoc,
+        Nat.add_mul_div_right _ _ (by decide : 0 < 256)]
+    have subBound : low / 256 < 256 ^ left := by
+      rw [Nat.pow_succ, Nat.mul_comm] at bound
+      exact Nat.div_lt_of_lt_mul bound
+    congr 1
+    · apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_ofNat]
+      exact modEq.symm
+    · rw [divEq]
+      exact ih subBound
+
+/-- Concatenating the little-endian bytes of two bitvectors matches encoding `high ++ low`. -/
+theorem numberBytes_bitvec_append {left right : Nat}
+    (low : BitVec (8 * left)) (high : BitVec (8 * right)) :
+    numberBytes low.toNat left ++ numberBytes high.toNat right =
+      numberBytes (high ++ low).toNat (left + right) := by
+  have powEq : 2 ^ (8 * left) = 256 ^ left := by rw [Nat.pow_mul]
+  have bound : low.toNat < 256 ^ left := powEq ▸ low.isLt
+  rw [numberBytes_append bound]
+  congr 1
+  rw [BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt low.isLt, Nat.shiftLeft_eq, powEq,
+    Nat.mul_comm (256 ^ left) high.toNat, Nat.add_comm]
+
 #print axioms numberBytes_length
 #print axioms numberBytes_succ
+#print axioms byteNumber_append
+#print axioms numberBytes_append
+#print axioms numberBytes_bitvec_append
 /-- info: 'CIL.Safety.byteNumber_numberBytes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms byteNumber_numberBytes

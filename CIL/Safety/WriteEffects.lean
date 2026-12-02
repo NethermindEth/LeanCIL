@@ -196,13 +196,67 @@ theorem write_readback (m result : Memory) (r : Reference) (bytes : List (BitVec
   rw [same] at snapshot
   exact snapshot
 
+/-- A successful checked write preserves access to any previously accessible interval. -/
+theorem write_preserves_access {m result : Memory} {r q : Reference}
+    {bytes : List (BitVec 8)} {writeAlignment width alignment : Nat} {writing : Bool}
+    (h : write m r bytes writeAlignment = .ok result)
+    (ready : access m q width alignment writing = .ok ()) :
+    access result q width alignment writing = .ok () := by
+  obtain ⟨_, req⟩ := access_requirements ready
+  exact (req.after_write h).access
+
+/-- A successful checked write preserves reference formation for every formed reference. -/
+theorem write_preserves_form {m result : Memory} {r q : Reference}
+    {bytes : List (BitVec 8)} {writeAlignment : Nat}
+    (h : write m r bytes writeAlignment = .ok result)
+    (valid : form m q = .ok q) :
+    form result q = .ok q := by
+  unfold CIL.Safety.form liveAllocation at valid ⊢
+  rw [write_allocations _ _ _ _ _ h]
+  exact valid
+
+#print axioms write_preserves_form
+
+/-- Writing the upper slice at `base.offset + left` preserves the lower `left` bytes and
+    composes into a full `left + right` read at `base`. -/
+theorem read_after_high_write {mBefore mAfter : Memory} {base : Reference}
+    {left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
+    (covered : access mAfter base (left + right) 1 writing = .ok ())
+    (low : read mBefore base left 1 = .ok first)
+    (wHigh : write mBefore { base with offset := base.offset + left } second 1 = .ok mAfter)
+    (highLen : second.length = right) :
+    read mAfter base left 1 = .ok first ∧
+      read mAfter base (left + right) 1 = .ok (first ++ second) := by
+  have lowKept : read mAfter base left 1 = .ok first :=
+    write_preserves_disjoint_read wHigh low (Or.inr (Or.inl (Nat.le_refl _)))
+  have highRead : read mAfter { base with offset := base.offset + left } right 1 = .ok second := by
+    simpa only [highLen] using write_readback _ _ _ _ _ wHigh
+  exact ⟨lowKept, read_append covered lowKept highRead⟩
+
+/-- Writing the lower `left` bytes at `base` followed by the upper `right` bytes at
+    `base.offset + left` yields both the lower read and the combined `left + right` read. -/
+theorem read_after_two_writes {m0 m1 m2 : Memory} {base : Reference}
+    {left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
+    (covered : access m2 base (left + right) 1 writing = .ok ())
+    (wLow : write m0 base first 1 = .ok m1) (lowLen : first.length = left)
+    (wHigh : write m1 { base with offset := base.offset + left } second 1 = .ok m2)
+    (highLen : second.length = right) :
+    read m2 base left 1 = .ok first ∧
+      read m2 base (left + right) 1 = .ok (first ++ second) := by
+  have lowRead : read m1 base left 1 = .ok first := by
+    simpa only [lowLen] using write_readback _ _ _ _ _ wLow
+  exact read_after_high_write covered lowRead wHigh highLen
+
 #print axioms write_views_nextIdentity
 #print axioms write_nextIdentity
 #print axioms write_outside
 #print axioms write_preserves_initialization
 #print axioms AccessRequirements.after_write
+#print axioms write_preserves_access
 #print axioms write_preserves_readability
 #print axioms write_readback
 #print axioms write_preserves_disjoint_read
+#print axioms read_after_high_write
+#print axioms read_after_two_writes
 
 end CIL.Safety

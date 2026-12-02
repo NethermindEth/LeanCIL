@@ -189,6 +189,65 @@ theorem ValidCall.input_word_step_after_below {memory after : Memory}
     (view.bytes memory).length = view.width := by
   simp [ArgumentView.bytes]
 
+/-- An 8-byte word inside a valid input reads back as
+    `numberBytes (input.word memory offset).toNat 8`. -/
+theorem ValidCall.input_word_read {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (offset : Nat) (within : offset + 8 ≤ input.width) :
+    read memory { input.reference with offset := input.reference.offset + offset } 8 1 =
+      .ok (numberBytes (input.word memory offset).toNat 8) := by
+  have sliced := read_slice_bytes call.wellFormed (call.input_snapshot input member)
+    offset 8 (by decide) within
+  have sliceLen : (((input.bytes memory).drop offset).take 8).length = 8 := by
+    simp [ArgumentView.bytes_length]; omega
+  have bound : byteNumber (((input.bytes memory).drop offset).take 8) < 2 ^ 64 := by
+    have h := byteNumber_lt (((input.bytes memory).drop offset).take 8)
+    rw [sliceLen] at h
+    exact lt_of_lt_of_eq h (by decide)
+  have roundTrip := numberBytes_byteNumber (((input.bytes memory).drop offset).take 8)
+  rw [sliceLen] at roundTrip
+  rw [ArgumentView.word_eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound, roundTrip]
+  exact sliced
+
+/-- The leading 8-byte word of a valid input reads back at `input.reference`. -/
+theorem ValidCall.input_word_read_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs)
+    (within : 8 ≤ input.width) :
+    read memory input.reference 8 1 =
+      .ok (numberBytes (input.word memory 0).toNat 8) := by
+  simpa using call.input_word_read input member 0 (by omega)
+
+/-- An 8-byte word of a caller's valid input keeps reading as `input.word memory offset` across
+    any `MemoryBelow memory.nextIdentity memory after`. -/
+theorem ValidCall.input_word_read_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after)
+    (input : ArgumentView) (member : input ∈ inputs)
+    (offset : Nat) (within : offset + 8 ≤ input.width) :
+    read after { input.reference with offset := input.reference.offset + offset } 8 1 =
+      .ok (numberBytes (input.word memory offset).toNat 8) := by
+  have old : ({ input.reference with offset := input.reference.offset + offset }).allocation <
+      memory.nextIdentity := call.input_bound member
+  exact (below.read _ old 8 1).trans (call.input_word_read input member offset within)
+
+/-- The leading 8-byte word of a caller's valid input keeps reading at `input.reference` across
+    any `MemoryBelow memory.nextIdentity memory after`. -/
+theorem ValidCall.input_word_read_zero_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after)
+    (input : ArgumentView) (member : input ∈ inputs) (within : 8 ≤ input.width) :
+    read after input.reference 8 1 =
+      .ok (numberBytes (input.word memory 0).toNat 8) :=
+  (below.read input.reference (call.input_bound member) 8 1).trans
+    (call.input_word_read_zero input member within)
+
+#print axioms ValidCall.input_word_read
+#print axioms ValidCall.input_word_read_zero
+#print axioms ValidCall.input_word_read_after_below
+#print axioms ValidCall.input_word_read_zero_after_below
+
 /-- A valid input's readback in `numberBytes (byteNumber ...) width` form, matching the
     encoding expected by vector `ldobj` step rules. -/
 theorem ValidCall.input_encoded_read {memory : Memory} {inputs outputs : List ArgumentView}
@@ -228,15 +287,6 @@ theorem ValidCall.input_vector256_read {memory : Memory} {inputs outputs : List 
   rw [sized] at encoded
   simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt bound] using encoded
 
-private theorem byteNumber_append_local (low high : List (BitVec 8)) :
-    byteNumber (low ++ high) = byteNumber low + 256 ^ low.length * byteNumber high := by
-  induction low with
-  | nil => simp [byteNumber]
-  | cons byte rest ih =>
-    simp only [List.cons_append, byteNumber, List.foldr_cons, List.length_cons, Nat.pow_succ] at *
-    rw [ih, Nat.mul_add, ← Nat.mul_assoc, Nat.mul_comm 256 (256 ^ rest.length)]
-    omega
-
 /-- Packing the two 64-bit words of a 16-byte argument view recovers its 128-bit integer value. -/
 theorem ArgumentView.pack128_eq_ofNat (view : ArgumentView) (memory : Memory)
     (sized : view.width = 16) :
@@ -264,7 +314,7 @@ theorem ArgumentView.pack128_eq_ofNat (view : ArgumentView) (memory : Memory)
     BitVec.toNat_append, ← Nat.shiftLeft_add_eq_or_of_lt (BitVec.isLt _), Nat.shiftLeft_eq,
     BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
     Nat.mod_eq_of_lt b0, Nat.mod_eq_of_lt b1, Nat.mod_eq_of_lt bAll]
-  conv => rhs; rw [split, byteNumber_append_local, len0]
+  conv => rhs; rw [split, byteNumber_append, len0]
   have powEq : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
   rw [powEq]
   omega
@@ -320,8 +370,8 @@ theorem ArgumentView.pack256_eq_ofNat (view : ArgumentView) (memory : Memory)
     Nat.mod_eq_of_lt b3, Nat.mod_eq_of_lt bAll]
   change ((byteNumber c3 * 2 ^ 64 + byteNumber c2) * 2 ^ 128 +
       (byteNumber c1 * 2 ^ 64 + byteNumber c0)) = byteNumber bs
-  conv => rhs; rw [split, byteNumber_append_local, byteNumber_append_local,
-    byteNumber_append_local, List.length_append, l0, l1, l2]
+  conv => rhs; rw [split, byteNumber_append, byteNumber_append,
+    byteNumber_append, List.length_append, l0, l1, l2]
   have p8 : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
   have p16 : (256 : Nat) ^ (8 + 8) = 2 ^ 128 := by decide
   rw [p8, p16]

@@ -71,7 +71,6 @@ theorem bumpBoth_holds (holds : bumpContract.Holds Extracted.program bump) :
   obtain ⟨rfl, secondFinal⟩ := secondCall.post
   have secondFramed := secondCall.framed
   dsimp only [bumpContract] at firstFramed secondFramed
-  cil_contract_steps []
   refine MethodContract.Holds.returns
     ((firstFramed.widen (by simp)).trans (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
   split
