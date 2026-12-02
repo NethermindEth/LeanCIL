@@ -2404,11 +2404,50 @@ def cilFetchedOp (lemma : Lean.Name) (select : Lean.Expr → Option Lean.Expr) (
   return (← lookupSyntax methodFound, ← lookupSyntax instructionFound, operation)
 
 open Lean Elab Tactic Meta in
-/-- Derive current argument facts once for a write's continuation, retaining old snapshots only
-    at their original memory. The marker names let later steps reuse them without re-simping. -/
+/-- Derive current argument facts once for a write or empty-footprint call continuation, retaining
+    old snapshots only at their original memory. When `callBelow` connects a prior `ValidCall` at
+    `prevMem` to `curMem`, also derives `input_word_step_after_below` so field loads keep the
+    earlier memory's `.word` expression. -/
 private def cilRememberOutputFacts (call : Term) : TacticM Unit := withMainContext do
   let proof ← Term.elabTerm call none
-  let facts := (← validCallArgumentFacts call (← inferType proof)).map (·.2.1)
+  let proofTy := (← instantiateMVars (← inferType proof)).consumeMData
+  let mut extraWordFacts : Array Term := #[]
+  let env ← getEnv
+  if env.contains `CIL.Safety.ValidCall.input_word_step_after_below then
+    if let some #[curMem, inputs, _] := argumentsOf? proofTy `CIL.Safety.ValidCall 3 then
+      let mut belowPrev? : Option (Expr × Expr) := none
+      let mut formedCur? : Option Expr := none
+      for d in ← getLCtx do
+        if d.isImplementationDetail then continue
+        let dt := (← instantiateMVars d.type).consumeMData
+        if belowPrev?.isNone then
+          if let some #[w, prevMem, dstMem] := argumentsOf? dt `CIL.Safety.MemoryBelow 3 then
+            if (← withNewMCtxDepth (isDefEq dstMem curMem)) &&
+                (← withNewMCtxDepth (isDefEq w (mkApp (mkConst ``Memory.nextIdentity) prevMem)))
+                then
+              belowPrev? := some (prevMem, d.toExpr)
+        if formedCur?.isNone then
+          if dt.isAppOfArity ``Memory.WellFormed 1 then
+            if ← withNewMCtxDepth (isDefEq dt.appArg! curMem) then
+              formedCur? := some d.toExpr
+      if let (some (prevMem, belowExpr), some formedCur) := (belowPrev?, formedCur?) then
+        for d in ← getLCtx do
+          if d.isImplementationDetail then continue
+          let dt := (← instantiateMVars d.type).consumeMData
+          if let some #[vMem, vInputs, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+            if (← withNewMCtxDepth (isDefEq vMem prevMem)) &&
+                (← withNewMCtxDepth (isDefEq vInputs inputs)) then
+              let vT ← Term.exprToSyntax d.toExpr
+              let bT ← Term.exprToSyntax belowExpr
+              let fT ← Term.exprToSyntax formedCur
+              for (pos, view) in ← listEntries inputs do
+                let viewT ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+                let memT ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
+                extraWordFacts := extraWordFacts.push
+                  (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
+                    #[vT, bT, fT, viewT, memT])
+              break
+  let facts := extraWordFacts ++ (← validCallArgumentFacts call proofTy).map (·.2.1)
   let prepared ← normaliseStepFacts (← `(Lean.Parser.Tactic.optConfig|))
     (← prepareOperationFacts facts)
   for fact in prepared do
@@ -2416,23 +2455,34 @@ private def cilRememberOutputFacts (call : Term) : TacticM Unit := withMainConte
 
 open Lean Elab Tactic Meta in
 /-- Reuse current-memory argument facts after a write or call, deriving `ValidCall` argument facts
-    once when its continuation needs them. An empty-stack return consumes no argument evidence. -/
+    and `read`-based load facts once when its continuation needs them. Empty-stack or scalar
+    returns consume no argument evidence. -/
 def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext do
   let mut retained := #[]
   let mut validRetained := #[]
+  let mut readRetained := #[]
   let mut calls := #[]
+  let mut pendingReads := #[]
   for declaration in ← getLCtx do
     let name := declaration.userName.eraseMacroScopes
     if name == `cilOutputFact then retained := retained.push declaration
     else if name == `cilOutputValidFact then validRetained := validRetained.push declaration
+    else if name == `cilOutputReadFact then readRetained := readRetained.push declaration
     else if name == `cilOutputCall then calls := calls.push declaration
-  if retained.isEmpty && validRetained.isEmpty && calls.isEmpty then return #[]
+    else if name == `cilOutputRead then pendingReads := pendingReads.push declaration
+  if retained.isEmpty && validRetained.isEmpty && readRetained.isEmpty &&
+      calls.isEmpty && pendingReads.isEmpty then return #[]
   let some execution := (← instantiateMVars (← getMainTarget)).find?
       (·.isAppOfArity ``run 8) | return #[]
   let #[_, _, _, _, _, _, stack, memory] := execution.getAppArgs | return #[]
-  if operation == ``CIL.Instruction.ret && (← whnfD stack).isAppOf ``List.nil then return #[]
-  -- Facts remembered below join the context after `validRetained` was collected, so they are
-  -- found by a second scan.
+  if operation == ``CIL.Instruction.ret then
+    let stackW ← whnfD stack
+    if stackW.isAppOf ``List.nil then return #[]
+    if let some #[_, hd, tl] := argumentsOf? stackW ``List.cons 3 then
+      if (← whnfD tl).isAppOf ``List.nil && (← whnfD hd).isAppOf ``Value.scalar then
+        return #[]
+  -- Facts remembered below join the context after `validRetained`/`readRetained` were collected,
+  -- so they are found by a second scan.
   let currentFacts (markers : Array LocalDecl) : TacticM (Array Term) := withMainContext do
     let mut facts := #[]
     for declaration in markers do
@@ -2440,6 +2490,8 @@ def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext 
         facts := facts.push (← Term.exprToSyntax declaration.toExpr)
     return facts
   let validFacts ← currentFacts validRetained
+  let readFacts ← currentFacts readRetained
+  let mut expanded := false
   if validFacts.isEmpty && !calls.isEmpty then
     for declaration in calls do
       let type ← instantiateMVars declaration.type
@@ -2449,14 +2501,29 @@ def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext 
             !(← whnf outputs).isAppOf ``List.nil
           if hasViews then
             cilRememberOutputFacts (← Term.exprToSyntax declaration.toExpr)
+            expanded := true
             break
+  if readFacts.isEmpty && !pendingReads.isEmpty && operation != ``CIL.Instruction.ret then
+    let mut readTerms : Array Term := #[]
+    for declaration in pendingReads do
+      if (← loopFactMemories declaration.type).contains memory then
+        readTerms := readTerms.push (← Term.exprToSyntax declaration.toExpr)
+    if !readTerms.isEmpty then
+      let prepared ← normaliseStepFacts (← `(Lean.Parser.Tactic.optConfig|))
+        (← prepareOperationFacts readTerms)
+      for fact in prepared do
+        discard <| assertLoopFact `cilOutputReadFact fact #[]
+      expanded := true
+  if expanded then
     let allRetained ← withMainContext do
       return (← getLCtx).foldl (init := #[]) fun found declaration =>
         let nm := declaration.userName.eraseMacroScopes
-        if nm == `cilOutputFact || nm == `cilOutputValidFact then found.push declaration
+        if nm == `cilOutputFact || nm == `cilOutputValidFact || nm == `cilOutputReadFact ||
+            nm == `cilOutputRead then
+          found.push declaration
         else found
     return ← currentFacts allRetained
-  return (← currentFacts retained) ++ validFacts
+  return (← currentFacts (retained ++ pendingReads)) ++ validFacts ++ readFacts
 
 open Lean Elab Tactic Meta in
 /-- Input formation and read equations supply no checked write. Any other supplied fact keeps
