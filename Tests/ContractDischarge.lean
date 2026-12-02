@@ -547,6 +547,87 @@ theorem rva512_getter_contract_default_maxRecDepth :
 
 #print axioms rva512_getter_contract_default_maxRecDepth
 
+/-- Concrete 512-byte lookup table with a leading scalar `let` binding, verifying `proveListLength`
+    keeps scalar `let`s intact while still proving the 512-byte literal length at default
+    `maxRecDepth`. -/
+private def cascadeTable512ScalarLet : List (BitVec 8) :=
+  let zero : BitVec 8 := 0
+  [ zero, 1#8, 2#8, 3#8, 4#8, 5#8, 6#8, 7#8, 8#8, 9#8, 10#8, 11#8, 12#8, 13#8, 14#8, 15#8,
+    16#8, 17#8, 18#8, 19#8, 20#8, 21#8, 22#8, 23#8, 24#8, 25#8, 26#8, 27#8, 28#8, 29#8, 30#8, 31#8,
+    32#8, 33#8, 34#8, 35#8, 36#8, 37#8, 38#8, 39#8, 40#8, 41#8, 42#8, 43#8, 44#8, 45#8, 46#8, 47#8,
+    48#8, 49#8, 50#8, 51#8, 52#8, 53#8, 54#8, 55#8, 56#8, 57#8, 58#8, 59#8, 60#8, 61#8, 62#8, 63#8,
+    64#8, 65#8, 66#8, 67#8, 68#8, 69#8, 70#8, 71#8, 72#8, 73#8, 74#8, 75#8, 76#8, 77#8, 78#8, 79#8,
+    80#8, 81#8, 82#8, 83#8, 84#8, 85#8, 86#8, 87#8, 88#8, 89#8, 90#8, 91#8, 92#8, 93#8, 94#8, 95#8,
+    96#8, 97#8, 98#8, 99#8, 100#8, 101#8, 102#8, 103#8, 104#8, 105#8, 106#8, 107#8, 108#8, 109#8,
+    110#8, 111#8, 112#8, 113#8, 114#8, 115#8, 116#8, 117#8, 118#8, 119#8, 120#8, 121#8, 122#8,
+    123#8, 124#8, 125#8, 126#8, 127#8, 128#8, 129#8, 130#8, 131#8, 132#8, 133#8, 134#8, 135#8,
+    136#8, 137#8, 138#8, 139#8, 140#8, 141#8, 142#8, 143#8, 144#8, 145#8, 146#8, 147#8, 148#8,
+    149#8, 150#8, 151#8, 152#8, 153#8, 154#8, 155#8, 156#8, 157#8, 158#8, 159#8, 160#8, 161#8,
+    162#8, 163#8, 164#8, 165#8, 166#8, 167#8, 168#8, 169#8, 170#8, 171#8, 172#8, 173#8, 174#8,
+    175#8, 176#8, 177#8, 178#8, 179#8, 180#8, 181#8, 182#8, 183#8, 184#8, 185#8, 186#8, 187#8,
+    188#8, 189#8, 190#8, 191#8, 192#8, 193#8, 194#8, 195#8, 196#8, 197#8, 198#8, 199#8, 200#8,
+    201#8, 202#8, 203#8, 204#8, 205#8, 206#8, 207#8, 208#8, 209#8, 210#8, 211#8, 212#8, 213#8,
+    214#8, 215#8, 216#8, 217#8, 218#8, 219#8, 220#8, 221#8, 222#8, 223#8, 224#8, 225#8, 226#8,
+    227#8, 228#8, 229#8, 230#8, 231#8, 232#8, 233#8, 234#8, 235#8, 236#8, 237#8, 238#8, 239#8,
+    240#8, 241#8, 242#8, 243#8, 244#8, 245#8, 246#8, 247#8, 248#8, 249#8, 250#8, 251#8, 252#8,
+    253#8, 254#8, 255#8,
+    zero, 1#8, 2#8, 3#8, 4#8, 5#8, 6#8, 7#8, 8#8, 9#8, 10#8, 11#8, 12#8, 13#8, 14#8, 15#8,
+    16#8, 17#8, 18#8, 19#8, 20#8, 21#8, 22#8, 23#8, 24#8, 25#8, 26#8, 27#8, 28#8, 29#8, 30#8, 31#8,
+    32#8, 33#8, 34#8, 35#8, 36#8, 37#8, 38#8, 39#8, 40#8, 41#8, 42#8, 43#8, 44#8, 45#8, 46#8, 47#8,
+    48#8, 49#8, 50#8, 51#8, 52#8, 53#8, 54#8, 55#8, 56#8, 57#8, 58#8, 59#8, 60#8, 61#8, 62#8, 63#8,
+    64#8, 65#8, 66#8, 67#8, 68#8, 69#8, 70#8, 71#8, 72#8, 73#8, 74#8, 75#8, 76#8, 77#8, 78#8, 79#8,
+    80#8, 81#8, 82#8, 83#8, 84#8, 85#8, 86#8, 87#8, 88#8, 89#8, 90#8, 91#8, 92#8, 93#8, 94#8, 95#8,
+    96#8, 97#8, 98#8, 99#8, 100#8, 101#8, 102#8, 103#8, 104#8, 105#8, 106#8, 107#8, 108#8, 109#8,
+    110#8, 111#8, 112#8, 113#8, 114#8, 115#8, 116#8, 117#8, 118#8, 119#8, 120#8, 121#8, 122#8,
+    123#8, 124#8, 125#8, 126#8, 127#8, 128#8, 129#8, 130#8, 131#8, 132#8, 133#8, 134#8, 135#8,
+    136#8, 137#8, 138#8, 139#8, 140#8, 141#8, 142#8, 143#8, 144#8, 145#8, 146#8, 147#8, 148#8,
+    149#8, 150#8, 151#8, 152#8, 153#8, 154#8, 155#8, 156#8, 157#8, 158#8, 159#8, 160#8, 161#8,
+    162#8, 163#8, 164#8, 165#8, 166#8, 167#8, 168#8, 169#8, 170#8, 171#8, 172#8, 173#8, 174#8,
+    175#8, 176#8, 177#8, 178#8, 179#8, 180#8, 181#8, 182#8, 183#8, 184#8, 185#8, 186#8, 187#8,
+    188#8, 189#8, 190#8, 191#8, 192#8, 193#8, 194#8, 195#8, 196#8, 197#8, 198#8, 199#8, 200#8,
+    201#8, 202#8, 203#8, 204#8, 205#8, 206#8, 207#8, 208#8, 209#8, 210#8, 211#8, 212#8, 213#8,
+    214#8, 215#8, 216#8, 217#8, 218#8, 219#8, 220#8, 221#8, 222#8, 223#8, 224#8, 225#8, 226#8,
+    227#8, 228#8, 229#8, 230#8, 231#8, 232#8, 233#8, 234#8, 235#8, 236#8, 237#8, 238#8, 239#8,
+    240#8, 241#8, 242#8, 243#8, 244#8, 245#8, 246#8, 247#8, 248#8, 249#8, 250#8, 251#8, 252#8,
+    253#8, 254#8, 255#8]
+
+private def rva512ScalarLetDescriptor : CIL.StaticDescriptor := {
+  identity := 513
+  field := rva512Field
+  bytes := cascadeTable512ScalarLet
+  initializer := none
+  scalar := none
+  alignment := 1
+  opaqueValue := false }
+
+@[cil_code] private def rva512ScalarLetSpanGetter : CIL.Method := {
+  code := [.ldsflda rva512Field, .ldc_i4 512, .newobj readOnlyByteSpanCtor, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  staticSites := [(0, rva512ScalarLetDescriptor)] }
+
+private def lookup512ScalarLetContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.bufferSpan ⟨.address r, 512, 1, false⟩]
+  pre _ m := m.WellFormed ∧ StaticWorldValid descriptors m
+  footprint _ := []
+  post _ _ after r :=
+    SpanView.validate ⟨.address r, 512, 1, false⟩ after = .ok () ∧
+    read after r 512 1 = .ok cascadeTable512ScalarLet ∧
+    StaticWorldValid descriptors after
+
+/-- A scalar `let` binding at the start of a 512-byte RVA table still exposes `staticRead` and
+    `staticSpanValid` at literal byte count 512 under the default recursion limit. -/
+theorem rva512_scalar_let_getter_contract_default_maxRecDepth :
+    (lookup512ScalarLetContract [rva512ScalarLetDescriptor]).Holds
+      [rva512ScalarLetSpanGetter] 0 := by
+  intro _ memory ⟨formed, world⟩
+  cil_contract_steps []
+  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+    staticSpanValid, staticRead, staticWorld⟩
+
+#print axioms rva512_scalar_let_getter_contract_default_maxRecDepth
+
 @[cil_code] private def finishAddLookupCaller : CIL.Method := {
   environment := Tests.WordFields.pairEnvironment
   code := [
@@ -620,6 +701,23 @@ theorem non_snapshot_empty_footprint_call_continues_stepping
   rfl
 
 #print axioms non_snapshot_empty_footprint_call_continues_stepping
+
+/-- An unrelated `LocalSnapshots` hypothesis in scope does not disable non-snapshot empty-footprint
+    fact transport during an ordinary `cil_contract_steps` walk. -/
+theorem non_snapshot_empty_footprint_call_ignores_unrelated_snapshot
+    (memory otherMem : Memory) (inRef carryRef : Reference) (word carry : CIL.W64)
+    (valid : ValidCall memory [pairView inRef] [])
+    (carryRead : read memory carryRef 8 1 = .ok (numberBytes carry.toNat 8))
+    (_irrelevant : LocalSnapshots otherMem [] (fun _ => none))
+    (hPure : pureAddOneContract.Holds [subtractWithBorrowShape, stubCallee] 1) :
+    WP (Execution (fun fuel => run [subtractWithBorrowShape, stubCallee] fuel 0 0
+      [.reference (.address inRef), .reference (.address carryRef), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 ((pairView inRef).word memory 0 + carry))]) := by
+  cil_contract_steps [hPure, carryRead]
+  rfl
+
+#print axioms non_snapshot_empty_footprint_call_ignores_unrelated_snapshot
 
 private def simpleRefCallRef : CIL.Extraction.MethodRef := {
   owner := .atom "T" "Helpers" .classType
@@ -739,10 +837,12 @@ theorem snapshot_invoke_allocating_frame_derives_post_entry_form
   locals := [.i64 0], localKinds := [.word64], returnsValue := true }
 
 /-- A direct `enterFrame` setup equation provides post-entry `ValidCall` formation and read facts
-    to snapshot stepping without manually adding a `MemoryBelow` or `form` hypothesis. -/
+    to snapshot stepping even when a weaker `MemoryBelow 0 caller entered` hypothesis is in
+    scope. -/
 theorem direct_enterFrame_provides_post_entry_form_and_read
     (caller entered : Memory) (inRef h0 : Reference)
     (valid : ValidCall caller [pairView inRef] [])
+    (_weak : MemoryBelow 0 caller entered)
     (setup : enterFrame enterThenStoreInputWord [.reference (.address inRef)] caller =
       .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
     (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
@@ -773,6 +873,14 @@ private def listResultContract : MethodContract CIL.W64 (List Value) where
   footprint _ := []
   post x _ _ out := True ∧ out = [.scalar (.i64 (x + 2))]
 
+/-- Contract placing the output equality in the seventh right-associated conjunct. -/
+private def deepListResultContract : MethodContract CIL.W64 (List Value) where
+  args x := [.scalar (.i64 x)]
+  results out := out
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ out := True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ out = [.scalar (.i64 (x + 2))]
+
 @[cil_code] private def forwardListResultMethod : CIL.Method := {
   code := [.ldarg 0, .call listResultRef {}, .ret]
   locals := [], localKinds := [], returnsValue := true
@@ -789,5 +897,17 @@ theorem conjunction_equality_post_substituted_before_ret (memory : Memory) (x : 
   rfl
 
 #print axioms conjunction_equality_post_substituted_before_ret
+
+/-- Output equality substitution traverses arbitrarily deep right-associated `And` chains in
+    `call.post` (here in the seventh conjunct) before `ret`. -/
+theorem deep_conjunction_equality_post_substituted_before_ret (memory : Memory) (x : CIL.W64)
+    (hCallee : deepListResultContract.Holds [forwardListResultMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [forwardListResultMethod, stubCallee] fuel 0 0
+      [.scalar (.i64 x)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 (x + 2))]) := by
+  cil_contract_steps [hCallee]
+  rfl
+
+#print axioms deep_conjunction_equality_post_substituted_before_ret
 
 end Tests.ContractDischarge

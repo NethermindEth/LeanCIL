@@ -583,16 +583,19 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       for (base, derived, view) in ← validCallArgumentFacts validFact validType do
         candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
       -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`,
-      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`), deduplicated per target
-      -- memory so `enterFrame` does not duplicate an existing `MemoryBelow` edge.
+      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`), requiring the
+      -- `memory.nextIdentity` watermark and deduplicating per target memory so `enterFrame`
+      -- does not duplicate an existing `MemoryBelow` edge with the same guarantee.
       if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
+        let expectedWatermark := mkApp (mkConst ``Memory.nextIdentity) memory
         let mut belowProofs : Array (Term × Expr × Option Term) := #[]
         let pushBelow (arr : Array (Term × Expr × Option Term))
             (entry : Term × Expr × Option Term) : Array (Term × Expr × Option Term) :=
           if arr.any (fun (_, after, _) => after == entry.2.1) then arr else arr.push entry
         for (_, otherTerm, otherType) in typed do
-          if let some #[_, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
-            if before == memory then
+          if let some #[watermark, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
+            if before == memory && (watermark == expectedWatermark ||
+                (← withNewMCtxDepth (isDefEq watermark expectedWatermark))) then
               let formed? := typed.findSome? fun (_, fTerm, fType) =>
                 if fType.isAppOfArity ``Memory.WellFormed 1 &&
                     lastArgument? fType == some after then

@@ -3478,19 +3478,21 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
   let some subWidth := subWidth? | return facts
   unless [1, 2, 4, 8, 16, 32, 64].contains subWidth do return facts
   let context ← getLCtx
-  -- Unpack `And` and `CallResult` (`framed` + `post`) hypotheses once for read transport.
-  let rec collectHyps (proof type : Expr) (depth : Nat) (acc : Array (Expr × Expr)) :
+  -- Unpack `And` (via an explicit worklist) and `CallResult` (`framed` + `post`) once for read
+  -- transport.
+  let collectHyps (rootProof rootType : Expr) (acc : Array (Expr × Expr)) :
       MetaM (Array (Expr × Expr)) := do
-    let dt := (← instantiateMVars type).consumeMData
-    let mut acc := acc.push (proof, dt)
-    match depth with
-    | 0 => return acc
-    | depth + 1 =>
+    let mut acc := acc
+    let mut work : Array (Expr × Expr × Nat) := #[(rootProof, rootType, 3)]
+    while !work.isEmpty do
+      let (proof, type, depth) := work.back!
+      work := work.pop
+      let dt := (← instantiateMVars type).consumeMData
+      acc := acc.push (proof, dt)
       if let some #[l, r] := argumentsOf? dt ``And 2 then
-        acc ← collectHyps (mkApp3 (mkConst ``And.left) l r proof) l depth acc
-        acc ← collectHyps (mkApp3 (mkConst ``And.right) l r proof) r depth acc
-        return acc
-      if dt.isAppOfArity `CIL.Safety.CallResult 9 then
+        work := work.push (mkApp3 (mkConst ``And.right) l r proof, r, depth)
+        work := work.push (mkApp3 (mkConst ``And.left) l r proof, l, depth)
+      else if depth > 0 && dt.isAppOfArity `CIL.Safety.CallResult 9 then
         if env.contains `CIL.Safety.CallResult.framed then
           try
             let fr ← mkAppM `CIL.Safety.CallResult.framed #[proof]
@@ -3501,14 +3503,14 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
             let po ← mkAppM `CIL.Safety.CallResult.post #[proof]
             let poTy ← reduceContractPostType (← instantiateMVars (← inferType po))
             let typedPo := mkApp2 (mkConst ``id [Level.zero]) poTy po
-            acc ← collectHyps typedPo poTy depth acc
+            work := work.push (typedPo, poTy, depth - 1)
           catch _ => pure ()
-      return acc
+    return acc
   let mut allHyps : Array (Expr × Expr) := #[]
   for step in [:context.numIndices] do
     let some decl := context.decls[context.numIndices - 1 - step]! | continue
     if decl.isImplementationDetail then continue
-    allHyps ← collectHyps decl.toExpr decl.type 3 allHyps
+    allHyps ← collectHyps decl.toExpr decl.type allHyps
   let mut formedExpr? : Option Expr := none
   let mut readEntries : Array (Expr × Expr × Nat) := #[]
   let mut validCallFallbacks : Array (Expr × Expr × Nat) := #[]
@@ -4199,11 +4201,21 @@ private partial def proveListLength (listExpr : Expr) : MetaM (Option (Nat × Ex
     let e := e.consumeMData
     if e.isFVar then return envLen e.fvarId!
     if let .letE name ty val body nonDep := e then
-      let some (vn, vProof) ← go val envLen | return none
+      let valLen? ← do
+        if (← whnf ty).isAppOfArity ``List 1 then
+          match ← go val envLen with
+          | some r => pure (some r)
+          | none =>
+            let valUnwrapped ← unwrapHead val 4
+            if valUnwrapped != val then go valUnwrapped envLen else pure none
+        else
+          pure none
       return ← withLetDecl name ty val (nondep := nonDep) fun fvar => do
         let body' := body.instantiate1 fvar
-        match ← go body' (fun id =>
-            if id == fvar.fvarId! then some (vn, vProof) else envLen id) with
+        let envLen' := match valLen? with
+          | some vl => fun id => if id == fvar.fvarId! then some vl else envLen id
+          | none => envLen
+        match ← go body' envLen' with
         | none => pure none
         | some (bn, bProof) =>
           let wrapped ← mkLetFVars #[fvar] bProof (generalizeNondepLet := false)

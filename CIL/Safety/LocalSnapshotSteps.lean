@@ -3258,7 +3258,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let frameBefore ← snapshotRunFrame
     let goalsBefore := (← getGoals).length
     let ordinary ← try
-        evalTactic (← `(tactic| cil_contract_step_normalized [$[$prepared:term],*]))
+        cilContractStepNormalized prepared (inSnapshotMode := true)
         -- If a call left precondition side goals while a remembered local home's address is on
         -- the stack, retry with materialized `homeRead` facts if that leaves fewer goals.
         if (← getGoals).length > goalsBefore then
@@ -3272,7 +3272,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
             else
               let callFacts := prepared ++ homeReads
               try
-                evalTactic (← `(tactic| cil_contract_step_normalized [$[$callFacts:term],*]))
+                cilContractStepNormalized callFacts (inSnapshotMode := true)
                 if (← getGoals).length ≥ firstCount then afterFirst.restore
               catch _ => afterFirst.restore
         pure true
@@ -3288,7 +3288,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
           else
             let callFacts := prepared ++ homeReads
             try
-              evalTactic (← `(tactic| cil_contract_step_normalized [$[$callFacts:term],*]))
+              cilContractStepNormalized callFacts (inSnapshotMode := true)
               pure true
             catch _ =>
               saved.restore

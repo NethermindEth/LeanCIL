@@ -1667,8 +1667,8 @@ private partial def collectUnpackedHyps : MetaM (Array (Expr × Expr)) := do
     let mut acc := acc.push (proof, dt)
     if depth == 0 then return acc
     if let some #[left, right] := argumentsOf? dt ``And 2 then
-      acc ← visit (mkApp3 (mkConst ``And.left) left right proof) left (depth - 1) acc
-      acc ← visit (mkApp3 (mkConst ``And.right) left right proof) right (depth - 1) acc
+      acc ← visit (mkApp3 (mkConst ``And.left) left right proof) left depth acc
+      acc ← visit (mkApp3 (mkConst ``And.right) left right proof) right depth acc
       return acc
     if dt.isAppOfArity ``CIL.Safety.CallResult 9 then
       try
@@ -3356,9 +3356,6 @@ open Lean Elab Tactic Meta in
     for empty-footprint calls, lazily carry `WellFormed`, `MemoryBelow`, `ValidCall` (via
     `cilOutputCall`), `StaticWorldValid`, and bare `read`/`form` to `afterMem`. -/
 private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMainContext do
-  let inSnapshotMode := (← getLCtx).any fun d =>
-    !d.isImplementationDetail && d.type.consumeMData.isAppOf `CIL.Safety.LocalSnapshots
-  if inSnapshotMode then return
   let some callDecl := (← getLCtx).findFromUserName? callName | return
   let callType := (← instantiateMVars callDecl.type).consumeMData
   let some #[_, _, _, prog, _, _, beforeMem, afterMem, _] :=
@@ -3367,32 +3364,32 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
   -- Unpack `SpanView.validate`, `read`, and `form` at `afterMem` from `call.post`.
   let savedPost ← saveState
   try
-    let rec emitPostFacts (p : Expr) (depth : Nat) : TacticM Unit := do
-      match depth with
-      | 0 => pure ()
-      | depth + 1 =>
-        let pt := (← instantiateMVars (← inferType p)).consumeMData
-        if let some #[l, r] := argumentsOf? pt ``And 2 then
-          emitPostFacts (mkApp3 (mkConst ``And.left) l r p) depth
-          emitPostFacts (mkApp3 (mkConst ``And.right) l r p) depth
-        else if let some (_, lhs, rhs) := pt.eq? then
-          if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
-            let l := lhs.consumeMData
-            let isTargetMem ← do
-              if let some #[_, m] := argumentsOf? l `CIL.Safety.SpanView.validate 2 then
-                withNewMCtxDepth (isDefEq m afterMem)
-              else if let some #[m, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
-                withNewMCtxDepth (isDefEq m afterMem)
-              else if let some #[m, _] := argumentsOf? l ``CIL.Safety.form 2 then
-                withNewMCtxDepth (isDefEq m afterMem)
-              else pure false
-            if isTargetMem then
-              let nm ← mkFreshUserName `cilOutputFact
-              replaceMainGoal [(← addFact (← getMainGoal) nm pt p).2]
     let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[callDecl.toExpr]
     let postTy ← instantiateMVars (← inferType rawPost)
     let postW ← reduceContractPostType postTy
-    emitPostFacts (mkApp2 (mkConst ``id [Level.zero]) postW rawPost) 6
+    let mut work : Array (Expr × Expr) :=
+      #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
+    while !work.isEmpty do
+      let (p, rawPt) := work.back!
+      work := work.pop
+      let pt := (← instantiateMVars rawPt).consumeMData
+      if let some #[l, r] := argumentsOf? pt ``And 2 then
+        work := work.push (mkApp3 (mkConst ``And.right) l r p, r)
+        work := work.push (mkApp3 (mkConst ``And.left) l r p, l)
+      else if let some (_, lhs, rhs) := pt.eq? then
+        if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+          let l := lhs.consumeMData
+          let isTargetMem ← do
+            if let some #[_, m] := argumentsOf? l `CIL.Safety.SpanView.validate 2 then
+              withNewMCtxDepth (isDefEq m afterMem)
+            else if let some #[m, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
+              withNewMCtxDepth (isDefEq m afterMem)
+            else if let some #[m, _] := argumentsOf? l ``CIL.Safety.form 2 then
+              withNewMCtxDepth (isDefEq m afterMem)
+            else pure false
+          if isTargetMem then
+            let nm ← mkFreshUserName `cilOutputFact
+            replaceMainGoal [(← addFact (← getMainGoal) nm pt p).2]
   catch _ => savedPost.restore
   -- For empty-footprint (`Confined []`) calls, lazily carry caller memory invariants to `afterMem`
   -- without invoking `collectMemoryContext` or eager `prepareOperationFacts`. Skip empty-footprint
@@ -3545,23 +3542,7 @@ open Lean Elab Tactic Meta in
     subsequent step cannot reduce an abstract call result. -/
 private def callPostOutputEqs (stackExpr : Expr) : TacticM (Array Term) := withMainContext do
   let stackExpr ← instantiateMVars stackExpr
-  let eqsRef ← IO.mkRef (#[] : Array Term)
-  let rec collectEqs (outFVar : FVarId) (proof : Expr) (depth : Nat) : TacticM Unit := do
-    match depth with
-    | 0 => pure ()
-    | depth + 1 =>
-      let pt := (← instantiateMVars (← inferType proof)).consumeMData
-      if let some #[l, r] := argumentsOf? pt ``And 2 then
-        collectEqs outFVar (mkApp3 (mkConst ``And.left) l r proof) depth
-        collectEqs outFVar (mkApp3 (mkConst ``And.right) l r proof) depth
-      else if let some (_, lhs, rhs) := pt.eq? then
-        let l := lhs.consumeMData
-        let r := rhs.consumeMData
-        if l == mkFVar outFVar && !r.containsFVar outFVar then
-          eqsRef.modify (·.push (← Term.exprToSyntax proof))
-        else if r == mkFVar outFVar && !l.containsFVar outFVar then
-          let sym ← mkEqSymm proof
-          eqsRef.modify (·.push (← Term.exprToSyntax sym))
+  let mut eqs : Array Term := #[]
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
     let dt := (← instantiateMVars decl.type).consumeMData
@@ -3575,13 +3556,31 @@ private def callPostOutputEqs (stackExpr : Expr) : TacticM (Array Term) := withM
       let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[decl.toExpr]
       let postTy ← instantiateMVars (← inferType rawPost)
       let postW ← reduceContractPostType postTy
-      collectEqs outFVar (mkApp2 (mkConst ``id [Level.zero]) postW rawPost) 6
+      let mut work : Array (Expr × Expr) :=
+        #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
+      while !work.isEmpty do
+        let (proof, rawPt) := work.back!
+        work := work.pop
+        let pt := (← instantiateMVars rawPt).consumeMData
+        if let some #[l, r] := argumentsOf? pt ``And 2 then
+          work := work.push (mkApp3 (mkConst ``And.right) l r proof, r)
+          work := work.push (mkApp3 (mkConst ``And.left) l r proof, l)
+        else if let some (_, lhs, rhs) := pt.eq? then
+          let l := lhs.consumeMData
+          let r := rhs.consumeMData
+          if l == mkFVar outFVar && !r.containsFVar outFVar then
+            eqs := eqs.push (← Term.exprToSyntax proof)
+          else if r == mkFVar outFVar && !l.containsFVar outFVar then
+            let sym ← mkEqSymm proof
+            eqs := eqs.push (← Term.exprToSyntax sym)
     catch _ => pure ()
-  eqsRef.get
+  return eqs
 
 open Lean Elab Tactic Meta in
-/-- Apply a matching contract and expose its `CallResult` to the caller continuation. -/
-def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) : TacticM Unit := do
+/-- Apply a matching contract and expose its `CallResult` to the caller continuation. When
+    `inSnapshotMode` is `false`, lazily carries non-snapshot facts across empty-footprint calls. -/
+def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
+    (inSnapshotMode : Bool := false) : TacticM Unit := do
   let mut candidates := facts
   for name in contractTheorems.getState (← getEnv) do
     candidates := candidates.push (mkIdent name)
@@ -3719,7 +3718,8 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
         -- In non-snapshot mode, lazily carry `ValidCall`, `WellFormed`, `MemoryBelow`, `form`,
         -- `read`, and `call.post` facts across empty-footprint calls so straight-line walks
         -- without local homes continue stepping past pure helper calls.
-        carryNonSnapshotCallFacts call.getId
+        unless inSnapshotMode do
+          carryNonSnapshotCallFacts call.getId
         let remaining ← getGoals
         let preGoals ← if !remainingPre.isEmpty then pure remainingPre
           else if ← permitted.isAssigned then pure [] else pure [permitted]
@@ -3729,21 +3729,19 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
   throwError "No matching contract with an established precondition"
 
 open Lean Elab Tactic Meta in
-elab_rules : tactic
-  | `(tactic| cil_contract_step [$facts:term,*]) => do
-    let prepared ← prepareStepFacts facts.getElems
-    withMainContext <| evalTactic (← `(tactic|
-      cil_contract_step_normalized [$[$prepared:term],*]))
-  | `(tactic| cil_contract_step_normalized [$facts:term,*]) => withMainContext do
+/-- Take one contract-stepping instruction step using pre-normalized `facts`. When
+    `inSnapshotMode` is `true`, leaves post-call fact transport to the snapshot walker. -/
+def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := false) :
+    TacticM Unit := withMainContext do
     -- The lookups read the supplied facts, so they run on the record of those facts.
-    let (methodFound, instructionFound, operation) ← withNormalNodes facts.getElems <|
-      cilFetchedOp ``CIL.Safety.run_next_exists some 4 facts.getElems
-    let currentFacts := facts.getElems ++ (← cilOutputFacts operation)
+    let (methodFound, instructionFound, operation) ← withNormalNodes facts <|
+      cilFetchedOp ``CIL.Safety.run_next_exists some 4 facts
+    let currentFacts := facts ++ (← cilOutputFacts operation)
     let facts := currentFacts
     withNormalNodes currentFacts do
     if callsCallee operation && !(← unlinkedModelSite operation instructionFound facts) then
       let saved ← saveState
-      try cilContractApply methodFound instructionFound facts
+      try cilContractApply methodFound instructionFound facts inSnapshotMode
       catch _ =>
         saved.restore
         try cilContractChild methodFound instructionFound facts
@@ -3796,7 +3794,7 @@ elab_rules : tactic
                 extraForms := extraForms.push (← Term.exprToSyntax fp)
                 suppliedForms := suppliedForms.push refExpr
           if extraForms.isEmpty then throw firstErr
-          cilContractApply methodFound instructionFound (facts ++ extraForms)
+          cilContractApply methodFound instructionFound (facts ++ extraForms) inSnapshotMode
       return
     if operation == ``CIL.Instruction.ret then
       let stepRet (retFacts : Array Term) : TacticM Unit := do
@@ -3898,6 +3896,14 @@ elab_rules : tactic
           callPostOutputEqs runApp.getAppArgs[6]!
         if postEqs.isEmpty then throw error
         advance (facts ++ postEqs)
+
+open Lean Elab Tactic Meta in
+elab_rules : tactic
+  | `(tactic| cil_contract_step [$facts:term,*]) => do
+    let prepared ← prepareStepFacts facts.getElems
+    cilContractStepNormalized prepared
+  | `(tactic| cil_contract_step_normalized [$facts:term,*]) =>
+    cilContractStepNormalized facts.getElems
 
 /-- Contract stepping executes runtime models in the caller and composes managed calls with
     contracts or child invocations. Unmatched calls and unproved conditions remain goals. -/
