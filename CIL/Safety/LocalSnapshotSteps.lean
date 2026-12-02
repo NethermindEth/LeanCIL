@@ -337,8 +337,65 @@ private def solveSnapshotPremise (goal : MVarId) (facts : Array Term) : TacticM 
       | cil_lookup [$facts,*]
       | (simp [localNumber, localResult, rememberLocal, $[$facts:term],*]; done)))
   let attempt ← if encoding then `(tactic| first | rfl | ($general:tactic)) else pure general
-  let remaining ← Tactic.run goal (evalTactic attempt)
-  unless remaining.isEmpty do throwError "A local snapshot premise was not established"
+  let savedAttempt ← saveState
+  let solved ← try
+      let remaining ← withoutRecover <| Tactic.run goal (evalTactic attempt)
+      if remaining.isEmpty && (← goal.isAssigned) then
+        pure !(← instantiateMVars (mkMVar goal)).hasExprMVar
+      else
+        pure false
+    catch _ => pure false
+  if solved then return
+  savedAttempt.restore
+  -- Fallback for `Memory.WellFormed` (from `EntryMemory`, `ValidCall`, `LoopFrame`, or consumer
+  -- `Prop` structures) and `WritableHomes` (from `bind_entry` `Checked.writableHomes`).
+  let closed ← goal.withContext do
+    let target := (← instantiateMVars (← goal.getType)).consumeMData
+    let env ← getEnv
+    if let some #[mem] := argumentsOf? target ``Memory.WellFormed 1 then
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        let mut cand? : Option Expr := none
+        if let some #[m, _, _] := argumentsOf? dt ``ValidCall 3 then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``ValidCall.wellFormed #[decl.toExpr])
+        else if let some #[_, _, m, _, _, _] := argumentsOf? dt ``LoopFrame 6 then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``LoopFrame.wellFormed #[decl.toExpr])
+        else if let some (ep, _, m) ← entryMemoryFromDecl? decl then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``EntryMemory.wellFormed #[ep])
+        else if let .const structName _ := dt.getAppFn then
+          if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+            if let some info := getStructureInfo? env structName then
+              if info.fieldNames.contains `valid then
+                try
+                  let vp ← mkProjection decl.toExpr `valid
+                  let vt := (← instantiateMVars (← inferType vp)).consumeMData
+                  if let some #[m, _, _] := argumentsOf? vt ``ValidCall 3 then
+                    if ← withNewMCtxDepth (isDefEq m mem) then
+                      cand? := some (← mkAppM ``ValidCall.wellFormed #[vp])
+                catch _ => pure ()
+        if let some proof := cand? then
+          if ← isDefEq (← inferType proof) target then
+            goal.assign proof
+            return true
+    else if target.isAppOfArity ``WritableHomes 4 then
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        if let .const structName levels := dt.getAppFn then
+          let whName := structName ++ `writableHomes
+          if env.contains whName then
+            try
+              let app := mkAppN (mkConst whName levels) (dt.getAppArgs.push decl.toExpr)
+              if ← isDefEq (← inferType app) target then
+                goal.assign app
+                return true
+            catch _ => pure ()
+    return false
+  unless closed do throwError "A local snapshot premise was not established"
 
 /-- Assert a proved fact in the current continuation and return its local name: fresh, or
     with `named` the accessible name `base` itself, which then refers to this fact. -/
@@ -1375,6 +1432,14 @@ private def findWellFormedAt (memory : Expr) : MetaM (Option Expr) := do
               if ← memoryMatches m memory then
                 return some (← mkAppM ``EntryMemory.wellFormed #[proj])
           catch _ => pure ()
+        if info.fieldNames.contains `valid then
+          try
+            let proj ← mkProjection decl.toExpr `valid
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[m, _, _] := argumentsOf? pType ``ValidCall 3 then
+              if ← memoryMatches m memory then
+                return some (← mkAppM ``ValidCall.wellFormed #[proj])
+          catch _ => pure ()
   return none
 
 /-- Carry local snapshots and frame invariants across an external write (`initobj` or caller
@@ -1924,7 +1989,8 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
           let type := (← instantiateMVars decl.type).consumeMData
           if let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
             validCandidates := validCandidates.push
-              (decl.userName, !isSnapshotStoreName decl.userName, decl.toExpr, vMem, inputs, outputs)
+              (decl.userName, !isSnapshotStoreName decl.userName,
+                decl.toExpr, vMem, inputs, outputs)
           else if let .const structName _ := type.getAppFn then
             if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
               if let some info := getStructureInfo? (← getEnv) structName then
@@ -3333,10 +3399,16 @@ private def snapshotNoStepDiagnostic : TacticM MessageData := withMainContext do
   let hasFormed ← context.anyM fun d => do
     if d.isImplementationDetail then return false
     let dt := (← instantiateMVars d.type).consumeMData
-    return dt.isAppOfArity ``Memory.WellFormed 1 ||
-      dt.isAppOfArity ``ValidCall 3 ||
-      dt.isAppOfArity ``EntryMemory 2 ||
-      dt.isAppOfArity ``LoopFrame 6
+    if dt.isAppOfArity ``Memory.WellFormed 1 ||
+        dt.isAppOfArity ``ValidCall 3 ||
+        dt.isAppOfArity ``EntryMemory 2 ||
+        dt.isAppOfArity ``LoopFrame 6 then
+      return true
+    if let .const structName _ := dt.getAppFn then
+      if let some info := getStructureInfo? env structName then
+        if info.fieldNames.contains `entryMemory || info.fieldNames.contains `valid then
+          return true
+    return false
   let mut parts : Array MessageData := #[]
   if let some runApp := activeRunTerm? (← instantiateMVars (← getMainTarget)) then
     let args := runApp.getAppArgs

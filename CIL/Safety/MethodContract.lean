@@ -138,6 +138,18 @@ theorem Confined.nil_memoryBelow {before after : Memory} (framed : Confined [] b
     fun id bound offset => framed.slots id bound offset (fun _ member => nomatch member)⟩
 #print axioms Confined.nil_memoryBelow
 
+/-- A memory-preserving extension with a growing watermark is confined to the empty footprint. -/
+theorem Confined.of_memoryBelow {before after : Memory}
+    (kept : MemoryBelow before.nextIdentity before after)
+    (grows : before.nextIdentity ≤ after.nextIdentity) :
+    Confined [] before after :=
+  ⟨grows, kept.allocations,
+    fun id bound offset _ => kept.cells id bound offset,
+    fun id bound offset => kept.permissions id bound offset true,
+    fun id bound offset _ => kept.permissions id bound offset false,
+    fun id bound offset _ => kept.slots id bound offset⟩
+#print axioms Confined.of_memoryBelow
+
 /-- Interval `inner` lies wholly inside interval `outer` of the same allocation. -/
 def Within (inner outer : Reference × Nat) : Prop :=
   inner.1.allocation = outer.1.allocation ∧ outer.1.offset ≤ inner.1.offset ∧
@@ -1622,7 +1634,8 @@ private def writableHomesFromPair? (proof type : Expr) (mem? : Option Expr := no
   else if let some #[hMem, lower, _, slots] := argumentsOf? dt `CIL.Safety.NumericHomes 4 then
     if (← matchesMem hMem) && env.contains `CIL.Safety.NumericHomes.writable then
       return some (← mkAppM `CIL.Safety.NumericHomes.writable #[proof], hMem, lower, slots)
-  else if let some #[_, callerMem, fMem, _, slots, _] := argumentsOf? dt `CIL.Safety.LoopFrame 6 then
+  else if let some #[_, callerMem, fMem, _, slots, _] :=
+      argumentsOf? dt `CIL.Safety.LoopFrame 6 then
     if (← matchesMem fMem) && env.contains `CIL.Safety.LoopFrame.homes then
       let lower := mkApp (mkConst ``Memory.nextIdentity) callerMem
       return some (← mkAppM `CIL.Safety.LoopFrame.homes #[proof], fMem, lower, slots)
@@ -1696,7 +1709,8 @@ private partial def collectUnpackedHyps : MetaM (Array (Expr × Expr)) := do
                     head.isConstOf `CIL.Safety.NumericEntryHome ||
                     head.isConstOf `CIL.Safety.StaticWorldValid ||
                     head.isConstOf `CIL.Safety.ValidCall ||
-                    head.isConstOf `CIL.Safety.WritableHomes then
+                    head.isConstOf `CIL.Safety.WritableHomes ||
+                    head.isConstOf `CIL.Safety.CompleteWritableHomes then
                   acc := acc.push (proj, projTy)
             catch _ => pure ()
     return acc
@@ -2257,7 +2271,7 @@ private def transportStaticWorld (ctx : PreconditionMemCtx) (descriptors mem : E
 
 open Lean Elab Tactic Meta in
 /-- Transport `ValidCall` from `vMem` to `mem` across multi-hop chains of `enterFrame`, `write`,
-    `MemoryBelow`, `AccessBelow`, and `Confined` (empty footprint or inputs apart from footprint). -/
+    `MemoryBelow`, `AccessBelow`, and `Confined` (empty footprint or apart inputs). -/
 private def transportValidCall (ctx : PreconditionMemCtx) (vProof vMem vIn mem : Expr) :
     TacticM (Option Expr) := do
   let env ← getEnv
@@ -2642,7 +2656,8 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                   if let some #[_, tBv] := argumentsOf? tVal.consumeMData ``BitVec.toNat 2 then
                     if tBv.isMVar then
                       if let some (_, _, pRhs) := rTy.eq? then
-                        if let some #[_, _, pBytes] := argumentsOf? (← whnfR pRhs) ``Except.ok 3 then
+                        if let some #[_, _, pBytes] :=
+                            argumentsOf? (← whnfR pRhs) ``Except.ok 3 then
                           if let some #[pVal, _] := argumentsOf? pBytes.consumeMData ``numberBytes 2
                               then
                             if let some #[_, pBv] := argumentsOf? pVal.consumeMData ``BitVec.toNat 2
@@ -2703,7 +2718,7 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                       catch _ => pure ()
                       savedS.restore
               -- 6b. 8-byte word reads from `ValidCall` input views (direct or transported from
-              --     caller memory, preserving `input.word callerMem delta` or `input.word mem delta`).
+              --     caller memory, keeping `input.word callerMem delta` or `input.word mem delta`).
               if widthNat? == some 8 && env.contains `CIL.Safety.ValidCall.input_word_read then
                 for (vProof, dt) in ctx.hyps do
                   let some #[vMem, vIn, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 | continue
@@ -2715,7 +2730,7 @@ private def closePreconditionConjunct (mvar : MVarId) : TacticM Bool := do
                     let some deltaNat ← getNatValue? (← whnf deltaExpr) | continue
                     let some vwNat ← getNatValue? (← whnf vwExpr) | continue
                     unless deltaNat + 8 ≤ vwNat do continue
-                    -- Try `input_word_read` at `vMem` transported to `mem` (keeps `view.word vMem`).
+                    -- Try `input_word_read` at `vMem` transported to `mem` (keeps `view.word`).
                     let buildWordRead (callProof : Expr) : TacticM (Option Expr) := do
                       let savedW ← saveState
                       try
@@ -3396,12 +3411,13 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
       | none => pure framedTy
     let some #[fp, _, _] := argumentsOf? framedW ``CIL.Safety.Confined 3 | return
     unless (← whnf fp).isAppOf ``List.nil do return
-    let framedClean := mkExpectedPropHint framed
+    let framedClean := mkApp2 (mkConst ``id [Level.zero])
       (mkApp3 (mkConst ``CIL.Safety.Confined)
         (mkApp (mkConst ``List.nil [Level.zero])
           (mkApp2 (mkConst ``Prod [Level.zero, Level.zero])
             (mkConst ``Reference) (mkConst ``Nat)))
         beforeMem afterMem)
+      framed
     let ctx ← collectMemoryContext
     let formedBefore? ← ctx.findFormed? beforeMem
     let mut formedAfter? : Option Expr := none
@@ -3415,73 +3431,104 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
     let belowPrf ← mkAppM ``CIL.Safety.Confined.nil_memoryBelow #[framedClean]
     let belowTy ← instantiateMVars (← inferType belowPrf)
     let belowNm ← mkFreshUserName `callBelow
-    replaceMainGoal [(← addFact (← getMainGoal) belowNm belowTy belowPrf).2]
-    let mut carriedValid := false
+    let (belowFv, gBelow) ← addFact (← getMainGoal) belowNm belowTy belowPrf
+    replaceMainGoal [gBelow]
+    let belowExpr := mkFVar belowFv
+    let carriedValidRef ← IO.mkRef false
     if let some fAfter := formedAfter? then
-      if env.contains `CIL.Safety.ValidCall.after_confined then
-        for (vProof, dt) in ctx.hyps do
-          let some #[vMem, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 | continue
-          unless ← withNewMCtxDepth (isDefEq vMem beforeMem) do continue
-          let savedV ← saveState
-          try
-            let vT ← Term.exprToSyntax vProof
-            let fcT ← Term.exprToSyntax framedClean
-            let faT ← Term.exprToSyntax fAfter
-            let nextV ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
-              (← `($(mkCIdent `CIL.Safety.ValidCall.after_confined)
-                $vT $fcT $faT (fun _ _ _ h => nomatch h))) none
-            let nextV ← instantiateMVars nextV
-            unless nextV.hasMVar do
-              let nextVTy ← instantiateMVars (← inferType nextV)
-              let nm ← mkFreshUserName `cilOutputCall
-              replaceMainGoal [(← addFact (← getMainGoal) nm nextVTy nextV).2]
-              carriedValid := true
-          catch _ => savedV.restore
-    if let some fBefore := formedBefore? then
-      let fBeforeT ← Term.exprToSyntax fBefore
-      let fcT ← Term.exprToSyntax framedClean
-      for (hProof, dt) in ctx.hyps do
-        let some (_, hlhs, hrhs) := dt.eq? | continue
-        unless (← whnfR hrhs).isAppOfArity ``Except.ok 3 do continue
-        if let some #[rMem, _, _, _] := argumentsOf? hlhs ``CIL.Safety.read 4 then
-          if ← withNewMCtxDepth (isDefEq rMem beforeMem) then
-            let savedR ← saveState
+      withMainContext do
+        if env.contains `CIL.Safety.ValidCall.after_confined then
+          for (vProof, dt) in ctx.hyps do
+            let some #[vMem, vInputs, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 | continue
+            unless ← withNewMCtxDepth (isDefEq vMem beforeMem) do continue
+            let savedV ← saveState
             try
-              let rT ← Term.exprToSyntax hProof
-              let nextR ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
-                (← `(CIL.Safety.Confined.read_apart
-                  $fcT $fBeforeT $rT (fun _ h => nomatch h))) none
-              let nextR ← instantiateMVars nextR
-              unless nextR.hasMVar do
-                let nm ← mkFreshUserName `cilOutputFact
-                replaceMainGoal [(← addFact (← getMainGoal) nm
-                  (← instantiateMVars (← inferType nextR)) nextR).2]
-            catch _ => savedR.restore
-        else if !carriedValid then
-          if let some #[fMem, _] := argumentsOf? hlhs ``CIL.Safety.form 2 then
-            if (← withNewMCtxDepth (isDefEq fMem beforeMem)) &&
-                env.contains `CIL.Safety.Confined.form then
-              let savedF ← saveState
+              -- Emit `input_word_step_after_below` facts referencing `beforeMem` first so
+              -- caller input field loads keep `.word beforeMem` instead of `.word afterMem`.
+              if env.contains `CIL.Safety.ValidCall.input_word_step_after_below then
+                let vT ← Term.exprToSyntax vProof
+                let bT ← Term.exprToSyntax belowExpr
+                let faT ← Term.exprToSyntax fAfter
+                let mut wordFacts : Array Term := #[]
+                for (pos, view) in ← listEntries vInputs do
+                  let viewT ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+                  let memT ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
+                  wordFacts := wordFacts.push
+                    (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
+                      #[vT, bT, faT, viewT, memT])
+                if !wordFacts.isEmpty then
+                  let prepared ← normaliseStepFacts (← `(Lean.Parser.Tactic.optConfig|))
+                    (← prepareOperationFacts wordFacts)
+                  for wf in prepared do
+                    discard <| assertLoopFact `cilOutputFact wf #[]
+              withMainContext do
+                let vT ← Term.exprToSyntax vProof
+                let fcT ← Term.exprToSyntax framedClean
+                let faT ← Term.exprToSyntax fAfter
+                let nextV ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                  (← `($(mkCIdent `CIL.Safety.ValidCall.after_confined)
+                    $vT $fcT $faT (fun _ _ _ h => nomatch h))) none
+                let nextV ← instantiateMVars nextV
+                unless nextV.hasMVar do
+                  let nextVTy ← instantiateMVars (← inferType nextV)
+                  let nm ← mkFreshUserName `cilOutputCall
+                  replaceMainGoal [(← addFact (← getMainGoal) nm nextVTy nextV).2]
+                  carriedValidRef.set true
+            catch _ => savedV.restore
+    let carriedValid ← carriedValidRef.get
+    if let some fBefore := formedBefore? then
+      withMainContext do
+        let fBeforeT ← Term.exprToSyntax fBefore
+        let fcT ← Term.exprToSyntax framedClean
+        for (hProof, dt) in ctx.hyps do
+          let some (_, hlhs, hrhs) := dt.eq? | continue
+          unless (← whnfR hrhs).isAppOfArity ``Except.ok 3 do continue
+          if let some #[rMem, _, _, _] := argumentsOf? hlhs ``CIL.Safety.read 4 then
+            if ← withNewMCtxDepth (isDefEq rMem beforeMem) then
+              let savedR ← saveState
               try
-                let nextF ← mkAppM `CIL.Safety.Confined.form #[framedClean, fBefore, hProof]
-                let nm ← mkFreshUserName `cilOutputFact
-                replaceMainGoal [(← addFact (← getMainGoal) nm
-                  (← instantiateMVars (← inferType nextF)) nextF).2]
-              catch _ => savedF.restore
-      let progDescs := mkApp (mkConst `CIL.Safety.programStaticDescriptors) prog
-      for (wProof, dt) in ctx.hyps do
-        let some #[d, wMem] := argumentsOf? dt `CIL.Safety.StaticWorldValid 2 | continue
-        if (← withNewMCtxDepth (isDefEq wMem beforeMem)) &&
-            (← withReducible (withNewMCtxDepth (isDefEq d progDescs))) then
-          let savedW ← saveState
-          try
-            let nextW ← mkAppM ``CIL.Safety.CallResult.staticWorld
-              #[callDecl.toExpr, fBefore, wProof]
-            let nm ← mkFreshUserName `callWorld
-            replaceMainGoal [(← addFact (← getMainGoal) nm
-              (← instantiateMVars (← inferType nextW)) nextW).2]
-            break
-          catch _ => savedW.restore
+                let rT ← Term.exprToSyntax hProof
+                let nextR ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                  (← `(CIL.Safety.Confined.read_apart
+                    $fcT $fBeforeT $rT (fun _ h => nomatch h))) none
+                let nextR ← instantiateMVars nextR
+                unless nextR.hasMVar do
+                  let nm ← mkFreshUserName `cilOutputFact
+                  let (rFv, gR) ← addFact (← getMainGoal) nm
+                    (← instantiateMVars (← inferType nextR)) nextR
+                  replaceMainGoal [gR]
+                  -- Also prepare derived `loadValue` / `loadSnapshot` step facts for `ldind`.
+                  withMainContext do
+                    let derived ← normaliseStepFacts (← `(Lean.Parser.Tactic.optConfig|))
+                      (← prepareOperationFacts #[← Term.exprToSyntax (mkFVar rFv)])
+                    for df in derived do
+                      discard <| assertLoopFact `cilOutputFact df #[]
+              catch _ => savedR.restore
+          else if !carriedValid then
+            if let some #[fMem, _] := argumentsOf? hlhs ``CIL.Safety.form 2 then
+              if (← withNewMCtxDepth (isDefEq fMem beforeMem)) &&
+                  env.contains `CIL.Safety.Confined.form then
+                let savedF ← saveState
+                try
+                  let nextF ← mkAppM `CIL.Safety.Confined.form #[framedClean, fBefore, hProof]
+                  let nm ← mkFreshUserName `cilOutputFact
+                  replaceMainGoal [(← addFact (← getMainGoal) nm
+                    (← instantiateMVars (← inferType nextF)) nextF).2]
+                catch _ => savedF.restore
+        let progDescs := mkApp (mkConst `CIL.Safety.programStaticDescriptors) prog
+        for (wProof, dt) in ctx.hyps do
+          let some #[d, wMem] := argumentsOf? dt `CIL.Safety.StaticWorldValid 2 | continue
+          if (← withNewMCtxDepth (isDefEq wMem beforeMem)) &&
+              (← withReducible (withNewMCtxDepth (isDefEq d progDescs))) then
+            let savedW ← saveState
+            try
+              let nextW ← mkAppM ``CIL.Safety.CallResult.staticWorld
+                #[callDecl.toExpr, fBefore, wProof]
+              let nm ← mkFreshUserName `callWorld
+              replaceMainGoal [(← addFact (← getMainGoal) nm
+                (← instantiateMVars (← inferType nextW)) nextW).2]
+              break
+            catch _ => savedW.restore
     pure ()
   catch _ => savedEmpty.restore
 
@@ -3620,6 +3667,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                     if ← closeValidCallGoal curGoal then continue
                     if ← closePreconditionConjunct curGoal then continue
                     let curTy := (← instantiateMVars (← curGoal.getType)).consumeMData
+                    let isStaticWorld := curTy.isAppOfArity ``StaticWorldValid 2
                     let isCheckedMemEq := match curTy.eq? with
                       | some (_, lhs, _) =>
                         let l := lhs.consumeMData
@@ -3627,7 +3675,9 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term) 
                         l.isAppOfArity ``CIL.Safety.access 5 ||
                         l.isAppOfArity ``CIL.Safety.form 2
                       | none => false
-                    if hadGhostMVar && isCheckedMemEq then
+                    if isStaticWorld then
+                      evalTactic (← `(tactic| assumption))
+                    else if hadGhostMVar && isCheckedMemEq then
                       if facts.isEmpty then throwError "Checked memory precondition remained open"
                       evalTactic (← `(tactic| (simp [$[$facts:term],*]; done)))
                     else if hadGhostMVar then
@@ -3791,12 +3841,29 @@ elab_rules : tactic
       try advance curFacts
       catch err =>
         savedAdv.restore
-        let postEqs ← withMainContext do
+        let extra ← withMainContext do
           let target ← instantiateMVars (← getMainTarget)
           let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return #[]
-          callPostOutputEqs runApp.getAppArgs[6]!
-        if postEqs.isEmpty then throw err
-        advance (curFacts ++ postEqs)
+          let args := runApp.getAppArgs
+          let mut out ← callPostOutputEqs args[6]!
+          -- When `ldarg` pushes a reference argument whose `form` is derivable from context
+          -- (such as a local home after an intervening `write`), supply that `form` proof.
+          if operation == ``CIL.Instruction.ldarg then
+            let memory := args[7]!
+            let argEntries ← try listEntries args[4]! catch _ => pure #[]
+            for (_, val) in argEntries do
+              let valW ← whnf val
+              let addrOpt? :=
+                (argumentsOf? valW ``Value.reference 1).bind (·[0]?) <|>
+                (argumentsOf? valW ``Value.readOnlyReference 1).bind (·[0]?)
+              let some addrExpr := addrOpt? | continue
+              let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+                | continue
+              if let some fp ← deriveFormFromContext memory refExpr then
+                out := out.push (← Term.exprToSyntax fp)
+          return out
+        if extra.isEmpty then throw err
+        advance (curFacts ++ extra)
     unless [``CIL.Instruction.stind, ``CIL.Instruction.stobj, ``CIL.Instruction.stfld,
         ``CIL.Instruction.initobj, ``CIL.Instruction.ldflda, ``CIL.Instruction.ldobj,
         ``CIL.Instruction.ldsflda, ``CIL.Instruction.ldarga, ``CIL.Instruction.ldloca,
@@ -3965,7 +4032,8 @@ private def cilNoCallDiagnostic : TacticM MessageData := do
         | none => m!""
       let hintPart := if hints.isEmpty then m!""
         else m!"; {MessageData.joinSep hints.toList "; "}"
-      return m!"cil_contract_steps composed no call to name; stopped at pc {pcMsg}{opPart}{hintPart}"
+      return m!"cil_contract_steps composed no call to name; \
+        stopped at pc {pcMsg}{opPart}{hintPart}"
     let tag ← goal.getTag
     let tagMsg := if tag.isAnonymous then m!"" else m!" ({tag})"
     return m!"cil_contract_steps composed no call to name; stopped at non-run goal{tagMsg}"
@@ -3998,11 +4066,18 @@ elab_rules : tactic
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
     let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
-    withMainContext <| evalTactic (← `(tactic| (
-      cil_normal_run
-        cil_steps_from "cil_contract_steps took no step: the method or instruction lookup, or \
-          the first step, did not close; pass the lookup hypothesis, feature facts or step facts"
-          cil_contract_step_normalized [$[$prepared:term],*])))
+    try
+      withMainContext <| evalTactic (← `(tactic| (
+        cil_normal_run
+          cil_steps_from "cil_contract_steps took no step: the method or instruction lookup, or \
+            the first step, did not close; pass the lookup hypothesis, feature facts or step facts"
+            cil_contract_step_normalized [$[$prepared:term],*])))
+    catch err =>
+      let diag ← cilNoCallDiagnostic
+      let diagStr ← diag.toString
+      if (diagStr.splitOn "missing `form").length > 1 then
+        throwError diag
+      throw err
   | `(tactic| cil_contract_steps $count:num [$facts:term,*]) => do
     let initialCount ← withMainContext do return (← getLCtx).size
     let prepared ← prepareStepFacts facts.getElems

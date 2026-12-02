@@ -3989,18 +3989,82 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
       pure (some (← `(CIL.Safety.numberBytes ($b).toNat 64)))
     | _ => pure none
   let some bytesTerm := bytesTerm? | return facts
+  -- Collect `ValidCall` at `memory`, or transported from an earlier caller memory via
+  -- `EntryMemory` / `Checked.entryMemory` / `MemoryBelow`.
+  let env ← getEnv
+  let mut validCalls : Array (Expr × Expr) := #[]
+  let mut earlierValids : Array (Expr × Expr × Expr) := #[]
+  let mut belowEdges : Array (Expr × Expr × Expr × Expr) := #[]
+  let mut formedAt : Array (Expr × Expr) := #[]
   for declaration in ← getLCtx do
     if declaration.isImplementationDetail then continue
-    let type ← instantiateMVars declaration.type
-    let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | continue
-    unless ← withNewMCtxDepth <| isDefEq callMemory memory do continue
+    let type := (← instantiateMVars declaration.type).consumeMData
+    if let some #[callMemory, _, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+      if ← withNewMCtxDepth <| isDefEq callMemory memory then
+        validCalls := validCalls.push (declaration.toExpr, outputs)
+      else
+        earlierValids := earlierValids.push (declaration.toExpr, callMemory, outputs)
+    else if type.isAppOfArity ``Memory.WellFormed 1 then
+      formedAt := formedAt.push (type.appArg!, declaration.toExpr)
+    else if let some #[w, src, dst] := argumentsOf? type `CIL.Safety.MemoryBelow 3 then
+      belowEdges := belowEdges.push (w, src, dst, declaration.toExpr)
+    else if let some #[src, dst] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+      if env.contains `CIL.Safety.EntryMemory.kept then
+        belowEdges := belowEdges.push (mkApp (mkConst ``Memory.nextIdentity) src, src, dst,
+          ← mkAppM `CIL.Safety.EntryMemory.kept #[declaration.toExpr])
+      if env.contains `CIL.Safety.EntryMemory.wellFormed then
+        formedAt := formedAt.push (dst,
+          ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr])
+    else if let .const structName _ := type.getAppFn then
+      if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+        if let some info := getStructureInfo? env structName then
+          if info.fieldNames.contains `valid then
+            try
+              let vp ← mkProjection declaration.toExpr `valid
+              let vt := (← instantiateMVars (← inferType vp)).consumeMData
+              if let some #[callMemory, _, outputs] := argumentsOf? vt `CIL.Safety.ValidCall 3 then
+                if ← withNewMCtxDepth <| isDefEq callMemory memory then
+                  validCalls := validCalls.push (vp, outputs)
+                else
+                  earlierValids := earlierValids.push (vp, callMemory, outputs)
+            catch _ => pure ()
+          if info.fieldNames.contains `entryMemory then
+            try
+              let ep ← mkProjection declaration.toExpr `entryMemory
+              let et := (← instantiateMVars (← inferType ep)).consumeMData
+              if let some #[src, dst] := argumentsOf? et `CIL.Safety.EntryMemory 2 then
+                if env.contains `CIL.Safety.EntryMemory.kept then
+                  belowEdges := belowEdges.push (mkApp (mkConst ``Memory.nextIdentity) src,
+                    src, dst, ← mkAppM `CIL.Safety.EntryMemory.kept #[ep])
+                if env.contains `CIL.Safety.EntryMemory.wellFormed then
+                  formedAt := formedAt.push (dst,
+                    ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[ep])
+            catch _ => pure ()
+  if validCalls.isEmpty && !earlierValids.isEmpty &&
+      env.contains `CIL.Safety.ValidCall.after_below &&
+      env.contains `CIL.Safety.MemoryBelow.accessBelow then
+    let mut targetWf? : Option Expr := none
+    for (fm, fp) in formedAt do
+      if ← withNewMCtxDepth (isDefEq fm memory) then targetWf? := some fp; break
+    if let some targetWf := targetWf? then
+      for (vProof, vMem, outputs) in earlierValids do
+        let vNext := mkApp (mkConst ``Memory.nextIdentity) vMem
+        let some belowProof ← chainMemoryBelow belowEdges vNext vMem memory | continue
+        try
+          let accBelow ← mkAppM `CIL.Safety.MemoryBelow.accessBelow #[belowProof]
+          let covers ← mkAppM ``Nat.le_refl #[vNext]
+          let transported ← mkAppM `CIL.Safety.ValidCall.after_below
+            #[vProof, accBelow, covers, targetWf]
+          validCalls := validCalls.push (transported, outputs)
+        catch _ => pure ()
+  for (callProof, outputs) in validCalls do
     for (position, view) in ← listEntries outputs do
       let view ← whnf view
       let some #[viewed, _] := argumentsOf? view `CIL.Safety.ArgumentView.mk 2 | continue
       let some deltaExpr ← cilMatchOutputReference viewed reference | continue
       let saved ← saveState
       try
-        let call ← Term.exprToSyntax declaration.toExpr
+        let call ← Term.exprToSyntax callProof
         let viewTerm ← Term.exprToSyntax view
         let lengthProof ← `(by
           simp only [CIL.Safety.numberBytes_length]; (try dsimp only); first | decide | omega)
