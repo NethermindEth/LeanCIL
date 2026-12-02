@@ -225,8 +225,7 @@ Each store the tactic generates, in either form, introduces:
 | `localAccess` | `AccessBelow memory.nextIdentity memory storedLocal` |
 | `localWrite` | `write memory home bytes 1 = .ok storedLocal` |
 
-All seven take the suffix `_1`, `_2` once a name is taken, so the second store of a walk gives
-`storedLocal_1` and `localSnapshots_1`.
+All seven take the suffix `_1`, `_2` once a name is taken, so the second store of a walk gives `storedLocal` and `localSnapshots` the suffix `_1`.
 
 A store whose step a supplied fact proves keeps the memory that fact chose. When the store's
 premises hold, the contract form's snapshots follow it to that memory (`LocalSnapshots.store_at`)

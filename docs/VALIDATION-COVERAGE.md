@@ -300,14 +300,10 @@ boundaries. Malformed UTF-16 is rejected before serialization, and invalid UTF-8
 validity proof. A compiled `Math.Abs` extraction passes, while a changed, valid UTF-8 call
 identity fails `ScalarFlowValid`.
 
-`scripts/BenchmarkExternalIdentities.cs` takes fixed baseline `Extracted.lean` files with
-`externalIdentityNBytes_eq` declarations, replaces only their identity encoding with the current
-emitter's, compiles both complete modules with one Lean worker and kernel-replays each
-independently, all chunk declarations included. `artifacts/ExternalIdentityBenchmark` holds the
-paired sources and `timings.json`: input SHA-256, source/artifact sizes, compilation and replay
-times. Compare results only for the same fixed files and toolchain. For per-declaration kernel
-costs, run the paired Lean files with `--json --profile -j1 -DElab.async=false
--Dprofiler.threshold=0`; JSON source positions identify each declaration.
+`scripts/BenchmarkExternalIdentities.cs` takes fixed baseline `Extracted.lean` files with `Extracted.externalIdentityNBytes_eq` declarations, replaces only their identity encoding with the current emitter's, compiles both complete modules with one Lean worker and kernel-replays each independently, all chunk declarations included.
+`artifacts/ExternalIdentityBenchmark` holds the paired sources and `timings.json`: input SHA-256, source/artifact sizes, compilation and replay times.
+Compare results only for the same fixed files and toolchain.
+For per-declaration kernel costs, run the paired Lean files with `--json --profile -j1 -DElab.async=false -Dprofiler.threshold=0`; JSON source positions identify each declaration.
 
 ### Consumer checks
 
