@@ -72,6 +72,9 @@ grants read access to what it wrote).
 | Keep a read of older memory that lies wholly outside the footprint | `Confined.read_eq` |
 | Widen to a footprint whose entries enclose this one | `Confined.widen_within` |
 | Confine a write that lies inside one entry | `Confined.write_within` |
+| Compose adjacent low/high half-width writes into full-width `Confined` and `read` | `Confined.two_half_writes`, `numberBytes_bitvec_append` |
+| Replace the upper half after intervening `MemoryBelow` writes while keeping the lower half | `Confined.repair_upper_write` |
+| Turn an empty-footprint `MemoryBelow` plus watermark growth into `Confined []` | `Confined.of_memoryBelow` |
 | Keep a checked read of older memory apart from every entry | `Confined.read_apart` |
 | Keep every byte of an allocation no entry names | `Confined.cells_apart` |
 | Keep remembered words | `WordSnapshots.after_confined` (`CIL.Safety.ConfinedSnapshots`) |

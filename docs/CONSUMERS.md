@@ -1095,7 +1095,19 @@ boilerplate and name clashes:
   State getter contracts over `.bufferSpan` with `SpanView.validate`, proved via
   `StaticBindingValid.spanView_validate`, `SpanView.validate_of_access`, or
   `SpanView.validate_of_read`. `cil_contract_steps` steps `ldsflda`, `newobj ReadOnlySpan<byte>`,
-  and `ret` automatically when `StaticWorldValid` and `WellFormed` are in scope.
+  and `ret` automatically at default `maxRecDepth` (including 512-byte literal tables) when
+  `StaticWorldValid` and `WellFormed` are in scope, binding accessible names `staticMemory`,
+  `staticRef`, `staticWorld`, `staticBinding`, `staticBelow`, `staticGrown`, `staticRead` (at the
+  concrete byte count), and `staticSpanValid`. Composing a getter's `Holds` inside a caller's
+  snapshot walk unpacks its `SpanView.validate`, `read`, and `form` postcondition facts so
+  `MemoryMarshal.GetReference` and `ldobj` continue in the same walk.
+- **Automatic precondition discharge and rereads**: `cil_contract_steps` unpacks bundled consumer
+  `Prop` structures (such as `CallingConditions`) and `bind_entry` `Checked` fields, derives
+  pairwise local-home distinctness and apartness from `WritableHomes`, discharges operand-word
+  reads across frame entry and private stores, carries `read` facts across apart writes and
+  `Confined` calls for `ldobj` rereads, continues across empty-footprint calls without local homes,
+  and substitutes `CallResult.post` output equalities before `ret` when returning an abstract call
+  output.
 - **Carried-fact shadowing in snapshot walks**: `cil_contract_steps (snapshots := ..)` and
   `cil_contract_prepare_allocating` restate `ValidCall` and `StaticWorldValid` under their original
   names at each later memory, shadowing the entry-memory hypotheses. Extract any entry-memory facts
