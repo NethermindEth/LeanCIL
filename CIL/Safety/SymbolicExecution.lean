@@ -822,8 +822,10 @@ elab_rules : tactic
         placed := placed || (declaration.type.find? (·.isAppOfArity ``CodeAt 3)).isSome
         if (position.find? (· == declaration.toExpr)).isSome then
           finite := finite || (← whnf declaration.type).isAppOfArity ``Fin 1
-      if placed && (← attempt (← `(tactic| cil_lookup_placed [$facts:term,*]))) then return
-      if finite && (← attempt (← `(tactic| cil_lookup_finite [$facts:term,*]))) then return
+      if placed then
+        if ← attempt (← `(tactic| cil_lookup_placed [$facts:term,*])) then return
+      if finite then
+        if ← attempt (← `(tactic| cil_lookup_finite [$facts:term,*])) then return
     let targetNow ← instantiateMVars (← getMainTarget)
     let hasBitVecBranch := (targetNow.find? fun e =>
       e.isConstOf ``BitVec || e.isConstOf ``ite || e.isConstOf ``dite).isSome
@@ -1278,10 +1280,37 @@ def dispatchFacts (step : Expr) (function : Name) (facts : Array Term) :
   facts.filterM (suppliedFactSatisfies · (dispatchFactMatches wanted function))
 
 open Lean Elab Tactic Meta in
-/-- Resolve `body.staticAt pc = some descriptor` via `@[cil_code]` rules or direct reduction of
-    a closed concrete method body and pc, returning `(descriptor, siteProof)`. -/
+/-- Resolve `body.staticAt pc = some descriptor` without traversing large static byte literals,
+    falling back to `@[cil_code]` simplification or direct reduction when needed. -/
 def resolveStaticSite? (body pc : Expr) : TacticM (Option (Expr × Expr)) := withMainContext do
   let read := mkApp2 (mkConst ``CIL.Method.staticAt) body pc
+  -- Head-only lookup on `body.staticSites` avoids descending into 512-byte `bytes` literals.
+  if let some pcNat ← getNatValue? (← whnf pc) then
+    let sitesExpr? : Option Expr ← do
+      let mut b := body.consumeMData
+      for _ in [:4] do
+        if b.isAppOf ``CIL.Method.mk then break
+        if let some u ← unfoldDefinition? b then b := u.consumeMData else break
+      let raw := mkApp (mkConst ``CIL.Method.staticSites) b
+      match ← reduceProj? raw with
+      | some v => pure (some v)
+      | none =>
+        if b.isAppOf ``CIL.Method.mk then pure (some (← whnf raw)) else pure none
+    if let some sitesExpr := sitesExpr? then
+      for (_, entry) in ← (try listEntries sitesExpr catch _ => pure #[]) do
+        let entryW ← whnfR entry
+        if let some #[_, _, sitePc, descExpr] := argumentsOf? entryW ``Prod.mk 4 then
+          if (← getNatValue? (← whnf sitePc)) == some pcNat then
+            let rhs := mkApp2 (mkConst ``Option.some [Level.zero])
+              (mkConst ``CIL.StaticDescriptor) descExpr
+            let eqType ← mkEq read rhs
+            let savedR ← saveState
+            try
+              if ← withDefault (withNewMCtxDepth (isDefEq read rhs)) then
+                let proof ← mkExpectedTypeHint (← mkEqRefl read) eqType
+                return some (descExpr, proof)
+            catch _ => pure ()
+            savedR.restore
   let normalize ← `(tactic| simp only [cil_code])
   let { ctx, simprocs, .. } ← mkSimpContext normalize (eraseLocal := false)
   let (result, _) ← simp read ctx simprocs
@@ -1635,7 +1664,20 @@ elab_rules : tactic
             Bool.not_true, Bool.not_false, ↓reduceIte, $[$branchFacts:term],*]
           all_goals ((repeat constructor) <;> rfl))))
         return
-    evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd]))
+    -- Avoid unfolding a `@[cil_code]` method body into `step {...}` (which would traverse large
+    -- `staticSites` byte lists at every instruction); still simplify `op`, `pc`, and operands.
+    let mut hidBody := false
+    let preTarget := (← instantiateMVars (← getMainTarget)).consumeMData
+    if let some (_, preLhs, _) := preTarget.eq? then
+      if let some #[bodyArg, _, _, _, _, _, _] := argumentsOf? preLhs ``CIL.Safety.step 7 then
+        if let .const bodyName _ := bodyArg.consumeMData then
+          if let some ext := (← Meta.simpExtensionMapRef.get)[`cil_code]? then
+            if (← ext.getTheorems).isLemma (.decl bodyName) then
+              let bodyIdent := mkIdent bodyName
+              evalTactic (← `(tactic| cil_try_simp_only [cil_code, -$bodyIdent, Nat.reduceAdd]))
+              hidBody := true
+    if !hidBody then
+      evalTactic (← `(tactic| cil_try_simp_only [cil_code, Nat.reduceAdd]))
     if (← getGoals).isEmpty then return
     -- A tactic `have` leaves the target under `mdata`, which `Expr.eq?` does not see through.
     let mut target := (← instantiateMVars (← getMainTarget)).consumeMData
@@ -3782,39 +3824,155 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
       catch _ => saved.restore
   return facts
 
+open Lean Meta in
+/-- Prove `listExpr.length = n` in O(log n) kernel depth by preserving Lean's balanced `letE`
+    encoding of large list literals and peeling 16-element chunks for raw `List.cons` chains. -/
+private partial def proveListLength (listExpr : Expr) : MetaM (Option (Nat × Expr)) := do
+  let listType ← whnf (← inferType listExpr)
+  unless listType.isAppOfArity ``List 1 do return none
+  let α := listType.appArg!
+  let u ← getDecLevel α
+  let rec unwrapHead (e : Expr) (fuel : Nat) : MetaM Expr := do
+    if fuel == 0 then return e
+    let e := e.consumeMData
+    if e.isLet || e.isAppOfArity ``List.cons 3 || e.isAppOfArity ``List.nil 1 ||
+        e.isAppOfArity ``List.replicate 3 || e.isAppOfArity ``HAppend.hAppend 6 ||
+        e.isAppOfArity ``List.append 3 then
+      return e
+    if e.isProj then
+      if let some val ← reduceProj? e then return ← unwrapHead val (fuel - 1)
+    if let some #[arg] := argumentsOf? e ``CIL.StaticDescriptor.bytes 1 then
+      let inner ← unwrapHead arg (fuel - 1)
+      if let some #[_, _, bytesArg, _, _, _, _] :=
+          argumentsOf? inner ``CIL.StaticDescriptor.mk 7 then
+        return ← unwrapHead bytesArg (fuel - 1)
+      if let some val ← reduceProj? (mkApp (mkConst ``CIL.StaticDescriptor.bytes) inner) then
+        return ← unwrapHead val (fuel - 1)
+    if let some val ← unfoldDefinition? e then return ← unwrapHead val (fuel - 1)
+    return e
+  let rec go (e : Expr) (envLen : FVarId → Option (Nat × Expr)) :
+      MetaM (Option (Nat × Expr)) := do
+    let e := e.consumeMData
+    if e.isFVar then return envLen e.fvarId!
+    if let .letE name ty val body nonDep := e then
+      let some (vn, vProof) ← go val envLen | return none
+      return ← withLetDecl name ty val (nondep := nonDep) fun fvar => do
+        let body' := body.instantiate1 fvar
+        match ← go body' (fun id =>
+            if id == fvar.fvarId! then some (vn, vProof) else envLen id) with
+        | none => pure none
+        | some (bn, bProof) =>
+          let wrapped ← mkLetFVars #[fvar] bProof (generalizeNondepLet := false)
+          pure (some (bn, wrapped))
+    if e.isAppOfArity ``List.nil 1 then
+      let eq := mkApp3 (mkConst ``Eq [Level.succ .zero]) (mkConst ``Nat)
+        (mkApp2 (mkConst ``List.length [u]) α e) (mkNatLit 0)
+      return some (0, mkExpectedPropHint
+        (mkApp2 (mkConst ``Eq.refl [Level.succ .zero]) (mkConst ``Nat) (mkNatLit 0)) eq)
+    if e.isAppOfArity ``List.cons 3 then
+      let mut cur := e
+      let mut chunks : Array (Array Expr × Expr) := #[]
+      let mut tailElems : Array Expr := #[]
+      while cur.consumeMData.isAppOfArity ``List.cons 3 do
+        let args := cur.consumeMData.getAppArgs
+        tailElems := tailElems.push args[1]!
+        cur := args[2]!
+        if tailElems.size == 16 then
+          chunks := chunks.push (tailElems, cur)
+          tailElems := #[]
+      let some (tn, tProof) ← go cur envLen | return none
+      let mut n := tn
+      let mut proof := tProof
+      let mut rest := cur
+      for elem in tailElems.reverse do
+        proof := mkApp5 (mkConst ``CIL.Safety.list_length_cons_step [u])
+          α elem rest (mkNatLit n) proof
+        rest := mkApp3 (mkConst ``List.cons [u]) α elem rest
+        n := n + 1
+      for (chunk, chunkRest) in chunks.reverse do
+        proof := mkAppN (mkConst ``CIL.Safety.list_length_cons16 [u])
+          (#[α] ++ chunk ++ #[chunkRest, mkNatLit n, proof])
+        n := n + 16
+      return some (n, proof)
+    if e.isAppOfArity ``List.replicate 3 then
+      let args := e.getAppArgs
+      if let some count ← getNatValue? (← whnf args[1]!) then
+        let prf ← mkAppM ``List.length_replicate #[args[1]!, args[2]!]
+        return some (count, prf)
+    if let some #[_, _, _, _, l, r] := argumentsOf? e ``HAppend.hAppend 6 then
+      let some (ln, lp) ← go (← unwrapHead l 4) envLen | return none
+      let some (rn, rp) ← go (← unwrapHead r 4) envLen | return none
+      let total := ln + rn
+      let appLen ← mkAppM ``List.length_append #[l, r]
+      let addCongr ← mkCongr (← mkCongrArg (mkConst ``Nat.add) lp) rp
+      let combined ← mkEqTrans appLen addCongr
+      let finalEq := mkApp3 (mkConst ``Eq [Level.succ .zero]) (mkConst ``Nat)
+        (mkApp2 (mkConst ``List.length [u]) α e) (mkNatLit total)
+      return some (total, mkExpectedPropHint combined finalEq)
+    if let some #[_, l, r] := argumentsOf? e ``List.append 3 then
+      let some (ln, lp) ← go (← unwrapHead l 4) envLen | return none
+      let some (rn, rp) ← go (← unwrapHead r 4) envLen | return none
+      let total := ln + rn
+      let appLen ← mkAppM ``List.length_append #[l, r]
+      let addCongr ← mkCongr (← mkCongrArg (mkConst ``Nat.add) lp) rp
+      let combined ← mkEqTrans appLen addCongr
+      let finalEq := mkApp3 (mkConst ``Eq [Level.succ .zero]) (mkConst ``Nat)
+        (mkApp2 (mkConst ``List.length [u]) α e) (mkNatLit total)
+      return some (total, mkExpectedPropHint combined finalEq)
+    return none
+  let head ← unwrapHead listExpr 8
+  let some (n, prf) ← go head (fun _ => none) | return none
+  let finalEq := mkApp3 (mkConst ``Eq [Level.succ .zero]) (mkConst ``Nat)
+    (mkApp2 (mkConst ``List.length [u]) α listExpr) (mkNatLit n)
+  return some (n, mkExpectedPropHint prf finalEq)
+
 open Lean Elab Tactic Meta in
 /-- Materialize `staticReference_valid_result` for an `ldsflda` instruction when
     `StaticWorldValid descriptors memory` and `memory.WellFormed` are provable from the context.
-    Introduces the resolved memory, static reference, updated `StaticWorldValid`,
-    `StaticBindingValid`, `Memory.WellFormed`, `MemoryBelow`, growth bound, formed reference, and
-    byte `SpanView.validate` fact (registered for subsequent `newobj` and `ret` steps). -/
+    Introduces accessible static hypotheses (including `staticRead` and `staticSpanValid` at the
+    concrete byte length) without traversing large static byte literals at default `maxRecDepth`. -/
 private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory : Expr)
     (facts : Array Term) : TacticM (Array Term) := withMainContext do
   let env ← getEnv
   unless env.contains `CIL.Safety.staticReference_valid_result do return facts
-  let mut worlds : Array (LocalDecl × Expr) := #[]
-  let mut formedExpr? : Option Expr := none
+  let worldsRef ← IO.mkRef (#[] : Array (Expr × Expr))
+  let formedRef ← IO.mkRef (none : Option Expr)
+  let recordWorldOrFormed (proof type : Expr) : MetaM Unit := do
+    if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
+      if ← withNewMCtxDepth (isDefEq wMem memory) then
+        worldsRef.modify (·.push (proof, descriptors))
+    if (← formedRef.get).isNone then
+      if type.isAppOfArity ``Memory.WellFormed 1 then
+        if ← withNewMCtxDepth (isDefEq type.appArg! memory) then
+          formedRef.set (some proof)
+      else if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+        if ← withNewMCtxDepth (isDefEq callMem memory) then
+          formedRef.set (some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
+            callMem inputs outputs proof))
+      else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+        if ← withNewMCtxDepth (isDefEq entryMem memory) then
+          formedRef.set (some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof]))
+      else if let some #[_, _, frameMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
+        if ← withNewMCtxDepth (isDefEq frameMem memory) then
+          formedRef.set (some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[proof]))
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
     let type := (← instantiateMVars decl.type).consumeMData
-    if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
-      if ← withNewMCtxDepth (isDefEq wMem memory) then
-        worlds := worlds.push (decl, descriptors)
-    if formedExpr?.isNone then
-      if type.isAppOfArity ``Memory.WellFormed 1 then
-        if ← withNewMCtxDepth (isDefEq type.appArg! memory) then
-          formedExpr? := some decl.toExpr
-      else if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
-        if ← withNewMCtxDepth (isDefEq callMem memory) then
-          formedExpr? := some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
-            callMem inputs outputs decl.toExpr)
-      else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
-        if ← withNewMCtxDepth (isDefEq entryMem memory) then
-          formedExpr? := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[decl.toExpr])
-      else if let some #[_, _, frameMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
-        if ← withNewMCtxDepth (isDefEq frameMem memory) then
-          formedExpr? := some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[decl.toExpr])
-  let some formedExpr := formedExpr? | return facts
+    recordWorldOrFormed decl.toExpr type
+    -- Also unpack bundled `Prop` structures (e.g. `CallingConditions`) and `Checked.entryMemory`.
+    if let .const structName _ := type.getAppFn then
+      if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+        if let some info := getStructureInfo? env structName then
+          if info.fieldNames.size ≤ 8 then
+            for fieldName in info.fieldNames do
+              try
+                let proj ← mkProjection decl.toExpr fieldName
+                let projTy := (← instantiateMVars (← inferType proj)).consumeMData
+                unless projTy.isForall do
+                  recordWorldOrFormed proj projTy
+              catch _ => pure ()
+  let some formedExpr ← formedRef.get | return facts
+  let worlds ← worldsRef.get
   if worlds.isEmpty then return facts
   let some bodyExpr ← cilLookupBody program methodIdx instruction | return facts
   let some (descriptorExpr, siteProof) ← resolveStaticSite? bodyExpr pcExpr | return facts
@@ -3824,11 +3982,32 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
     let descTerm ← Term.exprToSyntax descriptorExpr
     let formedTerm ← Term.exprToSyntax formedExpr
     let siteTerm ← Term.exprToSyntax siteProof
-    let selected? ← worlds.findSomeM? fun (world, descriptors) => do
-      for (pos, entry) in ← listEntries descriptors do
-        if ← withNewMCtxDepth (isDefEq entry descriptorExpr) then
+    let selected? ← worlds.findSomeM? fun (worldProof, descriptors) => do
+      for (pos, entry) in ← (try listEntries descriptors catch _ => pure #[]) do
+        if entry == descriptorExpr || (← withNewMCtxDepth (isDefEq entry descriptorExpr)) then
           let member ← `(List.mem_of_getElem? (i := $(quote pos)) rfl)
-          return some (world, descriptors, member)
+          return some (worldProof, descriptors, member)
+      -- Head-only index search inside `programStaticDescriptors prog` avoids unfolding 512 bytes.
+      if let some #[progExpr] :=
+          argumentsOf? descriptors.consumeMData `CIL.Safety.programStaticDescriptors 1 then
+        let mut idx := 0
+        for (_, methodExpr) in ← (try listEntries progExpr catch _ => pure #[]) do
+          let mut b := methodExpr.consumeMData
+          for _ in [:4] do
+            if b.isAppOf ``CIL.Method.mk then break
+            if let some u ← unfoldDefinition? b then b := u.consumeMData else break
+          let sitesRaw := mkApp (mkConst ``CIL.Method.staticSites) b
+          let sitesExpr ← match ← reduceProj? sitesRaw with
+            | some v => pure v
+            | none => if b.isAppOf ``CIL.Method.mk then whnf sitesRaw else pure sitesRaw
+          for (_, siteEntry) in ← (try listEntries sitesExpr catch _ => pure #[]) do
+            let some #[_, _, _, entryDesc] := argumentsOf? (← whnfR siteEntry) ``Prod.mk 4
+              | idx := idx + 1; continue
+            if entryDesc == descriptorExpr ||
+                (← withNewMCtxDepth (isDefEq entryDesc descriptorExpr)) then
+              let member ← `(List.mem_of_getElem? (i := $(quote idx)) rfl)
+              return some (worldProof, descriptors, member)
+            idx := idx + 1
       let savedMem ← saveState
       let membership ← mkAppM ``Membership.mem #[descriptors, descriptorExpr]
       if let some proof ← observing? <| Term.withoutErrToSorry <| withoutRecover <|
@@ -3840,29 +4019,33 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
             | decide)) (some membership) then
         let proof ← instantiateMVars proof
         if !proof.hasMVar && !proof.hasSorry then
-          return some (world, descriptors, ← Term.exprToSyntax proof)
+          return some (worldProof, descriptors, ← Term.exprToSyntax proof)
       savedMem.restore
       return none
-    let some (worldDecl, descriptors, selectedTerm) := selected? | do
+    let some (worldProof, descriptors, selectedTerm) := selected? | do
       saved.restore
       return facts
     let descsTerm ← Term.exprToSyntax descriptors
-    let worldTerm ← Term.exprToSyntax worldDecl.toExpr
-    let opaqueVal ← whnf (mkApp (mkConst ``CIL.StaticDescriptor.opaqueValue) descriptorExpr)
+    let worldTerm ← Term.exprToSyntax worldProof
+    let opaqueVal ← do
+      let raw := mkApp (mkConst ``CIL.StaticDescriptor.opaqueValue) descriptorExpr
+      match ← reduceProj? raw with
+      | some v => whnf v
+      | none => whnf raw
+    let isConcrete := opaqueVal.isConstOf ``Bool.false
     let boundTerm : Term ←
-      if opaqueVal.isConstOf ``Bool.false then
-        `(by intro h; simp only [cil_code] at h; cases h)
+      if isConcrete then
+        `(by intro h; cases h)
       else
         `(by assumption)
-    let after := mkIdent (← mkFreshUserName `staticMemory)
-    let ref := mkIdent (← mkFreshUserName `staticRef)
-    let resolved := mkIdent (← mkFreshUserName `staticResolved)
-    let nextWorld := mkIdent (← mkFreshUserName `staticWorld)
-    let binding := mkIdent (← mkFreshUserName `staticBinding)
-    let addr := mkIdent (← mkFreshUserName `staticAddress)
-    let formedAfter := mkIdent (← mkFreshUserName `staticFormed)
-    let below := mkIdent (← mkFreshUserName `staticBelow)
-    let grown := mkIdent (← mkFreshUserName `staticGrown)
+    let bases := #["staticMemory", "staticRef", "staticResolved", "staticWorld", "staticBinding",
+      "staticAddress", "staticFormed", "staticBelow", "staticGrown", "staticRead",
+      "staticSpanValid"]
+    let suffixIdx := firstUnusedSuffix (← getLCtx) bases
+    let names := bases.map fun base => mkIdent (suffixedName suffixIdx base)
+    let #[after, ref, resolved, nextWorld, binding, addr, formedAfter, below, grown,
+      staticRead, spanValid] := names
+      | throwError "cilPrepareStaticAddress: expected a name for each of {bases}"
     let refFormed := mkIdent (← mkFreshUserName `staticRefFormed)
     let resTerm := Syntax.mkApp (mkCIdent `CIL.Safety.staticReference_valid_result)
       #[descTerm, descsTerm, memTerm, formedTerm, worldTerm, selectedTerm, boundTerm]
@@ -3884,17 +4067,57 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
         have $refFormed:ident :=
           $(mkCIdent `CIL.Safety.StaticBindingValid.reference_valid) $binding))
       discard <| assertLoopFact `cilOutputFact refFormed #[]
-    if env.contains `CIL.Safety.StaticBindingValid.spanView_validate then
+    let bytesProj := mkApp (mkConst ``CIL.StaticDescriptor.bytes) descriptorExpr
+    let lenInfo? ← proveListLength bytesProj
+    -- Extract a clean bytes expression (preserving named table defs like `cascadeTable`).
+    let cleanBytes? : Option Expr ← do
+      let mut d := descriptorExpr.consumeMData
+      for _ in [:4] do
+        if d.isAppOf ``CIL.StaticDescriptor.mk then break
+        if let some u ← unfoldDefinition? d then d := u.consumeMData else break
+      if let some #[_, _, bExpr, _, _, _, _] := argumentsOf? d ``CIL.StaticDescriptor.mk 7 then
+        pure (some bExpr)
+      else pure none
+    if isConcrete && env.contains `CIL.Safety.StaticBindingValid.read_of_length then
+      if let some (lenNat, lenProof) := lenInfo? then
+        let savedRead ← saveState
+        try
+          let lenProofT ← Term.exprToSyntax lenProof
+          let lenT := Syntax.mkNumLit (toString lenNat)
+          match cleanBytes? with
+          | some bytesExpr =>
+            let bytesT ← Term.exprToSyntax bytesExpr
+            Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+              have $staticRead:ident :
+                  CIL.Safety.read $after $ref $lenT 1 = .ok $bytesT :=
+                $(mkCIdent `CIL.Safety.StaticBindingValid.read_of_length)
+                  $binding rfl $lenProofT))
+          | none =>
+            Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+              have $staticRead:ident :=
+                $(mkCIdent `CIL.Safety.StaticBindingValid.read_of_length)
+                  $binding rfl $lenProofT))
+        catch _ => savedRead.restore
+    if env.contains `CIL.Safety.StaticBindingValid.spanView_validate_of_length then
       let savedSpan ← saveState
       try
-        let spanValid := mkIdent (← mkFreshUserName `staticSpanValid)
-        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
-          have $spanValid:ident :=
-            $(mkCIdent `CIL.Safety.StaticBindingValid.spanView_validate)
-              $formedAfter $binding (by dsimp only [cil_code]; decide)
-          try simp only [List.length_cons, List.length_nil, List.length_replicate,
-            Nat.reduceAdd, cil_code] at $spanValid:ident)))
-        discard <| assertLoopFact `cilOutputFact spanValid #[]
+        match lenInfo? with
+        | some (_, lenProof) =>
+          let lenProofT ← Term.exprToSyntax lenProof
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+            have $spanValid:ident :=
+              $(mkCIdent `CIL.Safety.StaticBindingValid.spanView_validate_of_length)
+                $formedAfter $binding $lenProofT (by decide)))
+          discard <| assertLoopFact `cilOutputFact spanValid #[]
+        | none =>
+          if env.contains `CIL.Safety.StaticBindingValid.spanView_validate then
+            Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+              have $spanValid:ident :=
+                $(mkCIdent `CIL.Safety.StaticBindingValid.spanView_validate)
+                  $formedAfter $binding (by dsimp only [cil_code]; decide)
+              try simp only [List.length_cons, List.length_nil, List.length_replicate,
+                Nat.reduceAdd, cil_code] at $spanValid:ident)))
+            discard <| assertLoopFact `cilOutputFact spanValid #[]
       catch _ => savedSpan.restore
     return facts.push addr
   catch _ =>
