@@ -1,5 +1,6 @@
 import CIL.Extraction.RuntimeModels
 import CIL.Extraction.Scalars
+import CIL.Safety.ModelledCalls
 import CIL.Safety.SymbolicExecution
 
 /-!
@@ -173,5 +174,37 @@ theorem symbolic_return (memory result : Safety.Memory) (frame : Frame)
   cil_checked_step [returned]
 
 #print axioms symbolic_return
+
+open CIL.Safety in
+/-- A null literal passed to a bound pool raises its argument exception during symbolic stepping. -/
+theorem symbolic_return_null (memory : Safety.Memory) (frame : Frame)
+    (receiver : ManagedReference) (pool : Nat)
+    (bound : poolReceiver memory .unsigned8 receiver = .ok pool) :
+    step returnBody (.callvirt (method .release .byte)) 0 [] frame
+      [.scalar (.i32 0), .object .null, .object receiver] memory =
+      .error (.thrown .argumentNull) := by
+  cil_checked_step [bound]
+
+#print axioms symbolic_return_null
+
+/-- A summary lists the pool getter and both virtual pool calls in instruction order. -/
+theorem pool_summary_sites (linked : MethodRef) (link : Link) :
+    let body : CIL.Method := { rentBody with
+      code := [.call (method .shared .byte) {}, .callvirt (method .rent .byte),
+        .callvirt linked, .callvirt (method .release .byte)]
+      links := [(2, link)] }
+    body.modelledSites = [(.call, method .shared .byte), (.callvirt, method .rent .byte),
+      (.callvirt, method .release .byte)] := by rfl
+
+#print axioms pool_summary_sites
+
+/-- A decoded summary cannot omit the runtime assumption of an unlinked Rent. -/
+theorem rent_summary_requires_model : ¬ Safety.ModelsListed [rentBody] 0 [] := by
+  intro listed
+  obtain ⟨_, _, member⟩ := listed.callvirt (body := rentBody) (pc := 0)
+    (method := method .rent .byte) (.nil _) .refl rfl rfl rfl
+  cases member
+
+#print axioms rent_summary_requires_model
 
 end Tests.ArrayPoolCalls

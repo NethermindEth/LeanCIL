@@ -380,6 +380,8 @@ theorem Memory.Renamed.rentArray {mapping : AllocationRenaming} {scopes : Nat �
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
   split
   · exact ⟨mapping, .refl _, .error _⟩
+  split
+  · exact ⟨mapping, .refl _, .error _⟩
   have freshSource : source.pools.leases.any (·.identity == source.nextIdentity) = false := by
     apply Bool.eq_false_iff.mpr
     intro recorded
@@ -408,6 +410,8 @@ theorem Memory.Renamed.rentArray {mapping : AllocationRenaming} {scopes : Nat �
     have poolSame : mapping.image choice.pool = mapping.image pool ↔ choice.pool = pool :=
       ⟨mapping.injective _ _ choiceBound poolBound, congrArg mapping.image⟩
     simp only [List.map_cons, Bool.or_eq_true, bne_iff_ne, ne_eq, poolSame]
+    split
+    · exact ⟨mapping, .refl _, .error _⟩
     split
     · exact ⟨mapping, .refl _, .error _⟩
     apply (related.poolContents element choice choiceBound).bindExtending

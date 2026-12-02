@@ -512,6 +512,9 @@ theorem Memory.Equivalent.arrayPoolInstruction {left right : Memory}
   · apply ResultEquivalent.bind (same.returnArray _ _ _ _)
     intro memory otherMemory memories
     exact .ok ⟨memories, rfl⟩
+  · apply ResultEquivalent.bind (same.returnArray _ _ _ _)
+    intro memory otherMemory memories
+    exact .ok ⟨memories, rfl⟩
   · exact .error _
 
 #print axioms Memory.Equivalent.arrayPoolInstruction

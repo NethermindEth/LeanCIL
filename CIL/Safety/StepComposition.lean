@@ -371,6 +371,20 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_return
 
+/-- Returning a null literal checks the virtual receiver before raising the argument exception. -/
+@[cil_step] theorem modelStep_arrayPool_return_null (element : CIL.ArrayElement)
+    (receiver : ManagedReference) (clear : BitVec 32) (rest : List Value) :
+    modelStep (some (.arrayPool .release element)) body pc frame
+      (.scalar (.i32 clear) :: .object .null :: .object receiver :: rest) memory = (do
+      let _ ← poolReceiver memory element receiver
+      .error (.thrown .argumentNull)) := by
+  dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction, returnArray,
+    CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
+    Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases poolReceiver memory element receiver <;> rfl
+
+#print axioms modelStep_arrayPool_return_null
+
 /-- A call without a link whose method's model is an intrinsic steps as that intrinsic, which
     decides itself which operand bits it reads. -/
 theorem step_call_intrinsic {method : Extraction.MethodRef} {prefixes : CallPrefixes}

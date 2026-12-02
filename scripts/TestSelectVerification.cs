@@ -564,24 +564,21 @@ Test("required gate, all 768 actual Bash status combinations", () =>
     var cases = new List<(string Name, bool Expected)>();
     string[] statuses = ["success", "failure", "cancelled", "skipped"];
     foreach (var planned in statuses)
-        foreach (var selected in new[] { "true", "false", "" })
-            foreach (var prepared in statuses)
-                foreach (var tools in statuses)
-                    foreach (var result in statuses)
-                    {
-                        var expected = planned == "success" && ((selected, prepared, tools, result) is
-                            ("true", "success", "success", "success") or ("false", "skipped", "skipped", "skipped"));
-                        cases.Add(($"{planned}/{selected}/{prepared}/{tools}/{result}", expected));
-                        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} PREPARE_RESULT={prepared} ")
-                            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} check_gate >&2\nprintf '%d\\n' \"$?\"\n");
-                    }
+    foreach (var selected in new[] { "true", "false", "" })
+    foreach (var prepared in statuses)
+    foreach (var tools in statuses)
+    foreach (var result in statuses)
+    {
+        var expected = planned == "success" && ((selected, prepared, tools, result) is
+            ("true", "success", "success", "success") or ("false", "skipped", "skipped", "skipped"));
+        cases.Add(($"{planned}/{selected}/{prepared}/{tools}/{result}", expected));
+        script.Append($"SELECT_RESULT={planned} HAS_SUITES={selected} PREPARE_RESULT={prepared} ")
+            .Append($"TOOLS_RESULT={tools} SUITES_RESULT={result} check_gate >&2\nprintf '%d\\n' \"$?\"\n");
+    }
     var command = new ProcessStartInfo(bash, "-s")
     {
-        UseShellExecute = false,
-        CreateNoWindow = true,
-        RedirectStandardInput = true,
-        RedirectStandardOutput = true,
-        RedirectStandardError = true
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+        RedirectStandardOutput = true, RedirectStandardError = true
     };
     using var process = Process.Start(command) ?? throw new InvalidOperationException("Could not start Bash");
     var stdout = process.StandardOutput.ReadToEndAsync();
@@ -660,7 +657,8 @@ Test("certified library binding, main republication and observability", () =>
     var suites = workflow[workflow.IndexOf("  suites:", StringComparison.Ordinal)..];
     Require(!suites.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal),
         "Suite jobs must restore the producer toolchain without another installation");
-    var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
+    var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
+        workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
     Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",
             StringComparison.Ordinal) &&
         installer.Contains("42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63",

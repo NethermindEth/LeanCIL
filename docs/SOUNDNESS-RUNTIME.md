@@ -475,6 +475,9 @@ non-virtual method of an admitted class. Lean checks the method reference, the c
 metadata and its object receiver, and counts the receiver among the arguments. A null
 receiver throws `System.NullReferenceException` in the caller (ECMA-335 III.3.19).
 
+An unlinked `callvirt` can select the exact external `ArrayPool<T>.Rent` or `Return` model for a supported primitive element type.
+The receiver must match the runtime's shared-pool binding. See [array pool assumptions and ownership](ARRAY-POOL.md).
+
 A virtual link maps each admitted class derived from the slot's class to the body for its
 instances. Lean checks the slot reference, the signature and virtual attributes of its
 implementations, and the selected body for every concrete class. Execution checks the receiver

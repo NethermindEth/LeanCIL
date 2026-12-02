@@ -5,6 +5,9 @@ runs of integer elements, write authority, struct fields, and the `LoopFrame` th
 loop's frame facts. Read this page when a contract or loop invariant states buffer contents, or
 when a fact about caller memory must hold in a later memory.
 
+For a rented array, use `PoolBalanced` to express cleanup across the call and `returnArray_releases` to prove that Return revokes access through its aliases.
+See [array pool ownership and cleanup](ARRAY-POOL.md#ownership-and-cleanup).
+
 ## Describe span contents
 
 `CIL.Safety.SpanContents` defines the predicates for what a span holds. `SpanContents memory view

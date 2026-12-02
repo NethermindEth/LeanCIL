@@ -1,35 +1,40 @@
 # Array pools
 
 LeanCIL models `ArrayPool<T>.Shared`, `Rent(int)` and `Return(T[], bool)` for integer, native integer, Boolean and char elements.
-Rent and Return retain their `callvirt` opcode and receiver null check.
+Rent and Return retain their `callvirt` opcode and check that the receiver is the bound shared pool for the closed element type.
+A null receiver throws `NullReferenceException`, including when the array passed to Return is also null.
+Returning a null array to the bound pool throws `ArgumentNullException`.
 Custom pool implementations, `ArrayPool<T>.Create`, floating-point elements and reference-bearing elements are unsupported.
 
 ## Runtime inputs
 
 `Memory.pools.shared` binds each closed element type to its actual shared pool object.
-`Memory.pools.choices` supplies successive runtime outcomes: pool identity, actual capacity, initial bytes and whether the pool retains the returned storage.
-A supplied capacity must be at least the requested length; contents may contain arbitrary old data.
-Proofs intended to cover arbitrary executions must quantify over the admitted outcomes rather than assume exact capacity or zeroed rentals.
-Missing outcomes stop with an unsupported-model fault.
+`Memory.pools.choices` supplies the pool identity, actual capacity, initial bytes and retention decision for each successful rent.
+The capacity can exceed the requested length and the contents can include old data.
+A negative minimum throws `ArgumentOutOfRangeException`. A minimum above the modeled .NET array-length ceiling (`0x7fffffc7` elements) throws `OutOfMemoryException`.
+Both checks precede selection of an outcome.
+For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
+Proofs covering arbitrary executions must quantify over the admitted outcomes.
 
 A reuse outcome names a previous rental number whose storage was returned and retained by the same pool.
-Supplied storage must have no existing borrower-visible allocation identity; represented storage must use a reuse outcome.
+Supplied bytes describe storage with no existing borrower-visible allocation identity. Use a reuse outcome for previously represented storage.
 The new rental receives a fresh logical identity and the retained bytes.
-Its former aliases never regain byte authority, and comparing returned rental references is unsupported.
+Its former aliases never regain byte authority. Equality between two non-null byrefs is unsupported when either names a returned rental.
 Logical rental identities do not assert that the runtime allocates a new physical array for every Rent.
 
 ## Ownership and cleanup
 
 Each successful Rent adds an obligation to `memory.pools.obligations`.
 Return consumes that obligation and removes every read/write view of that rental, including views held through spans or byrefs.
-The managed allocation remains live: returning an array is not garbage collection.
-Returning twice, returning an unrented array or returning to a different pool stops with a protocol violation, not a promised CLR exception.
+The managed allocation remains live after Return.
+Returning twice, returning an unrented array or using a different pool stops execution with a model protocol violation.
 
 Use `CIL.Safety.PoolBalanced before after` as a method postcondition when the method must leave rental ownership unchanged.
-It requires the same outstanding rental identities before and after the call.
+It requires the same multiset of outstanding rental identities before and after the call, including any rentals the caller already owned.
+Given `balanced : PoolBalanced before after` and `empty : before.pools.obligations = []`, `balanced.noOutstanding empty` proves that no rental remains outstanding at exit.
 A method that deliberately transfers a rental to its caller needs a postcondition describing that transfer instead.
-Omitting Return can still produce a correct value; the outstanding obligation prevents proving balanced cleanup.
-This checks cleanup on terminating paths, not eventual Return by a nonterminating program.
+Omitting Return can still produce a correct value while leaving an outstanding obligation.
+The postcondition checks cleanup on terminating paths.
 
 `Return(array, clearArray: true)` clears the entire capacity when the pool retains the array.
 The call narrows `clearArray` to a Boolean byte before testing whether it is nonzero.
@@ -44,9 +49,10 @@ Allocation correspondence is proved in `CIL.Safety.PoolRenaming`.
 ## Assumptions
 
 Shared-pool bindings and runtime choices must describe the real execution, including prior contents and retention decisions.
+When a caller supplies existing rentals, their lease records and byte views must describe the ownership at entry.
 `Memory.WellFormed` requires all recorded pool identities to lie below `nextIdentity`.
 Memory equivalence includes pool state, and allocation renaming transports it along with the array storage.
 Runtime-call correspondence may extend the allocation map when Rent creates a logical rental.
 As with ordinary array allocation, proofs assume runtime allocation availability beyond the modeled length checks.
 No other thread may access a rental while the verified borrower owns it.
-The model checks the borrowing protocol; it does not verify the framework's pool implementation or its scheduling and retention policy.
+The framework's pool implementation, scheduling and retention policy are outside the verification boundary.

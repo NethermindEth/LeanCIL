@@ -80,6 +80,7 @@ def rentArray (memory : Memory) (element : CIL.ArrayElement) (receiver : Managed
     (minimumLength : BitVec 32) : ExecutionResult (ArrayView × Memory) := do
   let pool ← poolReceiver memory element receiver
   if minimumLength.toInt < 0 then .error (.thrown .argumentOutOfRange) else pure ()
+  if minimumLength.toNat > maxArrayLength then .error (.thrown .outOfMemory) else pure ()
   if memory.pools.leases.any (·.identity == memory.nextIdentity) then
     .error (poolViolation "rental identity is already recorded")
   else pure ()
@@ -87,6 +88,9 @@ def rentArray (memory : Memory) (element : CIL.ArrayElement) (receiver : Managed
     | .error (poolViolation "rent outcome is not supplied")
   if choice.pool != pool || choice.length < minimumLength.toNat then
     .error (poolViolation "rent outcome violates the requested pool or minimum length")
+  else pure ()
+  if choice.length > maxArrayLength then
+    .error (poolViolation "rent outcome exceeds the maximum array length")
   else pure ()
   let bytes ← poolContents memory element choice
   let (view, allocated) ← allocateArray memory element choice.length
@@ -141,6 +145,8 @@ def arrayPoolInstruction (operation : CIL.ArrayPoolOperation) (element : CIL.Arr
     return (memory, .array view :: rest)
   | .release, .scalar (.i32 clear) :: .array view :: .object receiver :: rest =>
     return (← returnArray memory element receiver view (clear.setWidth 8 != 0), rest)
+  | .release, .scalar (.i32 clear) :: .object .null :: .object receiver :: rest =>
+    return (← returnArray memory element receiver ⟨.null, 0, element⟩ (clear.setWidth 8 != 0), rest)
   | _, _ => .error .invalidState
 
 end CIL.Safety

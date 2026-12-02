@@ -615,26 +615,33 @@ theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CI
       | nil => exact .error _
       | cons value rest =>
         cases value <;> try exact .error _
-        rename_i view
-        cases rest with
-        | nil => exact .error _
-        | cons value rest =>
-          cases value <;> try exact .error _
-          rename_i receiver
-          have receiverBound : receiver.Below mapping.sourceLimit :=
-            bounds (.object receiver) (by simp)
+        case' object reference =>
+          cases reference <;> try exact .error _
+          let view : ArrayView := ⟨.null, 0, element⟩
+          have viewBound : view.reference.Below mapping.sourceLimit := trivial
+        case' array view =>
           have viewBound : view.reference.Below mapping.sourceLimit :=
             bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-          simp only [arrayPoolInstruction, List.map_cons, LocalIndexMap.value]
-          have result := related.returnArray formed element receiver view (clear.setWidth 8 != 0)
-            receiverBound viewBound
-          generalize returnArray source element receiver view (clear.setWidth 8 != 0) = left
-            at result ⊢
-          generalize returnArray target element (mapping.managedReference receiver)
-            (mapping.arrayView view) (clear.setWidth 8 != 0) = right at result ⊢
-          cases result with
-          | error fault => exact .error fault
-          | ok memories => exact .ok (.next memories frames)
+        all_goals
+          cases rest with
+          | nil => exact .error _
+          | cons value rest =>
+            cases value <;> try exact .error _
+            rename_i receiver
+            have receiverBound : receiver.Below mapping.sourceLimit :=
+              bounds (.object receiver) (by simp)
+            simp only [arrayPoolInstruction, List.map_cons, LocalIndexMap.value,
+              show mapping.managedReference .null = .null from rfl]
+            have result := related.returnArray formed element receiver view (clear.setWidth 8 != 0)
+              receiverBound viewBound
+            generalize returnArray source element receiver view (clear.setWidth 8 != 0) = left
+              at result ⊢
+            generalize targetCall : returnArray target element (mapping.managedReference receiver)
+              (mapping.arrayView view) (clear.setWidth 8 != 0) = right at result ⊢
+            try erw [targetCall]
+            cases result with
+            | error fault => exact .error fault
+            | ok memories => exact .ok (.next memories frames)
 
 #print axioms arrayPool_stepRenamed
 

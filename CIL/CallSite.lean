@@ -59,7 +59,7 @@ structure OpenSignature where
 def MethodRef.signature (method : MethodRef) (convention : Nat) : OpenSignature :=
   { convention, returnType := method.returnType, parameters := method.parameters }
 
-/-- The metadata of a `call` or `newobj` operand, as declared at the call site. -/
+/-- The method reference and open declaration carried by a call or constructor operand. -/
 structure CallSite where
   method : MethodRef
   declared : OpenSignature

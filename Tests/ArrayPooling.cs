@@ -12,6 +12,7 @@
 #:include RejectedEvidence.cs
 #:include PinnedMetadata.cs
 
+using System.Buffers;
 using System.Reflection;
 using System.Reflection.Emit;
 using Mono.Cecil;
@@ -55,6 +56,9 @@ var cases = new[]
         ".error (.thrown .argumentNull)", 0, "[]"),
     new PoolCase("ReturnToPool", "[.object .null, .array ⟨.null, 0, .unsigned8⟩]",
         ".error (.thrown .nullReference)", 0, "[]"),
+    new PoolCase("ReturnNull", "[.object (.address ⟨0, 0⟩)]", ".error (.thrown .argumentNull)", 0, "[]"),
+    new PoolCase("ReturnNull", "[.object .null]", ".error (.thrown .nullReference)", 0, "[]"),
+    new PoolCase("RentBytes", "[.scalar (.i32 0x7fffffff)]", ".error (.thrown .outOfMemory)", 0, "[]"),
     new PoolCase("RentCharacters", "[.scalar (.i32 3)]",
         ".ok [.array ⟨.address ⟨1, 0⟩, 16, .character⟩]", 1, "[List.replicate 32 93]", ".character"),
     new PoolCase("RentIntegers", "[.scalar (.i32 3)]",
@@ -72,16 +76,21 @@ foreach (var group in cases.GroupBy(sample => sample.Method))
         () => Console.WriteLine($"PASS compiled pool cleanup: {group.Key}"));
 }
 pending.Flush();
-foreach (var method in methods.Values.Where(method => method.Name.StartsWith("Unsupported", StringComparison.Ordinal)))
+foreach (var (name, member) in new[]
+    { ("ReferenceElements", "get_Shared"), ("FloatingElements", "get_Shared"), ("CustomPool", "Create") })
 {
+    var method = methods[name];
+    var call = method.Body.Instructions.Select(instruction => instruction.Operand)
+        .OfType<MethodReference>().Single(reference => reference.Name == member);
     var output = Path.Combine(root, "Rejected", method.Name);
     Directory.CreateDirectory(output);
     var extracted = Path.Combine(output, "Extracted.lean");
     File.Delete(extracted);
     var rejected = Execute(Extract("extract", assembly, "Examples", method.FullName, output, "scalar"));
-    if (rejected.Code == 0 || File.Exists(extracted))
+    if (rejected.Code == 0 || File.Exists(extracted) ||
+        !rejected.Stderr.Contains($"Rejected external call: {call.FullName}", StringComparison.Ordinal))
     {
-        throw new InvalidOperationException($"Unsupported pool admitted: {method.FullName}");
+        throw new InvalidOperationException($"Expected rejection at {call.FullName} in {name}. {rejected.Output}");
     }
 }
 Console.WriteLine("PASS unsupported pool element types and custom pools rejected");
@@ -146,15 +155,26 @@ partial class Program
         {
             throw new InvalidOperationException("Host pool results differ from the compiled proof cases");
         }
+        ExpectHostException<DivideByZeroException>(normal, [3, 0]);
+        var returnNull = fixture.GetMethod("ReturnNull")!;
+        ExpectHostException<ArgumentNullException>(returnNull, [ArrayPool<byte>.Shared]);
+        ExpectHostException<NullReferenceException>(returnNull, [null]);
+        ExpectHostException<OutOfMemoryException>(fixture.GetMethod("RentBytes")!, [int.MaxValue]);
+        Console.WriteLine("PASS independent host return values and exceptions");
+    }
+
+    private static void ExpectHostException<TException>(MethodInfo method, object?[] arguments)
+        where TException : Exception
+    {
         try
         {
-            normal.Invoke(null, [3, 0]);
-            throw new InvalidOperationException("Host division unexpectedly succeeded");
+            method.Invoke(null, arguments);
         }
-        catch (TargetInvocationException exception) when (exception.InnerException is DivideByZeroException)
+        catch (TargetInvocationException exception) when (exception.InnerException?.GetType() == typeof(TException))
         {
+            return;
         }
-        Console.WriteLine("PASS independent host return values and division exception");
+        throw new InvalidOperationException($"{method.Name} returned instead of throwing {typeof(TException).Name}");
     }
 
     private static void CheckBooleanCallBoundary()

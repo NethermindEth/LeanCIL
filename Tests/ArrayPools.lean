@@ -84,6 +84,17 @@ theorem forgotten_return_leaves_obligation :
 
 #print axioms forgotten_return_leaves_obligation
 
+/-- Returning an inner rental preserves the identity of the caller's outstanding rental. -/
+theorem outer_obligation_survives :
+    (do
+      let (_, caller) ← rentArray (memory [supplied true, supplied true]) .unsigned8 receiver 3
+      let (inner, borrowed) ← rentArray caller .unsigned8 receiver 3
+      let after ← returnArray borrowed .unsigned8 receiver inner false
+      return (caller.pools.obligations, after.pools.obligations)) =
+      (.ok ([1], [1]) : ExecutionResult (List Nat × List Nat)) := by rfl
+
+#print axioms outer_obligation_survives
+
 /-- Return revokes byte authority for every offset through the old rental. -/
 theorem returned_alias_has_no_authority (clear retained : Bool) :
     (cycle clear retained).map (fun result =>
@@ -143,5 +154,30 @@ theorem negative_length_and_null_receiver :
       .error (.thrown .nullReference) := by constructor <;> rfl
 
 #print axioms negative_length_and_null_receiver
+
+/-- An impossible request raises a CLR exception before consulting the supplied rent outcome. -/
+theorem oversized_request :
+    [BitVec.ofNat 32 (maxArrayLength + 1), 0x7fffffff].map (fun minimum =>
+      (rentArray (memory []) .unsigned8 receiver minimum).map (fun _ => ())) =
+      [.error (.thrown .outOfMemory), .error (.thrown .outOfMemory)] := by rfl
+
+#print axioms oversized_request
+
+/-- A request and outcome exactly at the array-length ceiling admit the complete capacity. -/
+theorem maximum_capacity :
+    let choice := { supplied false with length := maxArrayLength }
+    let minimum := BitVec.ofNat 32 maxArrayLength
+    (rentArray (memory [choice]) .unsigned8 receiver minimum).map (fun (view, _) => view.length) =
+      .ok maxArrayLength := by rfl
+
+#print axioms maximum_capacity
+
+/-- An impossible capacity for a valid request is a malformed runtime outcome. -/
+theorem oversized_outcome :
+    let choice := { supplied false with length := maxArrayLength + 1 }
+    (rentArray (memory [choice]) .unsigned8 receiver 1).map (fun _ => ()) =
+      .error (poolViolation "rent outcome exceeds the maximum array length") := by rfl
+
+#print axioms oversized_outcome
 
 end Tests.ArrayPools

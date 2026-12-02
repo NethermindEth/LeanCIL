@@ -104,6 +104,11 @@ public static class ArrayPooling
         pool.Return(buffer);
     }
 
+    public static void ReturnNull(ArrayPool<byte> pool)
+    {
+        pool.Return(null!);
+    }
+
     public static void NestedFinally(int outerLength, int innerLength)
     {
         var outer = ArrayPool<byte>.Shared.Rent(outerLength);
@@ -131,9 +136,9 @@ public static class ArrayPooling
         return ArrayPool<string>.Shared.Rent(length);
     }
 
-    public static double[] FloatingElements(int length)
+    public static void FloatingElements(int length)
     {
-        return ArrayPool<double>.Shared.Rent(length);
+        _ = ArrayPool<double>.Shared.Rent(length);
     }
 
     public static byte[] CustomPool(int length)

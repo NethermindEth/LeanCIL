@@ -8,9 +8,8 @@ import CIL.Extraction.SearchTreeLiteral
 /-!
 # Runtime model tables
 
-A model table gives the runtime model a `call` or `newobj` of a typed `MethodRef` stands for,
-from model entries searched by the method's name code. At the leaf the entry's name, opcode and
-owner head are compared, and the entry resolves the whole reference.
+A model table resolves a typed `MethodRef` for `call`, `callvirt` or `newobj`.
+The method's name code selects a leaf. Its entry checks the name, opcode, owner and signature.
 `model_table%` writes a table as a literal balanced tree, so a lookup costs the depth of the tree
 and the comparison of one reference. Modules that define entries import this one.
 `CIL.Extraction.RuntimeModels` gathers the entries into the runtime table.

@@ -874,8 +874,7 @@ def _root_.CIL.Instruction.linkFits (modelled : CallOpcode × MethodRef → Bool
     | _ => !modelled (.callvirt, method) && operandLinkFits emitted link
   | _ => operandLinkFits emitted link
 
-/-- A live call that states no link keeps the call its raw site makes: a `call` of an external
-    method, naming the site's own method, with no prefix. A dead one passes. -/
+/-- A live unlinked call retains its external method reference and its raw call opcode. -/
 def validateModelCall (raw : RawInstruction) (live : Bool) (emitted : Instruction) : Bool :=
   !live || match raw.opcode, raw.operand, emitted with
   | 40, .call site, .call method prefixes =>

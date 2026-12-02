@@ -85,9 +85,7 @@ internal static class MetadataValidation
     // Vector512 field alignment is not established by the admitted aggregate layout model.
     internal static int? VectorFieldWidth(TypeReference type) => IntegerVectorWidth(type) switch
     {
-        16 => 16,
-        32 => 32,
-        _ => null
+        16 => 16, 32 => 32, _ => null
     };
 
     internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets);
@@ -489,10 +487,8 @@ internal static class MetadataValidation
             if (instruction.Operand == local ? instruction.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) :
                 instruction.OpCode.Code switch
                 {
-                    Code.Ldloc_0 or Code.Stloc_0 => local.Index == 0,
-                    Code.Ldloc_1 or Code.Stloc_1 => local.Index == 1,
-                    Code.Ldloc_2 or Code.Stloc_2 => local.Index == 2,
-                    Code.Ldloc_3 or Code.Stloc_3 => local.Index == 3,
+                    Code.Ldloc_0 or Code.Stloc_0 => local.Index == 0, Code.Ldloc_1 or Code.Stloc_1 => local.Index == 1,
+                    Code.Ldloc_2 or Code.Stloc_2 => local.Index == 2, Code.Ldloc_3 or Code.Stloc_3 => local.Index == 3,
                     _ => false
                 })
                 throw new InvalidDataException("Imported aggregate locals are admitted only by address: " +
