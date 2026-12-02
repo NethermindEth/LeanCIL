@@ -3351,6 +3351,34 @@ private def closeValidCallGoal (mvar : MVarId) : TacticM Bool := do
     saved.restore
     return false
 
+open Lean Meta in
+/-- Return `false` when `contract` is a concrete `MethodContract.mk` definition whose `post` body
+    is syntactically a conjunction or equality mentioning none of `SpanView.validate`, `read`, or
+    `form`, so `carryNonSnapshotCallFacts` can skip unfolding `call.post`. -/
+private def contractPostMayMentionFacts (env : Environment) (contract : Expr) : Bool :=
+  let rec peelLam : Expr → Expr
+    | .mdata _ e => peelLam e
+    | .lam _ _ b _ => peelLam b
+    | e => e
+  let body? := match contract.consumeMData.getAppFn.consumeMData with
+    | .const nm _ => match env.find? nm with
+      | some (.defnInfo info) => some (peelLam info.value)
+      | _ => none
+    | _ => some (peelLam contract)
+  match body? with
+  | some body =>
+    if let some #[_, _, _, _, _, _, postFn] :=
+        argumentsOf? body.consumeMData ``CIL.Safety.MethodContract.mk 7 then
+      let postBody := peelLam postFn
+      if postBody.isAppOfArity ``And 2 || postBody.eq?.isSome then
+        (postBody.find? fun e =>
+          e.isConstOf `CIL.Safety.SpanView.validate ||
+          e.isConstOf ``CIL.Safety.read ||
+          e.isConstOf ``CIL.Safety.form).isSome
+      else true
+    else true
+  | none => true
+
 open Lean Elab Tactic Meta in
 /-- In non-snapshot mode, unpack `SpanView.validate`, `read`, and `form` from `call.post` and,
     for empty-footprint calls, lazily carry `WellFormed`, `MemoryBelow`, `ValidCall` (via
@@ -3358,45 +3386,77 @@ open Lean Elab Tactic Meta in
 private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMainContext do
   let some callDecl := (← getLCtx).findFromUserName? callName | return
   let callType := (← instantiateMVars callDecl.type).consumeMData
-  let some #[_, _, _, prog, _, _, beforeMem, afterMem, _] :=
+  let some #[_, _, contract, prog, _, _, beforeMem, afterMem, _] :=
       argumentsOf? callType ``CIL.Safety.CallResult 9 | return
   let env ← getEnv
   -- Unpack `SpanView.validate`, `read`, and `form` at `afterMem` from `call.post`.
-  let savedPost ← saveState
-  try
-    let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[callDecl.toExpr]
-    let postTy ← instantiateMVars (← inferType rawPost)
-    let postW ← reduceContractPostType postTy
-    let mut work : Array (Expr × Expr) :=
-      #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
-    while !work.isEmpty do
-      let (p, rawPt) := work.back!
-      work := work.pop
-      let pt := (← instantiateMVars rawPt).consumeMData
-      if let some #[l, r] := argumentsOf? pt ``And 2 then
-        work := work.push (mkApp3 (mkConst ``And.right) l r p, r)
-        work := work.push (mkApp3 (mkConst ``And.left) l r p, l)
-      else if let some (_, lhs, rhs) := pt.eq? then
-        if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
-          let l := lhs.consumeMData
-          let isTargetMem ← do
-            if let some #[_, m] := argumentsOf? l `CIL.Safety.SpanView.validate 2 then
-              withNewMCtxDepth (isDefEq m afterMem)
-            else if let some #[m, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
-              withNewMCtxDepth (isDefEq m afterMem)
-            else if let some #[m, _] := argumentsOf? l ``CIL.Safety.form 2 then
-              withNewMCtxDepth (isDefEq m afterMem)
-            else pure false
-          if isTargetMem then
-            let nm ← mkFreshUserName `cilOutputFact
-            replaceMainGoal [(← addFact (← getMainGoal) nm pt p).2]
-  catch _ => savedPost.restore
-  -- For empty-footprint (`Confined []`) calls, lazily carry caller memory invariants to `afterMem`
-  -- without invoking `collectMemoryContext` or eager `prepareOperationFacts`. Skip empty-footprint
-  -- carry completely when the next instruction is a scalar or void `ret` that reads no memory.
+  if contractPostMayMentionFacts env contract then
+    let savedPost ← saveState
+    try
+      let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[callDecl.toExpr]
+      let postTy ← instantiateMVars (← inferType rawPost)
+      let postW ← reduceContractPostType postTy
+      let mut work : Array (Expr × Expr) :=
+        #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
+      while !work.isEmpty do
+        let (p, rawPt) := work.back!
+        work := work.pop
+        let pt := (← instantiateMVars rawPt).consumeMData
+        if let some #[l, r] := argumentsOf? pt ``And 2 then
+          work := work.push (mkApp3 (mkConst ``And.right) l r p, r)
+          work := work.push (mkApp3 (mkConst ``And.left) l r p, l)
+        else if let some (_, lhs, rhs) := pt.eq? then
+          if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+            let l := lhs.consumeMData
+            let isTargetMem ← do
+              if let some #[_, m] := argumentsOf? l `CIL.Safety.SpanView.validate 2 then
+                withNewMCtxDepth (isDefEq m afterMem)
+              else if let some #[m, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
+                withNewMCtxDepth (isDefEq m afterMem)
+              else if let some #[m, _] := argumentsOf? l ``CIL.Safety.form 2 then
+                withNewMCtxDepth (isDefEq m afterMem)
+              else pure false
+            if isTargetMem then
+              let nm ← mkFreshUserName `cilOutputFact
+              replaceMainGoal [(← addFact (← getMainGoal) nm pt p).2]
+    catch _ => savedPost.restore
+  -- Scan `lctx` cheaply for facts directly at `beforeMem` before checking the next instruction
+  -- or unfolding `CallResult.framed`; return immediately when nothing needs carrying.
+  let mut formedBefore? : Option Expr := none
+  let mut validBefores : Array Expr := #[]
+  let mut readBefores : Array Expr := #[]
+  let mut formBefores : Array Expr := #[]
+  let mut worldBefores : Array (Expr × Expr) := #[]
+  let matchesBefore (m : Expr) : MetaM Bool :=
+    if m == beforeMem then pure true else withNewMCtxDepth (isDefEq m beforeMem)
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let dt := (← instantiateMVars decl.type).consumeMData
+    if dt.isAppOfArity ``Memory.WellFormed 1 then
+      if formedBefore?.isNone && (← matchesBefore dt.appArg!) then
+        formedBefore? := some decl.toExpr
+    else if let some #[vMem, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+      if ← matchesBefore vMem then
+        validBefores := validBefores.push decl.toExpr
+    else if let some #[d, wMem] := argumentsOf? dt ``StaticWorldValid 2 then
+      if ← matchesBefore wMem then
+        worldBefores := worldBefores.push (d, decl.toExpr)
+    else if let some (_, hlhs, hrhs) := dt.eq? then
+      let l := hlhs.consumeMData
+      if let some #[rMem, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
+        if (← matchesBefore rMem) && (← whnfR hrhs).isAppOfArity ``Except.ok 3 then
+          readBefores := readBefores.push decl.toExpr
+      else if let some #[fMem, _] := argumentsOf? l ``CIL.Safety.form 2 then
+        if (← matchesBefore fMem) && (← whnfR hrhs).isAppOfArity ``Except.ok 3 then
+          formBefores := formBefores.push decl.toExpr
+  if validBefores.isEmpty && readBefores.isEmpty &&
+      formBefores.isEmpty && worldBefores.isEmpty then
+    return
+  -- Skip empty-footprint carry completely when the next instruction is a scalar or void `ret`
+  -- that reads no memory.
   let skipEmptyCarry ← withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return false
+    let some runApp := headRunTerm? target | return false
     let args := runApp.getAppArgs
     let stackW ← whnfD args[6]!
     let isScalarOrNilStack ← do
@@ -3423,6 +3483,9 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
       | none => pure framedTy
     let some #[fp, _, _] := argumentsOf? framedW ``CIL.Safety.Confined 3 | return
     unless (← whnf fp).isAppOf ``List.nil do return
+    if formedBefore?.isNone then
+      if let some v0 := validBefores[0]? then
+        formedBefore? := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[v0])
     let framedClean := mkApp2 (mkConst ``id [Level.zero])
       (mkApp3 (mkConst ``CIL.Safety.Confined)
         (mkApp (mkConst ``List.nil [Level.zero])
@@ -3430,68 +3493,39 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
             (mkConst ``Reference) (mkConst ``Nat)))
         beforeMem afterMem)
       framed
-    -- Single lightweight pass over `lctx` for facts directly at `beforeMem`.
-    let mut formedBefore? : Option Expr := none
-    let mut validBefores : Array Expr := #[]
-    let mut readBefores : Array Expr := #[]
-    let mut formBefores : Array Expr := #[]
-    let mut worldBefores : Array (Expr × Expr) := #[]
-    for decl in ← getLCtx do
-      if decl.isImplementationDetail then continue
-      let dt := (← instantiateMVars decl.type).consumeMData
-      if dt.isAppOfArity ``Memory.WellFormed 1 then
-        if formedBefore?.isNone && (← withNewMCtxDepth (isDefEq dt.appArg! beforeMem)) then
-          formedBefore? := some decl.toExpr
-      else if let some #[vMem, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
-        if ← withNewMCtxDepth (isDefEq vMem beforeMem) then
-          validBefores := validBefores.push decl.toExpr
-          if formedBefore?.isNone then
-            formedBefore? := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[decl.toExpr])
-      else if let some #[d, wMem] := argumentsOf? dt ``StaticWorldValid 2 then
-        if ← withNewMCtxDepth (isDefEq wMem beforeMem) then
-          worldBefores := worldBefores.push (d, decl.toExpr)
-      else if let some (_, hlhs, hrhs) := dt.eq? then
-        let l := hlhs.consumeMData
-        if let some #[rMem, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
-          if (← withNewMCtxDepth (isDefEq rMem beforeMem)) &&
-              (← whnfR hrhs).isAppOfArity ``Except.ok 3 then
-            readBefores := readBefores.push decl.toExpr
-        else if let some #[fMem, _] := argumentsOf? l ``CIL.Safety.form 2 then
-          if (← withNewMCtxDepth (isDefEq fMem beforeMem)) &&
-              (← whnfR hrhs).isAppOfArity ``Except.ok 3 then
-            formBefores := formBefores.push decl.toExpr
-    let mut formedAfter? : Option Expr := none
-    if let some fBefore := formedBefore? then
-      let wfAfter ← mkAppM ``CIL.Safety.CallResult.wellFormed #[callDecl.toExpr, fBefore]
-      let wfTy ← instantiateMVars (← inferType wfAfter)
-      let nm ← mkFreshUserName `callFormed
-      let (fv, g) ← addFact (← getMainGoal) nm wfTy wfAfter
-      replaceMainGoal [g]
-      formedAfter? := some (mkFVar fv)
-    let belowPrf ← mkAppM ``CIL.Safety.Confined.nil_memoryBelow #[framedClean]
-    let belowTy ← instantiateMVars (← inferType belowPrf)
-    let belowNm ← mkFreshUserName `callBelow
-    replaceMainGoal [(← addFact (← getMainGoal) belowNm belowTy belowPrf).2]
     let carriedValidRef ← IO.mkRef false
-    if let some fAfter := formedAfter? then
-      if !validBefores.isEmpty && env.contains `CIL.Safety.ValidCall.after_confined then
-        withMainContext do
-          let fcT ← Term.exprToSyntax framedClean
-          let faT ← Term.exprToSyntax fAfter
-          for vProof in validBefores do
-            let savedV ← saveState
-            try
-              let vT ← Term.exprToSyntax vProof
-              let nextV ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
-                (← `($(mkCIdent `CIL.Safety.ValidCall.after_confined)
-                  $vT $fcT $faT (fun _ _ _ h => nomatch h))) none
-              let nextV ← instantiateMVars nextV
-              unless nextV.hasMVar do
-                let nextVTy ← instantiateMVars (← inferType nextV)
-                let nm ← mkFreshUserName `cilOutputCall
-                replaceMainGoal [(← addFact (← getMainGoal) nm nextVTy nextV).2]
-                carriedValidRef.set true
-            catch _ => savedV.restore
+    if !validBefores.isEmpty then
+      let mut formedAfter? : Option Expr := none
+      if let some fBefore := formedBefore? then
+        let wfAfter ← mkAppM ``CIL.Safety.CallResult.wellFormed #[callDecl.toExpr, fBefore]
+        let wfTy ← instantiateMVars (← inferType wfAfter)
+        let nm ← mkFreshUserName `callFormed
+        let (fv, g) ← addFact (← getMainGoal) nm wfTy wfAfter
+        replaceMainGoal [g]
+        formedAfter? := some (mkFVar fv)
+      let belowPrf ← mkAppM ``CIL.Safety.Confined.nil_memoryBelow #[framedClean]
+      let belowTy ← instantiateMVars (← inferType belowPrf)
+      let belowNm ← mkFreshUserName `callBelow
+      replaceMainGoal [(← addFact (← getMainGoal) belowNm belowTy belowPrf).2]
+      if let some fAfter := formedAfter? then
+        if env.contains `CIL.Safety.ValidCall.after_confined then
+          withMainContext do
+            let fcT ← Term.exprToSyntax framedClean
+            let faT ← Term.exprToSyntax fAfter
+            for vProof in validBefores do
+              let savedV ← saveState
+              try
+                let vT ← Term.exprToSyntax vProof
+                let nextV ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                  (← `($(mkCIdent `CIL.Safety.ValidCall.after_confined)
+                    $vT $fcT $faT (fun _ _ _ h => nomatch h))) none
+                let nextV ← instantiateMVars nextV
+                unless nextV.hasMVar do
+                  let nextVTy ← instantiateMVars (← inferType nextV)
+                  let nm ← mkFreshUserName `cilOutputCall
+                  replaceMainGoal [(← addFact (← getMainGoal) nm nextVTy nextV).2]
+                  carriedValidRef.set true
+              catch _ => savedV.restore
     let carriedValid ← carriedValidRef.get
     if let some fBefore := formedBefore? then
       withMainContext do
@@ -3539,15 +3573,23 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
 open Lean Elab Tactic Meta in
 /-- Extract equality proofs `output = rhs` from `CallResult.post` hypotheses in scope whose
     `output` free variable occurs in `stackExpr`, for fallback rewriting when `ret` or a
-    subsequent step cannot reduce an abstract call result. -/
-private def callPostOutputEqs (stackExpr : Expr) : TacticM (Array Term) := withMainContext do
+    subsequent step cannot reduce an abstract call result. When `abstractStackOnly` is `true`,
+    restricts extraction to `List Value` or `Value` call outputs so non-`ret` steps do not retry
+    with scalar equalities that cannot unblock a failing store or load. -/
+private def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := false) :
+    TacticM (Array Term) := withMainContext do
   let stackExpr ← instantiateMVars stackExpr
   let mut eqs : Array Term := #[]
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
     let dt := (← instantiateMVars decl.type).consumeMData
-    let some #[_, _, _, _, _, _, _, _, outExpr] := argumentsOf? dt ``CIL.Safety.CallResult 9
+    let some #[_, outTy, _, _, _, _, _, _, outExpr] := argumentsOf? dt ``CIL.Safety.CallResult 9
       | continue
+    if abstractStackOnly then
+      let outTyC := outTy.consumeMData
+      let isAbstractStack := outTyC.isConstOf ``CIL.Safety.Value ||
+        (outTyC.isAppOfArity ``List 1 && outTyC.appArg!.consumeMData.isConstOf ``CIL.Safety.Value)
+      unless isAbstractStack do continue
     let outC := outExpr.consumeMData
     if !outC.isFVar then continue
     let outFVar := outC.fvarId!
@@ -3815,7 +3857,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
         -- `form` facts when the return value is an abstract call output or formed reference.
         let extraRetFacts ← withMainContext do
           let target ← instantiateMVars (← getMainTarget)
-          let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return #[]
+          let some runApp := headRunTerm? target | return #[]
           let args := runApp.getAppArgs
           let stackExpr := args[6]!
           let memory := args[7]!
@@ -3848,9 +3890,9 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
         savedAdv.restore
         let extra ← withMainContext do
           let target ← instantiateMVars (← getMainTarget)
-          let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return #[]
+          let some runApp := headRunTerm? target | return #[]
           let args := runApp.getAppArgs
-          let mut out ← callPostOutputEqs args[6]!
+          let mut out ← callPostOutputEqs args[6]! (abstractStackOnly := true)
           -- When `ldarg` pushes a reference argument whose `form` is derivable from context
           -- (such as a local home after an intervening `write`), supply that `form` proof.
           if operation == ``CIL.Instruction.ldarg then
@@ -3892,8 +3934,8 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
       else
         let postEqs ← withMainContext do
           let target ← instantiateMVars (← getMainTarget)
-          let some runApp := target.find? (·.isAppOfArity ``CIL.Safety.run 8) | return #[]
-          callPostOutputEqs runApp.getAppArgs[6]!
+          let some runApp := headRunTerm? target | return #[]
+          callPostOutputEqs runApp.getAppArgs[6]! (abstractStackOnly := true)
         if postEqs.isEmpty then throw error
         advance (facts ++ postEqs)
 
