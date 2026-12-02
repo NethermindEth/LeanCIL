@@ -14,6 +14,7 @@ The capacity can exceed the requested length and the contents can include old da
 A negative minimum throws `ArgumentOutOfRangeException`. A minimum above the modeled .NET array-length ceiling (`0x7fffffc7` elements) throws `OutOfMemoryException`.
 Both checks precede selection of an outcome.
 For a valid minimum, a missing outcome or a supplied capacity outside the range from the minimum through the ceiling stops execution with an unsupported-model fault.
+`rentArray_capacity` proves that a successful Rent returns at least the requested length with the exact closed element type.
 Proofs covering arbitrary executions must quantify over the admitted outcomes.
 A zero minimum returns the runtime's shared empty array, while each such rental receives a fresh logical identity.
 An empty array yields only end pointers, and comparing end pointers across allocations is unsupported, so the method cannot observe that these identities differ.
