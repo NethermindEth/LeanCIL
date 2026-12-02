@@ -206,14 +206,26 @@ dsimproc [cil_step, cil_guard] reduceArgumentCount (CIL.Extraction.MethodRef.arg
 @[cil_guard] theorem guard_count_store128 : CIL.MemoryOp.store128.argumentCount = 2 := rfl
 @[cil_guard] theorem guard_count_store256 : CIL.MemoryOp.store256.argumentCount = 2 := rfl
 @[cil_guard] theorem guard_count_store512 : CIL.MemoryOp.store512.argumentCount = 2 := rfl
-@[cil_guard] theorem guard_count_vector128Load :
-    (CIL.MemoryOp.vector128Unsafe false false).argumentCount = 1 := rfl
-@[cil_guard] theorem guard_count_vector128LoadAt :
-    (CIL.MemoryOp.vector128Unsafe false true).argumentCount = 2 := rfl
-@[cil_guard] theorem guard_count_vector128Store :
-    (CIL.MemoryOp.vector128Unsafe true false).argumentCount = 2 := rfl
-@[cil_guard] theorem guard_count_vector128StoreAt :
-    (CIL.MemoryOp.vector128Unsafe true true).argumentCount = 3 := rfl
+/-- A vector load consumes only its reference. -/
+@[cil_guard] theorem guard_count_vectorLoad
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) :
+    (CIL.MemoryOp.vectorUnsafe width elementSize false false).argumentCount = 1 := rfl
+/-- An offset load also consumes its native element offset. -/
+@[cil_guard] theorem guard_count_vectorLoadAt
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) :
+    (CIL.MemoryOp.vectorUnsafe width elementSize false true).argumentCount = 2 := rfl
+/-- A vector store consumes the vector and destination reference. -/
+@[cil_guard] theorem guard_count_vectorStore
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) :
+    (CIL.MemoryOp.vectorUnsafe width elementSize true false).argumentCount = 2 := rfl
+/-- An offset store consumes the vector, reference and native element offset. -/
+@[cil_guard] theorem guard_count_vectorStoreAt
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) :
+    (CIL.MemoryOp.vectorUnsafe width elementSize true true).argumentCount = 3 := rfl
+#print axioms guard_count_vectorLoad
+#print axioms guard_count_vectorLoadAt
+#print axioms guard_count_vectorStore
+#print axioms guard_count_vectorStoreAt
 @[cil_guard] theorem guard_count_asRef : CIL.MemoryOp.asRef.argumentCount = 1 := rfl
 @[cil_guard] theorem guard_count_add (size : Nat) (signed : Bool) :
     (CIL.MemoryOp.add size signed).argumentCount = 2 := rfl

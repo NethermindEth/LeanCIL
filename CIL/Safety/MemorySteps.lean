@@ -21,7 +21,8 @@ private theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (a b : Executio
 local macro "memory_step_proof" : tactic => `(tactic| (
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
-    vector128UnsafeInstruction, displaceReference, observerCount, viewOperandCount, viewOperands,
+    vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
+    observerCount, viewOperandCount, viewOperands,
     spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any,
     Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
     cil_guard, bind_ite, bind_assoc, pure_bind]
@@ -242,10 +243,12 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
   memory_step_proof
 
 -- Vector transfer equations normalize the memory operation after unlinked call resolution.
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128Load_eq
+    {elementSize : Nat}
     (r : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe false false))) body pc frame (.reference r :: rest)
-      memory = do
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize false false))) body pc frame
+      (.reference r :: rest) memory = do
       let value ← loadValue memory r 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   memory_step_proof
@@ -254,9 +257,10 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
 
 /-- The load call on a writable reference uses the checked transfer. -/
 theorem step_call_vector128Load_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe false false)))
+      some (.memory (.vectorUnsafe .vector128 elementSize false false)))
     (r : ManagedReference) (rest : List Value) :
     step body (.call method {}) pc args frame (.reference r :: rest)
       memory = do
@@ -267,10 +271,12 @@ theorem step_call_vector128Load_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128Load_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128Load_readOnly_eq
+    {elementSize : Nat}
     (r : ManagedReference)
     (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe false false))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize false false))) body pc frame
       (.readOnlyReference r :: rest) memory = do
       let value ← loadValue memory r 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
@@ -280,9 +286,10 @@ theorem step_call_vector128Load_eq {method : Extraction.MethodRef}
 
 /-- The load call on a readonly reference uses the checked transfer. -/
 theorem step_call_vector128Load_readOnly_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe false false)))
+      some (.memory (.vectorUnsafe .vector128 elementSize false false)))
     (r : ManagedReference)
     (rest : List Value) :
     step body (.call method {}) pc args frame
@@ -294,13 +301,16 @@ theorem step_call_vector128Load_readOnly_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128Load_readOnly_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128LoadAt_eq
+    {elementSize : Nat}
     (offset : CIL.W64) (r : ManagedReference)
     (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe false true))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize false true))) body pc frame
       (.scalar (.i64 offset) :: .reference r :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let value ← loadValue memory (.address moved) 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   memory_step_proof
@@ -309,15 +319,17 @@ theorem step_call_vector128Load_readOnly_eq {method : Extraction.MethodRef}
 
 /-- The offset load call on a writable reference uses the checked transfer. -/
 theorem step_call_vector128LoadAt_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe false true)))
+      some (.memory (.vectorUnsafe .vector128 elementSize false true)))
     (offset : CIL.W64) (r : ManagedReference)
     (rest : List Value) :
     step body (.call method {}) pc args frame
       (.scalar (.i64 offset) :: .reference r :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let value ← loadValue memory (.address moved) 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   rw [step_call_model body pc args frame memory link found rfl]
@@ -325,13 +337,16 @@ theorem step_call_vector128LoadAt_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128LoadAt_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128LoadAt_readOnly_eq
+    {elementSize : Nat}
     (offset : CIL.W64)
     (r : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe false true))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize false true))) body pc frame
       (.scalar (.i64 offset) :: .readOnlyReference r :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let value ← loadValue memory (.address moved) 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   memory_step_proof
@@ -340,15 +355,17 @@ theorem step_call_vector128LoadAt_eq {method : Extraction.MethodRef}
 
 /-- The offset load call on a readonly reference uses the checked transfer. -/
 theorem step_call_vector128LoadAt_readOnly_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe false true)))
+      some (.memory (.vectorUnsafe .vector128 elementSize false true)))
     (offset : CIL.W64)
     (r : ManagedReference) (rest : List Value) :
     step body (.call method {}) pc args frame
       (.scalar (.i64 offset) :: .readOnlyReference r :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let value ← loadValue memory (.address moved) 16
       return .next (pc + 1) (.scalar value :: rest) frame memory := by
   rw [step_call_model body pc args frame memory link found rfl]
@@ -356,10 +373,12 @@ theorem step_call_vector128LoadAt_readOnly_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128LoadAt_readOnly_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128Store_eq
+    {elementSize : Nat}
     (bits : BitVec 128) (r : ManagedReference)
     (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe true false))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize true false))) body pc frame
       (.reference r :: .scalar (.v128 bits) :: rest) memory = do
       let stored ← storeValue memory r (.v128 bits)
       return .next (pc + 1) rest frame stored := by
@@ -369,9 +388,10 @@ theorem step_call_vector128LoadAt_readOnly_eq {method : Extraction.MethodRef}
 
 /-- The store call on defined vector bits uses the checked transfer. -/
 theorem step_call_vector128Store_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe true false)))
+      some (.memory (.vectorUnsafe .vector128 elementSize true false)))
     (bits : BitVec 128) (r : ManagedReference)
     (rest : List Value) :
     step body (.call method {}) pc args frame
@@ -383,10 +403,12 @@ theorem step_call_vector128Store_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128Store_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128Store_snapshot_eq
+    {elementSize : Nat}
     (bytes : List (BitVec 8 × Bool))
     (r : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe true false))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize true false))) body pc frame
       (.reference r :: .scalar (.snapshot .vector128 bytes) :: rest) memory = do
       let stored ← storeValue memory r (.snapshot .vector128 bytes)
       return .next (pc + 1) rest frame stored := by
@@ -396,9 +418,10 @@ theorem step_call_vector128Store_eq {method : Extraction.MethodRef}
 
 /-- The store call on a vector snapshot uses the checked transfer. -/
 theorem step_call_vector128Store_snapshot_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe true false)))
+      some (.memory (.vectorUnsafe .vector128 elementSize true false)))
     (bytes : List (BitVec 8 × Bool))
     (r : ManagedReference) (rest : List Value) :
     step body (.call method {}) pc args frame
@@ -410,13 +433,16 @@ theorem step_call_vector128Store_snapshot_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128Store_snapshot_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128StoreAt_eq
+    {elementSize : Nat}
     (offset : CIL.W64) (bits : BitVec 128)
     (r : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe true true))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize true true))) body pc frame
       (.scalar (.i64 offset) :: .reference r :: .scalar (.v128 bits) :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let stored ← storeValue memory (.address moved) (.v128 bits)
       return .next (pc + 1) rest frame stored := by
   memory_step_proof
@@ -425,15 +451,17 @@ theorem step_call_vector128Store_snapshot_eq {method : Extraction.MethodRef}
 
 /-- The offset store call on defined vector bits uses the checked transfer. -/
 theorem step_call_vector128StoreAt_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe true true)))
+      some (.memory (.vectorUnsafe .vector128 elementSize true true)))
     (offset : CIL.W64) (bits : BitVec 128)
     (r : ManagedReference) (rest : List Value) :
     step body (.call method {}) pc args frame
       (.scalar (.i64 offset) :: .reference r :: .scalar (.v128 bits) :: rest) memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let stored ← storeValue memory (.address moved) (.v128 bits)
       return .next (pc + 1) rest frame stored := by
   rw [step_call_model body pc args frame memory link found rfl]
@@ -441,14 +469,17 @@ theorem step_call_vector128StoreAt_eq {method : Extraction.MethodRef}
 
 #print axioms step_call_vector128StoreAt_eq
 
+/-- The resolved vector transfer retains the checked memory operation's result. -/
 @[cil_step high] private theorem step_memory_vector128StoreAt_snapshot_eq
+    {elementSize : Nat}
     (offset : CIL.W64)
     (bytes : List (BitVec 8 × Bool)) (r : ManagedReference) (rest : List Value) :
-    modelStep (some (.memory (.vector128Unsafe true true))) body pc frame
+    modelStep (some (.memory (.vectorUnsafe .vector128 elementSize true true))) body pc frame
       (.scalar (.i64 offset) :: .reference r :: .scalar (.snapshot .vector128 bytes) :: rest)
       memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let stored ← storeValue memory (.address moved) (.snapshot .vector128 bytes)
       return .next (pc + 1) rest frame stored := by
   memory_step_proof
@@ -457,22 +488,288 @@ theorem step_call_vector128StoreAt_eq {method : Extraction.MethodRef}
 
 /-- The offset store call on a vector snapshot uses the checked transfer. -/
 theorem step_call_vector128StoreAt_snapshot_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
     (link : body.linkAt pc = none)
     (found : Extraction.runtimeModel body.environment .call method =
-      some (.memory (.vector128Unsafe true true)))
+      some (.memory (.vectorUnsafe .vector128 elementSize true true)))
     (offset : CIL.W64)
     (bytes : List (BitVec 8 × Bool)) (r : ManagedReference) (rest : List Value) :
     step body (.call method {}) pc args frame
       (.scalar (.i64 offset) :: .reference r :: .scalar (.snapshot .vector128 bytes) :: rest)
       memory = do
       let address ← referenceAt r
-      let moved ← checkedAt r 0 (add memory address 1 (BitVec.ofInt 64 (offset.toNat : Int)))
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
       let stored ← storeValue memory (.address moved) (.snapshot .vector128 bytes)
       return .next (pc + 1) rest frame stored := by
   rw [step_call_model body pc args frame memory link found rfl]
   apply step_memory_vector128StoreAt_snapshot_eq
 
 #print axioms step_call_vector128StoreAt_snapshot_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256Load_eq
+    {elementSize : Nat}
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize false false))) body pc frame
+      (.reference r :: rest) memory = do
+      let value ← loadValue memory r 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+#print axioms step_memory_vector256Load_eq
+
+/-- The load call on a writable reference uses the checked transfer. -/
+theorem step_call_vector256Load_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize false false)))
+    (r : ManagedReference) (rest : List Value) :
+    step body (.call method {}) pc args frame (.reference r :: rest)
+      memory = do
+      let value ← loadValue memory r 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256Load_eq
+
+#print axioms step_call_vector256Load_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256Load_readOnly_eq
+    {elementSize : Nat}
+    (r : ManagedReference)
+    (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize false false))) body pc frame
+      (.readOnlyReference r :: rest) memory = do
+      let value ← loadValue memory r 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+#print axioms step_memory_vector256Load_readOnly_eq
+
+/-- The load call on a readonly reference uses the checked transfer. -/
+theorem step_call_vector256Load_readOnly_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize false false)))
+    (r : ManagedReference)
+    (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.readOnlyReference r :: rest) memory = do
+      let value ← loadValue memory r 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256Load_readOnly_eq
+
+#print axioms step_call_vector256Load_readOnly_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256LoadAt_eq
+    {elementSize : Nat}
+    (offset : CIL.W64) (r : ManagedReference)
+    (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize false true))) body pc frame
+      (.scalar (.i64 offset) :: .reference r :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let value ← loadValue memory (.address moved) 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+#print axioms step_memory_vector256LoadAt_eq
+
+/-- The offset load call on a writable reference uses the checked transfer. -/
+theorem step_call_vector256LoadAt_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize false true)))
+    (offset : CIL.W64) (r : ManagedReference)
+    (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.scalar (.i64 offset) :: .reference r :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let value ← loadValue memory (.address moved) 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256LoadAt_eq
+
+#print axioms step_call_vector256LoadAt_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256LoadAt_readOnly_eq
+    {elementSize : Nat}
+    (offset : CIL.W64)
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize false true))) body pc frame
+      (.scalar (.i64 offset) :: .readOnlyReference r :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let value ← loadValue memory (.address moved) 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+
+#print axioms step_memory_vector256LoadAt_readOnly_eq
+
+/-- The offset load call on a readonly reference uses the checked transfer. -/
+theorem step_call_vector256LoadAt_readOnly_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize false true)))
+    (offset : CIL.W64)
+    (r : ManagedReference) (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.scalar (.i64 offset) :: .readOnlyReference r :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let value ← loadValue memory (.address moved) 32
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256LoadAt_readOnly_eq
+
+#print axioms step_call_vector256LoadAt_readOnly_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256Store_eq
+    {elementSize : Nat}
+    (bits : BitVec 256) (r : ManagedReference)
+    (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize true false))) body pc frame
+      (.reference r :: .scalar (.v256 bits) :: rest) memory = do
+      let stored ← storeValue memory r (.v256 bits)
+      return .next (pc + 1) rest frame stored := by
+  memory_step_proof
+
+#print axioms step_memory_vector256Store_eq
+
+/-- The store call on defined vector bits uses the checked transfer. -/
+theorem step_call_vector256Store_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize true false)))
+    (bits : BitVec 256) (r : ManagedReference)
+    (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.reference r :: .scalar (.v256 bits) :: rest) memory = do
+      let stored ← storeValue memory r (.v256 bits)
+      return .next (pc + 1) rest frame stored := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256Store_eq
+
+#print axioms step_call_vector256Store_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256Store_snapshot_eq
+    {elementSize : Nat}
+    (bytes : List (BitVec 8 × Bool))
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize true false))) body pc frame
+      (.reference r :: .scalar (.snapshot .vector256 bytes) :: rest) memory = do
+      let stored ← storeValue memory r (.snapshot .vector256 bytes)
+      return .next (pc + 1) rest frame stored := by
+  memory_step_proof
+
+#print axioms step_memory_vector256Store_snapshot_eq
+
+/-- The store call on a vector snapshot uses the checked transfer. -/
+theorem step_call_vector256Store_snapshot_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize true false)))
+    (bytes : List (BitVec 8 × Bool))
+    (r : ManagedReference) (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.reference r :: .scalar (.snapshot .vector256 bytes) :: rest) memory = do
+      let stored ← storeValue memory r (.snapshot .vector256 bytes)
+      return .next (pc + 1) rest frame stored := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256Store_snapshot_eq
+
+#print axioms step_call_vector256Store_snapshot_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256StoreAt_eq
+    {elementSize : Nat}
+    (offset : CIL.W64) (bits : BitVec 256)
+    (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize true true))) body pc frame
+      (.scalar (.i64 offset) :: .reference r :: .scalar (.v256 bits) :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let stored ← storeValue memory (.address moved) (.v256 bits)
+      return .next (pc + 1) rest frame stored := by
+  memory_step_proof
+
+#print axioms step_memory_vector256StoreAt_eq
+
+/-- The offset store call on defined vector bits uses the checked transfer. -/
+theorem step_call_vector256StoreAt_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize true true)))
+    (offset : CIL.W64) (bits : BitVec 256)
+    (r : ManagedReference) (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.scalar (.i64 offset) :: .reference r :: .scalar (.v256 bits) :: rest) memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let stored ← storeValue memory (.address moved) (.v256 bits)
+      return .next (pc + 1) rest frame stored := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256StoreAt_eq
+
+#print axioms step_call_vector256StoreAt_eq
+
+/-- The resolved vector transfer retains the checked memory operation's result. -/
+@[cil_step high] private theorem step_memory_vector256StoreAt_snapshot_eq
+    {elementSize : Nat}
+    (offset : CIL.W64)
+    (bytes : List (BitVec 8 × Bool)) (r : ManagedReference) (rest : List Value) :
+    modelStep (some (.memory (.vectorUnsafe .vector256 elementSize true true))) body pc frame
+      (.scalar (.i64 offset) :: .reference r :: .scalar (.snapshot .vector256 bytes) :: rest)
+      memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let stored ← storeValue memory (.address moved) (.snapshot .vector256 bytes)
+      return .next (pc + 1) rest frame stored := by
+  memory_step_proof
+
+#print axioms step_memory_vector256StoreAt_snapshot_eq
+
+/-- The offset store call on a vector snapshot uses the checked transfer. -/
+theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
+    {elementSize : Nat}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .call method =
+      some (.memory (.vectorUnsafe .vector256 elementSize true true)))
+    (offset : CIL.W64)
+    (bytes : List (BitVec 8 × Bool)) (r : ManagedReference) (rest : List Value) :
+    step body (.call method {}) pc args frame
+      (.scalar (.i64 offset) :: .reference r :: .scalar (.snapshot .vector256 bytes) :: rest)
+      memory = do
+      let address ← referenceAt r
+      let moved ← checkedAt r 0
+        (add memory address elementSize (BitVec.ofInt 64 (offset.toNat : Int)))
+      let stored ← storeValue memory (.address moved) (.snapshot .vector256 bytes)
+      return .next (pc + 1) rest frame stored := by
+  rw [step_call_model body pc args frame memory link found rfl]
+  apply step_memory_vector256StoreAt_snapshot_eq
+
+#print axioms step_call_vector256StoreAt_snapshot_eq
 
 -- References, pointer arithmetic and bit casts.
 @[cil_step high] theorem step_memory_asRef_eq (r : ManagedReference) (rest : List Value) :

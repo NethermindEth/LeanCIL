@@ -15,7 +15,7 @@ Values are modelled as bit patterns with lane zero in the least-significant bits
 
 | Family | Extractable operations |
 | --- | --- |
-| [Portable vectors](#portable-vector-operations) | Selected integer arithmetic, bitwise/equality operators, lane comparisons, construction (including from a byte span), unaligned `Vector128<byte>` loads and stores through a reference, extraction, reductions, arithmetic shifts and bit reinterpretation |
+| [Portable vectors](#portable-vector-operations) | Selected integer arithmetic, bitwise/equality operators, lane comparisons, construction (including from a byte span), typed unaligned `Vector128<T>` / `Vector256<T>` loads and stores through a reference, extraction, reductions, arithmetic shifts and bit reinterpretation |
 | [SSE](#sse) | `Sse2.ShiftLeftLogical128BitLane`, widening even-lane `Sse2.Multiply`, `Ssse3.AlignRight`, `Ssse3.Shuffle`; SSE4.1/4.2 getters only |
 | [AVX](#avx) | Selected `MoveMask`, `Blend`, `TestZ` overloads |
 | [AVX2](#avx2) | `Permute4x64`, byte `Shuffle`, `Blend`, `Add`, `CompareEqual`, `CompareGreaterThan`, widening even-lane `Multiply`, bitwise operations, logical shifts |
@@ -53,16 +53,22 @@ the model's semantics and makes no claim about how a JIT implements them.
 | `Vector128.CreateScalarUnsafe` (128-bit only) | One `ulong` | Put the value in the low lane; the upper lane is unspecified, and only `GetElement(0)`, `As*` and the AVX2 shift counts may read the result (see [SOUNDNESS](SOUNDNESS-RUNTIME.md#runtime-assumptions)) |
 | `Vector512.Create` (512-bit only) | Two `V256<ulong>` | Concatenate, first operand in the low half |
 | `Vector128.Create<byte>`, `Vector256.Create<byte>` | One `ReadOnlySpan<byte>` | Read the first 16/32 bytes; a shorter span throws `ArgumentOutOfRangeException`. Shares the `MemoryMarshal.Read` model ([opcodes](OPCODES.md)), including its bounds, initialization and lifetime checks |
-| `Vector128.LoadUnsafe<byte>`, `Vector128.StoreUnsafe<byte>` (128-bit only) | `ref byte`, optionally a `nuint` element offset; the store takes the `V128<byte>` first | `Unsafe.Add` by the offset, then the 16-byte `Unsafe.ReadUnaligned` or `WriteUnaligned` of the vector. There is no span bound, but the checked interpreter applies the reference's allocation bounds, initialization, lifetime and write-authority checks. `CIL.Safety.vector128LoadAt_eq_add_load128` and `vector128StoreAt_eq_add_store128` prove each offset form equals the add followed by the existing transfer |
+| `Vector128.LoadUnsafe<T>` / `StoreUnsafe<T>`, `Vector256.LoadUnsafe<T>` / `StoreUnsafe<T>` | `T = byte`, `int`, `uint`, `long`, `ulong`; `ref T`, optionally a `nuint` element offset; stores take the vector first | Checked 16/32-byte transfer after `Unsafe.Add<T>`. Offsets scale by the element size with 64-bit native wrapping. Allocation bounds, lifetime, initialization masks and write authority are preserved. The `vector128LoadAt_eq_add_load128` / `vector256LoadAt_eq_add_load256` and corresponding store lemmas prove equivalence to the existing checked operations. `vector128LoadAt_readOnly_eq_add_load128` and `vector256LoadAt_readOnly_eq_add_load256` cover readonly sources |
 | `Vector128.ShiftRightArithmetic`, `Vector256.ShiftRightArithmetic` | Vector of `long` and `int` count | Signed 64-bit lane shifts; count modulo 64 |
 | `Vector128.ExtractMostSignificantBits<ulong>`, `Vector256.ExtractMostSignificantBits<ulong>` | Vector of `ulong` | Return a `uint` containing the two/four lane sign bits |
 | `Vector128.Sum<ulong>`, `Vector256.Sum<ulong>` | Vector of `ulong` | Wrapping sum of the 64-bit lanes |
 | `AsByte`, `AsUInt32`, `AsInt64`, `AsDouble`, `AsUInt64`, `AsInt32`, `AsSingle` on `Vector128` / `Vector256` | Source element type is `ulong`, `byte`, `uint`, `long`, `int` or `float`; target is the named type | Preserve the bit pattern. The extractor does not accept `double` as a source for these casts |
 
-A `CreateScalarUnsafe` or `GetElement` call keeps its `call`, which runs the vector operation the
-runtime model table gives its method reference; every other row is emitted as its operation.
+`CreateScalarUnsafe`, `GetElement`, `LoadUnsafe<T>` and `StoreUnsafe<T>` retain their `call`
+instruction. The runtime model table resolves each method reference to its operation.
 
-No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. There is no Vector64 support, Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and `Vector128<byte>` `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and the other element types of `LoadUnsafe`/`StoreUnsafe` are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
+No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. There is no Vector64 support, Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
+
+The managed-reference `LoadUnsafe` and `StoreUnsafe` overloads require neither vector alignment nor natural element alignment.
+The .NET implementations in [Vector128](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector128.cs) and [Vector256](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector256.cs) use `Unsafe.ReadUnaligned` and `Unsafe.WriteUnaligned`, with `Unsafe.Add<T>` for element offsets.
+The caller must supply valid storage for all 16 or 32 bytes; these APIs do not perform bounds checks.
+LeanCIL checks that obligation in its memory model, without claiming that an invalid CLR access throws the model's fault.
+These operations provide no atomicity guarantee; the model assumes the storage is not concurrently mutated.
 
 ## SSE
 

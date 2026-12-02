@@ -1274,19 +1274,21 @@ private theorem displaceReference_below {limit : Nat} {memory : Memory}
       exact provenance ▸ bound
 #print axioms displaceReference_below
 
-/-- Unaligned `Vector128` byte loads and stores, with or without an offset, transfer through the
-    renamed reference. -/
-private theorem Memory.Renamed.vector128UnsafeInstructionResult {mapping : AllocationRenaming}
+/-- Unsafe vector transfers preserve their outcomes when allocation identities are renamed. -/
+private theorem Memory.Renamed.vectorUnsafeInstructionResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (store offset : Bool)
+    (related : Memory.Renamed mapping scopes source target)
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) (store offset : Bool)
     (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
-    (observable : SuccessOrThrow (vector128UnsafeInstruction store offset stack source)) :
+    (observable : SuccessOrThrow
+      (vectorUnsafeInstruction width elementSize store offset stack source)) :
     ResultRenamed mapping
       (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
         right.2 = left.2.map (indices.value mapping))
-      (vector128UnsafeInstruction store offset stack source)
-      (vector128UnsafeInstruction store offset (stack.map (indices.value mapping)) target) := by
-  unfold vector128UnsafeInstruction at observable ⊢
+      (vectorUnsafeInstruction width elementSize store offset stack source)
+      (vectorUnsafeInstruction width elementSize store offset
+        (stack.map (indices.value mapping)) target) := by
+  unfold vectorUnsafeInstruction at observable ⊢
   split at observable
   all_goals try simp only [List.map_cons, LocalIndexMap.value]
   all_goals try solve | repeat first | contradiction | cases observable | split at observable
@@ -1307,7 +1309,7 @@ private theorem Memory.Renamed.vector128UnsafeInstructionResult {mapping : Alloc
     | (apply (related.storeValue _ (by assumption) _).bind
        intro first second memoryRelated
        exact .ok ⟨memoryRelated, rfl⟩)
-#print axioms Memory.Renamed.vector128UnsafeInstructionResult
+#print axioms Memory.Renamed.vectorUnsafeInstructionResult
 
 /-- A static span keeps the allocation identity of its base under renaming. -/
 private theorem Memory.Renamed.staticSpanInstructionResult {mapping : AllocationRenaming}
@@ -1368,7 +1370,7 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
     split at observable <;> first
       | with_reducible exact related.referenceAddInstructionResult _ _ _ bounds observable
       | with_reducible exact related.pointerTransferInstructionResult _ _ _ _ bounds observable
-      | with_reducible exact related.vector128UnsafeInstructionResult _ _ _ bounds observable
+      | with_reducible exact related.vectorUnsafeInstructionResult _ _ _ _ _ bounds observable
       | with_reducible exact related.binaryTransferInstructionResult _ _ _ _ _ _ bounds observable
       | with_reducible exact related.singleSpanInstructionResult _ _ _ bounds observable
       | with_reducible exact related.viewObservationInstructionResult _ _ bounds observable

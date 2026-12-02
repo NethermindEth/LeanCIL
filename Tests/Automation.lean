@@ -625,6 +625,19 @@ theorem load128_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
   · cil_checked_step [loaded]
   · rfl
 
+-- A typed unsafe load steps to the literal transfer width, so a width-16 load fact applies.
+open CIL.Safety in
+theorem vectorLoad_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
+    (source : ManagedReference) (value : BitVec 128)
+    (loaded : loadValue memory source 16 = .ok (.v128 value)) :
+    ∃ stack, modelStep (some (.memory (.vectorUnsafe .vector128 4 false false))) body 0 frame
+      [.reference source] memory =
+      .ok (.next 1 stack frame memory) ∧ stack = [.scalar (.v128 value)] := by
+  refine ⟨?_, ?_, ?_⟩
+  rotate_left
+  · cil_checked_step [loaded]
+  · rfl
+
 open CIL.Safety in
 theorem add_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
     (base result : Reference) (offset : CIL.W32)
@@ -877,6 +890,8 @@ theorem literal_stack_cleanup (program : CIL.Program) (frame : Frame) (memory : 
 #guard_msgs in #print axioms asRef_fact_stack
 /-- info: 'Tests.Automation.load128_fact_stack' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms load128_fact_stack
+/-- info: 'Tests.Automation.vectorLoad_fact_stack' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms vectorLoad_fact_stack
 /-- info: 'Tests.Automation.add_fact_stack' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms add_fact_stack
 /-- info: 'Tests.Automation.add_symbolic_reference' depends on axioms: [propext, Quot.sound] -/

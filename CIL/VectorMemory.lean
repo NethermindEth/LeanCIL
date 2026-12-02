@@ -83,6 +83,16 @@ inductive ViewObservation where
   | spanEmpty | spanPinnable | arrayData
   deriving DecidableEq, Repr
 
+/-- Vector widths admitted by portable unsafe loads and stores. -/
+inductive UnsafeVectorWidth where
+  | vector128 | vector256
+  deriving DecidableEq, Repr
+
+/-- The complete byte extent of an unsafe vector transfer. -/
+def UnsafeVectorWidth.bytes : UnsafeVectorWidth → Nat
+  | .vector128 => 16
+  | .vector256 => 32
+
 /-- Exact memory calls and object opcodes supported by the reachable vector
     bodies. Widths and signedness are fixed by the validated overload. -/
 inductive MemoryOp where
@@ -105,10 +115,9 @@ inductive MemoryOp where
   | divRemOut (width : Nat)
   | copyBlock (alignment : Nat) | initBlock (alignment : Nat)
   | load128 | load256 | load512 | store128 | store256 | store512
-  /-- `Vector128.LoadUnsafe` or `StoreUnsafe` on bytes: an unsigned native byte offset, when
-      present, displaces the reference as `Unsafe.Add` does, then sixteen bytes move as in
-      `load128` or `store128`. The store takes its vector below the reference. -/
-  | vector128Unsafe (store offset : Bool)
+  /-- An unsigned native element offset displaces the reference before a checked vector transfer.
+      The store takes its vector below the reference. -/
+  | vectorUnsafe (width : UnsafeVectorWidth) (elementSize : Nat) (store offset : Bool)
   | asRef | add (sizeBytes : Nat) (signed : Bool)
   /-- The target-minus-origin byte displacement within one live allocation. -/
   | byteOffset
@@ -163,7 +172,7 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .throwIfNull | .zeroGuard .. => 2
   | .comparisonGuard .. => 3
   | .pointerTransfer _ _ store => if store then 2 else 1
-  | .vector128Unsafe store offset => (if store then 2 else 1) + (if offset then 1 else 0)
+  | .vectorUnsafe _ _ store offset => (if store then 2 else 1) + (if offset then 1 else 0)
   | .bigMul64 _ | .divRemOut _ | .copyBlock _ | .initBlock _ => 3
   | .spanSlice explicitLength => if explicitLength then 3 else 2
   | .spanFromReference .. | .byteOffset => 2

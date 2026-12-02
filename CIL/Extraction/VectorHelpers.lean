@@ -1,7 +1,7 @@
 import CIL.Extraction.ModelTable
 import CIL.Extraction.TransferKinds
 
-/-! Runtime models for portable vector construction, lane counts, equality and byte transfers. -/
+/-! Runtime models for portable vector construction, lane counts, equality and typed transfers. -/
 
 namespace CIL.Extraction
 
@@ -12,7 +12,7 @@ private inductive VectorMember where
   | span (width : Nat)
   | equal (width : Nat)
   | laneCount (width : Nat)
-  | transfer (store offset : Bool)
+  | transfer (width : UnsafeVectorWidth) (store offset : Bool)
 
 /-- The helper class or vector constructor, and its unscoped metadata spelling. -/
 private def vectorOwnerName (width : Nat) := s!"System.Runtime.Intrinsics.Vector{width}"
@@ -53,22 +53,30 @@ private def VectorMember.signature (member : VectorMember) (element : VectorOper
   | .equal width =>
     (primitiveOperand .boolean, List.replicate 2 (vectorOperand width element))
   | .laneCount _ => (primitiveOperand .int32, [])
-  | .transfer store offset =>
-    let vector := vectorOperand 128 element
+  | .transfer width store offset =>
+    let vector := vectorOperand (width.bytes * 8) element
     let address := (TypeExpr.byref element.1, element.2 ++ "&")
     let tail := if offset then [primitiveOperand .uintPtr] else []
     (if store then (.void, "System.Void") else vector,
       (if store then [vector, address] else [address]) ++ tail)
 
+/-- The byte extent of an admitted integer vector element. -/
+private def vectorElementSize : PrimitiveType → Option Nat
+  | .byte => some 1
+  | .int32 | .uint32 => some 4
+  | .int64 | .uint64 => some 8
+  | _ => none
+
 /-- The lane count of an admitted integer element in a fixed-width vector. -/
 private def vectorCount (width : Nat) (owner : TypeExpr) : Option W32 := do
   let .apply _ (.primitive element) := owner | none
-  let bits ← match element with
-    | .byte => some 8
-    | .int32 | .uint32 => some 32
-    | .int64 | .uint64 => some 64
-    | _ => none
-  return BitVec.ofNat 32 (width / bits)
+  let bytes ← vectorElementSize element
+  return BitVec.ofNat 32 (width / (8 * bytes))
+
+/-- The element stride of a closed unsafe vector helper. -/
+private def transferElementSize (method : MethodRef) : Option Nat := do
+  let [.primitive element] := method.methodArguments | none
+  vectorElementSize element
 
 /-- The checked operation or fixed lane count for this overload. -/
 private def VectorMember.model (reader : CallLayouts) (method : MethodRef) :
@@ -80,15 +88,20 @@ private def VectorMember.model (reader : CallLayouts) (method : MethodRef) :
       .memory (.marshalRead kind false)
   | .equal width => some (.intrinsic (.vector (.equalsAll width)) 2)
   | .laneCount width => (vectorCount width method.owner).map .constant
-  | .transfer store offset => some (.memory (.vector128Unsafe store offset))
+  | .transfer width store offset => (transferElementSize method).map fun size =>
+      .memory (.vectorUnsafe width size store offset)
 
-/-- The element of a concrete vector member, or the byte of a generic helper. -/
+/-- The admitted element of a closed vector member, or byte for span construction. -/
 private def VectorMember.element (member : VectorMember) (method : MethodRef) :
     Option VectorOperand :=
   match member with
   | .equal _ | .laneCount _ => do
     guard (integerVectorWidth method.owner).isSome
     let .apply _ (.primitive element) := method.owner | none
+    return primitiveOperand element
+  | .transfer .. => do
+    let [.primitive element] := method.methodArguments | none
+    guard (vectorElementSize element).isSome
     return primitiveOperand element
   | _ => some (primitiveOperand .byte)
 
@@ -135,13 +148,19 @@ private def createSlot (width : Nat) : ModelEntry :=
   vectorSlot width name!"Create" "Create"
     [.create width 64 1, .create width 64 (width / 64), .create width 32 (width / 32), .span width]
 
-/-- The declarations for portable construction, lane counts, equality and byte transfers. -/
+/-- The declarations for portable construction, lane counts, equality and typed transfers. -/
 def vectorHelperEntries : List ModelEntry :=
   [createSlot 128, createSlot 256, vectorSlot 512 name!"Create" "Create" [.combine],
    vectorSlot 128 name!"get_Count" "get_Count" [.laneCount 128] true,
    vectorSlot 256 name!"get_Count" "get_Count" [.laneCount 256] true,
-   vectorSlot 128 name!"LoadUnsafe" "LoadUnsafe" [.transfer false false, .transfer false true],
-   vectorSlot 128 name!"StoreUnsafe" "StoreUnsafe" [.transfer true false, .transfer true true]] ++
+   vectorSlot 128 name!"LoadUnsafe" "LoadUnsafe"
+     [.transfer .vector128 false false, .transfer .vector128 false true],
+   vectorSlot 128 name!"StoreUnsafe" "StoreUnsafe"
+     [.transfer .vector128 true false, .transfer .vector128 true true],
+   vectorSlot 256 name!"LoadUnsafe" "LoadUnsafe"
+     [.transfer .vector256 false false, .transfer .vector256 false true],
+   vectorSlot 256 name!"StoreUnsafe" "StoreUnsafe"
+     [.transfer .vector256 true false, .transfer .vector256 true true]] ++
   [128, 256, 512].map (fun width =>
     vectorSlot width name!"op_Equality" "op_Equality" [.equal width] true)
 
@@ -167,7 +186,8 @@ theorem vectorHelperEntries_yields {property : RuntimeModel → Prop}
   intro entry listed
   simp only [vectorHelperEntries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
     List.mem_map] at listed
-  rcases listed with (rfl | rfl | rfl | rfl | rfl | rfl | rfl) | ⟨_, _, rfl⟩ <;> apply slot
+  rcases listed with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
+    ⟨_, _, rfl⟩ <;> apply slot
 
 #print axioms vectorHelperEntries_yields
 

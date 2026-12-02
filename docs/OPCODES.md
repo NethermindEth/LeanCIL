@@ -499,7 +499,7 @@ or modifying memory. Successful transfers preserve snapshot initialization masks
 the checked model's bounds, lifetime and authority requirements. `Vector128.Create<byte>` and
 `Vector256.Create<byte>` over a `ReadOnlySpan<byte>` retain the call and run the same checked
 `Read` of the vector. The table also resolves scalar vector construction, whole-vector
-equality and the byte-reference overloads of `Vector128.LoadUnsafe` and `Vector128.StoreUnsafe`.
+equality and typed `Vector128` / `Vector256` `LoadUnsafe` and `StoreUnsafe` overloads.
 
 A collection-expression property such as `static ReadOnlySpan<uint> Table => [...]` compiles to
 `ldtoken <field>; call RuntimeHelpers::CreateSpan<uint>` over a static data field (`ldsflda`
