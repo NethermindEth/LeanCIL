@@ -40,6 +40,7 @@ var cases = new[]
     new PoolCase("EarlyReturn", "[.scalar (.i32 3), .scalar (.i32 0)]",
         ".ok [.scalar (.i32 23)]", 0, "[23 :: List.replicate 15 93]"),
     new PoolCase("ForgotToReturn", "[.scalar (.i32 3)]", ".ok [.scalar (.i32 41)]", 1, "[41 :: List.replicate 15 93]"),
+    new PoolCase("RentFromField", "[.scalar (.i32 3)]", ".ok [.scalar (.i32 16)]", 0, "[List.replicate 16 93]"),
     new PoolCase("NestedFinally", "[.scalar (.i32 3), .scalar (.i32 3)]",
         ".ok []", 0, "[List.replicate 16 0, List.replicate 16 0]"),
     new PoolCase("NestedFinally", "[.scalar (.i32 3), .scalar (.i32 (-1))]",
@@ -76,6 +77,17 @@ foreach (var group in cases.GroupBy(sample => sample.Method))
         () => Console.WriteLine($"PASS compiled pool cleanup: {group.Key}"));
 }
 pending.Flush();
+// The outline walk takes a pool call's model before it would resolve the call as a virtual target.
+var outlined = Path.Combine(root, "Outline", "ForgotToReturn");
+Run(Extract("extract", assembly, "Examples", methods["ForgotToReturn"].FullName, outlined, "scalar"));
+var outline = Path.Combine(root, "Outline", "ForgotToReturnProof.lean");
+File.Delete(outline);
+var started = Execute(["dotnet", ExtractorPath, "new-proof", outlined, outline]);
+if (started.Code != 0 || !File.Exists(outline))
+{
+    throw new InvalidOperationException("new-proof did not outline ForgotToReturn: " + started.Output);
+}
+Console.WriteLine("PASS new-proof outlines a pooled method");
 foreach (var (name, member) in new[]
     { ("ReferenceElements", "get_Shared"), ("FloatingElements", "get_Shared"), ("CustomPool", "Create") })
 {
@@ -158,7 +170,8 @@ partial class Program
         var normal = fixture.GetMethod("FinallyReturns")!;
         if ((int)normal.Invoke(null, [3, 1])! != 37 ||
             (int)fixture.GetMethod("EarlyReturn")!.Invoke(null, [3, true])! != 3 ||
-            (int)fixture.GetMethod("EarlyReturn")!.Invoke(null, [3, false])! != 23)
+            (int)fixture.GetMethod("EarlyReturn")!.Invoke(null, [3, false])! != 23 ||
+            (int)fixture.GetMethod("RentFromField")!.Invoke(null, [3])! != 16)
         {
             throw new InvalidOperationException("Host pool results differ from the compiled proof cases");
         }

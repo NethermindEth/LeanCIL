@@ -65,6 +65,15 @@ public static class ArrayPooling
         return buffer[0];
     }
 
+    public static int RentFromField(int minimumLength)
+    {
+        var holder = new PoolHolder { Pool = ArrayPool<byte>.Shared };
+        var buffer = holder.Pool.Rent(minimumLength);
+        var capacity = buffer.Length;
+        holder.Pool.Return(buffer);
+        return capacity;
+    }
+
     public static void ReturnTwice(int minimumLength)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(minimumLength);
@@ -145,4 +154,10 @@ public static class ArrayPooling
     {
         return ArrayPool<byte>.Create().Rent(length);
     }
+}
+
+/// <summary>A class holding a shared pool in an instance field, stored and loaded around each call.</summary>
+public sealed class PoolHolder
+{
+    public ArrayPool<byte> Pool = null!;
 }

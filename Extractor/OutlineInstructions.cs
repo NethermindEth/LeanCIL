@@ -64,6 +64,10 @@ internal static class OutlineInstructions
             return;
         var throws = Throws.Analyze(m);
         if (i.OpCode.Code == Code.Constrained) return;
+        if (i.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, i.OpCode.Code))
+        {
+            return;
+        }
         var receiverCall = ObjectTypes.ReceiverCall(i);
         if (!receiverCall &&
             (i.OpCode.Code == Code.Callvirt || i is { OpCode.Code: Code.Call, Previous.OpCode.Code: Code.Constrained }))
@@ -86,10 +90,6 @@ internal static class OutlineInstructions
             return;
         }
         if (callSites.VirtualTargets(i) is not null) return;
-        if (i.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, i.OpCode.Code))
-        {
-            return;
-        }
         if (i.OpCode.Code is Code.Call or Code.Newobj || receiverCall)
         {
             var r = (MethodReference)i.Operand;
