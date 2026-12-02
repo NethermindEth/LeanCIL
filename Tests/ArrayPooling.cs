@@ -32,9 +32,9 @@ var root = At("artifacts/ArrayPooling");
 var cases = new[]
 {
     new PoolCase("FinallyReturns", "[.scalar (.i32 3), .scalar (.i32 1)]",
-        ".ok [.scalar (.i32 37)]", 0, "[List.replicate 16 0]"),
+        ".ok [.scalar (.i32 37)]", 0, "[List.replicate 16 0]", AnyPrior: true),
     new PoolCase("FinallyReturns", "[.scalar (.i32 3), .scalar (.i32 0)]",
-        ".error (.arithmetic .divideByZero)", 0, "[List.replicate 16 0]"),
+        ".error (.arithmetic .divideByZero)", 0, "[List.replicate 16 0]", AnyPrior: true),
     new PoolCase("EarlyReturn", "[.scalar (.i32 3), .scalar (.i32 1)]",
         ".ok [.scalar (.i32 3)]", 0, "[List.replicate 16 93]"),
     new PoolCase("EarlyReturn", "[.scalar (.i32 3), .scalar (.i32 0)]",
@@ -97,13 +97,18 @@ Console.WriteLine("PASS unsupported pool element types and custom pools rejected
 
 partial class Program
 {
+    /// <summary>
+    /// A compiled run from two rentals whose prior bytes are all 93, or arbitrary when <c>AnyPrior</c> is set.
+    /// </summary>
     private sealed record PoolCase(string Method, string Arguments, string Result, int Outstanding, string Bytes,
-        string Element = ".unsigned8");
+        string Element = ".unsigned8", bool AnyPrior = false);
 
     private static string PoolProof(IEnumerable<PoolCase> cases)
     {
-        var statements = cases.Select(sample => $"observe {sample.Arguments} = " +
-            $"({sample.Result}, {sample.Outstanding}, {sample.Bytes})");
+        // Lean skips its whnf cache for terms with a free variable, so arbitrary prior bytes cost about 40 times more.
+        var anyPrior = cases.Any(sample => sample.AnyPrior);
+        var statements = cases.Select(sample => $"observe {(sample.AnyPrior ? "prior" : "(fun _ => 93)")} " +
+            $"{sample.Arguments} = ({sample.Result}, {sample.Outstanding}, {sample.Bytes})");
         return """
             import Extracted
             import CIL.Safety.Execution
@@ -113,8 +118,8 @@ partial class Program
             namespace ExampleProof
             open CIL CIL.Safety
 
-            /-- Two available rentals with excess capacity and nonzero prior contents. -/
-            private def initial : Safety.Memory :=
+            /-- Two available rentals with excess capacity and the given prior contents. -/
+            private def initial (prior : Nat → BitVec 8) : Safety.Memory :=
               { Memory.empty with
                 allocations := fun identity => if identity == 0 then
                   some ⟨.object ⟨.objectConstructor "Fixture" "Pool", []⟩, ⟨0, 8, []⟩, true, [0]⟩
@@ -122,12 +127,12 @@ partial class Program
                 nextIdentity := 1
                 pools := {
                   shared := [(ELEMENT, 0)]
-                  choices := List.replicate 2 ⟨0, 16, .supplied (fun _ => 93), true⟩ } }
+                  choices := List.replicate 2 ⟨0, 16, .supplied prior, true⟩ } }
 
             /-- Observe returned values or the exact fault, outstanding rentals and all rental bytes. -/
-            private def observe (arguments : List Safety.Value) :
+            private def observe (prior : Nat → BitVec 8) (arguments : List Safety.Value) :
                 ExecutionResult (List Safety.Value) × Nat × List (List Nat) :=
-              let result := invokeWithFaultState Extracted.program 1000 0 arguments initial
+              let result := invokeWithFaultState Extracted.program 1000 0 arguments (initial prior)
               let (outcome, memory) : ExecutionResult (List Safety.Value) × Safety.Memory :=
                 match result with
                 | .ok (memory, values) => (.ok values, memory)
@@ -137,9 +142,11 @@ partial class Program
                   (memory.cells lease.identity offset).bits.toNat)
 
             set_option maxRecDepth 32768 in
-            /-- Each exit has the expected result, cleanup obligation count and complete buffer contents. -/
-            theorem correctness :
-            """.Replace("ELEMENT", cases.First().Element, StringComparison.Ordinal) +
+            BUDGET/-- Each exit has the expected result, cleanup obligation count and complete buffer contents. -/
+            theorem correctnessPRIOR :
+            """.Replace("ELEMENT", cases.First().Element, StringComparison.Ordinal)
+                .Replace("BUDGET", anyPrior ? "set_option maxHeartbeats 2000000 in\n" : "", StringComparison.Ordinal)
+                .Replace("PRIOR", anyPrior ? " (prior : Nat → BitVec 8)" : "", StringComparison.Ordinal) +
             "\n    " + string.Join(" ∧\n    ", statements) + " := by\n" +
             "  repeat' constructor\n  all_goals with_unfolding_all rfl\n" +
             "#print axioms correctness\nend ExampleProof\n";
