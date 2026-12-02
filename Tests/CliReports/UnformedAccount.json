@@ -21,7 +21,7 @@
       "module": "Proof",
       "source": {
         "file": "<proof>",
-        "line": 105,
+        "line": 104,
         "column": 2
       },
       "message": "cil_checked_steps took no step: the method or instruction lookup, or the first step, did not close; pass the lookup hypothesis, feature facts or step facts\nmemory : Memory\nsecond : Reference\namount : W64\n⊢ invoke Extracted.program 15 depositBoth\n      [Value.object ManagedReference.null, Value.object (ManagedReference.address second),\n        Value.scalar (CIL.Value.i64 amount)]\n      memory =\n    Except.error\n      { method := depositBoth, instruction := 2, fault := ExecutionFault.thrown CIL.ExceptionType.nullReference }",
@@ -64,28 +64,28 @@
     },
     {
       "file": "<proof>",
-      "line": 90,
+      "line": 89,
       "column": 0,
       "severity": "info",
       "text": "'ExampleProof.depositBoth_holds' depends on axioms: [propext, Quot.sound]"
     },
     {
       "file": "<proof>",
-      "line": 96,
+      "line": 95,
       "column": 0,
       "severity": "info",
       "text": "'ExampleProof.correctness' depends on axioms: [propext, Quot.sound]"
     },
     {
       "file": "<proof>",
-      "line": 107,
+      "line": 106,
       "column": 0,
       "severity": "info",
       "text": "'ExampleProof.first_null_throws' depends on axioms: [propext, sorryAx, Quot.sound]"
     },
     {
       "file": "<proof>",
-      "line": 132,
+      "line": 131,
       "column": 0,
       "severity": "info",
       "text": "'ExampleProof.second_null_throws' depends on axioms: [propext, Quot.sound]"
