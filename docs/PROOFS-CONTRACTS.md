@@ -235,8 +235,8 @@ supplied step facts or snapshots about that memory.
 
 #### Facts the contract form carries
 
-After each store it generates or follows, the contract form restates the context's facts about
-the memory written to at the new memory, each under the name it already has:
+After each store it generates or follows, the contract form restates the following facts at the
+new memory when their conditions hold:
 
 | Fact | Condition |
 | --- | --- |

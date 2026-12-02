@@ -408,6 +408,27 @@ def LoopFacts.all (facts : LoopFacts) : Array Lean.Syntax.Term :=
   facts.core ++ facts.addresses ++ facts.fields ++ facts.cases ++ facts.references
 
 open Lean in
+/-- Return every field name of non-CIL structure `structName` whose projection returns one of
+    `targetHeads`, inspected purely from the environment without elaboration. -/
+def findStructFieldsByHeads (env : Environment) (structName : Name) (targetHeads : Array Name) :
+    Array Name :=
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then #[]
+  else match getStructureInfo? env structName with
+    | none => #[]
+    | some info =>
+      info.fieldNames.filter fun fieldName =>
+        match env.find? (structName ++ fieldName) with
+        | some cinfo =>
+          let rec body : Expr → Expr
+            | .forallE _ _ b _ => body b
+            | .mdata _ e => body e
+            | e => e
+          match (body cinfo.type).getAppFn.constName? with
+          | some head => targetHeads.contains head
+          | none => false
+        | none => false
+
+open Lean in
 /-- Return the first field name of non-CIL structure `structName` whose projection returns
     `targetHead`, inspected purely from the environment without elaboration. -/
 def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : Option Name :=
@@ -415,8 +436,7 @@ def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : 
   else match getStructureInfo? env structName with
     | none => none
     | some info =>
-      if info.fieldNames.size > 8 then none
-      else info.fieldNames.find? fun fieldName =>
+      info.fieldNames.find? fun fieldName =>
         match env.find? (structName ++ fieldName) with
         | some cinfo =>
           let rec body : Expr → Expr

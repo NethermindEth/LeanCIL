@@ -1018,21 +1018,21 @@ elab "cil_well_formed_side" : tactic => withMainContext do
                 (← getMainGoal).assign wf
                 return
           catch _ => pure ()
-        if info.fieldNames.size ≤ 8 && structName.getRoot != `CIL then
-          for fieldName in info.fieldNames do
-            try
-              let proj ← mkProjection declaration.toExpr fieldName
-              let pType := (← instantiateMVars (← inferType proj)).consumeMData
-              if let some #[callMem, _, _] := argumentsOf? pType `CIL.Safety.ValidCall 3 then
-                if ← isDefEq callMem memory then
-                  let wf ← mkAppM `CIL.Safety.ValidCall.wellFormed #[proj]
-                  (← getMainGoal).assign wf
-                  return
-              else if pType.isAppOfArity ``Memory.WellFormed 1 then
-                if ← isDefEq pType.appArg! memory then
-                  (← getMainGoal).assign proj
-                  return
-            catch _ => pure ()
+        for fieldName in findStructFieldsByHeads env structName
+            #[`CIL.Safety.ValidCall, ``Memory.WellFormed] do
+          try
+            let proj ← mkProjection declaration.toExpr fieldName
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[callMem, _, _] := argumentsOf? pType `CIL.Safety.ValidCall 3 then
+              if ← isDefEq callMem memory then
+                let wf ← mkAppM `CIL.Safety.ValidCall.wellFormed #[proj]
+                (← getMainGoal).assign wf
+                return
+            else if pType.isAppOfArity ``Memory.WellFormed 1 then
+              if ← isDefEq pType.appArg! memory then
+                (← getMainGoal).assign proj
+                return
+          catch _ => pure ()
   throwError "No Memory.WellFormed evidence found in local context"
 
 open Lean Elab Tactic Meta in
@@ -1093,16 +1093,15 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       let dt := (← instantiateMVars decl.type).consumeMData
       recordCallerFact decl.userName decl.toExpr dt
       if let .const structName _ := dt.getAppFn then
-        if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-          if let some info := getStructureInfo? env structName then
-            if info.fieldNames.size ≤ 8 then
-              for fieldName in info.fieldNames do
-                try
-                  let proj ← mkProjection decl.toExpr fieldName
-                  let pTy := (← instantiateMVars (← inferType proj)).consumeMData
-                  unless pTy.isForall do
-                    recordCallerFact (← mkFreshUserName `entryWorld) proj pTy
-                catch _ => pure ()
+        for fieldName in findStructFieldsByHeads env structName #[
+            ``StaticWorldValid, ``Memory.WellFormed, `CIL.Safety.ValidCall,
+            `CIL.Safety.EntryMemory] do
+          try
+            let proj ← mkProjection decl.toExpr fieldName
+            let pTy := (← instantiateMVars (← inferType proj)).consumeMData
+            unless pTy.isForall do
+              recordCallerFact (← mkFreshUserName `entryWorld) proj pTy
+          catch _ => pure ()
     let callerWorlds ← callerWorldsRef.get
     if callerWorlds.isEmpty then return
     let some (fnName, formedSrc) ← callerFormedSourceRef.get | return
@@ -1705,40 +1704,45 @@ open Lean Meta in
     a closed concrete list and `some rest` when an abstract list tail remains. -/
 private partial def peelListPrefix (e : Expr) (fuel : Nat := 16) :
     MetaM (Array Expr × Option Expr) := do
-  if fuel == 0 then return (#[], some e)
   let mut cur := e.consumeMData
-  if cur.isAppOf ``List.nil then return (#[], none)
-  if let some #[_, hd, tl] := argumentsOf? cur ``List.cons 3 then
-    let (rest, tail?) ← peelListPrefix tl (fuel - 1)
-    return (#[hd] ++ rest, tail?)
+  let mut acc : Array Expr := #[]
+  while true do
+    if cur.isAppOf ``List.nil then return (acc, none)
+    if let some #[_, hd, tl] := argumentsOf? cur ``List.cons 3 then
+      acc := acc.push hd
+      cur := tl.consumeMData
+    else break
+  if fuel == 0 then return (acc, some cur)
   let curR := (← withTransparency .reducible (whnf cur)).consumeMData
-  if curR.isAppOf ``List.nil then return (#[], none)
+  if curR.isAppOf ``List.nil then return (acc, none)
   if let some #[_, hd, tl] := argumentsOf? curR ``List.cons 3 then
     let (rest, tail?) ← peelListPrefix tl (fuel - 1)
-    return (#[hd] ++ rest, tail?)
+    return (acc.push hd ++ rest, tail?)
   if let some #[_, _, _, _, xs, ys] := argumentsOf? curR ``HAppend.hAppend 6 then
     let (p1, t1?) ← peelListPrefix xs (fuel - 1)
     if t1?.isNone then
       let (p2, t2?) ← peelListPrefix ys (fuel - 1)
-      return (p1 ++ p2, t2?)
-    return (#[], some curR)
+      return (acc ++ p1 ++ p2, t2?)
+    return (acc, some curR)
   if let some #[_, xs, ys] := argumentsOf? curR ``List.append 3 then
     let (p1, t1?) ← peelListPrefix xs (fuel - 1)
     if t1?.isNone then
       let (p2, t2?) ← peelListPrefix ys (fuel - 1)
-      return (p1 ++ p2, t2?)
-    return (#[], some curR)
+      return (acc ++ p1 ++ p2, t2?)
+    return (acc, some curR)
   if let some #[_, _, f, xs] := argumentsOf? curR ``List.map 4 then
     let (p1, t1?) ← peelListPrefix xs (fuel - 1)
     if t1?.isNone then
-      return (p1.map fun x => (mkApp f x).headBeta, none)
-    return (#[], some curR)
+      return (acc ++ p1.map fun x => (mkApp f x).headBeta, none)
+    return (acc, some curR)
   if let .const nm _ := curR.getAppFn then
     if nm.getRoot != `CIL || nm == ``MethodContract.footprint then
       if let some u ← unfoldDefinition? curR then
         let u := u.headBeta.consumeMData
-        if u != curR then return ← peelListPrefix u (fuel - 1)
-  return (#[], some curR)
+        if u != curR then
+          let (rest, tail?) ← peelListPrefix u (fuel - 1)
+          return (acc ++ rest, tail?)
+  return (acc, some curR)
 
 open Lean Meta in
 /-- Build a closed cons-list `Expr` of element type `elemTy` from `items` and optional `tail?`. -/
@@ -1970,29 +1974,62 @@ private partial def collectUnpackedHyps : MetaM (Array (Expr × Expr)) := do
               let projTy ← instantiateMVars (← inferType proj)
               acc ← visit proj projTy (depth - 1) acc
             catch _ => pure ()
-        else if info.fieldNames.contains `setup || info.fieldNames.contains `entryMemory then
+        else if structName.getRoot != `CIL || info.fieldNames.contains `setup ||
+            info.fieldNames.contains `entryMemory then
+          let isRecognizedFieldHead (head : Expr) : Bool :=
+            head.isConstOf ``Eq ||
+            head.isConstOf ``And ||
+            head.isConstOf ``Memory.WellFormed ||
+            head.isConstOf ``CIL.Safety.MemoryBelow ||
+            head.isConstOf `CIL.Safety.AccessBelow ||
+            head.isConstOf ``CIL.Safety.Confined ||
+            head.isConstOf ``CIL.Safety.FrameInvariants ||
+            head.isConstOf `CIL.Safety.ConstructStorage ||
+            head.isConstOf `CIL.Safety.LoopFrame ||
+            head.isConstOf `CIL.Safety.EntryMemory ||
+            head.isConstOf `CIL.Safety.EntryHome ||
+            head.isConstOf `CIL.Safety.NumericEntryHome ||
+            head.isConstOf `CIL.Safety.StaticWorldValid ||
+            head.isConstOf `CIL.Safety.ValidCall ||
+            head.isConstOf `CIL.Safety.WritableHomes ||
+            head.isConstOf `CIL.Safety.CompleteWritableHomes ||
+            head.isConstOf ``CIL.Safety.Apart ||
+            head.isConstOf ``CIL.Safety.WordsDisjoint ||
+            head.isConstOf ``CIL.Safety.Outside ||
+            head.isConstOf ``List.Pairwise ||
+            head.isConstOf ``Ne ||
+            head.isConstOf ``Not ||
+            head.isConstOf ``Or ||
+            head.isConstOf ``LT.lt ||
+            head.isConstOf ``LE.le
           for fieldName in info.fieldNames do
+            -- Filter out unrelated fields (such as `True` padding) using the environment type
+            -- before projecting, so large consumer bundles only project recognized fields.
+            let mayMatch : Bool := match env.find? (structName ++ fieldName) with
+              | some cinfo =>
+                let rec body : Expr → Expr
+                  | .forallE _ _ b _ => body b
+                  | .mdata _ e => body e
+                  | e => e
+                let head := (body cinfo.type).getAppFn
+                if head.isConstOf ``True then false
+                else isRecognizedFieldHead head ||
+                  (structName.getRoot != `CIL &&
+                    match head.constName? with
+                    | some nm => nm.getRoot != `CIL && (getStructureInfo? env nm).isSome
+                    | none => false)
+              | none => false
+            unless mayMatch do continue
             try
               let proj ← mkProjection proof fieldName
               let projTy := (← instantiateMVars (← inferType proj)).consumeMData
               unless projTy.isForall do
                 let head := projTy.getAppFn
-                if head.isConstOf ``Eq ||
-                    head.isConstOf ``And ||
-                    head.isConstOf ``Memory.WellFormed ||
-                    head.isConstOf ``CIL.Safety.MemoryBelow ||
-                    head.isConstOf `CIL.Safety.AccessBelow ||
-                    head.isConstOf ``CIL.Safety.Confined ||
-                    head.isConstOf ``CIL.Safety.FrameInvariants ||
-                    head.isConstOf `CIL.Safety.ConstructStorage ||
-                    head.isConstOf `CIL.Safety.LoopFrame ||
-                    head.isConstOf `CIL.Safety.EntryMemory ||
-                    head.isConstOf `CIL.Safety.EntryHome ||
-                    head.isConstOf `CIL.Safety.NumericEntryHome ||
-                    head.isConstOf `CIL.Safety.StaticWorldValid ||
-                    head.isConstOf `CIL.Safety.ValidCall ||
-                    head.isConstOf `CIL.Safety.WritableHomes ||
-                    head.isConstOf `CIL.Safety.CompleteWritableHomes then
+                if isRecognizedFieldHead head ||
+                    (structName.getRoot != `CIL &&
+                      match head.constName? with
+                      | some nm => nm.getRoot != `CIL && (getStructureInfo? env nm).isSome
+                      | none => false) then
                   acc ← visit proj projTy (depth - 1) acc
             catch _ => pure ()
       else if structName.getRoot != `CIL then

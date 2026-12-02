@@ -1336,6 +1336,10 @@ theorem subtractImpl_non_final_branch_lookup_getter_in_snapshot_mode
 private def namedTable512 : List (BitVec 8) :=
   (List.range 512).map fun i => BitVec.ofNat 8 (i % 256)
 
+/-- One-byte prefix of `namedTable512` placed before the 512-byte read in the getter postcondition
+    to check that candidate selection skips narrower reads instead of stopping at the first one. -/
+private def firstByte : List (BitVec 8) := namedTable512.take 1
+
 private def lookupNamed512Contract (descriptors : List CIL.StaticDescriptor) :
     MethodContract Unit Reference where
   args _ := []
@@ -1344,17 +1348,20 @@ private def lookupNamed512Contract (descriptors : List CIL.StaticDescriptor) :
   footprint _ := []
   post _ _ after r :=
     SpanView.validate ⟨.address r, 512, 1, false⟩ after = .ok () ∧
+    read after r 1 1 = .ok firstByte ∧
     read after r 512 1 = .ok namedTable512 ∧
     StaticWorldValid descriptors after
 
-/-- When a getter's postcondition names a computed byte table `namedTable512` equal to the
-    descriptor's inline bytes, `staticRead` is typed directly against `namedTable512`. -/
+/-- When a getter's postcondition names a narrower prefix read before a computed 512-byte table
+    `namedTable512`, `staticRead` skips the narrower candidate and binds `namedTable512`. -/
 theorem rva512_getter_matches_named_table_without_decide :
     (lookupNamed512Contract [rva512Descriptor]).Holds [rva512SpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
+  guard_hyp staticRead :ₐ read staticMemory staticRef 512 1 = .ok namedTable512
   exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
-    staticSpanValid, staticRead, staticWorld⟩
+    staticSpanValid, read_slice_bytes_zero staticFormed staticRead 1 (by decide) (by decide),
+    staticRead, staticWorld⟩
 
 #print axioms rva512_getter_matches_named_table_without_decide
 
@@ -1413,5 +1420,75 @@ theorem flag_negating_xor_wrapper_substitutes_def_post (memory : Memory) (x : CI
   rfl
 
 #print axioms flag_negating_xor_wrapper_substitutes_def_post
+
+/-! ## Long literal `ValidCall` view lists and large consumer caller bundles -/
+
+/-- Callee requiring a 16-entry literal `ValidCall` input list of the same readable view. -/
+private def sixteenViewReadContract : MethodContract (Reference × CIL.W64) CIL.W64 where
+  args input := [.reference (.address input.1)]
+  results out := [.scalar (.i64 out)]
+  pre input m :=
+    ValidCall m [
+      wideView input.1, wideView input.1, wideView input.1, wideView input.1,
+      wideView input.1, wideView input.1, wideView input.1, wideView input.1,
+      wideView input.1, wideView input.1, wideView input.1, wideView input.1,
+      wideView input.1, wideView input.1, wideView input.1, wideView input.1] [] ∧
+    read m { input.1 with offset := input.1.offset + 8 } 8 1 =
+      .ok (numberBytes input.2.toNat 8)
+  footprint _ := []
+  post input _ _ out := out = input.2
+
+/-- A callee requiring a 16-element literal `ValidCall` list discharges from the caller's single
+    readable view without classifying the terminal `[]` as an abstract tail. -/
+theorem sixteen_view_literal_validCall_discharges_without_tail_witness (memory : Memory)
+    (inRef : Reference) (w : CIL.W64)
+    (valid : ValidCall memory [wideView inRef] [])
+    (wordRead : read memory { inRef with offset := inRef.offset + 8 } 8 1 =
+      .ok (numberBytes w.toNat 8))
+    (hCallee : sixteenViewReadContract.Holds [callOffsetReadMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callOffsetReadMethod, stubCallee] fuel 0 0
+      [.reference (.address inRef)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 w)]) := by
+  cil_contract_steps [hCallee]
+  obtain rfl := call.post
+  rfl
+
+#print axioms sixteen_view_literal_validCall_discharges_without_tail_witness
+
+/-- Consumer caller bundle with nine fields (`valid`, `world`, and seven `True` fields). -/
+private structure LargeCallingBundle (descriptors : List CIL.StaticDescriptor) (m : Memory)
+    (inputs outputs : List ArgumentView) : Prop where
+  valid : ValidCall m inputs outputs
+  world : StaticWorldValid descriptors m
+  pad1 : True
+  pad2 : True
+  pad3 : True
+  pad4 : True
+  pad5 : True
+  pad6 : True
+  pad7 : True
+
+/-- Snapshot stepping and precondition discharge inspect consumer caller bundles with more than
+    eight fields and leave the caller bundle intact through `ret`. -/
+theorem large_nine_field_caller_bundle_steps_and_discharges
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory) (inRef h0 : Reference)
+    (copyBytes : List (BitVec 8))
+    (cond : LargeCallingBundle descriptors caller [pairView inRef] [])
+    (checked : EntryChecked callWithExtraReadableInput [.reference (.address inRef)]
+      ⟨0, [.bytes (.aggregate 16) h0], [h0.allocation], 0, []⟩ caller entered
+      [.aggregate 16] [.bytes (.aggregate 16) h0])
+    (copyRead : read entered h0 16 1 = .ok copyBytes)
+    (hCallee : (extraInputContract descriptors).Holds
+      [callWithExtraReadableInput, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callWithExtraReadableInput, stubCallee] fuel 0 0
+      [.reference (.address inRef)]
+      ⟨0, [.bytes (.aggregate 16) h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i32 1#32)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hCallee]
+  have _ : LargeCallingBundle descriptors caller [pairView inRef] [] := cond
+  obtain rfl := call.post
+  rfl
+
+#print axioms large_nine_field_caller_bundle_steps_and_discharges
 
 end Tests.ContractDischarge

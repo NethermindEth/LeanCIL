@@ -4673,16 +4673,16 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
     recordWorldOrFormed decl.toExpr type
     -- Also unpack bundled `Prop` structures (e.g. `CallingConditions`) and `Checked.entryMemory`.
     if let .const structName _ := type.getAppFn then
-      if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-        if let some info := getStructureInfo? env structName then
-          if info.fieldNames.size ≤ 8 then
-            for fieldName in info.fieldNames do
-              try
-                let proj ← mkProjection decl.toExpr fieldName
-                let projTy := (← instantiateMVars (← inferType proj)).consumeMData
-                unless projTy.isForall do
-                  recordWorldOrFormed proj projTy
-              catch _ => pure ()
+      let fields := findStructFieldsByHeads env structName #[
+        `CIL.Safety.StaticWorldValid, ``Memory.WellFormed, `CIL.Safety.ValidCall,
+        `CIL.Safety.EntryMemory, `CIL.Safety.LoopFrame]
+      for fieldName in fields do
+        try
+          let proj ← mkProjection decl.toExpr fieldName
+          let projTy := (← instantiateMVars (← inferType proj)).consumeMData
+          unless projTy.isForall do
+            recordWorldOrFormed proj projTy
+        catch _ => pure ()
   let some formedExpr ← formedRef.get | return facts
   let worlds ← worldsRef.get
   if worlds.isEmpty then return facts
@@ -4801,72 +4801,83 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
           -- via kernel decision so `staticRead` uses the consumer's named table directly.
           let mut matchedNamed := false
           if env.contains `CIL.Safety.StaticBindingValid.read_of_bytes then
-            let findNamedRead (expr : Expr) : Option Expr :=
-              expr.find? fun sub =>
-                match sub.consumeMData.eq? with
-                | some (_, lhs, rhs) =>
-                  match argumentsOf? lhs.consumeMData ``CIL.Safety.read 4,
-                        argumentsOf? rhs.consumeMData ``Except.ok 3 with
-                  | some _, some #[_, _, tb] =>
-                    let tbC := tb.consumeMData
-                    !tbC.hasFVar && !tbC.hasMVar && !tbC.hasLooseBVars &&
-                      !tbC.isAppOf ``List.cons && !tbC.isAppOf ``List.nil
-                  | _, _ => false
-                | none => false
-            let goalTarget ← instantiateMVars (← getMainTarget)
-            let mut targetRead? := findNamedRead goalTarget
-            if targetRead?.isNone then
-              -- Also inspect folded `MethodContract.Returns` or `MethodContract.post` inside the
-              -- goal's continuation so named byte tables in contract postconditions are found.
-              let findPostIn (expr : Expr) : Option Expr :=
-                expr.find? fun sub =>
-                  let s := sub.consumeMData
-                  s.isAppOf `CIL.Safety.MethodContract.post ||
-                    match s.getAppFn with
-                    | .proj `CIL.Safety.MethodContract _ _ => true
-                    | _ => false
-              let mut postSub? := findPostIn goalTarget
-              if postSub?.isNone then
-                if let some retSub := goalTarget.find? (fun sub =>
-                    sub.consumeMData.isAppOf `CIL.Safety.MethodContract.Returns) then
-                  try
-                    if let some u ← unfoldDefinition? retSub.consumeMData then
-                      postSub? := findPostIn u.headBeta
-                  catch _ => pure ()
-              if let some postSub := postSub? then
-                try
-                  let reducedPost ← reduceContractPostType postSub
-                  targetRead? := findNamedRead reducedPost
-                catch _ => pure ()
-            let targetBytesOpt? : Option Expr ← match targetRead? with
-              | some sub =>
-                match sub.consumeMData.eq? with
-                | some (_, lhs, rhs) =>
+            let collectNamedReads (root : Expr) (acc : Array (Expr × Expr × Expr)) :
+                Array (Expr × Expr × Expr) := Id.run do
+              let mut out := acc
+              let mut visited : Std.HashSet Expr := {}
+              let mut stack : Array Expr := #[root]
+              while !stack.isEmpty do
+                let sub := stack.back!
+                stack := stack.pop
+                if visited.contains sub then continue
+                visited := visited.insert sub
+                let s := sub.consumeMData
+                if let some (_, lhs, rhs) := s.eq? then
                   match argumentsOf? lhs.consumeMData ``CIL.Safety.read 4,
                         argumentsOf? rhs.consumeMData ``Except.ok 3 with
                   | some #[_, _, wExpr, alExpr], some #[_, _, tb] =>
-                    if (← getNatValue? (← whnf wExpr)) == some lenNat &&
-                        (← getNatValue? (← whnf alExpr)) == some 1 then
-                      pure (some tb.consumeMData)
-                    else pure none
-                  | _, _ => pure none
-                | none => pure none
-              | none => pure none
-            if let some targetBytes := targetBytesOpt? then
+                    let tbC := tb.consumeMData
+                    if !tbC.hasFVar && !tbC.hasMVar && !tbC.hasLooseBVars &&
+                        !tbC.isAppOf ``List.cons && !tbC.isAppOf ``List.nil then
+                      unless out.any (fun (w, a, b) =>
+                          w == wExpr && a == alExpr && b == tbC) do
+                        out := out.push (wExpr, alExpr, tbC)
+                  | _, _ => pure ()
+                match s with
+                | .app f a => stack := stack.push a; stack := stack.push f
+                | .lam _ t b _ => stack := stack.push b; stack := stack.push t
+                | .forallE _ t b _ => stack := stack.push b; stack := stack.push t
+                | .letE _ t v b _ =>
+                  stack := stack.push b; stack := stack.push v; stack := stack.push t
+                | .proj _ _ e => stack := stack.push e
+                | _ => pure ()
+              return out
+            let goalTarget ← instantiateMVars (← getMainTarget)
+            let mut candidates := collectNamedReads goalTarget #[]
+            -- Also inspect folded `MethodContract.Returns` or `MethodContract.post` inside the
+            -- goal's continuation so named byte tables in contract postconditions are found.
+            let findPostIn (expr : Expr) : Option Expr :=
+              expr.find? fun sub =>
+                let s := sub.consumeMData
+                s.isAppOf `CIL.Safety.MethodContract.post ||
+                  match s.getAppFn with
+                  | .proj `CIL.Safety.MethodContract _ _ => true
+                  | _ => false
+            let mut postSub? := findPostIn goalTarget
+            if postSub?.isNone then
+              if let some retSub := goalTarget.find? (fun sub =>
+                  sub.consumeMData.isAppOf `CIL.Safety.MethodContract.Returns) then
+                try
+                  if let some u ← unfoldDefinition? retSub.consumeMData then
+                    postSub? := findPostIn u.headBeta
+                catch _ => pure ()
+            if let some postSub := postSub? then
+              try
+                let reducedPost ← reduceContractPostType postSub
+                candidates := collectNamedReads reducedPost candidates
+              catch _ => pure ()
+            for (wExpr, alExpr, targetBytes) in candidates do
+              if wExpr.hasLooseBVars || alExpr.hasLooseBVars then continue
+              let widthOk ← try
+                  pure ((← getNatValue? (← whnf wExpr)) == some lenNat &&
+                    (← getNatValue? (← whnf alExpr)) == some 1)
+                catch _ => pure false
+              unless widthOk do continue
               let sameAsClean := match cleanBytes? with
                 | some cb => cb == targetBytes
                 | none => false
-              unless sameAsClean do
-                let savedNamed ← saveState
-                try
-                  let tbT ← Term.exprToSyntax targetBytes
-                  Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-                    have $staticRead:ident :
-                        CIL.Safety.read $after $ref $lenT 1 = .ok $tbT :=
-                      $(mkCIdent `CIL.Safety.StaticBindingValid.read_of_bytes)
-                        $binding rfl $lenProofT (by decide +kernel)))
-                  matchedNamed := true
-                catch _ => savedNamed.restore
+              if sameAsClean then break
+              let savedNamed ← saveState
+              try
+                let tbT ← Term.exprToSyntax targetBytes
+                Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+                  have $staticRead:ident :
+                      CIL.Safety.read $after $ref $lenT 1 = .ok $tbT :=
+                    $(mkCIdent `CIL.Safety.StaticBindingValid.read_of_bytes)
+                      $binding rfl $lenProofT (by decide +kernel)))
+                matchedNamed := true
+                break
+              catch _ => savedNamed.restore
           unless matchedNamed do
             match cleanBytes? with
             | some bytesExpr =>
