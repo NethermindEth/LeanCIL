@@ -262,6 +262,7 @@ Examples:System.Int32 Examples.ArrayElementReferences::Write(System.Int32[],Syst
 Examples:System.Int32 Examples.ArrayPooling::EarlyReturn(System.Int32,System.Boolean)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.ArrayPooling::FinallyReturns(System.Int32,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.ArrayPooling::ForgotToReturn(System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.ArrayPooling::RentFromField(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.BinarySpans::TryWriteBig(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.BinarySpans::TryWriteLittle(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::Leading32(System.UInt32)	A	A	A	A	A	A	A	A
@@ -1256,6 +1257,7 @@ Examples:System.Void Examples.Objects::SetLimit(Examples.Account,System.UInt32)	
 Examples:System.Void Examples.OutlineCountdown::Clear()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PackedConstructor::.ctor(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PackedConstructor::.ctor(System.UInt64,System.Byte)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.PoolHolder::.ctor()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::.ctor(Examples.ItemPool,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::set_IsRented(System.Boolean)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::set_Payload(System.Int64)	A	A	A	A	A	A	A	A
