@@ -1061,33 +1061,31 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
       (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
       (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
-  -- Carry `StaticWorldValid` and `ValidCall` hypotheses (including fields of consumer `Prop`
-  -- structures such as `CallingConditions`) across the newly entered frame.
+  -- Carry `StaticWorldValid` hypotheses (including fields of consumer `Prop` structures such as
+  -- `CallingConditions`) across the newly entered frame. `ValidCall` facts are carried via
+  -- `entryBelow` + `entryFormed` (and on demand via `ValidCall.after_enterFrame`).
   withMainContext do
     let some setupDecl := (← getLCtx).findFromUserName? setupId.getId | return
     let setupType := (← instantiateMVars setupDecl.type).consumeMData
     let some (_, lhs, _) := setupType.eq? | return
     let some #[_, _, callerMem] := argumentsOf? lhs ``CIL.Safety.enterFrame 3 | return
     let env ← getEnv
-    let callerFormedRef ← IO.mkRef (none : Option Expr)
     let callerWorldsRef ← IO.mkRef (#[] : Array (Name × Expr × Expr))
-    let callerValidsRef ← IO.mkRef (#[] : Array Expr)
+    let callerFormedSourceRef ← IO.mkRef (none : Option (Name × Expr))
     let recordCallerFact (name : Name) (proof dt : Expr) : MetaM Unit := do
-      if (← callerFormedRef.get).isNone then
-        if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then callerFormedRef.set (some proof)
-        else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedRef.set (some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proof]))
-        else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedRef.set (some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof]))
       if let some #[descriptors, m] := argumentsOf? dt ``StaticWorldValid 2 then
         if ← withNewMCtxDepth (isDefEq m callerMem) then
           callerWorldsRef.modify (·.push (name, descriptors, proof))
-      if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
-        if ← withNewMCtxDepth (isDefEq m callerMem) then
-          callerValidsRef.modify (·.push proof)
+      if (← callerFormedSourceRef.get).isNone then
+        if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (.anonymous, proof))
+        else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (`CIL.Safety.ValidCall.wellFormed, proof))
+        else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (`CIL.Safety.EntryMemory.wellFormed, proof))
     let decls := (← getLCtx).decls.toArray
     for decl? in decls do
       let some decl := decl? | continue
@@ -1105,17 +1103,12 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
                   unless pTy.isForall do
                     recordCallerFact (← mkFreshUserName `entryWorld) proj pTy
                 catch _ => pure ()
-    if env.contains `CIL.Safety.ValidCall.after_enterFrame then
-      for vProof in ← callerValidsRef.get do
-        let saved ← saveState
-        try
-          let carried ← mkAppM `CIL.Safety.ValidCall.after_enterFrame #[vProof, setupDecl.toExpr]
-          let carriedTy ← instantiateMVars (← inferType carried)
-          let nm ← mkFreshUserName `entryValid
-          replaceMainGoal [(← addFact (← getMainGoal) nm carriedTy carried).2]
-        catch _ => saved.restore
-    let some callerFormed ← callerFormedRef.get | return
-    for (wName, descriptors, wProof) in ← callerWorldsRef.get do
+    let callerWorlds ← callerWorldsRef.get
+    if callerWorlds.isEmpty then return
+    let some (fnName, formedSrc) ← callerFormedSourceRef.get | return
+    let callerFormed ← if fnName.isAnonymous then pure formedSrc
+      else mkAppM fnName #[formedSrc]
+    for (wName, descriptors, wProof) in callerWorlds do
       let saved ← saveState
       try
         let proof ← mkAppOptM ``enterFrame_preserves_static_world

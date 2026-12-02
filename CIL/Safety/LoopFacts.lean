@@ -583,9 +583,14 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       for (base, derived, view) in ← validCallArgumentFacts validFact validType do
         candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
       -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`,
-      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`).
+      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`), deduplicated per target
+      -- memory so `enterFrame` does not duplicate an existing `MemoryBelow` edge.
       if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
-        let belowProofs ← typed.filterMapM fun (_, otherTerm, otherType) => do
+        let mut belowProofs : Array (Term × Expr × Option Term) := #[]
+        let pushBelow (arr : Array (Term × Expr × Option Term))
+            (entry : Term × Expr × Option Term) : Array (Term × Expr × Option Term) :=
+          if arr.any (fun (_, after, _) => after == entry.2.1) then arr else arr.push entry
+        for (_, otherTerm, otherType) in typed do
           if let some #[_, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
             if before == memory then
               let formed? := typed.findSome? fun (_, fTerm, fType) =>
@@ -593,12 +598,12 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
                     lastArgument? fType == some after then
                   some fTerm
                 else none
-              return some (otherTerm, after, formed?)
-          if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
+              belowProofs := pushBelow belowProofs (otherTerm, after, formed?)
+          else if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
             if before == memory then
-              return some (← `(($otherTerm).kept), after,
+              belowProofs := pushBelow belowProofs (← `(($otherTerm).kept), after,
                 some (← `(($otherTerm).wellFormed)))
-          if let .const sName _ := otherType.getAppFn then
+          else if let .const sName _ := otherType.getAppFn then
             if sName.getRoot != `CIL && sName != ``Eq && sName != ``And then
               if let some info := getStructureInfo? (← getEnv) sName then
                 if info.fieldNames.contains `entryMemory then
@@ -611,24 +616,25 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
                       if before == memory then
                         let keptExpr ← mkAppM `CIL.Safety.EntryMemory.kept #[eProj]
                         let wfExpr ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[eProj]
-                        return some (← Term.exprToSyntax keptExpr, after,
+                        belowProofs := pushBelow belowProofs (← Term.exprToSyntax keptExpr, after,
                           some (← Term.exprToSyntax wfExpr))
                   catch _ => pure ()
-          if let some (_, elhs, erhs) := otherType.eq? then
-            if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
-              if before == memory then
-                if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
-                  if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
-                    if (← getEnv).contains `CIL.Safety.enterFrame_preserves_caller_memory then
-                      let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
-                        _ _ _ _ _ $otherTerm)
-                      let formed? := typed.findSome? fun (_, fTerm, fType) =>
-                        if fType.isAppOfArity ``Memory.WellFormed 1 &&
-                            lastArgument? fType == some after then
-                          some fTerm
-                        else none
-                      return some (keptTerm, after, formed?)
-          return none
+        if (← getEnv).contains `CIL.Safety.enterFrame_preserves_caller_memory then
+          for (_, otherTerm, otherType) in typed do
+            if let some (_, elhs, erhs) := otherType.eq? then
+              if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
+                if before == memory then
+                  if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
+                    if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                      unless belowProofs.any (fun (_, a, _) => a == after) do
+                        let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
+                          _ _ _ _ _ $otherTerm)
+                        let formed? := typed.findSome? fun (_, fTerm, fType) =>
+                          if fType.isAppOfArity ``Memory.WellFormed 1 &&
+                              lastArgument? fType == some after then
+                            some fTerm
+                          else none
+                        belowProofs := belowProofs.push (keptTerm, after, formed?)
         for (belowTerm, after, formed?) in belowProofs do
           if let some formedTerm := formed? then
             if (← getEnv).contains `CIL.Safety.ValidCall.input_word_step_after_below then
