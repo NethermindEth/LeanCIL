@@ -28,6 +28,11 @@ ECMA-335 treats a nonzero Boolean byte as true. .NET warns that Boolean operatio
 A caller that needs canonical bytes on every rent must establish that property for external contents and all writes that reach reuse, or initialize the exposed range before use.
 Equality between two non-null byrefs is unsupported when either names a returned rental.
 
+For element types outside the model, .NET 11 also uses ordinary array allocation for classes and user-defined structs.
+A fresh or retained-and-cleared `MyPersonalClass[]` contains `null` in every slot. Objects still referenced elsewhere keep their fields.
+A fresh or retained-and-cleared array of a struct, including a `readonly struct`, contains `default(T)` in every slot. Each value-type field takes its default and each reference field is `null`. [C# default values](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/default-values).
+Another borrower of the same shared pool can return its array without clearing it. A wrapper that promises default values on every handoff can initialize the range it exposes.
+
 ## Ownership and cleanup
 
 Each successful Rent adds an obligation to `memory.pools.obligations`.
@@ -41,6 +46,10 @@ Given `balanced : PoolBalanced before after` and `empty : before.pools.obligatio
 A method that deliberately transfers a rental to its caller needs a postcondition describing that transfer instead.
 Omitting Return can still produce a correct value while leaving an outstanding obligation.
 The postcondition checks cleanup on terminating paths.
+
+A value contract can state both the contents at handoff and the result at exit for every possible initial buffer.
+For example, `FinallyReturns` fills the rented span with `37` before reading element zero.
+If a positive-length rent succeeds and the divisor is nonzero, the method returns `37 / divisor` for any initial bytes. Its `finally` returns the rental. [Compiled pooling example](../Examples/Assembly/ArrayPooling.cs).
 
 `Return(array, clearArray: true)` clears the entire capacity when the pool retains the array.
 The call narrows `clearArray` to a Boolean byte before testing whether it is nonzero.
