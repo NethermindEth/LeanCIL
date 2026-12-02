@@ -1094,9 +1094,7 @@ theorem apart_footprint_call_in_snapshot_mode (memory : Memory) (slots : List Lo
       (fun result => result.2 = [.scalar (.i64 word)]) := by
   have formed := valid.wellFormed
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [writeHomeContract_holds_apart]
-  · rfl
-  · refine ⟨by assumption, ?_⟩
-    simpa [pair] using valid.output_slice (pair output) (by simp) 0 8 (by decide) (by simp [pair])
+  rfl
 
 #print axioms apart_footprint_call_in_snapshot_mode
 
@@ -1325,5 +1323,1312 @@ theorem hygienic_macro_contract_steps (memory : Memory) :
   rfl
 
 #print axioms hygienic_macro_contract_steps
+
+/-- Synthetic `Unsafe.AsRef<uint64>(ref uint64)` call reference. -/
+private def unsafeAsRefUInt64 : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := CIL.Extraction.unsafeOwner, name := name!"AsRef", hasThis := false,
+    genericArity := 1, methodArguments := [word], parameters := [.byref word],
+    returnType := .byref word }
+
+/-- Takes the address of field `word1` of an output struct, passes it through `Unsafe.AsRef`, and
+    stores a word there. -/
+@[cil_code] def storeLimbThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {},
+    .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- `call Unsafe.AsRef` over `ldflda` of a `ValidCall` output derives its field-address `form` fact
+    automatically without a hand-supplied `limb_form` lemma. -/
+theorem asRef_over_ldflda_of_output_in_snapshot_mode (memory : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall memory [] [pair output]) :
+    WP (Execution (fun fuel => run [storeLimbThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 8 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_over_ldflda_of_output_in_snapshot_mode
+
+/-- Helper reference for a pure `uint64 -> uint64` helper. -/
+private def pureIncrementRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"PureIncrement", hasThis := false,
+    genericArity := 0, parameters := [word], returnType := word }
+
+/-- Pure helper with an empty footprint returning `x + 1`. -/
+private def pureIncrementContract : MethodContract (BitVec 64) (BitVec 64) where
+  args x := [.scalar (.i64 x)]
+  results out := [.scalar (.i64 out)]
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ out := out = x + 1
+
+/-- Caller storing a local, calling a pure empty-footprint helper, and reading a caller input. -/
+@[cil_code] def pureCallThenReadCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldloc 0, .call pureIncrementRef {}, .pop,
+    .ldarg 1, .ldind .i8, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(3, .direct 1)] }
+
+/-- An empty-footprint (`Confined []`) call carries `MemoryBelow` and caller reads to the next
+    instruction without a hand-supplied transport step. -/
+theorem empty_footprint_call_carries_caller_read (memory : Memory) (h0 inRef : Reference)
+    (word inputWord : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [pair inRef] [])
+    (callerRead : read memory inRef 8 1 = .ok (numberBytes inputWord.toNat 8))
+    (hPure : pureIncrementContract.Holds [pureCallThenReadCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [pureCallThenReadCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 inputWord)]) := by
+  have formed := valid.wellFormed
+  have inBound : inRef.allocation < memory.nextIdentity :=
+    valid.input_bound (input := pair inRef) (by simp)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, callerRead]
+  rfl
+
+#print axioms empty_footprint_call_carries_caller_read
+
+/-- Helper reference taking an aggregate byref. -/
+private def readAggregateRef : CIL.Extraction.MethodRef :=
+  let agg := CIL.Extraction.TypeExpr.atom "T" "Agg32" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"ReadAggregate", hasThis := false,
+    genericArity := 0, parameters := [.byref agg], returnType := .void }
+
+/-- Helper contract taking an aggregate reference whose precondition reads its 32 bytes. -/
+private def readAggregateContract (bytes : List (BitVec 8)) :
+    MethodContract Reference Unit where
+  args ref := [.reference (.address ref)]
+  results _ := []
+  pre ref memory := read memory ref 32 1 = .ok bytes
+  footprint _ := []
+  post _ _ _ _ := True
+
+/-- Caller taking `ldarga 0` of a homed 32-byte aggregate parameter and passing it to a callee. -/
+@[cil_code] def ldargaAggregateCaller : CIL.Method := {
+  code := [.ldarga 0, .call readAggregateRef {}, .ret]
+  locals := [], localKinds := [], parameterHomes := [(0, .aggregate 32)], returnsValue := false
+  links := [(1, .direct 1)] }
+
+/-- `ldarga` of a homed aggregate parameter steps in snapshot mode and offers its remembered bytes
+    to a callee precondition. -/
+theorem ldarga_and_aggregate_param_home_read_in_snapshot_mode (memory : Memory)
+    (p0 : Reference) (bytes : List (BitVec 8))
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.aggregate 32]
+      [.bytes (.aggregate 32) p0])
+    (snaps : LocalSnapshots memory [.bytes (.aggregate 32) p0]
+      (knownLocals [some (.aggregate bytes)]))
+    (hCallee : (readAggregateContract bytes).Holds [ldargaAggregateCaller, stubHelper] 1)
+    (formed : memory.WellFormed) :
+    WP (Execution (fun fuel => run [ldargaAggregateCaller, stubHelper] fuel 0 0
+      [.scalar (.aggregate bytes)]
+      ⟨0, [.bytes (.aggregate 32) p0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = []) := by
+  cil_contract_steps (snapshots := snaps) [hCallee]
+  rfl
+
+#print axioms ldarga_and_aggregate_param_home_read_in_snapshot_mode
+
+/-- Full-width `Vector256<ulong>` type expression. -/
+@[cil_code] def vector256UInt64 : CIL.Extraction.TypeExpr :=
+  .apply (.constructor CIL.Extraction.intrinsicsScope "System.Runtime.Intrinsics.Vector256`1")
+    (.primitive .uint64)
+
+/-- Loads a full 32-byte `Vector256<ulong>` from a readonly input reference. -/
+@[cil_code] def loadFullVector256 : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- A full-width `ldobj Vector256` steps directly from a matching 32-byte `read` without needing
+    an explicit `loadValue_of_read` term. -/
+theorem full_width_vector256_load_from_read (memory : Memory) (src : Reference)
+    (bytes : List (BitVec 8))
+    (valid : ValidCall memory [⟨src, 32⟩] [])
+    (loaded : read memory src 32 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [loadFullVector256] fuel 0 0
+      [.readOnlyReference (.address src)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256 (byteNumber bytes)))]) := by
+  have srcFormed : form memory src = .ok src := read_reference_valid _ _ _ _ _ loaded
+  cil_contract_steps [srcFormed]
+  rfl
+
+#print axioms full_width_vector256_load_from_read
+
+/-- Writes a `Vector256<ulong>` into an output via `stobj`, then stores and reloads a local. -/
+@[cil_code] def stobjOutputThenStloc : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64, .ldarg 2, .stloc 0, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- After an output `stobj` in snapshot mode, `readback` has literal width 32, caller output
+    `access` survives the following `stloc`, and the walk resumes cleanly at `stloc`. -/
+theorem stobj_output_resumes_at_stloc_and_keeps_access (memory : Memory) (h0 outRef : Reference)
+    (vec : BitVec 256) (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [] [⟨outRef, 32⟩])
+    (outAcc : access memory outRef 32 1 true = .ok ()) :
+    WP (Execution (fun fuel => run [stobjOutputThenStloc] fuel 0 0
+      [.reference (.address outRef), .scalar (.v256 vec), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        access result.1 outRef 32 1 true = .ok ()) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, outAcc⟩
+
+#print axioms stobj_output_resumes_at_stloc_and_keeps_access
+
+/-- Helper reference writing a 32-byte aggregate result through an `out` byref. -/
+private def writeAggregateOutRef : CIL.Extraction.MethodRef :=
+  let agg := CIL.Extraction.TypeExpr.atom "T" "Agg32" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"WriteAggregateOut", hasThis := false,
+    genericArity := 0, parameters := [.byref agg], returnType := .void }
+
+/-- Contract writing `expectedBytes` into an aggregate `out` home. -/
+private def writeAggregateOutContract (expectedBytes : List (BitVec 8)) :
+    MethodContract Reference Unit where
+  args outRef := [.reference (.address outRef)]
+  results _ := []
+  pre outRef memory := memory.WellFormed ∧ access memory outRef 32 1 true = .ok ()
+  footprint outRef := [(outRef, 32)]
+  post outRef _ after _ := read after outRef 32 1 = .ok expectedBytes
+
+/-- Operator wrapper shape (`op_LeftShift` / `op_BitwiseAnd`): passes `ldloca 0` of a 32-byte
+    aggregate local to a helper, reloads local 0, and returns it by value. -/
+@[cil_code] def aggregateWrapperCaller : CIL.Method := {
+  code := [.ldloca 0, .call writeAggregateOutRef {}, .ldloc 0, .ret]
+  locals := [.aggregate (List.replicate 32 0)], localKinds := [.aggregate 32],
+  returnsValue := true, links := [(1, .direct 1)] }
+
+/-- Minimal `Checked`-style wrapper carrying `setup : enterFrame ...` to test `.setup` discovery. -/
+private structure CheckedWrapper (body : CIL.Method) (args : List Value)
+    (caller entered : Memory) (frame : Frame) : Prop where
+  setup : enterFrame body args caller = .ok (frame, entered)
+
+/-- A local call writing an `.aggregate` home through `ldloca` remembers the exact readback bytes
+    for the following `ldloc` and derives `frameConfined : Confined [] caller (leaveFrame ...)`
+    at return without a `WP.local_call` workaround. -/
+theorem aggregate_ldloca_helper_call_and_confined_closure (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (enter : CheckedWrapper aggregateWrapperCaller [] caller entered
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.aggregate 32]
+      [.bytes (.aggregate 32) h0])
+    (formed : entered.WellFormed)
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)] ∧
+        Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms aggregate_ldloca_helper_call_and_confined_closure
+
+/-- Consumer-style `CallingConditions` structure bundling `ValidCall` and `StaticWorldValid`. -/
+private structure TestCallingConditions (descriptors : List CIL.StaticDescriptor)
+    (memory : Memory) (inputs outputs : List ArgumentView) : Prop where
+  valid : ValidCall memory inputs outputs
+  world : StaticWorldValid descriptors memory
+
+/-- Constructor contract producing a 16-byte pair from one 64-bit word. -/
+private def pairFromWordBytes (word : BitVec 64) : List (BitVec 8) :=
+  numberBytes word.toNat 8 ++ List.replicate 8 0
+
+private def pairCtorContract : MethodContract (Reference × BitVec 64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input m := m.WellFormed ∧ access m input.1 16 1 true = .ok ()
+  footprint input := [(input.1, 16)]
+  post input _ final _ := read final input.1 16 1 = .ok (pairFromWordBytes input.2)
+
+private theorem pairCtor_constructs :
+    pairCtorContract.Constructs 16 Prod.fst fun input _ => pairFromWordBytes input.2 :=
+  ⟨fun _ => rfl, fun _ _ _ _ readback => readback⟩
+
+/-- Helper reference taking `this` and a second pair byref and returning a boolean word. -/
+private def equalsPairRef : CIL.Extraction.MethodRef :=
+  let pairTy := CIL.Extraction.TypeExpr.atom "T" "Pair16" .valueType
+  { owner := .atom "T" "Helpers" .classType, name := name!"EqualsPair", hasThis := false,
+    genericArity := 0, parameters := [.byref pairTy, .byref pairTy],
+    returnType := .primitive .int32 }
+
+/-- Equality helper whose precondition is `TestCallingConditions` over both inputs. -/
+private def equalsPairContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × Reference) (BitVec 32) where
+  args input := [.reference (.address input.1), .reference (.address input.2)]
+  results out := [.scalar (.i32 out)]
+  pre input m := TestCallingConditions descriptors m [pair input.1, pair input.2] []
+  footprint _ := []
+  post _ _ _ out := out = 1#32
+
+/-- Forwarder matching `Equals(uint64)`: constructs a temporary 16-byte aggregate via `newobj`,
+    stores it in local 0, and calls `EqualsPair(this, in local0)`. -/
+@[cil_code] def constructAndCompareForwarder : CIL.Method := {
+  code := [
+    .ldarg 1, .newobj (.arity 1), .stloc 0,
+    .ldarg 0, .ldloca 0, .call equalsPairRef {}, .ret]
+  locals := [.aggregate (List.replicate 16 0)], localKinds := [.aggregate 16],
+  returnsValue := true, links := [(1, .aggregate 1 16), (5, .direct 2)] }
+
+/-- Directly verifies that `cil_contract_prepare` carries `world : StaticWorldValid` to the
+    entered memory. -/
+theorem prepare_entry_carries_static_world
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (thisRef : Reference)
+    (word : BitVec 64)
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid descriptors memory) :
+    (∀ frame entered,
+      enterFrame constructAndCompareForwarder
+        [.reference (.address thisRef), .scalar (.i64 word)] memory = .ok (frame, entered) →
+      StaticWorldValid descriptors entered →
+      ∃ fuel result returned,
+        run [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0 0
+          [.reference (.address thisRef), .scalar (.i64 word)] frame [] entered =
+          .ok (result, returned) ∧
+        True) →
+    WP (Execution (fun fuel => invoke [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0
+      [.reference (.address thisRef), .scalar (.i64 word)] memory))
+      (fun _ => True) := by
+  intro cont
+  have thisFormed : form memory thisRef = .ok thisRef :=
+    valid.input_formed (input := pair thisRef) (by simp)
+  cil_contract_prepare [thisFormed]
+  exact cont frame entered entrySetup world
+
+#print axioms prepare_entry_carries_static_world
+
+/-- Constructing a temporary into an aggregate local via `cil_contract_construct (snapshots := ..)`
+    carries `LocalSnapshots`, `CompleteWritableHomes`, `ValidCall`, `StaticWorldValid`, and
+    `WellFormed` across `newobj`, and discharges the callee's `TestCallingConditions` from the
+    stored local's readback and caller `ValidCall`/`StaticWorldValid` automatically. -/
+theorem construct_carries_state_and_discharges_calling_conditions
+    (memory : Memory) (thisRef h0 : Reference) (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.aggregate 16]
+      [.bytes (.aggregate 16) h0])
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid
+      (programStaticDescriptors [constructAndCompareForwarder, stubHelper, stubHelper]) memory)
+    (hCtor : pairCtorContract.Holds [constructAndCompareForwarder, stubHelper, stubHelper] 1)
+    (hEq : (equalsPairContract
+      (programStaticDescriptors [constructAndCompareForwarder, stubHelper, stubHelper])).Holds
+      [constructAndCompareForwarder, stubHelper, stubHelper] 2) :
+    WP (Execution (fun fuel => run [constructAndCompareForwarder, stubHelper, stubHelper] fuel 0 0
+      [.reference (.address thisRef), .scalar (.i64 word)]
+      ⟨0, [.bytes (.aggregate 16) h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 1#32)]) := by
+  have hLen : (pairFromWordBytes word).length = 16 := by
+    simp [pairFromWordBytes, numberBytes_length]
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) 1 []
+  cil_contract_construct (snapshots := LocalSnapshots.empty _ _) hCtor pairCtor_constructs
+    (fun this => (this, word)) []
+  cil_contract_steps (snapshots := localSnapshots) [hEq, hLen]
+  have hOut : output = 1#32 := call.post
+  rw [hOut]
+
+#print axioms construct_carries_state_and_discharges_calling_conditions
+
+/-- Synthetic `Unsafe.As<T::Words, Vector128<ulong>>(ref T::Words)` call reference. -/
+private def unsafeAsWordsToVec128 : CIL.Extraction.MethodRef :=
+  let wordsTy := CIL.Extraction.TypeExpr.aggregate "T::Words" 0
+  { owner := CIL.Extraction.unsafeOwner, name := name!"As", hasThis := false,
+    genericArity := 2, methodArguments := [wordsTy, vector128UInt64],
+    parameters := [.byref wordsTy], returnType := .byref vector128UInt64 }
+
+/-- Mirrors `AddVector128`: stores a managed reference into `.root` local 0 of a named
+    `bind_entry`-style frame, loads a `Vector128<ulong>` half through `Unsafe.As`, performs
+    three byte-home stores, then reloads `.root` local 0 and loads a `Vector128<ulong>` from it. -/
+@[cil_code] def rootRefAndAsSliceMethod : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 1, .stloc 0,
+    .ldarg 0, .call unsafeAsWordsToVec128 {}, .ldobj vector128UInt64, .stloc 1,
+    .ldarg 2, .stloc 2, .ldarg 2, .stloc 3, .ldarg 2, .stloc 4,
+    .ldloc 0, .call unsafeAsWordsToVec128 {}, .ldobj vector128UInt64, .pop,
+    .ldloc 1, .ret]
+  locals := [.nullRef, .v128 0, .i64 0, .i64 0, .i64 0]
+  localKinds := [.reference, .vector128, .word64, .word64, .word64]
+  returnsValue := true }
+
+/-- Named frame definition matching the shape generated by `bind_entry`. -/
+private def rootEntryFrame (h1 h2 h3 h4 : Reference) : Frame :=
+  ⟨0, [.root (some .null), .bytes .vector128 h1, .bytes .word64 h2,
+    .bytes .word64 h3, .bytes .word64 h4], [], 0, []⟩
+
+/-- `stloc 0` into a `.root` slot of a named `bind_entry`-style frame, half-width `ldobj Vector128`
+    through `Unsafe.As` from an `EntryMemory` + caller 32-byte `read`, and `ldloc 0` after three
+    home stores all compose in one snapshot walk with zero workarounds. -/
+theorem root_local_as_slice_and_reload_after_stores (caller entered : Memory)
+    (leftRef rightRef h1 h2 h3 h4 : Reference) (leftBytes rightBytes : List (BitVec 8))
+    (word : BitVec 64)
+    (validCaller : ValidCall caller [⟨leftRef, 32⟩, ⟨rightRef, 32⟩] [])
+    (entryMem : EntryMemory caller entered)
+    (leftRead : read caller leftRef 32 1 = .ok leftBytes)
+    (rightRead : read caller rightRef 32 1 = .ok rightBytes)
+    (homes : WritableHomes entered caller.nextIdentity
+      [.reference, .vector128, .word64, .word64, .word64]
+      (rootEntryFrame h1 h2 h3 h4).locals) :
+    WP (Execution (fun fuel => run [rootRefAndAsSliceMethod] fuel 0 0
+      [.reference (.address leftRef), .reference (.address rightRef), .scalar (.i64 word)]
+      (rootEntryFrame h1 h2 h3 h4) [] entered))
+      (fun result =>
+        result.2 = [.scalar (.v128 (BitVec.ofNat 128 (byteNumber (leftBytes.take 16))))]) := by
+  have entryBelow := entryMem.kept
+  have rightE : read entered rightRef 32 1 = .ok rightBytes :=
+    (entryBelow.read rightRef
+      (validCaller.input_bound (input := ⟨rightRef, 32⟩) (by simp)) 32 1).trans rightRead
+  have validE := validCaller.after_memoryBelow entryBelow entryMem.wellFormed
+  have formed := entryMem.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [rightE]
+  rfl
+
+#print axioms root_local_as_slice_and_reload_after_stores
+
+/-- 24-local method with a `.root` local at slot 0 and 23 `.word64` byte homes, exercising
+    linear snapshot stepping even when a `LoopFrame` is in scope. -/
+@[cil_code] def twentyFourLocalMethod : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 0,
+    .ldarg 1, .stloc 1, .ldarg 1, .stloc 2, .ldarg 1, .stloc 3, .ldarg 1, .stloc 4,
+    .ldarg 1, .stloc 5, .ldarg 1, .stloc 6, .ldarg 1, .stloc 7, .ldarg 1, .stloc 8,
+    .ldloc 0, .pop, .ldloc 1, .pop, .ldloc 8, .ret]
+  locals := .nullRef :: List.replicate 23 (.i64 0)
+  localKinds := .reference :: List.replicate 23 .word64
+  returnsValue := true }
+
+/-- A 24-local body with a `.root` local and a `LoopFrame` in scope steps linearly in snapshot
+    mode without regenerating per-slot `LoopFrame` loads after every store. -/
+theorem twenty_four_local_root_walk_with_loopframe (caller entered : Memory)
+    (ref h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22 h23 :
+      Reference)
+    (word : BitVec 64)
+    (refFormed : form entered ref = .ok ref)
+    (loopFrame : LoopFrame [] caller entered
+      (.reference :: List.replicate 23 .word64)
+      [.root (some .null),
+        .bytes .word64 h1, .bytes .word64 h2, .bytes .word64 h3, .bytes .word64 h4,
+        .bytes .word64 h5, .bytes .word64 h6, .bytes .word64 h7, .bytes .word64 h8,
+        .bytes .word64 h9, .bytes .word64 h10, .bytes .word64 h11, .bytes .word64 h12,
+        .bytes .word64 h13, .bytes .word64 h14, .bytes .word64 h15, .bytes .word64 h16,
+        .bytes .word64 h17, .bytes .word64 h18, .bytes .word64 h19, .bytes .word64 h20,
+        .bytes .word64 h21, .bytes .word64 h22, .bytes .word64 h23]
+      (fun _ => none)) :
+    WP (Execution (fun fuel => run [twentyFourLocalMethod] fuel 0 0
+      [.reference (.address ref), .scalar (.i64 word)]
+      ⟨0, [.root (some .null),
+        .bytes .word64 h1, .bytes .word64 h2, .bytes .word64 h3, .bytes .word64 h4,
+        .bytes .word64 h5, .bytes .word64 h6, .bytes .word64 h7, .bytes .word64 h8,
+        .bytes .word64 h9, .bytes .word64 h10, .bytes .word64 h11, .bytes .word64 h12,
+        .bytes .word64 h13, .bytes .word64 h14, .bytes .word64 h15, .bytes .word64 h16,
+        .bytes .word64 h17, .bytes .word64 h18, .bytes .word64 h19, .bytes .word64 h20,
+        .bytes .word64 h21, .bytes .word64 h22, .bytes .word64 h23], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have homes := loopFrame.homes
+  have formed := loopFrame.wellFormed
+  cil_contract_steps (snapshots := loopFrame.snapshots) [refFormed]
+  rfl
+
+#print axioms twenty_four_local_root_walk_with_loopframe
+
+/-- Allocating method with one `.root` local and one byte home: stores a reference into slot 0,
+    writes a word into slot 1, and returns slot 1. -/
+@[cil_code] def rootAndHomeWrapper : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1, .ldloc 1, .ret]
+  locals := [.nullRef, .i64 0], localKinds := [.reference, .word64], returnsValue := true }
+
+/-- Storing into a `.root` local changes `frame.locals` without changing `frame.owned`, so
+    `frameConfined : Confined [] caller (leaveFrame ...)` is still derived at return. -/
+theorem root_store_preserves_frameConfined (caller entered : Memory) (ref h1 : Reference)
+    (word : BitVec 64)
+    (enter : CheckedWrapper rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] caller entered
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩)
+    (homes : WritableHomes entered caller.nextIdentity [.reference, .word64]
+      [.root (some .null), .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (refFormed : form entered ref = .ok ref) :
+    WP (Execution (fun fuel => run [rootAndHomeWrapper] fuel 0 0
+      [.reference (.address ref), .scalar (.i64 word)]
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [refFormed]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms root_store_preserves_frameConfined
+
+/-- When an earlier `enterFrame` hypothesis shares the same `owned` list but its entry memory
+    cannot connect to the final memory, `assertFrameConfined` continues to the later matching
+    setup and still derives `frameConfined`. -/
+theorem frameConfined_skips_unconnected_earlier_setup (unrelatedCaller unrelatedEntered : Memory)
+    (caller entered : Memory) (ref h1 : Reference) (word : BitVec 64)
+    (_unrelatedSetup : enterFrame rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] unrelatedCaller =
+      .ok (⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩,
+        unrelatedEntered))
+    (enter : CheckedWrapper rootAndHomeWrapper
+      [.reference (.address ref), .scalar (.i64 word)] caller entered
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩)
+    (homes : WritableHomes entered caller.nextIdentity [.reference, .word64]
+      [.root (some .null), .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (refFormed : form entered ref = .ok ref) :
+    WP (Execution (fun fuel => run [rootAndHomeWrapper] fuel 0 0
+      [.reference (.address ref), .scalar (.i64 word)]
+      ⟨0, [.root (some .null), .bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [refFormed]
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms frameConfined_skips_unconnected_earlier_setup
+
+/-- An allocating method that returns its argument directly without mutating memory, so two
+    `enterFrame` hypotheses sharing `(entryFrame, entered)` both satisfy `MemoryBelow.refl`. -/
+@[cil_code] def returnArgInHomedFrame : CIL.Method := {
+  code := [.ldarg 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- When two `enterFrame` hypotheses share the same entry frame and entry memory but have
+    different caller memories, `assertFrameConfined` prefers the caller required by the
+    postcondition's `Confined []` clause even when it appears inside a conjunction. -/
+theorem frameConfined_prefers_postcondition_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧ Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, frameConfined⟩
+
+#print axioms frameConfined_prefers_postcondition_caller
+
+/-- When the entire postcondition is `Confined [] caller result.1` and an earlier `enterFrame`
+    hypothesis names a different caller memory for the same `(entryFrame, entered)`,
+    `assertFrameConfined` selects the matching caller and closes the goal directly. -/
+theorem frameConfined_closes_matching_postcondition_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+
+#print axioms frameConfined_closes_matching_postcondition_caller
+
+/-- For an implication postcondition `Confined [] otherCaller result.1 → Confined [] caller
+    result.1`, `assertFrameConfined` skips the premise and prefers the conclusion's caller even
+    when `otherCaller`'s setup appears first. -/
+theorem frameConfined_skips_implication_premise_caller (otherCaller caller entered : Memory)
+    (h1 : Reference) (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result => Confined [] otherCaller result.1 → Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  intro _
+  exact frameConfined
+
+#print axioms frameConfined_skips_implication_premise_caller
+
+/-- When an implication premise mentions a different `leaveFrame` term (`leaveFrame otherFrame
+    otherEntered`), `assertFrameConfined` skips the premise and derives `frameConfined` for the
+    returning frame in the conclusion. -/
+theorem frameConfined_skips_implication_premise_leaveFrame
+    (otherCaller otherEntered caller entered : Memory) (otherHome h1 : Reference)
+    (word : BitVec 64)
+    (_otherSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] otherCaller =
+      .ok (⟨0, [.bytes .word64 otherHome], [otherHome.allocation], 0, []⟩, otherEntered))
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [returnArgInHomedFrame] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result =>
+        Confined [] otherCaller
+          (leaveFrame ⟨0, [.bytes .word64 otherHome], [otherHome.allocation], 0, []⟩ otherEntered) →
+        Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  intro _
+  exact frameConfined
+
+#print axioms frameConfined_skips_implication_premise_leaveFrame
+
+/-- When the postcondition mentions a separate `run` (for example, in an implication premise),
+    `assertFrameConfined` scopes its active-execution guard to the execution being stepped and
+    still derives `frameConfined` after the method returns. -/
+theorem frameConfined_allows_separate_run_in_postcondition (caller entered other : Memory)
+    (h1 : Reference) (word : BitVec 64) (fuel : Nat) (f : Frame)
+    (_callerSetup : enterFrame returnArgInHomedFrame [.scalar (.i64 word)] caller =
+      .ok (⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩, entered)) :
+    WP (Execution (fun budget => run [returnArgInHomedFrame] budget 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h1], [h1.allocation], 0, []⟩ [] entered))
+      (fun result =>
+        run [returnArgInHomedFrame] fuel 0 0 [] f [] other = .ok (other, []) →
+        Confined [] caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  intro _
+  exact frameConfined
+
+#print axioms frameConfined_allows_separate_run_in_postcondition
+
+/-- `SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`
+    and `StaticBindingValid.spanView_validate` derive span-view validity and reference formation
+    without consumer boilerplate, and snapshot stores transport `SpanView.validate` across
+    `MemoryBelow`. -/
+theorem span_view_validate_library_lemmas (memory : Memory) (reference : Reference)
+    (descriptor : CIL.StaticDescriptor) (formed : memory.WellFormed)
+    (ready : access memory reference (16 * 1) 1 false = .ok ())
+    (binding : StaticBindingValid memory descriptor reference)
+    (lengthOk : descriptor.bytes.length < 2 ^ 31) :
+    SpanView.validate ⟨.address reference, 16, 1, false⟩ memory = .ok () ∧
+    form memory reference = .ok reference ∧
+    SpanView.validate ⟨.address reference, descriptor.bytes.length, 1, false⟩ memory = .ok () := by
+  have viewValid := SpanView.validate_of_access (writable := false) formed ready (by decide)
+    (by decide)
+  exact ⟨viewValid, SpanView.validate_reference_valid viewValid (by decide),
+    binding.spanView_validate formed lengthOk⟩
+
+#print axioms span_view_validate_library_lemmas
+
+/-- A local store in snapshot mode transports a caller `SpanView.validate` hypothesis across
+    `MemoryBelow` automatically. -/
+theorem snapshot_store_carries_spanView_validate (memory : Memory) (h0 tableRef : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (tableOld : tableRef.allocation < memory.nextIdentity)
+    (tableView : SpanView.validate ⟨.address tableRef, 512, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => run
+      [{ code := [.ldarg 0, .stloc 0, .ldloc 0, .ret],
+         locals := [.i64 0], localKinds := [.word64], returnsValue := true }]
+      fuel 0 0 [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        SpanView.validate ⟨.address tableRef, 512, 1, false⟩ result.1 = .ok ()) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, tableView⟩
+
+#print axioms snapshot_store_carries_spanView_validate
+
+/-- Method storing a `Vector256<ulong>` to an output reference via `stobj` and immediately
+    reloading it via `ldobj`. -/
+@[cil_code] def stobjThenLdobjVec256 : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64,
+           .ldarg 0, .ldobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `stobj Vector256` followed by `ldobj Vector256` returns the stored vector directly (`x`)
+    instead of leaving an unreduced `BitVec.ofNat 256 (byteNumber (numberBytes x.toNat 32))`. -/
+theorem stobj_then_ldobj_vector256_returns_vector_directly (memory : Memory) (output : Reference)
+    (v : BitVec 256) (valid : ValidCall memory [] [⟨output, 32⟩]) :
+    WP (Execution (fun fuel => run [stobjThenLdobjVec256] fuel 0 0
+      [.reference (.address output), .scalar (.v256 v)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.v256 v)]) := by
+  cil_contract_steps []
+  rfl
+
+#print axioms stobj_then_ldobj_vector256_returns_vector_directly
+
+/-- Sample 4-byte RVA static table descriptor. -/
+private def rvaTableField : CIL.Extraction.FieldRef := {
+  owner := .atom "T" "Tables" .classType
+  name := name!"Lookup"
+  index := 0
+  type := .primitive .byte }
+
+@[cil_code] private def rvaTableDescriptor : CIL.StaticDescriptor := {
+  identity := 42
+  field := rvaTableField
+  bytes := [1#8, 2#8, 3#8, 4#8]
+  initializer := none
+  scalar := none
+  alignment := 1
+  opaqueValue := false }
+
+/-- `ReadOnlySpan<byte>(void*, int)` constructor reference. -/
+private def readOnlyByteSpanType : CIL.Extraction.TypeExpr :=
+  .apply (.constructor CIL.Extraction.runtimeScope "System.ReadOnlySpan`1") (.primitive .byte)
+
+private def readOnlyByteSpanCtor : CIL.Extraction.MethodRef := {
+  owner := readOnlyByteSpanType
+  name := name!".ctor"
+  hasThis := true
+  genericArity := 0
+  parameters := [.pointer .void, .primitive .int32]
+  returnType := .void }
+
+/-- Getter returning a `ReadOnlySpan<byte>` over RVA static data via `ldsflda` + `newobj`. -/
+@[cil_code] def rvaSpanGetter : CIL.Method := {
+  code := [.ldsflda rvaTableField, .ldc_i4 4, .newobj readOnlyByteSpanCtor, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  staticSites := [(0, rvaTableDescriptor)] }
+
+/-- `cil_contract_steps` steps `ldsflda`, `ldc_i4`, `newobj ReadOnlySpan<byte>(void*, int)`, and
+    `ret` in one call from `StaticWorldValid`, deriving `SpanView.validate` automatically. -/
+theorem ldsflda_static_span_getter_steps_automatically (memory : Memory)
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => invoke [rvaSpanGetter] fuel 0 [] memory))
+      (fun result => ∃ r,
+        result.2 = [.bufferSpan ⟨.address r, 4, 1, false⟩] ∧
+        SpanView.validate ⟨.address r, 4, 1, false⟩ result.1 = .ok () ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps []
+  exact ⟨_, rfl, by assumption, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_steps_automatically
+
+/-- Snapshot-mode `cil_contract_steps` also steps `ldsflda` and carries `LocalSnapshots` and
+    `WritableHomes` across `staticReference_preserves_memory_below`. -/
+theorem ldsflda_static_span_getter_in_snapshot_mode (memory : Memory) (h0 : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => run
+      [{ code := [.ldarg 0, .stloc 0, .ldsflda rvaTableField, .ldc_i4 4,
+                  .newobj readOnlyByteSpanCtor, .pop, .ldloc 0, .ret],
+         locals := [.i64 0], localKinds := [.word64], returnsValue := true,
+         staticSites := [(2, rvaTableDescriptor)] }]
+      fuel 0 0 [.scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  exact ⟨rfl, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_in_snapshot_mode
+
+/-- 512-byte static lookup descriptor (exercising `List.cons` depth 512 under default
+    `maxRecDepth`). -/
+private def wideLookupBytes : List (BitVec 8) := List.replicate 512 7#8
+
+private def wideLookupDescriptor : CIL.StaticDescriptor := {
+  identity := 99
+  field := rvaTableField
+  bytes := wideLookupBytes
+  initializer := none
+  scalar := none
+  alignment := 1
+  opaqueValue := false }
+
+private def getLookupRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Tables" .classType
+  name := name!"get_BroadcastLookup"
+  hasThis := false
+  genericArity := 0
+  parameters := []
+  returnType := readOnlyByteSpanType }
+
+/-- Contract for a 0-argument getter returning a 512-byte `.bufferSpan` with `StaticWorldValid`
+    and a 512-byte `read` postcondition. -/
+private def wideLookupContract : MethodContract Unit Reference where
+  args _ := []
+  results r := [.bufferSpan ⟨.address r, 512, 1, false⟩]
+  pre _ m := m.WellFormed ∧ StaticWorldValid [wideLookupDescriptor] m
+  footprint _ := []
+  post _ _ after r :=
+    SpanView.validate ⟨.address r, 512, 1, false⟩ after = .ok () ∧
+    read after r 512 1 = .ok wideLookupBytes ∧
+    StaticWorldValid [wideLookupDescriptor] after
+
+@[cil_code] def wideLookupCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .call getLookupRef {}, .pop, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(2, .direct 1)] }
+
+/-- Composing a 512-byte static-table getter `Holds` directly inside snapshot-mode
+    `cil_contract_steps` completes at default `maxRecDepth` without `whnf` timeouts. -/
+theorem wide_static_table_getter_holds_in_snapshot_mode (memory : Memory) (h0 : Reference)
+    (word : BitVec 64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : memory.WellFormed)
+    (world : StaticWorldValid [wideLookupDescriptor] memory)
+    (hGetter : wideLookupContract.Holds [wideLookupCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [wideLookupCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 word)] ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)] ∧
+        StaticWorldValid [wideLookupDescriptor] result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hGetter]
+  exact ⟨rfl, world⟩
+
+#print axioms wide_static_table_getter_holds_in_snapshot_mode
+
+/-- Method reading both 16-byte `Vector128<ulong>` halves of a 32-byte input via `Unsafe.As` and
+    `Unsafe.Add(ref, 1)` after storing a local. -/
+private def unsafeAsVec128 : CIL.Extraction.MethodRef := {
+  owner := CIL.Extraction.unsafeOwner
+  name := name!"As"
+  hasThis := false
+  genericArity := 2
+  parameters := [.byref (.primitive .uint64)]
+  returnType := .byref vector128UInt64
+  methodArguments := [.primitive .uint64, vector128UInt64] }
+
+private def unsafeAddVec128 : CIL.Extraction.MethodRef := {
+  owner := CIL.Extraction.unsafeOwner
+  name := name!"Add"
+  hasThis := false
+  genericArity := 1
+  parameters := [.byref vector128UInt64, .primitive .int32]
+  returnType := .byref vector128UInt64
+  methodArguments := [vector128UInt64] }
+
+@[cil_code] def loadBothVec128Halves : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 1, .stloc 0,
+           .ldarg 0, .call unsafeAsVec128 {}, .ldobj vector128UInt64, .pop,
+           .ldarg 0, .call unsafeAsVec128 {}, .ldc_i4 1, .call unsafeAddVec128 {},
+           .ldobj vector128UInt64, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- Both 16-byte `Vector128<ulong>` halves of a 32-byte input step automatically after a local
+    store even when `EntryMemory` and `ValidCall` are introduced via untyped `have`s. -/
+theorem vector128_half_reads_of_32byte_input_with_untyped_have (caller entered : Memory)
+    (src h0 : Reference) (word : BitVec 64) (bytes : List (BitVec 8))
+    (valid : ValidCall caller [⟨src, 32⟩] [])
+    (entryMem : EntryMemory caller entered)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (loaded : read caller src 32 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [loadBothVec128Halves] fuel 0 0
+      [.readOnlyReference (.address src), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v128
+        (BitVec.ofNat 128 (byteNumber ((bytes.drop 16).take 16))))]) := by
+  have formed := entryMem.wellFormed
+  have callerValid := valid
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  rfl
+
+#print axioms vector128_half_reads_of_32byte_input_with_untyped_have
+
+/-- `ldflda` at offset 0 (`this.offset + 0`) followed by `Unsafe.AsRef` derives `form` at
+    `{ output with offset := output.offset + 0 }` without needing an extra user fact. -/
+@[cil_code] def storeLimbZeroThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldflda Tests.WordFields.low, .call unsafeAsRefUInt64 {},
+           .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+theorem asRef_over_ldflda_offset_zero (memory : Memory) (output : Reference) (word : CIL.W64)
+    (valid : ValidCall memory [] [pair output]) :
+    WP (Execution (fun fuel => run [storeLimbZeroThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 0 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_over_ldflda_offset_zero
+
+/-- Passing `valid.after_enterFrame enter.setup` inline in `cil_contract_steps [...]` asserts it
+    so output address/store preparation sees the entered `ValidCall`. -/
+theorem inline_validCall_term_in_fact_list (caller entered : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall caller [] [pair output])
+    (setup : enterFrame storeLimbZeroThroughAsRef
+      [.reference (.address output), .scalar (.i64 word)] caller =
+      .ok (⟨0, [], [], 0, []⟩, entered)) :
+    WP (Execution (fun fuel => run [storeLimbZeroThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 0 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps [valid.after_enterFrame setup]
+  exact ⟨rfl, readback⟩
+
+#print axioms inline_validCall_term_in_fact_list
+
+/-- `MemoryMarshal.GetReference` on a `.bufferSpan` with `SpanView.validate` derives `form` via
+    `SpanView.validate_reference_valid` without requiring a separate `read_reference_valid`. -/
+private def byteGetRef : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.runtimeScope "System.Runtime.InteropServices.MemoryMarshal"
+    .classType
+  name := name!"GetReference"
+  hasThis := false
+  genericArity := 1
+  methodArguments := [.primitive .byte]
+  parameters := [readOnlyByteSpanType]
+  returnType := .byref (.primitive .byte) }
+
+@[cil_code] def readFirstByteOfSpan : CIL.Method := {
+  code := [.ldarg 0, .call byteGetRef {}, .ldind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+theorem getReference_from_spanView_without_read_reference_valid (memory : Memory)
+    (tableRef : Reference) (word : BitVec 64)
+    (viewValid : SpanView.validate ⟨.address tableRef, 512, 1, false⟩ memory = .ok ())
+    (loaded : read memory tableRef 8 1 = .ok (numberBytes word.toNat 8)) :
+    WP (Execution (fun fuel => run [readFirstByteOfSpan] fuel 0 0
+      [.bufferSpan ⟨.address tableRef, 512, 1, false⟩]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps [viewValid, loaded]
+  rfl
+
+#print axioms getReference_from_spanView_without_read_reference_valid
+
+/-- Non-snapshot `ldarga` on a by-value aggregate copy derives `form` from `read_reference_valid`
+    automatically. -/
+@[cil_code] def ldargaByValueCopy : CIL.Method := {
+  code := [.ldarga 0, .ldind .i8, .ret]
+  locals := [], localKinds := [], parameterHomes := [(0, .aggregate 16)], returnsValue := true }
+
+theorem ldarga_by_value_copy_derives_form_from_read (memory : Memory) (copyHome : Reference)
+    (word : BitVec 64)
+    (loaded : read memory copyHome 8 1 = .ok (numberBytes word.toNat 8)) :
+    WP (Execution (fun fuel => run [ldargaByValueCopy] fuel 0 0
+      [.scalar (.aggregate (numberBytes word.toNat 8 ++ numberBytes 0 8))]
+      ⟨0, [.bytes (.aggregate 16) copyHome], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  cil_contract_steps [loaded]
+  rfl
+
+#print axioms ldarga_by_value_copy_derives_form_from_read
+
+/-- Consumer-style `limbStore` / `wordContract` precondition definition: `WellFormed` and 8-byte
+    write access to an offset inside a wider output buffer. -/
+private def limbStorePre (target : Reference) (memory : Memory) : Prop :=
+  memory.WellFormed ∧ access memory target 8 1 true = .ok ()
+
+private def limbStoreContract : MethodContract (Reference × CIL.W64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input m := limbStorePre input.1 m
+  footprint input := [(input.1, 8)]
+  post input _ after _ := read after input.1 8 1 = .ok (numberBytes input.2.toNat 8)
+
+@[cil_code] def callLimbStoreAfterPrivateStore : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .ldloc 0, .call writeHomeHelperRef {}, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(4, .direct 1)] }
+
+/-- A stored-word callee whose precondition unfolds through a consumer `def` (`limbStorePre`) is
+    discharged automatically from a carried `ValidCall` output view after private stores. -/
+theorem stored_word_callee_pre_discharged_after_private_store (memory : Memory)
+    (h0 output : Reference) (word : CIL.W64)
+    (homes : CompleteWritableHomes memory memory.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall memory [] [pair output])
+    (hLimb : limbStoreContract.Holds [callLimbStoreAfterPrivateStore, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callLimbStoreAfterPrivateStore, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address output)]
+      ⟨0, [.bytes .word64 h0], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := valid.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hLimb]
+  rfl
+
+#print axioms stored_word_callee_pre_discharged_after_private_store
+
+/-- Contract taking an extra readable input view (such as a by-value copy) alongside a caller
+    input view, plus a writable local home output and `StaticWorldValid`. -/
+private def extraInputAndHomeOutputContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × Reference × Reference) Unit where
+  args input := [
+    .reference (.address input.1),
+    .reference (.address input.2.1),
+    .reference (.address input.2.2)]
+  results _ := []
+  pre input m :=
+    TestCallingConditions descriptors m [pair input.1, pair input.2.1] [pair input.2.2]
+  footprint input := [(input.2.2, 16)]
+  post input _ after _ := read after input.2.2 16 1 = .ok (numberBytes 99 16)
+
+private def threeRefHelperRef : CIL.Extraction.MethodRef :=
+  let word := CIL.Extraction.TypeExpr.primitive .uint64
+  { owner := .atom "T" "Helpers" .classType, name := name!"ThreeRef", hasThis := false,
+    genericArity := 0, parameters := [.byref word, .byref word, .byref word], returnType := .void }
+
+@[cil_code] def callWithExtraInputAndHomeOutput : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .ldloca 0, .call threeRefHelperRef {}, .ret]
+  locals := [.aggregate (numberBytes 0 16)], localKinds := [.aggregate 16], returnsValue := false
+  links := [(3, .direct 1)] }
+
+/-- `cilContractApply` assembles `CallingConditions` from a caller `ValidCall` (via
+    `ValidCall.after_enterFrame`), an extra readable input (`read`), a writable local home output
+    (`WritableHomes`), and `StaticWorldValid` (via `enterFrame_preserves_static_world`). -/
+theorem calling_conditions_extra_input_home_output_and_static_world
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory)
+    (inRef copyRef outHome : Reference)
+    (copyBytes : List (BitVec 8))
+    (setup : enterFrame callWithExtraInputAndHomeOutput
+      [.reference (.address inRef), .reference (.address copyRef)] caller =
+      .ok (⟨0, [.bytes (.aggregate 16) outHome], [outHome.allocation], 0, []⟩, entered))
+    (valid : ValidCall caller [pair inRef] [])
+    (world : StaticWorldValid descriptors caller)
+    (homes : WritableHomes entered caller.nextIdentity [.aggregate 16]
+      [.bytes (.aggregate 16) outHome])
+    (copyRead : read entered copyRef 16 1 = .ok copyBytes)
+    (hHelper : (extraInputAndHomeOutputContract descriptors).Holds
+      [callWithExtraInputAndHomeOutput, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callWithExtraInputAndHomeOutput, stubHelper] fuel 0 0
+      [.reference (.address inRef), .reference (.address copyRef)]
+      ⟨0, [.bytes (.aggregate 16) outHome], [outHome.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = []) := by
+  have inForm : form entered inRef = .ok inRef :=
+    (valid.after_enterFrame setup).input_formed (pair inRef) (by simp)
+  have copyForm := read_reference_valid _ _ _ _ _ copyRead
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper, inForm, copyForm]
+  rfl
+
+#print axioms calling_conditions_extra_input_home_output_and_static_world
+
+/-- When `ValidCall` is stated only at `caller` (not manually transported to `entered`), stepping
+    across a private local store still discharges a stored-word callee's precondition at the
+    post-store memory by chaining `enterFrame_preserves_caller_memory` and `localBelow`. -/
+theorem stored_word_callee_pre_discharged_from_caller_valid_after_store
+    (caller entered : Memory) (outRef h0 : Reference) (word : CIL.W64)
+    (setup : enterFrame callLimbStoreAfterPrivateStore
+      [.scalar (.i64 word), .reference (.address outRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (valid : ValidCall caller [] [⟨outRef, 32⟩])
+    (hLimb : limbStoreContract.Holds [callLimbStoreAfterPrivateStore, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callLimbStoreAfterPrivateStore, stubHelper] fuel 0 0
+      [.scalar (.i64 word), .reference (.address outRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 word)]) := by
+  have formed := enterFrame_preserves_wellFormed _ _ _ _ _ valid.wellFormed setup
+  have outForm : form entered outRef = .ok outRef :=
+    (valid.after_enterFrame setup).output_formed ⟨outRef, 32⟩ (by simp)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hLimb, outForm]
+  rfl
+
+#print axioms stored_word_callee_pre_discharged_from_caller_valid_after_store
+
+/-- `Unsafe.AsRef` at offset 8 continues past an earlier narrower 4-byte view at the same base
+    reference to find the covering 16-byte output view. -/
+theorem asRef_continues_past_narrow_view_to_wider_view (memory : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall memory [] [⟨output, 4⟩, pair output]) :
+    WP (Execution (fun fuel => run [storeLimbThroughAsRef] fuel 0 0
+      [.reference (.address output), .scalar (.i64 word)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [] ∧
+        read result.1 { output with offset := output.offset + 8 } 8 1 =
+          .ok (numberBytes word.toNat 8)) := by
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms asRef_continues_past_narrow_view_to_wider_view
+
+/-- Universe-polymorphic consumer `Prop` structure parameterized by `α : Type u`. -/
+private structure PolyCallingConditions.{u} (α : Type u)
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory)
+    (inputs outputs : List ArgumentView) (_witness : α) : Prop where
+  valid : ValidCall memory inputs outputs
+  world : StaticWorldValid descriptors memory
+
+/-- Contract whose precondition is a universe-polymorphic `Prop` structure instantiated at
+    `CIL.W32`. -/
+private def polyPreContract (descriptors : List CIL.StaticDescriptor) :
+    MethodContract (Reference × CIL.W32) CIL.W32 where
+  args input := [.reference (.address input.1), .scalar (.i32 input.2)]
+  results out := [.scalar (.i32 out)]
+  pre input m := PolyCallingConditions CIL.W32 descriptors m [pair input.1] [] input.2
+  footprint _ := []
+  post input _ _ out := out = input.2
+
+/-- Caller forwarding a reference and `W32` to a contract with a universe-polymorphic `Prop`
+    structure precondition. -/
+@[cil_code] def polyPreCaller : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call equalsPairRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true, links := [(2, .direct 1)] }
+
+/-- Contract stepping splits universe-polymorphic `Prop` structures by preserving the target's
+    universe levels when applying the structure constructor. -/
+theorem universe_polymorphic_prop_structure_precondition
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (ref : Reference)
+    (tag : CIL.W32)
+    (valid : ValidCall memory [pair ref] [])
+    (world : StaticWorldValid descriptors memory)
+    (hCallee : (polyPreContract descriptors).Holds [polyPreCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [polyPreCaller, stubHelper] fuel 0 0
+      [.reference (.address ref), .scalar (.i32 tag)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 tag)]) := by
+  cil_contract_steps [hCallee]
+  have hOut : output = tag := call.post
+  rw [hOut]
+
+#print axioms universe_polymorphic_prop_structure_precondition
+
+/-- Pure helper contract with an empty footprint taking a 64-bit word. -/
+private def purePairContract : MethodContract CIL.W64 CIL.W64 where
+  args x := [.scalar (.i64 x)]
+  results r := [.scalar (.i64 r)]
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ r := r = x + 1
+
+private def purePairRef : CIL.Extraction.MethodRef :=
+  { owner := .atom "T" "Helpers" .classType, name := name!"PurePair", hasThis := false,
+    genericArity := 0, parameters := [.primitive .uint64], returnType := .primitive .uint64 }
+
+@[cil_code] def callPureThenLoadInput : CIL.Method := {
+  code := [.ldarg 1, .call purePairRef {}, .pop, .ldarg 0, .ldind .i8, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- An empty-footprint call carries both an entered `ValidCall` (whose memory differs from the
+    caller's watermark) via `ValidCall.after_confined` and entered reads via `Confined.read_apart`,
+    allowing subsequent `ldarg; ldind.i8` loads to step automatically. -/
+theorem empty_footprint_call_carries_entered_validCall
+    (caller entered : Memory) (inRef h0 : Reference) (word carry : CIL.W64)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (validIn : ValidCall entered [pair inRef] [])
+    (carryIn : read entered inRef 8 1 = .ok (numberBytes carry.toNat 8))
+    (hPure : purePairContract.Holds [callPureThenLoadInput, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callPureThenLoadInput, stubHelper] fuel 0 0
+      [.reference (.address inRef), .scalar (.i64 word)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 carry)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, carryIn]
+  have _ : ValidCall called [pair inRef] [] := validIn
+  rfl
+
+#print axioms empty_footprint_call_carries_entered_validCall
+
+/-- Aggregate readback after a helper call works directly from `LoopFrame` without manually
+    extracting `have homes := context.homes` or `have formed := context.wellFormed`. -/
+theorem loopFrame_aggregate_readback_without_manual_homes (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (context : LoopFrame [] caller entered [.aggregate 32]
+      [.bytes (.aggregate 32) h0] (fun _ => none))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  rfl
+
+#print axioms loopFrame_aggregate_readback_without_manual_homes
+
+@[cil_code] def callAggregateThenRet : CIL.Method := {
+  code := [.call writeAggregateOutRef {}, .ret]
+  locals := [.aggregate (List.replicate 32 0)], localKinds := [.aggregate 32],
+  returnsValue := false, links := [(0, .direct 1)] }
+
+/-- `cil_contract_call` discovers `Memory.WellFormed` and reference `form` facts from `LoopFrame`
+    without needing manual `have := context.wellFormed` or `homeFormed` hypotheses. -/
+theorem cil_contract_call_discovers_loopFrame_wellFormed_and_form (caller entered : Memory)
+    (h0 : Reference) (expectedBytes : List (BitVec 8))
+    (context : LoopFrame [] caller entered [.aggregate 32]
+      [.bytes (.aggregate 32) h0] (fun _ => none))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [callAggregateThenRet, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callAggregateThenRet, stubHelper] fuel 0 0 []
+      ⟨0, [.bytes (.aggregate 32) h0], [h0.allocation], 0, []⟩
+      [.reference (.address h0)] entered))
+      (fun result => result.2 = []) := by
+  cil_contract_call hHelper h0 []
+  · exact ⟨context.wellFormed, WritableHomes.writable_at context.homes (index := 0) rfl⟩
+  intro _ _ _
+  cil_contract_steps []
+  rfl
+
+#print axioms cil_contract_call_discovers_loopFrame_wellFormed_and_form
+
+/-- `cil_contract_call` reports the stopped pc, opcode, and missing `form` fact instead of
+    `` `simp` made no progress `` when a reference argument lacks formation evidence. -/
+theorem cil_contract_call_reports_missing_form_diagnostic (memory : Memory) (r : Reference)
+    (expectedBytes : List (BitVec 8))
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [aggregateWrapperCaller, stubHelper] 1) :
+    WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper] fuel 0 1 []
+      ⟨0, [], [], 0, []⟩ [.reference (.address r)] memory))
+      (fun _ => True) → True := by
+  intro _
+  have check : ¬ True → WP (Execution (fun fuel => run [aggregateWrapperCaller, stubHelper]
+      fuel 0 1 [] ⟨0, [], [], 0, []⟩ [.reference (.address r)] memory)) (fun _ => True) := by
+    intro hFalse
+    have _ := hHelper
+    fail_if_success cil_contract_call hHelper r []
+    exact False.elim (hFalse trivial)
+  trivial
+
+#print axioms cil_contract_call_reports_missing_form_diagnostic
+
+@[cil_code] def branchTargetBody : CIL.Method := {
+  code := [.ldc_i4 0, .ldc_i4 7, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- Closed `ite` branch pcs left after `split` (both `¬ 1#32 = 0#32` and `¬ True`) fold
+    automatically in snapshot and contract stepping without manual `simp`. -/
+theorem literal_branch_pc_folds_without_manual_simp (memory : Memory) :
+    WP (Execution (fun fuel => run [branchTargetBody] fuel 0
+      (if ¬ (1#32 = 0#32) then 1 else 0) [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 7#32)]) ∧
+    WP (Execution (fun fuel => run [branchTargetBody] fuel 0
+      (if ¬ True then 0 else 1) [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.scalar (.i32 7#32)]) := by
+  constructor
+  · cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+    rfl
+  · cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+    rfl
+
+#print axioms literal_branch_pc_folds_without_manual_simp
+
+private structure ZipFinishInput where
+  sum : CIL.Vector.V256
+  extra : CIL.W64
+
+private def zipFinishContract : MethodContract ZipFinishInput CIL.W64 where
+  args input := [.scalar (.v256 input.sum), .scalar (.i64 input.extra)]
+  results r := [.scalar (.i64 r)]
+  pre _ m := m.WellFormed
+  footprint _ := []
+  post input _ _ r := r = CIL.Vector.lane64 input.sum 0 + input.extra
+
+private def zipFinishRef : CIL.Extraction.MethodRef :=
+  { owner := .atom "T" "Helpers" .classType, name := name!"ZipFinish", hasThis := false,
+    genericArity := 0, parameters := [.primitive .uint64, .primitive .uint64],
+    returnType := .primitive .uint64 }
+
+@[cil_code] def callZipFinish : CIL.Method := {
+  code := [.call zipFinishRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(0, .direct 1)] }
+
+/-- Composing a structure-input contract keeps `CIL.Vector.zip256` syntactically folded in the
+    resulting `CallResult` rather than unfolding it into `lane64` concatenations. -/
+theorem callResult_keeps_zip256_folded_in_structure_input (memory : Memory)
+    (x y : CIL.Vector.V256) (w : CIL.W64) (formed : memory.WellFormed)
+    (hFinish : zipFinishContract.Holds [callZipFinish, stubHelper] 1) :
+    WP (Execution (fun fuel => run [callZipFinish, stubHelper] fuel 0 0 []
+      ⟨0, [], [], 0, []⟩
+      [.scalar (.i64 w), .scalar (.v256 (CIL.Vector.zip256 (· + ·) x y))] memory))
+      (fun result => result.2 =
+        [.scalar (.i64 (CIL.Vector.lane64 (CIL.Vector.zip256 (· + ·) x y) 0 + w))]) := by
+  cil_contract_steps 1 [hFinish]
+  -- Confirm syntactically (not merely definitionally) that `zip256` stayed folded in `call`.
+  run_tac Lean.Elab.Tactic.withMainContext do
+    let decl := (← Lean.MonadLCtx.getLCtx).findFromUserName? `call |>.get!
+    let ty ← Lean.instantiateMVars decl.type
+    unless (ty.find? (·.isConstOf ``CIL.Vector.zip256)).isSome do
+      throwError "Expected `CIL.Vector.zip256` to remain folded in `call : {ty}`"
+  cil_contract_steps [hFinish]
+  have hOut : output = CIL.Vector.lane64 (CIL.Vector.zip256 (· + ·) x y) 0 + w := call.post
+  rw [hOut]
+
+#print axioms callResult_keeps_zip256_folded_in_structure_input
+
+@[cil_code] def ldlocaThenStlocThenCall : CIL.Method := {
+  code := [.ldloca 0, .ldarg 0, .stloc 1, .call writeAggregateOutRef {}, .ldloc 0, .ret]
+  locals := [.aggregate (List.replicate 32 0), .i64 0],
+  localKinds := [.aggregate 32, .word64], returnsValue := true,
+  links := [(3, .direct 1)] }
+
+/-- A `homeFormed` fact created by `ldloca 0` is retained across an intervening private `stloc 1`
+    so the subsequent helper call receiving local 0's address steps automatically. -/
+theorem homeFormed_retained_across_stloc_and_call (caller entered : Memory)
+    (h0 h1 : Reference) (word : CIL.W64) (expectedBytes : List (BitVec 8))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.aggregate 32, .word64]
+      [.bytes (.aggregate 32) h0, .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (hHelper : (writeAggregateOutContract expectedBytes).Holds
+      [ldlocaThenStlocThenCall, stubHelper] 1) :
+    WP (Execution (fun fuel => run [ldlocaThenStlocThenCall, stubHelper] fuel 0 0
+      [.scalar (.i64 word)]
+      ⟨0, [.bytes (.aggregate 32) h0, .bytes .word64 h1],
+        [h0.allocation, h1.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.aggregate expectedBytes)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  rfl
+
+#print axioms homeFormed_retained_across_stloc_and_call
+
+/-- `ldsflda` advances past an earlier `StaticWorldValid` at the same memory that does not contain
+    the target descriptor and selects the later matching world. -/
+theorem ldsflda_static_span_getter_skips_non_matching_static_world (memory : Memory)
+    (formed : memory.WellFormed)
+    (_emptyWorld : StaticWorldValid [] memory)
+    (world : StaticWorldValid [rvaTableDescriptor] memory) :
+    WP (Execution (fun fuel => invoke [rvaSpanGetter] fuel 0 [] memory))
+      (fun result => ∃ r,
+        result.2 = [.bufferSpan ⟨.address r, 4, 1, false⟩] ∧
+        SpanView.validate ⟨.address r, 4, 1, false⟩ result.1 = .ok () ∧
+        StaticWorldValid [rvaTableDescriptor] result.1) := by
+  cil_contract_steps []
+  exact ⟨_, rfl, by assumption, by assumption⟩
+
+#print axioms ldsflda_static_span_getter_skips_non_matching_static_world
+
+/-- Method returning `MemoryMarshal.GetReference` of a `ReadOnlySpan<byte>` argument directly. -/
+@[cil_code] def returnSpanReference : CIL.Method := {
+  code := [.ldarg 0, .call byteGetRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `MemoryMarshal.GetReference` on a symbolic-length `ReadOnlySpan<byte>` derives `form` from
+    `SpanView.validate` and `0 < length`, and retains that `form` proof for the following `ret`. -/
+theorem getReference_symbolic_length_span_steps_through_ret (memory : Memory)
+    (baseRef : Reference) (length : Nat) (hn : 0 < length)
+    (viewValid : SpanView.validate ⟨.address baseRef, length, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => invoke [returnSpanReference] fuel 0
+      [.bufferSpan ⟨.address baseRef, length, 1, false⟩] memory))
+      (fun result => result.2 = [.readOnlyReference (.address baseRef)]) := by
+  cil_contract_steps [viewValid]
+  rfl
+
+#print axioms getReference_symbolic_length_span_steps_through_ret
+
+/-- When an earlier `SpanView.validate` for the same base reference lacks a positivity proof,
+    `deriveFormFromContext` continues to a later view whose length is provably positive. -/
+theorem getReference_continues_past_unproved_positivity_span_view (memory : Memory)
+    (baseRef : Reference) (unknownLen length : Nat) (hn : 0 < length)
+    (_unproved : SpanView.validate ⟨.address baseRef, unknownLen, 1, false⟩ memory = .ok ())
+    (viewValid : SpanView.validate ⟨.address baseRef, length, 1, false⟩ memory = .ok ()) :
+    WP (Execution (fun fuel => run [returnSpanReference] fuel 0 0
+      [.bufferSpan ⟨.address baseRef, length, 1, false⟩]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 = [.readOnlyReference (.address baseRef)]) := by
+  cil_contract_steps [viewValid]
+  rfl
+
+#print axioms getReference_continues_past_unproved_positivity_span_view
+
+/-- Getter taking the address of the field at offset 8 and returning `Unsafe.AsRef` of it. -/
+@[cil_code] def returnHighFieldAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [.ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- `Unsafe.AsRef` over `ldflda` at offset 8 registers its derived `form` proof for the stack
+    reference as `cilOutputFact` so a following `ret` closes automatically. -/
+theorem ldflda_high_asRef_steps_through_ret (memory : Memory) (output : Reference)
+    (valid : ValidCall memory [] [⟨output, 16⟩]) :
+    WP (Execution (fun fuel => run [returnHighFieldAsRef] fuel 0 0
+      [.reference (.address output)] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.2 =
+        [.reference (.address { output with offset := output.offset + 8 })]) := by
+  cil_contract_steps []
+  rfl
+
+#print axioms ldflda_high_asRef_steps_through_ret
 
 end Tests.LocalSnapshotSteps

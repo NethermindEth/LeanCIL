@@ -625,6 +625,19 @@ theorem load128_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
   · cil_checked_step [loaded]
   · rfl
 
+-- A typed unsafe load steps to the literal transfer width, so a width-16 load fact applies.
+open CIL.Safety in
+theorem vectorLoad_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
+    (source : ManagedReference) (value : BitVec 128)
+    (loaded : loadValue memory source 16 = .ok (.v128 value)) :
+    ∃ stack, modelStep (some (.memory (.vectorUnsafe .vector128 4 false false))) body 0 frame
+      [.reference source] memory =
+      .ok (.next 1 stack frame memory) ∧ stack = [.scalar (.v128 value)] := by
+  refine ⟨?_, ?_, ?_⟩
+  rotate_left
+  · cil_checked_step [loaded]
+  · rfl
+
 open CIL.Safety in
 theorem add_fact_stack (body : CIL.Method) (frame : Frame) (memory : Memory)
     (base result : Reference) (offset : CIL.W32)
@@ -877,6 +890,8 @@ theorem literal_stack_cleanup (program : CIL.Program) (frame : Frame) (memory : 
 #guard_msgs in #print axioms asRef_fact_stack
 /-- info: 'Tests.Automation.load128_fact_stack' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms load128_fact_stack
+/-- info: 'Tests.Automation.vectorLoad_fact_stack' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms vectorLoad_fact_stack
 /-- info: 'Tests.Automation.add_fact_stack' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms add_fact_stack
 /-- info: 'Tests.Automation.add_symbolic_reference' depends on axioms: [propext, Quot.sound] -/
@@ -2237,5 +2252,19 @@ def singleton : CIL.Program := [body]
 example : singleton[0]? = hit := by cil_lookup_equation
 
 end MethodLookup
+
+/-- `modelStep (.memory (.spanFromReference 1 false))` steps symbolically from a validated
+    `SpanView` for both writable and read-only pointer operands. -/
+theorem spanFromReference_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (ref : CIL.Safety.Reference)
+    (valid : CIL.Safety.SpanView.validate ⟨.address ref, 8, 1, false⟩ memory = .ok ()) :
+    CIL.Safety.modelStep (some (.memory (.spanFromReference 1 false))) body 0 frame
+      [.scalar (.i32 8), .reference (.address ref)] memory =
+      .ok (.next 1 [.bufferSpan ⟨.address ref, 8, 1, false⟩] frame memory) ∧
+    CIL.Safety.modelStep (some (.memory (.spanFromReference 1 false))) body 0 frame
+      [.scalar (.i32 8), .readOnlyReference (.address ref)] memory =
+      .ok (.next 1 [.bufferSpan ⟨.address ref, 8, 1, false⟩] frame memory) := by
+  constructor <;> cil_checked_step [valid]
+#print axioms spanFromReference_steps
 
 end Tests.Automation

@@ -1308,8 +1308,8 @@ Examples:System.Void Examples.UnalignedMemory::WritePointerAggregate(System.Byte
 Examples:System.Void Examples.UnalignedMemory::WritePointerWord(System.Byte*,System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.UnalignedMemory::WriteSigned(System.Byte&,System.SByte)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.UnalignedMemory::WriteWord(System.Byte&,System.UInt64)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.VectorUnsafe::Complement(System.Span`1<System.UInt32>)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.VectorUnsafe::RejectedBoolean(System.Boolean&)	B	B	B	B	B	B	B	B
-Examples:System.Void Examples.VectorUnsafe::RejectedDouble(System.Double&)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.VectorUnsafe::RejectedNarrow(System.Byte&)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.VectorUnsafe::RejectedNative(System.UIntPtr&)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.VectorUnsafe::RejectedWide(System.Byte&)	B	B	B	B	B	B	B	B

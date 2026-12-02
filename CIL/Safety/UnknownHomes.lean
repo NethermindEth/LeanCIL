@@ -241,6 +241,17 @@ theorem WritableHomes.ordered {memory : Memory} {lower : Nat} {kinds slots}
       | zero => exact absurd (by simpa using first) (notHome leftKind left)
       | succ i => exact ih i j (by omega) (by simpa using first) (by simpa using second)
 
+/-- Different slots of `WritableHomes` live in different allocations. -/
+theorem WritableHomes.distinct {memory : Memory} {lower : Nat} {kinds slots}
+    (homes : WritableHomes memory lower kinds slots) (i j : Nat)
+    (leftKind rightKind : CIL.LocalKind) (left right : Reference)
+    (different : i ≠ j) (first : slots[i]? = some (.bytes leftKind left))
+    (second : slots[j]? = some (.bytes rightKind right)) :
+    left.allocation ≠ right.allocation := by
+  rcases Nat.lt_or_gt_of_ne different with before | after
+  · exact Nat.ne_of_lt (homes.ordered i j leftKind rightKind left right before first second)
+  · exact Nat.ne_of_gt (homes.ordered j i rightKind leftKind right left after second first)
+
 #print axioms WritableHomes.weaken
 #print axioms CompleteWritableHomes.nil
 #print axioms CompleteWritableHomes.cons
@@ -252,6 +263,7 @@ theorem WritableHomes.ordered {memory : Memory} {lower : Nat} {kinds slots}
 #print axioms WritableHomes.home_at
 #print axioms unknown_frame_setup
 #print axioms WritableHomes.ordered
+#print axioms WritableHomes.distinct
 
 /-- Storing a scalar into a byte local keeps the slot unchanged and preserves write access
     and `nextIdentity`. -/

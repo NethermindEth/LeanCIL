@@ -74,7 +74,6 @@ theorem depositBoth_holds (holds : depositContract.Holds Extracted.program depos
   obtain ⟨rfl, secondFinal⟩ := secondCall.post
   have secondFramed := secondCall.framed
   dsimp only [depositContract] at firstFramed secondFramed
-  cil_contract_steps []
   refine MethodContract.Holds.returns
     ((firstFramed.widen (by simp)).trans (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
   split

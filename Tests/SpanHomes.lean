@@ -234,9 +234,8 @@ private def byteLength : MethodRef := {
 private def byteLocal (code : List Instruction) : Method := {
   code, locals := [.nullRef], localKinds := [.span 1 false], returnsValue := true }
 
-/-- In place, `ReadOnlySpan<byte>(void*, int)` views the bytes the pointer names, in the caller's
-    storage or in `localloc` storage, and the length reads 3 or 8. `newobj` of the same
-    constructor views only extracted static data, so over caller storage it faults. -/
+/-- Both in-place calls and `newobj` of `ReadOnlySpan<byte>(void*, int)` view any readable bytes
+    the pointer names, in the caller's storage or in `localloc` storage, and read length 3 or 8. -/
 theorem byte_pointer_constructor_in_place :
     (invoke [byteLocal [.ldloca 0, .ldarg 0, .ldc_i4 3, .call bytePointerConstructor {},
         .ldloca 0, .call byteLength {}, .ret]] 16 0 [element] memory).map Prod.snd =
@@ -247,9 +246,52 @@ theorem byte_pointer_constructor_in_place :
         { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] ∧
     (invoke [byteLocal [.ldarg 0, .ldc_i4 3, .newobj bytePointerConstructor, .stloc 0,
         .ldloca 0, .call byteLength {}, .ret]] 16 0 [element] memory).map Prod.snd =
-      .error ⟨0, 2, .unsupported "Span pointer constructor outside extracted static data"⟩ :=
-  ⟨rfl, rfl, rfl⟩
+      .ok [.scalar (.i32 3)] ∧
+    (invoke [{ byteLocal [.ldc_i4 8, .localloc, .stloc 1, .ldloc 1, .ldc_i4 8,
+        .newobj bytePointerConstructor, .stloc 0, .ldloca 0, .call byteLength {}, .ret] with
+        locals := [.nullRef, .nullRef], localKinds := [.span 1 false, .reference] }] 16 0 []
+        { memory with stackLimit := 64 }).map Prod.snd = .ok [.scalar (.i32 8)] := by
+  decide +kernel
 #print axioms byte_pointer_constructor_in_place
+
+/-- `MemoryMarshal.GetReference<byte>(ReadOnlySpan<byte>)`. -/
+private def byteGetReference : MethodRef := {
+  owner := .atom runtimeScope "System.Runtime.InteropServices.MemoryMarshal" .classType,
+  name := name!"GetReference", hasThis := false, genericArity := 1,
+  methodArguments := [.primitive .byte], parameters := [byteSpan],
+  returnType := .byref (.primitive .byte) }
+
+/-- `Unsafe.As<byte, byte>(ref byte)`. -/
+private def byteAsByte : MethodRef := {
+  owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+  methodArguments := [.primitive .byte, .primitive .byte],
+  parameters := [.byref (.primitive .byte)], returnType := .byref (.primitive .byte) }
+
+/-- Reading immutable static data through `ReadOnlySpan<byte>(void*, int)` ->
+    `MemoryMarshal.GetReference` -> `Unsafe.As<byte, byte>` -> `ldind.u1` returns the stored byte
+    (7), while writing through the cast reference (`stind.i1`) still faults because `Unsafe.As`
+    preserves the read-only reference restriction. -/
+theorem static_readonly_span_getReference_as_read_and_write_rejected :
+    let staticMemory : Safety.Memory := { Safety.Memory.empty with
+      allocations := fun id =>
+        if id == 0 then some ⟨.immutableStatic, ⟨1, 1, []⟩, true, []⟩ else none,
+      cells := fun id offset =>
+        if id == 0 && offset == 0 then ⟨7#8, true⟩ else ⟨0#8, false⟩,
+      views := [⟨0, 0, 1, true, false⟩],
+      nextIdentity := 1 }
+    let readBody : Method := {
+      code := [.ldarg 0, .ldc_i4 1, .newobj bytePointerConstructor,
+        .call byteGetReference {}, .call byteAsByte {}, .ldind .u1, .ret],
+      locals := [], localKinds := [], returnsValue := true }
+    let writeBody : Method := {
+      code := [.ldarg 0, .ldc_i4 1, .newobj bytePointerConstructor,
+        .call byteGetReference {}, .call byteAsByte {}, .ldc_i4 9, .stind .i1, .ret],
+      locals := [], localKinds := [], returnsValue := false }
+    (invoke [readBody] 16 0 [.readOnlyReference (.address ⟨0, 0⟩)] staticMemory).map Prod.snd =
+      .ok [.scalar (.i32 7)] ∧
+    ((invoke [writeBody] 16 0 [.readOnlyReference (.address ⟨0, 0⟩)] staticMemory).toOption).isNone
+    := by decide +kernel
+#print axioms static_readonly_span_getReference_as_read_and_write_rejected
 
 /-- Whether a step succeeds. -/
 private def succeeds : ExecutionResult FrameAction → Bool

@@ -2,8 +2,11 @@ import CIL.Safety.LocalSnapshots
 import CIL.Safety.LoopFrameSteps
 import CIL.Safety.CallingTransport
 import CIL.Safety.StaticInstructionWorld
+import CIL.Safety.StaticReferences
+import CIL.Safety.StaticMemoryBelow
 import CIL.Safety.ExecutionStaticWorld
 import CIL.Safety.LocalCalls
+import CIL.Safety.ConstructContract
 import CIL.TermAccess
 
 /-!
@@ -29,6 +32,33 @@ theorem CompleteWritableHomes.after_write {before after : Memory} {lower : Nat} 
   ⟨homes.writable.after_write written, homes.complete⟩
 
 #print axioms CompleteWritableHomes.after_write
+
+/-- Any memory-preserving extension (`MemoryBelow before.nextIdentity before after`) keeps every
+    writable home in `before` writable in `after`. -/
+theorem WritableHomes.after_below {before after : Memory} {lower : Nat} {kinds slots}
+    (homes : WritableHomes before lower kinds slots)
+    (formed : before.WellFormed)
+    (kept : MemoryBelow before.nextIdentity before after) :
+    WritableHomes after lower kinds slots := by
+  induction homes with
+  | nil lower => exact .nil lower
+  | cons reference kind fresh writable tail ih =>
+    have old := formed.access_bound writable
+    exact .cons reference kind fresh ((kept.access reference old _ 1 true).trans writable) ih
+  | skip notHome tail ih => exact .skip notHome ih
+
+#print axioms WritableHomes.after_below
+
+/-- Any memory-preserving extension (`MemoryBelow before.nextIdentity before after`) keeps every
+    complete writable home list writable in `after`. -/
+theorem CompleteWritableHomes.after_below {before after : Memory} {lower : Nat} {kinds slots}
+    (homes : CompleteWritableHomes before lower kinds slots)
+    (formed : before.WellFormed)
+    (kept : MemoryBelow before.nextIdentity before after) :
+    CompleteWritableHomes after lower kinds slots :=
+  ⟨homes.writable.after_below formed kept, homes.complete⟩
+
+#print axioms CompleteWritableHomes.after_below
 
 /-- A successful write preserves every previously justified access, including another home. -/
 theorem snapshot_access_after_write {before after : Memory} {target reference : Reference}
@@ -245,6 +275,52 @@ elab "cil_cheap_assumption" : tactic => withMainContext do
       return
   throwError "cil_cheap_assumption: no hypothesis states the goal"
 
+/-- Extract `(writableHomesProof, memory, boundary, slots)` from a `WritableHomes`,
+    `CompleteWritableHomes`, `NumericHomes`, `LoopFrame` (via `LoopFrame.homes`), or `bind_entry`
+    `Checked` structure (via `.writableHomes`). -/
+private def writableHomesFromDecl? (decl : LocalDecl) :
+    MetaM (Option (Expr × Expr × Expr × Expr)) := do
+  let type := (← instantiateMVars decl.type).consumeMData
+  if let some #[m, boundary, _, slots] := argumentsOf? type ``WritableHomes 4 then
+    return some (decl.toExpr, m, boundary, slots)
+  if let some #[m, boundary, _, slots] := argumentsOf? type ``CompleteWritableHomes 4 then
+    return some (← mkAppM ``CompleteWritableHomes.writable #[decl.toExpr], m, boundary, slots)
+  if let some #[m, boundary, _, slots] := argumentsOf? type ``NumericHomes 4 then
+    return some (← mkAppM ``NumericHomes.writable #[decl.toExpr], m, boundary, slots)
+  if let some #[_, caller, current, _, slots, _] := argumentsOf? type ``LoopFrame 6 then
+    let proof ← mkAppM ``LoopFrame.homes #[decl.toExpr]
+    return some (proof, current, mkApp (mkConst ``Memory.nextIdentity) caller, slots)
+  if let .const structName levels := type.getAppFn then
+    if structName.getRoot != `CIL && structName != ``Eq && structName != ``And &&
+        structName != ``LE.le && structName != ``LT.lt then
+      let whName := structName ++ `writableHomes
+      if (← getEnv).contains whName then
+        try
+          let app := mkAppN (mkConst whName levels) (type.getAppArgs.push decl.toExpr)
+          let appType := (← instantiateMVars (← inferType app)).consumeMData
+          if let some #[m, boundary, _, slots] := argumentsOf? appType ``WritableHomes 4 then
+            return some (app, m, boundary, slots)
+        catch _ => pure ()
+  return none
+
+/-- Extract `(entryMemProof, callerMem, enteredMem)` from a direct `EntryMemory` hypothesis or a
+    `bind_entry` `Checked` structure's `.entryMemory` field. -/
+private def entryMemoryFromDecl? (decl : LocalDecl) : MetaM (Option (Expr × Expr × Expr)) := do
+  let type := (← instantiateMVars decl.type).consumeMData
+  if let some #[src, m] := argumentsOf? type ``EntryMemory 2 then
+    return some (decl.toExpr, src, m)
+  if let .const structName _ := type.getAppFn then
+    if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+      if let some info := getStructureInfo? (← getEnv) structName then
+        if info.fieldNames.contains `entryMemory then
+          try
+            let proj ← mkProjection decl.toExpr `entryMemory
+            let projType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[src, m] := argumentsOf? projType ``EntryMemory 2 then
+              return some (proj, src, m)
+          catch _ => pure ()
+  return none
+
 /-- Close an existing snapshot obligation using checked facts and concrete local encodings. -/
 private def solveSnapshotPremise (goal : MVarId) (facts : Array Term) : TacticM Unit := do
   let shown ← instantiateMVars (← goal.getType)
@@ -256,12 +332,70 @@ private def solveSnapshotPremise (goal : MVarId) (facts : Array Term) : TacticM 
       | cil_cheap_assumption
       | (apply CompleteWritableHomes.writable; cil_cheap_assumption)
       | (apply NumericHomes.writable; cil_cheap_assumption)
+      | (apply LoopFrame.homes; cil_cheap_assumption)
       | rfl
       | cil_lookup [$facts,*]
       | (simp [localNumber, localResult, rememberLocal, $[$facts:term],*]; done)))
   let attempt ← if encoding then `(tactic| first | rfl | ($general:tactic)) else pure general
-  let remaining ← Tactic.run goal (evalTactic attempt)
-  unless remaining.isEmpty do throwError "A local snapshot premise was not established"
+  let savedAttempt ← saveState
+  let solved ← try
+      let remaining ← withoutRecover <| Tactic.run goal (evalTactic attempt)
+      if remaining.isEmpty && (← goal.isAssigned) then
+        pure !(← instantiateMVars (mkMVar goal)).hasExprMVar
+      else
+        pure false
+    catch _ => pure false
+  if solved then return
+  savedAttempt.restore
+  -- Fallback for `Memory.WellFormed` (from `EntryMemory`, `ValidCall`, `LoopFrame`, or consumer
+  -- `Prop` structures) and `WritableHomes` (from `bind_entry` `Checked.writableHomes`).
+  let closed ← goal.withContext do
+    let target := (← instantiateMVars (← goal.getType)).consumeMData
+    let env ← getEnv
+    if let some #[mem] := argumentsOf? target ``Memory.WellFormed 1 then
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        let mut cand? : Option Expr := none
+        if let some #[m, _, _] := argumentsOf? dt ``ValidCall 3 then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``ValidCall.wellFormed #[decl.toExpr])
+        else if let some #[_, _, m, _, _, _] := argumentsOf? dt ``LoopFrame 6 then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``LoopFrame.wellFormed #[decl.toExpr])
+        else if let some (ep, _, m) ← entryMemoryFromDecl? decl then
+          if ← withNewMCtxDepth (isDefEq m mem) then
+            cand? := some (← mkAppM ``EntryMemory.wellFormed #[ep])
+        else if let .const structName _ := dt.getAppFn then
+          if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+            if let some info := getStructureInfo? env structName then
+              if info.fieldNames.contains `valid then
+                try
+                  let vp ← mkProjection decl.toExpr `valid
+                  let vt := (← instantiateMVars (← inferType vp)).consumeMData
+                  if let some #[m, _, _] := argumentsOf? vt ``ValidCall 3 then
+                    if ← withNewMCtxDepth (isDefEq m mem) then
+                      cand? := some (← mkAppM ``ValidCall.wellFormed #[vp])
+                catch _ => pure ()
+        if let some proof := cand? then
+          if ← isDefEq (← inferType proof) target then
+            goal.assign proof
+            return true
+    else if target.isAppOfArity ``WritableHomes 4 then
+      for decl in ← getLCtx do
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        if let .const structName levels := dt.getAppFn then
+          let whName := structName ++ `writableHomes
+          if env.contains whName then
+            try
+              let app := mkAppN (mkConst whName levels) (dt.getAppArgs.push decl.toExpr)
+              if ← isDefEq (← inferType app) target then
+                goal.assign app
+                return true
+            catch _ => pure ()
+    return false
+  unless closed do throwError "A local snapshot premise was not established"
 
 /-- Assert a proved fact in the current continuation and return its local name: fresh, or
     with `named` the accessible name `base` itself, which then refers to this fact. -/
@@ -283,48 +417,7 @@ private def assertSnapshotFact (_scope : SnapshotScope) (base : Name) (proof : E
     names it and it can be cleared once a later memory supersedes it. -/
 private def isSnapshotOwnName (name : Name) : Bool :=
   [`snapshotAccess, `snapshotRetained, `snapshotHomes, `snapshotSlot, `snapshotBound,
-    `snapshotReady, `homeFormed].contains name.eraseMacroScopes
-
-/-- The memory a proved write `write memory reference bytes alignment = .ok after` starts from. -/
-private def snapshotWrittenMemory (writeProof : Expr) : TacticM Expr := do
-  let some (_, operation, _) := (← instantiateMVars (← inferType writeProof)).eq?
-    | throwError "{snapshotReader}: expected a write equation"
-  argumentAt snapshotReader operation 0
-
-/-- Carry access facts through a proved write; byte-value facts are deliberately not carried. -/
-private def preserveSnapshotAccess (scope : SnapshotScope) (written : Term) :
-    TacticM Unit := withMainContext do
-  let writeProof ← Term.elabTerm written none
-  let before ← snapshotWrittenMemory writeProof
-  for declaration in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
-    let some (_, accessTerm, _) := (← instantiateMVars declaration.type).consumeMData.eq?
-      | continue
-    if declaration.userName.eraseMacroScopes == `homeFormed && accessTerm.isAppOf ``form then
-      if ← memoryMatches (← argumentAt snapshotReader accessTerm 0) before then
-        let saved ← saveState
-        try
-          let proof ← mkAppM ``snapshot_form_after_write #[declaration.toExpr, writeProof]
-          discard <| assertSnapshotFact scope `homeFormed proof
-          scope.superseded.modify (·.push declaration.fvarId)
-        catch _ => saved.restore
-      continue
-    unless accessTerm.isAppOf ``access do continue
-    -- Only a fact about the memory the write starts from can be restated.
-    unless ← memoryMatches (← argumentAt snapshotReader accessTerm 0) before do continue
-    -- The access a store found for its own home, a variable the walk introduced, is read by that
-    -- store alone, so it is dropped instead of restated, which would add one fact per store.
-    if ← producedByWalk (← argumentAt snapshotReader accessTerm 1) then
-      scope.superseded.modify (·.push declaration.fvarId)
-      continue
-    let saved ← saveState
-    try
-      let proof ← mkAppM ``snapshot_access_after_write #[declaration.toExpr, writeProof]
-      discard <| assertSnapshotFact scope `snapshotAccess proof
-      -- A restatement of ours that the new one supersedes is cleared, so the context does not
-      -- grow with each store.
-      if isSnapshotOwnName declaration.userName then
-        scope.superseded.modify (·.push declaration.fvarId)
-    catch _ => saved.restore
+    `snapshotReady, `homeFormed, `rootFormed].contains name.eraseMacroScopes
 
 /-- The names of the memory a store produces, its step and the evidence about that memory. -/
 private def snapshotStoreBases : Array String :=
@@ -344,6 +437,59 @@ private def isSupersededBy (producedMemory : Bool) (name : Name) : Bool :=
   isSnapshotOwnName name ||
     (producedMemory && !name.hasMacroScopes && !isSnapshotStoreName name)
 
+/-- The memory a proved write `write memory reference bytes alignment = .ok after` starts from. -/
+private def snapshotWrittenMemory (writeProof : Expr) : TacticM Expr := do
+  let some (_, operation, _) := (← instantiateMVars (← inferType writeProof)).eq?
+    | throwError "{snapshotReader}: expected a write equation"
+  argumentAt snapshotReader operation 0
+
+/-- Carry access and formed-reference facts through a proved write; byte-value facts are
+    deliberately not carried. -/
+private def preserveSnapshotAccess (scope : SnapshotScope) (written : Term) :
+    TacticM Unit := withMainContext do
+  let writeProof ← Term.elabTerm written none
+  let before ← snapshotWrittenMemory writeProof
+  let producedMemory ← producedByWalk before
+  for declaration in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
+    let some (_, accessTerm, _) := (← instantiateMVars declaration.type).consumeMData.eq?
+      | continue
+    if accessTerm.isAppOf ``form then
+      let erased := declaration.userName.eraseMacroScopes
+      let isHomeForm := erased == `homeFormed || erased == `rootFormed
+      let isUserForm :=
+        !declaration.userName.hasMacroScopes && !isSnapshotStoreName declaration.userName
+      if isHomeForm || isUserForm then
+        if ← memoryMatches (← argumentAt snapshotReader accessTerm 0) before then
+          let saved ← saveState
+          try
+            let proof ← mkAppM ``snapshot_form_after_write #[declaration.toExpr, writeProof]
+            let base := if isHomeForm then erased else declaration.userName
+            discard <| assertSnapshotFact scope base proof (named := !isHomeForm)
+            if isHomeForm || isSupersededBy producedMemory declaration.userName then
+              scope.superseded.modify (·.push declaration.fvarId)
+          catch _ => saved.restore
+      continue
+    unless accessTerm.isAppOf ``access do continue
+    -- Only a fact about the memory the write starts from can be restated.
+    unless ← memoryMatches (← argumentAt snapshotReader accessTerm 0) before do continue
+    -- The access a store found for its own home, a variable the walk introduced, is read by that
+    -- store alone, so it is dropped instead of restated, which would add one fact per store.
+    if ← producedByWalk (← argumentAt snapshotReader accessTerm 1) then
+      scope.superseded.modify (·.push declaration.fvarId)
+      continue
+    let saved ← saveState
+    try
+      let proof ← mkAppM ``snapshot_access_after_write #[declaration.toExpr, writeProof]
+      let isOwn := isSnapshotOwnName declaration.userName || declaration.userName.hasMacroScopes
+      let base := if isOwn then `snapshotAccess else declaration.userName
+      discard <| assertSnapshotFact scope base proof (named := !isOwn)
+      -- A restatement of ours that the new one supersedes is cleared, so the context does not
+      -- grow with each store.
+      if isSnapshotOwnName declaration.userName ||
+          isSupersededBy producedMemory declaration.userName then
+        scope.superseded.modify (·.push declaration.fvarId)
+    catch _ => saved.restore
+
 /-- Retain only generic facts whose exact current memory is the source of this write, each
     restated after the write under the name it has. One store's own evidence keeps its name
     for that store, and reaches later memories under a fresh name. -/
@@ -357,13 +503,37 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
   -- Looking for them allocates only for a hit.
   let homeMemories := (← getLCtx).foldl (init := #[]) fun found declaration =>
     let type := declaration.type
-    if !declaration.isImplementationDetail &&
-        (type.isAppOfArity ``CompleteWritableHomes 4 || type.isAppOfArity ``NumericHomes 4 ||
-         type.isAppOfArity ``WritableHomes 4) then
-      found.push type.appFn!.appFn!.appFn!.appArg!
+    if !declaration.isImplementationDetail then
+      if type.isAppOfArity ``CompleteWritableHomes 4 || type.isAppOfArity ``NumericHomes 4 ||
+          type.isAppOfArity ``WritableHomes 4 then
+        found.push type.appFn!.appFn!.appFn!.appArg!
+      else if type.isAppOfArity ``LoopFrame 6 then
+        found.push (type.getArg! 2)
+      else found
     else found
+  let mut carriedDirectHomes := false
+  let mut loopFrameAtBefore : Array Expr := #[]
+  let mut checkedHomesAtBefore : Array Expr := #[]
   for declaration in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
     let type := (← instantiateMVars declaration.type).consumeMData
+    if let some #[_, _, fMem, _, _, _] := argumentsOf? type ``LoopFrame 6 then
+      if ← memoryMatches fMem before then
+        loopFrameAtBefore := loopFrameAtBefore.push declaration.toExpr
+      continue
+    if !type.isAppOf ``CompleteWritableHomes && !type.isAppOf ``WritableHomes &&
+        !type.isAppOf ``NumericHomes then
+      if let some (homesExpr, hMem, _, _) ← writableHomesFromDecl? declaration then
+        if ← memoryMatches hMem before then
+          checkedHomesAtBefore := checkedHomesAtBefore.push homesExpr
+      if !type.isAppOf ``EntryMemory then
+        if let some (entryExpr, _, eMem) ← entryMemoryFromDecl? declaration then
+          if ← memoryMatches eMem before then
+            let savedE ← saveState
+            try
+              let kept ← mkAppM ``EntryMemory.kept #[entryExpr]
+              let nextBelow ← mkAppM ``MemoryBelow.trans #[kept, belowProof]
+              discard <| assertSnapshotFact scope `localBelow nextBelow
+            catch _ => savedE.restore
     -- The position of the memory a fact is about; only a fact about the memory the write starts
     -- from is restated.
     let aboutMemory? : Option Nat :=
@@ -387,9 +557,11 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
           if isSupersededBy producedMemory declaration.userName then
             scope.superseded.modify (·.push declaration.fvarId)
           continue
-      let proof ← if type.isAppOfArity ``CompleteWritableHomes 4 then
+      let proof ← if type.isAppOfArity ``CompleteWritableHomes 4 then do
+          carriedDirectHomes := true
           mkAppM ``CompleteWritableHomes.after_write #[declaration.toExpr, writeProof]
-        else if type.isAppOfArity ``WritableHomes 4 then
+        else if type.isAppOfArity ``WritableHomes 4 then do
+          carriedDirectHomes := true
           mkAppM ``WritableHomes.after_write #[declaration.toExpr, writeProof]
         else if type.isAppOfArity ``ValidCall 3 then
           mkAppM ``ValidCall.after_write #[declaration.toExpr, writeProof]
@@ -431,19 +603,48 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
     catch error =>
       saved.restore
       trace[CIL.snapshots] "{declaration.userName}: {error.toMessageData}"
+  if !carriedDirectHomes then
+    for lf in loopFrameAtBefore do
+      let saved ← saveState
+      try
+        let homes ← mkAppM ``LoopFrame.homes #[lf]
+        let nextHomes ← mkAppM ``WritableHomes.after_write #[homes, writeProof]
+        discard <| assertSnapshotFact scope `localHomes nextHomes
+        carriedDirectHomes := true
+        break
+      catch _ => saved.restore
+  if !carriedDirectHomes then
+    for ch in checkedHomesAtBefore do
+      let saved ← saveState
+      try
+        let nextHomes ← mkAppM ``WritableHomes.after_write #[ch, writeProof]
+        discard <| assertSnapshotFact scope `localHomes nextHomes
+        break
+      catch _ => saved.restore
 
-/-- The transport of `fact`, a `read` or `form` equation of `memory`, across `below`, a store
-    that keeps that memory below its watermark; none for any other statement. -/
+/-- The transport of `fact`, a `read`, `form`, or `SpanView.validate` equation of `memory`, across
+    `below`, a store that keeps that memory below its watermark; none for any other statement. -/
 private def snapshotCarried? (memory : Expr) (below : Ident) (fact : Term) (type : Expr) :
     TacticM (Option Term) := do
   let some (_, operation, _) := type.consumeMData.eq? | return none
-  let reads := operation.isAppOfArity ``read 4
-  unless reads || operation.isAppOfArity ``form 2 do return none
-  let some stated := argument? operation 0 | return none
-  unless ← memoryMatches stated memory do return none
-  if reads then
+  if operation.isAppOfArity ``read 4 then
+    let some stated := argument? operation 0 | return none
+    unless ← memoryMatches stated memory do return none
     return some (← `((MemoryBelow.read $below _ (by cil_caller_allocation) _ _).trans $fact))
-  return some (← `((MemoryBelow.form $below _ (by cil_caller_allocation)).trans $fact))
+  if operation.isAppOfArity ``form 2 then
+    let some stated := argument? operation 0 | return none
+    unless ← memoryMatches stated memory do return none
+    return some (← `((MemoryBelow.form $below _ (by cil_caller_allocation)).trans $fact))
+  if operation.isAppOfArity ``SpanView.validate 2 then
+    let some viewExpr := argument? operation 0 | return none
+    let some stated := argument? operation 1 | return none
+    unless ← memoryMatches stated memory do return none
+    let viewW ← whnf viewExpr
+    if let some #[refExpr, _, _, _] := argumentsOf? viewW ``SpanView.mk 4 then
+      if (argumentsOf? (← whnf refExpr) ``ManagedReference.address 1).isSome then
+        return some
+          (← `((MemoryBelow.spanView_validate $below (by cil_caller_allocation)).trans $fact))
+  return none
 
 /-- Restate each named read or formed reference of `memory` below the watermark of `below`, a
     store that keeps that memory, at the memory after it and under the same name. A fact
@@ -577,16 +778,24 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
     if declaration.isImplementationDetail then continue
     -- A hypothesis that is not about homes, and has no metavariable to instantiate, is skipped
     -- without allocating, since the context holds one for each store.
+    let env ← getEnv
     let stated := declaration.type.consumeMData
+    let hasCheckedHomes := match stated.getAppFn.constName? with
+      | some n =>
+        n.getRoot != `CIL && n != ``Eq && n != ``And && n != ``LE.le && n != ``LT.lt &&
+          env.contains (n ++ `writableHomes)
+      | none => false
     unless declaration.type.hasMVar || stated.isAppOfArity ``NumericHomes 4 ||
         stated.isAppOfArity ``CompleteWritableHomes 4 ||
-        stated.isAppOfArity ``WritableHomes 4 do continue
+        stated.isAppOfArity ``WritableHomes 4 ||
+        stated.isAppOfArity ``LoopFrame 6 || hasCheckedHomes do continue
     let saved ← saveState
     try
       let type := (← instantiateMVars declaration.type).consumeMData
       -- When the frame's local slot at `index` is concretely `.bytes kind ref`, use that exact
-      -- reference directly for `WritableHomes`, `CompleteWritableHomes`, and `NumericHomes` so
-      -- `ldloca` and `stloc` preserve concrete home identities instead of introducing fresh names.
+      -- reference directly for `WritableHomes`, `CompleteWritableHomes`, `NumericHomes`,
+      -- `LoopFrame.homes`, and `Checked.writableHomes` so `ldloca` and `stloc` preserve concrete
+      -- home identities instead of introducing fresh names.
       let concreteWritable? : Option (Expr × Expr × Expr) ←
         if let some #[entered, _, _, slots] := argumentsOf? type ``WritableHomes 4 then
           pure (some (declaration.toExpr, entered, slots))
@@ -599,6 +808,12 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
         else if let some #[entered, _, _, slots] := argumentsOf? type ``NumericHomes 4 then
           if slots.consumeMData.isAppOf ``List.cons then
             pure (some (← mkAppM ``NumericHomes.writable #[declaration.toExpr], entered, slots))
+          else pure none
+        else if let some #[_, _, entered, _, slots, _] := argumentsOf? type ``LoopFrame 6 then
+          pure (some (← mkAppM ``LoopFrame.homes #[declaration.toExpr], entered, slots))
+        else if hasCheckedHomes then
+          if let some (whProof, entered, _, slots) ← writableHomesFromDecl? declaration then
+            pure (some (whProof, entered, slots))
           else pure none
         else pure none
       if let some (writableProof, entered, slots) := concreteWritable? then
@@ -896,7 +1111,8 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
   return { snapshots := updated, stepped, source := memory, below }
 
 /-- The value the chain of updates `known` remembers at `index`: the result of the latest
-    `rememberLocal` at that index, stepping past `forgetLocals` blocks that do not list `index`. -/
+    `rememberLocal` at that index, stepping past `forgetLocals` blocks that do not list `index`,
+    and reading initial `knownLocals` lists from `bind_entry`. -/
 private partial def rememberedAt? (known : Expr) (index : Nat) : MetaM (Option Expr) := do
   if known.isAppOfArity ``rememberLocal 3 then
     let some updated ← getNatValue? (known.getArg! 1) | return none
@@ -909,6 +1125,11 @@ private partial def rememberedAt? (known : Expr) (index : Nat) : MetaM (Option E
       let some forgotten ← getNatValue? entry | return none
       if forgotten == index then return none
     return ← rememberedAt? (known.getArg! 1) index
+  if known.isAppOfArity ``knownLocals 1 then
+    let entries ← listEntries (known.getArg! 0)
+    if let some (_, entry) := entries[index]? then
+      if let some #[_, val] := argumentsOf? (← whnf entry) ``Option.some 2 then
+        return some val
   return none
 
 /-- Read the remembered value at the current run's exact frame and stack. -/
@@ -969,27 +1190,64 @@ private def snapshotLoad (snapshot methodFound instructionFound : Term)
       (frame := $frame) (stack := $stack) (index := $index) $snapshot $value $checked)
   bridged loaded
 
-/-- The memory of the goal's run, when the goal has one. -/
+/-- Extract the `run` or `invoke` call of the execution currently being stepped from `target`
+    (either under `WP (Execution (fun fuel => ...))` or as the left conjunct of
+    `∃ fuel ..., run/invoke ... = .ok _ ∧ post`), ignoring any unrelated `run` or `invoke`
+    occurring inside the postcondition itself. -/
+private def activeExecutionCall? (target : Expr) : Option Expr :=
+  let target := target.consumeMData
+  if target.isAppOfArity ``WP 3 then
+    let exec := (target.getArg! 1).consumeMData
+    if exec.isAppOfArity ``Execution 1 then
+      match (exec.getArg! 0).consumeMData with
+      | .lam _ _ body _ =>
+        let body := body.consumeMData
+        if body.isAppOfArity ``run 8 || body.isAppOfArity ``invoke 5 then some body else none
+      | _ => none
+    else none
+  else
+    let rec peelExists : Expr → Nat → Expr × Nat
+      | .mdata _ inner, depth => peelExists inner depth
+      | .app (.app (.const ``Exists _) _) (.lam _ _ body _), depth => peelExists body (depth + 1)
+      | other, depth => (other, depth)
+    let (body, depth) := peelExists target 0
+    if depth == 0 then none
+    else
+      let eqTerm := match body.consumeMData.getAppFnArgs with
+        | (``And, #[lhs, _]) => lhs.consumeMData
+        | _ => body.consumeMData
+      match eqTerm.eq? with
+      | some (_, lhs, _) =>
+        let head := lhs.consumeMData
+        if head.isAppOfArity ``run 8 || head.isAppOfArity ``invoke 5 then
+          match (head.getArg! 1).consumeMData with
+          | .bvar i => if i < depth then some head else none
+          | _ => none
+        else none
+      | none => none
+
+/-- Extract the active `run` term being stepped from `target`, ignoring any unrelated `run` in
+    the postcondition. -/
+private def activeRunTerm? (target : Expr) : Option Expr :=
+  match activeExecutionCall? target with
+  | some call => if call.isAppOfArity ``run 8 then some call else none
+  | none => none
+
+/-- Whether `target` is still an active execution goal (`WP`, or existential `run`/`invoke`)
+    rather than a returned postcondition. -/
+private def isActiveExecutionGoal (target : Expr) : Bool :=
+  target.consumeMData.isAppOf ``WP || (activeExecutionCall? target).isSome
+
+/-- The memory of the goal's active `run`, when the goal is still stepping one. -/
 private def snapshotRunMemory : TacticM (Option Expr) := do
   if (← getGoals).isEmpty then return none
   withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    return (target.find? (·.isAppOfArity ``run 8)).bind (argument? · 7)
+    return (activeRunTerm? target).bind (argument? · 7)
 
-/-- State the program counter of the goal's run as a numeral when it is closed arithmetic,
-    such as the `22 + 1` a snapshot load leaves, so the next lookup meets a numeral. -/
-private def foldRunPc : TacticM Unit := do
-  if (← getGoals).isEmpty then return
-  withMainContext do
-    let goal ← getMainGoal
-    let target ← instantiateMVars (← goal.getType)
-    let some execution := target.find? (·.isAppOfArity ``run 8) | return
-    let some counter := argument? execution 3 | return
-    if counter.hasLooseBVars || (← getNatValue? counter).isSome then return
-    let some value ← (Lean.Meta.evalNat counter).run | return
-    let folded := mkAppN execution.getAppFn (execution.getAppArgs.set! 3 (mkNatLit value))
-    replaceMainGoal [← goal.replaceTargetDefEq
-      (target.replace fun term => if term == execution then some folded else none)]
+/-- State the program counter of the goal's run as a numeral when it is closed arithmetic or a
+    decidable `ite`/`dite`, so the next lookup meets a numeral. -/
+private def foldRunPc : TacticM Unit := foldActiveRunPc
 
 /-- Bind a non-identifier snapshot expression once in the local context so anonymous terms such
     as `LocalSnapshots.empty _` or projections elaborate cleanly and do not get re-elaborated
@@ -1025,8 +1283,8 @@ private def bindInitialSnapshot (initial : Term) : TacticM Term := do
       evalTactic (← `(tactic| cil_have_by $name:ident := $initial))
       return name
 
-/-- Step `.ldloca index` on a byte-backed local home using the frame's `WritableHomes` /
-    `CompleteWritableHomes` / `NumericHomes` evidence. -/
+/-- Step `.ldloca index` or `.ldarga index` on a byte-backed local or parameter home using the
+    frame's `WritableHomes` / `CompleteWritableHomes` / `NumericHomes` evidence. -/
 private def snapshotAddress (methodFound instructionFound : Term) (facts : Array Term) :
     TacticM (Term × Option Term) := withMainContext do
   let some runTerm := (← getMainTarget).find? (·.isAppOf ``run)
@@ -1034,8 +1292,15 @@ private def snapshotAddress (methodFound instructionFound : Term) (facts : Array
   let some #[_, _, _, runPc, runArgs, runFrame, runStack, memory] := argumentsOf? runTerm ``run 8
     | throwError "Expected a checked run"
   let (method, operation) ← snapshotFetched methodFound instructionFound
-  let some #[indexExpr] := argumentsOf? operation ``CIL.Instruction.ldloca 1
-    | throwError "Expected a ldloca instruction"
+  let (indexExpr, argBridge?) ←
+    if let some #[idx] := argumentsOf? operation ``CIL.Instruction.ldloca 1 then
+      pure (idx, none)
+    else if let some #[argIdx] := argumentsOf? operation ``CIL.Instruction.ldarga 1 then
+      let some (slot, access) ← ResolutionFacts.argumentHome? method argIdx
+        | throwError "Expected a homed parameter for ldarga"
+      pure (slot, some access)
+    else
+      throwError "Expected a ldloca or ldarga instruction"
   let scope ← SnapshotScope.start
   prepareSnapshotHome scope memory runFrame indexExpr facts
   let body ← Term.exprToSyntax method
@@ -1044,15 +1309,15 @@ private def snapshotAddress (methodFound instructionFound : Term) (facts : Array
   let frame ← Term.exprToSyntax runFrame
   let stack ← Term.exprToSyntax runStack
   let index ← Term.exprToSyntax indexExpr
+  let memTerm ← Term.exprToSyntax memory
   let evidence ← `(term| step_ldloca_home (body := $body) (pc := $pc) (args := $args)
-    (frame := $frame) (stack := $stack) (index := $index) (memory := $(← Term.exprToSyntax memory))
-    ?_ ?_)
+    (frame := $frame) (stack := $stack) (index := $index) (memory := $memTerm) ?_ ?_)
   let proof ← withMainContext <| Term.withoutErrToSorry <| Term.elabTerm evidence none
   for pendingGoal in ← getMVars proof do
     unless ← pendingGoal.isAssigned do
       if ← isProp (← pendingGoal.getType) then solveSnapshotPremise pendingGoal facts
   let proof ← instantiateMVars proof
-  if proof.hasMVar then throwError "ldloca home lookup did not resolve"
+  if proof.hasMVar then throwError "ldloca/ldarga home lookup did not resolve"
   -- Keep `access memory home (localWidth kind) 1 true = .ok ()` and emit
   -- `form memory home = .ok home` from `step_ldloca_home`'s `ready` argument inside
   -- `withMainContext` (so hypotheses added by `prepareSnapshotHome` for never-stored `out` homes
@@ -1075,7 +1340,16 @@ private def snapshotAddress (methodFound instructionFound : Term) (facts : Array
     catch _ =>
       savedForm.restore
       return none
-  let name ← assertSnapshotFact scope `snapshotLdloca proof
+  let finalProof ← match argBridge? with
+    | none => pure proof
+    | some access => withMainContext do
+      let accessTerm ← Term.exprToSyntax access
+      let proofTerm ← Term.exprToSyntax proof
+      let bridged ← `(term|
+        (step_ldarga_home_ldloca $body $pc $args $frame $memTerm _ $stack _ $accessTerm).trans
+          $proofTerm)
+      Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm bridged none
+  let name ← assertSnapshotFact scope `snapshotLdloca finalProof
   clearSuperseded (← scope.superseded.get)
   return (name, formedName?)
 
@@ -1088,8 +1362,10 @@ private def proveAllocationBelow (target boundary : Expr) : TacticM Expr := with
   let mvar ← mkFreshExprMVar goalType
   let saved ← saveState
   try
-    let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic| cil_caller_allocation)))
-    if rem.isEmpty then return ← instantiateMVars mvar
+    let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic| cil_strict cil_caller_allocation)))
+    if rem.isEmpty then
+      let proof ← instantiateMVars mvar
+      unless proof.hasSorry do return proof
   catch _ => pure ()
   saved.restore
   for declaration in ← getLCtx do
@@ -1098,23 +1374,73 @@ private def proveAllocationBelow (target boundary : Expr) : TacticM Expr := with
     if let some #[callMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
       let callNext ← mkAppM ``Memory.nextIdentity #[callMem]
       if ← withNewMCtxDepth (isDefEq callNext boundary) then
-        for (pos, view) in ← listEntries outputs do
-          let view ← whnf view
+        for (pos, viewRaw) in ← listEntries outputs do
+          let view ← whnf viewRaw
           let some #[viewed, _] := argumentsOf? view ``ArgumentView.mk 2 | continue
           let viewedAlloc ← whnf (← mkAppM ``Reference.allocation #[viewed])
           if ← withNewMCtxDepth (isDefEq viewedAlloc alloc) then
-            let mem ← Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) none
-            let bound ← mkAppM ``ValidCall.output_bound #[declaration.toExpr, mem]
-            if ← isDefEq (← inferType bound) goalType then return bound
-        for (pos, view) in ← listEntries inputs do
-          let view ← whnf view
+            let savedM ← saveState
+            try
+              let memType ← mkAppM ``Membership.mem #[outputs, viewRaw]
+              let mem ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) (some memType)
+              let bound ← mkAppM ``ValidCall.output_bound #[declaration.toExpr, mem]
+              if ← isDefEq (← inferType bound) goalType then return bound
+            catch _ => pure ()
+            savedM.restore
+        for (pos, viewRaw) in ← listEntries inputs do
+          let view ← whnf viewRaw
           let some #[viewed, _] := argumentsOf? view ``ArgumentView.mk 2 | continue
           let viewedAlloc ← whnf (← mkAppM ``Reference.allocation #[viewed])
           if ← withNewMCtxDepth (isDefEq viewedAlloc alloc) then
-            let mem ← Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) none
-            let bound ← mkAppM ``ValidCall.input_bound #[declaration.toExpr, mem]
-            if ← isDefEq (← inferType bound) goalType then return bound
+            let savedM ← saveState
+            try
+              let memType ← mkAppM ``Membership.mem #[inputs, viewRaw]
+              let mem ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) (some memType)
+              let bound ← mkAppM ``ValidCall.input_bound #[declaration.toExpr, mem]
+              if ← isDefEq (← inferType bound) goalType then return bound
+            catch _ => pure ()
+            savedM.restore
   throwError "Could not prove written allocation lies below local home boundary"
+
+/-- Find a `Memory.WellFormed memory` proof in the local context (directly or via `ValidCall`,
+    `EntryMemory`, `LoopFrame`, or a `Checked` structure's `.entryMemory`). -/
+private def findWellFormedAt (memory : Expr) : MetaM (Option Expr) := do
+  let env ← getEnv
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if let some #[m] := argumentsOf? type ``Memory.WellFormed 1 then
+      if ← memoryMatches m memory then return some decl.toExpr
+    if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
+      if ← memoryMatches m memory then
+        return some (← mkAppM ``ValidCall.wellFormed #[decl.toExpr])
+    if let some #[_, m] := argumentsOf? type ``EntryMemory 2 then
+      if ← memoryMatches m memory then
+        return some (← mkAppM ``EntryMemory.wellFormed #[decl.toExpr])
+    if let some #[_, _, m, _, _, _] := argumentsOf? type ``LoopFrame 6 then
+      if ← memoryMatches m memory then
+        return some (← mkAppM ``LoopFrame.wellFormed #[decl.toExpr])
+    if let .const structName _ := type.getAppFn then
+      if let some info := getStructureInfo? env structName then
+        if info.fieldNames.contains `entryMemory then
+          try
+            let proj ← mkProjection decl.toExpr `entryMemory
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[_, m] := argumentsOf? pType ``EntryMemory 2 then
+              if ← memoryMatches m memory then
+                return some (← mkAppM ``EntryMemory.wellFormed #[proj])
+          catch _ => pure ()
+        if info.fieldNames.contains `valid then
+          try
+            let proj ← mkProjection decl.toExpr `valid
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some #[m, _, _] := argumentsOf? pType ``ValidCall 3 then
+              if ← memoryMatches m memory then
+                return some (← mkAppM ``ValidCall.wellFormed #[proj])
+          catch _ => pure ()
+  return none
 
 /-- Carry local snapshots and frame invariants across an external write (`initobj` or caller
     output store) from `before` to `after` when the written target lies below the local homes'
@@ -1143,17 +1469,7 @@ private def carrySnapshotsAcrossWrite (snapshot : Term) (before after : Expr) :
     for step in [:context.numIndices] do
       let some decl := context.decls[context.numIndices - 1 - step]! | continue
       if decl.isImplementationDetail then continue
-      let type := (← instantiateMVars decl.type).consumeMData
-      let candidate? : Option (Expr × Expr × Expr) ←
-        if let some #[_, boundary, _, hSlots] := argumentsOf? type ``WritableHomes 4 then
-          pure (some (decl.toExpr, boundary, hSlots))
-        else if let some #[_, boundary, _, hSlots] :=
-            argumentsOf? type ``CompleteWritableHomes 4 then
-          pure (some (← mkAppM ``CompleteWritableHomes.writable #[decl.toExpr], boundary, hSlots))
-        else if let some #[_, boundary, _, hSlots] := argumentsOf? type ``NumericHomes 4 then
-          pure (some (← mkAppM ``NumericHomes.writable #[decl.toExpr], boundary, hSlots))
-        else pure none
-      let some (homesExpr, boundary, hSlots) := candidate? | continue
+      let some (homesExpr, _, boundary, hSlots) ← writableHomesFromDecl? decl | continue
       if ← withNewMCtxDepth (isDefEq hSlots slots) then
         homesProof? := some (homesExpr, boundary)
         break
@@ -1163,7 +1479,19 @@ private def carrySnapshotsAcrossWrite (snapshot : Term) (before after : Expr) :
       #[snapProof, homesExpr, writeDecl.toExpr, older]
     let scope ← SnapshotScope.start
     let snapName ← assertSnapshotFact scope `localSnapshots newSnap
-    -- Carry `WellFormed`, `CompleteWritableHomes`, `WritableHomes`, and `AccessBelow` to `after`.
+    -- Ensure `WellFormed after`, `localGrown`, `access`/`homeFormed`, and homes/world carry over
+    -- so a subsequent `stloc` after an output `stobj` or `initobj` resumes in the same walk.
+    let mut emittedFormed := false
+    let mut carriedDirectHomes := false
+    let mut loopFrameAtBefore : Array Expr := #[]
+    let mut checkedHomesAtBefore : Array Expr := #[]
+    let savedGrown ← saveState
+    try
+      let eqNext ← mkAppM ``write_nextIdentity #[writeDecl.toExpr]
+      let symEq ← mkEqSymm eqNext
+      let grown ← mkAppM ``Nat.le_of_eq #[symEq]
+      discard <| assertSnapshotFact scope `localGrown grown
+    catch _ => savedGrown.restore
     for decl in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
       let type := (← instantiateMVars decl.type).consumeMData
       let innerSaved ← saveState
@@ -1172,21 +1500,27 @@ private def carrySnapshotsAcrossWrite (snapshot : Term) (before after : Expr) :
           if ← memoryMatches m before then
             let writeApp := (← inferType writeDecl.toExpr).appFn!.appArg!
             let formed ← mkAppM ``write_preserves_wellFormed
-              #[before, target, ← argumentAt snapshotReader writeApp 2,
-                ← argumentAt snapshotReader writeApp 3, after, decl.toExpr, writeDecl.toExpr]
+              #[before, after, target, ← argumentAt snapshotReader writeApp 2,
+                ← argumentAt snapshotReader writeApp 3, decl.toExpr, writeDecl.toExpr]
             discard <| assertSnapshotFact scope `localFormed formed
+            emittedFormed := true
         else if let some #[m, _, _, _] := argumentsOf? type ``CompleteWritableHomes 4 then
           if ← memoryMatches m before then
             let nextHomes ← mkAppM ``CompleteWritableHomes.after_write
               #[decl.toExpr, writeDecl.toExpr]
             discard <| assertSnapshotFact scope decl.userName nextHomes
               (named := !isSnapshotStoreName decl.userName)
+            carriedDirectHomes := true
         else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
           if ← memoryMatches m before then
             let nextHomes ← mkAppM ``WritableHomes.after_write
               #[decl.toExpr, writeDecl.toExpr]
             discard <| assertSnapshotFact scope decl.userName nextHomes
               (named := !isSnapshotStoreName decl.userName)
+            carriedDirectHomes := true
+        else if let some #[_, _, fMem, _, _, _] := argumentsOf? type ``LoopFrame 6 then
+          if ← memoryMatches fMem before then
+            loopFrameAtBefore := loopFrameAtBefore.push decl.toExpr
         else if let some #[watermark, _, m] := argumentsOf? type ``AccessBelow 3 then
           if ← memoryMatches m before then
             let step ← mkAppM ``write_preserves_access_below #[writeDecl.toExpr, watermark]
@@ -1201,7 +1535,41 @@ private def carrySnapshotsAcrossWrite (snapshot : Term) (before after : Expr) :
                 ← argumentAt snapshotReader writeApp 3, decl.toExpr, writeDecl.toExpr]
             discard <| assertSnapshotFact scope decl.userName nextWorld
               (named := !isSnapshotStoreName decl.userName)
+        else if let some (homesExpr, hMem, _, _) ← writableHomesFromDecl? decl then
+          if ← memoryMatches hMem before then
+            checkedHomesAtBefore := checkedHomesAtBefore.push homesExpr
       catch _ => innerSaved.restore
+    if !carriedDirectHomes then
+      for lf in loopFrameAtBefore do
+        let innerSaved ← saveState
+        try
+          let homes ← mkAppM ``LoopFrame.homes #[lf]
+          let nextHomes ← mkAppM ``WritableHomes.after_write #[homes, writeDecl.toExpr]
+          discard <| assertSnapshotFact scope `localHomes nextHomes
+          carriedDirectHomes := true
+          break
+        catch _ => innerSaved.restore
+    if !carriedDirectHomes then
+      for ch in checkedHomesAtBefore do
+        let innerSaved ← saveState
+        try
+          let nextHomes ← mkAppM ``WritableHomes.after_write #[ch, writeDecl.toExpr]
+          discard <| assertSnapshotFact scope `localHomes nextHomes
+          break
+        catch _ => innerSaved.restore
+    if !emittedFormed then
+      if let some formedBefore ← findWellFormedAt before then
+        let innerSaved ← saveState
+        try
+          let writeApp := (← inferType writeDecl.toExpr).appFn!.appArg!
+          let formed ← mkAppM ``write_preserves_wellFormed
+            #[before, after, target, ← argumentAt snapshotReader writeApp 2,
+              ← argumentAt snapshotReader writeApp 3, formedBefore, writeDecl.toExpr]
+          discard <| assertSnapshotFact scope `localFormed formed
+        catch _ => innerSaved.restore
+    let writeTerm ← Term.exprToSyntax writeDecl.toExpr
+    preserveSnapshotAccess scope writeTerm
+    clearSuperseded (← scope.superseded.get)
     return some snapName
   catch _ =>
     saved.restore
@@ -1216,28 +1584,26 @@ private partial def flattenConjuncts (proof : Expr) : MetaM (Array (Expr × Expr
     return left ++ right
   return #[(proof, type)]
 
-/-- Find a `Memory.WellFormed before` proof in the local context (directly or via `ValidCall`). -/
-private def findWellFormedAt (memory : Expr) : MetaM (Option Expr) := do
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    let type := (← instantiateMVars decl.type).consumeMData
-    if let some #[m] := argumentsOf? type ``Memory.WellFormed 1 then
-      if ← memoryMatches m memory then return some decl.toExpr
-    if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
-      if ← memoryMatches m memory then
-        return some (← mkAppM ``ValidCall.wellFormed #[decl.toExpr])
-  return none
+/-- Checked readback extracted from a callee postcondition for one private local home. -/
+private inductive HomeReadback where
+  | numeric (readProof storedVal numExpr : Expr)
+  | aggregate (readProof widthExpr bytesExpr : Expr)
 
-/-- Extract a numeric/vector `numberBytes` readback conjunct for `homeRef` at `after`. -/
+/-- Extract a numeric/vector `numberBytes` or aggregate exact-bytes readback conjunct for
+    `homeRef` at `after`. -/
 private def extractReadback? (conjuncts : Array (Expr × Expr))
-    (after kindExpr homeRef : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+    (after kindExpr homeRef : Expr) : MetaM (Option HomeReadback) := do
   let kindW ← whnf kindExpr
   for (cProof, cType) in conjuncts do
     let some (_, lhs, rhs) := cType.consumeMData.eq? | continue
-    let some #[rMem, rRef, _, _] := argumentsOf? lhs ``read 4 | continue
+    let some #[rMem, rRef, rWidth, _] := argumentsOf? lhs ``read 4 | continue
     unless (← memoryMatches rMem after) && (← withNewMCtxDepth (isDefEq rRef homeRef)) do
       continue
     let some #[_, _, bytesVal] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | continue
+    if let (``CIL.LocalKind.aggregate, #[widthExpr]) := kindW.getAppFnArgs then
+      let widthVal := mkProj ``Fin 0 (← whnf widthExpr)
+      if ← withNewMCtxDepth (isDefEq rWidth widthVal) then
+        return some (.aggregate cProof widthExpr bytesVal)
     let bytesR ← whnfR bytesVal
     if let some #[numExpr, _] := argumentsOf? bytesR ``numberBytes 2 then
       let numR ← whnfR numExpr
@@ -1254,7 +1620,7 @@ private def extractReadback? (conjuncts : Array (Expr × Expr))
           pure (some (mkApp (mkConst ``CIL.Value.v512) w))
         | _, _ => pure none
       if let some storedVal := storedVal? then
-        return some (cProof, storedVal, numExpr)
+        return some (.numeric cProof storedVal numExpr)
   return none
 
 /-- Reduce `localResult` inside every nested `rememberLocal` update of a snapshot chain. -/
@@ -1266,11 +1632,13 @@ private partial def reduceSnapshotChain (chain : Expr) : MetaM Expr := do
   return chain
 
 /-- Carry `WellFormed`, `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`, and (when
-    the call's footprint consists solely of private local homes above `boundary`) `MemoryBelow`,
-    `ValidCall`, `AccessBelow`, caller reads, and caller buffers across a composed `CallResult`. -/
+    the call's footprint consists solely of private local homes above `boundary`, or is empty)
+    `MemoryBelow`, `ValidCall`, `AccessBelow`, caller reads, and caller buffers across a composed
+    `CallResult`. -/
 private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
     (before after : Expr)
-    (privateFootprint? : Option (Expr × Expr × Expr × Array (Nat × Expr × Expr)) := none) :
+    (privateFootprint? : Option (Expr × Expr × Expr × Array (Nat × Expr × Expr)) := none)
+    (emptyConfined? : Option Expr := none) :
     TacticM (Option Ident) := withMainContext do
   let framed ← mkAppM ``CallResult.framed #[callDecl.toExpr]
   let invoked ← mkAppM ``CallResult.invoked #[callDecl.toExpr]
@@ -1290,6 +1658,44 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
     let grown ← mkAppM ``Confined.grows #[framed]
     discard <| assertSnapshotFact scope `localGrown grown
   catch _ => savedGrown.restore
+  -- Unpack `SpanView.validate`, `read`, `form`, and `access` facts stated at `after` inside
+  -- `call.post`, registering `SpanView.validate`, `read`, and `form` as `cilOutputFact` so
+  -- subsequent `GetReference`, `ldobj`, `ldind`, and `ret` steps see them immediately.
+  let savedPost ← saveState
+  try
+    let rawPost ← mkAppM ``CallResult.post #[callDecl.toExpr]
+    let unfoldedPostTy ← reduceContractPostType (← instantiateMVars (← inferType rawPost))
+    let typedPost := mkApp2 (mkConst ``id [Level.zero]) unfoldedPostTy rawPost
+    let postConjuncts ← flattenConjuncts typedPost
+    for (cProof, cType) in postConjuncts do
+      let cType := cType.consumeMData
+      let some (_, lhs, rhs) := cType.eq? | continue
+      unless (← whnfR rhs).isAppOfArity ``Except.ok 3 do continue
+      let lhsC := lhs.consumeMData
+      if let some #[_, vMem] := argumentsOf? lhsC `CIL.Safety.SpanView.validate 2 then
+        if ← memoryMatches vMem after then
+          let nm ← mkFreshUserName `cilOutputFact
+          replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+      else if let some #[rMem, _, _, _] := argumentsOf? lhsC ``read 4 then
+        if ← memoryMatches rMem after then
+          let nm ← mkFreshUserName `cilOutputFact
+          replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+      else if let some #[fMem, _] := argumentsOf? lhsC ``form 2 then
+        if ← memoryMatches fMem after then
+          let nm ← mkFreshUserName `cilOutputFact
+          replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+      else if let some #[aMem, _, _, _, _] := argumentsOf? lhsC ``access 5 then
+        if ← memoryMatches aMem after then
+          discard <| assertSnapshotFact scope `callAccess cProof
+  catch _ => savedPost.restore
+  let mut carriedDirectHomes := false
+  let mut loopFrameAtBefore : Array Expr := #[]
+  let mut checkedHomesAtBefore : Array Expr := #[]
+  let mut carriedValidDirect : Array (Name × Expr × Expr) := #[]
+  let emptyFramed? : Option Expr := match emptyConfined?, privateFootprint? with
+    | some fc, _ => some fc
+    | none, some (fc, _, _, homeTargets) => if homeTargets.isEmpty then some fc else none
+    | none, none => none
   for decl in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
     let type := (← instantiateMVars decl.type).consumeMData
     let innerSaved ← saveState
@@ -1300,79 +1706,230 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
             #[decl.toExpr, framed, formedBefore]
           discard <| assertSnapshotFact scope decl.userName next
             (named := !isSnapshotStoreName decl.userName)
+          carriedDirectHomes := true
       else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
         if ← memoryMatches m before then
           let next ← mkAppM ``WritableHomes.after_confined #[decl.toExpr, framed, formedBefore]
           discard <| assertSnapshotFact scope decl.userName next
             (named := !isSnapshotStoreName decl.userName)
+          carriedDirectHomes := true
+      else if let some #[_, _, fMem, _, _, _] := argumentsOf? type ``LoopFrame 6 then
+        if ← memoryMatches fMem before then
+          loopFrameAtBefore := loopFrameAtBefore.push decl.toExpr
+      else if let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
+        if ← memoryMatches vMem before then
+          if let (some fc, some fAfter) := (emptyFramed?, formedAfter) then
+            let mvar ← mkFreshExprMVar (mkApp3 (mkConst ``ValidCall) after inputs outputs)
+            let vTerm ← Term.exprToSyntax decl.toExpr
+            let fcTerm ← Term.exprToSyntax fc
+            let fTerm ← Term.exprToSyntax fAfter
+            let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
+              exact ValidCall.after_confined $vTerm $fcTerm $fTerm (fun _ _ _ h => nomatch h))))
+            if rem.isEmpty then
+              discard <| assertSnapshotFact scope decl.userName (← instantiateMVars mvar)
+                (named := !isSnapshotStoreName decl.userName)
+              carriedValidDirect := carriedValidDirect.push (decl.userName, inputs, outputs)
       else if let some #[descriptors, m] := argumentsOf? type ``StaticWorldValid 2 then
         if ← memoryMatches m before then
-          let mvar ← mkFreshExprMVar (← mkAppM ``StaticWorldValid #[descriptors, after])
-          let invTerm ← Term.exprToSyntax invoked
-          let fTerm ← Term.exprToSyntax formedBefore
-          let wTerm ← Term.exprToSyntax decl.toExpr
-          let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
-            exact ($invTerm).elim fun _ hInv =>
-              CIL.Safety.invoke_preserves_static_world _ _ _ _ _ _ _ $fTerm $wTerm hInv)))
-          if rem.isEmpty then
-            discard <| assertSnapshotFact scope decl.userName (← instantiateMVars mvar)
+          -- First check whether the call's own `post` already establishes `StaticWorldValid`
+          -- for `descriptors` at `after` (avoiding `whnf` over `programStaticDescriptors`).
+          let rec findStaticWorldInPost (proof : Expr) : Nat → MetaM (Option Expr)
+            | 0 => return none
+            | depth + 1 => do
+              let pType := (← instantiateMVars (← inferType proof)).consumeMData
+              if let some #[d, a] := argumentsOf? pType ``StaticWorldValid 2 then
+                if (← memoryMatches a after) &&
+                    (← withReducible (withNewMCtxDepth (isDefEq d descriptors))) then
+                  return some proof
+              if pType.isAppOfArity ``And 2 then
+                if let some hit ← findStaticWorldInPost (← mkAppM ``And.left #[proof]) depth then
+                  return some hit
+                return ← findStaticWorldInPost (← mkAppM ``And.right #[proof]) depth
+              return none
+          let postProof? ← try
+              let rawPost ← mkAppM ``CallResult.post #[callDecl.toExpr]
+              let unfoldedPostType ←
+                unfoldContractProjections (← instantiateMVars (← inferType rawPost))
+              let typedPost ← mkExpectedTypeHint rawPost unfoldedPostType
+              findStaticWorldInPost typedPost 16
+            catch _ => pure none
+          if let some postWorld := postProof? then
+            discard <| assertSnapshotFact scope decl.userName postWorld
               (named := !isSnapshotStoreName decl.userName)
-      else if isSnapshotOwnName decl.userName then
+          else
+            let invType ← instantiateMVars (← inferType invoked)
+            let prog? : Option Expr :=
+              match invType.find? (·.isAppOfArity ``invoke 5) with
+              | some invApp => some invApp.getAppArgs[0]!
+              | none => none
+            let sameProgramDescriptors ← match prog? with
+              | some prog =>
+                let progDescs := mkApp (mkConst ``programStaticDescriptors) prog
+                withReducible (withNewMCtxDepth (isDefEq descriptors progDescs))
+              | none => pure false
+            if sameProgramDescriptors then
+              let mvar ← mkFreshExprMVar (← mkAppM ``StaticWorldValid #[descriptors, after])
+              let invTerm ← Term.exprToSyntax invoked
+              let fTerm ← Term.exprToSyntax formedBefore
+              let wTerm ← Term.exprToSyntax decl.toExpr
+              let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
+                exact ($invTerm).elim fun _ hInv =>
+                  CIL.Safety.invoke_preserves_static_world _ _ _ _ _ _ _ $fTerm $wTerm hInv)))
+              if rem.isEmpty then
+                discard <| assertSnapshotFact scope decl.userName (← instantiateMVars mvar)
+                  (named := !isSnapshotStoreName decl.userName)
+      else if isSnapshotOwnName decl.userName || !decl.userName.hasMacroScopes then
         if let some (_, accessTerm, _) := type.eq? then
           if let some #[m, ref, width, align, writing] := argumentsOf? accessTerm ``access 5 then
             if (← memoryMatches m before) && (← whnf writing).isConstOf ``Bool.true then
               let old ← mkAppM ``Memory.WellFormed.access_bound #[formedBefore, decl.toExpr]
               let eqAcc ← mkAppM ``Confined.access_write #[framed, ref, old, width, align]
               let nextAcc ← mkEqTrans eqAcc decl.toExpr
-              discard <| assertSnapshotFact scope `snapshotAccess nextAcc
-              let nextForm ← mkAppOptM ``access_reference_valid
-                #[none, none, none, none, none, some nextAcc]
-              discard <| assertSnapshotFact scope `homeFormed nextForm
+              let isOwn := isSnapshotOwnName decl.userName || decl.userName.hasMacroScopes
+              let base := if isOwn then `snapshotAccess else decl.userName
+              discard <| assertSnapshotFact scope base nextAcc (named := !isOwn)
+              if isOwn then
+                let nextForm ← mkAppOptM ``access_reference_valid
+                  #[none, none, none, none, none, some nextAcc]
+                discard <| assertSnapshotFact scope `homeFormed nextForm
+          else if let some #[m, _] := argumentsOf? accessTerm ``form 2 then
+            if ← memoryMatches m before then
+              let erased := decl.userName.eraseMacroScopes
+              if erased == `rootFormed || erased == `homeFormed ||
+                  !decl.userName.hasMacroScopes then
+                let nextForm ← mkAppM ``Confined.form #[framed, formedBefore, decl.toExpr]
+                let isOwn := erased == `rootFormed || erased == `homeFormed ||
+                  decl.userName.hasMacroScopes
+                let base := if isOwn then erased else decl.userName
+                discard <| assertSnapshotFact scope base nextForm (named := !isOwn)
+          else if let some #[m, _, _, _] := argumentsOf? accessTerm ``read 4 then
+            if (← memoryMatches m before) && !decl.userName.hasMacroScopes then
+              if let some fc := emptyFramed? then
+                let fcTerm ← Term.exprToSyntax fc
+                let fTerm ← Term.exprToSyntax formedBefore
+                let rTerm ← Term.exprToSyntax decl.toExpr
+                let carriedRead ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                  (← `(Confined.read_apart $fcTerm $fTerm $rTerm (fun _ h => nomatch h))) none
+                discard <| assertSnapshotFact scope decl.userName carriedRead (named := true)
+        else if let some (homesExpr, hMem, _, _) ← writableHomesFromDecl? decl then
+          if ← memoryMatches hMem before then
+            checkedHomesAtBefore := checkedHomesAtBefore.push homesExpr
     catch _ => innerSaved.restore
-  -- When every footprint entry is a private home above `boundary`, derive `MemoryBelow` and carry
-  -- caller `MemoryBelow`, `ValidCall`, `AccessBelow`, reads, and buffer facts to `after`.
+  if !carriedDirectHomes then
+    for lf in loopFrameAtBefore do
+      let innerSaved ← saveState
+      try
+        let homes ← mkAppM ``LoopFrame.homes #[lf]
+        let next ← mkAppM ``WritableHomes.after_confined #[homes, framed, formedBefore]
+        discard <| assertSnapshotFact scope `localHomes next
+        carriedDirectHomes := true
+        break
+      catch _ => innerSaved.restore
+  if !carriedDirectHomes then
+    for ch in checkedHomesAtBefore do
+      let innerSaved ← saveState
+      try
+        let next ← mkAppM ``WritableHomes.after_confined #[ch, framed, formedBefore]
+        discard <| assertSnapshotFact scope `localHomes next
+        break
+      catch _ => innerSaved.restore
+  -- When every footprint entry is a private home above `boundary` (including an empty footprint),
+  -- derive `MemoryBelow` and carry caller `MemoryBelow`, `ValidCall`, `AccessBelow`, reads, and
+  -- buffer facts to `after`.
   let some (framedClean, homesExpr, boundary, homeTargets) := privateFootprint? | return none
   let some fAfter := formedAfter | return none
-  if homeTargets.isEmpty then return none
   let savedBelow ← saveState
   try
     let belowMVar ← mkFreshExprMVar (← mkAppM ``MemoryBelow #[boundary, before, after])
     let framedTerm ← Term.exprToSyntax framedClean
     let homesTerm ← Term.exprToSyntax homesExpr
     let formedTerm ← Term.exprToSyntax formedBefore
-    let (idx0, kind0, home0) := homeTargets[0]!
-    let idx0Term := Syntax.mkNumLit (toString idx0)
-    let kind0Term ← Term.exprToSyntax (← whnf kind0)
-    let home0Term ← Term.exprToSyntax home0
-    let entryId := mkIdent (← mkFreshUserName `entry)
-    let memberId := mkIdent (← mkFreshUserName `member)
-    let eqId := mkIdent (← mkFreshUserName `eqEntry)
-    let rem ← Tactic.run belowMVar.mvarId! do
-      evalTactic (← `(tactic|
-        refine Confined.memoryBelow_of_above $framedTerm
-          (Nat.le_trans (WritableHomes.home_bound $homesTerm $idx0Term $kind0Term $home0Term rfl)
-            (Nat.le_of_lt (($formedTerm).access_bound
-              (WritableHomes.writable_at $homesTerm (index := $idx0Term) rfl))))
-          (fun $entryId:ident $memberId:ident => ?_)))
-      evalTactic (← `(tactic|
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at $memberId:ident))
-      for pos in [:homeTargets.size] do
-        if (← getGoals).isEmpty then break
-        let (idx, kindExpr, homeRef) := homeTargets[pos]!
-        let idxTerm := Syntax.mkNumLit (toString idx)
-        let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
-        let homeTerm ← Term.exprToSyntax homeRef
-        if pos + 1 < homeTargets.size then
-          evalTactic (← `(tactic|
-            refine Or.elim $memberId:ident
-              (fun $eqId:ident => by
-                subst $eqId:ident
-                exact WritableHomes.home_bound $homesTerm $idxTerm $kindTerm $homeTerm rfl)
-              (fun $memberId:ident => ?_)))
+    let rem ← if homeTargets.isEmpty then do
+      -- Empty footprint: `Confined [] before after` keeps everything below `before.nextIdentity`,
+      -- weakened to `boundary` via reflexivity or a growth proof `boundary ≤ before.nextIdentity`.
+      let within? : Option Expr ← do
+        let bNext := mkApp (mkConst ``Memory.nextIdentity) before
+        if ← withNewMCtxDepth (isDefEq boundary bNext) then
+          pure (some (← mkAppM ``Nat.le_refl #[boundary]))
         else
-          evalTactic (← `(tactic| (
-            subst $memberId:ident
-            exact WritableHomes.home_bound $homesTerm $idxTerm $kindTerm $homeTerm rfl)))
+          let mut found : Option Expr := none
+          for d in ← getLCtx do
+            if d.isImplementationDetail then continue
+            let dt := (← instantiateMVars d.type).consumeMData
+            if let some (entryExpr, src, m) ← entryMemoryFromDecl? d then
+              let srcNext := mkApp (mkConst ``Memory.nextIdentity) src
+              if (← memoryMatches m before) &&
+                  (← withNewMCtxDepth (isDefEq srcNext boundary))
+              then
+                found := some (← mkAppM ``EntryMemory.grown #[entryExpr])
+                break
+            else if let some #[lhs, rhs] := argumentsOf? dt ``LE.le 4 |>.bind fun a =>
+                some #[a[2]!, a[3]!] then
+              if (← withNewMCtxDepth (isDefEq lhs boundary)) &&
+                  (← withNewMCtxDepth (isDefEq rhs bNext)) then
+                found := some d.toExpr
+                break
+          if found.isNone then
+            let homesType ← instantiateMVars (← inferType homesExpr)
+            if let some #[_, _, _, hSlots] := argumentsOf? homesType ``WritableHomes 4 then
+              let entries ← listEntries hSlots
+              for (idx, slotExpr) in entries do
+                if let some #[kindExpr, homeRef] :=
+                    argumentsOf? (← whnf slotExpr) ``LocalSlot.bytes 2 then
+                  let savedW ← saveState
+                  try
+                    let idxT := Syntax.mkNumLit (toString idx)
+                    let kindT ← Term.exprToSyntax (← whnf kindExpr)
+                    let homeT ← Term.exprToSyntax homeRef
+                    let wTerm ← `(term|
+                      Nat.le_trans (WritableHomes.home_bound $homesTerm $idxT $kindT $homeT rfl)
+                        (Nat.le_of_lt (($formedTerm).access_bound
+                          (WritableHomes.writable_at $homesTerm (index := $idxT) rfl))))
+                    found := some (← Term.withoutErrToSorry <| Term.withSynthesize <|
+                      Term.elabTerm wTerm none)
+                    break
+                  catch _ => savedW.restore
+          pure found
+      let some withinExpr := within? | pure [belowMVar.mvarId!]
+      let withinTerm ← Term.exprToSyntax withinExpr
+      Tactic.run belowMVar.mvarId! do
+        evalTactic (← `(tactic|
+          exact Confined.memoryBelow_of_above $framedTerm $withinTerm
+            (fun _ h => nomatch h)))
+    else do
+      let (idx0, kind0, home0) := homeTargets[0]!
+      let idx0Term := Syntax.mkNumLit (toString idx0)
+      let kind0Term ← Term.exprToSyntax (← whnf kind0)
+      let home0Term ← Term.exprToSyntax home0
+      let entryId := mkIdent (← mkFreshUserName `entry)
+      let memberId := mkIdent (← mkFreshUserName `member)
+      let eqId := mkIdent (← mkFreshUserName `eqEntry)
+      Tactic.run belowMVar.mvarId! do
+        evalTactic (← `(tactic|
+          refine Confined.memoryBelow_of_above $framedTerm
+            (Nat.le_trans (WritableHomes.home_bound $homesTerm $idx0Term $kind0Term $home0Term rfl)
+              (Nat.le_of_lt (($formedTerm).access_bound
+                (WritableHomes.writable_at $homesTerm (index := $idx0Term) rfl))))
+            (fun $entryId:ident $memberId:ident => ?_)))
+        evalTactic (← `(tactic|
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at $memberId:ident))
+        for pos in [:homeTargets.size] do
+          if (← getGoals).isEmpty then break
+          let (idx, kindExpr, homeRef) := homeTargets[pos]!
+          let idxTerm := Syntax.mkNumLit (toString idx)
+          let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
+          let homeTerm ← Term.exprToSyntax homeRef
+          if pos + 1 < homeTargets.size then
+            evalTactic (← `(tactic|
+              refine Or.elim $memberId:ident
+                (fun $eqId:ident => by
+                  subst $eqId:ident
+                  exact WritableHomes.home_bound $homesTerm $idxTerm $kindTerm $homeTerm rfl)
+                (fun $memberId:ident => ?_)))
+          else
+            evalTactic (← `(tactic| (
+              subst $memberId:ident
+              exact WritableHomes.home_bound $homesTerm $idxTerm $kindTerm $homeTerm rfl)))
     unless rem.isEmpty do
       savedBelow.restore
       return none
@@ -1406,11 +1963,11 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
               discard <| assertSnapshotFact scope decl.userName nextBelow
                 (named := !isSnapshotStoreName decl.userName)
               belowChains := belowChains.push (src, nextBelow)
-          else if let some #[src, m] := argumentsOf? type ``EntryMemory 2 then
+          else if let some (entryExpr, src, m) ← entryMemoryFromDecl? decl then
             if (← memoryMatches m before) &&
                 (← withNewMCtxDepth
                   (isDefEq (mkApp (mkConst ``Memory.nextIdentity) src) boundary)) then
-              let kept ← mkAppM ``EntryMemory.kept #[decl.toExpr]
+              let kept ← mkAppM ``EntryMemory.kept #[entryExpr]
               let nextBelow ← mkAppM ``MemoryBelow.trans #[kept, callBelowExpr]
               belowChains := belowChains.push (src, nextBelow)
           else if let some #[w, _, m] := argumentsOf? type ``AccessBelow 3 then
@@ -1420,16 +1977,35 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
               discard <| assertSnapshotFact scope decl.userName nextAcc
                 (named := !isSnapshotStoreName decl.userName)
         catch _ => innerSaved.restore
-      -- Carry caller `ValidCall` facts whose source memory has a `MemoryBelow` chain to `after`.
+      -- Carry caller `ValidCall` facts (including fields of consumer `Prop` structures such as
+      -- `CallingConditions`) whose source memory has a `MemoryBelow` chain to `after`.
       withMainContext do
-        let mut carriedValid : Array (Expr × Expr) := #[]
+        let mut carriedValid : Array (Name × Expr × Expr) := carriedValidDirect
         let validDecls := (← getLCtx).decls.toArray
+        let mut validCandidates : Array (Name × Bool × Expr × Expr × Expr × Expr) := #[]
         for step in [:validDecls.size] do
           let some decl := validDecls[validDecls.size - 1 - step]! | continue
           if decl.isImplementationDetail then continue
           let type := (← instantiateMVars decl.type).consumeMData
-          let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 | continue
-          if carriedValid.any (fun (i, o) => i == inputs && o == outputs) then continue
+          if let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
+            validCandidates := validCandidates.push
+              (decl.userName, !isSnapshotStoreName decl.userName,
+                decl.toExpr, vMem, inputs, outputs)
+          else if let .const structName _ := type.getAppFn then
+            if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+              if let some info := getStructureInfo? (← getEnv) structName then
+                if info.fieldNames.size ≤ 8 then
+                  for fieldName in info.fieldNames do
+                    try
+                      let proj ← mkProjection decl.toExpr fieldName
+                      let pTy := (← instantiateMVars (← inferType proj)).consumeMData
+                      if let some #[vMem, inputs, outputs] := argumentsOf? pTy ``ValidCall 3 then
+                        validCandidates := validCandidates.push
+                          (`localValid, false, proj, vMem, inputs, outputs)
+                    catch _ => pure ()
+        for (vName, keepName, vExpr, vMem, inputs, outputs) in validCandidates do
+          if carriedValid.any (fun (n, i, o) => n == vName && i == inputs && o == outputs)
+              then continue
           let mut chain? : Option Expr := none
           for (src, belowAfter) in belowChains do
             if (← memoryMatches vMem src) &&
@@ -1440,10 +2016,9 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
           let some belowAfter := chain? | continue
           let innerSaved ← saveState
           try
-            let nextValid ← mkAppM ``ValidCall.after_memoryBelow #[decl.toExpr, belowAfter, fAfter]
-            discard <| assertSnapshotFact scope decl.userName nextValid
-              (named := !isSnapshotStoreName decl.userName)
-            carriedValid := carriedValid.push (inputs, outputs)
+            let nextValid ← mkAppM ``ValidCall.after_memoryBelow #[vExpr, belowAfter, fAfter]
+            discard <| assertSnapshotFact scope vName nextValid (named := keepName)
+            carriedValid := carriedValid.push (vName, inputs, outputs)
           catch _ => innerSaved.restore
       loopCarryBelow before belowIdent scope.superseded
       carrySnapshotReads scope before belowIdent
@@ -1455,7 +2030,7 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
 /-- Classification of one footprint entry in a composed call relative to the caller's homes. -/
 private inductive FootprintEntryKind where
   | privateHome (index : Nat) (kind : Expr) (home : Expr)
-      (readback? : Option (Expr × Expr × Expr))
+      (readback? : Option HomeReadback)
   | belowBoundary (proof : Expr)
 
 /-- Carry local snapshots and caller state across a composed contract call (`CallResult`) from
@@ -1509,21 +2084,10 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
     for step in [:context.numIndices] do
       let some decl := context.decls[context.numIndices - 1 - step]! | continue
       if decl.isImplementationDetail then continue
-      let type := (← instantiateMVars decl.type).consumeMData
-      let candidate? : Option (Expr × Expr × Expr) ←
-        if let some #[_, boundary, _, hSlots] := argumentsOf? type ``WritableHomes 4 then
-          pure (some (decl.toExpr, boundary, hSlots))
-        else if let some #[_, boundary, _, hSlots] :=
-            argumentsOf? type ``CompleteWritableHomes 4 then
-          pure (some (← mkAppM ``CompleteWritableHomes.writable #[decl.toExpr], boundary, hSlots))
-        else if let some #[_, boundary, _, hSlots] := argumentsOf? type ``NumericHomes 4 then
-          pure (some (← mkAppM ``NumericHomes.writable #[decl.toExpr], boundary, hSlots))
-        else pure none
-      let some (homesExpr, boundary, hSlots) := candidate? | continue
+      let some (homesExpr, _, boundary, hSlots) ← writableHomesFromDecl? decl | continue
       if ← withNewMCtxDepth (isDefEq hSlots slots) then
         homesInfo? := some (homesExpr, boundary)
         break
-    let some (homesExpr, boundary) := homesInfo? | return none
     let some formedBefore ← findWellFormedAt before | return none
     let framed ← mkAppM ``CallResult.framed #[callDecl.toExpr]
     let framedType ← unfoldContractProjections (← instantiateMVars (← inferType framed))
@@ -1536,6 +2100,24 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
     let framedClean ← mkExpectedTypeHint framed
       (mkApp3 (mkConst ``Confined) footprintList before after)
     let scope ← SnapshotScope.start
+    if homesInfo?.isNone then
+      -- Even without local byte homes, an empty-footprint call preserves snapshots and caller
+      -- `ValidCall` / `StaticWorldValid` facts via `Confined []`.
+      unless fpEntries.isEmpty do return none
+      let mvar ← mkFreshExprMVar
+        (← mkAppM ``LocalSnapshots #[after, slots, snapType.getAppArgs[2]!])
+      let snapTerm ← Term.exprToSyntax snapProof
+      let formedTerm ← Term.exprToSyntax formedBefore
+      let framedTerm ← Term.exprToSyntax framedClean
+      let rem ← Tactic.run mvar.mvarId! (evalTactic (← `(tactic|
+        exact LocalSnapshots.after_confined_except [] $snapTerm $formedTerm $framedTerm
+          (fun _ _ _ _ _ _ _ _ h => nomatch h))))
+      unless rem.isEmpty do return none
+      let snapName ← assertSnapshotFact scope `localSnapshots (← instantiateMVars mvar)
+      let callBelow? ← carryFactsAcrossCall scope callDecl before after none (some framedClean)
+      clearSuperseded (← scope.superseded.get)
+      return some (snapName, true, callBelow?)
+    let some (homesExpr, boundary) := homesInfo? | return none
     let slotEntries ← listEntries slots
     -- Case 1a: singleton private local home write with readback in postcondition.
     if fpEntries.size == 1 then
@@ -1545,29 +2127,43 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
           let some #[kindExpr, homeRef] := argumentsOf? (← whnf slotExpr) ``LocalSlot.bytes 2
             | continue
           unless ← withNewMCtxDepth (isDefEq homeRef targetRef) do continue
-          if let some (readProof, storedVal, numExpr) ←
-              extractReadback? conjuncts after kindExpr homeRef then
+          if let some rb ← extractReadback? conjuncts after kindExpr homeRef then
             let idxTerm := Syntax.mkNumLit (toString idx)
             let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
             let homeTerm ← Term.exprToSyntax homeRef
-            let storedTerm ← Term.exprToSyntax storedVal
-            let numTerm ← Term.exprToSyntax numExpr
             let framedTerm ← Term.exprToSyntax framedClean
             let formedTerm ← Term.exprToSyntax formedBefore
-            let readTerm ← Term.exprToSyntax readProof
             let homesTerm ← Term.exprToSyntax homesExpr
             let snapName := mkIdent (← mkFreshUserName `localSnapshots)
             let innerSaved ← saveState
             try
-              evalTactic (← `(tactic|
-                cil_have_by $snapName:ident :=
-                  LocalSnapshots.after_helper_write $snapshot $formedTerm $framedTerm
-                    $idxTerm $kindTerm $homeTerm $storedTerm $numTerm rfl rfl $readTerm
-                    (fun other _ otherKind otherHome diff _ otherSlot entry member => by
-                      have eqEntry := List.mem_singleton.mp member
-                      subst eqEntry
-                      exact Or.inl (WritableHomes.distinct $homesTerm other $idxTerm otherKind
-                        $kindTerm otherHome $homeTerm diff otherSlot (Eq.refl _)))))
+              match rb with
+              | .numeric readProof storedVal numExpr =>
+                let storedTerm ← Term.exprToSyntax storedVal
+                let numTerm ← Term.exprToSyntax numExpr
+                let readTerm ← Term.exprToSyntax readProof
+                evalTactic (← `(tactic|
+                  cil_have_by $snapName:ident :=
+                    LocalSnapshots.after_helper_write $snapshot $formedTerm $framedTerm
+                      $idxTerm $kindTerm $homeTerm $storedTerm $numTerm rfl rfl $readTerm
+                      (fun other _ otherKind otherHome diff _ otherSlot entry member => by
+                        have eqEntry := List.mem_singleton.mp member
+                        subst eqEntry
+                        exact Or.inl (WritableHomes.distinct $homesTerm other $idxTerm otherKind
+                          $kindTerm otherHome $homeTerm diff otherSlot (Eq.refl _)))))
+              | .aggregate readProof widthExpr bytesExpr =>
+                let widthTerm ← Term.exprToSyntax (← whnf widthExpr)
+                let bytesTerm ← Term.exprToSyntax bytesExpr
+                let readTerm ← Term.exprToSyntax readProof
+                evalTactic (← `(tactic|
+                  cil_have_by $snapName:ident :=
+                    LocalSnapshots.after_helper_write_aggregate $snapshot $formedTerm $framedTerm
+                      $idxTerm $widthTerm $homeTerm $bytesTerm rfl $readTerm
+                      (fun other _ otherKind otherHome diff _ otherSlot entry member => by
+                        have eqEntry := List.mem_singleton.mp member
+                        subst eqEntry
+                        exact Or.inl (WritableHomes.distinct $homesTerm other $idxTerm otherKind
+                          $kindTerm otherHome $homeTerm diff otherSlot (Eq.refl _)))))
               withMainContext do
                 if let some declaration := (← getLCtx).findFromUserName? snapName.getId then
                   let stated ← instantiateMVars declaration.type
@@ -1583,13 +2179,13 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
               clearSuperseded (← scope.superseded.get)
               return some (snapName, true, callBelow?)
             catch error =>
-          innerSaved.restore
-          trace[CIL.snapshots] "carrySnapshotsAcrossCall Case 1b failed: {error.toMessageData}"
+              innerSaved.restore
+              trace[CIL.snapshots] "carrySnapshotsAcrossCall Case 1a failed: {error.toMessageData}"
     -- Classify each footprint entry once as either a private local home or an allocation below
     -- `boundary`, so mixed/multi-home calls (Case 1b) and all-below calls (Case 2) share the
     -- same classification pass without recomputing `proveAllocationBelow`.
     let mut classified : Array FootprintEntryKind := #[]
-    let mut privateHomes : Array (Nat × Expr × Expr × Option (Expr × Expr × Expr)) := #[]
+    let mut privateHomes : Array (Nat × Expr × Expr × Option HomeReadback) := #[]
     let mut belowProofs : Array Expr := #[]
     let mut allPrivate := true
     let mut classifiedOk := true
@@ -1678,17 +2274,26 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
         if rem.isEmpty then
           let mut curSnap ← instantiateMVars baseMVar
           for (idx, kindExpr, homeRef, rb?) in privateHomes do
-            let some (readProof, storedVal, numExpr) := rb? | continue
+            let some rb := rb? | continue
             let curTerm ← Term.exprToSyntax curSnap
             let idxTerm := Syntax.mkNumLit (toString idx)
-            let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
             let homeTerm ← Term.exprToSyntax homeRef
-            let storedTerm ← Term.exprToSyntax storedVal
-            let numTerm ← Term.exprToSyntax numExpr
-            let readTerm ← Term.exprToSyntax readProof
-            let nextTerm ← `(term|
-              LocalSnapshots.remember_at $curTerm $idxTerm $kindTerm $homeTerm $storedTerm
-                $numTerm rfl rfl $readTerm)
+            let nextTerm ← match rb with
+              | .numeric readProof storedVal numExpr =>
+                let kindTerm ← Term.exprToSyntax (← whnf kindExpr)
+                let storedTerm ← Term.exprToSyntax storedVal
+                let numTerm ← Term.exprToSyntax numExpr
+                let readTerm ← Term.exprToSyntax readProof
+                `(term|
+                  LocalSnapshots.remember_at $curTerm $idxTerm $kindTerm $homeTerm $storedTerm
+                    $numTerm rfl rfl $readTerm)
+              | .aggregate readProof widthExpr bytesExpr =>
+                let widthTerm ← Term.exprToSyntax (← whnf widthExpr)
+                let bytesTerm ← Term.exprToSyntax bytesExpr
+                let readTerm ← Term.exprToSyntax readProof
+                `(term|
+                  LocalSnapshots.remember_at_aggregate $curTerm $idxTerm $widthTerm $homeTerm
+                    $bytesTerm rfl $readTerm)
             curSnap ← instantiateMVars (← Term.withoutErrToSorry <| Term.elabTerm nextTerm none)
           let snapTermOut ← assertSnapshotFact scope `localSnapshots curSnap
           let snapName : Ident := ⟨snapTermOut.raw⟩
@@ -1745,9 +2350,12 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr) :
           evalTactic (← `(tactic| try cases $memberId:ident))
       if rem.isEmpty then
         let snapName ← assertSnapshotFact scope `localSnapshots (← instantiateMVars mvar)
-        discard <| carryFactsAcrossCall scope callDecl before after none
+        let emptyPrivArg := if fpEntries.isEmpty then
+            some (framedClean, homesExpr, boundary, #[])
+          else none
+        let callBelow? ← carryFactsAcrossCall scope callDecl before after emptyPrivArg
         clearSuperseded (← scope.superseded.get)
-        return some (snapName, true, none)
+        return some (snapName, true, callBelow?)
     return none
   catch error =>
     saved.restore
@@ -1783,7 +2391,8 @@ elab_rules : tactic
               evalTactic (← `(tactic| cil_strict rw
                 [run_next $methodFound $instructionFound $loaded]))
               pure (snapshot, none)
-            else if operation == ``CIL.Instruction.ldloca then
+            else if operation == ``CIL.Instruction.ldloca ||
+                operation == ``CIL.Instruction.ldarga then
               let (addr, formed?) ← snapshotAddress methodFound instructionFound prepared
               evalTactic (← `(tactic| cil_strict rw
                 [run_next $methodFound $instructionFound $addr]))
@@ -1875,7 +2484,10 @@ private def materializeCallSnapshotReads (snapshot : Term) (memory : Expr) :
     let stackEntries ← listEntries stack
     let mut stackRefs : Array Expr := #[]
     for (_, item) in stackEntries do
-      let some #[addr] := argumentsOf? (← whnf item) ``Value.reference 1 | continue
+      let itemW ← whnf item
+      let some addr :=
+        (argumentsOf? itemW ``Value.reference 1).bind (·[0]?) <|>
+        (argumentsOf? itemW ``Value.readOnlyReference 1).bind (·[0]?) | continue
       let some #[ref] := argumentsOf? (← whnf addr) ``ManagedReference.address 1 | continue
       stackRefs := stackRefs.push ref
     if stackRefs.isEmpty then return #[]
@@ -1890,6 +2502,36 @@ private def materializeCallSnapshotReads (snapshot : Term) (memory : Expr) :
         let some valExpr ← rememberedAt? known idx | continue
         let kindW ← whnf kindExpr
         let valW ← whnf valExpr
+        -- Aggregate home readback via `LocalSnapshots.read_aggregate` (exact bytes).
+        if let (``CIL.LocalKind.aggregate, #[widthExpr]) := kindW.getAppFnArgs then
+          if let (``CIL.Value.aggregate, #[bytesExpr]) := valW.getAppFnArgs then
+            seenIndices := seenIndices.push idx
+            let idxTerm := Syntax.mkNumLit (toString idx)
+            let widthW ← whnf widthExpr
+            let widthTerm ← Term.exprToSyntax widthW
+            let widthVal ← whnf (mkProj ``Fin 0 widthW)
+            let widthValTerm : Term ← match widthVal.rawNatLit? with
+              | some n => pure (Syntax.mkNumLit (toString n))
+              | none => Term.exprToSyntax widthVal
+            let homeTerm ← Term.exprToSyntax homeRef
+            let bytesTerm ← Term.exprToSyntax bytesExpr
+            let memTerm ← Term.exprToSyntax memory
+            let innerSaved ← saveState
+            try
+              let readName := mkIdent (← mkFreshUserName `homeRead)
+              let expectedType ← Term.elabType (← `(
+                CIL.Safety.read $memTerm $homeTerm $widthValTerm 1 = Except.ok $bytesTerm))
+              let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
+                Term.elabTermEnsuringType (← `(
+                  LocalSnapshots.read_aggregate $snapshot $idxTerm $widthTerm $homeTerm $bytesTerm
+                    rfl rfl)) (some expectedType)
+              let proof ← instantiateMVars proof
+              if proof.hasMVar then innerSaved.restore
+              else
+                replaceMainGoal [(← addFact (← getMainGoal) readName.getId expectedType proof).2]
+                added := added.push readName
+            catch _ => innerSaved.restore
+            continue
         let numAndWidth? : Option (Expr × Nat) ← match kindW.getAppFnArgs, valW.getAppFnArgs with
           | (``CIL.LocalKind.word64, #[]), (``CIL.Value.i64, #[w]) =>
             pure (some (← mkAppM ``BitVec.toNat #[w], 8))
@@ -1932,7 +2574,7 @@ private def materializeCallSnapshotReads (snapshot : Term) (memory : Expr) :
     saved.restore
     return #[]
 
-/-- Collect `homeFormed` facts at `memory` that were carried across a call. -/
+/-- Collect `homeFormed` facts at `memory` that were carried across a store or call. -/
 private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMainContext do
   let mut found : Array Term := #[]
   for decl in declarationsFrom (← getLCtx) (← memoryWindowStart memory) do
@@ -1940,8 +2582,598 @@ private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMain
     let some (_, op, _) := (← instantiateMVars decl.type).consumeMData.eq? | continue
     if op.isAppOf ``form then
       if ← memoryMatches (← argumentAt snapshotReader op 0) memory then
-        found := found.push (mkIdent decl.userName)
+        found := found.push (← Term.exprToSyntax decl.toExpr)
   return found
+
+/-- Find all `enterFrame body args caller = .ok (entryFrame, entered)` hypotheses whose frame or
+    `owned` list matches `frame` in the local context, either directly or as the `.setup`
+    projection of a `bind_entry` `Checked` fact. Exact frame matches are returned before
+    `frame.owned`-only matches so callers prefer exact setups and can fall back if an earlier
+    setup's entry memory cannot be connected to the final memory. -/
+private def findEnterFrameSetups (frame : Expr) :
+    MetaM (Array (Expr × Expr × Expr × Bool)) := do
+  let frameOwned := mkApp (mkConst ``Frame.owned) frame
+  let mut exactMatches : Array (Expr × Expr × Expr × Bool) := #[]
+  let mut ownedMatches : Array (Expr × Expr × Expr × Bool) := #[]
+  let checkSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr × Bool)) := do
+    let some (_, lhs, rhs) := type.consumeMData.eq? | return none
+    let some #[_, _, caller] := argumentsOf? lhs ``enterFrame 3 | return none
+    let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | return none
+    let some #[_, _, f, entered] := argumentsOf? (← whnfR pair) ``Prod.mk 4 | return none
+    if ← withNewMCtxDepth (isDefEq f frame) then
+      return some (proof, caller, entered, true)
+    let fOwned := mkApp (mkConst ``Frame.owned) f
+    if ← withNewMCtxDepth (isDefEq frameOwned fOwned) then
+      return some (proof, caller, entered, false)
+    return none
+  let env ← getEnv
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if let some hit@(_, _, _, isExact) ← checkSetup decl.toExpr type then
+      if isExact then exactMatches := exactMatches.push hit
+      else ownedMatches := ownedMatches.push hit
+      continue
+    let head := type.getAppFn
+    if let .const structName _ := head then
+      if let some info := getStructureInfo? env structName then
+        if info.fieldNames.contains `setup then
+          try
+            let proj ← mkProjection decl.toExpr `setup
+            let projType ← instantiateMVars (← inferType proj)
+            if let some hit@(_, _, _, isExact) ← checkSetup proj projType then
+              if isExact then exactMatches := exactMatches.push hit
+              else ownedMatches := ownedMatches.push hit
+          catch _ => pure ()
+  return exactMatches ++ ownedMatches
+
+/-- Prove `MemoryBelow watermark src dst` by chaining `MemoryBelow` hypotheses at `watermark` in
+    the local context. -/
+private def proveMemoryBelow (watermark src dst : Expr) : MetaM (Option Expr) := do
+  if ← memoryMatches src dst then
+    return some (← mkAppM ``MemoryBelow.refl #[watermark, src])
+  let mut edges : Array (Expr × Expr × Expr) := #[]
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if let some #[w, a, b] := argumentsOf? type ``MemoryBelow 3 then
+      if ← withNewMCtxDepth (isDefEq w watermark) then
+        edges := edges.push (a, b, decl.toExpr)
+  -- BFS from `src` to `dst` along `MemoryBelow watermark` edges.
+  let mut frontier : Array (Expr × Option Expr) := #[(src, none)]
+  let mut visited : Array Expr := #[src]
+  let mut head := 0
+  while head < frontier.size do
+    let (cur, curProof?) := frontier[head]!
+    head := head + 1
+    for (a, b, edgeProof) in edges do
+      unless ← memoryMatches a cur do continue
+      let nextProof ← match curProof? with
+        | none => pure edgeProof
+        | some p => mkAppM ``MemoryBelow.trans #[p, edgeProof]
+      if ← memoryMatches b dst then return some nextProof
+      if !(← visited.anyM (memoryMatches · b)) then
+        visited := visited.push b
+        frontier := frontier.push (b, some nextProof)
+  return none
+
+/-- Prove `src.nextIdentity ≤ dst.nextIdentity` by chaining growth facts (`LE.le`, `write`,
+    `CallResult.framed`) in the local context. -/
+private def proveNextIdentityLe (src dst : Expr) : MetaM (Option Expr) := do
+  if ← memoryMatches src dst then
+    let next := mkApp (mkConst ``Memory.nextIdentity) src
+    return some (← mkAppM ``Nat.le_refl #[next])
+  let mut edges : Array (Expr × Expr × Expr) := #[]
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if let some #[_, _, lhs, rhs] := argumentsOf? type ``LE.le 4 then
+      if let (some #[a], some #[b]) :=
+          (argumentsOf? lhs ``Memory.nextIdentity 1, argumentsOf? rhs ``Memory.nextIdentity 1) then
+        edges := edges.push (a, b, decl.toExpr)
+    else if let some (_, lhs, rhs) := type.eq? then
+      if let some #[a, _, _, _] := argumentsOf? lhs ``write 4 then
+        if let some #[_, _, b] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
+          try
+            let eqNext ← mkAppM ``write_nextIdentity #[decl.toExpr]
+            let leProof ← mkAppM ``Nat.le_of_eq #[← mkEqSymm eqNext]
+            edges := edges.push (a, b, leProof)
+          catch _ => pure ()
+    else if type.isAppOf ``CallResult then
+      let args := type.getAppArgs
+      if args.size ≥ 3 then
+        let a := args[args.size - 3]!
+        let b := args[args.size - 2]!
+        try
+          let framed ← mkAppM ``CallResult.framed #[decl.toExpr]
+          let leProof ← mkAppM ``Confined.grows #[framed]
+          edges := edges.push (a, b, leProof)
+        catch _ => pure ()
+  let mut frontier : Array (Expr × Option Expr) := #[(src, none)]
+  let mut visited : Array Expr := #[src]
+  let mut head := 0
+  while head < frontier.size do
+    let (cur, curProof?) := frontier[head]!
+    head := head + 1
+    for (a, b, edgeProof) in edges do
+      unless ← memoryMatches a cur do continue
+      let nextProof ← match curProof? with
+        | none => pure edgeProof
+        | some p => mkAppM ``Nat.le_trans #[p, edgeProof]
+      if ← memoryMatches b dst then return some nextProof
+      if !(← visited.anyM (memoryMatches · b)) then
+        visited := visited.push b
+        frontier := frontier.push (b, some nextProof)
+  return none
+
+/-- Collect `leaveFrame frame final` subexpressions appearing in positive positions inside `target`,
+    skipping implication premises (`P → Q`), negations (`¬ P`), and binder/let types and values. -/
+private partial def collectPositiveLeaveFrames (target : Expr) : Array Expr :=
+  let rec visit (e : Expr) (acc : Array Expr) : Array Expr :=
+    let e := e.consumeMData.headBeta
+    if e.isAppOfArity ``Not 1 then
+      acc
+    else if e.isAppOfArity ``leaveFrame 2 && !e.hasLooseBVars then
+      if acc.contains e then acc else acc.push e
+    else
+      match e with
+      | .app fn arg => visit arg (visit fn acc)
+      | .lam _ _ body _ => visit body acc
+      | .forallE _ _ body _ => visit body acc
+      | .letE _ _ _ body _ => visit body acc
+      | .proj _ _ struct => visit struct acc
+      | _ => acc
+  visit target #[]
+
+/-- Collect caller memories named in positive `Confined _ caller after` positions inside `target`
+    whose post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
+    wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first, while
+    implication premises (`P → Q`) and negations (`¬ P`) are skipped. -/
+private partial def collectConfinedCallers (target leaveExpr : Expr) :
+    MetaM (Array Expr × Array Expr) := do
+  let rec visit (e : Expr) (acc : Array Expr × Array Expr) :
+      MetaM (Array Expr × Array Expr) := do
+    let e := e.consumeMData.headBeta
+    if e.isAppOfArity ``Not 1 then
+      return acc
+    let mut (nilCallers, otherCallers) := acc
+    if let some #[footprint, callerExpr, afterExpr] := argumentsOf? e ``Confined 3 then
+      if !callerExpr.hasLooseBVars && !afterExpr.hasLooseBVars then
+        if ← memoryMatches afterExpr leaveExpr then
+          if (argumentsOf? (← whnfR footprint) ``List.nil 1).isSome then
+            nilCallers := nilCallers.push callerExpr
+          else
+            otherCallers := otherCallers.push callerExpr
+    match e with
+    | .app fn arg =>
+      let acc ← visit fn (nilCallers, otherCallers)
+      visit arg acc
+    | .lam _ _ body _ => visit body (nilCallers, otherCallers)
+    | .forallE _ _ body _ => visit body (nilCallers, otherCallers)
+    | .letE _ _ _ body _ => visit body (nilCallers, otherCallers)
+    | .proj _ _ struct => visit struct (nilCallers, otherCallers)
+    | _ => return (nilCallers, otherCallers)
+  visit target (#[], #[])
+
+/-- After a snapshot walk returns from an allocating frame (`leaveFrame frame final`), derive
+    `frameConfined : Confined [] caller (leaveFrame frame final)` via `Confined.frame_round_trip`
+    when `enterFrame`, `MemoryBelow caller.nextIdentity entered final`, and
+    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Considers only
+    `leaveFrame` terms in positive positions (skipping implication premises and negations), prefers
+    setups whose caller memory matches a positive `Confined` proposition in the goal, and closes
+    the goal directly when the entire goal is that `Confined []` proposition. -/
+private def assertFrameConfined : TacticM Unit := do
+  if (← getGoals).isEmpty then return
+  withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if isActiveExecutionGoal target then return
+  let leaveExprs := collectPositiveLeaveFrames target
+  if leaveExprs.isEmpty then return
+  let mut nilPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  let mut otherPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  let mut fallback : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
+  for leaveExpr in leaveExprs do
+    let #[frame, final] := leaveExpr.getAppArgs | continue
+    let candidates ← findEnterFrameSetups frame
+    let (nilCallers, otherCallers) ← collectConfinedCallers target leaveExpr
+    for (setupProof, caller, entered, exactFrame) in candidates do
+      let entry := (frame, final, setupProof, caller, entered, exactFrame)
+      if ← nilCallers.anyM (memoryMatches caller ·) then
+        nilPreferred := nilPreferred.push entry
+      else if ← otherCallers.anyM (memoryMatches caller ·) then
+        otherPreferred := otherPreferred.push entry
+      else
+        fallback := fallback.push entry
+  for (frame, final, setupProof, caller, entered, exactFrame) in
+      nilPreferred ++ otherPreferred ++ fallback do
+    let saved ← saveState
+    try
+      let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
+      let some preserved ← proveMemoryBelow callerNext entered final | continue
+      let some grows ← proveNextIdentityLe entered final | continue
+      let confined ← if exactFrame then
+          mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
+        else
+          let frameOwned := mkApp (mkConst ``Frame.owned) frame
+          let sameOwned ← mkEqRefl frameOwned
+          mkAppOptM ``Confined.frame_round_trip_same_owned
+            #[none, none, none, none, none, none, some frame,
+              some setupProof, some sameOwned, some preserved, some grows]
+      let confinedType ← instantiateMVars (← inferType confined)
+      if ← withNewMCtxDepth (isDefEq target confinedType) then
+        (← getMainGoal).assign confined
+        return
+      let alreadyPresent ← (← getLCtx).anyM fun decl => do
+        if decl.isImplementationDetail then return false
+        withNewMCtxDepth (isDefEq (← instantiateMVars decl.type) confinedType)
+      if alreadyPresent then return
+      let idx := firstUnusedSuffix (← getLCtx) #["frameConfined"]
+      let name := suffixedName idx "frameConfined"
+      replaceMainGoal [(← addFact (← getMainGoal) name confinedType confined).2]
+      return
+    catch _ => saved.restore
+
+/-- The frame of the goal's active `run`, when the goal is still stepping one. -/
+private def snapshotRunFrame : TacticM (Option Expr) := do
+  if (← getGoals).isEmpty then return none
+  withMainContext do
+    let some runTerm := activeRunTerm? (← instantiateMVars (← getMainTarget)) | return none
+    return some runTerm.getAppArgs[5]!
+
+/-- Find or derive `form memory r = .ok r` from `form`, `read`, `access`, `ValidCall`, or
+    `EntryMemory` + caller `ValidCall` hypotheses in the local context. -/
+private def findReferenceForm (memory r : Expr) : TacticM (Option Expr) := withMainContext do
+  let context ← getLCtx
+  let mut belowFromCaller : Array (Expr × Expr) := #[]
+  for step in [:context.numIndices] do
+    let some decl := context.decls[context.numIndices - 1 - step]! | continue
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if let some (_, lhs, rhs) := type.eq? then
+      if let some #[m, ref] := argumentsOf? lhs ``form 2 then
+        if (← memoryMatches m memory) && (← withNewMCtxDepth (isDefEq ref r)) then
+          if let some #[_, _, res] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
+            if ← withNewMCtxDepth (isDefEq res r) then return some decl.toExpr
+      else if let some #[m, ref, _, _] := argumentsOf? lhs ``read 4 then
+        if (← memoryMatches m memory) && (← withNewMCtxDepth (isDefEq ref r)) then
+          if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+            try
+              return some (← mkAppOptM ``read_reference_valid
+                #[none, none, none, none, none, some decl.toExpr])
+            catch _ => pure ()
+      else if let some #[m, ref, _, _, _] := argumentsOf? lhs ``access 5 then
+        if (← memoryMatches m memory) && (← withNewMCtxDepth (isDefEq ref r)) then
+          if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+            try
+              return some (← mkAppOptM ``access_reference_valid
+                #[none, none, none, none, none, some decl.toExpr])
+            catch _ => pure ()
+    else if let some #[srcMem, entryMem] := argumentsOf? type ``EntryMemory 2 then
+      if ← memoryMatches entryMem memory then
+        try
+          belowFromCaller := belowFromCaller.push
+            (srcMem, ← mkAppM ``EntryMemory.kept #[decl.toExpr])
+        catch _ => pure ()
+    else if let some #[w, srcMem, dstMem] := argumentsOf? type ``MemoryBelow 3 then
+      if (← memoryMatches dstMem memory) &&
+          (← withNewMCtxDepth (isDefEq w (mkApp (mkConst ``Memory.nextIdentity) srcMem))) then
+        belowFromCaller := belowFromCaller.push (srcMem, decl.toExpr)
+  -- Check `ValidCall` at `memory` (directly) or at a caller memory with `MemoryBelow` to `memory`.
+  for step in [:context.numIndices] do
+    let some decl := context.decls[context.numIndices - 1 - step]! | continue
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 | continue
+    let atCurrent ← memoryMatches vMem memory
+    let below? : Option Expr ←
+      if atCurrent then pure none
+      else do
+        let mut hit : Option Expr := none
+        for (srcMem, bProof) in belowFromCaller do
+          if ← memoryMatches vMem srcMem then hit := some bProof; break
+        pure hit
+    unless atCurrent || below?.isSome do continue
+    let tryViews (views : Expr) (isInput : Bool) : TacticM (Option Expr) := do
+      for (pos, view) in ← listEntries views do
+        let viewW ← whnf view
+        let some #[viewed, _] := argumentsOf? viewW ``ArgumentView.mk 2 | continue
+        if ← withNewMCtxDepth (isDefEq viewed r) then
+          let mem ← Term.elabTerm (← `(List.mem_of_getElem? (i := $(quote pos)) rfl)) none
+          let lemmaName := if isInput then ``ValidCall.input_formed_after_below
+            else ``ValidCall.output_formed_after_below
+          let belowProof ← match below? with
+            | some bp => pure bp
+            | none =>
+              mkAppM ``MemoryBelow.refl #[mkApp (mkConst ``Memory.nextIdentity) vMem, vMem]
+          let proof ← mkAppM lemmaName #[decl.toExpr, belowProof, view, mem]
+          return some proof
+      return none
+    if let some hit ← tryViews inputs true then return some hit
+    if let some hit ← tryViews outputs false then return some hit
+  return none
+
+/-- Carry `LocalSnapshots`, writable homes, `ValidCall`, and caller reads across an allocation-only
+    step (such as `ldsflda` opening `staticReference`) that established
+    `MemoryBelow before.nextIdentity before after`. -/
+private def carrySnapshotsAcrossMemoryBelow (snapshot : Term) (before after : Expr) :
+    TacticM (Option (Term × Ident)) := withMainContext do
+  let beforeNext := mkApp (mkConst ``Memory.nextIdentity) before
+  let mut belowDecl? : Option LocalDecl := none
+  let mut formedAfter? : Option Expr := none
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    if belowDecl?.isNone then
+      if let some #[w, src, dst] := argumentsOf? type ``MemoryBelow 3 then
+        if (← memoryMatches src before) && (← memoryMatches dst after) &&
+            (← withNewMCtxDepth (isDefEq w beforeNext)) then
+          belowDecl? := some decl
+    if formedAfter?.isNone && type.isAppOfArity ``Memory.WellFormed 1 then
+      if ← memoryMatches type.appArg! after then
+        formedAfter? := some decl.toExpr
+  let some belowDecl := belowDecl? | return none
+  let some formedBefore ← findWellFormedAt before | return none
+  let scope ← SnapshotScope.start
+  let saved ← saveState
+  try
+    let snapExpr ← Term.withoutErrToSorry <| Term.elabTerm snapshot none
+    let belowExpr := belowDecl.toExpr
+    let carriedProof ← mkAppM ``LocalSnapshots.after_below #[snapExpr, belowExpr, formedBefore]
+    let carried ← assertSnapshotFact scope `localSnapshots carriedProof
+    let mut toCarry : Array (LocalDecl × Expr × Bool) := #[]
+    let mut carriedDirectHomes := false
+    let mut loopFrameAtBefore : Array Expr := #[]
+    for decl in accessibleDeclarations (← getLCtx) (← memoryWindowStart before) do
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[m, _, _, _] := argumentsOf? type ``CompleteWritableHomes 4 then
+        if ← memoryMatches m before then
+          let p ← mkAppM ``CompleteWritableHomes.after_below #[decl.toExpr, formedBefore, belowExpr]
+          toCarry := toCarry.push (decl, p, true)
+          carriedDirectHomes := true
+      else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
+        if ← memoryMatches m before then
+          let p ← mkAppM ``WritableHomes.after_below #[decl.toExpr, formedBefore, belowExpr]
+          toCarry := toCarry.push (decl, p, true)
+          carriedDirectHomes := true
+      else if let some #[_, _, fMem, _, _, _] := argumentsOf? type ``LoopFrame 6 then
+        if ← memoryMatches fMem before then
+          loopFrameAtBefore := loopFrameAtBefore.push decl.toExpr
+      else if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
+        if ← memoryMatches m before then
+          if let some fAfter := formedAfter? then
+            let p ← mkAppM ``ValidCall.after_memoryBelow #[decl.toExpr, belowExpr, fAfter]
+            toCarry := toCarry.push (decl, p, true)
+    for (decl, proof, isNamed) in toCarry do
+      let savedOne ← saveState
+      try
+        discard <| assertSnapshotFact scope decl.userName proof (named := isNamed)
+      catch _ => savedOne.restore
+    if !carriedDirectHomes then
+      for lf in loopFrameAtBefore do
+        let savedOne ← saveState
+        try
+          let homes ← mkAppM ``LoopFrame.homes #[lf]
+          let p ← mkAppM ``WritableHomes.after_below #[homes, formedBefore, belowExpr]
+          discard <| assertSnapshotFact scope `localHomes p
+          break
+        catch _ => savedOne.restore
+    let belowId := mkIdent belowDecl.userName
+    carrySnapshotReads scope before belowId
+    clearSuperseded (← scope.superseded.get)
+    return some (carried, belowId)
+  catch _ =>
+    saved.restore
+    return none
+
+/-- Step `stloc index` into a `.root` or `.readOnlyRoot` local slot (unfolding `bind_entry` frame
+    definitions if needed), reduce `List.set` on `frame.locals`, transport `LocalSnapshots` and
+    `WritableHomes` via `set_slot`, and record `rootFormed` so later home stores preserve it. -/
+private def snapshotRootStore? (snapshot methodFound instructionFound : Term) :
+    TacticM (Option Term) := withMainContext do
+  let saved ← saveState
+  try
+    let some runTerm := (← instantiateMVars (← getMainTarget)).find? (·.isAppOfArity ``run 8)
+      | return none
+    let #[_, _, _, runPc, runArgs, runFrame, runStack, memory] := runTerm.getAppArgs | return none
+    let (method, op) ← snapshotFetched methodFound instructionFound
+    let some #[idxExpr] := argumentsOf? (← whnf op) ``CIL.Instruction.stloc 1 | return none
+    let some idx ← getNatValue? (← whnf idxExpr) | return none
+    let frameW ← whnf runFrame
+    let some #[act, localsExpr, owned, stackBytes, resumptions] :=
+      argumentsOf? frameW ``Frame.mk 5 | return none
+    let slotEntries ← listEntries localsExpr
+    let some (_, curSlot) := slotEntries[idx]? | return none
+    let curSlotW ← whnf curSlot
+    let isRoot := curSlotW.isAppOfArity ``LocalSlot.root 1
+    let isRoRoot := curSlotW.isAppOfArity ``LocalSlot.readOnlyRoot 1
+    unless isRoot || isRoRoot do return none
+    let stackEntries ← listEntries runStack
+    let some (_, topVal) := stackEntries[0]? | return none
+    let topW ← whnf topVal
+    let mut isRoVal := false
+    let refOpt? : Option Expr ←
+      if let some #[mr] := argumentsOf? topW ``Value.reference 1 then
+        pure (some mr)
+      else if let some #[mr] := argumentsOf? topW ``Value.readOnlyReference 1 then
+        isRoVal := true
+        pure (some mr)
+      else pure none
+    let some mrExpr := refOpt? | return none
+    let mrW ← whnf mrExpr
+    let (newSlot, lemmaName, addrRef?, formProof?) :
+        Expr × Name × Option Expr × Option Expr ←
+      if let some #[r] := argumentsOf? mrW ``ManagedReference.address 1 then
+        let some fp ← findReferenceForm memory r | return none
+        let newSlot :=
+          if isRoVal then mkApp (mkConst ``LocalSlot.readOnlyRoot) mrExpr
+          else mkApp (mkConst ``LocalSlot.root)
+            (mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``ManagedReference) mrExpr)
+        let lemmaName := match isRoot, isRoVal with
+          | true, false => ``step_stloc_root_address
+          | false, false => ``step_stloc_root_from_readOnlyRoot_address
+          | true, true => ``step_stloc_readOnlyRoot_address
+          | false, true => ``step_stloc_readOnlyRoot_from_readOnlyRoot_address
+        pure (newSlot, lemmaName, some r, some fp)
+      else if !isRoVal && isRoot && mrW.isConstOf ``ManagedReference.null then
+        let newSlot := mkApp (mkConst ``LocalSlot.root)
+          (mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``ManagedReference)
+            (mkConst ``ManagedReference.null))
+        pure (newSlot, ``step_stloc_root_null, none, none)
+      else return none
+    let scope ← SnapshotScope.start
+    let mut formTerm? : Option Term := none
+    if let (some _, some fp) := (addrRef?, formProof?) then
+      formTerm? := some (← assertSnapshotFact scope `rootFormed fp)
+    let bodyT ← Term.exprToSyntax method
+    let pcT ← Term.exprToSyntax runPc
+    let argsT ← Term.exprToSyntax runArgs
+    let frameT ← Term.exprToSyntax runFrame
+    let idxT := Syntax.mkNumLit (toString idx)
+    let stepTerm : Term ← match formTerm? with
+      | some fT =>
+        `(term| $(mkCIdent lemmaName) (body := $bodyT) (pc := $pcT) (index := $idxT)
+          (args := $argsT) (frame := $frameT) rfl $fT)
+      | none =>
+        `(term| $(mkCIdent lemmaName) (body := $bodyT) (pc := $pcT) (index := $idxT)
+          (args := $argsT) (frame := $frameT) rfl)
+    evalTactic (← `(tactic| (
+      cil_strict cil_refine_by run_next_exists (post := _) $methodFound $instructionFound
+        $stepTerm ?_
+      cil_stack_cleanup)))
+    foldRunPc
+    -- Build the reduced literal `List LocalSlot` with slot `idx` replaced by `newSlot`.
+    let mut updatedSlots := slotEntries.map Prod.snd
+    updatedSlots := updatedSlots.set! idx newSlot
+    let slotTy := mkConst ``LocalSlot
+    let newSlotsExpr := updatedSlots.foldr
+      (init := mkApp (mkConst ``List.nil [Level.zero]) slotTy)
+      fun s tail => mkApp3 (mkConst ``List.cons [Level.zero]) slotTy s tail
+    let newFrameExpr := mkAppN (mkConst ``Frame.mk)
+      #[act, newSlotsExpr, owned, stackBytes, resumptions]
+    -- Replace `{ runFrame with locals := runFrame.locals.set idx newSlot }` by `newFrameExpr`.
+    withMainContext do
+      let curTarget ← instantiateMVars (← getMainTarget)
+      let reducedTarget ← Meta.transform curTarget (pre := fun e => do
+        if e.isAppOfArity ``run 8 then
+          let fArg := e.getAppArgs[5]!
+          if ← withNewMCtxDepth (isDefEq fArg newFrameExpr) then
+            return .done (mkAppN e.getAppFn (e.getAppArgs.set! 5 newFrameExpr))
+        return .continue)
+      unless reducedTarget == curTarget do
+        replaceMainGoal [← (← getMainGoal).replaceTargetDefEq reducedTarget]
+    -- Transport `LocalSnapshots` and `WritableHomes` across `set_slot` to `newSlotsExpr`.
+    let snapProof ← Term.withoutErrToSorry <| Term.elabTerm snapshot none
+    let snapType ← instantiateMVars (← inferType snapProof)
+    let some #[snapMem, oldSlots, known] := argumentsOf? snapType ``LocalSnapshots 3
+      | saved.restore; return none
+    let unknownGoal ← mkEq (mkApp known (mkNatLit idx))
+      (mkApp (mkConst ``Option.none [Level.zero]) (mkConst ``CIL.Value))
+    let unknownMVar ← mkFreshExprMVar unknownGoal
+    let rem ← Tactic.run unknownMVar.mvarId! (evalTactic (← `(tactic|
+      first | rfl | (simp [rememberLocal, forgetLocals, knownLocals]; done))))
+    unless rem.isEmpty do
+      saved.restore
+      return none
+    let newSnapRaw ← mkAppOptM ``LocalSnapshots.set_slot
+      #[some snapMem, some oldSlots, some known, some snapProof, some (mkNatLit idx),
+        some newSlot, some (← instantiateMVars unknownMVar)]
+    let newSnapType := mkApp3 (mkConst ``LocalSnapshots) snapMem newSlotsExpr known
+    let snapName ← mkFreshUserName `localSnapshots
+    replaceMainGoal [(← addFact (← getMainGoal) snapName newSnapType newSnapRaw).2]
+    let notHomeMVar ← mkFreshExprMVar (← Term.elabType (← `(
+      ∀ stored reference, $(← Term.exprToSyntax newSlot) ≠ LocalSlot.bytes stored reference)))
+    let remNot ← Tactic.run notHomeMVar.mvarId! (evalTactic (← `(tactic|
+      intro _ _ h; exact LocalSlot.noConfusion h)))
+    if remNot.isEmpty then
+      let notHomeProof ← instantiateMVars notHomeMVar
+      let decls := (← getLCtx).decls.toArray
+      let mut carriedDirectHomes := false
+      let mut loopFrameAtMem : Array Expr := #[]
+      for decl? in decls do
+        let some decl := decl? | continue
+        if decl.isImplementationDetail then continue
+        let dt := (← instantiateMVars decl.type).consumeMData
+        if let some #[hMem, hLow, hKinds, hSlots] := argumentsOf? dt ``WritableHomes 4 then
+          if (← memoryMatches hMem memory) && (← withNewMCtxDepth (isDefEq hSlots oldSlots)) then
+            let innerSaved ← saveState
+            try
+              let nextHomes ← mkAppOptM ``WritableHomes.set_slot
+                #[some hMem, some hLow, some hKinds, some hSlots, some decl.toExpr,
+                  some (mkNatLit idx), some newSlot, some notHomeProof]
+              let nextType := mkApp4 (mkConst ``WritableHomes) hMem hLow hKinds newSlotsExpr
+              let hName ← if !isSnapshotStoreName decl.userName && !decl.userName.hasMacroScopes
+                then pure decl.userName else mkFreshUserName `localHomes
+              replaceMainGoal [(← addFact (← getMainGoal) hName nextType nextHomes).2]
+              carriedDirectHomes := true
+            catch _ => innerSaved.restore
+        else if let some #[_, _, fMem, _, fSlots, _] := argumentsOf? dt ``LoopFrame 6 then
+          if (← memoryMatches fMem memory) && (← withNewMCtxDepth (isDefEq fSlots oldSlots)) then
+            loopFrameAtMem := loopFrameAtMem.push decl.toExpr
+      if !carriedDirectHomes then
+        for lf in loopFrameAtMem do
+          let innerSaved ← saveState
+          try
+            let homes ← mkAppM ``LoopFrame.homes #[lf]
+            let hType := (← instantiateMVars (← inferType homes)).consumeMData
+            if let some #[hMem, hLow, hKinds, hSlots] := argumentsOf? hType ``WritableHomes 4 then
+              let nextHomes ← mkAppOptM ``WritableHomes.set_slot
+                #[some hMem, some hLow, some hKinds, some hSlots, some homes,
+                  some (mkNatLit idx), some newSlot, some notHomeProof]
+              let nextType := mkApp4 (mkConst ``WritableHomes) hMem hLow hKinds newSlotsExpr
+              let hName ← mkFreshUserName `localHomes
+              replaceMainGoal [(← addFact (← getMainGoal) hName nextType nextHomes).2]
+              break
+          catch _ => innerSaved.restore
+    return some (mkIdent snapName)
+  catch _ =>
+    saved.restore
+    return none
+
+/-- Step `ldloc index` from a `.root` or `.readOnlyRoot` local slot using the carried `form`
+    hypothesis (`rootFormed` or caller `form`). -/
+private def snapshotRootLoad? (methodFound instructionFound : Term) :
+    TacticM (Option Term) := withMainContext do
+  let saved ← saveState
+  try
+    let some runTerm := (← instantiateMVars (← getMainTarget)).find? (·.isAppOfArity ``run 8)
+      | return none
+    let #[_, _, _, runPc, runArgs, runFrame, runStack, memory] := runTerm.getAppArgs | return none
+    let (method, op) ← snapshotFetched methodFound instructionFound
+    let some #[idxExpr] := argumentsOf? (← whnf op) ``CIL.Instruction.ldloc 1 | return none
+    let some idx ← getNatValue? (← whnf idxExpr) | return none
+    let frameW ← whnf runFrame
+    let some #[_, localsExpr, _, _, _] := argumentsOf? frameW ``Frame.mk 5 | return none
+    let slotEntries ← listEntries localsExpr
+    let some (_, curSlot) := slotEntries[idx]? | return none
+    let curSlotW ← whnf curSlot
+    let bodyT ← Term.exprToSyntax method
+    let pcT ← Term.exprToSyntax runPc
+    let argsT ← Term.exprToSyntax runArgs
+    let frameT ← Term.exprToSyntax runFrame
+    let stackT ← Term.exprToSyntax runStack
+    let idxT := Syntax.mkNumLit (toString idx)
+    if let some #[optMr] := argumentsOf? curSlotW ``LocalSlot.root 1 then
+      let some #[_, mr] := argumentsOf? (← whnf optMr) ``Option.some 2 | return none
+      let mrW ← whnf mr
+      if let some #[r] := argumentsOf? mrW ``ManagedReference.address 1 then
+        let some fp ← findReferenceForm memory r | return none
+        let fT ← Term.exprToSyntax fp
+        return some (← `(term| step_ldloc_root_address (body := $bodyT) (pc := $pcT)
+          (index := $idxT) (args := $argsT) (stack := $stackT) (frame := $frameT) rfl $fT))
+      else if mrW.isConstOf ``ManagedReference.null then
+        return some (← `(term| step_ldloc_root_null (body := $bodyT) (pc := $pcT)
+          (index := $idxT) (args := $argsT) (stack := $stackT) (frame := $frameT) rfl))
+    else if let some #[mr] := argumentsOf? curSlotW ``LocalSlot.readOnlyRoot 1 then
+      if let some #[r] := argumentsOf? (← whnf mr) ``ManagedReference.address 1 then
+        let some fp ← findReferenceForm memory r | return none
+        let fT ← Term.exprToSyntax fp
+        return some (← `(term| step_ldloc_readOnlyRoot_address (body := $bodyT) (pc := $pcT)
+          (index := $idxT) (args := $argsT) (stack := $stackT) (frame := $frameT) rfl $fT))
+    return none
+  catch _ =>
+    saved.restore
+    return none
 
 /-- Walk a contract goal with numeric local snapshots: ordinary contract steps, and the numeric
     local loads and stores they do not take, through `initial` and each store's snapshots. The
@@ -1951,12 +3183,31 @@ private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMain
     whether a step was taken. -/
 private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     (continuation : Option Term) (limit : Option Nat) : TacticM Bool := do
+  let initialCount ← withMainContext do return (← getLCtx).size
   let mut facts := facts
-  let mut prepared ← prepareStepFacts facts
+  let mut basePrepared ← prepareSnapshotStepFacts facts
+  let mut prepared := basePrepared
   let finish ← continuation.mapM fun term => do
     return (← cilContractContinuation term).2
   evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+  -- Re-prepare step facts when `cil_contract_prepare` entered a new allocating frame so
+  -- post-entry `ValidCall` formation and read facts are immediately available at pc 0.
+  let enteredNewFrame ← withMainContext do
+    let lctx ← getLCtx
+    if lctx.size == initialCount then return false
+    for decl in lctx do
+      if decl.index ≥ initialCount && !decl.isImplementationDetail then
+        if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
+          return true
+    return false
+  if enteredNewFrame then
+    basePrepared ← prepareSnapshotStepFacts facts
+    prepared := basePrepared
   let mut snapshot ← bindInitialSnapshot initial
+  foldRunPc
+  if let some initialMem ← snapshotRunMemory then
+    for hf in ← homeFormedFactsAt initialMem do
+      prepared := prepared.push hf
   let mut taken := 0
   let mut progressed := false
   repeat
@@ -1976,6 +3227,16 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
       withNormalNodes stepFacts <| withMainContext do
         let (found, instruction, operation) ←
           cilFetchedOp ``run_next_exists some 4 stepFacts
+        if !supplied && operation == ``CIL.Instruction.stloc then
+          if let some updatedSnap ← snapshotRootStore? snapshot found instruction then
+            return (updatedSnap, none, none)
+        if !supplied && operation == ``CIL.Instruction.ldloc then
+          if let some rootLoad ← snapshotRootLoad? found instruction then
+            evalTactic (← `(tactic| (
+              cil_strict cil_refine_by run_next_exists (post := _) $found $instruction $rootLoad ?_
+              cil_stack_cleanup)))
+            foldRunPc
+            return (snapshot, none, none)
         let tracksStore ← snapshotTracks operation found instruction true
         let (updated, checked, stored, extraFact?) ← if tracksStore then do
             let stored ← snapshotStore snapshot found instruction stepFacts true supplied
@@ -1983,7 +3244,8 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
           else if supplied then throwError "The instruction is not a numeric store"
           else if ← snapshotTracks operation found instruction false then do
             pure (snapshot, ← snapshotLoad snapshot found instruction stepFacts, none, none)
-          else if operation == ``CIL.Instruction.ldloca then do
+          else if operation == ``CIL.Instruction.ldloca ||
+              operation == ``CIL.Instruction.ldarga then do
             let (addr, formed?) ← snapshotAddress found instruction stepFacts
             pure (snapshot, addr, none, formed?)
           else throwError "The instruction is not a numeric local"
@@ -1993,9 +3255,10 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
         foldRunPc
         return (updated, stored, extraFact?)
     let before ← snapshotRunMemory
+    let frameBefore ← snapshotRunFrame
     let goalsBefore := (← getGoals).length
     let ordinary ← try
-        evalTactic (← `(tactic| cil_contract_step_normalized [$[$prepared:term],*]))
+        cilContractStepNormalized prepared (inSnapshotMode := true)
         -- If a call left precondition side goals while a remembered local home's address is on
         -- the stack, retry with materialized `homeRead` facts if that leaves fewer goals.
         if (← getGoals).length > goalsBefore then
@@ -2009,7 +3272,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
             else
               let callFacts := prepared ++ homeReads
               try
-                evalTactic (← `(tactic| cil_contract_step_normalized [$[$callFacts:term],*]))
+                cilContractStepNormalized callFacts (inSnapshotMode := true)
                 if (← getGoals).length ≥ firstCount then afterFirst.restore
               catch _ => afterFirst.restore
         pure true
@@ -2025,7 +3288,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
           else
             let callFacts := prepared ++ homeReads
             try
-              evalTactic (← `(tactic| cil_contract_step_normalized [$[$callFacts:term],*]))
+              cilContractStepNormalized callFacts (inSnapshotMode := true)
               pure true
             catch _ =>
               saved.restore
@@ -2037,9 +3300,12 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let mut callBelow? : Option (Expr × Ident) := none
     let mut extraFact? : Option Term := none
     if ordinary then
+      foldRunPc
       -- A step that changed memory may be a supplied store, or an external write (`initobj` /
-      -- caller output store) whose snapshots follow it via `after_write_below`.
+      -- caller output store) whose snapshots follow it via `after_write_below`. A step that
+      -- changed `frame.locals` without changing memory may be a `.root` local store.
       let after ← snapshotRunMemory
+      let frameAfter ← snapshotRunFrame
       if before.isSome && after.isSome && before != after then
         let stepped ← saveState
         saved.restore
@@ -2060,6 +3326,22 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
             externalWrite := changed
             if let some belowId := belowOpt then
               callBelow? := some (before.get!, belowId)
+          else if let some (carriedSnap, belowId) ←
+              carrySnapshotsAcrossMemoryBelow snapshot before.get! after.get! then
+            snapshot := carriedSnap
+            externalWrite := true
+            callBelow? := some (before.get!, belowId)
+      else if before == after && frameBefore.isSome && frameAfter.isSome &&
+          frameBefore != frameAfter then
+        let stepped ← saveState
+        saved.restore
+        try
+          let (updated, stored, extra) ← remembered false
+          snapshot := updated
+          crossed := stored
+          extraFact? := extra
+        catch _ =>
+          stepped.restore
     else
       try
         let (updated, stored, extra) ← remembered false
@@ -2080,7 +3362,8 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
       let some current ← snapshotRunMemory | continue
       if carried != facts || (← snapshotEvidenceAt current carried) then
         facts := carried
-        prepared ← prepareStepFacts facts
+        basePrepared ← prepareSnapshotStepFacts facts
+      prepared := basePrepared ++ (← homeFormedFactsAt current)
     else if externalWrite then
       let mut updatedFacts := facts
       if let some (callSource, callBelowId) := callBelow? then
@@ -2088,16 +3371,107 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
       let some current ← snapshotRunMemory | continue
       if updatedFacts != facts || (← snapshotEvidenceAt current updatedFacts) then
         facts := updatedFacts
-        prepared ← prepareStepFacts facts
-      let carriedFormed ← homeFormedFactsAt current
-      for hf in carriedFormed do
-        prepared := prepared.push hf
+        basePrepared ← prepareSnapshotStepFacts facts
+      prepared := basePrepared ++ (← homeFormedFactsAt current)
+  if progressed then
+    assertFrameConfined
   return progressed
 
 /-- `snapshotContractWalkSteps` on the record of normal-form nodes of this walk. -/
 private def snapshotContractWalk (initial : Term) (facts : Array Term)
     (continuation : Option Term) (limit : Option Nat) : TacticM Bool :=
   withNormalRun (snapshotContractWalkSteps initial facts continuation limit)
+
+/-- Build a diagnostic suffix for `cil_contract_steps (snapshots := ..)` when stepping made no
+    progress, naming the stopped pc, opcode, missing context facts, and missing `form` facts for
+    reference arguments on the stack when stopped at a call. -/
+private def snapshotNoStepDiagnostic : TacticM MessageData := withMainContext do
+  let context ← getLCtx
+  let env ← getEnv
+  let hasHomes ← context.anyM fun d => do
+    if d.isImplementationDetail then return false
+    let dt := (← instantiateMVars d.type).consumeMData
+    return dt.isAppOfArity ``WritableHomes 4 ||
+      dt.isAppOfArity ``CompleteWritableHomes 4 ||
+      dt.isAppOfArity ``NumericHomes 4 ||
+      dt.isAppOfArity ``LoopFrame 6 ||
+      (dt.getAppFn.constName?.any fun n => env.contains (n ++ `writableHomes))
+  let hasFormed ← context.anyM fun d => do
+    if d.isImplementationDetail then return false
+    let dt := (← instantiateMVars d.type).consumeMData
+    if dt.isAppOfArity ``Memory.WellFormed 1 ||
+        dt.isAppOfArity ``ValidCall 3 ||
+        dt.isAppOfArity ``EntryMemory 2 ||
+        dt.isAppOfArity ``LoopFrame 6 then
+      return true
+    if let .const structName _ := dt.getAppFn then
+      if let some info := getStructureInfo? env structName then
+        if info.fieldNames.contains `entryMemory || info.fieldNames.contains `valid then
+          return true
+    return false
+  let mut parts : Array MessageData := #[]
+  if let some runApp := activeRunTerm? (← instantiateMVars (← getMainTarget)) then
+    let args := runApp.getAppArgs
+    let program := args[0]!
+    let methodIdx := args[2]!
+    let pcExpr := args[3]!
+    let stackExpr := args[6]!
+    let memory := args[7]!
+    let pcMsg : MessageData := match ← (Meta.evalNat pcExpr).run with
+      | some pc => m!"{pc}"
+      | none => m!"{pcExpr}"
+    let op? : Option Expr ← try
+        let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+        let body? : Option Expr ← match argumentsOf? (← whnf lookup) ``Option.some 2 with
+          | some #[_, b] => pure (some b)
+          | _ => do
+            let mut foundBody : Option Expr := none
+            for d in context do
+              if d.isImplementationDetail then continue
+              if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
+                if ← withNewMCtxDepth (isDefEq l lookup) then
+                  if let some #[_, b] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                    foundBody := some b; break
+            pure foundBody
+        let some body := body? | pure none
+        let code ← mkAppM ``CIL.Method.code #[body]
+        let instr ← mkAppM ``GetElem?.getElem? #[code, pcExpr]
+        match argumentsOf? (← whnf instr) ``Option.some 2 with
+        | some #[_, op] => pure (some op)
+        | _ => do
+          let mut foundOp : Option Expr := none
+          for d in context do
+            if d.isImplementationDetail then continue
+            if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
+              if ← withNewMCtxDepth (isDefEq l instr) then
+                if let some #[_, op] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                  foundOp := some op; break
+          pure foundOp
+      catch _ => pure none
+    match op? with
+    | some op =>
+      parts := parts.push m!"stopped at pc {pcMsg} ({op})"
+      let opName := op.getAppFn.constName?.getD .anonymous
+      if callsCallee opName then
+        let stackEntries ← try listEntries stackExpr catch _ => pure #[]
+        for (_, val) in stackEntries do
+          let valW ← whnf val
+          let addrOpt? :=
+            (argumentsOf? valW ``Value.reference 1).bind (·[0]?) <|>
+            (argumentsOf? valW ``Value.readOnlyReference 1).bind (·[0]?)
+          let some addrExpr := addrOpt? | continue
+          let some #[refExpr] := argumentsOf? (← whnf addrExpr) ``ManagedReference.address 1
+            | continue
+          if (← findReferenceForm memory refExpr).isNone then
+            parts := parts.push m!"missing `form {memory} {refExpr} = .ok {refExpr}`"
+    | none => parts := parts.push m!"stopped at pc {pcMsg}"
+  let mut missing : Array String := #[]
+  if !hasHomes then missing := missing.push "WritableHomes / CompleteWritableHomes / LoopFrame"
+  if !hasFormed then missing := missing.push "Memory.WellFormed / EntryMemory / LoopFrame"
+  if !missing.isEmpty then
+    parts := parts.push m!"missing from context: {", ".intercalate missing.toList}"
+  if parts.isEmpty then return m!""
+  return m!" ({MessageData.joinSep parts.toList "; "})"
 
 /-- Compose a finite checked execution while retaining numeric local snapshots. Supplied
     step facts take priority over generated stores, and the snapshots follow a supplied store
@@ -2118,9 +3492,270 @@ elab_rules : tactic
   | `(tactic| cil_contract_steps (snapshots := $initial) [$facts:term,*]
       $[until $continuation]?) => focus do
     unless ← snapshotContractWalk initial facts.getElems continuation none do
-      throwError "Snapshot contract stepping took no step"
+      throwError "Snapshot contract stepping took no step{← snapshotNoStepDiagnostic}"
   | `(tactic| cil_contract_steps (snapshots := $initial) $count:num [$facts:term,*]) =>
     focus do
       discard <| snapshotContractWalk initial facts.getElems none (some count.getNat)
+
+/-- Carry `LocalSnapshots`, `CompleteWritableHomes`, `WritableHomes`, `ValidCall`,
+    `StaticWorldValid`, `Memory.WellFormed`, `MemoryBelow`, `AccessBelow`, `localGrown`, and
+    caller reads/access/form facts across a completed `cil_contract_construct` step using
+    `ConstructStorage.confined_nil` and `FrameInvariants`. -/
+private def carryFactsAcrossConstruct (snapshot? : Option Term := none) : TacticM Unit :=
+  withMainContext do
+    let context ← getLCtx
+    -- Locate the most recent `ConstructStorage memory updated temporary size`.
+    let mut storageInfo? : Option (LocalDecl × Expr × Expr × Expr × Expr) := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[mem, upd, temp, sz] := argumentsOf? type ``ConstructStorage 4 then
+        storageInfo? := some (decl, mem, upd, temp, sz)
+        break
+    let some (storageDecl, before, updated, temporary, sizeExpr) := storageInfo?
+      | throwError "cil_carry_construct: no ConstructStorage hypothesis in scope"
+    -- Locate matching `CallResult ... updated final _` and `FrameInvariants _ before final`.
+    let mut callDecl? : Option (LocalDecl × Expr) := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      unless type.isAppOf ``CallResult do continue
+      let args := type.getAppArgs
+      if args.size < 3 then continue
+      if ← memoryMatches args[args.size - 3]! updated then
+        callDecl? := some (decl, args[args.size - 2]!)
+        break
+    let some (callDecl, after) := callDecl?
+      | throwError "cil_carry_construct: no CallResult matching ConstructStorage in scope"
+    let mut keptDecl? : Option LocalDecl := none
+    for step in [:context.numIndices] do
+      let some decl := context.decls[context.numIndices - 1 - step]! | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      if let some #[_, fBefore, fAfter] := argumentsOf? type ``FrameInvariants 3 then
+        if (← memoryMatches fBefore before) && (← memoryMatches fAfter after) then
+          keptDecl? := some decl
+          break
+    let some keptDecl := keptDecl?
+      | throwError "cil_carry_construct: no FrameInvariants matching ConstructStorage in scope"
+    let some formedBefore ← findWellFormedAt before
+      | throwError "cil_carry_construct: no Memory.WellFormed hypothesis at pre-construct memory"
+    let framedRaw ← mkAppM ``CallResult.framed #[callDecl.toExpr]
+    let entryType ← mkAppM ``Prod #[mkConst ``Reference, mkConst ``Nat]
+    let singlePair ← mkAppM ``Prod.mk #[temporary, sizeExpr]
+    let singleList := mkApp3 (mkConst ``List.cons [Level.zero]) entryType singlePair
+      (mkApp (mkConst ``List.nil [Level.zero]) entryType)
+    let framedClean ← mkExpectedTypeHint framedRaw
+      (mkApp3 (mkConst ``Confined) singleList updated after)
+    let confinedNil ← mkAppM ``ConstructStorage.confined_nil #[storageDecl.toExpr, framedClean]
+    let belowProof ← mkAppM ``Confined.nil_memoryBelow #[confinedNil]
+    let formedAfter ← mkAppM ``FrameInvariants.formed #[keptDecl.toExpr]
+    let grownProof ← mkAppM ``Confined.grows #[confinedNil]
+    let scope ← SnapshotScope.start
+    discard <| assertSnapshotFact scope `localFormed formedAfter
+    discard <| assertSnapshotFact scope `localGrown grownProof
+    let belowTerm ← assertSnapshotFact scope `localBelow belowProof
+    let belowIdent : Ident := ⟨belowTerm.raw⟩
+    let confinedTerm ← Term.exprToSyntax confinedNil
+    let formedAfterTerm ← Term.exprToSyntax formedAfter
+    let mut carriedSnapshot := false
+    let snapIdx := firstUnusedSuffix (← getLCtx) #["localSnapshots"]
+    let snapOutName := suffixedName snapIdx "localSnapshots"
+    -- If a specific snapshot term was given (e.g. `LocalSnapshots.empty _ _`), carry it first.
+    if let some snapTerm := snapshot? then
+      let savedSnap ← saveState
+      try
+        let snapProof ← Term.withoutErrToSorry <| Term.elabTerm snapTerm none
+        let snapType ← instantiateMVars (← inferType snapProof)
+        if let some #[m, _, _] := argumentsOf? snapType ``LocalSnapshots 3 then
+          if ← memoryMatches m before then
+            let carried ← mkAppM ``LocalSnapshots.after_confined_nil
+              #[snapProof, formedBefore, confinedNil]
+            discard <| assertSnapshotFact scope snapOutName carried (named := true)
+            carriedSnapshot := true
+      catch _ => savedSnap.restore
+    let decls := (← getLCtx).decls.toArray
+    for decl? in decls do
+      let some decl := decl? | continue
+      if decl.isImplementationDetail then continue
+      let type := (← instantiateMVars decl.type).consumeMData
+      let innerSaved ← saveState
+      try
+        if !carriedSnapshot && type.isAppOfArity ``LocalSnapshots 3 then
+          let m := type.getAppArgs[0]!
+          if ← memoryMatches m before then
+            let carried ← mkAppM ``LocalSnapshots.after_confined_nil
+              #[decl.toExpr, formedBefore, confinedNil]
+            discard <| assertSnapshotFact scope snapOutName carried (named := true)
+            carriedSnapshot := true
+        else if let some #[m, _, _, _] := argumentsOf? type ``CompleteWritableHomes 4 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``CompleteWritableHomes.after_confined
+              #[decl.toExpr, confinedNil, formedBefore]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[m, _, _, _] := argumentsOf? type ``WritableHomes 4 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``WritableHomes.after_confined
+              #[decl.toExpr, confinedNil, formedBefore]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[_, m] := argumentsOf? type ``StaticWorldValid 2 then
+          if ← memoryMatches m before then
+            let next ← mkAppM ``FrameInvariants.staticWorld #[keptDecl.toExpr, decl.toExpr]
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[m, _, _] := argumentsOf? type ``ValidCall 3 then
+          if ← memoryMatches m before then
+            let dTerm ← Term.exprToSyntax decl.toExpr
+            let next ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm (← `(
+              ValidCall.after_confined $dTerm $confinedTerm $formedAfterTerm
+                (fun _ _ _ h => nomatch h))) none
+            discard <| assertSnapshotFact scope decl.userName next
+              (named := !isSnapshotStoreName decl.userName)
+        else if let some #[w, _, m] := argumentsOf? type ``MemoryBelow 3 then
+          if ← memoryMatches m before then
+            let step? : Option Expr ← do
+              let bNext := mkApp (mkConst ``Memory.nextIdentity) before
+              if ← withNewMCtxDepth (isDefEq w bNext) then
+                pure (some belowProof)
+              else if let some #[srcMem] := argumentsOf? w ``Memory.nextIdentity 1 then
+                match ← proveNextIdentityLe srcMem before with
+                | some within =>
+                  let wTerm ← Term.exprToSyntax within
+                  pure (some (← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                    (← `(Confined.memoryBelow_of_above $confinedTerm $wTerm (fun _ h => nomatch h)))
+                    none))
+                | none => pure none
+              else pure none
+            if let some step := step? then
+              let nextBelow ← mkAppM ``MemoryBelow.trans #[decl.toExpr, step]
+              let keepEarlier := !isSnapshotStoreName decl.userName && !decl.userName.hasMacroScopes
+              if keepEarlier then
+                let base := decl.userName.toString
+                let archiveIdx := firstUnusedSuffix (← getLCtx) #[base]
+                let archiveName := suffixedName archiveIdx base
+                replaceMainGoal [← (← getMainGoal).rename decl.fvarId archiveName]
+              discard <| assertSnapshotFact scope decl.userName nextBelow
+                (named := !isSnapshotStoreName decl.userName)
+        else if let some #[w, _, m] := argumentsOf? type ``AccessBelow 3 then
+          if ← memoryMatches m before then
+            let bNext := mkApp (mkConst ``Memory.nextIdentity) before
+            let step? : Option Expr ← do
+              if ← withNewMCtxDepth (isDefEq w bNext) then
+                pure (some (← mkAppM ``MemoryBelow.accessBelow #[belowProof]))
+              else if let some #[srcMem] := argumentsOf? w ``Memory.nextIdentity 1 then
+                match ← proveNextIdentityLe srcMem before with
+                | some within =>
+                  let wTerm ← Term.exprToSyntax within
+                  let bW ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm
+                    (← `(Confined.memoryBelow_of_above $confinedTerm $wTerm (fun _ h => nomatch h)))
+                    none
+                  pure (some (← mkAppM ``MemoryBelow.accessBelow #[bW]))
+                | none => pure none
+              else pure none
+            if let some step := step? then
+              let nextAcc ← mkAppM ``AccessBelow.trans #[decl.toExpr, step]
+              discard <| assertSnapshotFact scope decl.userName nextAcc
+                (named := !isSnapshotStoreName decl.userName)
+        else if let some (_, op, _) := type.eq? then
+          if let some #[m, _, _, _, _] := argumentsOf? op ``access 5 then
+            if ← memoryMatches m before then
+              let old ← mkAppM ``Memory.WellFormed.access_bound #[formedBefore, decl.toExpr]
+              let nextAcc ← mkAppM ``ConstructStorage.after_construct_access
+                #[storageDecl.toExpr, framedClean, decl.toExpr, old]
+              let isOwn := isSnapshotOwnName decl.userName || decl.userName.hasMacroScopes
+              let base := if isOwn then `snapshotAccess else decl.userName
+              discard <| assertSnapshotFact scope base nextAcc (named := !isOwn)
+          else if let some #[m, _] := argumentsOf? op ``form 2 then
+            if ← memoryMatches m before then
+              let erased := decl.userName.eraseMacroScopes
+              if erased == `rootFormed || erased == `homeFormed || !decl.userName.hasMacroScopes
+              then
+                let nextForm ← mkAppM ``Confined.form #[confinedNil, formedBefore, decl.toExpr]
+                let isOwn := erased == `rootFormed || erased == `homeFormed ||
+                  decl.userName.hasMacroScopes
+                let base := if isOwn then erased else decl.userName
+                discard <| assertSnapshotFact scope base nextForm (named := !isOwn)
+      catch _ => innerSaved.restore
+    loopCarryBelow before belowIdent scope.superseded
+    carrySnapshotReads scope before belowIdent
+    clearSuperseded (← scope.superseded.get)
+
+/-- Carry snapshot/walk state (`LocalSnapshots`, `WritableHomes`, `ValidCall`, `StaticWorldValid`,
+    `Memory.WellFormed`, `MemoryBelow`, `AccessBelow`, caller reads/access/form) across the most
+    recent `cil_contract_construct` step. -/
+elab "cil_carry_construct" : tactic => carryFactsAcrossConstruct none
+
+/-- Apply a constructor contract at `newobj` in snapshot mode: discharges `wellFormed` and
+    standard storage preconditions (`storage.formed`, `storage.writable`, `storage.zeroed`),
+    introduces the constructed continuation state, and carries `LocalSnapshots` and all walk
+    invariants to the post-construction memory. -/
+syntax "cil_contract_construct" "(" &"snapshots" ":=" term ")"
+  term:max term:max term:max "[" term,* "]" : tactic
+
+elab_rules : tactic
+  | `(tactic| cil_contract_construct (snapshots := $snap)
+        $holds $constructs $input [$facts:term,*]) => focus do
+    evalTactic (← `(tactic|
+      cil_contract_construct $holds $constructs $input [$facts,*]))
+    let goals ← getGoals
+    let mut remaining : List MVarId := []
+    let mut continuation? : Option MVarId := none
+    for g in goals do
+      let tag ← g.getTag
+      if tag == `wellFormed || tag.getRoot == `wellFormed then
+        let rem ← Tactic.run g (evalTactic (← `(tactic| try cil_well_formed_side)))
+        remaining := remaining ++ rem
+      else if tag == `precondition || tag.getRoot == `precondition then
+        let rem ← Tactic.run g do
+          let savedPre ← saveState
+          try
+            let sId := mkIdent (← mkFreshUserName `storage)
+            evalTactic (← `(tactic| intro _ _ $sId:ident))
+            let mut work := [← getMainGoal]
+            let mut openGoals : List MVarId := []
+            while !work.isEmpty do
+              let cur :: rest := work | break
+              work := rest
+              let curTarget ← cur.withContext do whnf (← instantiateMVars (← cur.getType))
+              let cur ← cur.replaceTargetDefEq curTarget
+              if curTarget.isAppOfArity ``And 2 then
+                work := (← cur.apply (mkConst ``And.intro)) ++ work
+              else
+                let r ← Tactic.run cur (evalTactic (← `(tactic| first
+                  | exact ($sId).formed
+                  | exact ($sId).writable
+                  | exact ($sId).zeroed
+                  | (simpa using ($sId).writable)
+                  | (simpa using ($sId).zeroed)
+                  | assumption)))
+                openGoals := openGoals ++ r
+            if openGoals.isEmpty then setGoals [] else savedPre.restore
+          catch _ => savedPre.restore
+        remaining := remaining ++ rem
+      else
+        continuation? := some g
+    if let some cont := continuation? then
+      let idx := firstUnusedSuffix (← cont.withContext getLCtx)
+        #["temporary", "allocated", "constructed", "constructedOut",
+          "storage", "constructedCall", "kept"]
+      let tempId := mkIdent (suffixedName idx "temporary")
+      let allocId := mkIdent (suffixedName idx "allocated")
+      let finalId := mkIdent (suffixedName idx "constructed")
+      let outId := mkIdent (suffixedName idx "constructedOut")
+      let storageId := mkIdent (suffixedName idx "storage")
+      let callId := mkIdent (suffixedName idx "constructedCall")
+      let keptId := mkIdent (suffixedName idx "kept")
+      let rem ← Tactic.run cont do
+        evalTactic (← `(tactic| (
+          intro $tempId $allocId $finalId $outId $storageId $callId $keptId
+          try dsimp only [Nat.reduceAdd, Prod.fst, Prod.snd])))
+        carryFactsAcrossConstruct (some snap)
+      setGoals (remaining ++ rem)
+    else
+      setGoals remaining
 
 end CIL.Safety

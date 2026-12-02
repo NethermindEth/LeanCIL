@@ -212,7 +212,8 @@ Passed("method selector aliases, overloads and actionable diagnostics");
 
 Run(["lake", "build", "Tests.Semantics", "Tests.Automation", "Tests.MethodBinding", "Tests.MethodEmbedding",
     "Tests.OutcomeEmbedding", "Tests.InterpreterEquations", "Tests.MethodIdentity", "Tests.StructuralLabels",
-    "Tests.DebugNames", "Tests.MethodContract", "Tests.ContractCalls", "Tests.ConstructContract", "Tests.OutcomeContract",
+    "Tests.DebugNames", "Tests.MethodContract", "Tests.ContractCalls", "Tests.ContractDischarge",
+    "Tests.ConstructContract", "Tests.OutcomeContract",
     "Tests.RuntimeExceptions", "Tests.Imports", "Tests.LoopOutcome", "Tests.ConfinedFootprints",
     "Tests.LocalSnapshots", "Tests.LocalSnapshotSteps", "Tests.AggregateFields", "Tests.LoopFrames",
     "Tests.WeakestPrecondition", "Tests.LocalCalls", "Tests.CallingFields", "Tests.OperationFacts",

@@ -445,9 +445,17 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   let context ← getLCtx
   -- Most straight-line goals hold no object evidence, and step with the facts as given.
   if evidenceOnly then
+    let env ← getEnv
     let stated ← context.anyM fun declaration => do
-      let type ← instantiateMVars declaration.type
-      return !(objectEvidenceIn type).isEmpty || type.isAppOfArity `CIL.Safety.ValidCall 3
+      let type := (← instantiateMVars declaration.type).consumeMData
+      if !(objectEvidenceIn type).isEmpty || type.isAppOfArity `CIL.Safety.ValidCall 3 then
+        return true
+      if let .const structName _ := type.getAppFn then
+        if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+          if let some info := getStructureInfo? env structName then
+            if info.fieldNames.contains `valid then
+              return true
+      return false
     unless stated do return { core := facts }
   let explicitName? (fact : Term) : TacticM (Option Lean.Name) := do
     unless fact.raw.isIdent do return none
@@ -549,26 +557,87 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       candidates := candidates.push (.anonymous, fact, subject, memories, produced)
     else if ← isCaseDisequality type then
       candidates := candidates.push (`caseSplit, fact, variables #[type], #[], #[])
-    if let some #[memory, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
-      for (base, derived, view) in ← validCallArgumentFacts fact type do
+    -- Collect `ValidCall` directly or from a consumer `Prop` structure's `.valid` field.
+    let validCallEntry? : Option (Term × Expr) ← do
+      if type.isAppOfArity `CIL.Safety.ValidCall 3 then
+        pure (some (fact, type))
+      else if let .const structName _ := type.getAppFn then
+        if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+          if let some info := getStructureInfo? (← getEnv) structName then
+            if info.fieldNames.contains `valid then
+              try
+                let factExpr ← Term.elabTerm fact none
+                let proj ← mkProjection factExpr `valid
+                let pType := (← instantiateMVars (← inferType proj)).consumeMData
+                if pType.isAppOfArity `CIL.Safety.ValidCall 3 then
+                  pure (some (← Term.exprToSyntax proj, pType))
+                else pure none
+              catch _ => pure none
+            else pure none
+          else pure none
+        else pure none
+      else pure none
+    if let some (validFact, validType) := validCallEntry? then
+      let some #[memory, inputs, outputs] := argumentsOf? validType `CIL.Safety.ValidCall 3
+        | pure ()
+      for (base, derived, view) in ← validCallArgumentFacts validFact validType do
         candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
-      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`).
+      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`,
+      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`), requiring the
+      -- `memory.nextIdentity` watermark and deduplicating per target memory so `enterFrame`
+      -- does not duplicate an existing `MemoryBelow` edge with the same guarantee.
       if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
-        let some #[_, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | pure ()
-        let belowProofs ← typed.filterMapM fun (_, otherTerm, otherType) => do
-          if let some #[_, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
-            if before == memory then
+        let expectedWatermark := mkApp (mkConst ``Memory.nextIdentity) memory
+        let mut belowProofs : Array (Term × Expr × Option Term) := #[]
+        let pushBelow (arr : Array (Term × Expr × Option Term))
+            (entry : Term × Expr × Option Term) : Array (Term × Expr × Option Term) :=
+          if arr.any (fun (_, after, _) => after == entry.2.1) then arr else arr.push entry
+        for (_, otherTerm, otherType) in typed do
+          if let some #[watermark, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
+            if before == memory && (watermark == expectedWatermark ||
+                (← withNewMCtxDepth (isDefEq watermark expectedWatermark))) then
               let formed? := typed.findSome? fun (_, fTerm, fType) =>
                 if fType.isAppOfArity ``Memory.WellFormed 1 &&
                     lastArgument? fType == some after then
                   some fTerm
                 else none
-              return some (otherTerm, after, formed?)
-          if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
+              belowProofs := pushBelow belowProofs (otherTerm, after, formed?)
+          else if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
             if before == memory then
-              return some (← `(($otherTerm).kept), after,
+              belowProofs := pushBelow belowProofs (← `(($otherTerm).kept), after,
                 some (← `(($otherTerm).wellFormed)))
-          return none
+          else if let .const sName _ := otherType.getAppFn then
+            if sName.getRoot != `CIL && sName != ``Eq && sName != ``And then
+              if let some info := getStructureInfo? (← getEnv) sName then
+                if info.fieldNames.contains `entryMemory then
+                  try
+                    let oExpr ← Term.elabTerm otherTerm none
+                    let eProj ← mkProjection oExpr `entryMemory
+                    let eType := (← instantiateMVars (← inferType eProj)).consumeMData
+                    if let some #[before, after] :=
+                        argumentsOf? eType `CIL.Safety.EntryMemory 2 then
+                      if before == memory then
+                        let keptExpr ← mkAppM `CIL.Safety.EntryMemory.kept #[eProj]
+                        let wfExpr ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[eProj]
+                        belowProofs := pushBelow belowProofs (← Term.exprToSyntax keptExpr, after,
+                          some (← Term.exprToSyntax wfExpr))
+                  catch _ => pure ()
+        if (← getEnv).contains `CIL.Safety.enterFrame_preserves_caller_memory then
+          for (_, otherTerm, otherType) in typed do
+            if let some (_, elhs, erhs) := otherType.eq? then
+              if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
+                if before == memory then
+                  if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
+                    if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                      unless belowProofs.any (fun (_, a, _) => a == after) do
+                        let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
+                          _ _ _ _ _ $otherTerm)
+                        let formed? := typed.findSome? fun (_, fTerm, fType) =>
+                          if fType.isAppOfArity ``Memory.WellFormed 1 &&
+                              lastArgument? fType == some after then
+                            some fTerm
+                          else none
+                        belowProofs := belowProofs.push (keptTerm, after, formed?)
         for (belowTerm, after, formed?) in belowProofs do
           if let some formedTerm := formed? then
             if (← getEnv).contains `CIL.Safety.ValidCall.input_word_step_after_below then
@@ -577,21 +646,21 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
                 let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
                 candidates := candidates.push (`argumentRead,
                   Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
-                    #[fact, belowTerm, formedTerm, viewTerm, member],
+                    #[validFact, belowTerm, formedTerm, viewTerm, member],
                   variables #[view], #[after], #[])
           for (position, view) in ← listEntries inputs do
             let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
             let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
             candidates := candidates.push (`argumentForm,
               Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed_after_below)
-                #[fact, belowTerm, viewTerm, member],
+                #[validFact, belowTerm, viewTerm, member],
               variables #[view], #[after], #[])
           for (position, view) in ← listEntries outputs do
             let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
             let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
             candidates := candidates.push (`argumentForm,
               Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_formed_after_below)
-                #[fact, belowTerm, viewTerm, member],
+                #[validFact, belowTerm, viewTerm, member],
               variables #[view], #[after], #[])
     for (side, evidence, stated) in objectEvidenceIn type do
       -- A straight-line goal names the object but not each memory its steps pass through.
@@ -858,5 +927,13 @@ def gatherEvidenceFacts (facts : Array Term) : TacticM (Array Term) :=
     let framed ← (← getLCtx).anyM fun declaration => do
       return (← instantiateMVars declaration.type).isAppOfArity `CIL.Safety.LoopFrame 6
     return (← gatherLoopFactGroups facts (evidenceOnly := !framed)).all
+
+open Lean Elab Tactic in
+/-- Explicit facts and caller/object evidence without regenerating per-slot `LoopFrame` loads or
+    `cil_loop_unfold` lemmas, used by snapshot-mode walks that track locals through
+    `LocalSnapshots`. -/
+def gatherStraightLineEvidenceFacts (facts : Array Term) : TacticM (Array Term) :=
+  withMainContext do
+    return (← gatherLoopFactGroups facts (evidenceOnly := true)).all
 
 end CIL.Safety

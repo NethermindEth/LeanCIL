@@ -203,10 +203,10 @@ theorem constructor_array_storage :
   decide +kernel
 #print axioms constructor_array_storage
 
-/-- The readonly byte pointer overload uses the checked byte-span construction. -/
+/-- The readonly byte pointer overload uses the checked reference-span construction. -/
 theorem byte_pointer_constructor :
     ((constructors false (.primitive .byte) "System.Byte")[2]?).any (fun (site, _) =>
-      runtimeModel {} .newobj site.method == some (.memory .spanCreate)) := by
+      runtimeModel {} .newobj site.method == some (.memory (.spanFromReference 1 false))) := by
   decide +kernel
 #print axioms byte_pointer_constructor
 

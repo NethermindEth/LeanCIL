@@ -54,4 +54,15 @@ theorem SpanView.validate_below (view : SpanView) {before after : Memory}
       simpa only [SpanView.validate, address, liveAllocation, kept.allocations _ old] using valid
 #print axioms SpanView.validate_below
 
+/-- An addressed span view whose allocation lies below the watermark validates identically across
+    any step preserving memory below that watermark. -/
+theorem MemoryBelow.spanView_validate {watermark : Nat} {before after : Memory}
+    (kept : MemoryBelow watermark before after)
+    {base : Reference} {length width : Nat} {writable : Bool}
+    (old : base.allocation < watermark) :
+    SpanView.validate ⟨.address base, length, width, writable⟩ after =
+      SpanView.validate ⟨.address base, length, width, writable⟩ before := by
+  simp only [SpanView.validate, liveAllocation, kept.allocations _ old]
+#print axioms MemoryBelow.spanView_validate
+
 end CIL.Safety

@@ -518,7 +518,8 @@ theorem Memory.Equivalent.pointerTransferInstruction {m n : Memory} (same : m.Eq
 
 /-- Unsafe vector transfers displace, read and write identically over equivalent memories. -/
 theorem Memory.Equivalent.vectorUnsafeInstruction {m n : Memory} (same : m.Equivalent n)
-    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) (store offset : Bool) (stack : List Value) :
+    (width : CIL.UnsafeVectorWidth) (elementSize : Nat) (store offset : Bool)
+    (stack : List Value) :
     ResultEquivalent MemoryFirstEquivalent
       (vectorUnsafeInstruction width elementSize store offset stack m)
       (vectorUnsafeInstruction width elementSize store offset stack n) := by

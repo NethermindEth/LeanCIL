@@ -1,5 +1,6 @@
 import CIL.Safety.ExecutionLifetime
 import CIL.Safety.StaticInitialization
+import CIL.Safety.SpanViewLemmas
 
 /-!
 # Static references are valid
@@ -16,6 +17,67 @@ theorem StaticBindingValid.reference_valid {m : Memory} {descriptor : CIL.Static
     form m reference = .ok reference := by
   obtain ⟨_, _, _, _, _, _, _, _, readable, _⟩ := valid
   exact read_reference_valid _ _ _ _ _ readable
+
+/-- Peeling one element adds `1` to `List.length`; used to prove static table lengths without
+    deep kernel reduction. -/
+theorem list_length_cons_step {α : Type u} (a : α) (rest : List α) {n : Nat}
+    (h : rest.length = n) : (a :: rest).length = n + 1 := by
+  subst h
+  rfl
+
+/-- Peeling sixteen elements adds `16` to `List.length`; used to prove wide static table lengths
+    at default `maxRecDepth`. -/
+theorem list_length_cons16 {α : Type u}
+    (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 : α) (rest : List α)
+    {n : Nat} (h : rest.length = n) :
+    (a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: a6 :: a7 ::
+     a8 :: a9 :: a10 :: a11 :: a12 :: a13 :: a14 :: a15 :: rest).length = n + 16 := by
+  subst h
+  rfl
+
+/-- A valid non-opaque static binding reads back its exact descriptor bytes. -/
+theorem StaticBindingValid.read {m : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (valid : StaticBindingValid m descriptor reference)
+    (concrete : descriptor.opaqueValue = false) :
+    CIL.Safety.read m reference descriptor.bytes.length 1 = .ok descriptor.bytes := by
+  obtain ⟨_, _, _, _, _, _, _, bytes, readable, exact⟩ := valid
+  rwa [exact concrete] at readable
+
+/-- A valid non-opaque static binding reads back its descriptor bytes at an explicit length
+    `width` equal to `descriptor.bytes.length`. -/
+theorem StaticBindingValid.read_of_length {m : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} {width : Nat} (valid : StaticBindingValid m descriptor reference)
+    (concrete : descriptor.opaqueValue = false) (sized : descriptor.bytes.length = width) :
+    CIL.Safety.read m reference width 1 = .ok descriptor.bytes :=
+  sized ▸ valid.read concrete
+
+/-- A valid static binding in well-formed memory validates a read-only byte `SpanView` over its
+    byte length whenever that length fits in a CLR span (`< 2 ^ 31`). -/
+theorem StaticBindingValid.spanView_validate {m : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (formed : m.WellFormed)
+    (valid : StaticBindingValid m descriptor reference)
+    (lengthOk : descriptor.bytes.length < 2 ^ 31) :
+    SpanView.validate ⟨.address reference, descriptor.bytes.length, 1, false⟩ m = .ok () := by
+  obtain ⟨_, _, _, _, _, _, _, bytes, readable, _⟩ := valid
+  have readableMul : CIL.Safety.read m reference (descriptor.bytes.length * 1) 1 = .ok bytes := by
+    simpa only [Nat.mul_one] using readable
+  exact SpanView.validate_of_read formed readableMul (by decide) lengthOk
+
+/-- A valid static binding in well-formed memory validates a read-only byte `SpanView` at an
+    explicit length `width` equal to `descriptor.bytes.length` whenever `width < 2 ^ 31`. -/
+theorem StaticBindingValid.spanView_validate_of_length {m : Memory}
+    {descriptor : CIL.StaticDescriptor} {reference : Reference} {width : Nat}
+    (formed : m.WellFormed) (valid : StaticBindingValid m descriptor reference)
+    (sized : descriptor.bytes.length = width) (lengthOk : width < 2 ^ 31) :
+    SpanView.validate ⟨.address reference, width, 1, false⟩ m = .ok () :=
+  sized ▸ valid.spanView_validate formed (sized.symm ▸ lengthOk)
+
+#print axioms list_length_cons_step
+#print axioms list_length_cons16
+#print axioms StaticBindingValid.read
+#print axioms StaticBindingValid.read_of_length
+#print axioms StaticBindingValid.spanView_validate
+#print axioms StaticBindingValid.spanView_validate_of_length
 
 /-- A successful static memory instruction pushes only values valid in the resulting memory. -/
 theorem staticInstruction_values_valid (body : CIL.Method) (pc : Nat) (operation : CIL.MemoryOp)
