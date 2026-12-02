@@ -218,4 +218,36 @@ theorem oversized_outcome :
 
 #print axioms oversized_outcome
 
+/-- A zero minimum admits only the runtime's empty array, as .NET 11's shared pool returns. -/
+theorem zero_length_rent :
+    (rentArray (memory [{ supplied true with length := 0 }]) .unsigned8 receiver 0).map
+        (fun (view, _) => view.length) = .ok 0 ∧
+      (rentArray (memory [supplied true]) .unsigned8 receiver 0).map (fun _ => ()) =
+        .error (poolViolation "zero-length rent requires an empty array") := by
+  constructor <;> rfl
+
+#print axioms zero_length_rent
+
+/-- A caller-supplied history may skip rental numbers. A new rental takes a number above all of
+    them, so reusing an old rental reads its bytes and leaves the new one available. -/
+theorem sparse_history_numbers :
+    (do
+      let outcomes := [supplied true, supplied true, ⟨0, 16, .reused 1, true⟩]
+      let (first, rented) ← rentArray (memory outcomes) .unsigned8 receiver 3
+      let written ← checkedAt first.reference 1 (first.write rented 0 [41])
+      let returned ← returnArray written .unsigned8 receiver first false
+      let history := { returned with pools := { returned.pools with
+        leases := returned.pools.leases.map fun lease => { lease with number := 1 } } }
+      let (second, rented) ← rentArray history .unsigned8 receiver 3
+      let written ← checkedAt second.reference 1 (second.write rented 0 [82])
+      let returned ← returnArray written .unsigned8 receiver second false
+      let (third, reused) ← rentArray returned .unsigned8 receiver 3
+      let read ← checkedAt third.reference 1 (third.read reused 0)
+      return (read, reused.pools.leases.map fun lease =>
+        (lease.number, lease.returned, lease.reused))) =
+      (.ok ([41], [(3, false, false), (2, true, false), (1, true, true)]) :
+        ExecutionResult (List (BitVec 8) × List (Nat × Bool × Bool))) := by rfl
+
+#print axioms sparse_history_numbers
+
 end Tests.ArrayPools

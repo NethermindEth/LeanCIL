@@ -51,6 +51,38 @@ def PoolState.outstanding (state : PoolState) : List PoolLease :=
 def PoolState.obligations (state : PoolState) : List Nat :=
   state.outstanding.map (·.identity)
 
+/-- The number of the next rental: one above every recorded number, so even a caller-supplied
+    history with gaps never shares a number with a new rental. -/
+def PoolState.nextNumber (state : PoolState) : Nat :=
+  state.leases.foldl (fun next lease => max next (lease.number + 1)) 0
+
+/-- Folding rental numbers never lowers the starting bound. -/
+private theorem le_foldl_number (leases : List PoolLease) (start : Nat) :
+    start ≤ leases.foldl (fun next lease => max next (lease.number + 1)) start := by
+  induction leases generalizing start with
+  | nil => exact Nat.le_refl start
+  | cons lease leases induction => exact Nat.le_trans (Nat.le_max_left _ _) (induction _)
+
+/-- Folding rental numbers ends above each folded number. -/
+private theorem number_lt_foldl {leases : List PoolLease} {lease : PoolLease}
+    (recorded : lease ∈ leases) (start : Nat) :
+    lease.number < leases.foldl (fun next lease => max next (lease.number + 1)) start := by
+  induction leases generalizing start with
+  | nil => cases recorded
+  | cons first rest induction =>
+    rcases List.mem_cons.mp recorded with same | later
+    · subst same
+      exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _))
+        (le_foldl_number _ _)
+    · exact induction later _
+
+/-- Every recorded rental number lies below the next one issued. -/
+theorem PoolState.number_lt_nextNumber {state : PoolState} {lease : PoolLease}
+    (recorded : lease ∈ state.leases) : lease.number < state.nextNumber :=
+  number_lt_foldl recorded 0
+
+#print axioms PoolState.number_lt_nextNumber
+
 /-- A returned rental no longer denotes an address the borrower may compare or access. -/
 def PoolState.retired (state : PoolState) (identity : Nat) : Bool :=
   state.leases.any fun lease => lease.returned && lease.identity == identity
@@ -77,6 +109,13 @@ theorem PoolState.mapIds_id (state : PoolState) : state.mapIds id = state := by
   simp [mapIds]
 
 #print axioms PoolState.mapIds_id
+
+/-- Renaming keeps rental numbers, so the next rental number is unchanged. -/
+@[simp] theorem PoolState.mapIds_nextNumber (state : PoolState) (mapping : Nat → Nat) :
+    (state.mapIds mapping).nextNumber = state.nextNumber := by
+  simp [nextNumber, mapIds, List.foldl_map]
+
+#print axioms PoolState.mapIds_nextNumber
 
 /-- Renamings agreeing on recorded identities give the same pool state. -/
 theorem PoolState.mapIds_congr (state : PoolState) (left right : Nat → Nat)

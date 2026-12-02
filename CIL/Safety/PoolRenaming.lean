@@ -337,8 +337,8 @@ theorem Memory.Renamed.rentedMemory {mapping : AllocationRenaming} {scopes : Nat
       ⟨mapping.injective _ _ bound issued, congrArg mapping.image⟩
     simp only [CIL.Safety.rentedMemory, beq_iff_eq, same]
     split <;> first | rfl | exact related.cells other bound offset
-  · simp only [CIL.Safety.rentedMemory, pools, PoolState.mapIds, List.length_map,
-      List.map_cons, AllocationRenaming.arrayView, consumePoolStorage_map]
+  · simp only [CIL.Safety.rentedMemory, pools, PoolState.mapIds, PoolState.nextNumber,
+      List.foldl_map, List.map_cons, AllocationRenaming.arrayView, consumePoolStorage_map]
 
 #print axioms Memory.Renamed.rentedMemory
 
@@ -410,6 +410,8 @@ theorem Memory.Renamed.rentArray {mapping : AllocationRenaming} {scopes : Nat �
     have poolSame : mapping.image choice.pool = mapping.image pool ↔ choice.pool = pool :=
       ⟨mapping.injective _ _ choiceBound poolBound, congrArg mapping.image⟩
     simp only [List.map_cons, Bool.or_eq_true, bne_iff_ne, ne_eq, poolSame]
+    split
+    · exact ⟨mapping, .refl _, .error _⟩
     split
     · exact ⟨mapping, .refl _, .error _⟩
     split

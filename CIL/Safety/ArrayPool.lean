@@ -79,12 +79,13 @@ def rentedMemory (memory allocated : Memory) (view : ArrayView) (identity : Nat)
       if other == identity then cells offset else allocated.cells other offset
     pools := { memory.pools with
       choices := remaining
-      leases := ⟨memory.pools.leases.length, identity, choice.pool, view.elementType,
+      leases := ⟨memory.pools.nextNumber, identity, choice.pool, view.elementType,
           view.length, choice.retainOnReturn,
           false, false⟩ ::
         consumePoolStorage choice.contents memory.pools.leases } }
 
-/-- Rent may yield excess capacity and arbitrary old data; neither is fixed by the API contract. -/
+/-- Rent may yield excess capacity and arbitrary old data; neither is fixed by the API contract.
+    A zero minimum yields an empty array, as .NET 11's shared pool returns its empty singleton. -/
 def rentArray (memory : Memory) (element : CIL.ArrayElement) (receiver : ManagedReference)
     (minimumLength : BitVec 32) : ExecutionResult (ArrayView × Memory) := do
   let pool ← poolReceiver memory element receiver
@@ -95,6 +96,9 @@ def rentArray (memory : Memory) (element : CIL.ArrayElement) (receiver : Managed
   else pure ()
   let choice :: remaining := memory.pools.choices
     | .error (poolViolation "rent outcome is not supplied")
+  if minimumLength == 0 && choice.length != 0 then
+    .error (poolViolation "zero-length rent requires an empty array")
+  else pure ()
   if choice.pool != pool || choice.length < minimumLength.toNat then
     .error (poolViolation "rent outcome violates the requested pool or minimum length")
   else pure ()
