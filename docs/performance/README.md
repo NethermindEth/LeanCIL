@@ -119,10 +119,10 @@ with a failing limit.
 
 ## Bound constructor packages
 
-A single caller whose throw is bound to a CoreLib constructor defines `boundPackage` with
-`cil_evaluated`. The kernel evaluates the binding in `boundPackage_eq` and checks the package
-rows in `Extracted.translation_valid`. Consumer proofs can read the checked literal through
-`boundPackage`. Reducing `managedPackage` evaluates the binding again. See [proof binding](../PROOFS-BINDING.md).
+A single caller whose throw is bound to a CoreLib constructor defines `boundPackage` with `cil_evaluated`.
+The kernel evaluates the binding in `Extracted.boundPackage_eq` and checks the package rows in `Extracted.translation_valid`.
+Consumer proofs can read the checked literal through `boundPackage`. Reducing `managedPackage` evaluates the binding again.
+See [proof binding](../PROOFS-BINDING.md).
 
 Binding several constructor sites in one caller checks its header, instruction stream and operand
 table once. Each site selects a decoded `newobj` and reads the four token bytes at its physical
