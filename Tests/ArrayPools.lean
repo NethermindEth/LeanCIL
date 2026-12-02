@@ -62,21 +62,24 @@ theorem allocated_and_external_bytes (bytes : Nat → BitVec 8) :
 
 #print axioms allocated_and_external_bytes
 
-/-- A retained Boolean's raw byte survives reuse unless its previous borrower requested clearing. -/
-theorem reused_boolean_byte (stored : BitVec 8) (clear : Bool) :
+/-- Reuse preserves independently written Boolean bytes. Clearing resets both to zero. -/
+theorem reused_boolean_bytes (firstByte lastByte : BitVec 8) (clear : Bool) :
     (do
       let first := { supplied true with contents := .allocated (fun _ => 0) }
       let again := { first with contents := .reused 0 }
       let (view, rented) ← rentArray (memory [first, again] (element := .boolean)) .boolean
         receiver 1
       let last := view.length - 1
-      let written ← checkedAt view.reference 1 (view.write rented last [stored])
+      let withFirst ← checkedAt view.reference 1 (view.write rented 0 [firstByte])
+      let written ← checkedAt view.reference 1 (view.write withFirst last [lastByte])
       let returned ← returnArray written .boolean receiver view clear
       let (next, reused) ← rentArray returned .boolean receiver 1
-      checkedAt next.reference 1 (next.read reused last)) = .ok [if clear then 0 else stored] := by
+      let firstRead ← checkedAt next.reference 1 (next.read reused 0)
+      let lastRead ← checkedAt next.reference 1 (next.read reused last)
+      return firstRead ++ lastRead) = .ok (if clear then [0, 0] else [firstByte, lastByte]) := by
   cases clear <;> rfl'
 
-#print axioms reused_boolean_byte
+#print axioms reused_boolean_bytes
 
 /-- Clearing retained storage covers excess capacity as well as the requested prefix. -/
 theorem clear_retained_capacity :

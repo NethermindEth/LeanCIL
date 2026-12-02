@@ -22,8 +22,11 @@ The source of the backing array determines its initial contents.
 - `PoolContents.supplied` describes an existing buffer whose earlier use is outside the modeled execution. The caller supplies its actual bytes, including any old contents.
 - `PoolContents.reused` names a rental previously returned to and retained by the same pool. The new rental sees the stored bytes and receives a fresh logical identity. Former aliases never regain byte authority.
 
-`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero.
-Storing the C# literals `false` and `true` writes the bytes `0` and `1`. A raw write or a copy from noncanonical storage can leave another byte in a retained array.
+`rentArray_allocated_boolean_zero` proves that every in-bounds byte of a freshly allocated Boolean rental is zero in the .NET 11 model.
+The .NET 10 shared pool permits uninitialized allocation for `bool[]`. [.NET 10 allocation source](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Private.CoreLib/src/System/Buffers/SharedArrayPool.cs) and [.NET 11 runtime change](https://github.com/dotnet/runtime/pull/121851).
+
+Storing the C# literals `false` and `true` writes `0x00` and `0x01` respectively. A reused array can contain any mix of these values.
+A raw write or a copy from noncanonical storage can also leave a byte such as `0xFF` in a retained array.
 ECMA-335 treats a nonzero Boolean byte as true. .NET warns that Boolean operations can behave unreliably on representations outside `0` and `1`. [CLI Boolean storage](https://ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf#page=319) and [Microsoft's Boolean representation guidance](https://learn.microsoft.com/en-us/dotnet/standard/unsafe-code/best-practices#21-bool---int-conversions).
 A caller that needs canonical bytes on every rent must establish that property for external contents and all writes that reach reuse, or initialize the exposed range before use.
 Equality between two non-null byrefs is unsupported when either names a returned rental.
