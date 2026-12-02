@@ -6,7 +6,7 @@ loop's frame facts. Read this page when a contract or loop invariant states buff
 when a fact about caller memory must hold in a later memory.
 
 For a rented array, use `PoolBalanced` to express cleanup across the call and `returnArray_releases` to prove that Return revokes access through its aliases.
-See [array pool ownership and cleanup](ARRAY-POOL.md#ownership-and-cleanup).
+See [array pool ownership and cleanup](ARRAYPOOL.md#ownership-and-cleanup).
 
 ## Describe span contents
 

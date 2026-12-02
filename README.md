@@ -131,7 +131,7 @@ The checked memory model tracks allocation identity, lifetime, bounds, permissio
 initialization and alignment. `CIL.Safety.invoke` is the execution model for both functional
 correctness and memory-safety claims.
 
-Primitive [array pools](docs/ARRAY-POOL.md) support Shared, Rent and Return with rental ownership, conditional clearing and cleanup postconditions.
+Primitive [array pools](docs/ARRAYPOOL.md) support Shared, Rent and Return with rental ownership, conditional clearing and cleanup postconditions.
 
 Other classes and field types, arrays of references other than one-dimensional arrays of
 admitted classes or of non-generic classes such as `string`, reading a string's characters,
