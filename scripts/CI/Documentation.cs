@@ -1190,7 +1190,7 @@ static partial class Patterns
 
     // Lean lemma names join a camelCase head to snake_case words (`writeIndexed_readback`).
     // .NET accessor and operator names (`get_Item`, `op_Equality`) capitalise after the underscore.
-    [GeneratedRegex(@"\A[a-z][A-Za-z0-9']*(?:_[a-z0-9][A-Za-z0-9']*)+[!?]?\z")]
+    [GeneratedRegex(@"\A[a-z][A-Za-z0-9']*[!?]?(?:_[a-z0-9][A-Za-z0-9']*)+[!?]?\z")]
     internal static partial Regex SnakeName { get; }
 
     [GeneratedRegex(@"\A[A-Z][\w']*(?:\.[A-Za-z_][\w'!?]*)+\z")]
