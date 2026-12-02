@@ -75,7 +75,11 @@ var document = $$"""
 
     Advance with `cil_loop_advanceX`.
 
+    Read back with `writeIndexed_readbackX`.
+
     Store with `LoopFrame.store_field` and `cil_loop_advance`, close with `invoke_loop_induction`.
+
+    Read back with `writeIndexed_readback`.
 
     `List.set`, `BitVec.toNat`, `get_Item`, `X86.Aes.Encrypt` and `rfl` cite nothing of the library.
 
@@ -121,6 +125,7 @@ var rejectedLines = rejected.Where(failure => failure.StartsWith(StalePrefix, St
 var currentBlock = Enumerable.Range(LinesOf("```lean")[0], Identity.Split('\n').Length + 4).ToArray();
 foreach (var (lines, what) in new[] { (currentBlock, "current invoke form"),
              (LinesOf("`LoopFrame.store_field`"), "current prose names"),
+             (LinesOf("`writeIndexed_readback`"), "current camelCase lemma name"),
              (LinesOf("`List.set`"), "names outside the library"), (LinesOf("withImport"), "block with its import") })
     if (lines.FirstOrDefault(rejectedLines.Contains) is var line and > 0)
         throw new InvalidOperationException($"""
@@ -129,6 +134,7 @@ foreach (var (lines, what) in new[] { (currentBlock, "current invoke form"),
             """);
 foreach (var (line, what) in new[] { (LinesOf("invokeChecked")[0], "removed prose name"),
              (LinesOf("store_fieldX")[0], "renamed prose name"), (LinesOf("cil_loop_advanceX")[0], "removed tactic"),
+             (LinesOf("writeIndexed_readbackX")[0], "renamed camelCase lemma name"),
              (LinesOf("invoke [identity] 4 0 [.i64 x]")[0], "pre-Except invoke form"),
              (LinesOf("withoutImport")[0], "name from a module the block does not import"),
              (LinesOf("removedField")[0], "removed name in an illustrative block") })

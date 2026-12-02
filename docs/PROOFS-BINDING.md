@@ -857,13 +857,12 @@ The kernel checks `name_eq : term = name` by reduction. A term of type `Option t
 evaluate to `some`, and the checked equation is `name_eq : term = some name`. The command
 refuses a term that depends on `sorryAx`.
 
-Constructor literals reference definitions of the current module for shared values
-such as assembly metadata. Compiled code evaluates the source term through `name.compiled`.
-The extractor emits a bound caller, the signatures of a program with appended CoreLib rows
-and a single caller's bound package this way. For a bound first caller, `method0Binding_eq`
-proves that binding the source body and original method returns `some method0Binding`.
-The body, original method and links are fields of that checked value. In a multi-method
-extraction, `runtimeRows_eq` proves that building the runtime rows returns `some runtimeRows`.
+Constructor literals reference definitions of the current module for shared values such as assembly metadata.
+Compiled code evaluates the source term through `name.compiled`.
+The extractor emits a bound caller, the signatures of a program with appended CoreLib rows and a single caller's bound package this way.
+For a bound first caller, `Extracted.method0Binding_eq` proves that binding the source body and original method returns `some method0Binding`.
+The body, original method and links are fields of that checked value.
+In a multi-method extraction, `Extracted.runtimeRows_eq` proves that building the runtime rows returns `some runtimeRows`.
 
 The extractor defines every method this way. It refuses a method with a live instruction that does
 not decode, or with a live call or construction whose operation differs from the one its decoder

@@ -917,12 +917,12 @@ static partial class Documentation
     }
 
     /// <summary>
-    /// The cited names, each with its kind and where it is cited. `CIL.`-rooted names anywhere in prose
-    /// or an unelaborated block are <see cref="CitedKind.Rooted"/>, minus module names. A code span in
-    /// prose that is wholly a `bind_` or `cil_` word is <see cref="CitedKind.Keyword"/>; one that is a
-    /// snake_case word, or a dotted name with a capitalised first component, is
-    /// <see cref="CitedKind.Library"/>, unless it is a file name, is rooted where the library has no
-    /// names, or is declared by a documentation Lean block or, for maintainers, under Tests/.
+    /// The cited names, each with its kind and where it is cited.
+    /// `CIL.`-rooted names in prose or an unelaborated block are <see cref="CitedKind.Rooted"/>, minus module names.
+    /// A code span in prose that is wholly a `bind_` or `cil_` word is <see cref="CitedKind.Keyword"/>.
+    /// One that is a snake_case word, possibly with a camelCase head, is <see cref="CitedKind.Library"/>.
+    /// So is a dotted name with a capitalised first component, unless it is a file name or has a foreign root.
+    /// Neither kind covers a name a documentation Lean block declares, nor, for maintainers, one under Tests/.
     /// </summary>
     static IEnumerable<(CitedKind Kind, string Name, SnippetOrigin Origin)> CitedNames(string root,
         DocumentPage[] pages)
@@ -1188,8 +1188,9 @@ static partial class Patterns
     [GeneratedRegex(@"(?<![\w.'])CIL(?:\.[A-Za-z_][\w'!?]*)+")]
     internal static partial Regex LibraryName { get; }
 
+    // Lean lemma names join a camelCase head to snake_case words (`writeIndexed_readback`).
     // .NET accessor and operator names (`get_Item`, `op_Equality`) capitalise after the underscore.
-    [GeneratedRegex(@"\A[a-z][a-z0-9']*(?:_[a-z0-9][A-Za-z0-9']*)+[!?]?\z")]
+    [GeneratedRegex(@"\A[a-z][A-Za-z0-9']*[!?]?(?:_[a-z0-9][A-Za-z0-9']*)+[!?]?\z")]
     internal static partial Regex SnakeName { get; }
 
     [GeneratedRegex(@"\A[A-Z][\w']*(?:\.[A-Za-z_][\w'!?]*)+\z")]
