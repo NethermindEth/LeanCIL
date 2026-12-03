@@ -38,6 +38,7 @@ import Tests.DecodedSummary
 import Tests.DispatchCatalogScaling
 import Tests.EnumBufferEvidence
 import Tests.ExactIntrinsics
+import Tests.ExtractionGenerics
 import Tests.ExtractionHomeIndexes
 import Tests.ExtractionLayout
 import Tests.ExtractionParameters

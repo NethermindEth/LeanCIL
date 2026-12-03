@@ -4740,12 +4740,15 @@ def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := false) :
     let some #[_, outTy, _, _, _, _, _, _, outExpr] := argumentsOf? dt ``CIL.Safety.CallResult 9
       | continue
     if abstractStackOnly then
-      let outTyC := outTy.consumeMData
-      let isAbstractStack := outTyC.isConstOf ``CIL.Safety.Value ||
-        outTyC.isConstOf ``CIL.Value ||
-        (outTyC.isAppOfArity ``List 1 &&
-          (outTyC.appArg!.consumeMData.isConstOf ``CIL.Safety.Value ||
-            outTyC.appArg!.consumeMData.isAppOfArity ``BitVec 1))
+      let outTyC := (← whnfR outTy).consumeMData
+      let isAbstractStack ←
+        if outTyC.isConstOf ``CIL.Safety.Value || outTyC.isConstOf ``CIL.Value then
+          pure true
+        else if outTyC.isAppOfArity ``List 1 then do
+          let elemTy := (← whnfR outTyC.appArg!).consumeMData
+          pure (elemTy.isConstOf ``CIL.Safety.Value || elemTy.isAppOfArity ``BitVec 1)
+        else
+          pure false
       unless isAbstractStack do continue
     let outC := outExpr.consumeMData
     if !outC.isFVar then continue
@@ -4972,23 +4975,23 @@ private def factsMentionWellFormed (facts : Array Term) : TacticM Bool := withMa
       if let some decl := lctx.findFromUserName? id then
         if ((← instantiateMVars decl.type).find? (·.isConstOf ``Memory.WellFormed)).isSome then
           return true
-      else
-        let resolved? ←
-          try pure (some (← resolveGlobalConstNoOverload fact.raw))
-          catch _ => pure none
-        if let some constName := resolved? then
-          if let some info := env.find? constName then
-            if (info.type.find? (·.isConstOf ``Memory.WellFormed)).isSome then
-              return true
-    else
-      let saved ← saveState
-      let hasWf ← try
-          let termExpr ← Term.withoutErrToSorry <| Term.elabTerm fact none
-          let termType ← instantiateMVars (← inferType termExpr)
-          pure (termType.find? (·.isConstOf ``Memory.WellFormed)).isSome
-        catch _ => pure false
-        finally saved.restore
-      if hasWf then return true
+        continue
+      let resolved? ←
+        try pure (some (← resolveGlobalConstNoOverload fact.raw))
+        catch _ => pure none
+      if let some constName := resolved? then
+        if let some info := env.find? constName then
+          if (info.type.find? (·.isConstOf ``Memory.WellFormed)).isSome then
+            return true
+          continue
+    let saved ← saveState
+    let hasWf ← try
+        let termExpr ← Term.withoutErrToSorry <| Term.elabTerm fact none
+        let termType ← instantiateMVars (← inferType termExpr)
+        pure (termType.find? (·.isConstOf ``Memory.WellFormed)).isSome
+      catch _ => pure false
+      finally saved.restore
+    if hasWf then return true
   return false
 
 open Lean Elab Tactic Meta in

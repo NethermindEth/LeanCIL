@@ -1627,6 +1627,39 @@ theorem lookup_getter_then_symbolic_unsafeAdd_ldobj_stloc_in_one_walk
 
 #print axioms lookup_getter_then_symbolic_unsafeAdd_ldobj_stloc_in_one_walk
 
+/-- Bundled table-row rewrite rules passed through dotted field projections (`rules.add`,
+    `rules.load`), which Lean parses as identifiers requiring elaboration in
+    `factsMentionWellFormed`. -/
+private structure RowRules : Prop where
+  add : type_of% @table_row_add
+  load : type_of% @table_row_load
+
+/-- Passing `Memory.WellFormed`-guarded rewrite rules via unparenthesized structure field
+    projections (`rules.add`, `rules.load`) still supplies the post-getter `WellFormed` proof
+    and steps through `Unsafe.Add`, `ldobj`, `stloc`, `ldloc`, and `ret` (#734). -/
+theorem lookup_getter_then_projected_row_rules_in_one_walk
+    (caller entered : Memory) (inRef h0 : Reference) (idx : BitVec 32)
+    (bound : idx.toNat < 16) (rules : RowRules)
+    (cond : CallingCond [rva512Descriptor] caller [wideView inRef] [])
+    (checked : EntryChecked getterThenSymbolicTableLoad
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ caller entered
+      [.vector256] [.bytes .vector256 h0])
+    (hLookup : (lookup512Contract [rva512Descriptor]).Holds
+      [getterThenSymbolicTableLoad, rva512SpanGetter] 1) :
+    WP (Execution (fun fuel => run [getterThenSymbolicTableLoad, rva512SpanGetter] fuel 0 0
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256
+        (byteNumber ((cascadeTable512.drop (32 * idx.toNat)).take 32))))]) := by
+  have _ := cond
+  have _ := checked
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
+    [hLookup, rules.add, rules.load, bound]
+  rfl
+
+#print axioms lookup_getter_then_projected_row_rules_in_one_walk
+
 /-- Resuming a snapshot walk after a composed getter call using the pre-call snapshot identifier
     adopts the carried post-call `LocalSnapshots` hypothesis at the active memory and completes
     the subsequent vector `stloc` through `ret` (#734). -/
@@ -1717,8 +1750,7 @@ theorem caller_output_call_retains_pre_call_complete_writable_homes
       [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption
   fail_if_success (
     have _cleared : CompleteWritableHomes storedLocal caller.nextIdentity
-      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption
-    trivial)
+      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption)
   have h0Fresh := preStoreHomes.writable.home_bound 0 .word64 h0 rfl
   have h1Fresh := preStoreHomes.writable.home_bound 1 .word64 h1 rfl
   have outOld : outRef.allocation < caller.nextIdentity :=
@@ -1733,19 +1765,32 @@ theorem caller_output_call_retains_pre_call_complete_writable_homes
 
 #print axioms caller_output_call_retains_pre_call_complete_writable_homes
 
+/-- Reducible abbreviation for a contract's abstract `List Value` result stack. -/
+private abbrev ResultStack := List Value
+
+/-- Contract returning an abstract `ResultStack` abbreviation fixed by a `CallResult.post`
+    conjunction equality. -/
+private def resultStackContract : MethodContract CIL.W64 ResultStack where
+  args x := [.scalar (.i64 x)]
+  results out := out
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ out := True ∧ out = [.scalar (.i64 (x + 2))]
+
 @[cil_code] private def callListResultThenStloc : CIL.Method := {
   code := [.ldarg 0, .call listResultRef {}, .stloc 0, .ldloc 0, .ret]
   locals := [.i64 0], localKinds := [.word64], returnsValue := true
   links := [(1, .direct 1)] }
 
-/-- A byte-backed `stloc` immediately after a composed call whose `List Value` output is fixed by
-    a conjunction equality in `CallResult.post` rewrites the abstract output before storing,
-    introducing `storedLocal`, `localBelow`, and `localWrite` and reaching `ret` (#736). -/
+/-- A byte-backed `stloc` immediately after a composed call whose `ResultStack` (`List Value`
+    abbreviation) output is fixed by a conjunction equality in `CallResult.post` rewrites the
+    abstract output before storing, introducing `storedLocal`, `localBelow`, and `localWrite`
+    and reaching `ret` (#736). -/
 theorem snapshot_stloc_after_call_substitutes_list_value_post
     (caller entered : Memory) (h0 : Reference) (x : CIL.W64)
     (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
     (formed : entered.WellFormed)
-    (hList : listResultContract.Holds [callListResultThenStloc, stubCallee] 1) :
+    (hList : resultStackContract.Holds [callListResultThenStloc, stubCallee] 1) :
     WP (Execution (fun fuel => run [callListResultThenStloc, stubCallee] fuel 0 0
       [.scalar (.i64 x)] ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
       (fun result => result.2 = [.scalar (.i64 (x + 2))]) := by

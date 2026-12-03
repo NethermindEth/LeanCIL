@@ -361,7 +361,7 @@ internal static partial class ProofCostReport
             var nonLibraryScaling = new HashSet<string>(StringComparer.Ordinal)
             {
                 "ArgumentSlotScaling", "AuditKeyScaling", "CallIndexScaling", "CertificateBranchScaling",
-                "CertificateFlowScaling", "DispatchScaling", "ExtractionGenerics", "FeatureLocalScaling",
+                "CertificateFlowScaling", "DispatchScaling", "FeatureLocalScaling",
                 "FlowIndexScaling", "HomeEnumerationScaling", "LayoutAccumulationScaling", "LayoutProjectionScaling",
                 "ProofCostDiscovery", "RegionScaling", "SnapshotWriteScaling", "StreamingValidationScaling"
             };
