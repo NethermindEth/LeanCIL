@@ -11,7 +11,7 @@ Rent and Return retain their virtual-call opcode and its receiver null check.
 namespace CIL.Extraction
 
 /-- The reference-type constructor of the runtime's generic ArrayPool class. -/
-def arrayPoolHead : TypeExpr := .objectConstructor runtimeScope "System.Buffers.ArrayPool`1"
+def arrayPoolHead : TypeExpr := .objectConstructor runtimeScope arrayPoolName
 
 /-- The metadata name of an admitted pool operation. -/
 def _root_.CIL.ArrayPoolOperation.name : ArrayPoolOperation → MetadataName

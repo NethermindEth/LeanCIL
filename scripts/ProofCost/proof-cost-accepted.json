@@ -4,7 +4,7 @@
     "name": "Tests.OpaqueClassFields.opaque_fields_copied",
     "measure": "heartbeats",
     "from": 942771,
-    "to": 1405999,
+    "to": 1307576,
     "reason": "Closed class storage now distinguishes primitive ArrayPool instances from opaque generic fields."
   },
   {

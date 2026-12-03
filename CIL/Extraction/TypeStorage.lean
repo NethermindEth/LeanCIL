@@ -24,10 +24,14 @@ def integerVectorWidth : TypeExpr → Option Nat
     else none
   | _ => none
 
+/-- The metadata name of the runtime's generic ArrayPool class. -/
+def arrayPoolName : String :=
+  metadata_text% "System.Buffers.ArrayPool`1"
+
 /-- The exact runtime ArrayPool class instantiated with primitive integer storage. -/
 def arrayPoolElement : TypeExpr → Option ArrayElement
   | .apply (.objectConstructor scope name) (.primitive element) =>
-    if name == "System.Buffers.ArrayPool`1" && scope == runtimeScope then
+    if name == arrayPoolName && scope == runtimeScope then
       match element with
       | .sbyte => some .signed8 | .byte => some .unsigned8
       | .int16 => some .signed16 | .uint16 => some .unsigned16
