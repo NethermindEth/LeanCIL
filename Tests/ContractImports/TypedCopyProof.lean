@@ -23,6 +23,7 @@ theorem caller_formed : caller.WellFormed where
       exact ⟨by decide, by simp [Allocation.WellFormed, nativeLimit]⟩
     · cases found
   slots _ _ _ held := nomatch held
+  pools _ member := nomatch member
   views view member := by
     simp only [caller, List.mem_singleton] at member
     subst view

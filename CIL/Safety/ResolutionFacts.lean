@@ -741,6 +741,7 @@ elab_rules : command
         let op ← whnfR ops[pc]
         let some (opcode, target) := (match_expr op with
           | CIL.Instruction.call target _ => some (``CIL.CallOpcode.call, target)
+          | CIL.Instruction.callvirt target => some (``CIL.CallOpcode.callvirt, target)
           | CIL.Instruction.newobj target => some (``CIL.CallOpcode.newobj, target)
           | _ => none) | continue
         let read := mkApp3 (mkConst ``CIL.Extraction.runtimeModel) environment

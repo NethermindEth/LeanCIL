@@ -8,9 +8,8 @@ import CIL.Extraction.SearchTreeLiteral
 /-!
 # Runtime model tables
 
-A model table gives the runtime model a `call` or `newobj` of a typed `MethodRef` stands for,
-from model entries searched by the method's name code. At the leaf the entry's name, opcode and
-owner head are compared, and the entry resolves the whole reference.
+A model table resolves a typed `MethodRef` for `call`, `callvirt` or `newobj`.
+The method's name code selects a leaf. Its entry checks the name, opcode, owner and signature.
 `model_table%` writes a table as a literal balanced tree, so a lookup costs the depth of the tree
 and the comparison of one reference. Modules that define entries import this one.
 `CIL.Extraction.RuntimeModels` gathers the entries into the runtime table.
@@ -133,8 +132,9 @@ def ModelTable.entry? (table : ModelTable) (opcode : CallOpcode) (method : Metho
   let entries ← table.find? method.name.code
   entries.find? fun entry =>
     entry.name == method.name && entry.opcode == opcode &&
-      entry.owner == (if entry.ownsName && !(entry.owner matches .constructor ..) then method.owner
-        else method.owner.genericHead)
+      entry.owner == (if entry.ownsName &&
+          !(entry.owner matches .constructor .. | .objectConstructor ..) then
+        method.owner else method.owner.genericHead)
 
 /-- The model of a call under `opcode` to the closed reference `method`. -/
 def ModelTable.find (table : ModelTable) (environment : LayoutEnvironment)
@@ -236,6 +236,7 @@ structure ModelCatalog where
 /-- The call opcodes a model can stand for, by raw opcode. -/
 def callOpcode? : Nat → Option CallOpcode
   | 40 => some .call
+  | 111 => some .callvirt
   | 115 => some .newobj
   | _ => none
 

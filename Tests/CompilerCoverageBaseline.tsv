@@ -199,6 +199,7 @@ Examples:System.Boolean& Examples.UnsafeLayouts::Add0int(System.Boolean&,System.
 Examples:System.Boolean& Examples.UnsafeLayouts::Add0nint(System.Boolean&,System.IntPtr)	A	A	A	A	A	A	A	A
 Examples:System.Boolean& Examples.UnsafeLayouts::Add0nuint(System.Boolean&,System.UIntPtr)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.Arguments::Narrow(System.Byte)	A	A	A	A	A	A	A	A
+Examples:System.Byte Examples.ArrayPooling::ReadReturnedSpan(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.Bits::ReverseU8(System.Byte)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.Counter::Parameter(System.Byte)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.IntegerMath::ClampUInt8(System.Byte,System.Byte,System.Byte)	A	A	A	A	A	A	A	A
@@ -224,6 +225,8 @@ Examples:System.Byte* Examples.UnsafeReferences::AddPointer(System.Byte*,System.
 Examples:System.Byte* Examples.UnsafeReferences::AddPointerAggregate(System.Byte*,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Byte* Examples.UnsafeReferences::SubtractPointer(System.Byte*,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Byte* Examples.UnsafeReferences::SubtractPointerAggregate(System.Byte*,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Byte[] Examples.ArrayPooling::CustomPool(System.Int32)	B	B	B	B	B	B	B	B
+Examples:System.Byte[] Examples.ArrayPooling::RentBytes(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Byte[] Examples.PrimitiveArrays::AllocateBytes(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Char Examples.MemorySpans::CharacterWrite(System.Span`1<System.Char>,System.Int32,System.Char)	A	A	A	A	A	A	A	A
 Examples:System.Char Examples.NarrowIntegers::Character(System.Int32)	A	A	A	A	A	A	A	A
@@ -233,6 +236,7 @@ Examples:System.Char Examples.StaticScalars::ReadCharacter()	B	B	B	B	B	B	B	B
 Examples:System.Char& Examples.UnsafeLayouts::Add1int(System.Char&,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Char& Examples.UnsafeLayouts::Add1nint(System.Char&,System.IntPtr)	A	A	A	A	A	A	A	A
 Examples:System.Char& Examples.UnsafeLayouts::Add1nuint(System.Char&,System.UIntPtr)	A	A	A	A	A	A	A	A
+Examples:System.Char[] Examples.ArrayPooling::RentCharacters(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int16 Examples.Bits::ReverseI16(System.Int16)	A	A	A	A	A	A	A	A
 Examples:System.Int16 Examples.IntegerMath::AbsInt16(System.Int16)	A	A	A	A	A	A	A	A
 Examples:System.Int16 Examples.IntegerMath::ClampInt16(System.Int16,System.Int16,System.Int16)	A	A	A	A	A	A	A	A
@@ -255,6 +259,10 @@ Examples:System.Int32 Examples.Arithmetic::WordAdjusted(System.Int32)	A	A	A	A	A	
 Examples:System.Int32 Examples.Arithmetic::WordSized(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.ArrayElementReferences::Read(System.Int32[],System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.ArrayElementReferences::Write(System.Int32[],System.Int32,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.ArrayPooling::EarlyReturn(System.Int32,System.Boolean)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.ArrayPooling::FinallyReturns(System.Int32,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.ArrayPooling::ForgotToReturn(System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.ArrayPooling::RentFromField(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.BinarySpans::TryWriteBig(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.BinarySpans::TryWriteLittle(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::Leading32(System.UInt32)	A	A	A	A	A	A	A	A
@@ -518,6 +526,7 @@ Examples:System.Int32& Examples.UnsafeLayouts::Add6nint(System.Int32&,System.Int
 Examples:System.Int32& Examples.UnsafeLayouts::Add6nuint(System.Int32&,System.UIntPtr)	A	A	A	A	A	A	A	A
 Examples:System.Int32& Examples.ViewAccessors::ArrayData(System.Int32[])	A	A	A	A	A	A	A	A
 Examples:System.Int32* Examples.StackAllocation::EscapingStorage()	A	A	A	A	A	A	A	A
+Examples:System.Int32[] Examples.ArrayPooling::RentIntegers(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32[] Examples.PrimitiveArrays::Allocate(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32[] Examples.PrimitiveArrays::Identity(System.Int32[])	A	A	A	A	A	A	A	A
 Examples:System.Int32[] Examples.PrimitiveArrays::ReadJagged(System.Int32[][],System.Int32)	B	B	B	B	B	B	B	B
@@ -763,6 +772,7 @@ Examples:System.String Examples.Guards::Required(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::OrNone(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Pick(System.Boolean,System.String,System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Relabel(Examples.Labelled,System.String)	A	A	A	A	A	A	A	A
+Examples:System.String[] Examples.ArrayPooling::ReferenceElements(System.Int32)	B	B	B	B	B	B	B	B
 Examples:System.String[] Examples.TagArrays::Create(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.UInt16 Examples.Bits::ReverseU16(System.UInt16)	A	A	A	A	A	A	A	A
 Examples:System.UInt16 Examples.IntegerMath::ClampUInt16(System.UInt16,System.UInt16,System.UInt16)	A	A	A	A	A	A	A	A
@@ -1147,6 +1157,15 @@ Examples:System.Void Examples.AggregateSpans::WriteVector(System.Span`1<System.R
 Examples:System.Void Examples.Animal::.ctor()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Arguments::Increment(System.UInt32&)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Arithmetic::Mutate(System.UInt64&)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::FloatingElements(System.Int32)	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.ArrayPooling::NestedFinally(System.Int32,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnBytes(System.Byte[],System.Boolean)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnNewArray(System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnNull(System.Buffers.ArrayPool`1<System.Byte>)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnToPool(System.Buffers.ArrayPool`1<System.Byte>,System.Byte[])	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnTwice(System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::ReturnUnrented(System.Byte[])	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.ArrayPooling::WriteReturnedSpan(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.BinarySpans::WriteBig(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.BinarySpans::WriteLittle(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Bird::.ctor()	A	A	A	A	A	A	A	A
@@ -1238,6 +1257,7 @@ Examples:System.Void Examples.Objects::SetLimit(Examples.Account,System.UInt32)	
 Examples:System.Void Examples.OutlineCountdown::Clear()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PackedConstructor::.ctor(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PackedConstructor::.ctor(System.UInt64,System.Byte)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.PoolHolder::.ctor()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::.ctor(Examples.ItemPool,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::set_IsRented(System.Boolean)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.PooledItem::set_Payload(System.Int64)	A	A	A	A	A	A	A	A

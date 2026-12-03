@@ -184,7 +184,8 @@ Test("test entry points", () =>
     Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence"]);
     Equal(Select(["Tests/MetadataDifferential.cs"]), ["evidence"]);
     Equal(Select(["Tests/GeneratedEvidence.cs"]),
-        ["assemblies", "core", "dispatch", "enums", "evidence", "generics", "imports", "intrinsics", "unsafe"]);
+        ["arraypool", "assemblies", "core", "dispatch", "enums", "evidence", "generics",
+            "imports", "intrinsics", "unsafe"]);
     Equal(Select(["Tests/GenericOwners.cs"]), ["generics"]);
     Equal(Select(["Tests/MultiAssemblyGenerics.cs"]), ["assemblies"]);
     Equal(Select(["Tests/MultiAssemblyFixture.cs"]), ["assemblies", "audit", "cli"]);

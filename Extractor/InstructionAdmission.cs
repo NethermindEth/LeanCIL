@@ -47,6 +47,10 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             ConstrainedCalls.Resolve(method, next, instructions, profile.Architecture);
             return;
         }
+        if (site.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, code))
+        {
+            return;
+        }
         if (!ObjectTypes.ReceiverCall(site) &&
             (code == Code.Callvirt || code == Code.Call && site.Previous?.OpCode.Code == Code.Constrained))
         {
@@ -165,6 +169,10 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
     {
         var code = site.OpCode.Code;
         var reference = (MethodReference)site.Operand;
+        if (ArrayPools.CallModel(reference, code))
+        {
+            return;
+        }
         if (VirtualDispatch.Is(site))
         {
             foreach (var entry in VirtualDispatch.Table(reference))

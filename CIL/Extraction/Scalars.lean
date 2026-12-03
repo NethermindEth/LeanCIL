@@ -28,8 +28,9 @@ inductive ScalarKind where
   | word32 | word64 | native | reference | nullObject | other
   /-- A class instance reference of an admitted object type. -/
   | object
-  /-- A class reference loaded from a field of an `opaqueFieldType`, of a class the model does
-      not name: only a store into such a field, a type test or a null test takes it. -/
+  /-- A class reference loaded from a field of an `opaqueFieldType` other than a shared array
+      pool, of a class the model does not name: only a store into such a field, a type test or a
+      null test takes it. -/
   | opaque
   | array (element : ArrayElement)
   | enumSpan (element : ArrayElement) (writable : Bool) (reference : Bool)
@@ -55,6 +56,8 @@ def scalarType : TypeExpr → ScalarKind
     | none => (arrayElementType element).map ScalarKind.array |>.getD .other
   | type@(.functionPointer ..) => (managedSignature type).map ScalarKind.methodPointer |>.getD .other
   | .object .. => .object
+  | type@(.apply (.objectConstructor ..) _) =>
+    if (arrayPoolElement type).isSome then .object else .other
   | type@(.apply _ element@(.enum ..)) =>
     match spanStorage type, arrayElementType element with
     | some (.span _ writable), some identity => .enumSpan identity writable false
@@ -78,7 +81,8 @@ def scalarType : TypeExpr → ScalarKind
 def receiverKind (owner : TypeExpr) : ScalarKind :=
   match owner with
   | .object .. => .object
-  | _ => if owner == .atom runtimeScope "System.Object" .classType then .object
+  | _ => if owner == .atom runtimeScope "System.Object" .classType ||
+        (arrayPoolElement owner).isSome then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -368,9 +372,11 @@ private def classOwned (instruction : RawInstruction) : Bool :=
   | _ => false
 
 /-- The kinds a class instance field holding references stores: an opaque reference or null in
-    a generic class instance, also an object in `System.Object`, an object or null otherwise. -/
+    a generic class instance other than a shared array pool, also an object in `System.Object`,
+    an object or null otherwise. -/
 private def storedReferences (type : TypeExpr) : List ScalarKind :=
-  if type.objectApplication then [.opaque, .nullObject]
+  if (arrayPoolElement type).isSome then [.object, .nullObject]
+  else if type.objectApplication then [.opaque, .nullObject]
   else if opaqueFieldType type then [.opaque, .object, .nullObject]
   else [.object, .nullObject]
 
@@ -625,7 +631,7 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
       if !name.isEmpty && (name ++ [32]).isPrefixOf signature then scalarType site.returnType
       else .other
-    | .apply .. =>
+    | .apply .. | .array _ =>
       match scalarTypeBytes site.returnType with
       | some name => if (name ++ [32]).isPrefixOf signature then scalarType site.returnType
           else .other
@@ -719,7 +725,7 @@ private def pushedKind (raw : RawMethod)
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type then
+          opaqueFieldType type && (arrayPoolElement type).isNone then
         return .opaque
       return scalarType type
     -- `ldind.i`, `ldind.i8`, then `ldind.i1` through `ldind.u4` and `sizeof`.

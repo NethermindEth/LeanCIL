@@ -48,7 +48,7 @@ theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
       Pure.pure, Except.pure] at h
     cases h
     have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
-    refine { allocations := hw.allocations, views := ?_, slots := hw.slots }
+    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools }
     intro view hv
     simp only [List.mem_cons] at hv
     rcases hv with rfl | hv

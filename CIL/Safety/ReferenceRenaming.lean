@@ -176,7 +176,13 @@ theorem Memory.Renamed.referenceEqual {mapping : AllocationRenaming}
           left.allocation = right.allocation :=
         ⟨mapping.injective _ _ leftBound rightBound, congrArg mapping.image⟩
       simp only [AllocationRenaming.managedReference, AllocationRenaming.reference,
-        beq_iff_eq, identities]
+        related.retired _ leftBound, related.retired _ rightBound]
+      by_cases retired :
+          (source.pools.retired left.allocation || source.pools.retired right.allocation) = true
+      · simp only [retired, ite_true, Bind.bind, Except.bind]
+        exact .error _
+      simp only [retired, Bool.false_eq_true, ite_false, Bind.bind, Except.bind, Pure.pure,
+        Except.pure, beq_iff_eq, identities]
       split
       · exact .ok rfl
       · apply ((related.liveAllocation left.allocation leftBound).checkedAt (.address left) 0).bind

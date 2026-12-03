@@ -301,6 +301,9 @@ or readonly reference.
   stepper uses the caller's address-formation fact to pop the byref argument and preserve memory.
   For a symbolic managed reference, `step_call_skipInit_reference` exposes the formation check.
 
+An unlinked `callvirt` of `ArrayPool<T>.Rent` or `Return` uses its generated `.callvirt` model fact and `step_callvirt_model`.
+Supply a `rentArray` or `returnArray` result for symbolic rental storage. A literal null array exposes the receiver check before the argument exception.
+
 Aggregate loads and stores use the address-shape equations in
 [AggregateMemorySteps](../CIL/Safety/AggregateMemorySteps.lean). For an aggregate `stobj`,
 the operand type's checked layout determines its width. `step_stobj_initialized_eq` uses the

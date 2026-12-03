@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "group": "Tests.OpaqueClassFields",
+    "name": "Tests.OpaqueClassFields.opaque_fields_copied",
+    "measure": "heartbeats",
+    "from": 942771,
+    "to": 1307576,
+    "reason": "Closed class storage now distinguishes primitive ArrayPool instances from opaque generic fields."
+  },
+  {
+    "group": "Tests.UnsafeModels",
+    "name": "example@4442bff4",
+    "measure": "heartbeats",
+    "from": 366847,
+    "to": 695625,
+    "reason": "Rejecting SizeOf on a generic class now checks that it is not an admitted primitive ArrayPool."
+  },
+  {
+    "group": "Tests.CallDecoding",
+    "name": "Tests.CallDecoding.virtualCall",
+    "measure": "heartbeats",
+    "from": 301514,
+    "to": 358435,
+    "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  }
+]

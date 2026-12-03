@@ -5,6 +5,7 @@ import CIL.Safety.FrameSetupLemmas
 import CIL.Safety.StaticMemoryLemmas
 import CIL.Safety.StackAllocationLemmas
 import CIL.Safety.ArrayAllocationLemmas
+import CIL.Safety.ArrayPoolEffects
 import CIL.Safety.ObjectAllocationLemmas
 import CIL.Safety.SpanConstructionLemmas
 
@@ -54,6 +55,8 @@ inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instructi
     Frame → Memory → Prop where
   | arrayAllocation {view result} (effect : ArrayAllocationEffect m view result) :
       StepEffect body site operation frame m frame result
+  | pool {result} (effect : PoolEffect m result) :
+      StepEffect body site operation frame m frame result
   | objectAllocation {type object result} (effect : ObjectAllocationEffect m type object result)
       (created : objectSiteType body site operation = some type) :
       StepEffect body site operation frame m frame result
@@ -87,6 +90,7 @@ theorem StepEffect.wellFormed {body : CIL.Method} {site : Nat} {operation : CIL.
     (hm : m.WellFormed) : result.WellFormed := by
   cases effect with
   | arrayAllocation effect => exact effect.wellFormed hm
+  | pool effect => exact effect.wellFormed hm
   | objectAllocation effect => exact effect.wellFormed hm
   | stackAllocation effect => exact effect.wellFormed hm
   | memory effect => exact effect.wellFormed hm
@@ -105,6 +109,7 @@ theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL
     AllocationExtension m result := by
   cases effect with
   | arrayAllocation effect => exact effect.allocations
+  | pool effect => exact effect.allocations
   | objectAllocation effect => exact effect.allocations
   | stackAllocation effect => exact effect.allocations
   | memory effect => exact effect.allocations
@@ -583,6 +588,30 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
   · cases executed
 #print axioms fieldReference_contract
 
+/-- Pool calls retain the frame and preserve valid values while tracking rental obligations. -/
+theorem StepContract.arrayPool {body : CIL.Method} {site pc : Nat}
+    {operation : CIL.Instruction} {poolOperation : CIL.ArrayPoolOperation}
+    {element : CIL.ArrayElement} {frame : Frame} {memory result : Memory}
+    {stack values : List Value}
+    (executed : arrayPoolInstruction poolOperation element stack memory = .ok (result, values)) :
+    StepContract body site operation frame stack memory (.next pc values frame result) := by
+  unfold arrayPoolInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | split at executed | cases executed
+  all_goals first
+    | (have rented := rentArray_effect (by assumption)
+       apply StepContract.of_effect (.pool rented.1)
+       intro _ _ retained
+       exact ValuesValid.cons rented.2 retained.tail.tail)
+    | (apply StepContract.of_effect (.pool (returnArray_effect (by assumption)))
+       intro _ _ retained
+       exact retained.tail.tail.tail)
+    | (apply StepContract.of_effect (.pool .unchanged)
+       intro _ _ retained
+       exact ValuesValid.cons (sharedPool_valid (by assumption)) retained)
+
+#print axioms StepContract.arrayPool
+
 /-- A runtime model preserves the caller's frame and has the checked effect of its operation. -/
 theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
@@ -594,6 +623,7 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
   repeat' first | split at executed | cases executed
   all_goals first
+    | exact StepContract.arrayPool (by assumption)
     | (apply StepContract.spanInPlace <;> first | assumption | rfl)
     | exact StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption))
     | exact StepContract.instruction (observedTransfer_contract _ _ _ _ _ _ (by assumption))

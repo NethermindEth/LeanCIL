@@ -18,6 +18,7 @@ if (args is not ([] or ["--update"])) throw new ArgumentException("Usage: Runtim
 var extractor = Assembly.LoadFrom(ExtractorPath);
 var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 var callModel = extractor.GetType("Nethermind.LeanCIL.RuntimeModels", true)!.GetMethod("CallModel", flags)!;
+var poolModel = extractor.GetType("Nethermind.LeanCIL.ArrayPools", true)!.GetMethod("CallModel", flags)!;
 var identityImage = extractor.GetType("Nethermind.LeanCIL.RuntimeModels", true)!.GetMethod("IdentityImage", flags)!;
 var select = extractor.GetType("Nethermind.LeanCIL.FeatureProfile", true)!.GetMethod("Select", flags)!;
 // No built-in declares AES, so each architecture's widest built-in is also probed with its AES flag.
@@ -48,13 +49,13 @@ foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runt
 {
     using var reference = ModuleDefinition.ReadModule(Path.Combine(toolchain.References, assembly + ".dll"));
     var candidates = from type in reference.GetTypes()
-        where type.GenericParameters.Count <= 1
-        from definition in type.Methods
-        where definition.IsPublic && definition.GenericParameters.Count <= 2
-        from owner in Arguments(type.HasGenericParameters, primitiveNames)
-        from first in Arguments(definition.HasGenericParameters, primitiveNames)
-        from second in Arguments(definition.GenericParameters.Count == 2, primitiveNames)
-        select (type, definition, owner, first, second);
+                     where type.GenericParameters.Count <= 1
+                     from definition in type.Methods
+                     where definition.IsPublic && definition.GenericParameters.Count <= 2
+                     from owner in Arguments(type.HasGenericParameters, primitiveNames)
+                     from first in Arguments(definition.HasGenericParameters, primitiveNames)
+                     from second in Arguments(definition.GenericParameters.Count == 2, primitiveNames)
+                     select (type, definition, owner, first, second);
     foreach (var batch in candidates.Chunk(batchSize))
     {
         using var probe = ModuleDefinition.CreateModule("RuntimeModelInventory", ModuleKind.Dll);
@@ -107,6 +108,7 @@ foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runt
                         ("System.Object", ".ctor") or ("System.Math", "Min") or
                         ("System.Numerics.BitOperations", "PopCount") or
                         ("System.Buffers.Binary.BinaryPrimitives", "ReverseEndianness") or
+                        ("System.Buffers.ArrayPool`1", "get_Shared" or "Rent" or "Return") or
                         ("System.Runtime.Intrinsics.Vector128", "CreateScalarUnsafe" or "GetElement") or
                         ("System.Span`1" or "System.ReadOnlySpan`1", "get_Item" or "Slice" or "get_Length" or
                             "get_IsEmpty" or "GetPinnableReference" or "get_Empty" or "op_Implicit");
@@ -128,14 +130,19 @@ foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runt
                     "A missing metadata context was recorded as an unsupported method.");
             }
             catch (TargetInvocationException exception) when (exception.InnerException is InvalidDataException
-                { Message: "Type identity without a pinned module image" }) { checkedMissingContext = true; }
+            { Message: "Type identity without a pinned module image" })
+            {
+                checkedMissingContext = true;
+            }
         }
     }
 }
 var entries = admitted.Values.SelectMany(values => values).Order(StringComparer.Ordinal).ToArray();
-if (conventionChecks.Count != 13 || acceptedConventions.Count != 0)
+if (conventionChecks.Count != 16 || acceptedConventions.Count != 0)
+{
     throw new InvalidOperationException(
         $"Checked {conventionChecks.Count} names. Accepted conventions: {string.Join(", ", acceptedConventions)}");
+}
 if (entries.Length == 0 || instances.Count == 0 || unsupported == 0 || !checkedMissingContext)
     throw new InvalidOperationException("The runtime inventory must exercise admission and unsupported methods.");
 var baseline = At("Tests/RuntimeModelInventory.txt");
@@ -143,8 +150,11 @@ var output = At("artifacts/RuntimeModelInventory");
 Directory.CreateDirectory(output);
 File.WriteAllText(Path.Combine(output, "inventory.json"), JsonSerializer.Serialize(new
 {
-    referencePack = CorpusReferenceVersion, definitions = entries.Length, instances = instances.Count,
-    families = admitted.ToDictionary(pair => pair.Key, pair => pair.Value.Count), entries
+    referencePack = CorpusReferenceVersion,
+    definitions = entries.Length,
+    instances = instances.Count,
+    families = admitted.ToDictionary(pair => pair.Key, pair => pair.Value.Count),
+    entries
 }, new JsonSerializerOptions { WriteIndented = true }));
 if (args is ["--update"]) File.WriteAllLines(baseline, entries);
 var expected = File.ReadAllLines(baseline);
@@ -156,12 +166,18 @@ foreach (var (family, definitions) in admitted) Console.WriteLine($"{family}: {d
 Console.WriteLine($"PASS runtime dispatcher catalog: {entries.Length} definitions, {admitted.Count} API families, " +
     $"{instances.Count} admitted closed instances in the fixed primitive domain");
 
+bool HasModel(MethodReference method, object? profile) =>
+    poolModel.Invoke(null, [method, Code.Callvirt]) is true || callModel.Invoke(null, [method, profile]) is true;
+
 bool HasPinnedModel(MethodReference method, object? profile)
 {
     identityImage.Invoke(null, [method.DeclaringType]);
     try
     {
-        if (callModel.Invoke(null, [method, profile]) is true) return true;
+        if (HasModel(method, profile))
+        {
+            return true;
+        }
     }
     catch (TargetInvocationException exception) when (exception.InnerException is
         InvalidDataException or NotSupportedException or AssemblyResolutionException)
@@ -186,8 +202,10 @@ void CheckConventions(MethodReference method, object? profile)
         member.ExplicitThis = (header & 0x40) != 0;
         member.HasThis = (header & 0x20) != 0;
         member.CallingConvention = (MethodCallingConvention)(header & 0x1f);
-        if (callModel.Invoke(null, [method, profile]) is true)
+        if (HasModel(method, profile))
+        {
             acceptedConventions.Add($"{method.Name} 0x{header:X2}");
+        }
     }
     // Keep the generic flag while checking EXPLICITTHIS on a genuine generic MethodSpec.
     member.CallingConvention = convention;
@@ -195,8 +213,10 @@ void CheckConventions(MethodReference method, object? profile)
     if (method is GenericInstanceMethod)
     {
         member.ExplicitThis = true;
-        if (callModel.Invoke(null, [method, profile]) is true)
+        if (HasModel(method, profile))
+        {
             acceptedConventions.Add($"{method.Name} ExplicitThis");
+        }
     }
     member.ExplicitThis = false;
 }

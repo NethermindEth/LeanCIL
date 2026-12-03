@@ -199,6 +199,8 @@ internal static class VerificationSuites
         new("pool", "Tests/ItemPool.cs",
             "object pool reuse, creation, exhaustion, null-pool and free-list search proofs, the mutations " +
             "they reject, and shared templates binding Rent's CoreLib constructor rows in two profiles"),
+        new("arraypool", "Tests/ArrayPooling.cs",
+            "primitive array pools, exact call signatures, rental ownership, clearing and finally cleanup"),
         new("blockers", "Tests/Blockers.cs", "admission reports with deduplicated blockers, call chains, " +
             "profile-excluded branches, runtime-async refusal, self-admission, the admitted hole corpus and the " +
             "methods extracted for the examples' admitted entries under each profile"),

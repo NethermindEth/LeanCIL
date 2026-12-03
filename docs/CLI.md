@@ -1413,13 +1413,12 @@ goals` error with several such goals gives one failure per goal. `ilOffset` and
 the C# file, line and column of the last visible PDB sequence point at or before
 the pc, read from the extraction's `Symbols.lean` whether or not the proof
 imports `ExtractedSymbols`; an extraction without a matching PDB has no
-`Symbols.lean`, and `unknown` says so. `missing.shape` names the kind of fact the step
-lacks, such as `unsafeAdd`, `spanValidity` or `targetState`, `calleeContract` at a
-`call` or `callvirt` that enters a callee, the shape of its runtime model's step at a `call`
-or `newobj` without a link, `linkOrModel` at a `call` or `newobj` with neither a link nor a
-runtime model, or on a class instance `objectForm`, `objectSlot` or
-`objectAllocation`, and `residual` the terms it must prove: the step rewritten by
-the proof's step equations and the `_ = .ok _` and `_ = .error _` facts in scope.
+`Symbols.lean`, and `unknown` says so.
+`missing.shape` names the fact the step lacks, such as `unsafeAdd`, `spanValidity` or `targetState`.
+A `call` or `callvirt` that enters a callee can report `calleeContract`.
+An unlinked `call`, `callvirt` or `newobj` reports the shape of its runtime model's step, or `linkOrModel` when the lookup finds no model.
+Class-instance steps can report `objectForm`, `objectSlot` or `objectAllocation`.
+`residual` gives the terms to prove after rewriting with the proof's step equations and the `_ = .ok _` and `_ = .error _` facts in scope.
 A side condition, such as an unfolded step a tactic could not close, has a shape when it names one
 of these operations. A run stopped before its first instruction because the entry could not check
 an object argument lacks `objectForm`, with the `formObject` of each object argument as its

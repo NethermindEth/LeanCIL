@@ -76,7 +76,8 @@ theorem writeSnapshot_preserves_wellFormed (m result : Memory) (r : Reference)
     exact {
       allocations := preserved.allocations
       views := preserved.views
-      slots := preserved.slots }
+      slots := preserved.slots
+      pools := preserved.pools }
 
 theorem writeSnapshot_extends_allocations (m result : Memory) (r : Reference)
     (bytes : List (BitVec 8 × Bool)) (alignment : Nat)
@@ -121,6 +122,6 @@ theorem Memory.Equivalent.writeSnapshot {m n : Memory} (same : m.Equivalent n)
   apply ResultEquivalent.ok
   exact ⟨related.allocations, by simp only [same.cells], related.permissions,
     related.nextIdentity, related.staticBindings, related.stackLimit, related.heapBudget,
-    related.slots, related.literals⟩
+    related.slots, related.literals, related.pools⟩
 
 end CIL.Safety

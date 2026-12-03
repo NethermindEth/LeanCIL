@@ -71,6 +71,7 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
     | fresh _ _ allocation =>
       have literals := allocate_literals allocation
       exact literals
+  | pool effect => exact effect.literals
   | objectAllocation effect _ =>
     cases effect with
     | fresh _ allocation =>

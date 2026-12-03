@@ -55,6 +55,7 @@ def ModelCatalog.callRequirement (catalog : ModelCatalog) (environment : CallLay
           (selected.resolve environment site.method).any (·.available profile)) then
         match opcode with
         | .call => .instruction (.call site.method {})
+        | .callvirt => .instruction (.callvirt site.method)
         | .newobj => .instruction (.newobj site.method)
       else missing
     | _, _ => missing

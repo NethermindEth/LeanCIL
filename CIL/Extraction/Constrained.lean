@@ -1,6 +1,7 @@
 import CIL.Extraction.Dispatch
 import CIL.Extraction.FeatureEffects
 import CIL.Extraction.Prefixes
+import CIL.Extraction.ArrayPoolModels
 
 /-! Checked constrained-call instruction windows and direct-call lowering. -/
 
@@ -60,11 +61,13 @@ def constrainedSiteWindow (resolve : TypeExpr → CallSite → Option Constraine
       match resolve receiver site with
       | some resolved => selectedImplementation methods receiver site resolved emitted link
       | none => false
-    -- Unprefixed, only a receiver-checked call, whose target the managed-call rule binds, or a
-    -- virtual call whose table re-resolves against the catalog.
+    -- Unprefixed calls need either a managed target or an exact runtime model.
     | _, some (.callvirt method) => site.hasThis && method == site.method && match link with
       | some (.direct _) => true
       | some (.virtual targets) => virtualValid site targets method.argumentCount
+      | none => arrayPoolEntries.any fun entry => entry.opcode == .callvirt &&
+          entry.owner == method.owner.genericHead && entry.name == method.name &&
+          (entry.select? method).isSome && entry.bindsSite site
       | _ => false
     | _, _ => false
   | some ⟨_, 40, .call site⟩ =>

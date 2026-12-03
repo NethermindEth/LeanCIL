@@ -958,7 +958,8 @@ theorem invoke_rename_scalars (transport : StepTransport)
   have sourceFree := programs.sourceFree
   have targetFree := programs.targetFree
   obtain ⟨later, after, targetFinal, _, _, memory, targetSuccess⟩ :=
-    invoke_rename_below transport programs (Memory.RenamedBelow.refl initial Eq literals)
+    invoke_rename_below transport programs
+      (Memory.RenamedBelow.refl initial Eq literals formed.pools)
       formed formed statics success
   rw [AllocationRenaming.identity_values] at targetSuccess
   simp only [List.map_map, Function.comp_def, AllocationRenaming.value] at targetSuccess
@@ -979,7 +980,8 @@ theorem Raises.rename (transport : StepTransport)
   have targetFree := programs.targetFree
   obtain ⟨fuel, fault, failed, thrown⟩ := raised
   have targetFailed := invoke_throw_rename transport programs
-    (Memory.Renamed.refl initial Eq literals) formed formed statics argumentValues failed thrown
+    (Memory.Renamed.refl initial Eq literals formed.pools) formed formed statics argumentValues
+      failed thrown
   rw [AllocationRenaming.identity_values] at targetFailed
   exact ⟨fuel, fault, targetFailed, thrown⟩
 #print axioms Raises.rename

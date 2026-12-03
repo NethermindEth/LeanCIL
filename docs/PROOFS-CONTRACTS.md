@@ -642,9 +642,9 @@ has no link and enters no method of the program: the checked interpreter runs th
 that implements the method as that model ([runtime models](SOUNDNESS-RUNTIME.md)). The `models`
 argument of a summary lists these calls, so the summary's type states which models its proof uses.
 
-A `ModelledCall` is an opcode (`call` or `newobj`), the method reference the instruction names,
-and the `RuntimeModel` run in its place. `Method.modelledSites body` lists the `(opcode, method)`
-of each `call` or `newobj` of `body` at a pc with no link, in code order.
+A `ModelledCall` records the opcode, the method reference and the `RuntimeModel` that runs in its place.
+`Method.modelledSites body` lists each unlinked `call`, `callvirt` and `newobj` as an `(opcode, method)` pair in code order.
+A method that uses a shared array pool lists the getter under `call` and its Rent and Return sites under `callvirt`.
 
 | Name | Use |
 | --- | --- |
@@ -654,7 +654,7 @@ of each `call` or `newobj` of `body` at a pc with no link, in code order.
 | `ModelsResolve environment models` | The runtime table gives each listed call its listed model; decidable |
 | `ModelsResolve.nil` | The premise of a summary whose method calls no runtime model |
 | `ModelsResolve.cons` | Adds one call, from its `runtimeModel` fact |
-| `ModelsListed.call`, `ModelsListed.newobj` | Given `ModelsResolve`, the model the table gives an unlinked site of a reached method is one `models` lists |
+| `ModelsListed.call`, `ModelsListed.callvirt`, `ModelsListed.newobj` | Given `ModelsResolve`, the model the table gives an unlinked site of a reached method is one `models` lists |
 
 A summary whose method reaches no modelled call takes `[]` for `models`, and a caller applies it
 as `summary.holds (.nil _)`. A summary of a callee with vector calls lists each call with its

@@ -28,6 +28,9 @@ def referenceEqual (memory : Memory) (left right : ManagedReference) : Execution
   | .null, .null => return true
   | .null, .address _ | .address _, .null => return false
   | .address first, .address second =>
+    if memory.pools.retired first.allocation || memory.pools.retired second.allocation then
+      .error (.unsupported "Comparison of a returned rental")
+    else pure ()
     if first.allocation == second.allocation then return first.offset == second.offset
     let firstAllocation ← checkedAt left 0 (liveAllocation memory first.allocation)
     let secondAllocation ← checkedAt right 0 (liveAllocation memory second.allocation)

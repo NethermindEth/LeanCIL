@@ -67,7 +67,8 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
   · simp [CIL.Safety.allocate, valid, sourceFormed.fresh, sourceAfter]
   · simp [CIL.Safety.allocate, ← descriptors.valid, valid, targetFormed.fresh, targetAfter]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, related.stackLimit, related.heapBudget, ?_, ?_,
-    fun binding member => Nat.lt_succ_of_lt (related.literalsIssued binding member)⟩
+    fun binding member => Nat.lt_succ_of_lt (related.literalsIssued binding member), ?_,
+    related.poolsIssued.mono (Nat.le_succ _)⟩
   · simp only [AllocationRenaming.allocate, sourceAfter, related.sourceLimit]
   · simp only [AllocationRenaming.allocate, targetAfter, related.targetLimit]
   · intro identity bound
@@ -151,6 +152,10 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
     intro binding member
     exact congrArg (fun reference => (binding.1, reference))
       (mapping.allocate_extends.reference binding.2 (related.literalsIssued binding member)).symm
+  · change target.pools = source.pools.mapIds mapping.allocate.image
+    rw [related.pools]
+    exact source.pools.mapIds_congr _ _ fun identity member =>
+      (mapping.allocate_extends.image identity (related.poolsIssued identity member)).symm
 #print axioms Memory.Renamed.allocate
 /-- A private target-only allocation leaves every source observation unchanged. -/
 theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
@@ -168,7 +173,7 @@ theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat �
     nextIdentity := target.nextIdentity + 1 }
   refine ⟨targetAfter, ?_, related.sourceLimit, ?_, ?_, ?_, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, ?_, related.literals,
-    related.literalsIssued⟩
+    related.literalsIssued, related.pools, related.poolsIssued⟩
   · simp [CIL.Safety.allocate, valid, formed.fresh, targetAfter]
   · simp only [AllocationRenaming.skipTarget, targetAfter, related.targetLimit]
   · intro identity bound

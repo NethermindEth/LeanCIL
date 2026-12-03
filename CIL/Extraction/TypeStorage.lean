@@ -24,10 +24,30 @@ def integerVectorWidth : TypeExpr → Option Nat
     else none
   | _ => none
 
-/-- A closed object operand may retain a type application for a runtime span or an integer
-    vector. Other admitted generic structs are represented by their layout index. -/
+/-- The metadata name of the runtime's generic ArrayPool class. -/
+def arrayPoolName : String :=
+  metadata_text% "System.Buffers.ArrayPool`1"
+
+/-- The exact runtime ArrayPool class instantiated with primitive integer storage. -/
+def arrayPoolElement : TypeExpr → Option ArrayElement
+  | .apply (.objectConstructor scope name) (.primitive element) =>
+    if name == arrayPoolName && scope == runtimeScope then
+      match element with
+      | .sbyte => some .signed8 | .byte => some .unsigned8
+      | .int16 => some .signed16 | .uint16 => some .unsigned16
+      | .int32 => some .signed32 | .uint32 => some .unsigned32
+      | .int64 => some .signed64 | .uint64 => some .unsigned64
+      | .intPtr => some .nativeInt | .uintPtr => some .nativeUInt
+      | .boolean => some .boolean | .char => some .character
+      | _ => none
+    else none
+  | _ => none
+
+/-- Closed spans, integer vectors and primitive pools retain their type applications.
+    Other admitted generic structs use their layout index. -/
 def objectApplicationAdmitted : TypeExpr → Bool
-  | type@(.apply ..) => type.isRuntimeSpan || (integerVectorWidth type).isSome
+  | type@(.apply ..) => type.isRuntimeSpan || (integerVectorWidth type).isSome ||
+      (arrayPoolElement type).isSome
   | _ => true
 
 /-- The storage of an enum over the primitive; `none` where `typeStorage` admits no enum. -/
@@ -161,6 +181,8 @@ private def identityEq (left right : String) : Decidable (left = right) :=
 
 /-- Decode storage independently from the exact metadata type identity. -/
 def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option StorageType
+  | type@(.apply (.objectConstructor ..) _) =>
+    if (arrayPoolElement type).isSome then some .object else none
   | .primitive type => .field <$> type.fieldType?
   -- CoreLib defines its own primitives; a runtime-scope atom has no storage.
   | .atom scope name _ =>

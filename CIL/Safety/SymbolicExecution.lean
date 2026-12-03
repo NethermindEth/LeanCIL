@@ -1895,10 +1895,14 @@ elab_rules : tactic
           let body ← entryAt "cil_checked_step_normalized" args 0
           let model ← if !unlinked then pure none else
             match argumentsOf? args[1]! ``CIL.Instruction.call 2,
+                argumentsOf? args[1]! ``CIL.Instruction.callvirt 1,
                 argumentsOf? args[1]! ``CIL.Instruction.newobj 1 with
-            | some #[method, _], _ => stepModelFact? body method (facts := facts.getElems)
-            | _, some #[method] => stepModelFact? body method ``CIL.CallOpcode.newobj facts.getElems
-            | _, _ => pure none
+            | some #[method, _], _, _ => stepModelFact? body method (facts := facts.getElems)
+            | _, some #[method], _ =>
+              stepModelFact? body method ``CIL.CallOpcode.callvirt facts.getElems
+            | _, _, some #[method] =>
+              stepModelFact? body method ``CIL.CallOpcode.newobj facts.getElems
+            | _, _, _ => pure none
           match model with
           | none => pure #[linkFact]
           | some model =>
@@ -1963,12 +1967,19 @@ elab_rules : tactic
           if featureCall then (feature, intrinsic, evaluate)
           else if preferIntrinsic then (intrinsic, evaluate, feature)
           else (evaluate, intrinsic, feature)
+        let virtualStep ← if operation == ``CIL.Instruction.callvirt then
+            `(tactic| (
+              refine Eq.trans (CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model _) ?_
+              cil_try_simp_only [cil_step, cil_guard, cil_checked, $[$stepFacts:term],*]
+              all_goals rfl))
+          else `(tactic| fail)
         `(tactic| cil_strict (first
           | $firstStep:tactic
           | $secondStep:tactic
           | (apply CIL.Safety.step_call_skipInit_address _ _ _ _ _ $link $model rfl
              assumption)
           | $thirdStep:tactic
+          | $virtualStep:tactic
           | (refine Eq.trans (CIL.Safety.step_call_typedTransfer _ _ _ _ _ $link $model rfl _) ?_
              cil_simp_only [CIL.Safety.typedTransferCall, CIL.Safety.observedTransfer,
                CIL.Safety.transferValues, cil_guard, cil_checked, $[$facts:term],*]

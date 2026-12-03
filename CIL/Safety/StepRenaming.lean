@@ -14,7 +14,7 @@ by recursive execution. No consumer supplies or assumes a step simulation obliga
 
 namespace CIL.Safety.StepRenaming
 
-/-- Nonlocal nonallocating instructions retain their exact opcode under local relocation. -/
+/-- Nonlocal instructions in these families retain their exact opcode under local relocation. -/
 private theorem fixedOperation (indices : LocalIndexMap) (operation : CIL.Instruction)
     (fixed : fixedStepFamily operation ≠ .excluded) : indices.operation operation = operation := by
   cases operation <;> try rfl
@@ -38,8 +38,8 @@ theorem stepTransport : StepTransport := by
       metadata operation family pc arguments stack bounds observable⟩
   | boundary =>
     rw [fixedOperation indices operation (by rw [family]; intro impossible; cases impossible)]
-    exact ⟨mapping, .refl mapping, memories.stepBoundary frames sourceFormed sourceBody targetBody
-      metadata operation family pc arguments stack bounds argumentBounds observable⟩
+    exact memories.stepBoundary frames sourceFormed targetFormed staticBounds sourceBody targetBody
+      metadata operation family pc arguments stack bounds argumentBounds observable
   | other =>
     rw [fixedOperation indices operation (by rw [family]; intro impossible; cases impossible)]
     exact ⟨mapping, .refl mapping, memories.stepOther frames sourceFormed sourceBody targetBody

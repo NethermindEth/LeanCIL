@@ -3,9 +3,9 @@ import CIL.Extraction.RuntimeModels
 /-!
 # Runtime models a summary relies on
 
-A `call` or `newobj` at a pc with no link runs the model `runtimeModel` gives its method in
-place of a body, so a proof that steps such a call relies on the deployment's runtime
-implementing that method as the model. `Method.modelledSites` lists these sites of one body.
+An unlinked `call`, `callvirt` or `newobj` runs the model that `runtimeModel` gives its method.
+A proof that steps the call assumes the deployed method implements that model.
+`Method.modelledSites` lists these sites of one body.
 `ModelsListed` states that a list of calls with their models covers each site of a root and of
 every method the root's links reach (`Reaches`); calls enter other methods only through links.
 `ModelsResolve` states that the runtime table gives each listed call its listed model. Decoded
@@ -19,11 +19,11 @@ namespace CIL
 def Method.callees (body : Method) : List Nat :=
   body.links.flatMap fun entry => entry.2.callees
 
-/-- The opcode and method of a `call` or `newobj`, the instructions a pc with no link runs
-    through a runtime model; `none` for every other instruction. -/
+/-- The opcode and method of an instruction that can run a runtime model at an unlinked site. -/
 def Instruction.modelledSite? (op : Instruction) : Option (CallOpcode × Extraction.MethodRef) := by
   cases op
   case call method _ => exact some (.call, method)
+  case callvirt method => exact some (.callvirt, method)
   case newobj method => exact some (.newobj, method)
   all_goals exact none
 
@@ -35,7 +35,7 @@ open CIL.Extraction
 /-- A runtime method a body calls at a pc with no link, with the model the checked interpreter
     runs in place of its body. -/
 structure ModelledCall where
-  /-- `call` or `newobj`. -/
+  /-- The opcode that selects the model for this method. -/
   opcode : CallOpcode
   /-- The method the instruction names. -/
   method : MethodRef
@@ -43,8 +43,7 @@ structure ModelledCall where
   model : RuntimeModel
   deriving DecidableEq, Repr
 
-/-- The opcode and method of `op` at `pc` of `body` when it is a `call` or `newobj` with no link
-    there, a site at which the checked interpreter runs a runtime model. -/
+/-- The opcode and method at a site where the interpreter looks up a runtime model. -/
 def _root_.CIL.Method.modelledSiteAt (body : Method) (pc : Nat) (op : Instruction) :
     Option (CallOpcode × MethodRef) :=
   match body.linkAt pc with
@@ -55,7 +54,7 @@ def _root_.CIL.Method.modelledSiteAt (body : Method) (pc : Nat) (op : Instructio
 def _root_.CIL.Method.modelledSites (body : Method) : List (CallOpcode × MethodRef) :=
   body.code.zipIdx.filterMap fun (op, pc) => body.modelledSiteAt pc op
 
-/-- A `call` or `newobj` at a pc with no link is a modelled site of its body. -/
+/-- An unlinked instruction that names a modelled site occurs in its body's listing. -/
 theorem _root_.CIL.Method.mem_modelledSites {body : Method} {pc : Nat} {op : Instruction}
     {site : CallOpcode × MethodRef} (found : body.code[pc]? = some op)
     (named : op.modelledSite? = some site) (unlinked : body.linkAt pc = none) :
@@ -221,6 +220,19 @@ theorem ModelsListed.call {program : Program} {root caller pc : Nat}
   listed.site resolved reached present found rfl unlinked
 
 #print axioms ModelsListed.call
+
+/-- Every unlinked virtual call in a reached method runs a model named by its summary. -/
+theorem ModelsListed.callvirt {program : Program} {root caller pc : Nat}
+    {models : List ModelledCall} {body : Method} {method : MethodRef}
+    (listed : ModelsListed program root models)
+    (resolved : ModelsResolve body.environment models)
+    (reached : Reaches program root caller) (present : program[caller]? = some body)
+    (found : body.code[pc]? = some (.callvirt method)) (unlinked : body.linkAt pc = none) :
+    ∃ model, runtimeModel body.environment .callvirt method = some model ∧
+      ⟨.callvirt, method, model⟩ ∈ models :=
+  listed.site resolved reached present found rfl unlinked
+
+#print axioms ModelsListed.callvirt
 
 /-- At a reached method's `newobj` with no link, the interpreter runs a listed model. -/
 theorem ModelsListed.newobj {program : Program} {root caller pc : Nat}

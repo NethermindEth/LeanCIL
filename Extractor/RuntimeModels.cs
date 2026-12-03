@@ -151,6 +151,10 @@ internal static class RuntimeModels
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
+        {
+            return true;
+        }
         if (FeatureProfile.PlatformConstant(reference) is not null) return true;
         if (FeatureProfile.Getter(reference) is not null) return true;
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;

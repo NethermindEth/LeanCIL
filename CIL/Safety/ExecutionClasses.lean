@@ -148,6 +148,7 @@ theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Me
     after.ClassesConsistent catalog := by
   cases effect with
   | arrayAllocation effect => exact consistent.kept effect.objectsKept
+  | pool effect => exact consistent.kept effect.objectsKept
   | objectAllocation effect created =>
     unfold SiteConsistent at site
     rw [created] at site

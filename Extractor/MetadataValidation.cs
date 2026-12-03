@@ -464,6 +464,10 @@ internal static class MetadataValidation
             return;
         }
         if (strings && ObjectTypes.IsString(type)) return;
+        if (ArrayPools.Reference(type))
+        {
+            return;
+        }
         type = EnumTypes.Storage(type);
         if (IsAggregate(type, module)) { Layout(type, module, architecture); return; }
         if (!(returns && type.FullName == "System.Void") && type.FullName is not
@@ -720,6 +724,11 @@ internal static class MetadataValidation
             }
             void CallSite(Instruction instruction, MethodReference reference)
             {
+                if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
+                {
+                    return;
+                }
+
                 if (ObjectTypes.ReceiverCall(instruction))
                 {
                     if (VirtualDispatch.Is(instruction))
@@ -901,7 +910,8 @@ internal static class MetadataValidation
                                 The receiver must be the address of a local or parameter of the constructed type,
                                   followed by at most three simple argument pushes and no branch target.
                                 """);
-                        if (instruction.OpCode.Code == Code.Call &&
+                        if (ArrayPools.CallModel(reference, instruction.OpCode.Code) ||
+                            instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
                             Spans.ConstructorOperation(reference, profile.Architecture))

@@ -147,16 +147,17 @@ def missingFactHint (residual : Array Expr) : MessageData := Id.run do
   return fact.hint
 
 open Lean Elab Tactic Meta in
-/-- The body, method, opcode and link fact of the step goal `step` when it steps a `call` or
-    `newobj` whose pc a fact shows has no link. Nothing for any other step. -/
+/-- Find the unlinked call or construction selected by the step goal and its facts. -/
 private def unlinkedSite? (step : MVarId) : TacticM (Option (Expr × Expr × Name × Expr)) := do
   let some (_, action, _) := (← instantiateMVars (← step.getType)).eq? | return none
   let some #[body, op, pc, _, _, _, _] := argumentsOf? action ``CIL.Safety.step 7 | return none
   let some (method, opcode) := (match argumentsOf? op ``CIL.Instruction.call 2,
+      argumentsOf? op ``CIL.Instruction.callvirt 1,
       argumentsOf? op ``CIL.Instruction.newobj 1 with
-    | some #[method, _], _ => some (method, ``CIL.CallOpcode.call)
-    | _, some #[method] => some (method, ``CIL.CallOpcode.newobj)
-    | _, _ => none) | return none
+    | some #[method, _], _, _ => some (method, ``CIL.CallOpcode.call)
+    | _, some #[method], _ => some (method, ``CIL.CallOpcode.callvirt)
+    | _, _, some #[method] => some (method, ``CIL.CallOpcode.newobj)
+    | _, _, _ => none) | return none
   let some link ← stepLinkFact? body pc | return none
   unless ← statesNone link do return none
   return some (body, method, opcode, link)
@@ -170,10 +171,8 @@ def unmodelledCall (step : MVarId) : TacticM Bool := do
   statesNone model
 
 open Lean Elab Tactic Meta in
-/-- The step goal `step` of a `call` or `newobj` whose pc has no link, rewritten to the step of
-    its method's runtime model, as a memory operation where the model is one, so its residual
-    shows what the model reads. Nothing when the site is linked or no fact decides its link or
-    model. -/
+/-- Rewrite an unlinked call or construction using its model, exposing checked memory reads.
+    Return nothing when the facts do not select an unlinked runtime model. -/
 def modelledCallStep? (step : MVarId) : TacticM (Option MVarId) := do
   let some (body, method, opcode, link) ← unlinkedSite? step | return none
   let some model ← stepModelFact? body method opcode | return none
@@ -184,6 +183,8 @@ def modelledCallStep? (step : MVarId) : TacticM (Option MVarId) := do
       let model ← Term.exprToSyntax model
       let rewrite ← if opcode == ``CIL.CallOpcode.call then
           `(tactic| rewrite [CIL.Safety.step_call_model _ _ _ _ _ $link $model rfl])
+        else if opcode == ``CIL.CallOpcode.callvirt then
+          `(tactic| rewrite [CIL.Safety.step_callvirt_model _ _ _ _ _ $link $model])
         else
           `(tactic| first
             | rewrite [CIL.Safety.step_newobj_memory _ _ _ _ _ $link $model rfl]

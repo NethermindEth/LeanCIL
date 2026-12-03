@@ -1005,22 +1005,22 @@ end
 section
 open CIL.Extraction (ModelEntry)
 
--- Every memory operation's model transports under an allocation renaming: a read, a write and
--- an operation with an out operand among them.
+-- Reads, writes and out operands preserve the existing allocation correspondence.
 example : (CIL.RuntimeModel.memory (.arraySpan .signed32 true .whole)).StepRenamed :=
-  memory_stepRenamed _
-example : (CIL.RuntimeModel.memory (.spanCopy 4 true)).StepRenamed := memory_stepRenamed _
-example : (CIL.RuntimeModel.memory (.divRemOut 64)).StepRenamed := memory_stepRenamed _
+  CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed _)
+example : (CIL.RuntimeModel.memory (.spanCopy 4 true)).StepRenamed :=
+  CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed _)
+example : (CIL.RuntimeModel.memory (.divRemOut 64)).StepRenamed :=
+  CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed _)
 
-/-- A family of entries that resolve only memory operations transports under every renaming,
-    which is the case such a family adds to `runtimeModel_stepRenamed`. -/
+/-- Memory-only model entries preserve allocation correspondence under every renaming. -/
 theorem memoryEntries_stepRenamed (entries : List ModelEntry)
     (memoryOnly : ∀ entry ∈ entries,
       entry.Yields fun model => ∃ operation, model = .memory operation) :
     ∀ entry ∈ entries, entry.Yields CIL.RuntimeModel.StepRenamed := by
   intro entry member environment method model found
   obtain ⟨operation, rfl⟩ := memoryOnly entry member environment method model found
-  exact memory_stepRenamed operation
+  exact CIL.RuntimeModel.FixedStepRenamed.extending (memory_stepRenamed operation)
 /--
 info: 'Tests.RuntimeModels.memoryEntries_stepRenamed' depends on axioms: [propext, Quot.sound]
 -/
@@ -1043,12 +1043,13 @@ theorem linkedVirtualClaim (environment : LayoutEnvironment) (link : Link) (offs
 
 #print axioms linkedVirtualClaim
 
-/-- A live, unlinked virtual call has no claim. -/
-theorem unknownVirtualRefused (environment : LayoutEnvironment) (offset : Nat) (site : CallSite) :
-    ¬ SiteClaimTotal environment none ⟨offset, 111, .call site⟩ true := by
+/-- An unlinked virtual call requires exactly the runtime model selected by its signature. -/
+theorem unlinkedVirtualClaim (environment : LayoutEnvironment) (offset : Nat) (site : CallSite) :
+    SiteClaimTotal environment none ⟨offset, 111, .call site⟩ true ↔
+      runtimeModels.claims environment .callvirt site.method = true := by
   simp [SiteClaimTotal, foldOwnsSite, siteClaim, methodTokenCall, callOpcode?]
 
-#print axioms unknownVirtualRefused
+#print axioms unlinkedVirtualClaim
 
 /-- Whether a fold role fixes its entire instruction, stated per constructor: a role outside
     the head and interior of a throw sequence must leave a live call to the claim check. -/

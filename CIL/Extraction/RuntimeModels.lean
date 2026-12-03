@@ -19,6 +19,7 @@ import CIL.Extraction.StaticSpanModel
 import CIL.Extraction.SpanBulkModels
 import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.RuntimeTypeModels
+import CIL.Extraction.ArrayPoolModels
 
 /-!
 # Runtime model resolution
@@ -34,6 +35,7 @@ namespace CIL.Extraction
 def modelFamilies : List (List ModelEntry) := [
   [objectConstructorEntry],
   runtimeTypeEntries,
+  arrayPoolEntries,
   vectorEntries,
   vectorHelperEntries,
   hardwareEntries,

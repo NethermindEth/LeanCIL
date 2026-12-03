@@ -315,6 +315,76 @@ theorem step_call_model {method : Extraction.MethodRef} {prefixes : CallPrefixes
 
 #print axioms step_call_model
 
+/-- An unlinked receiver call checks its operands before running the exact runtime model. -/
+theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.RuntimeModel}
+    (link : body.linkAt pc = none)
+    (found : Extraction.runtimeModel body.environment .callvirt method = some model)
+    (stack : List Value) :
+    step body (.callvirt method) pc args frame stack memory =
+      if unspecifiedOperands method.argumentCount stack then
+        .error (.unsupported "Instruction observes unspecified vector bits")
+      else modelStep (some model) body pc frame stack memory := by
+  simp only [step, observerCount, link, found]
+
+#print axioms step_callvirt_model
+
+/-- The shared-pool getter pushes its bound receiver without changing memory. -/
+@[cil_step] theorem modelStep_arrayPool_shared (element : CIL.ArrayElement)
+    (stack : List Value) :
+    modelStep (some (.arrayPool .shared element)) body pc frame stack memory = (do
+      let receiver ← sharedPool memory element
+      return .next (pc + 1) (.object receiver :: stack) frame memory) := by
+  dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction,
+    CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
+    Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases sharedPool memory element <;> rfl
+
+#print axioms modelStep_arrayPool_shared
+
+/-- A modeled Rent pushes its fresh array while preserving unrelated stack values. -/
+@[cil_step] theorem modelStep_arrayPool_rent (element : CIL.ArrayElement)
+    (receiver : ManagedReference) (minimumLength : BitVec 32) (rest : List Value) :
+    modelStep (some (.arrayPool .rent element)) body pc frame
+      (.scalar (.i32 minimumLength) :: .object receiver :: rest) memory = (do
+      let (view, result) ← rentArray memory element receiver minimumLength
+      return .next (pc + 1) (.array view :: rest) frame result) := by
+  dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction,
+    CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
+    Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases rentArray memory element receiver minimumLength with
+  | error => rfl
+  | ok pair => cases pair; rfl
+
+#print axioms modelStep_arrayPool_rent
+
+/-- A modeled Return consumes its operands and preserves the caller's remaining stack. -/
+@[cil_step] theorem modelStep_arrayPool_return (element : CIL.ArrayElement)
+    (receiver : ManagedReference) (view : ArrayView) (clear : BitVec 32) (rest : List Value) :
+    modelStep (some (.arrayPool .release element)) body pc frame
+      (.scalar (.i32 clear) :: .array view :: .object receiver :: rest) memory = (do
+      let result ← returnArray memory element receiver view (clear.setWidth 8 != 0)
+      return .next (pc + 1) rest frame result) := by
+  dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction,
+    CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
+    Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases returnArray memory element receiver view (clear.setWidth 8 != 0) <;> rfl
+
+#print axioms modelStep_arrayPool_return
+
+/-- Returning a null literal checks the virtual receiver before raising the argument exception. -/
+@[cil_step] theorem modelStep_arrayPool_return_null (element : CIL.ArrayElement)
+    (receiver : ManagedReference) (clear : BitVec 32) (rest : List Value) :
+    modelStep (some (.arrayPool .release element)) body pc frame
+      (.scalar (.i32 clear) :: .object .null :: .object receiver :: rest) memory = (do
+      let _ ← poolReceiver memory element receiver
+      .error (.thrown .argumentNull)) := by
+  dsimp only [modelStep, observedCall, runModel, arrayPoolInstruction, returnArray,
+    CIL.RuntimeModel.observerCount, unspecifiedOperands, List.take, List.any,
+    Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases poolReceiver memory element receiver <;> rfl
+
+#print axioms modelStep_arrayPool_return_null
+
 /-- A call without a link whose method's model is an intrinsic steps as that intrinsic, which
     decides itself which operand bits it reads. -/
 theorem step_call_intrinsic {method : Extraction.MethodRef} {prefixes : CallPrefixes}
