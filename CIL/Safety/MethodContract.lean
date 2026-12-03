@@ -4728,9 +4728,9 @@ open Lean Elab Tactic Meta in
 /-- Extract equality proofs `output = rhs` from `CallResult.post` hypotheses in scope whose
     `output` free variable occurs in `stackExpr`, for fallback rewriting when `ret` or a
     subsequent step cannot reduce an abstract call result. When `abstractStackOnly` is `true`,
-    restricts extraction to `List Value`, `Value`, or `CIL.Value` call outputs so non-`ret` steps
-    do not retry with unrelated scalar equalities. -/
-private def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := false) :
+    restricts extraction to `List Value`, `List (BitVec _)`, `Value`, or `CIL.Value` call outputs
+    so non-`ret` steps do not retry with unrelated scalar equalities. -/
+def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := false) :
     TacticM (Array Term) := withMainContext do
   let stackExpr ← instantiateMVars stackExpr
   let mut eqs : Array Term := #[]
@@ -4740,10 +4740,15 @@ private def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := fa
     let some #[_, outTy, _, _, _, _, _, _, outExpr] := argumentsOf? dt ``CIL.Safety.CallResult 9
       | continue
     if abstractStackOnly then
-      let outTyC := outTy.consumeMData
-      let isAbstractStack := outTyC.isConstOf ``CIL.Safety.Value ||
-        outTyC.isConstOf ``CIL.Value ||
-        (outTyC.isAppOfArity ``List 1 && outTyC.appArg!.consumeMData.isConstOf ``CIL.Safety.Value)
+      let outTyC := (← whnfR outTy).consumeMData
+      let isAbstractStack ←
+        if outTyC.isConstOf ``CIL.Safety.Value || outTyC.isConstOf ``CIL.Value then
+          pure true
+        else if outTyC.isAppOfArity ``List 1 then do
+          let elemTy := (← whnfR outTyC.appArg!).consumeMData
+          pure (elemTy.isConstOf ``CIL.Safety.Value || elemTy.isAppOfArity ``BitVec 1)
+        else
+          pure false
       unless isAbstractStack do continue
     let outC := outExpr.consumeMData
     if !outC.isFVar then continue
@@ -4959,10 +4964,78 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
   throwError "No matching contract with an established precondition"
 
 open Lean Elab Tactic Meta in
+/-- Whether any supplied fact in `facts` has a type mentioning `Memory.WellFormed`, so fallback
+    stepping supplies `current.WellFormed` only when a conditional lemma can actually consume it. -/
+private def factsMentionWellFormed (facts : Array Term) : TacticM Bool := withMainContext do
+  let lctx ← getLCtx
+  let env ← getEnv
+  for fact in facts do
+    if fact.raw.isIdent then
+      let id := fact.raw.getId
+      if let some decl := lctx.findFromUserName? id then
+        if ((← instantiateMVars decl.type).find? (·.isConstOf ``Memory.WellFormed)).isSome then
+          return true
+        continue
+      let resolved? ←
+        try pure (some (← resolveGlobalConstNoOverload fact.raw))
+        catch _ => pure none
+      if let some constName := resolved? then
+        if let some info := env.find? constName then
+          if (info.type.find? (·.isConstOf ``Memory.WellFormed)).isSome then
+            return true
+          continue
+    let saved ← saveState
+    let hasWf ← try
+        let termExpr ← Term.withoutErrToSorry <| Term.elabTerm fact none
+        let termType ← instantiateMVars (← inferType termExpr)
+        pure (termType.find? (·.isConstOf ``Memory.WellFormed)).isSome
+      catch _ => pure false
+      finally saved.restore
+    if hasWf then return true
+  return false
+
+open Lean Elab Tactic Meta in
+/-- Find a `Memory.WellFormed memory` proof term in the local context (directly, or via
+    `ValidCall.wellFormed`, `EntryMemory.wellFormed`, or `LoopFrame.wellFormed`) for fallback
+    stepping of conditional rewrite lemmas requiring `WellFormed`. -/
+private def currentWellFormedTerm? (memory : Expr) : TacticM (Option Term) := withMainContext do
+  let lctx ← getLCtx
+  let startIdx := match memory.consumeMData with
+    | .fvar fid => match lctx.find? fid with
+      | some d => if d.isLet then 0 else d.index + 1
+      | none => 0
+    | _ => 0
+  let mut direct? : Option LocalDecl := none
+  let mut fallback? : Option (Name × LocalDecl) := none
+  for i in [startIdx:lctx.numIndices] do
+    let some decl := lctx.decls[i]! | continue
+    if decl.isImplementationDetail then continue
+    let dt := (← instantiateMVars decl.type).consumeMData
+    if dt.isAppOfArity ``Memory.WellFormed 1 then
+      if ← exprMemEq dt.appArg! memory then
+        direct? := some decl
+    else if direct?.isNone && fallback?.isNone then
+      if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+        if ← exprMemEq m memory then
+          fallback? := some (`CIL.Safety.ValidCall.wellFormed, decl)
+      else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+        if ← exprMemEq m memory then
+          fallback? := some (`CIL.Safety.EntryMemory.wellFormed, decl)
+      else if let some #[_, _, m, _, _, _] := argumentsOf? dt `CIL.Safety.LoopFrame 6 then
+        if ← exprMemEq m memory then
+          fallback? := some (`CIL.Safety.LoopFrame.wellFormed, decl)
+  if let some decl := direct? then
+    return some (← Term.exprToSyntax decl.toExpr)
+  if let some (lemmaName, decl) := fallback? then
+    if (← getEnv).contains lemmaName then
+      return some (Syntax.mkApp (mkCIdent lemmaName) #[← Term.exprToSyntax decl.toExpr])
+  return none
+
+open Lean Elab Tactic Meta in
 /-- Rewrite the active goal with `CallResult.post` output equalities and normalize the resulting
     stack so subsequent instructions (such as `ceq` or `xor` in flag-negating wrappers) match
     concrete step equations directly. Returns `true` when the goal target changed. -/
-private def rewriteGoalWithPostEqs (postEqs : Array Term) : TacticM Bool := do
+def rewriteGoalWithPostEqs (postEqs : Array Term) : TacticM Bool := do
   if postEqs.isEmpty then return false
   let beforeTarget ← withMainContext do instantiateMVars (← getMainTarget)
   let saved ← saveState
@@ -5160,19 +5233,30 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
       if prepared.size != facts.size then
         advanceWithPostEqFallback prepared
       else
-        let postEqs ← withMainContext do
+        let (postEqs, formedExtra) ← withMainContext do
           let target ← instantiateMVars (← getMainTarget)
-          let some runApp := headRunTerm? target | return #[]
-          callPostOutputEqs runApp.getAppArgs[6]! (abstractStackOnly := true)
-        if postEqs.isEmpty then throw error
-        let savedRw ← saveState
-        try
-          if ← rewriteGoalWithPostEqs postEqs then
-            advance facts
-            return
-        catch _ => pure ()
-        savedRw.restore
-        advance (facts ++ postEqs)
+          let some runApp := headRunTerm? target | return (#[], #[])
+          let args := runApp.getAppArgs
+          let postEqs ← callPostOutputEqs args[6]! (abstractStackOnly := true)
+          let wantWf := operation != ``CIL.Instruction.ldloca &&
+            operation != ``CIL.Instruction.ldarga && (← factsMentionWellFormed facts)
+          let formedExtra ← if wantWf then
+              match ← currentWellFormedTerm? args[7]! with
+              | some wf => pure #[wf]
+              | none => pure #[]
+            else pure #[]
+          return (postEqs, formedExtra)
+        if !postEqs.isEmpty then
+          let savedRw ← saveState
+          try
+            if ← rewriteGoalWithPostEqs postEqs then
+              advance (facts ++ formedExtra)
+              return
+          catch _ => pure ()
+          savedRw.restore
+        let extra := postEqs ++ formedExtra
+        if extra.isEmpty then throw error
+        advance (facts ++ extra)
 
 open Lean Elab Tactic Meta in
 elab_rules : tactic

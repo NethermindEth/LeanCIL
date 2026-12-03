@@ -26,6 +26,7 @@ name = "StrictBinding"
 name = "leancil-audit"
 root = "CIL.OleanAudit"
 
-# All Lean test modules under Tests/ share one library target; individual modules build via `lake build Tests.<Name>`.
+# All Lean test modules under Tests/ share one library target; `lake build Tests` builds the
+# standalone test library (`Tests.lean`), and individual modules build via `lake build Tests.<Name>`.
 [[lean_lib]]
 name = "Tests"

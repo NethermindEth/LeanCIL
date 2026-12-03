@@ -6,7 +6,7 @@ import Tests.Support
 /-! A synthetic extraction with the bodies the C# fixture compiles to:
     `Percent(v) => v <= 100 ? v : throw new ArgumentOutOfRangeException(...)`,
     `Strict(v) => Percent(v) == 0 ? throw new ArgumentException(...) : v`, `Root(v) => Strict(v) + 1`. -/
-namespace Extracted
+namespace Tests.OutcomeContract.Extracted
 
 open CIL
 
@@ -26,7 +26,7 @@ def method2Signature : String := "System.UInt64 Outcomes.Calls::Percent(System.U
 @[cil_code] def program : Program := [method0, method1, method2]
 def signatures : List String := [method0Signature, method1Signature, method2Signature]
 
-end Extracted
+end Tests.OutcomeContract.Extracted
 
 namespace Tests.OutcomeContract
 

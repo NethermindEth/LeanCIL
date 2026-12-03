@@ -1491,4 +1491,317 @@ theorem large_nine_field_caller_bundle_steps_and_discharges
 
 #print axioms large_nine_field_caller_bundle_steps_and_discharges
 
+/-! ## Frame-entry carry order, post-getter `WellFormed`, pre-call homes, and post-call `stloc` -/
+
+private def storeThenRereadCallerRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldfld Tests.WordFields.low, .stloc 0,
+    .ldarg 0, .ldfld Tests.WordFields.high, .ldloc 0, .add, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- Entering a frame via an explicit `enter.setup` fact derives post-entry `ValidCall` formation
+    and reads before pc 0, and keeps rereads of a caller reference after a private local store
+    stated at the caller's memory even when a post-entry `ValidCall` is also in scope (#733). -/
+theorem enter_store_then_reread_caller_reference_in_snapshot_mode
+    (caller entered : Memory) (inRef h0 : Reference)
+    (valid : ValidCall caller [pairView inRef] [])
+    (enter : EntryChecked storeThenRereadCallerRef [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ caller entered
+      [.word64] [.bytes .word64 h0]) :
+    WP (Execution (fun fuel => invoke [storeThenRereadCallerRef] fuel 0
+      [.reference (.address inRef)] caller))
+      (fun result => result.2 = [.scalar (.i64
+        ((pairView inRef).word caller 8 + (pairView inRef).word caller 0))]) := by
+  have found : ([storeThenRereadCallerRef] : CIL.Program)[0]? = some storeThenRereadCallerRef := rfl
+  have validEntered : ValidCall entered [pairView inRef] [] :=
+    valid.after_memoryBelow enter.entryMemory.kept enter.entryMemory.wellFormed
+  have _ := validEntered
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  rfl
+
+#print axioms enter_store_then_reread_caller_reference_in_snapshot_mode
+
+/-- Entering a frame from `invoke` via a direct `enterFrame` equation (without `EntryChecked` or
+    `EntryMemory`) derives post-entry `ValidCall` formation and reads before pc 0 and keeps
+    post-store rereads stated at the caller's memory (#733). -/
+theorem direct_enterFrame_store_then_reread_caller_reference
+    (caller entered : Memory) (inRef h0 : Reference)
+    (valid : ValidCall caller [pairView inRef] [])
+    (setup : enterFrame storeThenRereadCallerRef [.reference (.address inRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : entered.WellFormed) :
+    WP (Execution (fun fuel => invoke [storeThenRereadCallerRef] fuel 0
+      [.reference (.address inRef)] caller))
+      (fun result => result.2 = [.scalar (.i64
+        ((pairView inRef).word caller 8 + (pairView inRef).word caller 0))]) := by
+  have found : ([storeThenRereadCallerRef] : CIL.Program)[0]? = some storeThenRereadCallerRef := rfl
+  have _ := homes
+  have _ := formed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, setup]
+  rfl
+
+#print axioms direct_enterFrame_store_then_reread_caller_reference
+
+/-- Synthetic `Unsafe.Add<Vector256<ulong>>` call reference for symbolic static table indexing. -/
+private def unsafeAddVec256Ref : CIL.Extraction.MethodRef := {
+  owner := CIL.Extraction.unsafeOwner
+  name := name!"Add"
+  hasThis := false
+  genericArity := 1
+  methodArguments := [vector256UInt64]
+  parameters := [.byref vector256UInt64, .primitive .int32]
+  returnType := .byref vector256UInt64 }
+
+/-- Consumer-style symbolic table row address lemma requiring `m.WellFormed` and the 512-byte
+    table read produced by the lookup getter. -/
+private theorem table_row_add {m : Memory} {r : Reference} {idx : BitVec 32}
+    (formed : m.WellFormed) (loaded : read m r 512 1 = .ok cascadeTable512)
+    (bound : idx.toNat < 16) :
+    add m r 32 (BitVec.ofInt 64 idx.toInt) =
+      .ok { r with offset := r.offset + 32 * idx.toNat } := by
+  have hNonNeg : idx.toNat < 2 ^ 31 := by omega
+  have hInt : idx.toInt = (idx.toNat : Int) := by
+    rw [BitVec.toInt_eq_toNat_cond]
+    simp [show 2 * idx.toNat < 2 ^ 32 by omega]
+  have hCast : BitVec.ofInt 64 idx.toInt = BitVec.ofNat 64 idx.toNat := by
+    rw [hInt]
+    rfl
+  rw [hCast]
+  simpa using add_slice_of_read formed loaded 32 idx.toNat (by decide) (by omega)
+
+#print axioms table_row_add
+
+/-- Consumer-style symbolic table row vector load lemma requiring `m.WellFormed` and the 512-byte
+    table read produced by the lookup getter. -/
+private theorem table_row_load {m : Memory} {r : Reference} {idx : BitVec 32}
+    (formed : m.WellFormed) (loaded : read m r 512 1 = .ok cascadeTable512)
+    (bound : idx.toNat < 16) :
+    loadValue m (.address { r with offset := r.offset + 32 * idx.toNat }) 32 false =
+      .ok (.v256 (BitVec.ofNat 256
+        (byteNumber ((cascadeTable512.drop (32 * idx.toNat)).take 32)))) := by
+  have slice := read_slice_bytes formed loaded (32 * idx.toNat) 32 (by decide) (by omega)
+  have loadedVal := loadValue_of_read (width := 32) (by decide) slice
+  simpa [numericOfWidth, decode_vector256] using loadedVal
+
+#print axioms table_row_load
+
+@[cil_code] private def getterThenSymbolicTableLoad : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .call getBroadcastLookupRef {},
+    .call byteGetRef {},
+    .ldarg 1,
+    .call unsafeAddVec256Ref {},
+    .ldobj vector256UInt64,
+    .stloc 0,
+    .ldloc 0,
+    .ret]
+  locals := [.v256 0], localKinds := [.vector256], returnsValue := true
+  links := [(0, .direct 1)] }
+
+/-- After a static lookup getter in snapshot mode, a symbolic `Unsafe.Add<Vector256<ulong>>` and
+    `ldobj` driven by consumer lemmas requiring `m.WellFormed` see the post-getter `WellFormed`
+    automatically and continue through `stloc`, `ldloc`, and `ret` in one walk (#734). -/
+theorem lookup_getter_then_symbolic_unsafeAdd_ldobj_stloc_in_one_walk
+    (caller entered : Memory) (inRef h0 : Reference) (idx : BitVec 32)
+    (bound : idx.toNat < 16)
+    (cond : CallingCond [rva512Descriptor] caller [wideView inRef] [])
+    (checked : EntryChecked getterThenSymbolicTableLoad
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ caller entered
+      [.vector256] [.bytes .vector256 h0])
+    (hLookup : (lookup512Contract [rva512Descriptor]).Holds
+      [getterThenSymbolicTableLoad, rva512SpanGetter] 1) :
+    WP (Execution (fun fuel => run [getterThenSymbolicTableLoad, rva512SpanGetter] fuel 0 0
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256
+        (byteNumber ((cascadeTable512.drop (32 * idx.toNat)).take 32))))]) := by
+  have _ := cond
+  have _ := checked
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
+    [hLookup, table_row_add, table_row_load, bound]
+  rfl
+
+#print axioms lookup_getter_then_symbolic_unsafeAdd_ldobj_stloc_in_one_walk
+
+/-- Bundled table-row rewrite rules passed through dotted field projections (`rules.add`,
+    `rules.load`), which Lean parses as identifiers requiring elaboration in
+    `factsMentionWellFormed`. -/
+private structure RowRules : Prop where
+  add : type_of% @table_row_add
+  load : type_of% @table_row_load
+
+/-- Passing `Memory.WellFormed`-guarded rewrite rules via unparenthesized structure field
+    projections (`rules.add`, `rules.load`) still supplies the post-getter `WellFormed` proof
+    and steps through `Unsafe.Add`, `ldobj`, `stloc`, `ldloc`, and `ret` (#734). -/
+theorem lookup_getter_then_projected_row_rules_in_one_walk
+    (caller entered : Memory) (inRef h0 : Reference) (idx : BitVec 32)
+    (bound : idx.toNat < 16) (rules : RowRules)
+    (cond : CallingCond [rva512Descriptor] caller [wideView inRef] [])
+    (checked : EntryChecked getterThenSymbolicTableLoad
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ caller entered
+      [.vector256] [.bytes .vector256 h0])
+    (hLookup : (lookup512Contract [rva512Descriptor]).Holds
+      [getterThenSymbolicTableLoad, rva512SpanGetter] 1) :
+    WP (Execution (fun fuel => run [getterThenSymbolicTableLoad, rva512SpanGetter] fuel 0 0
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256
+        (byteNumber ((cascadeTable512.drop (32 * idx.toNat)).take 32))))]) := by
+  have _ := cond
+  have _ := checked
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
+    [hLookup, rules.add, rules.load, bound]
+  rfl
+
+#print axioms lookup_getter_then_projected_row_rules_in_one_walk
+
+/-- Resuming a snapshot walk after a composed getter call using the pre-call snapshot identifier
+    adopts the carried post-call `LocalSnapshots` hypothesis at the active memory and completes
+    the subsequent vector `stloc` through `ret` (#734). -/
+theorem resume_snapshot_walk_after_call_uses_carried_snapshots_for_stloc
+    (caller entered : Memory) (inRef h0 : Reference) (idx : BitVec 32)
+    (bound : idx.toNat < 16)
+    (cond : CallingCond [rva512Descriptor] caller [wideView inRef] [])
+    (checked : EntryChecked getterThenSymbolicTableLoad
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ caller entered
+      [.vector256] [.bytes .vector256 h0])
+    (hLookup : (lookup512Contract [rva512Descriptor]).Holds
+      [getterThenSymbolicTableLoad, rva512SpanGetter] 1) :
+    WP (Execution (fun fuel => run [getterThenSymbolicTableLoad, rva512SpanGetter] fuel 0 0
+      [.reference (.address inRef), .scalar (.i32 idx)]
+      ⟨0, [.bytes .vector256 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v256 (BitVec.ofNat 256
+        (byteNumber ((cascadeTable512.drop (32 * idx.toNat)).take 32))))]) := by
+  have _ := cond
+  have _ := checked
+  have initSnap := LocalSnapshots.empty entered [.bytes .vector256 h0]
+  cil_contract_steps (snapshots := initSnap) 2 [hLookup]
+  cil_contract_steps (snapshots := initSnap) [table_row_add, table_row_load, bound]
+  rfl
+
+#print axioms resume_snapshot_walk_after_call_uses_carried_snapshots_for_stloc
+
+private def storeProductRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Kernel" .classType
+  name := name!"StoreProduct"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64), .primitive .uint64, .primitive .uint64]
+  returnType := .void }
+
+/-- External/caller-output store helper matching a multiply kernel's terminal `StoreProduct` call
+    whose footprint lies below the caller's local-home boundary. -/
+private def storeProductContract : MethodContract (Reference × CIL.W64 × CIL.W64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2.1), .scalar (.i64 input.2.2)]
+  results _ := []
+  pre input m := ValidCall m [] [wideView input.1]
+  footprint input := [(input.1, 32)]
+  post input _ after _ :=
+    read after input.1 8 1 = .ok (numberBytes input.2.1.toNat 8)
+
+@[cil_code] private def kernelWithPureCallThenStoreProduct : CIL.Method := {
+  code := [
+    .ldarg 1, .stloc 0,
+    .ldloc 0, .call pureAddOneRef {}, .stloc 1,
+    .ldarg 0, .ldloc 0, .ldloc 1, .call storeProductRef {},
+    .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.word64, .word64], returnsValue := false
+  links := [(3, .direct 1), (8, .direct 2)] }
+
+/-- On a caller-output call (Case 2 in `carrySnapshotsAcrossCall`), `CompleteWritableHomes` at the
+    pre-call memory (`storedLocal_1`) stays in scope alongside the post-call copy (`called_1`),
+    while earlier walk memories before an empty-footprint helper call (`storedLocal`) are still
+    cleared (#735). -/
+theorem caller_output_call_retains_pre_call_complete_writable_homes
+    (caller entered : Memory) (outRef h0 h1 : Reference) (x : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (setup : enterFrame kernelWithPureCallThenStoreProduct
+      [.reference (.address outRef), .scalar (.i64 x)] caller =
+      .ok (⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩,
+        entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity
+      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1])
+    (formed : entered.WellFormed)
+    (hPure : pureAddOneContract.Holds
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] 1)
+    (hStore : storeProductContract.Holds
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => run
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] fuel 0 0
+      [.reference (.address outRef), .scalar (.i64 x)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+      [] entered))
+      (fun result => result.2 = [] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid
+  have _ := setup
+  have _ := homes
+  have _ := formed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, hStore]
+  have preStoreHomes : CompleteWritableHomes storedLocal_1 caller.nextIdentity
+      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption
+  have _postStoreHomes : CompleteWritableHomes called_1 caller.nextIdentity
+      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption
+  fail_if_success (
+    have _cleared : CompleteWritableHomes storedLocal caller.nextIdentity
+      [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1] := by assumption)
+  have h0Fresh := preStoreHomes.writable.home_bound 0 .word64 h0 rfl
+  have h1Fresh := preStoreHomes.writable.home_bound 1 .word64 h1 rfl
+  have outOld : outRef.allocation < caller.nextIdentity :=
+    valid.wellFormed.access_bound (valid.writable (wideView outRef) (by simp))
+  have leftBelow := leaveFrame_preserves_memory_below
+    ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+    called_1 caller.nextIdentity (by
+      intro id mem
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+      rcases mem with rfl | rfl <;> assumption)
+  exact ⟨rfl, (leftBelow.read outRef outOld 8 1).trans call_1.post⟩
+
+#print axioms caller_output_call_retains_pre_call_complete_writable_homes
+
+/-- Reducible abbreviation for a contract's abstract `List Value` result stack. -/
+private abbrev ResultStack := List Value
+
+/-- Contract returning an abstract `ResultStack` abbreviation fixed by a `CallResult.post`
+    conjunction equality. -/
+private def resultStackContract : MethodContract CIL.W64 ResultStack where
+  args x := [.scalar (.i64 x)]
+  results out := out
+  pre _ _ := True
+  footprint _ := []
+  post x _ _ out := True ∧ out = [.scalar (.i64 (x + 2))]
+
+@[cil_code] private def callListResultThenStloc : CIL.Method := {
+  code := [.ldarg 0, .call listResultRef {}, .stloc 0, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- A byte-backed `stloc` immediately after a composed call whose `ResultStack` (`List Value`
+    abbreviation) output is fixed by a conjunction equality in `CallResult.post` rewrites the
+    abstract output before storing, introducing `storedLocal`, `localBelow`, and `localWrite`
+    and reaching `ret` (#736). -/
+theorem snapshot_stloc_after_call_substitutes_list_value_post
+    (caller entered : Memory) (h0 : Reference) (x : CIL.W64)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : entered.WellFormed)
+    (hList : resultStackContract.Holds [callListResultThenStloc, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callListResultThenStloc, stubCallee] fuel 0 0
+      [.scalar (.i64 x)] ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 (x + 2))]) := by
+  have _ := homes
+  have _ := formed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hList]
+  have _ := storedLocal
+  have _ := localBelow
+  have _ := localWrite
+  rfl
+
+#print axioms snapshot_stloc_after_call_substitutes_list_value_post
+
 end Tests.ContractDischarge

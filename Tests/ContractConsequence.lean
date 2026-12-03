@@ -14,7 +14,7 @@ import Tests.Support
     in b)` forwarding to it with a zeroed local as `a`, `IsZero(v)` with its forwarders
     `IsZeroForward(v)`, `IsZeroIgnoring(v, unused)` and `IsZeroSecond(unused, w)`, and
     `IsSet(bool)` with its forwarder `IsSetForward(bool)`. -/
-namespace Extracted
+namespace Tests.ContractConsequence.Extracted
 
 open CIL
 
@@ -127,7 +127,7 @@ def signatures : List String :=
     method10Signature, method11Signature, method12Signature, method13Signature,
     method14Signature]
 
-end Extracted
+end Tests.ContractConsequence.Extracted
 
 namespace Tests.ContractConsequence
 

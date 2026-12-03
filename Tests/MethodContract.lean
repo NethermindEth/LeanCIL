@@ -11,7 +11,7 @@ import Tests.WordFields
 
 /-! A synthetic extraction with the bodies the C# fixture compiles to:
     `Root(ref r, in b) { AddTo(in r, in b, out r); r = Mix(r, b); }`. -/
-namespace Extracted
+namespace Tests.MethodContract.Extracted
 
 open CIL
 
@@ -29,7 +29,7 @@ def method2Signature : String := "System.Void Contracts.Calls::AddTo(System.UInt
 @[cil_code] def program : Program := [method0, method1, method2]
 def signatures : List String := [method0Signature, method1Signature, method2Signature]
 
-end Extracted
+end Tests.MethodContract.Extracted
 
 namespace Tests.MethodContract
 open Tests.WordFields
