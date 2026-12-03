@@ -218,10 +218,10 @@ theorem write_preserves_form {m result : Memory} {r q : Reference}
 #print axioms write_preserves_form
 
 /-- Writing the upper slice at `base.offset + left` preserves the lower `left` bytes and
-    composes into a full `left + right` read at `base`. -/
+    composes into a full `left + right` read at `base` in well-formed memory. -/
 theorem read_after_high_write {mBefore mAfter : Memory} {base : Reference}
-    {left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
-    (covered : access mAfter base (left + right) 1 writing = .ok ())
+    {left right : Nat} {first second : List (BitVec 8)}
+    (wellFormed : mAfter.WellFormed)
     (low : read mBefore base left 1 = .ok first)
     (wHigh : write mBefore { base with offset := base.offset + left } second 1 = .ok mAfter)
     (highLen : second.length = right) :
@@ -231,13 +231,13 @@ theorem read_after_high_write {mBefore mAfter : Memory} {base : Reference}
     write_preserves_disjoint_read wHigh low (Or.inr (Or.inl (Nat.le_refl _)))
   have highRead : read mAfter { base with offset := base.offset + left } right 1 = .ok second := by
     simpa only [highLen] using write_readback _ _ _ _ _ wHigh
-  exact ⟨lowKept, read_append covered lowKept highRead⟩
+  exact ⟨lowKept, read_append_of_wellFormed wellFormed lowKept highRead⟩
 
 /-- Writing the lower `left` bytes at `base` followed by the upper `right` bytes at
     `base.offset + left` yields both the lower read and the combined `left + right` read. -/
 theorem read_after_two_writes {m0 m1 m2 : Memory} {base : Reference}
-    {left right : Nat} {writing : Bool} {first second : List (BitVec 8)}
-    (covered : access m2 base (left + right) 1 writing = .ok ())
+    {left right : Nat} {first second : List (BitVec 8)}
+    (wellFormed : m2.WellFormed)
     (wLow : write m0 base first 1 = .ok m1) (lowLen : first.length = left)
     (wHigh : write m1 { base with offset := base.offset + left } second 1 = .ok m2)
     (highLen : second.length = right) :
@@ -245,7 +245,7 @@ theorem read_after_two_writes {m0 m1 m2 : Memory} {base : Reference}
       read m2 base (left + right) 1 = .ok (first ++ second) := by
   have lowRead : read m1 base left 1 = .ok first := by
     simpa only [lowLen] using write_readback _ _ _ _ _ wLow
-  exact read_after_high_write covered lowRead wHigh highLen
+  exact read_after_high_write wellFormed lowRead wHigh highLen
 
 #print axioms write_views_nextIdentity
 #print axioms write_nextIdentity

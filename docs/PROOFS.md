@@ -76,7 +76,7 @@ input and `site` a `bind_call` name.
 | The same, but stop after exactly `n` steps | `cil_checked_steps n [facts]` | [Stepping](PROOFS-STEPPING.md#choose-a-stepping-tactic) |
 | `WP` or `∃ fuel` success, with calls through contracts | `cil_contract_steps [facts]`, with `n` or `until continuation` to stop early | [Contract stepping](PROOFS-CONTRACTS.md#step-a-caller-through-its-callees) |
 | The path stores or loads numeric locals in symbolic memory | `cil_contract_steps (snapshots := snapshots) [facts]`, `cil_checked_steps (snapshots := snapshots) [facts]` | [Snapshot walks](PROOFS-CONTRACTS.md#walk-local-stores-and-loads-with-snapshots) |
-| Apply one contract at a call and keep its precondition as a goal | `cil_contract_call holds input at site [facts]`; `cil_formed_call` to also receive `FrameInvariants` | [One call](PROOFS-CONTRACTS.md#apply-a-contract-at-one-call) |
+| Apply one contract at a call (auto-discharging derivable preconditions) | `cil_contract_call holds input at site [facts]`; `cil_formed_call` to also receive `FrameInvariants` | [One call](PROOFS-CONTRACTS.md#apply-a-contract-at-one-call) |
 | Keep the callee's `InvocationCertificate` | `cil_certified_call`, `cil_contract_certified_call` | [One call](PROOFS-CONTRACTS.md#apply-a-contract-at-one-call) |
 | A `newobj` of a struct with a constructor contract | `cil_contract_construct holds constructs input [facts]` | [Struct construction](PROOFS-CONTRACTS.md#construct-structs-through-contracts) |
 | A `Raises` goal | `cil_raise_steps [facts]` | [Outcomes](PROOFS-CONTRACTS.md#name-exceptional-outcomes) |

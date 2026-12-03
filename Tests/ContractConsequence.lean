@@ -326,7 +326,6 @@ theorem sum_holds (addHolds : addPublic.Holds Extracted.program addTo) : sumCont
   have fr := access_reference_valid _ _ _ _ _ writable
   cil_contract_steps [fa, fb, fr]
   cil_contract_call addHolds ⟨a, b, res, region, x, y⟩ at addSite [fa, fb, fr]
-  · exact ⟨formed, ⟨readA, readB, writable⟩, apart, within⟩
   intro m1 out call
   obtain ⟨rfl, readRes, readA1⟩ := call.post
   cil_contract_steps []

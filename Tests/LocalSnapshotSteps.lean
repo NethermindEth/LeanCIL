@@ -1156,7 +1156,7 @@ theorem chained_two_home_calls_in_snapshot_mode (memory : Memory)
   have inBound : inRef.allocation < memory.nextIdentity :=
     valid.input_bound (input := pair inRef) (by simp)
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
-  exact ⟨rfl, valid, callerRead⟩
+  exact ⟨rfl, by assumption, callerRead⟩
 
 #print axioms chained_two_home_calls_in_snapshot_mode
 
@@ -1210,7 +1210,7 @@ theorem four_vector_homes_call_in_snapshot_mode (memory : Memory) (h0 h1 h2 h3 o
       (fun result => result.2 = [.scalar (.v256 v3)] ∧ ValidCall result.1 [] [pair outRef]) := by
   have formed := valid.wellFormed
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
-  exact ⟨rfl, valid⟩
+  exact ⟨rfl, by assumption⟩
 
 #print axioms four_vector_homes_call_in_snapshot_mode
 
@@ -1265,7 +1265,7 @@ theorem ghost_snapshot_precondition_and_caller_read (memory : Memory)
     valid.input_bound (input := pair inRef) (by simp)
   have inFormed : form memory inRef = .ok inRef := read_reference_valid _ _ _ _ _ inRead
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper, inRead, inFormed]
-  exact ⟨rfl, valid⟩
+  exact ⟨rfl, by assumption⟩
 
 #print axioms ghost_snapshot_precondition_and_caller_read
 
@@ -2407,7 +2407,8 @@ theorem empty_footprint_call_carries_entered_validCall
       ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
       (fun result => result.2 = [.scalar (.i64 carry)]) := by
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hPure, carryIn]
-  have _ : ValidCall called [pair inRef] [] := validIn
+  have _ : ValidCall entered [pair inRef] [] := validIn
+  have _ : ValidCall called [pair inRef] [] := by assumption
   rfl
 
 #print axioms empty_footprint_call_carries_entered_validCall
@@ -2446,7 +2447,6 @@ theorem cil_contract_call_discovers_loopFrame_wellFormed_and_form (caller entere
       [.reference (.address h0)] entered))
       (fun result => result.2 = []) := by
   cil_contract_call hHelper h0 []
-  · exact ⟨context.wellFormed, WritableHomes.writable_at context.homes (index := 0) rfl⟩
   intro _ _ _
   cil_contract_steps []
   rfl

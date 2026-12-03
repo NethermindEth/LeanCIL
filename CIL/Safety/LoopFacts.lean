@@ -407,6 +407,60 @@ structure LoopFacts where
 def LoopFacts.all (facts : LoopFacts) : Array Lean.Syntax.Term :=
   facts.core ++ facts.addresses ++ facts.fields ++ facts.cases ++ facts.references
 
+open Lean in
+/-- Return every field name of non-CIL structure `structName` whose projection returns one of
+    `targetHeads`, inspected purely from the environment without elaboration. -/
+def findStructFieldsByHeads (env : Environment) (structName : Name) (targetHeads : Array Name) :
+    Array Name :=
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then #[]
+  else match getStructureInfo? env structName with
+    | none => #[]
+    | some info =>
+      info.fieldNames.filter fun fieldName =>
+        match env.find? (structName ++ fieldName) with
+        | some cinfo =>
+          let rec body : Expr → Expr
+            | .forallE _ _ b _ => body b
+            | .mdata _ e => body e
+            | e => e
+          match (body cinfo.type).getAppFn.constName? with
+          | some head => targetHeads.contains head
+          | none => false
+        | none => false
+
+open Lean in
+/-- Return the first field name of non-CIL structure `structName` whose projection returns
+    `targetHead`, inspected purely from the environment without elaboration. -/
+def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : Option Name :=
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then none
+  else match getStructureInfo? env structName with
+    | none => none
+    | some info =>
+      info.fieldNames.find? fun fieldName =>
+        match env.find? (structName ++ fieldName) with
+        | some cinfo =>
+          let rec body : Expr → Expr
+            | .forallE _ _ b _ => body b
+            | .mdata _ e => body e
+            | e => e
+          (body cinfo.type).getAppFn.isConstOf targetHead
+        | none => false
+
+open Lean Meta in
+/-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and
+    `false` immediately on distinct non-let free variables, falling back to `isDefEq` only when
+    needed. -/
+def exprMemEq (a b : Expr) : MetaM Bool := do
+  if a == b then return true
+  let a := a.consumeMData
+  let b := b.consumeMData
+  if a == b then return true
+  if a.isFVar && b.isFVar then
+    let lctx ← getLCtx
+    if let (some da, some db) := (lctx.find? a.fvarId!, lctx.find? b.fvarId!) then
+      if !da.isLet && !db.isLet then return false
+  withNewMCtxDepth (isDefEq a b)
+
 open Lean Elab Tactic Meta in
 /-- `facts`, followed by the facts a loop proof's context determines, each at most once:
     * the declarations in scope with `cil_loop_unfold` that `reachableLoopUnfolds` finds from
@@ -443,18 +497,16 @@ open Lean Elab Tactic Meta in
 def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     TacticM LoopFacts := withMainContext do
   let context ← getLCtx
+  let env ← getEnv
   -- Most straight-line goals hold no object evidence, and step with the facts as given.
   if evidenceOnly then
-    let env ← getEnv
     let stated ← context.anyM fun declaration => do
       let type := (← instantiateMVars declaration.type).consumeMData
       if !(objectEvidenceIn type).isEmpty || type.isAppOfArity `CIL.Safety.ValidCall 3 then
         return true
       if let .const structName _ := type.getAppFn then
-        if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-          if let some info := getStructureInfo? env structName then
-            if info.fieldNames.contains `valid then
-              return true
+        if (findStructFieldByHead? env structName `CIL.Safety.ValidCall).isSome then
+          return true
       return false
     unless stated do return { core := facts }
   let explicitName? (fact : Term) : TacticM (Option Lean.Name) := do
@@ -539,13 +591,29 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
         reached := reached ++ variables #[type]
         let memories ← loopFactMemories type
         live := live.map (· ++ asTerms (variables #[type]) ++ memories)
-  for (name, fact, type) in typed do
+  -- Pre-record explicit named hypotheses into `live`, `reached`, `known`, and `constants`, and
+  -- index `WellFormed` proofs by target memory so `ValidCall` transport filters to live targets
+  -- in O(1) without scanning dead historical memories.
+  for (name, _, type) in typed do
     if explicitNames.contains name then
       reached := reached ++ variables #[type]
       let memories ← loopFactMemories type
       live := live.map (· ++ asTerms (variables #[type]) ++ memories)
       known := known.push type
       constants := constants ++ type.getUsedConstants
+  let mut formedByMem : Std.HashMap Expr Term := {}
+  for (_, fTerm, fType) in typed do
+    if fType.isAppOfArity ``Memory.WellFormed 1 then
+      if let some m := lastArgument? fType then
+        unless formedByMem.contains m do
+          formedByMem := formedByMem.insert m fTerm
+  let mut validCallEntries : Array (Term × Expr × Expr × Expr × Expr) := #[]
+  let mut coveredValidTargets : Array (Expr × Expr × Expr) := #[]
+  let hasCoveredTarget (covered : Array (Expr × Expr × Expr)) (m ins outs : Expr) : Bool :=
+    covered.any fun (cm, ci, co) => cm == m && ci == ins && co == outs
+  for (name, fact, type) in typed do
+    if explicitNames.contains name then
+      pure ()
     else if evidenceOnly then
       if let some (_, lhs, _) := type.eq? then
         if lhs.isAppOf ``CIL.Safety.loadSlot then
@@ -557,111 +625,29 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       candidates := candidates.push (.anonymous, fact, subject, memories, produced)
     else if ← isCaseDisequality type then
       candidates := candidates.push (`caseSplit, fact, variables #[type], #[], #[])
-    -- Collect `ValidCall` directly or from a consumer `Prop` structure's `.valid` field.
+    -- Collect `ValidCall` directly or from a consumer `Prop` structure field returning `ValidCall`.
     let validCallEntry? : Option (Term × Expr) ← do
       if type.isAppOfArity `CIL.Safety.ValidCall 3 then
         pure (some (fact, type))
       else if let .const structName _ := type.getAppFn then
-        if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-          if let some info := getStructureInfo? (← getEnv) structName then
-            if info.fieldNames.contains `valid then
-              try
-                let factExpr ← Term.elabTerm fact none
-                let proj ← mkProjection factExpr `valid
-                let pType := (← instantiateMVars (← inferType proj)).consumeMData
-                if pType.isAppOfArity `CIL.Safety.ValidCall 3 then
-                  pure (some (← Term.exprToSyntax proj, pType))
-                else pure none
-              catch _ => pure none
+        if let some fieldName := findStructFieldByHead? env structName `CIL.Safety.ValidCall then
+          try
+            let factExpr ← Term.elabTerm fact none
+            let proj ← mkProjection factExpr fieldName
+            let pType := (← instantiateMVars (← inferType proj)).consumeMData
+            if pType.isAppOfArity `CIL.Safety.ValidCall 3 then
+              pure (some (← Term.exprToSyntax proj, pType))
             else pure none
-          else pure none
+          catch _ => pure none
         else pure none
       else pure none
     if let some (validFact, validType) := validCallEntry? then
-      let some #[memory, inputs, outputs] := argumentsOf? validType `CIL.Safety.ValidCall 3
-        | pure ()
-      for (base, derived, view) in ← validCallArgumentFacts validFact validType do
-        candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
-      -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`,
-      -- `EntryMemory`, `Checked.entryMemory`, or direct `enterFrame`), requiring the
-      -- `memory.nextIdentity` watermark and deduplicating per target memory so `enterFrame`
-      -- does not duplicate an existing `MemoryBelow` edge with the same guarantee.
-      if (← getEnv).contains `CIL.Safety.ValidCall.input_formed_after_below then
-        let expectedWatermark := mkApp (mkConst ``Memory.nextIdentity) memory
-        let mut belowProofs : Array (Term × Expr × Option Term) := #[]
-        let pushBelow (arr : Array (Term × Expr × Option Term))
-            (entry : Term × Expr × Option Term) : Array (Term × Expr × Option Term) :=
-          if arr.any (fun (_, after, _) => after == entry.2.1) then arr else arr.push entry
-        for (_, otherTerm, otherType) in typed do
-          if let some #[watermark, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
-            if before == memory && (watermark == expectedWatermark ||
-                (← withNewMCtxDepth (isDefEq watermark expectedWatermark))) then
-              let formed? := typed.findSome? fun (_, fTerm, fType) =>
-                if fType.isAppOfArity ``Memory.WellFormed 1 &&
-                    lastArgument? fType == some after then
-                  some fTerm
-                else none
-              belowProofs := pushBelow belowProofs (otherTerm, after, formed?)
-          else if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
-            if before == memory then
-              belowProofs := pushBelow belowProofs (← `(($otherTerm).kept), after,
-                some (← `(($otherTerm).wellFormed)))
-          else if let .const sName _ := otherType.getAppFn then
-            if sName.getRoot != `CIL && sName != ``Eq && sName != ``And then
-              if let some info := getStructureInfo? (← getEnv) sName then
-                if info.fieldNames.contains `entryMemory then
-                  try
-                    let oExpr ← Term.elabTerm otherTerm none
-                    let eProj ← mkProjection oExpr `entryMemory
-                    let eType := (← instantiateMVars (← inferType eProj)).consumeMData
-                    if let some #[before, after] :=
-                        argumentsOf? eType `CIL.Safety.EntryMemory 2 then
-                      if before == memory then
-                        let keptExpr ← mkAppM `CIL.Safety.EntryMemory.kept #[eProj]
-                        let wfExpr ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[eProj]
-                        belowProofs := pushBelow belowProofs (← Term.exprToSyntax keptExpr, after,
-                          some (← Term.exprToSyntax wfExpr))
-                  catch _ => pure ()
-        if (← getEnv).contains `CIL.Safety.enterFrame_preserves_caller_memory then
-          for (_, otherTerm, otherType) in typed do
-            if let some (_, elhs, erhs) := otherType.eq? then
-              if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
-                if before == memory then
-                  if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
-                    if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
-                      unless belowProofs.any (fun (_, a, _) => a == after) do
-                        let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
-                          _ _ _ _ _ $otherTerm)
-                        let formed? := typed.findSome? fun (_, fTerm, fType) =>
-                          if fType.isAppOfArity ``Memory.WellFormed 1 &&
-                              lastArgument? fType == some after then
-                            some fTerm
-                          else none
-                        belowProofs := belowProofs.push (keptTerm, after, formed?)
-        for (belowTerm, after, formed?) in belowProofs do
-          if let some formedTerm := formed? then
-            if (← getEnv).contains `CIL.Safety.ValidCall.input_word_step_after_below then
-              for (position, view) in ← listEntries inputs do
-                let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
-                let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
-                candidates := candidates.push (`argumentRead,
-                  Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
-                    #[validFact, belowTerm, formedTerm, viewTerm, member],
-                  variables #[view], #[after], #[])
-          for (position, view) in ← listEntries inputs do
-            let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
-            let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
-            candidates := candidates.push (`argumentForm,
-              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed_after_below)
-                #[validFact, belowTerm, viewTerm, member],
-              variables #[view], #[after], #[])
-          for (position, view) in ← listEntries outputs do
-            let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
-            let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
-            candidates := candidates.push (`argumentForm,
-              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_formed_after_below)
-                #[validFact, belowTerm, viewTerm, member],
-              variables #[view], #[after], #[])
+      if let some #[memory, inputs, outputs] := argumentsOf? validType `CIL.Safety.ValidCall 3 then
+        validCallEntries := validCallEntries.push (validFact, validType, memory, inputs, outputs)
+        if isLive memory && !hasCoveredTarget coveredValidTargets memory inputs outputs then
+          coveredValidTargets := coveredValidTargets.push (memory, inputs, outputs)
+          for (base, derived, view) in ← validCallArgumentFacts validFact validType do
+            candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
     for (side, evidence, stated) in objectEvidenceIn type do
       -- A straight-line goal names the object but not each memory its steps pass through.
       let some memory := argument? stated evidence.memory | continue
@@ -831,6 +817,95 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           candidates := candidates.push (`frameLeave,
             applied `LoopFrame.leave_kept #[setupTerm, fact], variables #[frameMemory], #[],
             #[])
+  -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`, `EntryMemory`,
+  -- `Checked.entryMemory`, or direct `enterFrame`) only to live memories that do not already have
+  -- a direct `ValidCall` for the same `(inputs, outputs)` views.
+  if env.contains `CIL.Safety.ValidCall.input_formed_after_below then
+    for (validFact, _, memory, inputs, outputs) in validCallEntries do
+      let expectedWatermark := mkApp (mkConst ``Memory.nextIdentity) memory
+      let mut belowProofs : Array (Term × Expr × Option Term) := #[]
+      let pushBelow (arr : Array (Term × Expr × Option Term))
+          (entry : Term × Expr × Option Term) : Array (Term × Expr × Option Term) :=
+        if hasCoveredTarget coveredValidTargets entry.2.1 inputs outputs ||
+            arr.any (fun (_, after, _) => after == entry.2.1) then
+          arr
+        else arr.push entry
+      for (_, otherTerm, otherType) in typed do
+        if let some #[watermark, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
+          if before == memory && isLive after &&
+              !hasCoveredTarget coveredValidTargets after inputs outputs then
+            let wmOk ← do
+              if watermark == expectedWatermark then pure true
+              else
+                let wC := watermark.consumeMData
+                if wC.rawNatLit?.isSome || wC.isConstOf ``Nat.zero ||
+                    wC.isAppOf ``OfNat.ofNat then pure false
+                else if let some #[wmMem] := argumentsOf? wC ``Memory.nextIdentity 1 then
+                  exprMemEq wmMem memory
+                else withNewMCtxDepth (isDefEq watermark expectedWatermark)
+            if wmOk then
+              belowProofs := pushBelow belowProofs (otherTerm, after, formedByMem[after]?)
+        else if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
+          if before == memory && isLive after &&
+              !hasCoveredTarget coveredValidTargets after inputs outputs then
+            belowProofs := pushBelow belowProofs (← `(($otherTerm).kept), after,
+              some (← `(($otherTerm).wellFormed)))
+        else if let .const sName _ := otherType.getAppFn then
+          if let some fieldName := findStructFieldByHead? env sName `CIL.Safety.EntryMemory then
+            try
+              let oExpr ← Term.elabTerm otherTerm none
+              let eProj ← mkProjection oExpr fieldName
+              let eType := (← instantiateMVars (← inferType eProj)).consumeMData
+              if let some #[before, after] :=
+                  argumentsOf? eType `CIL.Safety.EntryMemory 2 then
+                if before == memory && isLive after &&
+                    !hasCoveredTarget coveredValidTargets after inputs outputs then
+                  let keptExpr ← mkAppM `CIL.Safety.EntryMemory.kept #[eProj]
+                  let wfExpr ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[eProj]
+                  belowProofs := pushBelow belowProofs (← Term.exprToSyntax keptExpr, after,
+                    some (← Term.exprToSyntax wfExpr))
+            catch _ => pure ()
+      if env.contains `CIL.Safety.enterFrame_preserves_caller_memory then
+        for (_, otherTerm, otherType) in typed do
+          if let some (_, elhs, erhs) := otherType.eq? then
+            if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
+              if before == memory then
+                if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
+                  if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                    if isLive after &&
+                        !hasCoveredTarget coveredValidTargets after inputs outputs &&
+                        !belowProofs.any (fun (_, a, _) => a == after) then
+                      let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
+                        _ _ _ _ _ $otherTerm)
+                      belowProofs := belowProofs.push (keptTerm, after, formedByMem[after]?)
+      if !belowProofs.isEmpty then
+        let inputViewTerms ← (← listEntries inputs).mapM fun (position, view) => do
+          let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+          let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
+          return (viewTerm, member, variables #[view])
+        let outputViewTerms ← (← listEntries outputs).mapM fun (position, view) => do
+          let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
+          let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
+          return (viewTerm, member, variables #[view])
+        for (belowTerm, after, formed?) in belowProofs do
+          coveredValidTargets := coveredValidTargets.push (after, inputs, outputs)
+          if let some formedTerm := formed? then
+            if env.contains `CIL.Safety.ValidCall.input_word_step_after_below then
+              for (viewTerm, member, viewVars) in inputViewTerms do
+                candidates := candidates.push (`argumentRead,
+                  Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
+                    #[validFact, belowTerm, formedTerm, viewTerm, member],
+                  viewVars, #[after], #[])
+          for (viewTerm, member, viewVars) in inputViewTerms do
+            candidates := candidates.push (`argumentForm,
+              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed_after_below)
+                #[validFact, belowTerm, viewTerm, member],
+              viewVars, #[after], #[])
+          for (viewTerm, member, viewVars) in outputViewTerms do
+            candidates := candidates.push (`argumentForm,
+              Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_formed_after_below)
+                #[validFact, belowTerm, viewTerm, member],
+              viewVars, #[after], #[])
   -- Checked loads extend object reachability; unrelated objects and memories stay excluded.
   let direct := reached
   let mut kept : Array Bool := candidates.map fun _ => false

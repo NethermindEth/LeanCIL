@@ -72,8 +72,8 @@ grants read access to what it wrote).
 | Keep a read of older memory that lies wholly outside the footprint | `Confined.read_eq` |
 | Widen to a footprint whose entries enclose this one | `Confined.widen_within` |
 | Confine a write that lies inside one entry | `Confined.write_within` |
-| Compose adjacent low/high half-width writes into full-width `Confined` and `read` | `Confined.two_half_writes`, `numberBytes_bitvec_append` |
-| Replace the upper half after intervening `MemoryBelow` writes while keeping the lower half | `Confined.repair_upper_write` |
+| Compose adjacent low/high half-width writes into full-width `Confined` and `read` (from `WellFormed`) | `Confined.two_half_writes`, `numberBytes_bitvec_append` |
+| Replace the upper half after intervening `MemoryBelow` writes while keeping the lower half (from `WellFormed`) | `Confined.repair_upper_write` |
 | Turn an empty-footprint `MemoryBelow` plus watermark growth into `Confined []` | `Confined.of_memoryBelow` |
 | Keep a checked read of older memory apart from every entry | `Confined.read_apart` |
 | Keep every byte of an allocation no entry names | `Confined.cells_apart` |
@@ -235,8 +235,8 @@ supplied step facts or snapshots about that memory.
 
 #### Facts the contract form carries
 
-After each store it generates or follows, the contract form restates the context's facts about
-the memory written to at the new memory, each under the name it already has:
+After each store it generates or follows, the contract form restates the following facts at the
+new memory when their conditions hold:
 
 | Fact | Condition |
 | --- | --- |
@@ -248,12 +248,14 @@ the memory written to at the new memory, each under the name it already has:
 
 A fact whose condition is not shown stays at the old memory.
 
-Restating `ValidCall`, `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes` and
-`AccessBelow` under their original names — across stores, composed calls, and
-`cil_contract_prepare_allocating` — means that after a walk the hypothesis name (`valid`, `world`,
-and so on) denotes the **latest** memory rather than the entry memory, shadowing the entry-memory
-hypothesis of the same name. If a proof needs facts stated at the entry memory after the walk (such
-as `valid.wellFormed : memory.WellFormed`), bind them before stepping.
+Restating `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes` and `AccessBelow` under
+their original names — across stores and composed calls — means that after a walk those hypothesis
+names (`world`, `homes`, and so on) denote the **latest** memory rather than the entry memory,
+shadowing the entry-memory hypothesis of the same name. Carried `ValidCall` facts use fresh
+inaccessible names across stores and calls so the caller's `valid` hypothesis stays unshadowed
+(note that `cil_contract_prepare_allocating` still restates `valid` and `world` at the entered
+memory). If a proof needs an entry-memory `world` or `homes` fact after a walk, bind it before
+stepping.
 
 A restated fact replaces the fact it restates when that one is stated at a memory the walk
 introduced, the `storedLocal` of an earlier store: the hypothesis the new one shadows is cleared, so
@@ -504,7 +506,7 @@ the call's facts by field. The other tactics add the binders listed.
 
 | Tactic | Goals before the continuation | Continuation also receives |
 | --- | --- | --- |
-| `cil_contract_call holds input at site [facts]` | The precondition | |
+| `cil_contract_call holds input at site [facts]` | The precondition, only if it does not discharge automatically from context and `facts` | |
 | `cil_formed_call holds input at site [facts]` (`run_call_of_contract_formed`) | The precondition and the caller memory's `WellFormed` | The call's `FrameInvariants` from the caller's memory to the callee's final memory |
 | `cil_certified_call certified input [facts]` (`run_call_of_certified`) | The precondition | The callee's `InvocationCertificate` |
 | `cil_contract_certified_call holds input [facts]` (`run_call_of_contract_certified`) | The precondition, the caller memory's `WellFormed` and its static world | The callee's fuel and `InvocationCertificate` |

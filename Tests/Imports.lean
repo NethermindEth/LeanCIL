@@ -108,7 +108,6 @@ theorem root_given : HoldsGiven Extracted.program importsAdd (fun linked => root
   have lb1 := load_word64_of_read readB1
   cil_contract_steps [fr1, fb1, lr1, lb1]
   cil_contract_call mixHolds (x + y, y) at mixSite []
-  · exact formed1
   intro m2 mixed call
   obtain rfl := call.post
   have framed2 := call.framed
