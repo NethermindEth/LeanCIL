@@ -369,8 +369,9 @@ internal static partial class ProofCostReport
             {
                 var stem = Path.GetFileNameWithoutExtension(file);
                 if (nonLibraryScaling.Contains(stem)) continue;
-                if (Imports(File.ReadAllText(file)).Any(import => import == "Extracted" ||
-                    import.StartsWith("Extracted.", StringComparison.Ordinal)))
+                if (Imports(File.ReadAllText(file)).Any(import => import is "Extracted" or "Templates" ||
+                    import.StartsWith("Extracted.", StringComparison.Ordinal) ||
+                    import.StartsWith("Templates.", StringComparison.Ordinal)))
                     continue;
                 expanded.Add("Tests." + stem);
             }

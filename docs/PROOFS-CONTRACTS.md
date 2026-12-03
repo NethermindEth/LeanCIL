@@ -269,12 +269,13 @@ store, and the `localBelow` and `localAccess` of a store state the step from the
 The access a store finds for its own home is read by that store only, and the walk clears it with
 the other facts the store alone uses.
 
-The contract form then prepares its step facts again at `storedLocal`. The carried `ValidCall`
-forms the by-reference arguments and reads their fields there, and the restated reads supply their loads, so
-`.ldarg`, `.ldfld` and memory loads of caller data continue in the same call. After a store, a
-word load through a `ValidCall` is stated at that store's memory, as `view.word storedLocal
-offset`. `ArgumentView.word_below localBelow view old` restates a word at the memory the store
-wrote to, and `ArgumentView.bytes_below` the whole range.
+The contract form then prepares its step facts again at `storedLocal`. When a
+`MemoryBelow caller.nextIdentity` chain connects a caller `ValidCall` to `storedLocal`, carried
+caller-reference facts take precedence over the post-store `ValidCall`, keeping argument word reads
+stated at the caller's memory (`view.word caller offset`). When the frame boundary differs from
+`memory.nextIdentity`, the post-store `ValidCall` forms the arguments and reads words at
+`storedLocal` (`view.word storedLocal offset`), where `ArgumentView.word_below localBelow view old`
+restates a word and `ArgumentView.bytes_below` the whole range.
 
 #### Stop a walk
 
@@ -303,9 +304,19 @@ When a composed call returns a `CallResult` in snapshot mode:
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
-  via `LocalSnapshots.after_confined_below`. An empty footprint (`[]`) also carries `ValidCall`
-  hypotheses at the pre-call memory via `ValidCall.after_confined` and entered `read` hypotheses
-  via `Confined.read_apart`, even when the call memory's watermark differs from the frame boundary.
+  via `LocalSnapshots.after_confined_below`, and retains pre-call `CompleteWritableHomes`,
+  `WritableHomes`, `StaticWorldValid`, `access`, and `form` hypotheses when caller allocations are
+  modified so post-walk proofs can bridge across the call. An empty footprint (`[]`) also carries
+  `ValidCall` hypotheses at the pre-call memory via `ValidCall.after_confined` and entered `read`
+  hypotheses via `Confined.read_apart`, even when the call memory's watermark differs from the
+  frame boundary.
+- Memory and call instructions supply the active memory's `Memory.WellFormed` proof alongside
+  unpacked postcondition facts, so conditional rewrite lemmas requiring `WellFormed` (such as
+  symbolic `Unsafe.Add` table indexing after a lookup getter) fire without manual restatement.
+- Resuming `cil_contract_steps (snapshots := ...)` after a call adopts a carried `LocalSnapshots`
+  hypothesis at the active memory and frame locals when the supplied snapshot names an earlier
+  memory, and a snapshot `stloc` rewrites abstract `CallResult.post` output equalities before
+  storing.
 - `ldloca` of any writable home (stored or never stored) retains its write-access and `form` facts
   across intervening stores and calls, and calls whose stack carries the address of a remembered
   local home offer its checked readback to the callee's precondition (including ghost inputs read

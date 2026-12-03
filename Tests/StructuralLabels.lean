@@ -3,7 +3,7 @@ import CIL.StructuralLabels
 import Tests.Support
 
 /-! A synthetic extraction: `Root` calls `Step` before two loops and again after them. -/
-namespace Extracted
+namespace Tests.StructuralLabels.Extracted
 
 open CIL
 
@@ -19,7 +19,7 @@ def method1 : Method := { code := [.ldarg 0, .ret], locals := [], returnsValue :
 def program : Program := [method0, method1]
 def signatures : List String := [method0Signature, method1Signature]
 
-end Extracted
+end Tests.StructuralLabels.Extracted
 
 namespace Tests.StructuralLabels
 

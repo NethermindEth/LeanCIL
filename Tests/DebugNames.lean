@@ -1,7 +1,7 @@
 import CIL.Embedding.Tactic
 
 /-! Synthetic PDB data: the extractor writes `ExtractedSymbols` only from a matching PDB. -/
-namespace ExtractedSymbols
+namespace Tests.DebugNames.ExtractedSymbols
 
 def locals : List (List (Nat × Nat × Nat × String)) := [
   [],
@@ -11,7 +11,7 @@ def points : List (List (Nat × String × Nat × Nat)) := [
   [],
   [(0, "src/Math.cs", 10, 9), (3, "src/Math.cs", 11, 13), (5, "src/Math.cs", 12, 13)]]
 
-end ExtractedSymbols
+end Tests.DebugNames.ExtractedSymbols
 
 namespace Tests.DebugNames
 

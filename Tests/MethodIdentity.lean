@@ -3,7 +3,7 @@ import CIL.StructuralLabels
 import Tests.Support
 
 /-! A synthetic extraction: `Root` calls two helpers with the same arity, `Right` first. -/
-namespace Extracted
+namespace Tests.MethodIdentity.Extracted
 
 open CIL
 
@@ -28,7 +28,7 @@ def signatures : List String := [method0Signature, method1Signature, method2Sign
 def importSignatures : List String := ["System.Void Library.Adder::AddTo(System.UInt64&,System.UInt64&,System.UInt64&)",
   "System.UInt64 Library.Adder::Twice(System.UInt64)", "System.UInt32 Library.Adder::Twice(System.UInt32)"]
 
-end Extracted
+end Tests.MethodIdentity.Extracted
 
 namespace Tests.MethodIdentity
 

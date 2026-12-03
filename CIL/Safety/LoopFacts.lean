@@ -335,18 +335,76 @@ def rememberedIndices (list : Lean.Expr) (index : Nat := 0) : MetaM (Array Nat) 
   return positions.reverse
 
 open Lean Elab Tactic Meta in
+/-- Return `false` only when `target` is a concrete `run`/`invoke` goal whose method body is a
+    closed `CIL.Method.mk` with a literal instruction list containing no `CIL.Instruction.ldfld`.
+    In that case `ValidCall.input_word_step` / `input_word_step_after_below` (which match only
+    `.ldfld`) can never fire. -/
+private def goalMethodMayHaveLdfld (target : Expr) (facts : Array Term) : TacticM Bool := do
+  let exec? := target.find? fun expr =>
+    expr.isAppOfArity `CIL.Safety.run 8 || expr.isAppOfArity `CIL.Safety.invoke 5
+  let some exec := exec? | return true
+  let args := exec.getAppArgs
+  let program := args[0]!
+  let methodIdx := args[2]!
+  let some methodIndex ← getNatValue? (← whnfR methodIdx) | return true
+  let body? : Option Expr ← do
+    let mut remaining := program.consumeMData
+    let mut located : Option Expr := none
+    for index in [:methodIndex + 1] do
+      if !remaining.isAppOfArity ``List.cons 3 then
+        remaining := (← whnf remaining).consumeMData
+      if let some #[_, head, tail] := argumentsOf? remaining ``List.cons 3 then
+        if index == methodIndex then located := some head
+        else remaining := tail.consumeMData
+      else break
+    if located.isSome then pure located
+    else
+      let lctx ← getLCtx
+      let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+      let mut found : Option Expr := none
+      for fact in facts do
+        if !fact.raw.isIdent then continue
+        let some decl := lctx.findFromUserName? fact.raw.getId | continue
+        if let some (_, lhs, rhs) := (← instantiateMVars decl.type).consumeMData.eq? then
+          if ← withNewMCtxDepth (isDefEq lhs lookup) then
+            if let some #[_, entry] := argumentsOf? (← whnfR rhs) ``Option.some 2 then
+              found := some entry; break
+      pure found
+  let some body := body? | return true
+  let bodyReduced := (← whnf body).consumeMData
+  unless bodyReduced.isAppOf ``CIL.Method.mk && bodyReduced.getAppNumArgs > 1 do return true
+  let env ← getEnv
+  let mut code := bodyReduced.getAppArgs[1]!.consumeMData
+  while true do
+    if !code.isAppOfArity ``List.cons 3 && !code.isAppOfArity ``List.nil 1 then
+      code := (← whnf code).consumeMData
+    if let some #[_, head, tail] := argumentsOf? code ``List.cons 3 then
+      let headOp := (← whnfR head).consumeMData
+      let some constName := headOp.getAppFn.constName? | return true
+      if constName == ``CIL.Instruction.ldfld || !env.isConstructor constName then return true
+      code := tail.consumeMData
+    else if code.isAppOfArity ``List.nil 1 then
+      return false
+    else
+      return true
+  return true
+
+open Lean Elab Tactic Meta in
 /-- Checked argument facts with their source views, shared by entry gathering and write
     continuations. The caller retains memory and reachability filtering. -/
-def validCallArgumentFacts (call : Term) (type : Expr) :
+def validCallArgumentFacts (call : Term) (type : Expr) (includeWordSteps : Bool := true) :
     TacticM (Array (Name × Term × Expr)) := do
   let some #[_, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 | return #[]
   let mut facts := #[]
   for (position, view) in ← listEntries inputs do
     let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
     let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
-    for (base, name) in [(`argumentForm, `CIL.Safety.ValidCall.input_formed),
-        (`argumentRead, `CIL.Safety.ValidCall.input_word_step)] do
-      facts := facts.push (base, Syntax.mkApp (mkCIdent name) #[call, viewTerm, member], view)
+    facts := facts.push (`argumentForm,
+      Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed) #[call, viewTerm, member], view)
+    if includeWordSteps then
+      facts := facts.push (`argumentRead,
+        Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step) #[call, viewTerm, member],
+        view)
   for (position, view) in ← listEntries outputs do
     let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
     let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
@@ -568,8 +626,6 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   let mut candidates :
     Array (Lean.Name × Term × Array FVarId × Array Expr × Array FVarId) := #[]
   let scope ← loopGoalScope target
-  -- Facts at a memory no state holds, nor a kept step produces, describe memory no step reads.
-  let isLive (memory : Expr) : Bool := scope.memories.all (·.contains memory)
   let mut live := scope.memories
   let asTerms (ids : Array FVarId) : Array Expr := ids.map .fvar
   let mut reached := variables scope.parts
@@ -601,6 +657,15 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       live := live.map (· ++ asTerms (variables #[type]) ++ memories)
       known := known.push type
       constants := constants ++ type.getUsedConstants
+  -- Facts at a memory neither the goal nor an explicit fact names describe memory no step reads.
+  -- Before frame entry (`invoke` goals), explicit facts such as `enter.setup` name the entered
+  -- memory; once in `run`, `scope.memories` already holds the active memory and ignores stale
+  -- memories from uncarried explicit facts.
+  let isLive (memory : Expr) : Bool := scope.memories.all (·.contains memory)
+  let isInvokeGoal := (target.find? (·.isConstOf ``CIL.Safety.run)).isNone
+  let isLiveNow (memory : Expr) : Bool :=
+    if isInvokeGoal then !evidenceOnly || live.all (·.contains memory)
+    else isLive memory
   let mut formedByMem : Std.HashMap Expr Term := {}
   for (_, fTerm, fType) in typed do
     if fType.isAppOfArity ``Memory.WellFormed 1 then
@@ -644,10 +709,6 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     if let some (validFact, validType) := validCallEntry? then
       if let some #[memory, inputs, outputs] := argumentsOf? validType `CIL.Safety.ValidCall 3 then
         validCallEntries := validCallEntries.push (validFact, validType, memory, inputs, outputs)
-        if isLive memory && !hasCoveredTarget coveredValidTargets memory inputs outputs then
-          coveredValidTargets := coveredValidTargets.push (memory, inputs, outputs)
-          for (base, derived, view) in ← validCallArgumentFacts validFact validType do
-            candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
     for (side, evidence, stated) in objectEvidenceIn type do
       -- A straight-line goal names the object but not each memory its steps pass through.
       let some memory := argument? stated evidence.memory | continue
@@ -817,9 +878,20 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           candidates := candidates.push (`frameLeave,
             applied `LoopFrame.leave_kept #[setupTerm, fact], variables #[frameMemory], #[],
             #[])
+  let includeWordSteps ← if validCallEntries.isEmpty then pure true
+    else if !evidenceOnly then pure true
+    else goalMethodMayHaveLdfld target facts
+  -- Fall back to `ValidCall.wellFormed` when no standalone `Memory.WellFormed` hypothesis names a
+  -- target memory, so carried `ValidCall` reads never drop behind a direct `ValidCall`.
+  if includeWordSteps && env.contains `CIL.Safety.ValidCall.wellFormed then
+    for (validFact, _, memory, _, _) in validCallEntries do
+      unless formedByMem.contains memory do
+        formedByMem := formedByMem.insert memory
+          (Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.wellFormed) #[validFact])
   -- Carry caller-reference formation and reads across frame entry (`MemoryBelow`, `EntryMemory`,
-  -- `Checked.entryMemory`, or direct `enterFrame`) only to live memories that do not already have
-  -- a direct `ValidCall` for the same `(inputs, outputs)` views.
+  -- `Checked.entryMemory`, or direct `enterFrame`) before emitting direct `ValidCall` facts, so
+  -- rereads after private stores stay stated at the caller's memory and later direct `ValidCall`s
+  -- at the same live `(memory, inputs, outputs)` are skipped without duplicating lemmas.
   if env.contains `CIL.Safety.ValidCall.input_formed_after_below then
     for (validFact, _, memory, inputs, outputs) in validCallEntries do
       let expectedWatermark := mkApp (mkConst ``Memory.nextIdentity) memory
@@ -832,7 +904,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
         else arr.push entry
       for (_, otherTerm, otherType) in typed do
         if let some #[watermark, before, after] := argumentsOf? otherType ``MemoryBelow 3 then
-          if before == memory && isLive after &&
+          if before == memory && isLiveNow after &&
               !hasCoveredTarget coveredValidTargets after inputs outputs then
             let wmOk ← do
               if watermark == expectedWatermark then pure true
@@ -846,7 +918,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
             if wmOk then
               belowProofs := pushBelow belowProofs (otherTerm, after, formedByMem[after]?)
         else if let some #[before, after] := argumentsOf? otherType `CIL.Safety.EntryMemory 2 then
-          if before == memory && isLive after &&
+          if before == memory && isLiveNow after &&
               !hasCoveredTarget coveredValidTargets after inputs outputs then
             belowProofs := pushBelow belowProofs (← `(($otherTerm).kept), after,
               some (← `(($otherTerm).wellFormed)))
@@ -858,7 +930,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
               let eType := (← instantiateMVars (← inferType eProj)).consumeMData
               if let some #[before, after] :=
                   argumentsOf? eType `CIL.Safety.EntryMemory 2 then
-                if before == memory && isLive after &&
+                if before == memory && isLiveNow after &&
                     !hasCoveredTarget coveredValidTargets after inputs outputs then
                   let keptExpr ← mkAppM `CIL.Safety.EntryMemory.kept #[eProj]
                   let wfExpr ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[eProj]
@@ -872,7 +944,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
               if before == memory then
                 if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
                   if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
-                    if isLive after &&
+                    if isLiveNow after &&
                         !hasCoveredTarget coveredValidTargets after inputs outputs &&
                         !belowProofs.any (fun (_, a, _) => a == after) then
                       let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
@@ -888,14 +960,16 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           let member ← `(List.mem_of_getElem? (i := $(quote position)) rfl)
           return (viewTerm, member, variables #[view])
         for (belowTerm, after, formed?) in belowProofs do
-          coveredValidTargets := coveredValidTargets.push (after, inputs, outputs)
-          if let some formedTerm := formed? then
-            if env.contains `CIL.Safety.ValidCall.input_word_step_after_below then
-              for (viewTerm, member, viewVars) in inputViewTerms do
-                candidates := candidates.push (`argumentRead,
-                  Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
-                    #[validFact, belowTerm, formedTerm, viewTerm, member],
-                  viewVars, #[after], #[])
+          if !includeWordSteps || formed?.isSome || inputViewTerms.isEmpty then
+            coveredValidTargets := coveredValidTargets.push (after, inputs, outputs)
+          if includeWordSteps then
+            if let some formedTerm := formed? then
+              if env.contains `CIL.Safety.ValidCall.input_word_step_after_below then
+                for (viewTerm, member, viewVars) in inputViewTerms do
+                  candidates := candidates.push (`argumentRead,
+                    Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_word_step_after_below)
+                      #[validFact, belowTerm, formedTerm, viewTerm, member],
+                    viewVars, #[after], #[])
           for (viewTerm, member, viewVars) in inputViewTerms do
             candidates := candidates.push (`argumentForm,
               Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.input_formed_after_below)
@@ -906,6 +980,13 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
               Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.output_formed_after_below)
                 #[validFact, belowTerm, viewTerm, member],
               viewVars, #[after], #[])
+  -- Emit direct `ValidCall` facts for live memories not already covered by an earlier carry.
+  for (validFact, validType, memory, inputs, outputs) in validCallEntries do
+    if isLiveNow memory && !hasCoveredTarget coveredValidTargets memory inputs outputs then
+      coveredValidTargets := coveredValidTargets.push (memory, inputs, outputs)
+      for (base, derived, view) in
+          ← validCallArgumentFacts validFact validType includeWordSteps do
+        candidates := candidates.push (base, derived, variables #[view], #[memory], #[])
   -- Checked loads extend object reachability; unrelated objects and memories stay excluded.
   let direct := reached
   let mut kept : Array Bool := candidates.map fun _ => false

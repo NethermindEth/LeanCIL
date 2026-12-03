@@ -186,7 +186,7 @@ theorem second_home_write_rejected (frame : Pair caller current first second)
 end Tests.LoopFrames.TwoLocals
 
 /-! A synthetic extraction: one countdown method, bound by signature rather than by index. -/
-namespace Extracted
+namespace Tests.LoopFrames.BoundMethod.Extracted
 
 /-- `while (remaining != 0) remaining--; return remaining;` with `remaining` in a frame home. -/
 @[cil_code] def method0 : CIL.Method := {
@@ -200,7 +200,7 @@ namespace Extracted
 /-- The signature of each extracted method. -/
 def signatures : List String := ["System.UInt32 Loops.Count::Down(System.UInt32)"]
 
-end Extracted
+end Tests.LoopFrames.BoundMethod.Extracted
 
 namespace Tests.LoopFrames.BoundMethod
 open CIL.Safety

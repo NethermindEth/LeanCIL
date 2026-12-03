@@ -5,7 +5,7 @@ import CIL.Safety.WordMemory
 import CIL.Safety.ReturnMemory
 
 /-! The C# fixture's bodies: `Root(x, y) => new Pair(x, y).High + new Word(y, 1, 2, x).U3`. -/
-namespace Extracted
+namespace Tests.ConstructContract.Extracted
 
 open CIL
 
@@ -76,7 +76,7 @@ def method2Signature : String := "System.Void Constructs.Pair::.ctor(System.UInt
 @[cil_code] def program : Program := [method0, method1, method2]
 def signatures : List String := [method0Signature, method1Signature, method2Signature]
 
-end Extracted
+end Tests.ConstructContract.Extracted
 
 namespace Tests.ConstructContract
 

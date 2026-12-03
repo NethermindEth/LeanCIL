@@ -2485,12 +2485,12 @@ def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext 
     if let some #[_, hd, tl] := argumentsOf? stackW ``List.cons 3 then
       if (← whnfD tl).isAppOf ``List.nil && (← whnfD hd).isAppOf ``Value.scalar then
         return #[]
-  -- Scan only declarations at or after `memory` when `memory` is a free variable, avoiding
+  -- Scan only declarations at or after `memory` when `memory` is a non-let free variable, avoiding
   -- O(N) rescans over stale output facts from earlier memories across long call chains.
   let lctx ← getLCtx
   let startIdx := match memory.consumeMData with
     | .fvar fid => match lctx.find? fid with
-      | some d => d.index + 1
+      | some d => if d.isLet then 0 else d.index + 1
       | none => 0
     | _ => 0
   let memFVar? := match memory.consumeMData with | .fvar fid => some fid | _ => none

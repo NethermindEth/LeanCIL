@@ -33,7 +33,9 @@ dotnet run --file scripts/Test.cs -- --suite outlines
 - In CI one job builds the extractor and example assembly with `--build-tools`, and suite jobs set
   `LEANCIL_PREBUILT_TOOLS=true` to use them.
 - `lake build` builds only `CIL`. A change under `CIL/` requires building every library target in
-  `lakefile.toml` before pushing.
+  `lakefile.toml` before pushing. `lake build Tests` builds the standalone Lean test modules
+  imported by `Tests.lean`; scaling benchmarks and the test files that import suite-generated
+  modules (`Extracted`, `Templates`, or `scripts.ProofCost`) are built through `scripts/Test.cs`.
 - A C# change requires analyzer validation, including changed file-based tests.
 - Any `sorryAx`, unexpected diagnostic or failed proof is a failure.
 
