@@ -1355,6 +1355,13 @@ partial def cilContractInput (inputType : Expr) : MetaM Expr := do
   return mkAppN constructor fields
 
 open Lean Meta in
+/-- Whether `decl` is a walk-tail `let` alias (`lastCall` or `walkBelow`) exposed at the end of a
+    contract walk, which internal context scans skip so the underlying fact is not processed
+    twice. -/
+def isWalkTailAlias (decl : LocalDecl) : Bool :=
+  decl.isLet && (decl.userName == `lastCall || decl.userName == `walkBelow)
+
+open Lean Meta in
 /-- The names a composed call takes for its final memory, typed output and `CallResult`:
     `called`, `output` and `call`, or with the first suffix `_1`, `_2` that leaves all three
     unused, so one call's names share a suffix. -/
@@ -2044,7 +2051,7 @@ private partial def collectUnpackedHyps : MetaM (Array (Expr × Expr)) := do
   let lctx ← getLCtx
   for step in [:lctx.numIndices] do
     let some decl := lctx.decls[lctx.numIndices - 1 - step]! | continue
-    if decl.isImplementationDetail then continue
+    if decl.isImplementationDetail || isWalkTailAlias decl then continue
     out ← visit decl.toExpr decl.type 4 out
   return out
 
@@ -4530,6 +4537,201 @@ private def nextOpIsRetCheap (program methodIdx pcExpr : Expr) : MetaM Bool := d
       return op.consumeMData.isConstOf ``CIL.Instruction.ret
   return false
 
+open Lean Meta in
+/-- Return `false` when `contract` is a concrete `MethodContract.mk` definition whose `post`
+    lambda body is syntactically a conjunction or equality that cannot equate the post-call memory
+    (`after`, de Bruijn index 1) to the pre-call memory (`before`, de Bruijn index 2). -/
+private def contractPostMayEquateMemory (env : Environment) (contract : Expr) : Bool :=
+  let rec peelContractLam : Expr → Expr
+    | .mdata _ e => peelContractLam e
+    | .lam _ _ b _ => peelContractLam b
+    | e => e
+  let body? := match contract.consumeMData.getAppFn.consumeMData with
+    | .const nm _ => match env.find? nm with
+      | some (.defnInfo info) => some (peelContractLam info.value)
+      | _ => none
+    | _ => some (peelContractLam contract)
+  match body? with
+  | some body =>
+    if let some #[_, _, _, _, _, _, postFn] :=
+        argumentsOf? body.consumeMData ``CIL.Safety.MethodContract.mk 7 then
+      match postFn.consumeMData with
+      | .lam _ _ (.lam _ _ (.lam _ _ (.lam _ _ postBody _) _) _) _ => Id.run do
+        let mut work : Array Expr := #[postBody]
+        while !work.isEmpty do
+          let e := work.back!.consumeMData
+          work := work.pop
+          if let some #[l, r] := argumentsOf? e ``And 2 then
+            work := work.push r
+            work := work.push l
+          else if let some (eqTy, lhs, rhs) := e.eq? then
+            let l := lhs.consumeMData
+            let r := rhs.consumeMData
+            if (l == .bvar 1 && r == .bvar 2) || (l == .bvar 2 && r == .bvar 1) then
+              return true
+            let tyHead := eqTy.consumeMData.getAppFn.consumeMData
+            let maybeMemTy := tyHead.isConstOf ``Memory || match tyHead with
+              | .const nm _ => match env.find? nm with
+                | some (.defnInfo _) => true
+                | _ => false
+              | _ => true
+            let hasReducibleSide :=
+              (l.hasLooseBVar 1 || l.hasLooseBVar 2 || r.hasLooseBVar 1 || r.hasLooseBVar 2) &&
+              (!l.isBVar || !r.isBVar)
+            if maybeMemTy && hasReducibleSide then
+              return true
+          else if !e.isConstOf ``True && !e.isConstOf ``False then
+            return true
+        return false
+      | _ => true
+    else true
+  | none => true
+
+open Lean Elab Tactic Meta in
+/-- When a newly composed `CallResult` proves `after = before` (optionally alongside `output = e`)
+    in `call.post`, rewrite the active goal target with `output = e` and `after = before` while
+    keeping `called`, `output`, and `call` intact in the local context. Also unpacks any remaining
+    `SpanView.validate`, `read`, or `form` conjuncts from `call.post` restated at `before`.
+    Returns `true` when `after = before` was rewritten. -/
+private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMainContext do
+  let some callDecl := (← getLCtx).findFromUserName? callName | return false
+  let callType := (← instantiateMVars callDecl.type).consumeMData
+  let some #[_, _, contract, _, _, _, beforeMem, afterMem, outExpr] :=
+      argumentsOf? callType ``CIL.Safety.CallResult 9 | return false
+  let afterC := afterMem.consumeMData
+  unless afterC.isFVar do return false
+  let afterFVar := afterC.fvarId!
+  if beforeMem.containsFVar afterFVar then return false
+  let env ← getEnv
+  if !contractPostMayEquateMemory env contract then return false
+  let saved ← saveState
+  try
+    let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[callDecl.toExpr]
+    let postTy ← instantiateMVars (← inferType rawPost)
+    let postW ← reduceContractPostType postTy
+    let mut work : Array (Expr × Expr) :=
+      #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
+    let mut memEq? : Option Expr := none
+    let mut outEq? : Option Expr := none
+    let mut extraFacts : Array (Expr × Expr) := #[]
+    let outC := outExpr.consumeMData
+    let outFVar? : Option FVarId := if outC.isFVar then some outC.fvarId! else none
+    while !work.isEmpty do
+      let (proof, rawPt) := work.back!
+      work := work.pop
+      let mut pt := (← instantiateMVars rawPt).consumeMData
+      let mut curProof := proof
+      if !(pt.isAppOfArity ``And 2) && pt.eq?.isNone &&
+          !(pt.isConstOf ``True) && !(pt.isConstOf ``False) && !pt.isForall then
+        let needsWhnf := match pt.getAppFn.consumeMData with
+          | .const nm _ => match env.find? nm with
+            | some (.defnInfo _) => true
+            | _ => false
+          | .lam .. | .letE .. | .proj .. => true
+          | _ => false
+        if needsWhnf then
+          let ptW := (← whnf pt).consumeMData
+          if ptW != pt then
+            pt := ptW
+            curProof := mkApp2 (mkConst ``id [Level.zero]) pt curProof
+      if let some #[l, r] := argumentsOf? pt ``And 2 then
+        work := work.push (mkApp3 (mkConst ``And.right) l r curProof, r)
+        work := work.push (mkApp3 (mkConst ``And.left) l r curProof, l)
+      else if let some (_, lhs, rhs) := pt.eq? then
+        let l := lhs.consumeMData
+        let r := rhs.consumeMData
+        if memEq?.isNone then
+          if (← exprMemEq l afterMem) && (← exprMemEq r beforeMem) then
+            let typedEq ← if l == afterMem && r == beforeMem then pure curProof
+              else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) curProof)
+            memEq? := some typedEq
+            continue
+          else if (← exprMemEq l beforeMem) && (← exprMemEq r afterMem) then
+            let symm ← mkEqSymm curProof
+            let typedEq ← if r == afterMem && l == beforeMem then pure symm
+              else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) symm)
+            memEq? := some typedEq
+            continue
+        if outEq?.isNone then
+          if let some outFVar := outFVar? then
+            if l == mkFVar outFVar && !r.containsFVar outFVar then
+              outEq? := some curProof
+              continue
+            else if r == mkFVar outFVar && !l.containsFVar outFVar then
+              outEq? := some (← mkEqSymm curProof)
+              continue
+        if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+          let isTargetMem ←
+            if let some #[_, m] := argumentsOf? l `CIL.Safety.SpanView.validate 2 then
+              pure ((← exprMemEq m afterMem) || (← exprMemEq m beforeMem))
+            else if let some #[m, _, _, _] := argumentsOf? l ``CIL.Safety.read 4 then
+              pure ((← exprMemEq m afterMem) || (← exprMemEq m beforeMem))
+            else if let some #[m, _] := argumentsOf? l ``CIL.Safety.form 2 then
+              pure ((← exprMemEq m afterMem) || (← exprMemEq m beforeMem))
+            else pure false
+          if isTargetMem then
+            extraFacts := extraFacts.push (curProof, pt)
+    let some memEq := memEq? | do saved.restore; return false
+    let replaceGoalFVar (fvar : FVarId) (rhs eqProof : Expr) : TacticM Bool := do
+      let goal ← getMainGoal
+      let target ← instantiateMVars (← goal.getType)
+      unless target.containsFVar fvar do return false
+      let varTy ← instantiateMVars (← inferType (mkFVar fvar))
+      let body := target.abstract #[mkFVar fvar]
+      let motive := Expr.lam `x varTy body .default
+      if ← isTypeCorrect motive then
+        let newTarget := body.instantiate1 rhs
+        let symm ← mkEqSymm eqProof
+        let newGoal ← mkFreshExprSyntheticOpaqueMVar newTarget (← goal.getTag)
+        let proof ← mkEqNDRec motive newGoal symm
+        goal.assign proof
+        replaceMainGoal [newGoal.mvarId!]
+        return true
+      let rwRes ← goal.rewrite target eqProof
+      replaceMainGoal [← goal.replaceTargetEq rwRes.eNew rwRes.eqProof]
+      return true
+    let mut outRewritten := false
+    if let (some outEq, some outFVar) := (outEq?, outFVar?) then
+      try
+        if let some (_, _, outRhs) := (← instantiateMVars (← inferType outEq)).eq? then
+          outRewritten ← replaceGoalFVar outFVar outRhs outEq
+      catch _ => pure ()
+    discard <| replaceGoalFVar afterFVar beforeMem memEq
+    for (factProof, factType) in extraFacts do
+      try
+        let mut curProof := factProof
+        let mut curType := factType
+        if curType.containsFVar afterFVar then
+          let motive :=
+            Expr.lam `m (mkConst ``Memory) (curType.abstract #[mkFVar afterFVar]) .default
+          curProof ← mkEqNDRec motive curProof memEq
+          curType := curType.replaceFVarId afterFVar beforeMem
+        if let (some outEq, some outFVar) := (outEq?, outFVar?) then
+          if curType.containsFVar outFVar then
+            let outEqTy ← instantiateMVars (← inferType outEq)
+            if let some (_, _, outRhs) := outEqTy.eq? then
+              let outTy ← instantiateMVars (← inferType (mkFVar outFVar))
+              let motive :=
+                Expr.lam `v outTy (curType.abstract #[mkFVar outFVar]) .default
+              curProof ← mkEqNDRec motive curProof outEq
+              curType := curType.replaceFVarId outFVar outRhs
+              if curType.containsFVar afterFVar then
+                let motiveMem :=
+                  Expr.lam `m (mkConst ``Memory) (curType.abstract #[mkFVar afterFVar]) .default
+                curProof ← mkEqNDRec motiveMem curProof memEq
+                curType := curType.replaceFVarId afterFVar beforeMem
+        let nm ← mkFreshUserName `cilOutputFact
+        replaceMainGoal [(← addFact (← getMainGoal) nm curType curProof).2]
+      catch _ => pure ()
+    if outRewritten then
+      let postTarget ← instantiateMVars (← getMainTarget)
+      if (postTarget.find? (·.isConstOf ``HAppend.hAppend)).isSome then
+        evalTactic (← `(tactic| cil_stack_cleanup))
+    return true
+  catch _ =>
+    saved.restore
+    return false
+
 open Lean Elab Tactic Meta in
 /-- In non-snapshot mode, unpack `SpanView.validate`, `read`, and `form` from `call.post` and,
     for empty-footprint calls, lazily carry `WellFormed`, `MemoryBelow`, `ValidCall` (via
@@ -4583,7 +4785,7 @@ private def carryNonSnapshotCallFacts (callName : Name) : TacticM Unit := withMa
       if ← fid.isLetVar then pure none else pure (some fid)
     | _ => pure none
   for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
+    if decl.isImplementationDetail || isWalkTailAlias decl then continue
     if let some fid := beforeFVar? then
       if !decl.type.containsFVar fid then continue
     let dt := (← instantiateMVars decl.type).consumeMData
@@ -4735,7 +4937,7 @@ def callPostOutputEqs (stackExpr : Expr) (abstractStackOnly : Bool := false) :
   let stackExpr ← instantiateMVars stackExpr
   let mut eqs : Array Term := #[]
   for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
+    if decl.isImplementationDetail || isWalkTailAlias decl then continue
     let dt := (← instantiateMVars decl.type).consumeMData
     let some #[_, outTy, _, _, _, _, _, _, outExpr] := argumentsOf? dt ``CIL.Safety.CallResult 9
       | continue
@@ -4865,9 +5067,11 @@ private def dischargePreconditionGoal (permitted : MVarId) (input? : Option Expr
 
 open Lean Elab Tactic Meta in
 /-- Apply a matching contract and expose its `CallResult` to the caller continuation. When
-    `inSnapshotMode` is `false`, lazily carries non-snapshot facts across empty-footprint calls. -/
+    `inSnapshotMode` is `false`, lazily carries non-snapshot facts across empty-footprint calls.
+    When `rewritePurePost` is `true`, rewrites `after = before` (and `output = e`) in the goal
+    target for pure calls. -/
 def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
-    (inSnapshotMode : Bool := false) : TacticM Unit := do
+    (inSnapshotMode : Bool := false) (rewritePurePost : Bool := true) : TacticM Unit := do
   let lctx ← getLCtx
   let mut candidates : Array Term := #[]
   for f in facts do
@@ -4945,15 +5149,17 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
           intro $called:ident $output:ident $call:ident
           cil_unfold_contracts
           cil_stack_cleanup)))
+        let memSubstituted ←
+          if rewritePurePost then rewritePureCallPostTarget call.getId else pure false
         withMainContext do
           let postTarget ← instantiateMVars (← getMainTarget)
           if (postTarget.find? fun e =>
-              e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
+              e.isProj || e.isConstOf ``Prod.fst || e.isConstOf ``Prod.snd).isSome then
             evalTactic (← `(tactic| try dsimp only [Prod.fst, Prod.snd]))
         -- In non-snapshot mode, lazily carry `ValidCall`, `WellFormed`, `MemoryBelow`, `form`,
         -- `read`, and `call.post` facts across empty-footprint calls so straight-line walks
         -- without local homes continue stepping past pure helper calls.
-        unless inSnapshotMode do
+        unless inSnapshotMode || memSubstituted do
           carryNonSnapshotCallFacts call.getId
         let remaining ← getGoals
         let preGoals ← if !remainingPre.isEmpty then pure remainingPre
@@ -5053,9 +5259,11 @@ def rewriteGoalWithPostEqs (postEqs : Array Term) : TacticM Bool := do
 
 open Lean Elab Tactic Meta in
 /-- Take one contract-stepping instruction step using pre-normalized `facts`. When
-    `inSnapshotMode` is `true`, leaves post-call fact transport to the snapshot walker. -/
-def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := false) :
-    TacticM Unit := withMainContext do
+    `inSnapshotMode` is `true`, leaves post-call fact transport to the snapshot walker. When
+    `rewritePurePost` is `false`, keeps pure-call outputs and memories unrewritten in the goal
+    target for callers using `with`. -/
+def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := false)
+    (rewritePurePost : Bool := true) : TacticM Unit := withMainContext do
     -- The lookups read the supplied facts, so they run on the record of those facts.
     let (methodFound, instructionFound, operation) ← withNormalNodes facts <|
       cilFetchedOp ``CIL.Safety.run_next_exists some 4 facts
@@ -5064,7 +5272,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
     withNormalNodes currentFacts do
     if callsCallee operation && !(← unlinkedModelSite operation instructionFound facts) then
       let saved ← saveState
-      try cilContractApply methodFound instructionFound facts inSnapshotMode
+      try cilContractApply methodFound instructionFound facts inSnapshotMode rewritePurePost
       catch _ =>
         saved.restore
         try cilContractChild methodFound instructionFound facts
@@ -5125,7 +5333,8 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
                 extraForms := extraForms.push (← Term.exprToSyntax fp)
                 suppliedForms := suppliedForms.push refExpr
           if extraForms.isEmpty then throw firstErr
-          cilContractApply methodFound instructionFound (facts ++ extraForms) inSnapshotMode
+          cilContractApply methodFound instructionFound (facts ++ extraForms)
+            inSnapshotMode rewritePurePost
       return
     if operation == ``CIL.Instruction.ret then
       let stepRet (retFacts : Array Term) : TacticM Unit := do
@@ -5287,14 +5496,19 @@ def cilNameCall (before : Array FVarId) (called output call : Name) : TacticM Bo
   for goal in ← getGoals do
     let renamed ← goal.withContext do
       for declaration in ← getLCtx do
-        if declaration.isImplementationDetail || before.contains declaration.fvarId then continue
+        if declaration.isImplementationDetail || isWalkTailAlias declaration ||
+            before.contains declaration.fvarId then
+          continue
         let stated := (← instantiateMVars declaration.type).consumeMData
         unless stated.isAppOf ``CIL.Safety.CallResult do continue
         let arguments := stated.getAppArgs
         let mut current := goal
         if let some (.fvar final) := arguments[arguments.size - 2]? then
-          current ← current.rename final called
-        if let some (.fvar result) := arguments.back? then current ← current.rename result output
+          if !before.contains final then
+            current ← current.rename final called
+        if let some (.fvar result) := arguments.back? then
+          if !before.contains result then
+            current ← current.rename result output
         return some (← current.rename declaration.fvarId call)
       return none
     found := found || renamed.isSome
@@ -5330,7 +5544,7 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
 open Lean Elab Tactic Meta in
 /-- Build an informative error message when `cil_contract_steps ... with` finishes without
     composing a contract call, naming the stopped pc and fetched opcode when available. -/
-private def cilNoCallDiagnostic : TacticM MessageData := do
+def cilNoCallDiagnostic : TacticM MessageData := do
   let goals ← getGoals
   let some goal := goals.head?
     | return m!"cil_contract_steps composed no call to name \
@@ -5415,48 +5629,231 @@ private def cilNoCallDiagnostic : TacticM MessageData := do
 open Lean Elab Tactic Meta in
 /-- Re-run `prepareStepFacts` after `cil_contract_prepare` only when `cil_contract_prepare`
     introduced a new `WritableHomes` hypothesis (i.e. entered a mixed allocating frame). -/
-private def reprepareAfterMixedEntry (initialCount : Nat) (facts prepared : Array Term) :
+private def reprepareAfterMixedEntry (initialNumIndices : Nat) (facts prepared : Array Term) :
     TacticM (Array Term) := withMainContext do
   let lctx ← getLCtx
-  if lctx.size == initialCount then return prepared
+  if lctx.numIndices ≤ initialNumIndices then return prepared
   let mut sawHomes := false
   for decl in lctx do
-    if decl.index ≥ initialCount && !decl.isImplementationDetail then
+    if decl.index ≥ initialNumIndices && !decl.isImplementationDetail then
       if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
         sawHomes := true
         break
   if sawHomes then prepareStepFacts facts else return prepared
 
+open Lean Elab Tactic Meta in
+/-- Extract the active `run` or `invoke` memory from a goal target, if present. -/
+def goalExecMemory? (target : Expr) : Option Expr :=
+  if let some runApp := headRunTerm? target then
+    runApp.getAppArgs[7]?
+  else if let some invApp := target.find? (·.isAppOfArity ``CIL.Safety.invoke 5) then
+    invApp.getAppArgs[4]?
+  else none
+
+open Lean Elab Tactic Meta in
+/-- Expose stable, accessible `let` aliases `lastCall` (the newest `CallResult` introduced at or
+    above `initialNumIndices`) and `walkBelow` (the longest cumulative `MemoryBelow` chain ending at
+    the walk's final memory) on each remaining goal, without shadowing user non-`let` bindings. -/
+def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option Expr) :
+    TacticM Unit := do
+  let env ← getEnv
+  let mut updatedGoals : Array MVarId := #[]
+  for goal in ← getGoals do
+    let nextGoal ← goal.withContext do
+      let lctx ← getLCtx
+      if lctx.numIndices ≤ initialNumIndices then return goal
+      -- 1. Locate newest `CallResult` introduced during the walk.
+      let mut newestCall? : Option LocalDecl := none
+      for step in [:lctx.numIndices] do
+        let some decl := lctx.decls[lctx.numIndices - 1 - step]! | continue
+        if decl.index < initialNumIndices then break
+        if decl.isImplementationDetail || isWalkTailAlias decl then continue
+        if (← instantiateMVars decl.type).consumeMData.isAppOf ``CIL.Safety.CallResult then
+          newestCall? := some decl
+          break
+      -- 2. Locate the best cumulative `MemoryBelow` chain ending at the walk's final memory.
+      let target ← instantiateMVars (← goal.getType)
+      let mut walkHadBelow := false
+      let mut newestBelowInfo? : Option (Nat × Expr) := none
+      for step in [:lctx.numIndices] do
+        let some decl := lctx.decls[lctx.numIndices - 1 - step]! | continue
+        if decl.index < initialNumIndices then break
+        if decl.isImplementationDetail || isWalkTailAlias decl then continue
+        if let some #[_, _, dst] :=
+            argumentsOf? (← instantiateMVars decl.type).consumeMData ``MemoryBelow 3 then
+          walkHadBelow := true
+          newestBelowInfo? := some (decl.index, dst)
+          break
+      let finalMem? : Option Expr ←
+        match endMem? <|> goalExecMemory? target with
+        | some mem => pure (some mem)
+        | none =>
+          match newestBelowInfo? with
+          | some (belowIdx, dst) =>
+            match newestCall? with
+            | some callDecl =>
+              if callDecl.index ≤ belowIdx then pure (some dst)
+              else
+                let cTy := (← instantiateMVars callDecl.type).consumeMData
+                match argumentsOf? cTy ``CIL.Safety.CallResult 9 with
+                | some #[_, _, _, _, _, _, cBefore, cAfter, _] =>
+                  if ← exprMemEq cAfter dst then pure (some dst)
+                  else if (← exprMemEq cBefore dst) &&
+                      !(match cAfter.consumeMData with
+                        | .fvar fid => target.containsFVar fid
+                        | _ => false) then
+                    pure (some dst)
+                  else pure none
+                | _ => pure none
+            | none => pure (some dst)
+          | none => pure none
+      let mut bestBelow? : Option LocalDecl := none
+      if let some finalMem := finalMem? then
+        let movedMemory ← match initialMem? with
+          | some initMem => pure !(← exprMemEq initMem finalMem)
+          | none => pure true
+        if walkHadBelow || movedMemory then
+          -- Collect pre-entry caller memories from `EntryMemory` and `enterFrame` hypotheses.
+          let mut callerMems : Array Expr := #[]
+          for decl in lctx do
+            if decl.isImplementationDetail || isWalkTailAlias decl then continue
+            let dt := (← instantiateMVars decl.type).consumeMData
+            if let some #[src, _] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+              callerMems := callerMems.push src
+            else if let some (_, lhs, _) := dt.eq? then
+              if let some #[_, _, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
+                callerMems := callerMems.push src
+            else if let .const structName _ := dt.getAppFn then
+              if let some fn := findStructFieldByHead? env structName `CIL.Safety.EntryMemory then
+                try
+                  let proj ← mkProjection decl.toExpr fn
+                  let pt := (← instantiateMVars (← inferType proj)).consumeMData
+                  if let some #[src, _] := argumentsOf? pt `CIL.Safety.EntryMemory 2 then
+                    callerMems := callerMems.push src
+                catch _ => pure ()
+              else
+                for fn in findStructFieldsByEqLhsHead env structName `CIL.Safety.enterFrame do
+                  try
+                    let proj ← mkProjection decl.toExpr fn
+                    let pt := (← instantiateMVars (← inferType proj)).consumeMData
+                    if let some (_, lhs, _) := pt.eq? then
+                      if let some #[_, _, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
+                        callerMems := callerMems.push src
+                  catch _ => pure ()
+          let mut bestScore : Nat × Nat := (0, 0)
+          for decl in lctx do
+            if decl.isImplementationDetail || isWalkTailAlias decl then continue
+            let dt := (← instantiateMVars decl.type).consumeMData
+            let some #[w, src, dst] := argumentsOf? dt ``MemoryBelow 3 | continue
+            unless ← exprMemEq dst finalMem do continue
+            if ← exprMemEq src dst then continue
+            let isCaller ← callerMems.anyM (fun m => exprMemEq src m)
+            let isInit ← match initialMem? with
+              | some initMem => exprMemEq src initMem
+              | none => pure false
+            let wmIsSrcNext ← withNewMCtxDepth
+              (isDefEq w (mkApp (mkConst ``Memory.nextIdentity) src))
+            let tier : Nat :=
+              if isCaller && wmIsSrcNext then 4
+              else if isCaller then 3
+              else if isInit then 2
+              else if decl.index ≥ initialNumIndices then 1
+              else 0
+            if tier == 0 then continue
+            let originRank : Nat := match src.consumeMData with
+              | .fvar fid =>
+                match lctx.find? fid with
+                | some srcDecl => lctx.numIndices - srcDecl.index
+                | none => 0
+              | _ => 0
+            let score := (tier, originRank)
+            if bestBelow?.isNone || score.1 > bestScore.1 ||
+                (score.1 == bestScore.1 && score.2 ≥ bestScore.2) then
+              bestBelow? := some decl
+              bestScore := score
+      let mut curGoal := goal
+      let defineAlias (g : MVarId) (aliasName : Name) (targetDecl : LocalDecl) :
+          MetaM MVarId := g.withContext do
+        let curLctx ← getLCtx
+        let existing? := curLctx.findFromUserName? aliasName
+        let canExpose := match existing? with
+          | none => true
+          | some d => isWalkTailAlias d
+        unless canExpose do return g
+        let g ← match existing? with
+          | some d => g.tryClear d.fvarId
+          | none => pure g
+        let g ← g.define aliasName targetDecl.type targetDecl.toExpr
+        let (_, g) ← g.intro1P
+        return g
+      if let some callDecl := newestCall? then
+        curGoal ← defineAlias curGoal `lastCall callDecl
+      if let some belowDecl := bestBelow? then
+        curGoal ← defineAlias curGoal `walkBelow belowDecl
+      return curGoal
+    updatedGoals := updatedGoals.push nextGoal
+  setGoals updatedGoals.toList
+
+open Lean Elab Tactic Meta in
+/-- Execute `cil_contract_steps` on the focused goal: prepare facts, take at least one step,
+    then repeat depth-first across resulting subgoals, exposing `lastCall` and `walkBelow` on
+    remaining goals. -/
+private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := true) :
+    TacticM Unit := do
+  let (initialNumIndices, initialMem?) ← withMainContext do
+    return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
+  let prepared ← prepareStepFacts facts
+  withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+  let prepared ← reprepareAfterMixedEntry initialNumIndices facts prepared
+  let stepOnce : TacticM Unit :=
+    cilContractStepNormalized prepared (rewritePurePost := rewritePurePost)
+  try
+    withNormalRun do
+      let savedFirst ← saveState
+      try
+        stepOnce
+      catch _ =>
+        savedFirst.restore
+        throwError "cil_contract_steps took no step: the method or instruction lookup, or \
+          the first step, did not close; pass the lookup hypothesis, feature facts or step facts"
+      let mut work ← getGoals
+      let mut done : Array MVarId := #[]
+      while !work.isEmpty do
+        let goal :: rest := work | break
+        let saved ← saveState
+        try
+          setGoals [goal]
+          stepOnce
+          work := (← getGoals) ++ rest
+        catch _ =>
+          saved.restore
+          done := done.push goal
+          work := rest
+      setGoals done.toList
+  catch err =>
+    let diag ← cilNoCallDiagnostic
+    let diagStr ← diag.toString
+    if (diagStr.splitOn "missing `form").length > 1 then
+      throwError diag
+    throw err
+  exposeWalkTailNames initialNumIndices initialMem? none
+
 open Lean Elab Tactic in
 elab_rules : tactic
   | `(tactic| cil_contract_steps [$facts:term,*] with $called:ident $output:ident $call:ident) =>
-    withMainContext do
-    let before := (← getLCtx).getFVarIds
-    evalTactic (← `(tactic| cil_contract_steps [$facts,*]))
-    unless ← cilNameCall before called.getId output.getId call.getId do
-      throwError (← cilNoCallDiagnostic)
-  | `(tactic| cil_contract_steps [$facts:term,*]) => do
-    let initialCount ← withMainContext do return (← getLCtx).size
-    let prepared ← prepareStepFacts facts.getElems
-    withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-    let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
-    try
-      withMainContext <| evalTactic (← `(tactic| (
-        cil_normal_run
-          cil_steps_from "cil_contract_steps took no step: the method or instruction lookup, or \
-            the first step, did not close; pass the lookup hypothesis, feature facts or step facts"
-            cil_contract_step_normalized [$[$prepared:term],*])))
-    catch err =>
-      let diag ← cilNoCallDiagnostic
-      let diagStr ← diag.toString
-      if (diagStr.splitOn "missing `form").length > 1 then
-        throwError diag
-      throw err
+    focus do
+      let before := (← withMainContext getLCtx).getFVarIds
+      runContractSteps facts.getElems (rewritePurePost := false)
+      unless ← cilNameCall before called.getId output.getId call.getId do
+        throwError (← cilNoCallDiagnostic)
+  | `(tactic| cil_contract_steps [$facts:term,*]) =>
+    focus <| runContractSteps facts.getElems (rewritePurePost := true)
   | `(tactic| cil_contract_steps $count:num [$facts:term,*]) => do
-    let initialCount ← withMainContext do return (← getLCtx).size
+    let (initialNumIndices, initialMem?) ← withMainContext do
+      return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
     let prepared ← prepareStepFacts facts.getElems
     withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-    let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
+    let prepared ← reprepareAfterMixedEntry initialNumIndices facts.getElems prepared
     let next ← `(tactic| cil_contract_step_normalized [$[$prepared:term],*])
     withNormalRun do
       for _ in [:count.getNat] do
@@ -5466,8 +5863,10 @@ elab_rules : tactic
         catch _ =>
           saved.restore
           break
+    exposeWalkTailNames initialNumIndices initialMem? none
   | `(tactic| cil_contract_steps [$facts:term,*] until $continuation) => do
-    let initialCount ← withMainContext do return (← getLCtx).size
+    let (initialNumIndices, initialMem?) ← withMainContext do
+      return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
     let prepared ← prepareStepFacts facts.getElems
     let (direct, finish) ← cilContractContinuation continuation
     withMainContext <| evalTactic (← `(tactic| (first
@@ -5475,12 +5874,13 @@ elab_rules : tactic
       | (
         cil_contract_prepare [$[$prepared:term],*]))))
     unless (← getGoals).isEmpty do
-      let prepared ← reprepareAfterMixedEntry initialCount facts.getElems prepared
+      let prepared ← reprepareAfterMixedEntry initialNumIndices facts.getElems prepared
       withMainContext <| evalTactic (← `(tactic| (
         cil_normal_run
           repeat first
           | (cil_strict $finish)
           | cil_contract_step_normalized [$[$prepared:term],*])))
+    exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic Meta in
 /-- Run `cil_contract_call` with automatic precondition discharge (leaving the precondition goal

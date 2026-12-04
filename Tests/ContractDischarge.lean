@@ -1804,4 +1804,413 @@ theorem snapshot_stloc_after_call_substitutes_list_value_post
 
 #print axioms snapshot_stloc_after_call_substitutes_list_value_post
 
+/-! ## Pure-call post rewriting, post-entry `ValidCall` form derivation, and walk-tail names -/
+
+/-- `def`-wrapped postcondition equating both a tuple result and the final memory to the entry
+    memory (mirroring `sub_borrow` / `add_carry` helpers). -/
+private def purePairSubPost (input : CIL.W64 × CIL.W64) (before after : Memory)
+    (out : CIL.W64 × CIL.W64) : Prop :=
+  out = (input.1 - input.2, if input.1 < input.2 then 1#64 else 0#64) ∧ after = before
+
+private def purePairSubRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Scalar" .classType
+  name := name!"SubBorrow"
+  hasThis := false
+  genericArity := 0
+  parameters := [.primitive .uint64, .primitive .uint64]
+  returnType := .primitive .uint64 }
+
+private def purePairSubContract : MethodContract (CIL.W64 × CIL.W64) (CIL.W64 × CIL.W64) where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
+  results out := [.scalar (.i64 out.1)]
+  pre _ _ := True
+  footprint _ := []
+  post := purePairSubPost
+
+@[cil_code] private def callPurePairThenWriteAndRead : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0,
+    .ldarg 1, .ldfld Tests.WordFields.low,
+    .ldarg 1, .ldfld Tests.WordFields.high,
+    .call purePairSubRef {},
+    .stind .i8,
+    .ldarg 1, .ldfld Tests.WordFields.low,
+    .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(5, .direct 1)] }
+
+/-- A pure call whose `def`-wrapped postcondition fixes `out = e ∧ after = before` rewrites the
+    active goal target (including `Prod` projection reduction) when crossing the call in a
+    non-snapshot walk, so subsequent writes and rereads stay at the entry memory while `call.post`
+    remains intact for `obtain ⟨rfl, rfl⟩` (#739). -/
+theorem pure_pair_call_substitutes_result_and_memory_in_non_snapshot_walk
+    (memory afterWrite : Memory) (outRef inRef : Reference)
+    (valid : ValidCall memory [pairView inRef] [pairView outRef])
+    (apart : Apart inRef 16 (outRef, 8))
+    (wrote : write memory outRef
+      (numberBytes ((pairView inRef).word memory 0 - (pairView inRef).word memory 8).toNat 8) 1 =
+      .ok afterWrite)
+    (hSub : purePairSubContract.Holds [callPurePairThenWriteAndRead, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPurePairThenWriteAndRead, stubCallee] fuel 0 0
+      [.reference (.address outRef), .reference (.address inRef)]
+      ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = afterWrite ∧
+        result.2 = [.scalar (.i64 ((pairView inRef).word memory 0))]) := by
+  have _ := valid
+  have writeStep := step_stind_i8_of_write wrote
+  have confinedW : Confined [(outRef, 8)] memory afterWrite :=
+    Confined.write wrote (by simp [numberBytes])
+  have reread := confinedW.read_apart valid.wellFormed
+    (valid.input_snapshot (pairView inRef) (by simp)) (by
+      intro entry member
+      simp only [List.mem_singleton] at member
+      subst member
+      exact apart)
+  have formedAfter := write_preserves_wellFormed _ _ _ _ _ valid.wellFormed wrote
+  have validAfter := valid.after_write wrote
+  have wordRead :
+      ∀ (body : CIL.Method) (operand : CIL.Extraction.FieldRef),
+        body.fieldShape operand = .value 0 8 false →
+        ∀ (pc : Nat) (args : List Value) (frame : Frame) (rest : List Value),
+          step body (.ldfld operand) pc args frame
+            (.reference (.address inRef) :: rest) afterWrite =
+          .ok (.next (pc + 1)
+            (.scalar (.i64 ((pairView inRef).word memory 0)) :: rest) frame afterWrite) := by
+    intro body operand shape pc args frame rest
+    have len : ((pairView inRef).bytes memory).length = (pairView inRef).width := by
+      simp [ArgumentView.bytes]
+    rw [← len] at reread
+    rw [ArgumentView.word_eq]
+    exact step_ldfld_unsigned_home (field := { offset := 0, width := 8 }) formedAfter reread
+      (by simp [len]) (show ScalarWidth 8 by decide) body operand shape pc args frame rest
+  cil_contract_steps [hSub, writeStep, validAfter.input_formed (pairView inRef) (by simp), wordRead]
+  obtain ⟨rfl, rfl⟩ := call.post
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_pair_call_substitutes_result_and_memory_in_non_snapshot_walk
+
+@[cil_code] private def callPurePairDirectRet : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call purePairSubRef {}, .ret]
+  locals := [], returnsValue := true
+  links := [(2, .direct 1)] }
+
+/-- When `cil_contract_steps` uses `with`, pure-call postcondition equalities stay unrewritten in
+    the goal target so callers and generated outlines can destructure `call.post` directly. -/
+theorem pure_pair_call_with_clause_keeps_output_unrewritten
+    (memory : Memory) (x y : CIL.W64)
+    (hSub : purePairSubContract.Holds [callPurePairDirectRet, stubCallee] 1) :
+    WP (Execution (fun fuel => invoke [callPurePairDirectRet, stubCallee] fuel 0
+      [.scalar (.i64 x), .scalar (.i64 y)] memory))
+      (fun result => ∃ w : CIL.W64, result.2 = [.scalar (.i64 w)] ∧ w = x - y) := by
+  cil_contract_steps [hSub, leaveFrame] with called1 output1 call1
+  have post1 := call1.post
+  dsimp only [purePairSubContract, purePairSubPost] at post1
+  obtain ⟨outEq, memEq⟩ := post1
+  subst called1
+  refine ⟨output1.1, rfl, ?_⟩
+  exact congrArg Prod.fst outEq
+
+#print axioms pure_pair_call_with_clause_keeps_output_unrewritten
+
+/-- `def`-wrapped postcondition asserting `after = before` alone (without fixing the output). -/
+private def pureMemOnlyPost (_ : CIL.W64) (before after : Memory) (_ : CIL.W64) : Prop :=
+  after = before
+
+private def pureMemOnlyContract : MethodContract CIL.W64 CIL.W64 where
+  args x := [.scalar (.i64 x)]
+  results out := [.scalar (.i64 out)]
+  pre _ _ := True
+  footprint _ := []
+  post := pureMemOnlyPost
+
+@[cil_code] private def callMemOnlyThenPurePairSnapshot : CIL.Method := {
+  code := [
+    .ldarg 0, .call pureAddOneRef {},
+    .ldarg 1, .call purePairSubRef {},
+    .stloc 0, .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(1, .direct 1), (3, .direct 2)] }
+
+/-- In snapshot mode, both a `def`-wrapped `after = before` call and a `def`-wrapped
+    `out = e ∧ after = before` tuple call keep the entry memory across the calls and substitute
+    the tuple projection before `stloc`, closing without manual `call.post` rewrites (#739). -/
+theorem pure_memory_only_and_pair_calls_in_snapshot_walk
+    (caller entered : Memory) (h0 : Reference) (x y : CIL.W64)
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (formed : entered.WellFormed)
+    (hMemOnly : pureMemOnlyContract.Holds
+      [callMemOnlyThenPurePairSnapshot, stubCallee, stubCallee] 1)
+    (hPair : purePairSubContract.Holds
+      [callMemOnlyThenPurePairSnapshot, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => run
+      [callMemOnlyThenPurePairSnapshot, stubCallee, stubCallee] fuel 0 0
+      [.scalar (.i64 x), .scalar (.i64 y)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => ∃ w, result.2 = [.scalar (.i64 (w - y))]) := by
+  have _ := homes
+  have _ := formed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hMemOnly, hPair]
+  have _ : MemoryBelow caller.nextIdentity entered storedLocal := walkBelow
+  have _ : CallResult purePairSubContract
+      [callMemOnlyThenPurePairSnapshot, stubCallee, stubCallee] 2 (output, y) entered called_1
+      output_1 := lastCall
+  exact ⟨output, rfl⟩
+
+#print axioms pure_memory_only_and_pair_calls_in_snapshot_walk
+
+private def pureReadRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Lookup" .classType
+  name := name!"GetPtr"
+  hasThis := false
+  genericArity := 0
+  parameters := []
+  returnType := .byref (.primitive .uint64) }
+
+private def pureReadContract (ptr : Reference) (word : CIL.W64) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.reference (.address r)]
+  pre _ _ := True
+  footprint _ := []
+  post _ before after out :=
+    after = before ∧ out = ptr ∧ read after out 8 1 = .ok (numberBytes word.toNat 8)
+
+@[cil_code] private def callPureReadThenLoad : CIL.Method := {
+  code := [.call pureReadRef {}, .ldind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(0, .direct 1)] }
+
+/-- A pure call whose postcondition states `after = before ∧ out = ptr ∧ read after out 8 1 = .ok _`
+    lifts the unpacked `read` fact across both `after = before` and `out = ptr`, allowing a
+    subsequent `ldind_u8` to step automatically at `before` (#739). -/
+theorem pure_call_with_extra_read_fact_unpacks_at_before_memory
+    (memory : Memory) (ptr : Reference) (word : CIL.W64) (formed : memory.WellFormed)
+    (hRead : (pureReadContract ptr word).Holds [callPureReadThenLoad, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPureReadThenLoad, stubCallee] fuel 0 0
+      [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = memory ∧ result.2 = [.scalar (.i64 word)]) := by
+  have _ := formed
+  cil_contract_steps [hRead]
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_call_with_extra_read_fact_unpacks_at_before_memory
+
+private def unchangedMemory (before after : Memory) : Prop :=
+  after = before
+
+private def pureReadUnchangedContract (ptr : Reference) (word : CIL.W64) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.reference (.address r)]
+  pre _ _ := True
+  footprint _ := []
+  post _ before after out :=
+    unchangedMemory before after ∧ out = ptr ∧ read after out 8 1 = .ok (numberBytes word.toNat 8)
+
+/-- A pure call whose `after = before` conjunct is hidden behind a `def` still reduces the
+    conjunct, rewrites the goal target to `before`, and unpacks the `read` fact (#739). -/
+theorem pure_call_with_def_unchanged_conjunct_unpacks_at_before_memory
+    (memory : Memory) (ptr : Reference) (word : CIL.W64) (formed : memory.WellFormed)
+    (hRead : (pureReadUnchangedContract ptr word).Holds [callPureReadThenLoad, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPureReadThenLoad, stubCallee] fuel 0 0
+      [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = memory ∧ result.2 = [.scalar (.i64 word)]) := by
+  have _ := formed
+  cil_contract_steps [hRead]
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_call_with_def_unchanged_conjunct_unpacks_at_before_memory
+
+private def pureReadIdMemoryContract (ptr : Reference) (word : CIL.W64) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.reference (.address r)]
+  pre _ _ := True
+  footprint _ := []
+  post _ before after out :=
+    after = id before ∧ out = ptr ∧ read after out 8 1 = .ok (numberBytes word.toNat 8)
+
+/-- A pure call whose memory equality has a reducible operand (`after = id before`) passes the
+    pre-filter, rewrites the goal target to `before`, and unpacks the `read` fact (#739). -/
+theorem pure_call_with_reducible_memory_eq_unpacks_at_before_memory
+    (memory : Memory) (ptr : Reference) (word : CIL.W64) (formed : memory.WellFormed)
+    (hRead : (pureReadIdMemoryContract ptr word).Holds [callPureReadThenLoad, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPureReadThenLoad, stubCallee] fuel 0 0
+      [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = memory ∧ result.2 = [.scalar (.i64 word)]) := by
+  have _ := formed
+  cil_contract_steps [hRead]
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_call_with_reducible_memory_eq_unpacks_at_before_memory
+
+/-- Consumer entry bundle exposing an earlier `enterFrame` field before `setup` and `homes` (with
+    no `EntryMemory` field). -/
+private structure SetupOnlyEntry (body : CIL.Method) (args : List Value) (frame : Frame)
+    (previous caller entered : Memory) (kinds : List CIL.LocalKind) (slots : List LocalSlot) :
+    Prop where
+  previousSetup : enterFrame stubCallee [] previous = .ok (⟨0, [], [], 0, []⟩, caller)
+  setup : enterFrame body args caller = .ok (frame, entered)
+  homes : CompleteWritableHomes entered caller.nextIdentity kinds slots
+
+private theorem SetupOnlyEntry.writableHomes {body : CIL.Method} {args : List Value} {frame : Frame}
+    {previous caller entered : Memory} {kinds : List CIL.LocalKind} {slots : List LocalSlot}
+    (entry : SetupOnlyEntry body args frame previous caller entered kinds slots) :
+    WritableHomes entered caller.nextIdentity kinds slots :=
+  entry.homes.writable
+
+#print axioms SetupOnlyEntry.writableHomes
+
+private def refCalleeRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Helper" .classType
+  name := name!"ReadPair"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64)]
+  returnType := .primitive .uint64 }
+
+private def refCalleeContract : MethodContract Reference CIL.W64 where
+  args r := [.reference (.address r)]
+  results w := [.scalar (.i64 w)]
+  pre r m := ValidCall m [pairView r] []
+  footprint _ := []
+  post r before after w := after = before ∧ w = (pairView r).word before 0
+
+@[cil_code] private def callRefAfterEnterMethod : CIL.Method := {
+  code := [.ldarg 0, .call refCalleeRef {}, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- Starting directly at the call instruction (`pc = 1`) with the reference already on the stack,
+    `cil_contract_call` derives `form entered inRef = .ok inRef` from caller `ValidCall` and a bare
+    `enterFrame` equation without relying on a preceding `ldarg` or `Memory.WellFormed.form_below`
+    (#740). -/
+theorem cil_contract_call_after_wp_enter_derives_validCall_form
+    (caller entered : Memory) (inRef h0 : Reference)
+    (valid : ValidCall caller [pairView inRef] [])
+    (setup : enterFrame callRefAfterEnterMethod [.reference (.address inRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (hCallee : refCalleeContract.Holds [callRefAfterEnterMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callRefAfterEnterMethod, stubCallee] fuel 0 1
+      [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩
+      [.reference (.address inRef)] entered))
+      (fun result => result.2 = [.scalar (.i64 ((pairView inRef).word caller 0))]) := by
+  have _ := valid
+  have _ := setup
+  cil_contract_call hCallee inRef []
+  intro after out calledRes
+  obtain ⟨rfl, rfl⟩ := calledRes.post
+  cil_contract_steps []
+  have kept := enterFrame_preserves_caller_memory _ _ _ _ _ setup
+  have bound := valid.input_bound (input := pairView inRef) (by simp)
+  simp [ArgumentView.word_below kept (pairView inRef) bound]
+
+#print axioms cil_contract_call_after_wp_enter_derives_validCall_form
+
+set_option linter.unusedVariables false in
+/-- After `WP.enter`, a `.setup`-only entry bundle with an outer `previousSetup` before `setup`
+    still carries caller `ValidCall` formation and word reads across entry and local stores in
+    snapshot mode, and a call-free walk after `clear` does not publish a pre-walk `CallResult` as
+    `lastCall` (#740, #741). -/
+theorem setup_only_entry_bundle_carries_validCall_in_snapshot_walk
+    (previous caller entered : Memory) (inRef h0 : Reference) (unused : Nat)
+    (prior : MethodContract Unit Unit)
+    (priorResult : CallResult prior [] 0 () caller caller ())
+    (valid : ValidCall caller [pairView inRef] [])
+    (enter : SetupOnlyEntry storeThenRereadCallerRef [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ previous caller entered
+      [.word64] [.bytes .word64 h0])
+    (formed : entered.WellFormed) :
+    WP (Execution (fun fuel => invoke [storeThenRereadCallerRef] fuel 0
+      [.reference (.address inRef)] caller))
+      (fun result => result.2 = [.scalar (.i64
+        ((pairView inRef).word caller 8 + (pairView inRef).word caller 0))]) := by
+  have _ := valid
+  have _ := formed
+  apply WP.enter rfl
+    (ValidCall.checked_args (by
+      intro v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      exact valid.checked_input (input := pairView inRef) (by simp))) enter.setup
+  have found : ([storeThenRereadCallerRef] : CIL.Program)[0]? = some storeThenRereadCallerRef := rfl
+  have previousCall := priorResult
+  clear unused
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found]
+  fail_if_success have stale : CallResult prior [] 0 () caller caller () := lastCall
+  have _ : MemoryBelow caller.nextIdentity caller storedLocal := walkBelow
+  rfl
+
+#print axioms setup_only_entry_bundle_carries_validCall_in_snapshot_walk
+
+@[cil_code] private def twoCallsAndStoresMethod : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldfld Tests.WordFields.low, .stloc 0,
+    .ldloc 0, .call pureAddOneRef {}, .stloc 1,
+    .ldloc 1, .call pureAddOneRef {}, .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.word64, .word64], returnsValue := true
+  links := [(4, .direct 1), (7, .direct 1)] }
+
+/-- A multi-call snapshot walk exposes stable accessible `lastCall` (the newest `CallResult`) and
+    `walkBelow` (the cumulative `MemoryBelow caller.nextIdentity caller final` chain) without any
+    user-created `MemoryBelow` variable, and supports `with` naming for the earliest call (#741). -/
+theorem multi_call_snapshot_walk_exposes_lastCall_and_walkBelow
+    (caller entered : Memory) (inRef h0 h1 : Reference)
+    (valid : ValidCall caller [pairView inRef] [])
+    (enter : EntryChecked twoCallsAndStoresMethod [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+      caller entered [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1])
+    (hPure : pureAddOneContract.Holds [twoCallsAndStoresMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => invoke [twoCallsAndStoresMethod, stubCallee] fuel 0
+      [.reference (.address inRef)] caller))
+      (fun result => result.2 = [.scalar (.i64 ((pairView inRef).word caller 0 + 1 + 1))]) := by
+  have _ := valid
+  have found : ([twoCallsAndStoresMethod, stubCallee] : CIL.Program)[0]? =
+      some twoCallsAndStoresMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, hPure]
+    with firstMem firstVal firstCall
+  have _ : CallResult pureAddOneContract [twoCallsAndStoresMethod, stubCallee] 1
+      ((pairView inRef).word caller 0) storedLocal firstMem firstVal := firstCall
+  have _ : CallResult pureAddOneContract [twoCallsAndStoresMethod, stubCallee] 1
+      firstVal storedLocal_1 called_1 output_1 := lastCall
+  have _ : MemoryBelow caller.nextIdentity caller called_1 := walkBelow
+  obtain rfl := firstCall.post
+  obtain rfl := lastCall.post
+  rfl
+
+#print axioms multi_call_snapshot_walk_exposes_lastCall_and_walkBelow
+
+/-- Consecutive snapshot walks refresh `lastCall` and `walkBelow` to the newest walk's tail
+    without shadowing a user's own non-`let` hypothesis (#741). -/
+theorem consecutive_walks_refresh_walk_tail_names
+    (caller entered : Memory) (inRef h0 h1 : Reference) (lastCall : Nat)
+    (valid : ValidCall caller [pairView inRef] [])
+    (enter : EntryChecked twoCallsAndStoresMethod [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+      caller entered [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1])
+    (hPure : pureAddOneContract.Holds [twoCallsAndStoresMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [twoCallsAndStoresMethod, stubCallee] fuel 0 0
+      [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+      [] entered))
+      (fun result => result.2 = [.scalar (.i64 ((pairView inRef).word caller 0 + 1 + 1))] ∧
+        lastCall = lastCall) := by
+  have _ := valid
+  have _ := enter
+  have initSnap := LocalSnapshots.empty entered [.bytes .word64 h0, .bytes .word64 h1]
+  cil_contract_steps (snapshots := initSnap) 5 [hPure]
+  have _ : MemoryBelow caller.nextIdentity caller called := walkBelow
+  have _ : Nat := lastCall
+  cil_contract_steps (snapshots := initSnap) [hPure]
+  have _ : MemoryBelow caller.nextIdentity caller called_1 := walkBelow
+  have _ : Nat := lastCall
+  obtain rfl := call.post
+  obtain rfl := call_1.post
+  exact ⟨rfl, trivial⟩
+
+#print axioms consecutive_walks_refresh_walk_tail_names
+
 end Tests.ContractDischarge

@@ -1109,13 +1109,20 @@ boilerplate and name clashes:
   view lists and abstract `ValidCall` tails, derive pairwise (`List.Pairwise`, quantified, and
   pointwise) local-home distinctness and apartness from `WritableHomes` (including opaque `slots`
   witnessed by `slots[i]? = some (.bytes k h)`), discharge operand-word reads across frame entry,
-  `split` equalities, and watermark-weakened `MemoryBelow` chains, carry `read` facts across apart
-  writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads, continue across
-  empty-footprint calls without local homes, and substitute `CallResult.post` output equalities
-  (including through `def`-wrapped postconditions) before flag-negating `ceq`/`xor` and `ret` steps.
-- **Carried-fact shadowing in snapshot walks**: `cil_contract_steps (snapshots := ..)` carries
+  `split` equalities, and watermark-weakened `MemoryBelow` chains, derive post-entry `form` facts
+  from `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame` (including `.setup`-only
+  entry bundles) in both stepping and `cil_contract_call`, carry `read` facts across apart writes
+  and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads, continue across empty-footprint
+  calls without local homes, rewrite pure-call `after = before` (and `output = e`) postconditions
+  in the active goal target when crossing calls, and substitute `CallResult.post` output equalities
+  (including through `def`-wrapped postconditions) before flag-negating `ceq`/`xor`, snapshot
+  `stloc`, and `ret` steps.
+- **Post-walk naming and carried-fact shadowing**: `cil_contract_steps (snapshots := ..)` carries
   `ValidCall` under fresh inaccessible names across local stores and calls so the caller's `valid`
   hypothesis stays unshadowed, while `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`,
   and `AccessBelow` restate under their original names at each later memory (and
-  `cil_contract_prepare_allocating` restates `valid` and `world` at the entered memory). Extract
-  any entry-memory `world` or `homes` facts needed after stepping before running the walk.
+  `cil_contract_prepare_allocating` restates `world` at the entered memory). Extract any
+  entry-memory `world` or `homes` facts needed after stepping before running the walk. Both plain
+  and snapshot walks expose stable accessible `let` aliases `lastCall` (the newest `CallResult`)
+  and `walkBelow` (the cumulative `MemoryBelow` chain ending at the walk's final memory), and
+  snapshot walks accept `with memory result evidence` to name their earliest composed call.

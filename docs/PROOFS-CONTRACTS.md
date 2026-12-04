@@ -253,9 +253,15 @@ their original names — across stores and composed calls — means that after a
 names (`world`, `homes`, and so on) denote the **latest** memory rather than the entry memory,
 shadowing the entry-memory hypothesis of the same name. Carried `ValidCall` facts use fresh
 inaccessible names across stores and calls so the caller's `valid` hypothesis stays unshadowed
-(note that `cil_contract_prepare_allocating` still restates `valid` and `world` at the entered
-memory). If a proof needs an entry-memory `world` or `homes` fact after a walk, bind it before
-stepping.
+(while `cil_contract_prepare_allocating` restates `world` at the entered memory). If a proof needs
+an entry-memory `world` or `homes` fact after a walk, bind it before stepping.
+
+At the end of a contract walk (plain or snapshot), two stable accessible `let` aliases are exposed
+when they do not collide with a user's own non-`let` hypothesis: `lastCall` names the newest
+`CallResult` introduced by the walk, and `walkBelow` names the longest cumulative `MemoryBelow`
+chain ending at the walk's final memory (preferring chains from caller entry memory, then the
+walk's starting memory). Snapshot walks also accept `with memory result evidence` to rename the
+earliest `CallResult` they compose.
 
 A restated fact replaces the fact it restates when that one is stated at a memory the walk
 introduced, the `storedLocal` of an earlier store: the hypothesis the new one shadows is cleared, so
@@ -295,7 +301,11 @@ own state predicate once, from the restated facts and the last `localSnapshots`.
 
 When a composed call returns a `CallResult` in snapshot mode:
 
-- An equality postcondition (`after = before`) substitutes the memory and keeps every fact in place.
+- An equality postcondition (`after = before`, optionally alongside `output = e`, including through
+  `def`-wrapped postconditions) rewrites the active goal target with `output = e` and
+  `after = before`, unpacks any remaining `SpanView.validate`, `read`, or `form` facts restated at
+  `before`, and keeps every fact in place (in both snapshot and plain contract walks) while leaving
+  `called`, `output`, and `call` intact in the local context.
 - A footprint consisting of one or more private local homes updates each written home whose
   postcondition supplies a checked readback, preserves untouched homes by `WritableHomes.distinct`,
   and carries `WellFormed`, `CompleteWritableHomes`, `WritableHomes`, `StaticWorldValid`,
@@ -492,7 +502,15 @@ The tactic has these variants:
 | --- | --- |
 | `cil_contract_steps n [facts]` | Takes at most `n` instruction steps and leaves the remaining goal. With `n = 0` no instruction is executed |
 | `cil_contract_steps [facts] until continuation` | Tries `continuation` before each step, the initial goal included; stops when it closes the goal or no instruction can be stepped |
-| `cil_contract_steps (snapshots := snapshots) [facts]` | Also takes numeric local stores and loads ([snapshot walks](#walk-local-stores-and-loads-with-snapshots)) |
+| `cil_contract_steps (snapshots := snapshots) [facts]` | Also takes numeric local stores and loads ([snapshot walks](#walk-local-stores-and-loads-with-snapshots)); accepts optional `until continuation` and `with memory result evidence` |
+
+At the end of a walk that introduces calls or memory transitions, `lastCall` aliases the newest
+`CallResult` and `walkBelow` aliases the cumulative `MemoryBelow` chain ending at the walk's final
+memory (unless those names are already bound to user non-`let` hypotheses). When a composed call's
+postcondition proves `after = before` (optionally with `output = e`, including behind a `def`), the
+walk rewrites the active goal target to stay at `before` (and `e`) while keeping `called`, `output`,
+and `call` in the context. Walks using `with memory result evidence` leave `memory` and `result`
+unrewritten in the goal target so callers can destructure `evidence.post` directly.
 
 Fixed-fuel `cil_checked_steps` can reuse a matching invocation or certificate at its actual child
 budget; a proof at a larger budget does not justify a smaller one. Contract and existential-child
