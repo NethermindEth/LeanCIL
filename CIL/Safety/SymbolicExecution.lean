@@ -2915,6 +2915,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
             catch _ => pure ()
   let belowEdgesRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr × Expr))
   let writeEdgesRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
+  let enterEdgesRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
   let confinedEdgesRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
   let callFormedRef ← IO.mkRef (#[] : Array (Expr × Expr × Expr))
   let formedAtRef ← IO.mkRef (#[] : Array (Expr × Expr))
@@ -2935,6 +2936,51 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
           argumentsOf? type `CIL.Safety.ValidCall 3 then
         formedAtRef.modify (·.push (callMem, mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
           callMem inputs outputs proof))
+        let hasDirectForm := env.contains `CIL.Safety.ValidCall.input_formed &&
+          env.contains `CIL.Safety.ValidCall.output_formed
+        let hasBelowForm := env.contains `CIL.Safety.ValidCall.input_formed_after_below &&
+          env.contains `CIL.Safety.ValidCall.output_formed_after_below
+        if hasDirectForm || hasBelowForm then
+          let deriveViewForm (views : Expr) (isInput : Bool) : TacticM (Option Expr) := do
+            let mut remaining := views
+            let mut parents : Array Expr := #[]
+            while true do
+              let cell := (← whnf remaining).consumeMData
+              let some #[elemTy, head, tail] := argumentsOf? cell ``List.cons 3 | break
+              let viewW ← whnf head
+              if let some #[viewed, _] := argumentsOf? viewW `CIL.Safety.ArgumentView.mk 2 then
+                if ← withNewMCtxDepth (isDefEq viewed targetRef) then
+                  let mut curList := mkApp3 (mkConst ``List.cons [Level.zero]) elemTy head tail
+                  let mut memProof := mkApp3 (mkConst ``List.Mem.head [Level.zero])
+                    elemTy head tail
+                  for parent in parents.reverse do
+                    memProof := mkApp5 (mkConst ``List.Mem.tail [Level.zero])
+                      elemTy head parent curList memProof
+                    curList := mkApp3 (mkConst ``List.cons [Level.zero]) elemTy parent curList
+                  try
+                    let formProof ← if hasDirectForm then
+                        let lemmaName := if isInput then `CIL.Safety.ValidCall.input_formed
+                          else `CIL.Safety.ValidCall.output_formed
+                        mkAppM lemmaName #[proof, head, memProof]
+                      else
+                        let lemmaName :=
+                          if isInput then `CIL.Safety.ValidCall.input_formed_after_below
+                          else `CIL.Safety.ValidCall.output_formed_after_below
+                        let reflBelow ← mkAppM ``MemoryBelow.refl
+                          #[mkApp (mkConst ``Memory.nextIdentity) callMem, callMem]
+                        mkAppM lemmaName #[proof, reflBelow, head, memProof]
+                    return some formProof
+                  catch _ => pure ()
+              parents := parents.push head
+              remaining := tail
+            return none
+          for (views, isInput) in [(inputs, true), (outputs, false)] do
+            if let some formProof ← deriveViewForm views isInput then
+              if ← withNewMCtxDepth (isDefEq callMem memory) then
+                return some formProof
+              else
+                earlierFormsRef.modify (·.push (callMem, formProof))
+                break
       else if let some #[_, _, fMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
         if env.contains `CIL.Safety.LoopFrame.wellFormed then
           formedAtRef.modify (·.push (fMem, ← mkAppM `CIL.Safety.LoopFrame.wellFormed #[proof]))
@@ -2972,6 +3018,13 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
         catch _ => pure ()
       else if let .const structName _ := type.getAppFn then
         if let some fieldName := findStructFieldByHead? env structName `CIL.Safety.EntryMemory then
+          try
+            let proj ← mkProjection proof fieldName
+            let projType := (← instantiateMVars (← inferType proj)).consumeMData
+            if let some hit ← recordFact proj projType depth then return some hit
+          catch _ => pure ()
+        if let some fieldName :=
+            findStructFieldByEqLhsHead? env structName `CIL.Safety.enterFrame then
           try
             let proj ← mkProjection proof fieldName
             let projType := (← instantiateMVars (← inferType proj)).consumeMData
@@ -3044,6 +3097,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
         else if let some #[_, _, eSrc] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
           if let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
             if let some #[_, _, _, eDst] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+              enterEdgesRef.modify (·.push (eSrc, eDst, proof))
               if env.contains `CIL.Safety.enterFrame_preserves_caller_memory then
                 try
                   let kept ← mkAppM `CIL.Safety.enterFrame_preserves_caller_memory #[proof]
@@ -3106,6 +3160,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
       return none
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
+    if decl.isLet && (decl.userName == `lastCall || decl.userName == `walkBelow) then continue
     let type := (← instantiateMVars decl.type).consumeMData
     if let some hit ← recordFact decl.toExpr type 4 then
       return some hit
@@ -3131,6 +3186,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
   if earlierForms.isEmpty then return none
   let belowEdges ← belowEdgesRef.get
   let writeEdges ← writeEdgesRef.get
+  let enterEdges ← enterEdgesRef.get
   let confinedEdges ← confinedEdgesRef.get
   let callFormed ← callFormedRef.get
   -- Propagate `Memory.WellFormed` across `write` and `CallResult` edges in O(V + E) using an
@@ -3165,6 +3221,18 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
               | .fvar fid => formedMap := formedMap.insert fid dstWf
               | _ => formedExtra := formedExtra.push (wDst, dstWf)
               wfQueue := wfQueue.push (wDst, dstWf)
+            catch _ => pure ()
+    if env.contains `CIL.Safety.enterFrame_preserves_wellFormed then
+      for (eSrc, eDst, eProof) in enterEdges do
+        if ← exprMemEq eSrc curM then
+          if (← lookupFormed formedMap formedExtra eDst).isNone then
+            try
+              let dstWf ← mkAppOptM `CIL.Safety.enterFrame_preserves_wellFormed
+                #[none, none, none, none, none, some curWf, some eProof]
+              match eDst.consumeMData with
+              | .fvar fid => formedMap := formedMap.insert fid dstWf
+              | _ => formedExtra := formedExtra.push (eDst, dstWf)
+              wfQueue := wfQueue.push (eDst, dstWf)
             catch _ => pure ()
     if env.contains `CIL.Safety.CallResult.wellFormed then
       for (cSrc, cDst, cProof) in callFormed do
@@ -4680,6 +4748,7 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
           formedRef.set (some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[proof]))
   for decl in ← getLCtx do
     if decl.isImplementationDetail then continue
+    if decl.isLet && (decl.userName == `lastCall || decl.userName == `walkBelow) then continue
     let type := (← instantiateMVars decl.type).consumeMData
     recordWorldOrFormed decl.toExpr type
     -- Also unpack bundled `Prop` structures (e.g. `CallingConditions`) and `Checked.entryMemory`.

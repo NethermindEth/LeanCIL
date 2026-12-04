@@ -505,6 +505,27 @@ def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : 
         | none => false
 
 open Lean Meta in
+/-- Return the first field name of non-CIL structure `structName` whose projection returns an
+    equality whose left-hand side has head `lhsHead` (such as `enterFrame` on an entry bundle
+    without an `EntryMemory` field). -/
+def findStructFieldByEqLhsHead? (env : Environment) (structName lhsHead : Name) : Option Name :=
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then none
+  else match getStructureInfo? env structName with
+    | none => none
+    | some info =>
+      info.fieldNames.find? fun fieldName =>
+        match env.find? (structName ++ fieldName) with
+        | some cinfo =>
+          let rec body : Expr → Expr
+            | .forallE _ _ b _ => body b
+            | .mdata _ e => body e
+            | e => e
+          match (body cinfo.type).eq? with
+          | some (_, lhs, _) => lhs.consumeMData.getAppFn.isConstOf lhsHead
+          | none => false
+        | none => false
+
+open Lean Meta in
 /-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and
     `false` immediately on distinct non-let free variables, falling back to `isDefEq` only when
     needed. -/
@@ -582,6 +603,9 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   let mut typed : Array (Lean.Name × Term × Expr) := #[]
   for declaration in context do
     if declaration.isImplementationDetail then continue
+    if declaration.isLet &&
+        (declaration.userName == `lastCall || declaration.userName == `walkBelow) then
+      continue
     let isMacroScoped := declaration.userName.hasMacroScopes
     if !isMacroScoped then
       unless (context.findFromUserName? declaration.userName).any
@@ -938,18 +962,34 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
                     some (← Term.exprToSyntax wfExpr))
             catch _ => pure ()
       if env.contains `CIL.Safety.enterFrame_preserves_caller_memory then
+        let recordEnterSetup (setupTerm : Term) (setupType : Expr)
+            (current : Array (Term × Expr × Option Term)) :
+            TacticM (Array (Term × Expr × Option Term)) := do
+          let some (_, elhs, erhs) := setupType.eq? | return current
+          let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 | return current
+          unless before == memory do return current
+          let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 | return current
+          let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 | return current
+          if isLiveNow after &&
+              !hasCoveredTarget coveredValidTargets after inputs outputs &&
+              !current.any (fun (_, a, _) => a == after) then
+            let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
+              _ _ _ _ _ $setupTerm)
+            return current.push (keptTerm, after, formedByMem[after]?)
+          return current
         for (_, otherTerm, otherType) in typed do
-          if let some (_, elhs, erhs) := otherType.eq? then
-            if let some #[_, _, before] := argumentsOf? elhs `CIL.Safety.enterFrame 3 then
-              if before == memory then
-                if let some #[_, _, pair] := argumentsOf? (← whnfR erhs) ``Except.ok 3 then
-                  if let some #[_, _, _, after] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
-                    if isLiveNow after &&
-                        !hasCoveredTarget coveredValidTargets after inputs outputs &&
-                        !belowProofs.any (fun (_, a, _) => a == after) then
-                      let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
-                        _ _ _ _ _ $otherTerm)
-                      belowProofs := belowProofs.push (keptTerm, after, formedByMem[after]?)
+          if otherType.eq?.isSome then
+            belowProofs ← recordEnterSetup otherTerm otherType belowProofs
+          else if let .const sName _ := otherType.getAppFn then
+            if let some fieldName :=
+                findStructFieldByEqLhsHead? env sName `CIL.Safety.enterFrame then
+              try
+                let oExpr ← Term.elabTerm otherTerm none
+                let setupProj ← mkProjection oExpr fieldName
+                let setupType := (← instantiateMVars (← inferType setupProj)).consumeMData
+                belowProofs ← recordEnterSetup (← Term.exprToSyntax setupProj) setupType
+                  belowProofs
+              catch _ => pure ()
       if !belowProofs.isEmpty then
         let inputViewTerms ← (← listEntries inputs).mapM fun (position, view) => do
           let viewTerm ← Term.exprToSyntax (← withTransparency .default <| whnf view)
