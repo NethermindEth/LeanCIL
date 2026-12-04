@@ -42,7 +42,7 @@ the model's semantics and makes no claim about how a JIT implements them.
 | Operator `==` | `T = byte`, `int`, `uint`, `long`, `ulong` | Boolean equality of all bits; `!=` is not mapped |
 | `Vector128.LessThan<ulong>`, `Vector256.LessThan<ulong>` | Two vectors of `ulong` | Unsigned per-lane comparison; each result lane is all ones or zero |
 | `Vector128.LessThan<long>`, `Vector256.LessThan<long>` | Two vectors of `long` | Signed per-lane comparison; each result lane is all ones or zero |
-| `Vector128.Equals<ulong>`, `Vector256.Equals<ulong>` | Two vectors of `ulong` | Per-lane equality masks |
+| `Vector128.Equals<T>`, `Vector256.Equals<T>` | Two vectors of `byte` or `ulong` | Each matching lane has all bits set and each other lane is zero |
 | `Vector128.EqualsAll<T>`, `Vector256.EqualsAll<T>`, `Vector512.EqualsAll<T>` | `T = byte`, `int`, `uint`, `long`, `ulong` | One Boolean result |
 | `Vector128.GetElement<ulong>`, `Vector256.GetElement<ulong>` | Vector and `int` index | Return one `ulong`; valid indices are 0 to 1 / 0 to 3; other indices fail |
 | `Vector128<T>.Zero`, `Vector256<T>.Zero`, `Vector512<T>.Zero` | `T = byte`, `int`, `uint`, `long`, `ulong` | All-zero vector |
@@ -55,7 +55,7 @@ the model's semantics and makes no claim about how a JIT implements them.
 | `Vector128.Create<byte>`, `Vector256.Create<byte>` | One `ReadOnlySpan<byte>` | Read the first 16/32 bytes; a shorter span throws `ArgumentOutOfRangeException`. Shares the `MemoryMarshal.Read` model ([opcodes](OPCODES.md)), including its bounds, initialization and lifetime checks |
 | `Vector128.LoadUnsafe<T>` / `StoreUnsafe<T>`, `Vector256.LoadUnsafe<T>` / `StoreUnsafe<T>` | `T = byte`, `int`, `uint`, `long`, `ulong`; `ref T`, optionally a `nuint` element offset; stores take the vector first | Checked 16/32-byte transfer after `Unsafe.Add<T>`. Offsets scale by the element size with 64-bit native wrapping. Allocation bounds, lifetime, initialization masks and write authority are preserved. The `vector128LoadAt_eq_add_load128` / `vector256LoadAt_eq_add_load256` and corresponding store lemmas prove equivalence to the existing checked operations. `vector128LoadAt_readOnly_eq_add_load128` and `vector256LoadAt_readOnly_eq_add_load256` cover readonly sources |
 | `Vector128.ShiftRightArithmetic`, `Vector256.ShiftRightArithmetic` | Vector of `long` and `int` count | Signed 64-bit lane shifts; count modulo 64 |
-| `Vector128.ExtractMostSignificantBits<ulong>`, `Vector256.ExtractMostSignificantBits<ulong>` | Vector of `ulong` | Return a `uint` containing the two/four lane sign bits |
+| `Vector128.ExtractMostSignificantBits<T>`, `Vector256.ExtractMostSignificantBits<T>` | Vector of `byte` or `ulong` | Return a `uint` with bit `i` equal to the high bit of lane `i` and unused bits zero |
 | `Vector128.Sum<ulong>`, `Vector256.Sum<ulong>` | Vector of `ulong` | Wrapping sum of the 64-bit lanes |
 | `AsByte`, `AsUInt32`, `AsInt64`, `AsDouble`, `AsUInt64`, `AsInt32`, `AsSingle` on `Vector128` / `Vector256` | Source element type is `ulong`, `byte`, `uint`, `long`, `int` or `float`; target is the named type | Preserve the bit pattern. The extractor does not accept `double` as a source for these casts |
 

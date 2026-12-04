@@ -34,6 +34,7 @@ inductive VectorIntrinsic where
   | create64 (width : Nat) | extract64 (width : Nat) | ashr64 (width : Nat)
   | create32 (width : Nat) | createScalar32 (width : Nat) | createScalar64 (width : Nat)
   | extractMSB64 (width : Nat) | sum64 (width : Nat)
+  | eq8 (width : Nat) | extractMSB8 (width : Nat)
   | createScalarUnsafe64
   | combine256
   deriving DecidableEq, Repr
@@ -153,6 +154,10 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector (.ltu64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.ult b)) xs
   | .vector (.lt64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.slt b)) xs
   | .vector (.eq64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a == b)) xs
+  | .vector (.eq8 128), [.v128 left, .v128 right] =>
+    some (.v128 (Vector.compareEqualBytes left right))
+  | .vector (.eq8 256), [.v256 left, .v256 right] =>
+    some (.v256 (Vector.compareEqualBytes left right))
   | .vector (.band w), xs => binaryVector w (fun a b => a &&& b) xs
   | .vector (.bor w), xs => binaryVector w (fun a b => a ||| b) xs
   | .vector (.bxor w), xs => binaryVector w (fun a b => a ^^^ b) xs
@@ -191,6 +196,8 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector (.extract64 256), [.v256 a, .i32 i] =>
     if i.toNat < 4 then some (.i64 (Vector.lane64 a i.toNat)) else none
   -- Sign masks, horizontal sums and arithmetic shifts.
+  | .vector (.extractMSB8 128), [.v128 value] => some (.i32 (Vector.moveMask8 value))
+  | .vector (.extractMSB8 256), [.v256 value] => some (.i32 (Vector.moveMask8 value))
   | .vector (.extractMSB64 128), [.v128 a] =>
     some (.i32 ((List.range 2).foldl (fun acc i =>
       acc ||| (BitVec.ofNat 32 (if (Vector.lane64 a i).msb then 1 else 0) <<< i)) 0))

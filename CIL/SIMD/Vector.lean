@@ -24,6 +24,18 @@ def lane64 (x : BitVec n) (i : Nat) : W64 := x.extractLsb' (64 * i) 64
 def lane8 (x : BitVec n) (i : Nat) : BitVec 8 := x.extractLsb' (8 * i) 8
 /-- 32-bit lane `i`, lane zero least significant. -/
 def lane32 (x : BitVec n) (i : Nat) : W32 := x.extractLsb' (32 * i) 32
+
+/-- Equal byte lanes produce eight one bits and unequal lanes produce eight zero bits. -/
+def compareEqualBytes (left right : BitVec width) : BitVec width :=
+  (List.range (width / 8)).foldl (fun result index =>
+    let mask := BitVec.fill 8 (lane8 left index == lane8 right index)
+    result ||| (mask.zeroExtend width <<< (8 * index))) 0
+
+/-- Bit `i` holds the high bit of byte lane `i`, with unused result bits clear. -/
+def moveMask8 (value : BitVec width) : W32 :=
+  (List.range (width / 8)).foldl (fun result index =>
+    result ||| (BitVec.ofNat 32 (if (lane8 value index).msb then 1 else 0) <<< index)) 0
+
 /-- The 128-bit vector with 64-bit lanes `a0` and `a1`, `a0` lowest. -/
 def pack128 (a0 a1 : W64) : V128 := a1 ++ a0
 /-- The 256-bit vector with 64-bit lanes `a0` to `a3`, `a0` lowest. -/
