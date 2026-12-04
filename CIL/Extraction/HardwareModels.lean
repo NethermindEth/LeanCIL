@@ -441,7 +441,8 @@ private def otherVectorSlots (width : Nat) : List HardwareSlot :=
    portableSlot width name!"op_Subtraction" "op_Subtraction"
      [signature openVector [openVector, openVector] (.vector (.sub64 width)) words] true,
    portableSlot width name!"Equals" "Equals"
-     [signature openVector [openVector, openVector] (.vector (.eq64 width)) words],
+     [signature openVector [openVector, openVector] (.vector (.eq64 width)) words,
+      signature openVector [openVector, openVector] (.vector (.eq8 width)) [.byte]],
    portableSlot width name!"LessThan" "LessThan"
      [⟨openVector, [openVector, openVector], fun element =>
        .vector (if element == .primitive .int64 then .lt64 width else .ltu64 width),
@@ -449,7 +450,8 @@ private def otherVectorSlots (width : Nat) : List HardwareSlot :=
    portableSlot width name!"Sum" "Sum"
      [signature .element [openVector] (.vector (.sum64 width)) words],
    portableSlot width name!"ExtractMostSignificantBits" "ExtractMostSignificantBits"
-     [signature u32 [openVector] (.vector (.extractMSB64 width)) words],
+     [signature u32 [openVector] (.vector (.extractMSB64 width)) words,
+      signature u32 [openVector] (.vector (.extractMSB8 width)) [.byte]],
    portableSlot width name!"ShiftRightArithmetic" "ShiftRightArithmetic"
      [signature (vec i64) [vec i64, i32] (.vector (.ashr64 width))],
    portableSlot width name!"CreateScalar" "CreateScalar"

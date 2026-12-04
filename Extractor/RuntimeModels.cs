@@ -372,6 +372,11 @@ internal static class RuntimeModels
                 signatures.Add($"{Vector(width, element)} {owner}::Create({parameters})");
             }
             var result = Vector(width, "!!0");
+            foreach (var element in new[] { "System.Byte", "System.UInt64" })
+            {
+                signatures.Add($"{result} {owner}::Equals<{element}>({result},{result})");
+                signatures.Add($"System.UInt32 {owner}::ExtractMostSignificantBits<{element}>({result})");
+            }
             signatures.Add($"{result} {owner}::Create<System.Byte>(System.ReadOnlySpan`1<!!0>)");
         }
         return signatures;
@@ -414,9 +419,10 @@ internal static class RuntimeModels
             foreach (var name in new[] { "op_Addition", "op_Subtraction" })
                 if (signature == $"{memberVector} {genericOwner}::{name}({memberVector},{memberVector})")
                     return true;
-            foreach (var name in new[] { "LessThan", "Equals" })
-                if (signature == $"{genericVector} {owner}::{name}<System.UInt64>({genericVector},{genericVector})")
-                    return true;
+            if (signature == $"{genericVector} {owner}::LessThan<System.UInt64>({genericVector},{genericVector})")
+            {
+                return true;
+            }
             if (signature == $"{genericVector} {owner}::LessThan<System.Int64>({genericVector},{genericVector})")
                 return true;
             foreach ((string method, string target) in new[] { ("AsByte", "System.Byte"), ("AsUInt32", "System.UInt32"),
@@ -434,8 +440,6 @@ internal static class RuntimeModels
             if (signature == $"{ulongVector} {owner}::CreateScalar(System.UInt64)")
                 return true;
             if (signature == $"{Vector(width, "System.UInt32")} {owner}::CreateScalar(System.UInt32)")
-                return true;
-            if (signature == $"System.UInt32 {owner}::ExtractMostSignificantBits<System.UInt64>({genericVector})")
                 return true;
             if (signature == $"!!0 {owner}::Sum<System.UInt64>({genericVector})")
                 return true;

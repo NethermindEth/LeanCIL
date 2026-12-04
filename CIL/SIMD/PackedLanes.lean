@@ -288,6 +288,56 @@ private theorem getLsbD_signFold (flags : Nat → Bool) (count : Nat) (fits : co
       simp [atCount, below]
 #print axioms getLsbD_signFold
 
+/-- Each bit of a packed byte mask repeats the flag of its byte lane. -/
+private theorem getLsbD_byteMasks (flags : Nat → Bool) (count : Nat) (fits : 8 * count ≤ width)
+    (bit : Nat) :
+    ((List.range count).foldl (fun (result : BitVec width) index =>
+      result ||| ((BitVec.fill 8 (flags index)).zeroExtend width <<< (8 * index))) 0).getLsbD bit =
+      (decide (bit / 8 < count) && flags (bit / 8)) := by
+  induction count with
+  | zero => simp
+  | succ count previous =>
+    rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, BitVec.getLsbD_or,
+      previous (by omega)]
+    simp only [BitVec.getLsbD_shiftLeft, BitVec.zeroExtend, BitVec.getLsbD_setWidth,
+      BitVec.getLsbD_fill]
+    rcases Nat.lt_trichotomy (bit / 8) count with below | atLane | above
+    · simp [below, show bit / 8 < count + 1 by omega, show bit < 8 * count by omega]
+    · simp [atLane, show bit < width by omega, show ¬ bit < 8 * count by omega,
+        show bit - 8 * count < width by omega, show bit - 8 * count < 8 by omega]
+    · simp [show ¬ bit / 8 < count by omega, show ¬ bit / 8 < count + 1 by omega,
+        show ¬ bit - 8 * count < 8 by omega]
+#print axioms getLsbD_byteMasks
+
+/-- Every bit of the comparison byte records equality of its two input lanes. -/
+theorem lane8_compareEqualBytes (left right : BitVec width) {index : Nat}
+    (bounded : index < width / 8) :
+    lane8 (compareEqualBytes left right) index =
+      BitVec.fill 8 (lane8 left index == lane8 right index) := by
+  ext bit inByte
+  rw [← BitVec.getLsbD_eq_getElem, ← BitVec.getLsbD_eq_getElem]
+  change ((compareEqualBytes left right).extractLsb' (8 * index) 8).getLsbD bit = _
+  rw [BitVec.getLsbD_extractLsb', decide_eq_true inByte, Bool.true_and, compareEqualBytes,
+    getLsbD_byteMasks _ (width / 8) (by omega), BitVec.getLsbD_fill]
+  simp [show (8 * index + bit) / 8 = index by omega, bounded, inByte]
+#print axioms lane8_compareEqualBytes
+
+/-- The sign mask places each byte's high bit at its lane index and clears unused bits. -/
+theorem getLsbD_moveMask8 (value : BitVec width) (fits : width / 8 ≤ 32) (index : Nat) :
+    (moveMask8 value).getLsbD index = (decide (index < width / 8) && (lane8 value index).msb) :=
+  getLsbD_signFold _ _ fits index
+#print axioms getLsbD_moveMask8
+
+/-- Testing a comparison mask bit is equivalent to comparing the corresponding input bytes. -/
+theorem getLsbD_moveMask8_compare (left right : BitVec width) (fits : width / 8 ≤ 32)
+    {index : Nat} (bounded : index < width / 8) :
+    (moveMask8 (compareEqualBytes left right)).getLsbD index =
+      (lane8 left index == lane8 right index) := by
+  rw [getLsbD_moveMask8 _ fits, decide_eq_true bounded, Bool.true_and,
+    lane8_compareEqualBytes _ _ bounded, BitVec.msb_eq_getLsbD_last, BitVec.getLsbD_fill]
+  simp
+#print axioms getLsbD_moveMask8_compare
+
 /-- Bit `i` of `moveMask64` is the sign bit of lane `i`; bits 4 and above are clear. -/
 theorem getLsbD_moveMask64 (x : V256) (i : Nat) :
     (moveMask64 x).getLsbD i = (decide (i < 4) && (lane64 x i).msb) :=
