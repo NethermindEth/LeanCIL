@@ -102,10 +102,67 @@ public static class Seeded
 {
     public static readonly int Seed = System.Environment.TickCount;
 }
+
+public readonly ref struct DigitState
+{
+    public readonly System.ReadOnlySpan<byte> Digits;
+    public readonly int Start;
+    public readonly int Count;
+    public readonly int Leading;
+
+    public DigitState(System.ReadOnlySpan<byte> digits, int start, int count, int leading)
+    {
+        Digits = digits;
+        Start = start;
+        Count = count;
+        Leading = leading;
+    }
+
+    public byte Last() => Digits[Start + Count - 1];
+}
+
+public static class SpanFields
+{
+    public static byte ReadAfterWrite(byte[] digits, byte replacement)
+    {
+        var state = new DigitState(digits, 1, digits.Length - 1, 0);
+        digits[digits.Length - 1] = replacement;
+        return state.Last();
+    }
+}
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
 Run(["dotnet", "build", Path.Combine(source, "Fixture.csproj"), "-c", "Release"]);
 var assembly = Path.Combine(source, "bin/Fixture.dll");
+var readAfterWrite = Assembly.LoadFile(assembly).GetType("SpanFields", throwOnError: true)!
+    .GetMethod("ReadAfterWrite")!.CreateDelegate<Func<byte[], byte, byte>>();
+if (readAfterWrite([0, 1, 2], 57) != 57)
+{
+    throw new InvalidOperationException("The compiled field reader lost the write through the array alias.");
+}
+
+var spanManifest = Path.Combine(directory, "span-field-manifest.json");
+var spanReport = Path.Combine(directory, "span-field-report.json");
+const string spanReader = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)";
+const string digitsField = "System.ReadOnlySpan`1<System.Byte> DigitState::Digits";
+File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
+{
+    entries = new[] { new { signature = spanReader, profile = "scalar" } }
+}));
+Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
+var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
+var spanBlocker = spanResult.GetProperty("blockers").EnumerateArray().Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported span field: " + digitsField);
+var fieldInstructions = spanBlocker.GetProperty("sites").EnumerateArray()
+    .Where(site => site.TryGetProperty("instruction", out _))
+    .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 1 ||
+    !fieldInstructions.Any(instruction => instruction.EndsWith("stfld " + digitsField, StringComparison.Ordinal)) ||
+    !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
+{
+    throw new InvalidOperationException("The span field must be identified at its constructor and reader.");
+}
+
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;
 
 var manifest = Path.Combine(directory, "manifest.json");
