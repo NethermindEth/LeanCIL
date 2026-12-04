@@ -505,15 +505,15 @@ def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : 
         | none => false
 
 open Lean Meta in
-/-- Return the first field name of non-CIL structure `structName` whose projection returns an
-    equality whose left-hand side has head `lhsHead` (such as `enterFrame` on an entry bundle
-    without an `EntryMemory` field). -/
-def findStructFieldByEqLhsHead? (env : Environment) (structName lhsHead : Name) : Option Name :=
-  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then none
+/-- Return all field names of non-CIL structure `structName` whose projection returns an equality
+    whose left-hand side has head `lhsHead` (such as `enterFrame` on an entry bundle without an
+    `EntryMemory` field). -/
+def findStructFieldsByEqLhsHead (env : Environment) (structName lhsHead : Name) : Array Name :=
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then #[]
   else match getStructureInfo? env structName with
-    | none => none
+    | none => #[]
     | some info =>
-      info.fieldNames.find? fun fieldName =>
+      info.fieldNames.filter fun fieldName =>
         match env.find? (structName ++ fieldName) with
         | some cinfo =>
           let rec body : Expr → Expr
@@ -981,8 +981,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           if otherType.eq?.isSome then
             belowProofs ← recordEnterSetup otherTerm otherType belowProofs
           else if let .const sName _ := otherType.getAppFn then
-            if let some fieldName :=
-                findStructFieldByEqLhsHead? env sName `CIL.Safety.enterFrame then
+            for fieldName in findStructFieldsByEqLhsHead env sName `CIL.Safety.enterFrame do
               try
                 let oExpr ← Term.elabTerm otherTerm none
                 let setupProj ← mkProjection oExpr fieldName

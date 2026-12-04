@@ -1996,15 +1996,67 @@ theorem pure_call_with_extra_read_fact_unpacks_at_before_memory
 
 #print axioms pure_call_with_extra_read_fact_unpacks_at_before_memory
 
-/-- Consumer entry bundle exposing only `setup : enterFrame ...` and `homes` (no `EntryMemory`). -/
+private def unchangedMemory (before after : Memory) : Prop :=
+  after = before
+
+private def pureReadUnchangedContract (ptr : Reference) (word : CIL.W64) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.reference (.address r)]
+  pre _ _ := True
+  footprint _ := []
+  post _ before after out :=
+    unchangedMemory before after ∧ out = ptr ∧ read after out 8 1 = .ok (numberBytes word.toNat 8)
+
+/-- A pure call whose `after = before` conjunct is hidden behind a `def` still reduces the
+    conjunct, rewrites the goal target to `before`, and unpacks the `read` fact (#739). -/
+theorem pure_call_with_def_unchanged_conjunct_unpacks_at_before_memory
+    (memory : Memory) (ptr : Reference) (word : CIL.W64) (formed : memory.WellFormed)
+    (hRead : (pureReadUnchangedContract ptr word).Holds [callPureReadThenLoad, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPureReadThenLoad, stubCallee] fuel 0 0
+      [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = memory ∧ result.2 = [.scalar (.i64 word)]) := by
+  have _ := formed
+  cil_contract_steps [hRead]
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_call_with_def_unchanged_conjunct_unpacks_at_before_memory
+
+private def pureReadIdMemoryContract (ptr : Reference) (word : CIL.W64) :
+    MethodContract Unit Reference where
+  args _ := []
+  results r := [.reference (.address r)]
+  pre _ _ := True
+  footprint _ := []
+  post _ before after out :=
+    after = id before ∧ out = ptr ∧ read after out 8 1 = .ok (numberBytes word.toNat 8)
+
+/-- A pure call whose memory equality has a reducible operand (`after = id before`) passes the
+    pre-filter, rewrites the goal target to `before`, and unpacks the `read` fact (#739). -/
+theorem pure_call_with_reducible_memory_eq_unpacks_at_before_memory
+    (memory : Memory) (ptr : Reference) (word : CIL.W64) (formed : memory.WellFormed)
+    (hRead : (pureReadIdMemoryContract ptr word).Holds [callPureReadThenLoad, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callPureReadThenLoad, stubCallee] fuel 0 0
+      [] ⟨0, [], [], 0, []⟩ [] memory))
+      (fun result => result.1 = memory ∧ result.2 = [.scalar (.i64 word)]) := by
+  have _ := formed
+  cil_contract_steps [hRead]
+  exact ⟨rfl, rfl⟩
+
+#print axioms pure_call_with_reducible_memory_eq_unpacks_at_before_memory
+
+/-- Consumer entry bundle exposing an earlier `enterFrame` field before `setup` and `homes` (with
+    no `EntryMemory` field). -/
 private structure SetupOnlyEntry (body : CIL.Method) (args : List Value) (frame : Frame)
-    (caller entered : Memory) (kinds : List CIL.LocalKind) (slots : List LocalSlot) : Prop where
+    (previous caller entered : Memory) (kinds : List CIL.LocalKind) (slots : List LocalSlot) :
+    Prop where
+  previousSetup : enterFrame stubCallee [] previous = .ok (⟨0, [], [], 0, []⟩, caller)
   setup : enterFrame body args caller = .ok (frame, entered)
   homes : CompleteWritableHomes entered caller.nextIdentity kinds slots
 
 private theorem SetupOnlyEntry.writableHomes {body : CIL.Method} {args : List Value} {frame : Frame}
-    {caller entered : Memory} {kinds : List CIL.LocalKind} {slots : List LocalSlot}
-    (entry : SetupOnlyEntry body args frame caller entered kinds slots) :
+    {previous caller entered : Memory} {kinds : List CIL.LocalKind} {slots : List LocalSlot}
+    (entry : SetupOnlyEntry body args frame previous caller entered kinds slots) :
     WritableHomes entered caller.nextIdentity kinds slots :=
   entry.homes.writable
 
@@ -2030,45 +2082,45 @@ private def refCalleeContract : MethodContract Reference CIL.W64 where
   locals := [.i64 0], localKinds := [.word64], returnsValue := true
   links := [(1, .direct 1)] }
 
-/-- Directly after `WP.enter`, `cil_contract_call` derives `form entered inRef = .ok inRef` from
-    caller `ValidCall` + a `.setup`-only entry bundle (no `EntryMemory` and no manual
-    `valid.after_enterFrame` or `input_formed` boilerplate) (#740). -/
+/-- Starting directly at the call instruction (`pc = 1`) with the reference already on the stack,
+    `cil_contract_call` derives `form entered inRef = .ok inRef` from caller `ValidCall` and a bare
+    `enterFrame` equation without relying on a preceding `ldarg` or `Memory.WellFormed.form_below`
+    (#740). -/
 theorem cil_contract_call_after_wp_enter_derives_validCall_form
     (caller entered : Memory) (inRef h0 : Reference)
     (valid : ValidCall caller [pairView inRef] [])
-    (enter : SetupOnlyEntry callRefAfterEnterMethod [.reference (.address inRef)]
-      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ caller entered
-      [.word64] [.bytes .word64 h0])
+    (setup : enterFrame callRefAfterEnterMethod [.reference (.address inRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
     (hCallee : refCalleeContract.Holds [callRefAfterEnterMethod, stubCallee] 1) :
-    WP (Execution (fun fuel => invoke [callRefAfterEnterMethod, stubCallee] fuel 0
-      [.reference (.address inRef)] caller))
+    WP (Execution (fun fuel => run [callRefAfterEnterMethod, stubCallee] fuel 0 1
+      [.reference (.address inRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩
+      [.reference (.address inRef)] entered))
       (fun result => result.2 = [.scalar (.i64 ((pairView inRef).word caller 0))]) := by
   have _ := valid
-  apply WP.enter rfl
-    (ValidCall.checked_args (by
-      intro v hv
-      simp only [List.mem_singleton] at hv
-      subst hv
-      exact valid.checked_input (input := pairView inRef) (by simp))) enter.setup
-  cil_contract_steps 1 []
+  have _ := setup
   cil_contract_call hCallee inRef []
   intro after out calledRes
   obtain ⟨rfl, rfl⟩ := calledRes.post
   cil_contract_steps []
-  have kept := enterFrame_preserves_caller_memory _ _ _ _ _ enter.setup
+  have kept := enterFrame_preserves_caller_memory _ _ _ _ _ setup
   have bound := valid.input_bound (input := pairView inRef) (by simp)
   simp [ArgumentView.word_below kept (pairView inRef) bound]
 
 #print axioms cil_contract_call_after_wp_enter_derives_validCall_form
 
-/-- After `WP.enter`, a `.setup`-only entry bundle (with no `EntryMemory` field) still carries
-    caller `ValidCall` formation and word reads across entry and local stores in snapshot mode
-    without manual `valid.after_enterFrame` or `input_formed` (#740). -/
+set_option linter.unusedVariables false in
+/-- After `WP.enter`, a `.setup`-only entry bundle with an outer `previousSetup` before `setup`
+    still carries caller `ValidCall` formation and word reads across entry and local stores in
+    snapshot mode, and a call-free walk after `clear` does not publish a pre-walk `CallResult` as
+    `lastCall` (#740, #741). -/
 theorem setup_only_entry_bundle_carries_validCall_in_snapshot_walk
-    (caller entered : Memory) (inRef h0 : Reference)
+    (previous caller entered : Memory) (inRef h0 : Reference) (unused : Nat)
+    (prior : MethodContract Unit Unit)
+    (priorResult : CallResult prior [] 0 () caller caller ())
     (valid : ValidCall caller [pairView inRef] [])
     (enter : SetupOnlyEntry storeThenRereadCallerRef [.reference (.address inRef)]
-      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ caller entered
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ previous caller entered
       [.word64] [.bytes .word64 h0])
     (formed : entered.WellFormed) :
     WP (Execution (fun fuel => invoke [storeThenRereadCallerRef] fuel 0
@@ -2084,7 +2136,10 @@ theorem setup_only_entry_bundle_carries_validCall_in_snapshot_walk
       subst hv
       exact valid.checked_input (input := pairView inRef) (by simp))) enter.setup
   have found : ([storeThenRereadCallerRef] : CIL.Program)[0]? = some storeThenRereadCallerRef := rfl
+  have previousCall := priorResult
+  clear unused
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found]
+  fail_if_success have stale : CallResult prior [] 0 () caller caller () := lastCall
   have _ : MemoryBelow caller.nextIdentity caller storedLocal := walkBelow
   rfl
 
