@@ -369,7 +369,15 @@ internal static class MetadataValidation
                 throw new InvalidDataException("Byref-like field in a heap-storable struct: " + field.FullName);
             int? vectorWidth = VectorFieldWidth(fieldType);
             if (fieldType is TypeSpecification && vectorWidth is null && !aggregate)
+            {
+                if (byRefLike && Spans.Is(fieldType))
+                {
+                    RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
+                    throw new InvalidDataException($"Unsupported span field: {field.FullName}");
+                }
+
                 throw new InvalidDataException($"Unsupported field type: {fieldType.FullName}");
+            }
             var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
             int width = nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
             if (vectorWidth == 32 && pack > 16 && architecture is not ("x64" or "arm64"))

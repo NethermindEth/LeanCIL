@@ -124,6 +124,7 @@ import Tests.SignWindowContract
 import Tests.SimdCarryCalls
 import Tests.SimdLanes
 import Tests.SpanEvidence
+import Tests.ReadOnlySpanField
 import Tests.SpanHomes
 import Tests.SpanModels
 import Tests.SpanViews
