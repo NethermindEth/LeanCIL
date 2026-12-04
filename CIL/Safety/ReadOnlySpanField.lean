@@ -16,7 +16,9 @@ namespace CIL.Safety
 /-- A logical home for one `ReadOnlySpan<byte>` field of a stack-only receiver. -/
 structure ReadOnlySpanField where
   private mk ::
+  /-- The home keeps this identity when assignment changes the backing buffer. -/
   allocation : AllocationId
+  /-- A writable receiver can replace the stored readonly view. -/
   writable : Bool
   deriving DecidableEq, Repr
 

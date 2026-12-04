@@ -5,6 +5,7 @@ import CIL.Safety.ReadOnlySpanField
 namespace Tests.ReadOnlySpanField
 open CIL.Safety
 
+/-- Allocation zero is a caller-owned buffer with initialized bytes and a writable alias. -/
 private def memory : Memory := {
   allocations := fun identity => if identity == 0 then
     some ⟨.callerStack, ⟨512, 1, []⟩, true, [512]⟩ else none
@@ -12,11 +13,14 @@ private def memory : Memory := {
   views := [⟨0, 0, 512, true, true⟩]
   nextIdentity := 1 }
 
+/-- The interior slice needs two bytes to encode its length. -/
 private def digits : SpanView := ⟨.address ⟨0, 9⟩, 300, 1, false⟩
 
+/-- The frame enters at the allocation watermark used by the interpreter. -/
 private def frame (memory : Memory) : Frame := {
   activation := memory.nextIdentity, locals := [], owned := [] }
 
+/-- Each case starts with a fresh field and the frame responsible for expiring it. -/
 private def withField {α : Type} (inspect : ReadOnlySpanField → Frame → Memory → Checked α) := do
   let (field, owner, reserved) ← ReadOnlySpanField.reserve memory (frame memory)
   inspect field owner reserved
