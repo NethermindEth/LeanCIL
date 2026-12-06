@@ -301,8 +301,8 @@ partial class Program
     }
 
     /// <summary>
-    /// `template` with each `@NAME@` replaced by `values[NAME]` and LF line endings; nothing else changes.
-    /// A placeholder without a value, or a value no placeholder uses, is an error.
+    /// `template` with each `@NAME@` recursively replaced by `values[NAME]` and LF line endings; nothing else changes.
+    /// A placeholder without a value, a cyclic placeholder reference, or a value no placeholder uses is an error.
     /// </summary>
     static string Instantiate(string template, IReadOnlyDictionary<string, string> values)
     {

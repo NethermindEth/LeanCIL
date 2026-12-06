@@ -176,7 +176,7 @@ File.WriteAllText(Path.Combine(package, "Definitional.lean"), """
     #print axioms Definitional.correctness
 
     """);
-// The variant's values override the named template's; NOTE spans lines and PREFIX is empty.
+// The variant's values override the named template's; NOTE spans lines and expands @KIND@, and PREFIX expands @SUFFIX@.
 File.WriteAllText(Path.Combine(package, "Correctness.lean.in"),
     Correctness("Templated", "First", "@OPERATION@", prefix: "-- @NOTE@@PREFIX@"));
 File.WriteAllText(Path.Combine(directory, "plain.json"), """
@@ -252,7 +252,12 @@ void Manifest(bool controls, params object[] extra)
             proof = "Definitional.lean", theorem = "Definitional.correctness" },
         new { name = "templated", build = Build("Baseline"), profiles = scalar, expect = "certifies",
             proof = new { template = "correctness", values = new Dictionary<string, string>
-                { ["OPERATION"] = "+", ["NOTE"] = "Generated from\n-- the correctness template." } },
+                {
+                    ["OPERATION"] = "+",
+                    ["NOTE"] = "Generated from\n-- the @KIND@ template (@KIND@).",
+                    ["KIND"] = "correctness",
+                    ["SUFFIX"] = "!"
+                } },
             theorem = "Templated.correctness" },
         new { name = "witness-accepted", build = Build("Baseline"), profiles = scalar, expect = "certifies",
             proof = "Trivial.lean", theorem = "Trivial.holds", statement = "independent" },
@@ -284,6 +289,9 @@ void Manifest(bool controls, params object[] extra)
                     values = new Dictionary<string, string> { ["LEFT"] = "1" } } },
             new { name = "unused-value", build = Build("WrongXor"), profiles = scalar, expect = "rejected",
                 refutation = Refute("WrongXor", extra: "UNUSED") },
+            new { name = "cyclic-template", build = Build("WrongXor"), profiles = scalar, expect = "rejected",
+                refutation = new { template = "Refutation.lean.in", theorem = "FixtureWitness.refuted",
+                    values = new Dictionary<string, string> { ["LEFT"] = "@RIGHT@", ["RIGHT"] = "@LEFT@" } } },
             new { name = "build-fails", build = Build("Unknown"), profiles = scalar, expect = "rejected",
                 refutation = Refute("WrongXor") },
             new { name = "extraction-fails", build = Build("Absent"), profiles = scalar, expect = "rejected",
@@ -301,7 +309,7 @@ void Manifest(bool controls, params object[] extra)
         templates = new Dictionary<string, object>
         {
             ["correctness"] = new { path = "Correctness.lean.in", values = new Dictionary<string, string>
-                { ["OPERATION"] = "-", ["NOTE"] = "replaced", ["PREFIX"] = "" } }
+                { ["OPERATION"] = "-", ["NOTE"] = "replaced", ["PREFIX"] = "@SUFFIX@", ["SUFFIX"] = "" } }
         },
         profiles = new Dictionary<string, string> { ["plain"] = "@plain.json" },
         projects = new Dictionary<string, object>
@@ -395,8 +403,10 @@ var requestedOutputs = File.ReadAllText(Path.Combine(outputs, "requests.json"));
 Expect(!requestedOutputs.Contains(JsonSerializer.Serialize(Text(Row(all, "unchanged-reordered"), "output"))),
     "An unchanged variant requested a proof");
 var templated = File.ReadAllText(Path.Combine(package, "Generated", "first", "scalar", "templated", "Proof.lean"));
-Expect(templated.Contains("(left + right)") && templated.Contains("-- Generated from\n-- the correctness template.") &&
-    !templated.Contains("replaced"), "A named template did not merge the variant's values over its own:\n" + templated);
+Expect(templated.Contains("(left + right)") &&
+    templated.Contains("-- Generated from\n-- the correctness template (correctness).!") &&
+    !templated.Contains("replaced") && !templated.Contains('@'),
+    "A named template did not merge and recursively expand values over its own:\n" + templated);
 Expect(!all.Any(row => Text(row, "variant") == "wrong-sub" && Text(row, "profile") == "x64-v3"),
     "A variant restricted to one profile ran under another");
 NoRejectedCertificates(all);
@@ -502,10 +512,12 @@ foreach (var variant in new[] { "program-differs", "not-renamed" })
 Failed("missing-proof", "A missing proof counted as a rejection", row =>
     Text(row, "stage") == "proof selection" && Text(row, "error")!.Contains("not found", StringComparison.Ordinal) &&
     row.GetProperty("refutation").GetProperty("status").GetString() == "verified");
-foreach (var variant in new[] { "missing-template", "unused-value" })
+foreach (var variant in new[] { "missing-template", "unused-value", "cyclic-template" })
     Failed(variant, "A template that cannot be instantiated counted as a rejection", row =>
         Text(row, "stage") == "refutation template" && !requested.Contains(Text(row, "output")) &&
-        !File.Exists(Path.Combine(package, "Generated", "first", "scalar", variant, "Refutation.lean")));
+        !File.Exists(Path.Combine(package, "Generated", "first", "scalar", variant, "Refutation.lean")) &&
+        (variant != "cyclic-template" ||
+            Text(row, "error")!.Contains("Cyclic template placeholder reference", StringComparison.Ordinal)));
 Failed("build-fails", "A failed build counted as a rejection", row =>
     Text(row, "stage") == "build" && Text(row, "build") == "failed");
 Failed("extraction-fails", "A failed extraction counted as a rejection", row =>

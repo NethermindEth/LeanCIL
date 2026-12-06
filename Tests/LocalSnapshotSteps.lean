@@ -687,10 +687,12 @@ theorem stores_across_a_memory_change (memory : Memory) (slots : List LocalSlot)
 #print axioms stores_across_a_memory_change
 
 open Lean Elab Tactic Meta in
-/-- How many hypotheses of the context state a predicate with this head. -/
+/-- How many non-`let` hypotheses of the context state a predicate with this head. -/
 def hypothesesWith (head : Name) : TacticM Nat := withMainContext do
   return (← getLCtx).foldl (init := 0) fun count declaration =>
-    if !declaration.isImplementationDetail && declaration.type.isAppOf head then count + 1
+    if !declaration.isImplementationDetail && !declaration.isLet &&
+        declaration.type.isAppOf head then
+      count + 1
     else count
 
 /-- Two stores into one numeric local. -/
@@ -733,6 +735,7 @@ theorem entry_facts_stay (memory : Memory) (slots : List LocalSlot) (boundary : 
   -- The entry memory's facts are still there for a proof that states them.
   have _ : ValidCall memory inputs outputs := by assumption
   have _ : CompleteWritableHomes memory boundary twoStores.localKinds slots := by assumption
+  have _ : CompleteWritableHomes storedLocal_1 boundary twoStores.localKinds slots := walkHomes
   have _ : MemoryBelow boundary memory memory := by assumption
   have _ : AccessBelow memory.nextIdentity memory memory := by assumption
   trivial
@@ -1632,8 +1635,7 @@ theorem construct_carries_state_and_discharges_calling_conditions
   cil_contract_construct (snapshots := LocalSnapshots.empty _ _) hCtor pairCtor_constructs
     (fun this => (this, word)) []
   cil_contract_steps (snapshots := localSnapshots) [hEq, hLen]
-  have hOut : output = 1#32 := call.post
-  rw [hOut]
+  rfl
 
 #print axioms construct_carries_state_and_discharges_calling_conditions
 
@@ -2371,8 +2373,7 @@ theorem universe_polymorphic_prop_structure_precondition
       [.reference (.address ref), .scalar (.i32 tag)] ⟨0, [], [], 0, []⟩ [] memory))
       (fun result => result.2 = [.scalar (.i32 tag)]) := by
   cil_contract_steps [hCallee]
-  have hOut : output = tag := call.post
-  rw [hOut]
+  rfl
 
 #print axioms universe_polymorphic_prop_structure_precondition
 
@@ -2533,8 +2534,7 @@ theorem callResult_keeps_zip256_folded_in_structure_input (memory : Memory)
     unless (ty.find? (·.isConstOf ``CIL.Vector.zip256)).isSome do
       throwError "Expected `CIL.Vector.zip256` to remain folded in `call : {ty}`"
   cil_contract_steps [hFinish]
-  have hOut : output = CIL.Vector.lane64 (CIL.Vector.zip256 (· + ·) x y) 0 + w := call.post
-  rw [hOut]
+  rfl
 
 #print axioms callResult_keeps_zip256_folded_in_structure_input
 

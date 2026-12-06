@@ -78,7 +78,11 @@ dispatchers. Buffer-span length, indexing and slicing have direct step equations
 memory, bounds and capability checks.
 
 A method whose numeric locals allocate homes in symbolic memory adds `allocating wellFormed`,
-where `wellFormed` proves `memory.WellFormed`; `simplifying [facts]` stays optional:
+where `wellFormed` proves `memory.WellFormed`; `simplifying [facts]` stays optional. Because
+`enterFrame` allocates opaque local homes, a bare `invoke` over symbolic memory leaves the frame
+abstract and stops at `ldloca`; operator and helper proofs that take local addresses therefore
+enter with `bind_entry ... allocating` and `entry.checked` so `ldloca` sees the explicit entry
+setup and home references:
 
 ```lean excerpt Examples/Proofs/SpanSum.lean
 bind_entry entry (memory : Memory) (view : SpanView) (wellFormed : memory.WellFormed)

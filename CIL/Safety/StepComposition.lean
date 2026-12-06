@@ -54,6 +54,53 @@ theorem step_ldarg_value_eq (index : Nat) (stack : List Value)
 
 #print axioms step_ldarg_value_eq
 
+/-- An ordinary scalar argument load pushes its scalar value directly without touching `stack`. -/
+theorem step_ldarg_scalar (index : Nat) (stack : List Value) (v : CIL.Value) (pcNext : Nat)
+    (access : body.argumentAccess index = .value none)
+    (atArg : args[index]? = some (.scalar v))
+    (numeric : numericValue v = true)
+    (nextPc : pc + 1 = pcNext) :
+    step body (.ldarg index) pc args frame stack memory =
+      .ok (.next pcNext (.scalar v :: stack) frame memory) := by
+  subst nextPc
+  simp only [step_ldarg_value_eq body pc args frame memory index stack access, atArg,
+    checkedValue, numeric, ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+#print axioms step_ldarg_scalar
+
+/-- An ordinary reference argument load pushes its formed address directly without touching
+    `stack`. -/
+theorem step_ldarg_reference (index : Nat) (stack : List Value) (r : Reference) (pcNext : Nat)
+    (access : body.argumentAccess index = .value none)
+    (atArg : args[index]? = some (.reference (.address r)))
+    (formed : form memory r = .ok r)
+    (nextPc : pc + 1 = pcNext) :
+    step body (.ldarg index) pc args frame stack memory =
+      .ok (.next pcNext (.reference (.address r) :: stack) frame memory) := by
+  subst nextPc
+  simp only [step_ldarg_value_eq body pc args frame memory index stack access, atArg,
+    checkedValue, formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+
+#print axioms step_ldarg_reference
+
+/-- An ordinary read-only reference argument load pushes its formed address directly without
+    touching `stack`. -/
+theorem step_ldarg_readOnlyReference (index : Nat) (stack : List Value) (r : Reference)
+    (pcNext : Nat)
+    (access : body.argumentAccess index = .value none)
+    (atArg : args[index]? = some (.readOnlyReference (.address r)))
+    (formed : form memory r = .ok r)
+    (nextPc : pc + 1 = pcNext) :
+    step body (.ldarg index) pc args frame stack memory =
+      .ok (.next pcNext (.readOnlyReference (.address r) :: stack) frame memory) := by
+  subst nextPc
+  simp only [step_ldarg_value_eq body pc args frame memory index stack access, atArg,
+    checkedValue, formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+
+#print axioms step_ldarg_readOnlyReference
+
 /-- An argument of a narrow declared type faults on unspecified bits, and otherwise pushes its i32
     truncated and extended to that type. -/
 theorem step_ldarg_narrow_eq (index : Nat) (stack : List Value) (kind : CIL.NarrowKind)

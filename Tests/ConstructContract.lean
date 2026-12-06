@@ -225,10 +225,8 @@ theorem root_holds (pairHolds : pairContract.Holds Extracted.program pair)
   dsimp only [rootContract, MethodContract.Returns] at *
   cil_contract_steps []
   cil_contract_construct pairHolds pair_constructs (fun this => ⟨this, x, y⟩) []
-  case wellFormed => exact formed
   case precondition => exact fun _ _ storage => ⟨storage.formed, storage.writable⟩
   intro t1 m1 final1 _ storage1 built1 kept1
-  have formed1 := kept1.formed
   have framed1 := built1.framed
   have length : ∀ n, (numberBytes n 8).length = 8 := by simp [numberBytes]
   have size1 : (pairBytes ⟨t1, x, y⟩).length = 16 := by simp [pairBytes, length]
@@ -236,10 +234,8 @@ theorem root_holds (pairHolds : pairContract.Holds Extracted.program pair)
     simp [pairBytes, length, List.take_of_length_le]
   cil_contract_steps [size1, high1, decode_word64]
   cil_contract_construct wordHolds word_constructs (fun this => ⟨this, y, 1#64, 2#64, x⟩) []
-  · exact formed1
   · exact fun _ _ storage => ⟨storage.formed, storage.writable⟩
-  intro t2 m2 final2 _ storage2 built2 kept2
-  have formed2 := kept2.formed
+  intro t2 m2 final2 _ storage2 built2 _
   have framed2 := built2.framed
   have size2 : (wordBytes ⟨t2, y, 1#64, 2#64, x⟩).length = 32 := by simp [wordBytes, length]
   have top2 : ((wordBytes ⟨t2, y, 1#64, 2#64, x⟩).drop 24).take 8 = numberBytes x.toNat 8 := by
@@ -318,7 +314,6 @@ theorem caller_holds (lowHolds : lowContract.Holds program 1) : callerContract.H
   dsimp only [callerContract, MethodContract.Returns] at *
   cil_contract_steps []
   cil_contract_construct lowHolds low_constructs (fun this => ⟨this, x⟩) []
-  · exact formed
   · exact fun _ _ storage => ⟨storage.formed, storage.writable, storage.zeroed⟩
   intro t m1 final _ storage built _
   have framed := built.framed
@@ -487,6 +482,24 @@ theorem construct_fresh_omega {memory updated : Memory} {temporary : Reference}
     memory.nextIdentity ≤ temporary.allocation ∧ memory.nextIdentity ≤ updated.nextIdentity :=
   ⟨storage.fresh_le, storage.grown⟩
 
+/-- When no `Memory.WellFormed` evidence is in scope, `cil_contract_construct` leaves the
+    `wellFormed` side goal open rather than failing or silently dropping it. -/
+theorem wellFormed_stays_open_when_absent (lowHolds : Defaults.lowContract.Holds Defaults.program 1)
+    (x : CIL.W64) (m : Memory) (lateFormed : True → m.WellFormed) :
+    WP (Execution (fun fuel => run Defaults.program fuel 0 1 [.scalar (.i64 x)]
+      ⟨0, [], [], 0, []⟩ [.scalar (.i64 x)] m))
+      (fun result => result.2 = [.scalar (.i64 0)]) := by
+  cil_contract_construct lowHolds Defaults.low_constructs (fun this => ⟨this, x⟩) []
+  case wellFormed => exact lateFormed trivial
+  case precondition => exact fun _ _ storage => ⟨storage.formed, storage.writable, storage.zeroed⟩
+  intro t _ _ _ _ _ _
+  have size : (Defaults.lowBytes ⟨t, x⟩).length = 16 := by simp [Defaults.lowBytes, numberBytes]
+  have high : ((Defaults.lowBytes ⟨t, x⟩).drop 8).take 8 = List.replicate 8 0 := by
+    simp [Defaults.lowBytes, numberBytes, List.take_of_length_le]
+  have zero : BitVec.ofNat 64 (byteNumber (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
+  cil_contract_steps [size, high, zero]
+  rfl
+
 #print axioms pair_holds
 #print axioms word_holds
 #print axioms word_fields_library_holds
@@ -500,5 +513,6 @@ theorem construct_fresh_omega {memory updated : Memory} {temporary : Reference}
 #print axioms Rejected.missing_authority_rejected
 #print axioms Rejected.stray_write_rejected
 #print axioms Rejected.half_width_rejected
+#print axioms wellFormed_stays_open_when_absent
 
 end Tests.ConstructContract

@@ -64,6 +64,63 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
   rfl
 #print axioms transfer_scalar_readOnlyReference_eq
 
+/-- Loading a 128-bit vector through `memoryInstruction .load128` (used by `Unsafe.Read` /
+    `Unsafe.ReadUnaligned`) reduces directly to `loadValue 16`. -/
+@[cil_checked] theorem memoryInstruction_load128_reference_eq (reference : ManagedReference)
+    (rest : List Value) :
+    memoryInstruction .load128 (.reference reference :: rest) memory = do
+      let value ← loadValue memory reference 16
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load128_reference_eq
+
+/-- Readonly-reference form of `memoryInstruction_load128_reference_eq`. -/
+@[cil_checked] theorem memoryInstruction_load128_readOnlyReference_eq
+    (reference : ManagedReference) (rest : List Value) :
+    memoryInstruction .load128 (.readOnlyReference reference :: rest) memory = do
+      let value ← loadValue memory reference 16
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load128_readOnlyReference_eq
+
+/-- Loading a 256-bit vector through `memoryInstruction .load256` reduces directly to
+    `loadValue 32`. -/
+@[cil_checked] theorem memoryInstruction_load256_reference_eq (reference : ManagedReference)
+    (rest : List Value) :
+    memoryInstruction .load256 (.reference reference :: rest) memory = do
+      let value ← loadValue memory reference 32
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load256_reference_eq
+
+/-- Readonly-reference form of `memoryInstruction_load256_reference_eq`. -/
+@[cil_checked] theorem memoryInstruction_load256_readOnlyReference_eq
+    (reference : ManagedReference) (rest : List Value) :
+    memoryInstruction .load256 (.readOnlyReference reference :: rest) memory = do
+      let value ← loadValue memory reference 32
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load256_readOnlyReference_eq
+
+/-- Loading a 512-bit vector through `memoryInstruction .load512` reduces directly to
+    `loadValue 64`. -/
+@[cil_checked] theorem memoryInstruction_load512_reference_eq (reference : ManagedReference)
+    (rest : List Value) :
+    memoryInstruction .load512 (.reference reference :: rest) memory = do
+      let value ← loadValue memory reference 64
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load512_reference_eq
+
+/-- Readonly-reference form of `memoryInstruction_load512_reference_eq`. -/
+@[cil_checked] theorem memoryInstruction_load512_readOnlyReference_eq
+    (reference : ManagedReference) (rest : List Value) :
+    memoryInstruction .load512 (.readOnlyReference reference :: rest) memory = do
+      let value ← loadValue memory reference 64
+      return (memory, .scalar value :: rest) := by
+  memory_step_proof
+#print axioms memoryInstruction_load512_readOnlyReference_eq
+
 /-- `bigMul64` stores the low 64 bits of the product through `low` and pushes the high 64. -/
 @[cil_step high] theorem step_memory_bigMul64_eq (low : ManagedReference) (right left : CIL.W64)
     (rest : List Value) :

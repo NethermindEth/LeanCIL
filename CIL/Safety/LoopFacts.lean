@@ -490,7 +490,8 @@ open Lean in
 /-- Return the first field name of non-CIL structure `structName` whose projection returns
     `targetHead`, inspected purely from the environment without elaboration. -/
 def findStructFieldByHead? (env : Environment) (structName targetHead : Name) : Option Name :=
-  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then none
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And ||
+      structName == ``LE.le || structName == ``LT.lt then none
   else match getStructureInfo? env structName with
     | none => none
     | some info =>
@@ -509,7 +510,8 @@ open Lean Meta in
     whose left-hand side has head `lhsHead` (such as `enterFrame` on an entry bundle without an
     `EntryMemory` field). -/
 def findStructFieldsByEqLhsHead (env : Environment) (structName lhsHead : Name) : Array Name :=
-  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And then #[]
+  if structName.getRoot == `CIL || structName == ``Eq || structName == ``And ||
+      structName == ``LE.le || structName == ``LT.lt then #[]
   else match getStructureInfo? env structName with
     | none => #[]
     | some info =>
@@ -524,6 +526,14 @@ def findStructFieldsByEqLhsHead (env : Environment) (structName lhsHead : Name) 
           | some (_, lhs, _) => lhs.consumeMData.getAppFn.isConstOf lhsHead
           | none => false
         | none => false
+
+open Lean in
+/-- Whether `decl` is a walk-tail `let` alias (`lastCall`, `walkBelow`, `lastCallBelow`, or
+    `walkHomes`) exposed by `exposeWalkTailNames` so scanners do not double-process aliases. -/
+def isWalkTailAlias (decl : LocalDecl) : Bool :=
+  decl.isLet &&
+    (decl.userName == `lastCall || decl.userName == `walkBelow ||
+     decl.userName == `lastCallBelow || decl.userName == `walkHomes)
 
 open Lean Meta in
 /-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and
@@ -602,10 +612,7 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   -- Each fact by the name and term that prove it: a hypothesis, or a field of an entry's evidence.
   let mut typed : Array (Lean.Name × Term × Expr) := #[]
   for declaration in context do
-    if declaration.isImplementationDetail then continue
-    if declaration.isLet &&
-        (declaration.userName == `lastCall || declaration.userName == `walkBelow) then
-      continue
+    if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
     let isMacroScoped := declaration.userName.hasMacroScopes
     if !isMacroScoped then
       unless (context.findFromUserName? declaration.userName).any
@@ -696,6 +703,26 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       if let some m := lastArgument? fType then
         unless formedByMem.contains m do
           formedByMem := formedByMem.insert m fTerm
+    else if let some #[_, _, fMem, _, _, _] := argumentsOf? fType `CIL.Safety.LoopFrame 6 then
+      if env.contains `CIL.Safety.LoopFrame.wellFormed && !formedByMem.contains fMem then
+        formedByMem := formedByMem.insert fMem
+          (Syntax.mkApp (mkCIdent `CIL.Safety.LoopFrame.wellFormed) #[fTerm])
+    else if let some #[_, eMem] := argumentsOf? fType `CIL.Safety.EntryMemory 2 then
+      if env.contains `CIL.Safety.EntryMemory.wellFormed && !formedByMem.contains eMem then
+        formedByMem := formedByMem.insert eMem
+          (Syntax.mkApp (mkCIdent `CIL.Safety.EntryMemory.wellFormed) #[fTerm])
+    else if let .const sName levels := fType.getAppFn then
+      let wfName := sName ++ `wellFormed
+      if env.contains wfName then
+        try
+          let fExpr ← Term.elabTerm fTerm none
+          let wfExpr := mkAppN (mkConst wfName levels) (fType.getAppArgs.push fExpr)
+          let wfType := (← instantiateMVars (← inferType wfExpr)).consumeMData
+          if wfType.isAppOfArity ``Memory.WellFormed 1 then
+            if let some m := lastArgument? wfType then
+              unless formedByMem.contains m do
+                formedByMem := formedByMem.insert m (← Term.exprToSyntax wfExpr)
+        catch _ => pure ()
   let mut validCallEntries : Array (Term × Expr × Expr × Expr × Expr) := #[]
   let mut coveredValidTargets : Array (Expr × Expr × Expr) := #[]
   let hasCoveredTarget (covered : Array (Expr × Expr × Expr)) (m ins outs : Expr) : Bool :=
@@ -975,7 +1002,17 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
               !current.any (fun (_, a, _) => a == after) then
             let keptTerm ← `($(mkCIdent `CIL.Safety.enterFrame_preserves_caller_memory)
               _ _ _ _ _ $setupTerm)
-            return current.push (keptTerm, after, formedByMem[after]?)
+            let afterFormed? ← match formedByMem[after]? with
+              | some wf => pure (some wf)
+              | none =>
+                if env.contains `CIL.Safety.enterFrame_preserves_wellFormed &&
+                    env.contains `CIL.Safety.ValidCall.wellFormed then
+                  let callerWf := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.wellFormed)
+                    #[validFact]
+                  pure (some (← `($(mkCIdent `CIL.Safety.enterFrame_preserves_wellFormed)
+                    _ _ _ _ _ $callerWf $setupTerm)))
+                else pure none
+            return current.push (keptTerm, after, afterFormed?)
           return current
         for (_, otherTerm, otherType) in typed do
           if otherType.eq?.isSome then
