@@ -13,15 +13,31 @@ partial class Program
             .CreateDelegate<Func<Vector128<byte>, Vector128<byte>, uint>>();
         var equal256 = runtime.GetMethod("Equal256")!
             .CreateDelegate<Func<Vector256<byte>, Vector256<byte>, uint>>();
-        var left = Vector256.Create((byte)0x80);
+        const byte signBit = 0x80;
+        var left = Vector256.Create(signBit);
         for (var index = 0; index < Vector256<byte>.Count; index++)
         {
             var right = left.WithElement(index, (byte)0x81);
-            var expected = ~(1u << index);
-            if (equal256(left, right) != expected ||
-                equal128(left.GetLower(), right.GetLower()) != (expected & ushort.MaxValue))
+            var laneBit = 1u << index;
+            var expectedMask = ~laneBit;
+            if (equal256(left, right) != expectedMask ||
+                equal128(left.GetLower(), right.GetLower()) != (expectedMask & ushort.MaxValue))
             {
                 throw new InvalidDataException($"Host byte comparison mask differs at lane {index}");
+            }
+
+            var expectedBytes = Vector256.Create(byte.MaxValue).WithElement(index, (byte)0);
+            if (!Vector256.Equals(left, right).Equals(expectedBytes) ||
+                !Vector128.Equals(left.GetLower(), right.GetLower()).Equals(expectedBytes.GetLower()))
+            {
+                throw new InvalidDataException($"Host equality bytes differ at lane {index}");
+            }
+
+            var signInput = Vector256.Create((byte)0x01).WithElement(index, signBit);
+            if (Vector256.ExtractMostSignificantBits(signInput) != laneBit ||
+                Vector128.ExtractMostSignificantBits(signInput.GetLower()) != (laneBit & ushort.MaxValue))
+            {
+                throw new InvalidDataException($"Host byte sign mask differs at lane {index}");
             }
         }
 
