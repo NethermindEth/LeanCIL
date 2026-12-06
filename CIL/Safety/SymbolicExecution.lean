@@ -3151,30 +3151,58 @@ private def collectValidCallsAt (memory : Expr) : TacticM (Array (Expr × Expr �
   let mut out := directValids
   for (vProof, vMem, inputs, outputs) in earlierValids do
     let mut transported? : Option Expr := none
-    if env.contains `CIL.Safety.ValidCall.after_enterFrame then
-      for (eSrc, eDst, eProof) in enterEdges do
-        if (← exprMemEq eSrc vMem) && (← exprMemEq eDst memory) then
-          try
-            transported? := some (← mkAppM `CIL.Safety.ValidCall.after_enterFrame #[vProof, eProof])
-            break
-          catch _ => pure ()
+    -- Walk `enterFrame` and `write` edges from `vMem`, since both preserve `ValidCall`.
+    let mut reached : Array (Expr × Expr) := #[(vMem, vProof)]
+    let mut rIdx := 0
+    while rIdx < reached.size do
+      let (curMem, curProof) := reached[rIdx]!
+      rIdx := rIdx + 1
+      if ← exprMemEq curMem memory then
+        transported? := some curProof
+        break
+      if env.contains `CIL.Safety.ValidCall.after_enterFrame then
+        for (eSrc, eDst, eProof) in enterEdges do
+          if (← exprMemEq eSrc curMem) &&
+              !(← reached.anyM fun (rm, _) => exprMemEq rm eDst) then
+            try
+              let nextProof ← mkAppM `CIL.Safety.ValidCall.after_enterFrame #[curProof, eProof]
+              if ← exprMemEq eDst memory then
+                transported? := some nextProof
+                break
+              reached := reached.push (eDst, nextProof)
+            catch _ => pure ()
+      if transported?.isSome then break
+      if env.contains `CIL.Safety.ValidCall.after_write then
+        for (wSrc, wDst, wProof) in writeEdges do
+          if (← exprMemEq wSrc curMem) &&
+              !(← reached.anyM fun (rm, _) => exprMemEq rm wDst) then
+            try
+              let nextProof ← mkAppM `CIL.Safety.ValidCall.after_write #[curProof, wProof]
+              if ← exprMemEq wDst memory then
+                transported? := some nextProof
+                break
+              reached := reached.push (wDst, nextProof)
+            catch _ => pure ()
+      if transported?.isSome then break
     if transported?.isNone then
       if let some targetWf := targetWf? then
-        let vNext := mkApp (mkConst ``Memory.nextIdentity) vMem
-        if let some belowProof ← chainMemoryBelow belowEdges vNext vMem memory then
-          if env.contains `CIL.Safety.ValidCall.after_memoryBelow then
-            try
-              transported? := some (← mkAppM `CIL.Safety.ValidCall.after_memoryBelow
-                #[vProof, belowProof, targetWf])
-            catch _ => pure ()
-          if transported?.isNone && env.contains `CIL.Safety.ValidCall.after_below &&
-              env.contains `CIL.Safety.MemoryBelow.accessBelow then
-            try
-              let accBelow ← mkAppM `CIL.Safety.MemoryBelow.accessBelow #[belowProof]
-              let covers ← mkAppM ``Nat.le_refl #[vNext]
-              transported? := some (← mkAppM `CIL.Safety.ValidCall.after_below
-                #[vProof, accBelow, covers, targetWf])
-            catch _ => pure ()
+        for (curMem, curProof) in reached do
+          let curNext := mkApp (mkConst ``Memory.nextIdentity) curMem
+          if let some belowProof ← chainMemoryBelow belowEdges curNext curMem memory then
+            if env.contains `CIL.Safety.ValidCall.after_memoryBelow then
+              try
+                transported? := some (← mkAppM `CIL.Safety.ValidCall.after_memoryBelow
+                  #[curProof, belowProof, targetWf])
+              catch _ => pure ()
+            if transported?.isNone && env.contains `CIL.Safety.ValidCall.after_below &&
+                env.contains `CIL.Safety.MemoryBelow.accessBelow then
+              try
+                let accBelow ← mkAppM `CIL.Safety.MemoryBelow.accessBelow #[belowProof]
+                let covers ← mkAppM ``Nat.le_refl #[curNext]
+                transported? := some (← mkAppM `CIL.Safety.ValidCall.after_below
+                  #[curProof, accBelow, covers, targetWf])
+              catch _ => pure ()
+          if transported?.isSome then break
     if let some transported := transported? then
       out := out.push (transported, inputs, outputs)
   return out
@@ -4319,10 +4347,10 @@ private def extractStackRefAddr? (val : Expr) : MetaM (Option Expr) := do
 open Lean Elab Tactic Meta in
 /-- Decode an unlinked runtime-modeled load `.call` (such as `Vector128.LoadUnsafe`,
     `Vector256.LoadUnsafe`, `Unsafe.Read`, `Unsafe.ReadUnaligned`, or `MemoryMarshal.Read`) into
-    `(baseStackRef, subWidth, isSigned, isAggregate, vecLoadAt?)`. -/
+    `(baseStackRef, subWidth, isSigned, isAggregate, vecLoadAt?, marshalRead?)`. -/
 private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
     (stack : Array (Nat × Expr)) (facts : Array Term) :
-    TacticM (Option (Expr × Nat × Bool × Bool × Option (Nat × Nat))) := do
+    TacticM (Option (Expr × Nat × Bool × Bool × Option (Nat × Nat) × Option (Expr × Expr))) := do
   -- Fast callee-name filter so ordinary managed calls pay no `stepModelFact?` cost.
   let calleeNameCode? : Option Nat ← match argument? opcode 0 with
     | none => pure none
@@ -4365,21 +4393,21 @@ private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
     let some (w, signed, agg) ← decodeTransferKind kindExpr | return none
     let some (_, top) := stack[0]? | return none
     let some baseRef ← extractStackRefAddr? top | return none
-    return some (baseRef, w, signed, agg, none)
+    return some (baseRef, w, signed, agg, none, none)
   if let some #[memOp] := argumentsOf? modelW ``CIL.RuntimeModel.memory 1 then
     match (← whnf memOp).getAppFnArgs with
     | (``CIL.MemoryOp.load128, #[]) =>
       let some (_, top) := stack[0]? | return none
       let some baseRef ← extractStackRefAddr? top | return none
-      return some (baseRef, 16, false, false, none)
+      return some (baseRef, 16, false, false, none, none)
     | (``CIL.MemoryOp.load256, #[]) =>
       let some (_, top) := stack[0]? | return none
       let some baseRef ← extractStackRefAddr? top | return none
-      return some (baseRef, 32, false, false, none)
+      return some (baseRef, 32, false, false, none, none)
     | (``CIL.MemoryOp.load512, #[]) =>
       let some (_, top) := stack[0]? | return none
       let some baseRef ← extractStackRefAddr? top | return none
-      return some (baseRef, 64, false, false, none)
+      return some (baseRef, 64, false, false, none, none)
     | (``CIL.MemoryOp.vectorUnsafe, #[vecW, elemSizeExpr, storeExpr, offsetExpr]) =>
       unless (← whnf storeExpr).isConstOf ``Bool.false do return none
       let vecBytes : Option Nat := match (← whnf vecW).getAppFnArgs with
@@ -4390,7 +4418,7 @@ private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
       if (← whnf offsetExpr).isConstOf ``Bool.false then
         let some (_, top) := stack[0]? | return none
         let some baseRef ← extractStackRefAddr? top | return none
-        return some (baseRef, vw, false, false, none)
+        return some (baseRef, vw, false, false, none, none)
       else
         let some (_, offVal) := stack[0]? | return none
         let some (_, refVal) := stack[1]? | return none
@@ -4411,19 +4439,23 @@ private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
         let some offNat := offNat? | return none
         let some elemNat ← getNatValue? (← whnf elemSizeExpr) | return none
         let some baseRef ← extractStackRefAddr? refVal | return none
-        return some (baseRef, vw, false, false, some (elemNat, offNat))
+        return some (baseRef, vw, false, false, some (elemNat, offNat), none)
     | (``CIL.MemoryOp.pointerTransfer, #[kindExpr, _, storeExpr]) =>
       unless (← whnf storeExpr).isConstOf ``Bool.false do return none
       let some (w, signed, agg) ← decodeTransferKind kindExpr | return none
       let some (_, top) := stack[0]? | return none
       let some baseRef ← extractStackRefAddr? top | return none
-      return some (baseRef, w, signed, agg, none)
+      return some (baseRef, w, signed, agg, none, none)
     | (``CIL.MemoryOp.marshalRead, #[kindExpr, tryReadExpr]) =>
       unless (← whnf tryReadExpr).isConstOf ``Bool.false do return none
       let some (w, signed, agg) ← decodeTransferKind kindExpr | return none
       let some (_, top) := stack[0]? | return none
-      let some baseRef ← extractStackRefAddr? top | return none
-      return some (baseRef, w, signed, agg, none)
+      let some #[viewExpr] := argumentsOf? (← whnf top) ``Value.bufferSpan 1 | return none
+      let viewW ← whnf viewExpr
+      let refField := mkApp (mkConst ``SpanView.reference) viewW
+      let some #[baseRef] :=
+          argumentsOf? (← whnf refField) ``ManagedReference.address 1 | return none
+      return some (baseRef, w, signed, agg, none, some (viewExpr, kindExpr))
     | _ => return none
   return none
 
@@ -4444,14 +4476,16 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
   let mut fieldOffsetNat? : Option Nat := none
   let mut fieldShapeProof? : Option Expr := none
   let mut vecLoadAt? : Option (Nat × Nat) := none
+  let mut marshalRead? : Option (Expr × Expr) := none
   if operation == ``CIL.Instruction.call then
-    let some (bRef, w, signed, agg, vecAt?) ←
+    let some (bRef, w, signed, agg, vecAt?, mRead?) ←
       sliceLoadCallSpec? program methodIdx instruction opcode stack facts | return facts
     baseStackRef? := some bRef
     subWidth? := some w
     isSigned := signed
     isAggregate := agg
     vecLoadAt? := vecAt?
+    marshalRead? := mRead?
   else
     let some (_, top) := stack[0]? | return facts
     baseStackRef? ← extractStackRefAddr? top
@@ -4604,6 +4638,88 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
             simpa [Nat.reduceMul, Nat.mul_one, Nat.one_mul, Nat.mul_zero, Nat.add_zero] using
               $addProof))
         outFacts := outFacts.push addName
+      -- Emit the `memoryInstruction (.marshalRead kind false)` step fact from a validated byte
+      -- span once a `loadValue` or `loadSnapshot` fact is in scope.
+      let emitMarshalStep (viewExpr : Expr) (loadTransferTerm : Term)
+          (curFacts : Array Term) : TacticM (Array Term) := do
+        let matchSpanValid (proof rawTy : Expr) : MetaM (Option Expr) := do
+          let mut work : Array (Expr × Expr) := #[(proof, rawTy)]
+          while !work.isEmpty do
+            let (p, t) := work.back!
+            work := work.pop
+            let dt := (← instantiateMVars t).consumeMData
+            if let some #[l, r] := argumentsOf? dt ``And 2 then
+              work := work.push (mkApp3 (mkConst ``And.right) l r p, r)
+              work := work.push (mkApp3 (mkConst ``And.left) l r p, l)
+            else if let some (_, lhs, rhs) := dt.eq? then
+              if let some #[v, m] := argumentsOf? lhs.consumeMData ``SpanView.validate 2 then
+                if (← whnfR rhs).isAppOfArity ``Except.ok 3 && (← exprMemEq m memory) &&
+                    (← withNewMCtxDepth (isDefEq v viewExpr)) then
+                  return some p
+          return none
+        let mut spanValid? : Option Expr := none
+        let curLctx ← getLCtx
+        for fact in curFacts do
+          let resolved? : Option (Expr × Expr) ←
+            if fact.raw.isIdent then
+              pure ((curLctx.findFromUserName? fact.raw.getId).map fun d => (d.toExpr, d.type))
+            else
+              let savedF ← saveState
+              try
+                let e ← instantiateMVars (← Term.withoutErrToSorry (Term.elabTerm fact none))
+                pure (some (e, ← inferType e))
+              catch _ =>
+                savedF.restore
+                pure none
+          if let some (p, t) := resolved? then
+            if let some hit ← matchSpanValid p t then
+              spanValid? := some hit
+              break
+        if spanValid?.isNone then
+          for step in [:curLctx.numIndices] do
+            let some decl := curLctx.decls[curLctx.numIndices - 1 - step]! | continue
+            if decl.isImplementationDetail || isWalkTailAlias decl then continue
+            if let some hit ← matchSpanValid decl.toExpr decl.type then
+              spanValid? := some hit
+              break
+        let some spanValidExpr := spanValid? | return curFacts
+        let marshalName := mkIdent (← mkFreshUserName `marshalReadStep)
+        let spanValidTerm ← Term.exprToSyntax spanValidExpr
+        let savedM ← saveState
+        try
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+            have $marshalName:ident := CIL.Safety.memoryInstruction_marshalRead_of_valid
+              $spanValidTerm
+              (by
+                try dsimp only
+                all_goals first | rfl | assumption | omega)
+              (by
+                try simp only [CIL.TransferKind.width, CIL.SnapshotShape.width]
+                try dsimp only
+                all_goals first | decide | assumption | omega)
+              $loadTransferTerm))
+          return curFacts.push marshalName
+        catch _ =>
+          savedM.restore
+          return curFacts
+      if let some (viewExpr, kindExpr) := marshalRead? then
+        if let some #[shapeExpr] :=
+            argumentsOf? (← whnf kindExpr) ``CIL.TransferKind.snapshot 1 then
+          let readName := mkIdent (← mkFreshUserName `sliceRead)
+          let shapeTerm ← Term.exprToSyntax shapeExpr
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
+            have $readName:ident := $sliceProof))
+          outFacts := outFacts.push readName
+          let loadName := mkIdent (← mkFreshUserName `sliceLoad)
+          Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+            have $loadName:ident := CIL.Safety.loadSnapshot_of_read (shape := $shapeTerm) $readName
+            simp only [CIL.Safety.snapshotValue_known_aggregate,
+              CIL.Safety.snapshotValue_known_vector128, CIL.Safety.snapshotValue_known_vector256,
+              CIL.Safety.snapshotValue_known_vector512] at $loadName:ident)))
+          outFacts := outFacts.push loadName
+          let transferTerm ← `(Eq.trans (CIL.Safety.loadTransfer_snapshot_eq _ _ _) $loadName)
+          outFacts ← emitMarshalStep viewExpr transferTerm outFacts
+          return some outFacts
       if isAggregate then
         let readName := mkIdent (← mkFreshUserName `sliceRead)
         Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
@@ -4641,7 +4757,11 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
               try
                 replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq decl.fvarId newTy]
               catch _ => savedNorm.restore
-      return some (outFacts.push loadName)
+      outFacts := outFacts.push loadName
+      if let some (viewExpr, _) := marshalRead? then
+        let transferTerm ← `(CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) $loadName)
+        outFacts ← emitMarshalStep viewExpr transferTerm outFacts
+      return some outFacts
     catch _ =>
       saved.restore
       return none
@@ -4659,7 +4779,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
       if ← exprMemEq dt.appArg! memory then directFormed? := some decl.toExpr
     else if let some (_, lhs, rhs) := dt.eq? then
       let lhsC := lhs.consumeMData
-      if operation != ``CIL.Instruction.ldfld then
+      if operation != ``CIL.Instruction.ldfld && marshalRead?.isNone then
         if let some #[lMem, lAddr, lWidth, lSigned] :=
             argumentsOf? lhsC ``CIL.Safety.loadValue 4 then
           if (← exprMemEq lMem memory) && (← whnf lSigned).isConstOf signedCtor &&

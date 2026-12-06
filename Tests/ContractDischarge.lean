@@ -2665,4 +2665,181 @@ theorem snapshot_construct_after_hand_enter_carries_loopFrame_homes
 
 #print axioms snapshot_construct_after_hand_enter_carries_loopFrame_homes
 
+private def memoryMarshalReadUInt64Ref : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.runtimeScope
+    "System.Runtime.InteropServices.MemoryMarshal" .classType
+  name := name!"Read"
+  hasThis := false
+  genericArity := 1
+  parameters := [.apply (.constructor CIL.Extraction.runtimeScope "System.ReadOnlySpan`1")
+    (.primitive .byte)]
+  returnType := .primitive .uint64
+  methodArguments := [.primitive .uint64] }
+
+@[cil_code] private def marshalReadUInt64Method : CIL.Method := {
+  code := [.call memoryMarshalReadUInt64Ref {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- Unlinked `MemoryMarshal.Read<UInt64>` at PC 0 consuming `.bufferSpan ⟨.address r, 8, 1, false⟩`
+    steps from the span validation and eight-byte read facts and returns the decoded scalar. -/
+theorem memoryMarshal_read_uint64_from_bufferSpan
+    (memory : Memory) (r : Reference) (bytes : List (BitVec 8))
+    (spanValid : (⟨.address r, 8, 1, false⟩ : SpanView).validate memory = .ok ())
+    (rd : read memory r 8 1 = .ok bytes) :
+    WP (Execution (fun fuel => run [marshalReadUInt64Method] fuel 0 0 []
+      ⟨0, [], [], 0, []⟩ [.bufferSpan ⟨.address r, 8, 1, false⟩] memory))
+      (fun result => result.2 = [.scalar (.i64 (BitVec.ofNat 64 (byteNumber bytes)))]) := by
+  cil_contract_steps [spanValid, rd]
+  rfl
+
+#print axioms memoryMarshal_read_uint64_from_bufferSpan
+
+@[cil_code] private def rawStoreAfterWriteMethod : CIL.Method := {
+  code := [.stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- Starting a walk at `stind .i8` in `after` with only caller `valid`, frame `setup`, and raw
+    `wrote : write entered otherRef bytes align = .ok after` derives `ValidCall.after_write`
+    and steps the output store directly to its readback. -/
+theorem post_entry_output_store_after_raw_write
+    (caller entered after : Memory) (outRef otherRef : Reference) (val : CIL.W64)
+    (bytes : List (BitVec 8)) (align : Nat)
+    (valid : ValidCall caller [] [wordView outRef])
+    (setup : enterFrame rawStoreAfterWriteMethod [] caller = .ok (⟨0, [], [], 0, []⟩, entered))
+    (wrote : write entered otherRef bytes align = .ok after) :
+    WP (Execution (fun fuel => run [rawStoreAfterWriteMethod] fuel 0 0 []
+      ⟨0, [], [], 0, []⟩ [.scalar (.i64 val), .reference (.address outRef)] after))
+      (fun result => result.2 = [] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes val.toNat 8)) := by
+  have _ := valid
+  have _ := setup
+  have _ := wrote
+  cil_contract_steps []
+  exact ⟨rfl, readback⟩
+
+#print axioms post_entry_output_store_after_raw_write
+
+/-- Variant of `addCarryContract` fixing the pair output via component equalities
+    `out.1 = a ∧ out.2 = b`. -/
+private def addCarryProjContract :
+    MethodContract (CIL.W64 × CIL.W64 × Reference) (CIL.W64 × CIL.W64) where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2.1), .reference (.address input.2.2)]
+  results out := [.scalar (.i64 out.1)]
+  pre input m := ValidCall m [] [wordView input.2.2]
+  footprint input := [(input.2.2, 8)]
+  post input _ after out :=
+    read after input.2.2 8 1 = .ok (numberBytes (input.1 + input.2.1).toNat 8) ∧
+    out.1 = (input.1 ^^^ input.2.1) ∧ out.2 = (input.1 + input.2.1)
+
+/-- A memory-writing call whose postcondition fixes a pair output through `out.1 = a ∧ out.2 = b`
+    synthesizes `out = (a, b)` via `Prod.ext`, substitutes the output, and keeps `lastCall.post.1`
+    for the write fact. -/
+theorem memory_writing_call_pair_projection_post_substitutes_output
+    (caller entered : Memory) (outRef h0 : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wordView outRef])
+    (setup : enterFrame callAddCarryThenUseOutput
+      [.scalar (.i64 x), .scalar (.i64 y), .reference (.address outRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (hAddCarry : addCarryProjContract.Holds [callAddCarryThenUseOutput, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callAddCarryThenUseOutput, stubCallee] fuel 0 0
+      [.scalar (.i64 x), .scalar (.i64 y), .reference (.address outRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result =>
+        result.2 = [.scalar (.i64 ((x ^^^ y) + 1#64))] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes (x + y).toNat 8)) := by
+  have _ := valid
+  have _ := setup
+  have _ := homes
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hAddCarry]
+  have outOld : outRef.allocation < caller.nextIdentity :=
+    valid.wellFormed.access_bound (valid.writable (wordView outRef) (by simp))
+  have h0Fresh := walkHomes.writable.home_bound 0 .word64 h0 rfl
+  have keptAfter : MemoryBelow caller.nextIdentity called storedLocal :=
+    localBelow
+  have leftBelow := leaveFrame_preserves_memory_below
+    ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ storedLocal caller.nextIdentity (by
+      intro id mem
+      simp only [List.mem_singleton] at mem
+      subst mem
+      exact h0Fresh)
+  exact ⟨rfl, ((leftBelow.read outRef outOld 8 1).trans
+    (keptAfter.read outRef outOld 8 1)).trans lastCall.post.1⟩
+
+#print axioms memory_writing_call_pair_projection_post_substitutes_output
+
+/-- Variant of `addCarryContract` fixing the output through a transparent wrapper `id out = e`. -/
+private def addCarryWrappedContract :
+    MethodContract (CIL.W64 × CIL.W64 × Reference) (CIL.W64 × CIL.W64) where
+  args input := [.scalar (.i64 input.1), .scalar (.i64 input.2.1), .reference (.address input.2.2)]
+  results out := [.scalar (.i64 out.1)]
+  pre input m := ValidCall m [] [wordView input.2.2]
+  footprint input := [(input.2.2, 8)]
+  post input _ after out :=
+    read after input.2.2 8 1 = .ok (numberBytes (input.1 + input.2.1).toNat 8) ∧
+    id out = (input.1 ^^^ input.2.1, input.1 + input.2.1)
+
+/-- A memory-writing call whose postcondition wraps the output equality in a transparent
+    wrapper (`id out = e`) still substitutes `output` and keeps `lastCall.post.1`. -/
+theorem memory_writing_call_wrapped_output_eq_substitutes_output
+    (caller entered : Memory) (outRef h0 : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wordView outRef])
+    (setup : enterFrame callAddCarryThenUseOutput
+      [.scalar (.i64 x), .scalar (.i64 y), .reference (.address outRef)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (hAddCarry : addCarryWrappedContract.Holds [callAddCarryThenUseOutput, stubCallee] 1) :
+    WP (Execution (fun fuel => run [callAddCarryThenUseOutput, stubCallee] fuel 0 0
+      [.scalar (.i64 x), .scalar (.i64 y), .reference (.address outRef)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result =>
+        result.2 = [.scalar (.i64 ((x ^^^ y) + 1#64))] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes (x + y).toNat 8)) := by
+  have _ := valid
+  have _ := setup
+  have _ := homes
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hAddCarry]
+  have outOld : outRef.allocation < caller.nextIdentity :=
+    valid.wellFormed.access_bound (valid.writable (wordView outRef) (by simp))
+  have h0Fresh := walkHomes.writable.home_bound 0 .word64 h0 rfl
+  have keptAfter : MemoryBelow caller.nextIdentity called storedLocal :=
+    localBelow
+  have leftBelow := leaveFrame_preserves_memory_below
+    ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ storedLocal caller.nextIdentity (by
+      intro id mem
+      simp only [List.mem_singleton] at mem
+      subst mem
+      exact h0Fresh)
+  exact ⟨rfl, ((leftBelow.read outRef outOld 8 1).trans
+    (keptAfter.read outRef outOld 8 1)).trans lastCall.post.1⟩
+
+#print axioms memory_writing_call_wrapped_output_eq_substitutes_output
+
+/-- A weaker local `MemoryBelow 0 caller entered` does not shadow the full caller-watermark proof
+    synthesized from `enterFrame` when exposing `lastCallBelow`. -/
+theorem zero_store_caller_writing_walk_prefers_entry_watermark_over_weaker_local
+    (caller entered : Memory) (outRef h0 : Reference) (x : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (setup : enterFrame directStoreProductMethod
+      [.reference (.address outRef), .scalar (.i64 x)] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (homes : CompleteWritableHomes entered caller.nextIdentity [.word64] [.bytes .word64 h0])
+    (hStore : storeProductContract.Holds [directStoreProductMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => run [directStoreProductMethod, stubCallee] fuel 0 0
+      [.reference (.address outRef), .scalar (.i64 x)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ [] entered))
+      (fun result => result.2 = []) := by
+  have _ := valid
+  have _ := setup
+  have _ := homes
+  have weaker : MemoryBelow 0 caller entered :=
+    (enterFrame_preserves_caller_memory _ _ _ _ _ setup).weaken (Nat.zero_le _)
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hStore]
+  have _ : MemoryBelow caller.nextIdentity caller entered := lastCallBelow
+  have _ : CompleteWritableHomes called caller.nextIdentity [.word64] [.bytes .word64 h0] :=
+    walkHomes
+  rfl
+
+#print axioms zero_store_caller_writing_walk_prefers_entry_watermark_over_weaker_local
+
 end Tests.ContractDischarge

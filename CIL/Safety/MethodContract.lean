@@ -4789,7 +4789,39 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
     let mut memEq? : Option Expr := none
     let mut outEq? : Option (Expr × Expr) := none
+    let mut outFstEq? : Option (Expr × Expr) := none
+    let mut outSndEq? : Option (Expr × Expr) := none
     let mut extraFacts : Array (Expr × Expr) := #[]
+    let matchOutProj? (outFVar : FVarId) (e : Expr) : MetaM (Option Nat) := do
+      let ec := e.consumeMData
+      if ec == mkFVar outFVar then return some 0
+      unless ec.containsFVar outFVar do return none
+      let check (x : Expr) : Option Nat :=
+        let xc := x.consumeMData
+        if xc == mkFVar outFVar then some 0
+        else match xc with
+          | .proj ``Prod 0 inner => if inner.consumeMData == mkFVar outFVar then some 1 else none
+          | .proj ``Prod 1 inner => if inner.consumeMData == mkFVar outFVar then some 2 else none
+          | _ => match xc.getAppFnArgs with
+            | (``Prod.fst, #[_, _, inner]) =>
+              if inner.consumeMData == mkFVar outFVar then some 1 else none
+            | (``Prod.snd, #[_, _, inner]) =>
+              if inner.consumeMData == mkFVar outFVar then some 2 else none
+            | _ => none
+      if let some tag := check ec then return some tag
+      let ew := (← whnf ec).consumeMData
+      if let some tag := check ew then return some tag
+      match ew with
+      | .proj ``Prod 0 inner =>
+        if (← whnf inner).consumeMData == mkFVar outFVar then return some 1 else return none
+      | .proj ``Prod 1 inner =>
+        if (← whnf inner).consumeMData == mkFVar outFVar then return some 2 else return none
+      | _ => match ew.getAppFnArgs with
+        | (``Prod.fst, #[_, _, inner]) =>
+          if (← whnf inner).consumeMData == mkFVar outFVar then return some 1 else return none
+        | (``Prod.snd, #[_, _, inner]) =>
+          if (← whnf inner).consumeMData == mkFVar outFVar then return some 2 else return none
+        | _ => return none
     while !work.isEmpty do
       let (proof, rawPt) := work.back!
       work := work.pop
@@ -4828,11 +4860,27 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
             continue
         if outEq?.isNone then
           if let some outFVar := outFVar? then
-            if l == mkFVar outFVar && !r.containsFVar outFVar then
-              outEq? := some (curProof, simplifyPairProjs r)
-              continue
-            else if r == mkFVar outFVar && !l.containsFVar outFVar then
-              outEq? := some (← mkEqSymm curProof, simplifyPairProjs l)
+            let mut hit? : Option (Nat × Expr × Expr × Bool) := none
+            if !r.containsFVar outFVar then
+              if let some tag ← matchOutProj? outFVar l then
+                hit? := some (tag, l, r, false)
+            if hit?.isNone && !l.containsFVar outFVar then
+              if let some tag ← matchOutProj? outFVar r then
+                hit? := some (tag, r, l, true)
+            if let some (tag, rawSide, val, flip) := hit? then
+              let eqP ← if flip then mkEqSymm curProof else pure curProof
+              let valSimp := simplifyPairProjs val
+              match tag with
+              | 0 =>
+                let typedEq ← if rawSide == mkFVar outFVar then pure eqP
+                  else pure (mkApp2 (mkConst ``id [Level.zero])
+                    (← mkEq (mkFVar outFVar) valSimp) eqP)
+                outEq? := some (typedEq, valSimp)
+              | 1 =>
+                if outFstEq?.isNone then outFstEq? := some (eqP, valSimp)
+              | 2 =>
+                if outSndEq?.isNone then outSndEq? := some (eqP, valSimp)
+              | _ => pure ()
               continue
         if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
           let isTargetMem ←
@@ -4845,6 +4893,20 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
             else pure false
           if isTargetMem then
             extraFacts := extraFacts.push (curProof, pt)
+    if outEq?.isNone then
+      if let (some outFVar, some (fstP, fstVal), some (sndP, sndVal)) :=
+          (outFVar?, outFstEq?, outSndEq?) then
+        let outTyW := (← whnf outTy).consumeMData
+        if let .const ``Prod [uA, uB] := outTyW.getAppFn then
+          if let some #[α, β] := argumentsOf? outTyW ``Prod 2 then
+            let pairVal := mkApp4 (mkConst ``Prod.mk [uA, uB]) α β fstVal sndVal
+            let prodExt := mkApp6 (mkConst ``Prod.ext [uA, uB])
+              α β (mkFVar outFVar) pairVal fstP sndP
+            let eqTy ← mkEq (mkFVar outFVar) pairVal
+            let prodExtTyped :=
+              if outTyW == outTy then prodExt
+              else mkApp2 (mkConst ``id [Level.zero]) eqTy prodExt
+            outEq? := some (prodExtTyped, pairVal)
     if memEq?.isNone && outEq?.isNone then
       saved.restore
       return false
@@ -4900,7 +4962,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       match outHit?, memHit? with
       | some (outFv, outRhs, outEqP), some (_, memEqP) =>
         let stackFn := Expr.lam `x outTy (rStack.abstract #[mkFVar outFv]) .default
-        let newStack := rStack.replaceFVarId outFv outRhs
+        let newStack := simplifyPairProjs (rStack.replaceFVarId outFv outRhs)
         let newGoal ← mkFreshExprSyntheticOpaqueMVar (mkRunTarget newStack beforeMem)
           (← goal.getTag)
         let proof := mkAppN (mkConst ``run_exists_replace_value_memory)
@@ -4912,7 +4974,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       | some (outFv, outRhs, outEqP), none =>
         if memEq?.isSome then return none
         let stackFn := Expr.lam `x outTy (rStack.abstract #[mkFVar outFv]) .default
-        let newStack := rStack.replaceFVarId outFv outRhs
+        let newStack := simplifyPairProjs (rStack.replaceFVarId outFv outRhs)
         let newGoal ← mkFreshExprSyntheticOpaqueMVar (mkRunTarget newStack rMem) (← goal.getTag)
         let proof := mkAppN (mkConst ``run_exists_replace_value)
           #[outTy, mkFVar outFv, outRhs, rProg, rMethod, rPc, rArgs, rFrame, stackFn,
@@ -4940,7 +5002,7 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       let body := target.abstract #[mkFVar fvar]
       let motive := Expr.lam `x varTy body .default
       if ← isTypeCorrect motive then
-        let newTarget := body.instantiate1 rhs
+        let newTarget := simplifyPairProjs (body.instantiate1 rhs)
         let symm ← mkEqSymm eqProof
         let newGoal ← mkFreshExprSyntheticOpaqueMVar newTarget (← goal.getTag)
         let proof ← mkEqNDRec motive newGoal symm
@@ -5946,13 +6008,14 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
       let mut newestBelowInfo? : Option (Nat × Expr) := none
       let mut memBelows : Array (LocalDecl × Expr × Expr × Expr) := #[]
       let mut callerMems : Array Expr := #[]
-      let mut entryKepts : Array (Expr × Expr × Expr) := #[]
+      let mut entryKepts : Array (Expr × Expr × Expr × Expr) := #[]
       let mut completeHomes : Array (Expr × Expr × Expr) := #[]
-      let recordEntryBelow (src dst kept : Expr) (keptArr : Array (Expr × Expr × Expr)) :
-          Array (Expr × Expr × Expr) :=
+      let recordEntryBelow (src dst kept : Expr)
+          (keptArr : Array (Expr × Expr × Expr × Expr)) :
+          Array (Expr × Expr × Expr × Expr) :=
         let keptTy := mkApp3 (mkConst ``MemoryBelow)
           (mkApp (mkConst ``Memory.nextIdentity) src) src dst
-        keptArr.push (dst, keptTy, kept)
+        keptArr.push (src, dst, keptTy, kept)
       for decl in lctx do
         if decl.isImplementationDetail || isWalkTailAlias decl then continue
         let dt := (← instantiateMVars decl.type).consumeMData
@@ -6058,7 +6121,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           | none => pure none
       let bestBelowFor (targetMem : Expr) (allowEntrySynthesis : Bool) :
           MetaM (Option (Expr × Expr)) := do
-        let mut bestDecl? : Option LocalDecl := none
+        let mut best? : Option (Expr × Expr) := none
         let mut bestScore : Nat × Nat := (0, 0)
         for (decl, w, src, dst) in memBelows do
           unless ← exprMemEq dst targetMem do continue
@@ -6083,17 +6146,29 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
               | none => 0
             | _ => 0
           let score := (tier, originRank)
-          if bestDecl?.isNone || score.1 > bestScore.1 ||
+          if best?.isNone || score.1 > bestScore.1 ||
               (score.1 == bestScore.1 && score.2 ≥ bestScore.2) then
-            bestDecl? := some decl
+            best? := some (decl.type, decl.toExpr)
             bestScore := score
-        if let some d := bestDecl? then
-          return some (d.type, d.toExpr)
-        if !allowEntrySynthesis then return none
-        for (dst, keptTy, kept) in entryKepts do
-          if ← exprMemEq dst targetMem then
-            return some (keptTy, kept)
-        return none
+        if allowEntrySynthesis then
+          for (src, dst, keptTy, kept) in entryKepts do
+            unless ← exprMemEq dst targetMem do continue
+            if ← exprMemEq src dst then continue
+            let originRank : Nat := match src.consumeMData with
+              | .fvar fid =>
+                match lctx.find? fid with
+                | some srcDecl => lctx.numIndices - srcDecl.index
+                | none => 0
+              | _ => 0
+            -- Synthesized entry proofs always carry the caller's full watermark (`tier = 4`),
+            -- so they beat weaker local facts while deferring to an existing full proof from the
+            -- same or earlier origin.
+            let score := (4, originRank)
+            if best?.isNone || score.1 > bestScore.1 ||
+                (score.1 == bestScore.1 && score.2 > bestScore.2) then
+              best? := some (keptTy, kept)
+              bestScore := score
+        return best?
       let bestBelow? : Option (Expr × Expr) ← match finalMem? with
         | some finalMem =>
           let movedMemory ← match initialMem? with

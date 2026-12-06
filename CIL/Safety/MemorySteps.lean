@@ -121,6 +121,80 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
   memory_step_proof
 #print axioms memoryInstruction_load512_readOnlyReference_eq
 
+/-- An initialized `read` of `shape.width` bytes yields `loadSnapshot` with all-initialized
+    flags. -/
+theorem loadSnapshot_of_read {memory : Memory} {reference : Reference}
+    {shape : CIL.SnapshotShape} {bytes : List (BitVec 8)}
+    (loaded : read memory reference shape.width 1 = .ok bytes) :
+    loadSnapshot memory (.address reference) shape =
+      .ok (snapshotValue shape (bytes.map fun byte => (byte, true))) := by
+  unfold read at loaded
+  cases accessible : access memory reference shape.width 1 false with
+  | error fault => simp [accessible, Bind.bind, Except.bind] at loaded
+  | ok _ =>
+    simp only [accessible, Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+    split at loaded
+    · rename_i initialized
+      cases loaded
+      simp only [loadSnapshot, referenceAt, checkedAt, readSnapshot, accessible,
+        Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      congr 2
+      rw [List.map_map, List.map_map]
+      apply List.map_congr_left
+      intro offset member
+      have init := List.all_eq_true.mp initialized _ (List.mem_map_of_mem member)
+      simp only [Function.comp_def, init]
+    · cases loaded
+#print axioms loadSnapshot_of_read
+
+/-- A scalar `loadTransfer` of an admitted byte width (`1`, `2`, `4` or `8`) reduces to
+    `loadValue`. -/
+theorem loadTransfer_scalar_of_loadValue {memory : Memory} {reference : ManagedReference}
+    {width : Nat} {signed : Bool} {value : CIL.Value}
+    (admitted : width ∈ [1, 2, 4, 8])
+    (loaded : loadValue memory reference width signed = .ok value) :
+    loadTransfer memory reference (.scalar width signed) = .ok value := by
+  simp only [loadTransfer, admitted, ite_true, loaded]
+#print axioms loadTransfer_scalar_of_loadValue
+
+/-- A snapshot `loadTransfer` reduces directly to `loadSnapshot`. -/
+theorem loadTransfer_snapshot_eq (memory : Memory) (reference : ManagedReference)
+    (shape : CIL.SnapshotShape) :
+    loadTransfer memory reference (.snapshot shape) = loadSnapshot memory reference shape := rfl
+#print axioms loadTransfer_snapshot_eq
+
+/-- `MemoryMarshal.Read` on a byte span validates the span, checks its element width and byte
+    length, and delegates to `loadTransfer`. -/
+@[cil_step high] theorem step_memory_marshalRead_eq (kind : CIL.TransferKind) (view : SpanView)
+    (rest : List Value) :
+    modelStep (some (.memory (.marshalRead kind false))) body pc frame
+      (.bufferSpan view :: rest) memory = do
+      let _ ← checkedAt view.reference 0 (view.validate memory)
+      if view.width != 1 then .error .invalidState else
+      if view.length < kind.width then .error (.thrown .argumentOutOfRange) else
+      let value ← loadTransfer memory view.reference kind
+      return .next (pc + 1) (.scalar value :: rest) frame memory := by
+  memory_step_proof
+#print axioms step_memory_marshalRead_eq
+
+/-- `MemoryMarshal.Read` on a validated byte span whose length covers `kind.width` returns the
+    loaded transfer value without changing memory or the rest of the stack. -/
+theorem memoryInstruction_marshalRead_of_valid {memory : Memory} {kind : CIL.TransferKind}
+    {view : SpanView} {value : CIL.Value}
+    (valid : view.validate memory = .ok ())
+    (byteWidth : view.width = 1)
+    (enough : kind.width ≤ view.length)
+    (loaded : loadTransfer memory view.reference kind = .ok value)
+    (rest : List Value) :
+    memoryInstruction (.marshalRead kind false) (.bufferSpan view :: rest) memory =
+      .ok (memory, .scalar value :: rest) := by
+  simp only [memoryInstruction, otherMemoryInstruction, CIL.MemoryOp.argumentCount,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, Bool.or_false,
+    Bool.false_eq_true, ite_false, valid, checkedAt, byteWidth, bne_self_eq_false,
+    Nat.not_lt.mpr enough, loaded, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+    Except.pure]
+#print axioms memoryInstruction_marshalRead_of_valid
+
 /-- `bigMul64` stores the low 64 bits of the product through `low` and pushes the high 64. -/
 @[cil_step high] theorem step_memory_bigMul64_eq (low : ManagedReference) (right left : CIL.W64)
     (rest : List Value) :
