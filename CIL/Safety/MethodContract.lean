@@ -978,61 +978,140 @@ theorem invoke_exists_of_mixed_entry {program : CIL.Program} {method : Nat} {bod
 
 open Lean Elab Tactic Meta in
 /-- Closes a `Memory.WellFormed` goal from a local hypothesis or a `ValidCall`, `EntryMemory`,
-    `LoopFrame`, or `Checked.entryMemory` hypothesis in scope. -/
+    `LoopFrame`, `FrameInvariants`, `ConstructStorage`, `Checked.wellFormed`, or `enterFrame`
+    from a well-formed caller memory. -/
 elab "cil_well_formed_side" : tactic => withMainContext do
   let env ← getEnv
   let target ← instantiateMVars (← getMainTarget)
   let some #[memory] := argumentsOf? target ``Memory.WellFormed 1
     | throwError "Expected a Memory.WellFormed goal"
-  for declaration in ← getLCtx do
-    if declaration.isImplementationDetail then continue
+  let lctx ← getLCtx
+  -- Pass 1: direct match at `memory`, avoiding `mkAppM` on non-matching hypotheses.
+  for declaration in lctx do
+    if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
     let type := (← instantiateMVars declaration.type).consumeMData
-    if ← isDefEq type target then
-      (← getMainGoal).assign declaration.toExpr
-      return
-    if let some #[callMem, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
-      if ← isDefEq callMem memory then
-        let proj ← mkAppM `CIL.Safety.ValidCall.wellFormed #[declaration.toExpr]
-        (← getMainGoal).assign proj
+    if type.isAppOfArity ``Memory.WellFormed 1 then
+      if ← exprMemEq type.appArg! memory then
+        (← getMainGoal).assign declaration.toExpr
         return
-    if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
-      if ← isDefEq entryMem memory then
-        let proj ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr]
-        (← getMainGoal).assign proj
+    else if let some #[callMem, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+      if ← exprMemEq callMem memory then
+        (← getMainGoal).assign (← mkAppM `CIL.Safety.ValidCall.wellFormed #[declaration.toExpr])
         return
-    if let some #[_, _, fMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
-      if (← isDefEq fMem memory) && env.contains `CIL.Safety.LoopFrame.wellFormed then
-        let proj ← mkAppM `CIL.Safety.LoopFrame.wellFormed #[declaration.toExpr]
-        (← getMainGoal).assign proj
+    else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+      if (← exprMemEq entryMem memory) && env.contains `CIL.Safety.EntryMemory.wellFormed then
+        (← getMainGoal).assign (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr])
         return
-    if let .const structName _ := type.getAppFn then
-      if let some info := getStructureInfo? env structName then
-        if info.fieldNames.contains `entryMemory && env.contains `CIL.Safety.EntryMemory.wellFormed
-            then
-          try
-            let proj ← mkProjection declaration.toExpr `entryMemory
-            let pType := (← instantiateMVars (← inferType proj)).consumeMData
-            if let some #[_, entryMem] := argumentsOf? pType `CIL.Safety.EntryMemory 2 then
-              if ← isDefEq entryMem memory then
-                let wf ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proj]
+    else if let some #[_, _, fMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
+      if (← exprMemEq fMem memory) && env.contains `CIL.Safety.LoopFrame.wellFormed then
+        (← getMainGoal).assign (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[declaration.toExpr])
+        return
+    else if let some #[_, _, fAfter] := argumentsOf? type `CIL.Safety.FrameInvariants 3 then
+      if (← exprMemEq fAfter memory) && env.contains `CIL.Safety.FrameInvariants.formed then
+        (← getMainGoal).assign (← mkAppM `CIL.Safety.FrameInvariants.formed #[declaration.toExpr])
+        return
+    else if let some #[_, updMem, _, _] := argumentsOf? type `CIL.Safety.ConstructStorage 4 then
+      if (← exprMemEq updMem memory) && env.contains `CIL.Safety.ConstructStorage.formed then
+        (← getMainGoal).assign (← mkAppM `CIL.Safety.ConstructStorage.formed #[declaration.toExpr])
+        return
+    else if let .const structName levels := type.getAppFn then
+      if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+        if let some info := getStructureInfo? env structName then
+          if info.fieldNames.contains `entryMemory &&
+              env.contains `CIL.Safety.EntryMemory.wellFormed then
+            try
+              let proj ← mkProjection declaration.toExpr `entryMemory
+              let pType := (← instantiateMVars (← inferType proj)).consumeMData
+              if let some #[_, entryMem] := argumentsOf? pType `CIL.Safety.EntryMemory 2 then
+                if ← exprMemEq entryMem memory then
+                  (← getMainGoal).assign (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proj])
+                  return
+            catch _ => pure ()
+          let wfName := structName ++ `wellFormed
+          if env.contains wfName then
+            try
+              let wf := mkAppN (mkConst wfName levels) (type.getAppArgs.push declaration.toExpr)
+              let wfTy := (← instantiateMVars (← inferType wf)).consumeMData
+              if wfTy.isAppOfArity ``Memory.WellFormed 1 && (← exprMemEq wfTy.appArg! memory) then
                 (← getMainGoal).assign wf
                 return
-          catch _ => pure ()
-        for fieldName in findStructFieldsByHeads env structName
-            #[`CIL.Safety.ValidCall, ``Memory.WellFormed] do
-          try
-            let proj ← mkProjection declaration.toExpr fieldName
-            let pType := (← instantiateMVars (← inferType proj)).consumeMData
-            if let some #[callMem, _, _] := argumentsOf? pType `CIL.Safety.ValidCall 3 then
-              if ← isDefEq callMem memory then
-                let wf ← mkAppM `CIL.Safety.ValidCall.wellFormed #[proj]
-                (← getMainGoal).assign wf
-                return
-            else if pType.isAppOfArity ``Memory.WellFormed 1 then
-              if ← isDefEq pType.appArg! memory then
+            catch _ => pure ()
+          for fieldName in findStructFieldsByHeads env structName
+              #[`CIL.Safety.ValidCall, ``Memory.WellFormed] do
+            try
+              let proj ← mkProjection declaration.toExpr fieldName
+              let pType := (← instantiateMVars (← inferType proj)).consumeMData
+              if let some #[callMem, _, _] := argumentsOf? pType `CIL.Safety.ValidCall 3 then
+                if ← exprMemEq callMem memory then
+                  (← getMainGoal).assign (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proj])
+                  return
+              else if pType.isAppOfArity ``Memory.WellFormed 1 &&
+                  (← exprMemEq pType.appArg! memory) then
                 (← getMainGoal).assign proj
                 return
+            catch _ => pure ()
+  -- Pass 2: transport caller `WellFormed` across an `enterFrame` equation ending at `memory`.
+  if env.contains `CIL.Safety.enterFrame_preserves_wellFormed then
+    let mut enterEdges : Array (Expr × Expr × Expr × Expr × Expr × Expr) := #[]
+    let recordEnter (setupProof setupType : Expr)
+        (edges : Array (Expr × Expr × Expr × Expr × Expr × Expr)) :
+        MetaM (Array (Expr × Expr × Expr × Expr × Expr × Expr)) := do
+      let some (_, lhs, rhs) := setupType.eq? | return edges
+      let some #[body, args, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 | return edges
+      let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | return edges
+      let some #[_, _, frame, dst] := argumentsOf? (← whnfR pair) ``Prod.mk 4 | return edges
+      if ← exprMemEq dst memory then
+        return edges.push (body, args, src, dst, frame, setupProof)
+      return edges
+    for declaration in lctx do
+      if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
+      let type := (← instantiateMVars declaration.type).consumeMData
+      if type.eq?.isSome then
+        enterEdges ← recordEnter declaration.toExpr type enterEdges
+      else if let .const structName _ := type.getAppFn then
+        for fieldName in findStructFieldsByEqLhsHead env structName `CIL.Safety.enterFrame do
+          try
+            let sp ← mkProjection declaration.toExpr fieldName
+            let st := (← instantiateMVars (← inferType sp)).consumeMData
+            enterEdges ← recordEnter sp st enterEdges
           catch _ => pure ()
+    if !enterEdges.isEmpty then
+      for (body, args, src, dst, frame, setupProof) in enterEdges do
+        for declaration in lctx do
+          if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
+          let type := (← instantiateMVars declaration.type).consumeMData
+          let fp? : Option Expr ← do
+            if type.isAppOfArity ``Memory.WellFormed 1 && (← exprMemEq type.appArg! src) then
+              pure (some declaration.toExpr)
+            else if let some #[callMem, _, _] := argumentsOf? type `CIL.Safety.ValidCall 3 then
+              if ← exprMemEq callMem src then
+                pure (some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[declaration.toExpr]))
+              else pure none
+            else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
+              if (← exprMemEq entryMem src) && env.contains `CIL.Safety.EntryMemory.wellFormed then
+                pure (some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[declaration.toExpr]))
+              else pure none
+            else if let .const structName _ := type.getAppFn then
+              let mut hit : Option Expr := none
+              for fieldName in findStructFieldsByHeads env structName
+                  #[`CIL.Safety.ValidCall, ``Memory.WellFormed] do
+                try
+                  let proj ← mkProjection declaration.toExpr fieldName
+                  let pType := (← instantiateMVars (← inferType proj)).consumeMData
+                  if let some #[callMem, _, _] := argumentsOf? pType `CIL.Safety.ValidCall 3 then
+                    if ← exprMemEq callMem src then
+                      hit := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proj]); break
+                  else if pType.isAppOfArity ``Memory.WellFormed 1 &&
+                      (← exprMemEq pType.appArg! src) then
+                    hit := some proj; break
+                catch _ => pure ()
+              pure hit
+            else pure none
+          if let some fp := fp? then
+            let wf := mkApp7 (mkConst `CIL.Safety.enterFrame_preserves_wellFormed)
+              body args src dst frame fp setupProof
+            (← getMainGoal).assign wf
+            return
   throwError "No Memory.WellFormed evidence found in local context"
 
 open Lean Elab Tactic Meta in
@@ -1353,13 +1432,6 @@ partial def cilContractInput (inputType : Expr) : MetaM Expr := do
       fields := fields.push (← cilContractInput type)
     else fields := fields.push argument
   return mkAppN constructor fields
-
-open Lean Meta in
-/-- Whether `decl` is a walk-tail `let` alias (`lastCall` or `walkBelow`) exposed at the end of a
-    contract walk, which internal context scans skip so the underlying fact is not processed
-    twice. -/
-def isWalkTailAlias (decl : LocalDecl) : Bool :=
-  decl.isLet && (decl.userName == `lastCall || decl.userName == `walkBelow)
 
 open Lean Meta in
 /-- The names a composed call takes for its final memory, typed output and `CallResult`:
@@ -4539,9 +4611,9 @@ private def nextOpIsRetCheap (program methodIdx pcExpr : Expr) : MetaM Bool := d
 
 open Lean Meta in
 /-- Return `false` when `contract` is a concrete `MethodContract.mk` definition whose `post`
-    lambda body is syntactically a conjunction or equality that cannot equate the post-call memory
-    (`after`, de Bruijn index 1) to the pre-call memory (`before`, de Bruijn index 2). -/
-private def contractPostMayEquateMemory (env : Environment) (contract : Expr) : Bool :=
+    lambda body is syntactically a conjunction or equality that can neither equate the post-call
+    memory (`after`, de Bruijn index 1) to `before` (index 2) nor fix the output (index 0). -/
+private def contractPostMayRewriteTarget (env : Environment) (contract : Expr) : Bool :=
   let rec peelContractLam : Expr → Expr
     | .mdata _ e => peelContractLam e
     | .lam _ _ b _ => peelContractLam b
@@ -4551,6 +4623,13 @@ private def contractPostMayEquateMemory (env : Environment) (contract : Expr) : 
       | some (.defnInfo info) => some (peelContractLam info.value)
       | _ => none
     | _ => some (peelContractLam contract)
+  let mayReduceToBVar0 (e : Expr) : Bool :=
+    e == .bvar 0 || (e.hasLooseBVar 0 && match e.getAppFn.consumeMData with
+      | .const nm _ => match env.find? nm with
+        | some (.defnInfo _) => true
+        | _ => false
+      | .lam .. | .letE .. | .proj .. => true
+      | _ => false)
   match body? with
   | some body =>
     if let some #[_, _, _, _, _, _, postFn] :=
@@ -4569,16 +4648,19 @@ private def contractPostMayEquateMemory (env : Environment) (contract : Expr) : 
             let r := rhs.consumeMData
             if (l == .bvar 1 && r == .bvar 2) || (l == .bvar 2 && r == .bvar 1) then
               return true
+            if (mayReduceToBVar0 l && !r.hasLooseBVar 0) ||
+                (mayReduceToBVar0 r && !l.hasLooseBVar 0) then
+              return true
             let tyHead := eqTy.consumeMData.getAppFn.consumeMData
             let maybeMemTy := tyHead.isConstOf ``Memory || match tyHead with
               | .const nm _ => match env.find? nm with
                 | some (.defnInfo _) => true
                 | _ => false
               | _ => true
-            let hasReducibleSide :=
+            let hasReducibleMemSide :=
               (l.hasLooseBVar 1 || l.hasLooseBVar 2 || r.hasLooseBVar 1 || r.hasLooseBVar 2) &&
               (!l.isBVar || !r.isBVar)
-            if maybeMemTy && hasReducibleSide then
+            if maybeMemTy && hasReducibleMemSide then
               return true
           else if !e.isConstOf ``True && !e.isConstOf ``False then
             return true
@@ -4587,35 +4669,159 @@ private def contractPostMayEquateMemory (env : Environment) (contract : Expr) : 
     else true
   | none => true
 
+/-- Replace a value inside the active stack of a contract-stepping `run` goal along an equality. -/
+theorem run_exists_replace_value {α : Type} {a b : α}
+    {program : CIL.Program} {method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : α → List Value}
+    {memory : Memory} {post : Memory → List Value → Prop}
+    (eq : a = b)
+    (next : ∃ fuel result returned,
+      run program fuel method pc args frame (stack b) memory = .ok (result, returned) ∧
+      post result returned) :
+    ∃ fuel result returned,
+      run program fuel method pc args frame (stack a) memory = .ok (result, returned) ∧
+      post result returned :=
+  eq ▸ next
+
+#print axioms run_exists_replace_value
+
+/-- Replace the active memory of a contract-stepping `run` goal along an equality. -/
+theorem run_exists_replace_memory
+    {program : CIL.Program} {method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value}
+    {m₁ m₂ : Memory} {post : Memory → List Value → Prop}
+    (eq : m₁ = m₂)
+    (next : ∃ fuel result returned,
+      run program fuel method pc args frame stack m₂ = .ok (result, returned) ∧
+      post result returned) :
+    ∃ fuel result returned,
+      run program fuel method pc args frame stack m₁ = .ok (result, returned) ∧
+      post result returned :=
+  eq ▸ next
+
+#print axioms run_exists_replace_memory
+
+/-- Replace both a stack value and the active memory of a contract-stepping `run` goal. -/
+theorem run_exists_replace_value_memory {α : Type} {a b : α}
+    {program : CIL.Program} {method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : α → List Value}
+    {m₁ m₂ : Memory} {post : Memory → List Value → Prop}
+    (eqVal : a = b) (eqMem : m₁ = m₂)
+    (next : ∃ fuel result returned,
+      run program fuel method pc args frame (stack b) m₂ = .ok (result, returned) ∧
+      post result returned) :
+    ∃ fuel result returned,
+      run program fuel method pc args frame (stack a) m₁ = .ok (result, returned) ∧
+      post result returned :=
+  eqVal ▸ eqMem ▸ next
+
+#print axioms run_exists_replace_value_memory
+
+open Lean in
+/-- Reduce literal `Prod.fst (a, b)` / `Prod.snd (a, b)` projections in `e` without unfolding
+    definitions, running `dsimp`, or breaking DAG pointer sharing on projection-free subtrees. -/
+private partial def simplifyPairProjs (e : Expr) : Expr :=
+  if (e.find? fun s => s.isProj || s.isConstOf ``Prod.fst || s.isConstOf ``Prod.snd).isNone then
+    e
+  else match e with
+  | .mdata d x => .mdata d (simplifyPairProjs x)
+  | .proj ``Prod 0 x =>
+    let x' := simplifyPairProjs x
+    match x'.consumeMData.getAppFnArgs with
+    | (``Prod.mk, #[_, _, a, _]) => a
+    | _ => .proj ``Prod 0 x'
+  | .proj ``Prod 1 x =>
+    let x' := simplifyPairProjs x
+    match x'.consumeMData.getAppFnArgs with
+    | (``Prod.mk, #[_, _, _, b]) => b
+    | _ => .proj ``Prod 1 x'
+  | .proj s i x => .proj s i (simplifyPairProjs x)
+  | .app .. =>
+    match e.getAppFnArgs with
+    | (``Prod.fst, #[_, _, p]) =>
+      let p' := simplifyPairProjs p
+      match p'.consumeMData.getAppFnArgs with
+      | (``Prod.mk, #[_, _, a, _]) => a
+      | _ => mkAppN e.getAppFn #[e.getAppArgs[0]!, e.getAppArgs[1]!, p']
+    | (``Prod.snd, #[_, _, p]) =>
+      let p' := simplifyPairProjs p
+      match p'.consumeMData.getAppFnArgs with
+      | (``Prod.mk, #[_, _, _, b]) => b
+      | _ => mkAppN e.getAppFn #[e.getAppArgs[0]!, e.getAppArgs[1]!, p']
+    | _ =>
+      let fn := simplifyPairProjs e.getAppFn
+      let args := e.getAppArgs.map simplifyPairProjs
+      mkAppN fn args
+  | .lam n t b bi => .lam n t (simplifyPairProjs b) bi
+  | .forallE n t b bi => .forallE n t (simplifyPairProjs b) bi
+  | .letE n t v b nd => .letE n t (simplifyPairProjs v) (simplifyPairProjs b) nd
+  | _ => e
+
 open Lean Elab Tactic Meta in
-/-- When a newly composed `CallResult` proves `after = before` (optionally alongside `output = e`)
-    in `call.post`, rewrite the active goal target with `output = e` and `after = before` while
-    keeping `called`, `output`, and `call` intact in the local context. Also unpacks any remaining
-    `SpanView.validate`, `read`, or `form` conjuncts from `call.post` restated at `before`.
-    Returns `true` when `after = before` was rewritten. -/
-private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMainContext do
+/-- When a newly composed `CallResult` proves `output = e` and/or `after = before` in `call.post`,
+    rewrite the active goal target with `output = e` and (when present) `after = before` while
+    keeping `called`, `output`, and `call` intact in the local context. When `after = before` holds,
+    also unpacks remaining `SpanView.validate`, `read`, or `form` conjuncts restated at `before`;
+    otherwise lifts any such conjunct mentioning `output` across `output = e`.
+    Returns `true` iff `after = before` was rewritten. -/
+private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainContext do
   let some callDecl := (← getLCtx).findFromUserName? callName | return false
   let callType := (← instantiateMVars callDecl.type).consumeMData
-  let some #[_, _, contract, _, _, _, beforeMem, afterMem, outExpr] :=
+  let some #[inTy, outTy, contract, progExpr, mIdxExpr, inExpr, beforeMem, afterMem, outExpr] :=
       argumentsOf? callType ``CIL.Safety.CallResult 9 | return false
   let afterC := afterMem.consumeMData
-  unless afterC.isFVar do return false
-  let afterFVar := afterC.fvarId!
-  if beforeMem.containsFVar afterFVar then return false
+  let afterFVar? : Option FVarId :=
+    if afterC.isFVar && !beforeMem.containsFVar afterC.fvarId! then some afterC.fvarId! else none
+  let outC := outExpr.consumeMData
+  let outFVar? : Option FVarId := if outC.isFVar then some outC.fvarId! else none
+  if afterFVar?.isNone && outFVar?.isNone then return false
   let env ← getEnv
-  if !contractPostMayEquateMemory env contract then return false
+  if !contractPostMayRewriteTarget env contract then return false
   let saved ← saveState
   try
-    let rawPost ← mkAppM ``CIL.Safety.CallResult.post #[callDecl.toExpr]
-    let postTy ← instantiateMVars (← inferType rawPost)
+    let rawPost := mkAppN (mkConst ``CIL.Safety.CallResult.post)
+      #[inTy, outTy, contract, progExpr, mIdxExpr, inExpr, beforeMem, afterMem, outExpr,
+        callDecl.toExpr]
+    let postTy := mkAppN (mkConst ``CIL.Safety.MethodContract.post)
+      #[inTy, outTy, contract, inExpr, beforeMem, afterMem, outExpr]
     let postW ← reduceContractPostType postTy
     let mut work : Array (Expr × Expr) :=
       #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
     let mut memEq? : Option Expr := none
-    let mut outEq? : Option Expr := none
+    let mut outEq? : Option (Expr × Expr) := none
+    let mut outFstEq? : Option (Expr × Expr) := none
+    let mut outSndEq? : Option (Expr × Expr) := none
     let mut extraFacts : Array (Expr × Expr) := #[]
-    let outC := outExpr.consumeMData
-    let outFVar? : Option FVarId := if outC.isFVar then some outC.fvarId! else none
+    let matchOutProj? (outFVar : FVarId) (e : Expr) : MetaM (Option Nat) := do
+      let ec := e.consumeMData
+      if ec == mkFVar outFVar then return some 0
+      unless ec.containsFVar outFVar do return none
+      let check (x : Expr) : Option Nat :=
+        let xc := x.consumeMData
+        if xc == mkFVar outFVar then some 0
+        else match xc with
+          | .proj ``Prod 0 inner => if inner.consumeMData == mkFVar outFVar then some 1 else none
+          | .proj ``Prod 1 inner => if inner.consumeMData == mkFVar outFVar then some 2 else none
+          | _ => match xc.getAppFnArgs with
+            | (``Prod.fst, #[_, _, inner]) =>
+              if inner.consumeMData == mkFVar outFVar then some 1 else none
+            | (``Prod.snd, #[_, _, inner]) =>
+              if inner.consumeMData == mkFVar outFVar then some 2 else none
+            | _ => none
+      if let some tag := check ec then return some tag
+      let ew := (← whnf ec).consumeMData
+      if let some tag := check ew then return some tag
+      match ew with
+      | .proj ``Prod 0 inner =>
+        if (← whnf inner).consumeMData == mkFVar outFVar then return some 1 else return none
+      | .proj ``Prod 1 inner =>
+        if (← whnf inner).consumeMData == mkFVar outFVar then return some 2 else return none
+      | _ => match ew.getAppFnArgs with
+        | (``Prod.fst, #[_, _, inner]) =>
+          if (← whnf inner).consumeMData == mkFVar outFVar then return some 1 else return none
+        | (``Prod.snd, #[_, _, inner]) =>
+          if (← whnf inner).consumeMData == mkFVar outFVar then return some 2 else return none
+        | _ => return none
     while !work.isEmpty do
       let (proof, rawPt) := work.back!
       work := work.pop
@@ -4640,7 +4846,7 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
       else if let some (_, lhs, rhs) := pt.eq? then
         let l := lhs.consumeMData
         let r := rhs.consumeMData
-        if memEq?.isNone then
+        if memEq?.isNone && afterFVar?.isSome then
           if (← exprMemEq l afterMem) && (← exprMemEq r beforeMem) then
             let typedEq ← if l == afterMem && r == beforeMem then pure curProof
               else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) curProof)
@@ -4654,11 +4860,27 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
             continue
         if outEq?.isNone then
           if let some outFVar := outFVar? then
-            if l == mkFVar outFVar && !r.containsFVar outFVar then
-              outEq? := some curProof
-              continue
-            else if r == mkFVar outFVar && !l.containsFVar outFVar then
-              outEq? := some (← mkEqSymm curProof)
+            let mut hit? : Option (Nat × Expr × Expr × Bool) := none
+            if !r.containsFVar outFVar then
+              if let some tag ← matchOutProj? outFVar l then
+                hit? := some (tag, l, r, false)
+            if hit?.isNone && !l.containsFVar outFVar then
+              if let some tag ← matchOutProj? outFVar r then
+                hit? := some (tag, r, l, true)
+            if let some (tag, rawSide, val, flip) := hit? then
+              let eqP ← if flip then mkEqSymm curProof else pure curProof
+              let valSimp := simplifyPairProjs val
+              match tag with
+              | 0 =>
+                let typedEq ← if rawSide == mkFVar outFVar then pure eqP
+                  else pure (mkApp2 (mkConst ``id [Level.zero])
+                    (← mkEq (mkFVar outFVar) valSimp) eqP)
+                outEq? := some (typedEq, valSimp)
+              | 1 =>
+                if outFstEq?.isNone then outFstEq? := some (eqP, valSimp)
+              | 2 =>
+                if outSndEq?.isNone then outSndEq? := some (eqP, valSimp)
+              | _ => pure ()
               continue
         if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
           let isTargetMem ←
@@ -4671,7 +4893,107 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
             else pure false
           if isTargetMem then
             extraFacts := extraFacts.push (curProof, pt)
-    let some memEq := memEq? | do saved.restore; return false
+    if outEq?.isNone then
+      if let (some outFVar, some (fstP, fstVal), some (sndP, sndVal)) :=
+          (outFVar?, outFstEq?, outSndEq?) then
+        let outTyW := (← whnf outTy).consumeMData
+        if let .const ``Prod [uA, uB] := outTyW.getAppFn then
+          if let some #[α, β] := argumentsOf? outTyW ``Prod 2 then
+            let pairVal := mkApp4 (mkConst ``Prod.mk [uA, uB]) α β fstVal sndVal
+            let prodExt := mkApp6 (mkConst ``Prod.ext [uA, uB])
+              α β (mkFVar outFVar) pairVal fstP sndP
+            let eqTy ← mkEq (mkFVar outFVar) pairVal
+            let prodExtTyped :=
+              if outTyW == outTy then prodExt
+              else mkApp2 (mkConst ``id [Level.zero]) eqTy prodExt
+            outEq? := some (prodExtTyped, pairVal)
+    if memEq?.isNone && outEq?.isNone then
+      saved.restore
+      return false
+    -- Fast path for standard `∃ fuel result returned, run ... = .ok (result, returned) ∧ post`
+    -- contract-stepping goals: replaces `output` in `stack` and/or `afterMem` without copying
+    -- the full goal into an `Eq.ndrec` motive or running `isTypeCorrect` over the full goal.
+    let tryFastRunReplace : TacticM (Option (Bool × Bool)) := do
+      let goal ← getMainGoal
+      let target := (← instantiateMVars (← goal.getType)).consumeMData
+      let some #[_, fuelLam] := argumentsOf? target ``Exists 2 | return none
+      let .lam fuelName fuelTy fuelBody fuelBi := fuelLam.consumeMData | return none
+      let some #[_, resLam] := argumentsOf? fuelBody.consumeMData ``Exists 2 | return none
+      let .lam resName resTy resBody resBi := resLam.consumeMData | return none
+      let some #[_, retLam] := argumentsOf? resBody.consumeMData ``Exists 2 | return none
+      let .lam retName retTy retBody retBi := retLam.consumeMData | return none
+      let some #[eqExpr, postBody] := argumentsOf? retBody.consumeMData ``And 2 | return none
+      if postBody.hasLooseBVar 2 then return none
+      let some (eqTy, lhs, rhs) := eqExpr.consumeMData.eq? | return none
+      let some #[rProg, rFuel, rMethod, rPc, rArgs, rFrame, rStack, rMem] :=
+          argumentsOf? lhs.consumeMData ``CIL.Safety.run 8 | return none
+      unless rFuel == .bvar 2 do return none
+      let some #[_, _, pairRhs] := argumentsOf? rhs.consumeMData ``Except.ok 3 | return none
+      let some #[_, _, pRes, pRet] := argumentsOf? pairRhs.consumeMData ``Prod.mk 4 | return none
+      unless pRes == .bvar 1 && pRet == .bvar 0 do return none
+      let outHit? : Option (FVarId × Expr × Expr) := match outEq?, outFVar? with
+        | some (eqP, rhs), some fv =>
+          if rStack.containsFVar fv && !rProg.containsFVar fv && !rMethod.containsFVar fv &&
+              !rPc.containsFVar fv && !rArgs.containsFVar fv && !rFrame.containsFVar fv &&
+              !rMem.containsFVar fv && !postBody.containsFVar fv then
+            some (fv, rhs, eqP)
+          else none
+        | _, _ => none
+      let memHit? : Option (FVarId × Expr) := match memEq?, afterFVar? with
+        | some eqP, some fv =>
+          if rMem == mkFVar fv && !rProg.containsFVar fv && !rMethod.containsFVar fv &&
+              !rPc.containsFVar fv && !rArgs.containsFVar fv && !rFrame.containsFVar fv &&
+              !rStack.containsFVar fv && !postBody.containsFVar fv then
+            some (fv, eqP)
+          else none
+        | _, _ => none
+      let postFn := Expr.lam resName resTy (Expr.lam retName retTy postBody retBi) resBi
+      let mkRunTarget (newStack newMem : Expr) : Expr :=
+        let newRun := mkAppN (mkConst ``CIL.Safety.run)
+          #[rProg, rFuel, rMethod, rPc, rArgs, rFrame, newStack, newMem]
+        let newEq := mkApp3 (mkConst ``Eq [Level.succ Level.zero]) eqTy newRun rhs
+        let newAnd := mkApp2 (mkConst ``And) newEq postBody
+        mkApp2 (mkConst ``Exists [Level.succ Level.zero]) fuelTy
+          (.lam fuelName fuelTy
+            (mkApp2 (mkConst ``Exists [Level.succ Level.zero]) resTy
+              (.lam resName resTy
+                (mkApp2 (mkConst ``Exists [Level.succ Level.zero]) retTy
+                  (.lam retName retTy newAnd retBi)) resBi)) fuelBi)
+      match outHit?, memHit? with
+      | some (outFv, outRhs, outEqP), some (_, memEqP) =>
+        let stackFn := Expr.lam `x outTy (rStack.abstract #[mkFVar outFv]) .default
+        let newStack := simplifyPairProjs (rStack.replaceFVarId outFv outRhs)
+        let newGoal ← mkFreshExprSyntheticOpaqueMVar (mkRunTarget newStack beforeMem)
+          (← goal.getTag)
+        let proof := mkAppN (mkConst ``run_exists_replace_value_memory)
+          #[outTy, mkFVar outFv, outRhs, rProg, rMethod, rPc, rArgs, rFrame, stackFn,
+            afterMem, beforeMem, postFn, outEqP, memEqP, newGoal]
+        goal.assign proof
+        replaceMainGoal [newGoal.mvarId!]
+        return some (true, true)
+      | some (outFv, outRhs, outEqP), none =>
+        if memEq?.isSome then return none
+        let stackFn := Expr.lam `x outTy (rStack.abstract #[mkFVar outFv]) .default
+        let newStack := simplifyPairProjs (rStack.replaceFVarId outFv outRhs)
+        let newGoal ← mkFreshExprSyntheticOpaqueMVar (mkRunTarget newStack rMem) (← goal.getTag)
+        let proof := mkAppN (mkConst ``run_exists_replace_value)
+          #[outTy, mkFVar outFv, outRhs, rProg, rMethod, rPc, rArgs, rFrame, stackFn,
+            rMem, postFn, outEqP, newGoal]
+        goal.assign proof
+        replaceMainGoal [newGoal.mvarId!]
+        return some (true, false)
+      | none, some (_, memEqP) =>
+        if outEq?.isSome &&
+            (match outFVar? with | some fv => target.containsFVar fv | none => false) then
+          return none
+        let newGoal ← mkFreshExprSyntheticOpaqueMVar (mkRunTarget rStack beforeMem) (← goal.getTag)
+        let proof := mkAppN (mkConst ``run_exists_replace_memory)
+          #[rProg, rMethod, rPc, rArgs, rFrame, rStack, afterMem, beforeMem, postFn,
+            memEqP, newGoal]
+        goal.assign proof
+        replaceMainGoal [newGoal.mvarId!]
+        return some (false, true)
+      | none, none => return none
     let replaceGoalFVar (fvar : FVarId) (rhs eqProof : Expr) : TacticM Bool := do
       let goal ← getMainGoal
       let target ← instantiateMVars (← goal.getType)
@@ -4680,7 +5002,7 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
       let body := target.abstract #[mkFVar fvar]
       let motive := Expr.lam `x varTy body .default
       if ← isTypeCorrect motive then
-        let newTarget := body.instantiate1 rhs
+        let newTarget := simplifyPairProjs (body.instantiate1 rhs)
         let symm ← mkEqSymm eqProof
         let newGoal ← mkFreshExprSyntheticOpaqueMVar newTarget (← goal.getTag)
         let proof ← mkEqNDRec motive newGoal symm
@@ -4691,26 +5013,30 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
       replaceMainGoal [← goal.replaceTargetEq rwRes.eNew rwRes.eqProof]
       return true
     let mut outRewritten := false
-    if let (some outEq, some outFVar) := (outEq?, outFVar?) then
-      try
-        if let some (_, _, outRhs) := (← instantiateMVars (← inferType outEq)).eq? then
+    let mut memRewritten := false
+    if let some (oRw, mRw) ← tryFastRunReplace then
+      outRewritten := oRw
+      memRewritten := mRw
+    else
+      if let (some (outEq, outRhs), some outFVar) := (outEq?, outFVar?) then
+        try
           outRewritten ← replaceGoalFVar outFVar outRhs outEq
-      catch _ => pure ()
-    discard <| replaceGoalFVar afterFVar beforeMem memEq
-    for (factProof, factType) in extraFacts do
-      try
-        let mut curProof := factProof
-        let mut curType := factType
-        if curType.containsFVar afterFVar then
-          let motive :=
-            Expr.lam `m (mkConst ``Memory) (curType.abstract #[mkFVar afterFVar]) .default
-          curProof ← mkEqNDRec motive curProof memEq
-          curType := curType.replaceFVarId afterFVar beforeMem
-        if let (some outEq, some outFVar) := (outEq?, outFVar?) then
-          if curType.containsFVar outFVar then
-            let outEqTy ← instantiateMVars (← inferType outEq)
-            if let some (_, _, outRhs) := outEqTy.eq? then
-              let outTy ← instantiateMVars (← inferType (mkFVar outFVar))
+        catch _ => pure ()
+      if let (some memEq, some afterFVar) := (memEq?, afterFVar?) then
+        discard <| replaceGoalFVar afterFVar beforeMem memEq
+        memRewritten := true
+    if let (some memEq, some afterFVar) := (memEq?, afterFVar?) then
+      for (factProof, factType) in extraFacts do
+        try
+          let mut curProof := factProof
+          let mut curType := factType
+          if curType.containsFVar afterFVar then
+            let motive :=
+              Expr.lam `m (mkConst ``Memory) (curType.abstract #[mkFVar afterFVar]) .default
+            curProof ← mkEqNDRec motive curProof memEq
+            curType := curType.replaceFVarId afterFVar beforeMem
+          if let (some (outEq, outRhs), some outFVar) := (outEq?, outFVar?) then
+            if curType.containsFVar outFVar then
               let motive :=
                 Expr.lam `v outTy (curType.abstract #[mkFVar outFVar]) .default
               curProof ← mkEqNDRec motive curProof outEq
@@ -4720,14 +5046,25 @@ private def rewritePureCallPostTarget (callName : Name) : TacticM Bool := withMa
                   Expr.lam `m (mkConst ``Memory) (curType.abstract #[mkFVar afterFVar]) .default
                 curProof ← mkEqNDRec motiveMem curProof memEq
                 curType := curType.replaceFVarId afterFVar beforeMem
-        let nm ← mkFreshUserName `cilOutputFact
-        replaceMainGoal [(← addFact (← getMainGoal) nm curType curProof).2]
-      catch _ => pure ()
+          let nm ← mkFreshUserName `cilOutputFact
+          replaceMainGoal [(← addFact (← getMainGoal) nm curType curProof).2]
+        catch _ => pure ()
+    else if let (some (outEq, outRhs), some outFVar) := (outEq?, outFVar?) then
+      for (factProof, factType) in extraFacts do
+        if factType.containsFVar outFVar then
+          try
+            let motive :=
+              Expr.lam `v outTy (factType.abstract #[mkFVar outFVar]) .default
+            let curProof ← mkEqNDRec motive factProof outEq
+            let curType := factType.replaceFVarId outFVar outRhs
+            let nm ← mkFreshUserName `cilOutputFact
+            replaceMainGoal [(← addFact (← getMainGoal) nm curType curProof).2]
+          catch _ => pure ()
     if outRewritten then
       let postTarget ← instantiateMVars (← getMainTarget)
       if (postTarget.find? (·.isConstOf ``HAppend.hAppend)).isSome then
         evalTactic (← `(tactic| cil_stack_cleanup))
-    return true
+    return memRewritten
   catch _ =>
     saved.restore
     return false
@@ -5150,7 +5487,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
           cil_unfold_contracts
           cil_stack_cleanup)))
         let memSubstituted ←
-          if rewritePurePost then rewritePureCallPostTarget call.getId else pure false
+          if rewritePurePost then rewriteCallPostTarget call.getId else pure false
         withMainContext do
           let postTarget ← instantiateMVars (← getMainTarget)
           if (postTarget.find? fun e =>
@@ -5652,8 +5989,10 @@ def goalExecMemory? (target : Expr) : Option Expr :=
 
 open Lean Elab Tactic Meta in
 /-- Expose stable, accessible `let` aliases `lastCall` (the newest `CallResult` introduced at or
-    above `initialNumIndices`) and `walkBelow` (the longest cumulative `MemoryBelow` chain ending at
-    the walk's final memory) on each remaining goal, without shadowing user non-`let` bindings. -/
+    above `initialNumIndices`), `walkBelow` (the longest cumulative `MemoryBelow` chain ending at
+    the walk's final memory), `lastCallBelow` (the cumulative `MemoryBelow` chain ending at
+    `lastCall`'s entry memory), and `walkHomes` (`CompleteWritableHomes` at the walk's final or
+    `lastCall`-entry memory) on each remaining goal, without shadowing user non-`let` bindings. -/
 def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option Expr) :
     TacticM Unit := do
   let env ← getEnv
@@ -5662,28 +6001,102 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
     let nextGoal ← goal.withContext do
       let lctx ← getLCtx
       if lctx.numIndices ≤ initialNumIndices then return goal
-      -- 1. Locate newest `CallResult` introduced during the walk.
-      let mut newestCall? : Option LocalDecl := none
-      for step in [:lctx.numIndices] do
-        let some decl := lctx.decls[lctx.numIndices - 1 - step]! | continue
-        if decl.index < initialNumIndices then break
-        if decl.isImplementationDetail || isWalkTailAlias decl then continue
-        if (← instantiateMVars decl.type).consumeMData.isAppOf ``CIL.Safety.CallResult then
-          newestCall? := some decl
-          break
-      -- 2. Locate the best cumulative `MemoryBelow` chain ending at the walk's final memory.
-      let target ← instantiateMVars (← goal.getType)
+      -- Single pass over `lctx` collecting `CallResult`, `MemoryBelow`, `EntryMemory`/
+      -- `enterFrame` edges, and `CompleteWritableHomes` candidates.
+      let mut newestCall? : Option (LocalDecl × Expr) := none
       let mut walkHadBelow := false
       let mut newestBelowInfo? : Option (Nat × Expr) := none
-      for step in [:lctx.numIndices] do
-        let some decl := lctx.decls[lctx.numIndices - 1 - step]! | continue
-        if decl.index < initialNumIndices then break
+      let mut memBelows : Array (LocalDecl × Expr × Expr × Expr) := #[]
+      let mut callerMems : Array Expr := #[]
+      let mut entryKepts : Array (Expr × Expr × Expr × Expr) := #[]
+      let mut completeHomes : Array (Expr × Expr × Expr) := #[]
+      let recordEntryBelow (src dst kept : Expr)
+          (keptArr : Array (Expr × Expr × Expr × Expr)) :
+          Array (Expr × Expr × Expr × Expr) :=
+        let keptTy := mkApp3 (mkConst ``MemoryBelow)
+          (mkApp (mkConst ``Memory.nextIdentity) src) src dst
+        keptArr.push (src, dst, keptTy, kept)
+      for decl in lctx do
         if decl.isImplementationDetail || isWalkTailAlias decl then continue
-        if let some #[_, _, dst] :=
-            argumentsOf? (← instantiateMVars decl.type).consumeMData ``MemoryBelow 3 then
-          walkHadBelow := true
-          newestBelowInfo? := some (decl.index, dst)
-          break
+        let dt := (← instantiateMVars decl.type).consumeMData
+        if decl.index ≥ initialNumIndices && dt.isAppOf ``CIL.Safety.CallResult then
+          newestCall? := some (decl, dt)
+        if let some #[w, src, dst] := argumentsOf? dt ``MemoryBelow 3 then
+          memBelows := memBelows.push (decl, w, src, dst)
+          if decl.index ≥ initialNumIndices then
+            walkHadBelow := true
+            newestBelowInfo? := some (decl.index, dst)
+        else if let some #[src, dst] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+          callerMems := callerMems.push src
+          if env.contains `CIL.Safety.EntryMemory.kept then
+            let kept := mkApp3 (mkConst `CIL.Safety.EntryMemory.kept) src dst decl.toExpr
+            entryKepts := recordEntryBelow src dst kept entryKepts
+        else if let some #[hMem, _, _, _] :=
+            argumentsOf? dt `CIL.Safety.CompleteWritableHomes 4 then
+          completeHomes := completeHomes.push (hMem, dt, decl.toExpr)
+        else if let some (_, lhs, rhs) := dt.eq? then
+          if let some #[body, args, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
+            callerMems := callerMems.push src
+            if let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
+              if let some #[_, _, frame, dst] := argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                if env.contains `CIL.Safety.enterFrame_preserves_caller_memory then
+                  let kept := mkApp6 (mkConst `CIL.Safety.enterFrame_preserves_caller_memory)
+                    body args src dst frame decl.toExpr
+                  entryKepts := recordEntryBelow src dst kept entryKepts
+        else if let .const structName levels := dt.getAppFn then
+          if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+            if let some fn := findStructFieldByHead? env structName `CIL.Safety.EntryMemory then
+              try
+                let proj ← mkProjection decl.toExpr fn
+                let pt := (← instantiateMVars (← inferType proj)).consumeMData
+                if let some #[src, dst] := argumentsOf? pt `CIL.Safety.EntryMemory 2 then
+                  callerMems := callerMems.push src
+                  if env.contains `CIL.Safety.EntryMemory.kept then
+                    let kept := mkApp3 (mkConst `CIL.Safety.EntryMemory.kept) src dst proj
+                    entryKepts := recordEntryBelow src dst kept entryKepts
+              catch _ => pure ()
+            else
+              for fn in findStructFieldsByEqLhsHead env structName `CIL.Safety.enterFrame do
+                try
+                  let proj ← mkProjection decl.toExpr fn
+                  let pt := (← instantiateMVars (← inferType proj)).consumeMData
+                  if let some (_, lhs, rhs) := pt.eq? then
+                    if let some #[body, args, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
+                      callerMems := callerMems.push src
+                      if let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 then
+                        if let some #[_, _, frame, dst] :=
+                            argumentsOf? (← whnfR pair) ``Prod.mk 4 then
+                          if env.contains `CIL.Safety.enterFrame_preserves_caller_memory then
+                            let kept := mkApp6
+                              (mkConst `CIL.Safety.enterFrame_preserves_caller_memory)
+                              body args src dst frame proj
+                            entryKepts := recordEntryBelow src dst kept entryKepts
+                catch _ => pure ()
+            let chName := structName ++ `completeHomes
+            if env.contains chName then
+              try
+                let ch := mkAppN (mkConst chName levels) (dt.getAppArgs.push decl.toExpr)
+                let chTy := (← instantiateMVars (← inferType ch)).consumeMData
+                if let some #[hMem, _, _, _] :=
+                    argumentsOf? chTy `CIL.Safety.CompleteWritableHomes 4 then
+                  completeHomes := completeHomes.push (hMem, chTy, ch)
+              catch _ => pure ()
+            else if let some hf :=
+                findStructFieldByHead? env structName `CIL.Safety.CompleteWritableHomes then
+              try
+                let hp ← mkProjection decl.toExpr hf
+                let ht := (← instantiateMVars (← inferType hp)).consumeMData
+                if let some #[hMem, _, _, _] :=
+                    argumentsOf? ht `CIL.Safety.CompleteWritableHomes 4 then
+                  completeHomes := completeHomes.push (hMem, ht, hp)
+              catch _ => pure ()
+      let target ← instantiateMVars (← goal.getType)
+      let lastCallEntryMem? : Option Expr := match newestCall? with
+        | some (_, cTy) =>
+          match argumentsOf? cTy ``CIL.Safety.CallResult 9 with
+          | some #[_, _, _, _, _, _, cBefore, _, _] => some cBefore
+          | _ => none
+        | none => none
       let finalMem? : Option Expr ←
         match endMem? <|> goalExecMemory? target with
         | some mem => pure (some mem)
@@ -5691,10 +6104,9 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           match newestBelowInfo? with
           | some (belowIdx, dst) =>
             match newestCall? with
-            | some callDecl =>
+            | some (callDecl, cTy) =>
               if callDecl.index ≤ belowIdx then pure (some dst)
               else
-                let cTy := (← instantiateMVars callDecl.type).consumeMData
                 match argumentsOf? cTy ``CIL.Safety.CallResult 9 with
                 | some #[_, _, _, _, _, _, cBefore, cAfter, _] =>
                   if ← exprMemEq cAfter dst then pure (some dst)
@@ -5707,72 +6119,86 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 | _ => pure none
             | none => pure (some dst)
           | none => pure none
-      let mut bestBelow? : Option LocalDecl := none
-      if let some finalMem := finalMem? then
-        let movedMemory ← match initialMem? with
-          | some initMem => pure !(← exprMemEq initMem finalMem)
-          | none => pure true
-        if walkHadBelow || movedMemory then
-          -- Collect pre-entry caller memories from `EntryMemory` and `enterFrame` hypotheses.
-          let mut callerMems : Array Expr := #[]
-          for decl in lctx do
-            if decl.isImplementationDetail || isWalkTailAlias decl then continue
-            let dt := (← instantiateMVars decl.type).consumeMData
-            if let some #[src, _] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
-              callerMems := callerMems.push src
-            else if let some (_, lhs, _) := dt.eq? then
-              if let some #[_, _, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
-                callerMems := callerMems.push src
-            else if let .const structName _ := dt.getAppFn then
-              if let some fn := findStructFieldByHead? env structName `CIL.Safety.EntryMemory then
-                try
-                  let proj ← mkProjection decl.toExpr fn
-                  let pt := (← instantiateMVars (← inferType proj)).consumeMData
-                  if let some #[src, _] := argumentsOf? pt `CIL.Safety.EntryMemory 2 then
-                    callerMems := callerMems.push src
-                catch _ => pure ()
-              else
-                for fn in findStructFieldsByEqLhsHead env structName `CIL.Safety.enterFrame do
-                  try
-                    let proj ← mkProjection decl.toExpr fn
-                    let pt := (← instantiateMVars (← inferType proj)).consumeMData
-                    if let some (_, lhs, _) := pt.eq? then
-                      if let some #[_, _, src] := argumentsOf? lhs `CIL.Safety.enterFrame 3 then
-                        callerMems := callerMems.push src
-                  catch _ => pure ()
-          let mut bestScore : Nat × Nat := (0, 0)
-          for decl in lctx do
-            if decl.isImplementationDetail || isWalkTailAlias decl then continue
-            let dt := (← instantiateMVars decl.type).consumeMData
-            let some #[w, src, dst] := argumentsOf? dt ``MemoryBelow 3 | continue
-            unless ← exprMemEq dst finalMem do continue
+      let bestBelowFor (targetMem : Expr) (allowEntrySynthesis : Bool) :
+          MetaM (Option (Expr × Expr)) := do
+        let mut best? : Option (Expr × Expr) := none
+        let mut bestScore : Nat × Nat := (0, 0)
+        for (decl, w, src, dst) in memBelows do
+          unless ← exprMemEq dst targetMem do continue
+          if ← exprMemEq src dst then continue
+          let isCaller ← callerMems.anyM (fun m => exprMemEq src m)
+          let isInit ← match initialMem? with
+            | some initMem => exprMemEq src initMem
+            | none => pure false
+          let wmIsSrcNext ← withNewMCtxDepth
+            (isDefEq w (mkApp (mkConst ``Memory.nextIdentity) src))
+          let tier : Nat :=
+            if isCaller && wmIsSrcNext then 4
+            else if isCaller then 3
+            else if isInit then 2
+            else if decl.index ≥ initialNumIndices then 1
+            else 0
+          if tier == 0 then continue
+          let originRank : Nat := match src.consumeMData with
+            | .fvar fid =>
+              match lctx.find? fid with
+              | some srcDecl => lctx.numIndices - srcDecl.index
+              | none => 0
+            | _ => 0
+          let score := (tier, originRank)
+          if best?.isNone || score.1 > bestScore.1 ||
+              (score.1 == bestScore.1 && score.2 ≥ bestScore.2) then
+            best? := some (decl.type, decl.toExpr)
+            bestScore := score
+        if allowEntrySynthesis then
+          for (src, dst, keptTy, kept) in entryKepts do
+            unless ← exprMemEq dst targetMem do continue
             if ← exprMemEq src dst then continue
-            let isCaller ← callerMems.anyM (fun m => exprMemEq src m)
-            let isInit ← match initialMem? with
-              | some initMem => exprMemEq src initMem
-              | none => pure false
-            let wmIsSrcNext ← withNewMCtxDepth
-              (isDefEq w (mkApp (mkConst ``Memory.nextIdentity) src))
-            let tier : Nat :=
-              if isCaller && wmIsSrcNext then 4
-              else if isCaller then 3
-              else if isInit then 2
-              else if decl.index ≥ initialNumIndices then 1
-              else 0
-            if tier == 0 then continue
             let originRank : Nat := match src.consumeMData with
               | .fvar fid =>
                 match lctx.find? fid with
                 | some srcDecl => lctx.numIndices - srcDecl.index
                 | none => 0
               | _ => 0
-            let score := (tier, originRank)
-            if bestBelow?.isNone || score.1 > bestScore.1 ||
-                (score.1 == bestScore.1 && score.2 ≥ bestScore.2) then
-              bestBelow? := some decl
+            -- Synthesized entry proofs always carry the caller's full watermark (`tier = 4`),
+            -- so they beat weaker local facts while deferring to an existing full proof from the
+            -- same or earlier origin.
+            let score := (4, originRank)
+            if best?.isNone || score.1 > bestScore.1 ||
+                (score.1 == bestScore.1 && score.2 > bestScore.2) then
+              best? := some (keptTy, kept)
               bestScore := score
+        return best?
+      let bestBelow? : Option (Expr × Expr) ← match finalMem? with
+        | some finalMem =>
+          let movedMemory ← match initialMem? with
+            | some initMem => pure !(← exprMemEq initMem finalMem)
+            | none => pure true
+          if walkHadBelow || movedMemory then bestBelowFor finalMem false else pure none
+        | none => pure none
+      let lastCallBelow? : Option (Expr × Expr) ← match lastCallEntryMem? with
+        | some entryMem => bestBelowFor entryMem true
+        | none => pure none
+      let findCompleteHomesAt (targetMem : Expr) : MetaM (Option (Expr × Expr)) := do
+        for step in [:completeHomes.size] do
+          let (hMem, hTy, hVal) := completeHomes[completeHomes.size - 1 - step]!
+          if ← exprMemEq hMem targetMem then
+            return some (hTy, hVal)
+        return none
+      let walkHomes? : Option (Expr × Expr) ← do
+        let mut hit : Option (Expr × Expr) := none
+        if let some finalMem := finalMem? then
+          hit ← findCompleteHomesAt finalMem
+        if hit.isNone then
+          if let some entryMem := lastCallEntryMem? then
+            let sameAsFinal ← match finalMem? with
+              | some finalMem => exprMemEq entryMem finalMem
+              | none => pure false
+            if !sameAsFinal then
+              hit ← findCompleteHomesAt entryMem
+        pure hit
       let mut curGoal := goal
-      let defineAlias (g : MVarId) (aliasName : Name) (targetDecl : LocalDecl) :
+      let defineAlias (g : MVarId) (aliasName : Name) (valType valExpr : Expr) :
           MetaM MVarId := g.withContext do
         let curLctx ← getLCtx
         let existing? := curLctx.findFromUserName? aliasName
@@ -5783,13 +6209,17 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         let g ← match existing? with
           | some d => g.tryClear d.fvarId
           | none => pure g
-        let g ← g.define aliasName targetDecl.type targetDecl.toExpr
+        let g ← g.define aliasName valType valExpr
         let (_, g) ← g.intro1P
         return g
-      if let some callDecl := newestCall? then
-        curGoal ← defineAlias curGoal `lastCall callDecl
-      if let some belowDecl := bestBelow? then
-        curGoal ← defineAlias curGoal `walkBelow belowDecl
+      if let some (callDecl, _) := newestCall? then
+        curGoal ← defineAlias curGoal `lastCall callDecl.type callDecl.toExpr
+      if let some (bTy, bVal) := bestBelow? then
+        curGoal ← defineAlias curGoal `walkBelow bTy bVal
+      if let some (cbTy, cbVal) := lastCallBelow? then
+        curGoal ← defineAlias curGoal `lastCallBelow cbTy cbVal
+      if let some (whTy, whVal) := walkHomes? then
+        curGoal ← defineAlias curGoal `walkHomes whTy whVal
       return curGoal
     updatedGoals := updatedGoals.push nextGoal
   setGoals updatedGoals.toList

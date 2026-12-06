@@ -331,10 +331,18 @@ When a composed call returns a `CallResult` in snapshot mode:
   across intervening stores and calls, and calls whose stack carries the address of a remembered
   local home offer its checked readback to the callee's precondition (including ghost inputs read
   from `ref` locals).
-- Writable homes and `Memory.WellFormed` are discovered from `WritableHomes`,
-  `CompleteWritableHomes`, `LoopFrame` (`LoopFrame.homes`, `LoopFrame.wellFormed`), and
-  `bind_entry` `Checked` structures (`Checked.writableHomes`, `Checked.entryMemory`) without
-  manual projection hypotheses.
+- Writable homes, `CompleteWritableHomes`, and `Memory.WellFormed` are discovered from
+  `WritableHomes`, `CompleteWritableHomes`, `LoopFrame` (`LoopFrame.homes`, `LoopFrame.wellFormed`),
+  and `bind_entry` `Checked` structures (`Checked.writableHomes`, `Checked.completeHomes`,
+  `Checked.entryMemory`) without manual projection hypotheses, and carried across writes, calls,
+  and `newobj` constructs (exposing `walkHomes` when complete writable homes reach the walk end or
+  `lastCall`'s entry memory).
+- Caller operand loads — including 32-byte `.ldobj` aggregates and vector loads
+  (`Vector128`/`Vector256.LoadUnsafe` with or without literal offset, `Unsafe.Read`,
+  `Unsafe.ReadUnaligned`, `MemoryMarshal.Read`) — as well as caller `read` facts, `ldarg`
+  reference formation, and post-entry 8-byte output stores (`stind .i8`, `stfld`, primitive
+  `stobj`) are discharged and transported from caller `ValidCall` across `bind_entry` and hand
+  `WP.enter` / `enterFrame` boundaries without manual `ValidCall.after_enterFrame` restatements.
 - `ldsflda` of RVA static data steps automatically when `StaticWorldValid` and `WellFormed` are in
   scope, carrying snapshots across `MemoryBelow` and supplying `form` and `SpanView.validate` for
   subsequent `newobj ReadOnlySpan<byte>(void*, int)` and `MemoryMarshal.GetReference` steps.
@@ -504,13 +512,19 @@ The tactic has these variants:
 | `cil_contract_steps [facts] until continuation` | Tries `continuation` before each step, the initial goal included; stops when it closes the goal or no instruction can be stepped |
 | `cil_contract_steps (snapshots := snapshots) [facts]` | Also takes numeric local stores and loads ([snapshot walks](#walk-local-stores-and-loads-with-snapshots)); accepts optional `until continuation` and `with memory result evidence` |
 
-At the end of a walk that introduces calls or memory transitions, `lastCall` aliases the newest
-`CallResult` and `walkBelow` aliases the cumulative `MemoryBelow` chain ending at the walk's final
-memory (unless those names are already bound to user non-`let` hypotheses). When a composed call's
-postcondition proves `after = before` (optionally with `output = e`, including behind a `def`), the
-walk rewrites the active goal target to stay at `before` (and `e`) while keeping `called`, `output`,
-and `call` in the context. Walks using `with memory result evidence` leave `memory` and `result`
-unrewritten in the goal target so callers can destructure `evidence.post` directly.
+At the end of a walk that introduces calls or memory transitions, the tactic exposes stable `let`
+aliases (never shadowing user non-`let` hypotheses): `lastCall` aliases the newest `CallResult`,
+`walkBelow` aliases the cumulative `MemoryBelow` chain ending at the walk's final memory,
+`lastCallBelow` aliases the `MemoryBelow` chain ending at `lastCall`'s entry memory (synthesized
+from `EntryMemory` or `enterFrame` when zero stores precede `lastCall`, and available even when
+`lastCall` writes caller memory so `walkBelow` does not apply), and `walkHomes` aliases the carried
+`CompleteWritableHomes` at the walk's final memory or `lastCall`'s entry memory. When a composed
+call's postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk
+rewrites `output` to `e` in the active goal target on both pure (`after = before`) and
+memory-writing calls while keeping `called`, `output`, and `call` in context; when `after = before`
+also holds, it rewrites `after` to `before`. Walks using `with memory result evidence` leave
+`memory` and `result` unrewritten in the goal target so callers can destructure `evidence.post`
+directly.
 
 Fixed-fuel `cil_checked_steps` can reuse a matching invocation or certificate at its actual child
 budget; a proof at a larger budget does not justify a smaller one. Contract and existential-child
@@ -819,6 +833,17 @@ decidable observation rather than the raw pair equality. Elaborator `whnf` under
 heartbeats or memory on aggregate-home runs, whereas `decide +kernel` evaluates the decidable
 observation directly in the Lean kernel without adding axioms.
 
+For concrete refutation witnesses over contracts with byref buffers and static worlds,
+[FixtureMemory](../CIL/Safety/FixtureMemory.lean) (`CIL.Safety.FixtureMemory`, re-exported by
+`import CIL`) builds fixed-width `callerStack` witness memories parameterized by byte width and
+buffer bytes:
+`fixtureRef`, `fixtureView`, and `fixtureMemory` construct the references, views, and memory,
+`fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
+`fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`, and
+`fixtureMemory_staticWorld_compatible` prove its memory invariants and readbacks, and
+`fixtureMemory_call` packages `WellFormed`, `ValidCall`, and `StaticWorldValid` as
+`FixtureCallable`.
+
 Every settled outcome is a success or a fault other than fuel exhaustion and `unsupported`
 (`Settled`). An `unsupported` fault, such as a hole (`.unadmitted`), marks a run the model does
 not cover, and one exhausted budget says nothing about a larger one, so neither is a
@@ -1099,11 +1124,21 @@ theorem pair_constructs :
 The storage does not exist before the step, so a caller names the contract input as a function of
 it. `cil_contract_construct holds constructs input [facts]` applies `run_newobj_aggregate_of_contract`
 at the fetched `newobj`, whose `.aggregate` link gives the constructor and the size of the storage,
-and leaves:
+automatically closes the caller memory's `WellFormed` goal when derivable from context (including
+after a hand `enterFrame`, `EntryMemory`, `ValidCall`, `LoopFrame`, `FrameInvariants`,
+`ConstructStorage`, or `Checked`), and leaves:
 
-- the caller memory's `WellFormed`;
+- the caller memory's `WellFormed`, only if it could not be derived from context;
 - the precondition over the fresh storage;
 - a continuation that resumes at `pc + 1` with the read-back value on the stack.
+
+In snapshot walks, `cil_contract_construct (snapshots := snapshots) holds constructs input [facts]`
+also discharges standard storage preconditions (`storage.formed`, `storage.writable`,
+`storage.zeroed`), introduces the continuation binders, and carries `LocalSnapshots`,
+`LoopFrame.homes`, `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access to
+the post-construction memory; `cil_carry_construct` carries the same state after a plain
+`cil_contract_construct`, and `cil_contract_steps (snapshots := initial)` also adopts and
+transports snapshots across a plain `cil_contract_construct` when continuing.
 
 Both obligations receive `ConstructStorage memory updated this size`: the storage reads back as
 `size` zero bytes, is writable at full width, is allocated at `memory.nextIdentity`, and the step

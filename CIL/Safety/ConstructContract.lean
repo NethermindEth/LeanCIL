@@ -638,8 +638,9 @@ elab "cil_normalize_construct_stack" : tactic => do
     unless normalized == target do
       replaceMainGoal [← goal.replaceTargetDefEq normalized]
 
-/-- Apply a constructor contract at the fetched `newobj`, leaving `wellFormed`, the
-    `precondition` and the continuation (with `stack.drop` normalized). -/
+/-- Apply a constructor contract at the fetched `newobj`, discharging `wellFormed` when
+    derivable from context and leaving any remaining `wellFormed`, the `precondition`, and the
+    continuation (with `stack.drop` normalized). -/
 syntax "cil_contract_construct" term:max term:max term:max "[" term,* "]" : tactic
 
 macro_rules
@@ -657,6 +658,7 @@ macro_rules
       (by intro _; rfl) (by intro _; rfl) ?precondition ?_
       (by simp [CIL.Safety.Value.hasUnspecified, CIL.Value.hasUnspecified, $[$facts:term],*])
     all_goals try cil_normalize_construct_stack
-    cil_name_obligations $holds))
+    cil_name_obligations $holds
+    try (case wellFormed => cil_well_formed_side)))
 
 end CIL.Safety

@@ -164,9 +164,11 @@ variant at `program comparison` before proof checking.
 
 A template is a text file under `proofRoot`, or the name of a `templates` entry, whose `values`
 the use's own `values` replace name by name. A `template` string that names an entry refers to
-the entry, otherwise to a file. `gates` replaces each `@NAME@` in the text with `values.NAME`,
-which may be empty or span lines, and changes nothing else; a placeholder without a value, or a
-value no placeholder uses, fails the variant at stage `refutation template` or `proof template`.
+the entry, otherwise to a file. `gates` recursively replaces each `@NAME@` in the text and in
+replacement values with `values.NAME`, which may be empty or span lines, and changes nothing else;
+a placeholder without a value, a cyclic placeholder reference, or a value no placeholder uses
+(directly or through expansion) fails the variant at stage `refutation template` or
+`proof template`.
 Before any proof request is built or any source is hashed, it writes the result with LF endings
 to `<proofRoot>/<generatedRoot>/<gate>/<profile>/<variant>/Refutation.lean` or `Proof.lean`, so
 the instantiated text is a consumer source like any other. A profile file given directly as
@@ -1078,15 +1080,19 @@ field values cannot be exported.
 
 ## Consumer proof API conventions
 
-Consumer proof packages targeting current LeanCIL follow four conventions that avoid brittle
+Consumer proof packages targeting current LeanCIL follow these conventions to avoid brittle
 boilerplate and name clashes:
 
-- **`bind_entry` `Checked` theorems**: `bind_entry ... allocating` emits derived theorems
-  `Checked.wellFormed`, `Checked.staticWorld`, `Checked.writableHomes`, and `Checked.completeHomes`
-  alongside `setup`, `entryMemory`, and `frame` ([binding reference](PROOFS-BINDING.md)). Use
-  `enter.staticWorld valid.wellFormed world` rather than applying `enterFrame_preserves_static_world`
-  directly to `enter.setup`. Both snapshot and loop stepping discover `WritableHomes` and
-  `WellFormed` directly from `LoopFrame` and `Checked` hypotheses.
+- **`bind_entry` `Checked` theorems and local addresses**: `bind_entry ... allocating` emits
+  derived theorems `Checked.wellFormed`, `Checked.staticWorld`, `Checked.writableHomes`, and
+  `Checked.completeHomes` alongside `setup`, `entryMemory`, and `frame`
+  ([binding reference](PROOFS-BINDING.md)). Use `enter.staticWorld valid.wellFormed world` rather
+  than applying `enterFrame_preserves_static_world` directly to `enter.setup`. Both snapshot and
+  loop stepping discover `WritableHomes`, `CompleteWritableHomes`, and `WellFormed` directly from
+  `LoopFrame` and `Checked` hypotheses. A bare `invoke` over symbolic memory stops at `ldloca`
+  because `enterFrame` allocates opaque local homes that do not reduce on an abstract frame;
+  operator and helper proofs that take local addresses therefore start with
+  `bind_entry ... allocating` and `entry.checked` rather than bare `invoke`.
 - **Null-reference local initialization**: `CIL.Safety.makeLocal_reference_null` is provided by
   `CIL.Safety`; remove any consumer-defined lemma with the same name under `open CIL.Safety`.
 - **Static byte-span getters**: `newobj ReadOnlySpan<byte>(void*, int)` returns a read-only
@@ -1108,21 +1114,41 @@ boilerplate and name clashes:
   hypotheses, and `bind_entry` `Checked` fields, support `EntryHome`/`NumericEntryHome`, non-literal
   view lists and abstract `ValidCall` tails, derive pairwise (`List.Pairwise`, quantified, and
   pointwise) local-home distinctness and apartness from `WritableHomes` (including opaque `slots`
-  witnessed by `slots[i]? = some (.bytes k h)`), discharge operand-word reads across frame entry,
-  `split` equalities, and watermark-weakened `MemoryBelow` chains, derive post-entry `form` facts
-  from `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame` (including `.setup`-only
-  entry bundles) in both stepping and `cil_contract_call`, carry `read` facts across apart writes
-  and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads, continue across empty-footprint
-  calls without local homes, rewrite pure-call `after = before` (and `output = e`) postconditions
-  in the active goal target when crossing calls, and substitute `CallResult.post` output equalities
-  (including through `def`-wrapped postconditions) before flag-negating `ceq`/`xor`, snapshot
-  `stloc`, and `ret` steps.
+  witnessed by `slots[i]? = some (.bytes k h)`), discharge operand-word, 32-byte `.ldobj`, and
+  vector loads (`Vector128`/`Vector256.LoadUnsafe` with or without literal offset, `Unsafe.Read`,
+  `Unsafe.ReadUnaligned`, `MemoryMarshal.Read`) of caller operands after frame entry (including
+  across a hand `WP.enter`), carry caller `read` and `ldarg` reference formation across a hand
+  `WP.enter`, discharge reads across `split` equalities and watermark-weakened `MemoryBelow`
+  chains, derive post-entry `form` and 8-byte output store transport (`stind .i8`, `stfld`,
+  primitive `stobj`) from caller `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame`
+  (including `.setup`-only entry bundles) in both stepping and `cil_contract_call`, carry `read`
+  facts across apart writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads,
+  continue across empty-footprint calls without local homes, rewrite pure-call `after = before`
+  and output-fixing `output = e` postconditions (including on memory-writing calls, tuple outputs,
+  and behind a `def`) in the active goal target while keeping `called`, `output`, and `call` in
+  context, and substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`,
+  snapshot `stloc`, and `ret` steps. `cil_contract_construct` closes its `wellFormed` side goal
+  automatically when derivable from context, and `cil_contract_construct (snapshots := ..)`,
+  `cil_carry_construct`, and a subsequent `cil_contract_steps (snapshots := ..)` carry
+  `LocalSnapshots`, `LoopFrame.homes`, `Checked.completeHomes`, `FrameInvariants.formed`, and
+  retained home access across a hand `enterFrame` and `newobj`.
 - **Post-walk naming and carried-fact shadowing**: `cil_contract_steps (snapshots := ..)` carries
   `ValidCall` under fresh inaccessible names across local stores and calls so the caller's `valid`
   hypothesis stays unshadowed, while `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`,
   and `AccessBelow` restate under their original names at each later memory (and
   `cil_contract_prepare_allocating` restates `world` at the entered memory). Extract any
   entry-memory `world` or `homes` facts needed after stepping before running the walk. Both plain
-  and snapshot walks expose stable accessible `let` aliases `lastCall` (the newest `CallResult`)
-  and `walkBelow` (the cumulative `MemoryBelow` chain ending at the walk's final memory), and
-  snapshot walks accept `with memory result evidence` to name their earliest composed call.
+  and snapshot walks expose stable accessible `let` aliases `lastCall` (the newest `CallResult`),
+  `walkBelow` (the cumulative `MemoryBelow` chain ending at the walk's final memory),
+  `lastCallBelow` (the `MemoryBelow` chain ending at `lastCall`'s entry memory, synthesized from
+  `EntryMemory` or `enterFrame` even when zero stores precede `lastCall` and exposed even when
+  `lastCall` writes caller memory), and `walkHomes` (the `CompleteWritableHomes` discovered from
+  `Checked` or entry bundles and carried to the walk's final memory or `lastCall`'s entry memory).
+  Snapshot walks accept `with memory result evidence` to name their earliest composed call.
+- **Concrete refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by `import CIL`)
+  constructs width-parameterized witness memories (`fixtureRef`, `fixtureView`, `fixtureMemory`,
+  `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
+  `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,
+  `fixtureMemory_staticWorld_compatible`, `FixtureCallable`, `fixtureMemory_call`) over
+  `Memory.WellFormed`, `ValidCall`, and `StaticWorldValid` for concrete `MethodContract.Refuted`
+  proofs.

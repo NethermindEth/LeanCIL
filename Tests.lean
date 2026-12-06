@@ -47,6 +47,7 @@ import Tests.FeatureExecution
 import Tests.FeatureGetter
 import Tests.FieldRef
 import Tests.FieldShape
+import Tests.FixtureMemory
 import Tests.FlowIndex
 import Tests.FullTransfer
 import Tests.GenericOwnerScaling
