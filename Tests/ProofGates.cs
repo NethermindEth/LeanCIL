@@ -176,9 +176,11 @@ File.WriteAllText(Path.Combine(package, "Definitional.lean"), """
     #print axioms Definitional.correctness
 
     """);
-// The variant's values override the named template's; NOTE spans lines and expands @KIND@, and PREFIX expands @SUFFIX@.
+// The variant's values override the named template's; NOTE spans lines and expands @KIND@, PREFIX expands @SUFFIX@,
+// and TAGS repeats with @for ... sep ", "@ ... @end for@.
 File.WriteAllText(Path.Combine(package, "Correctness.lean.in"),
-    Correctness("Templated", "First", "@OPERATION@", prefix: "-- @NOTE@@PREFIX@"));
+    Correctness("Templated", "First", "@OPERATION@",
+        prefix: "-- @NOTE@@PREFIX@ [@for TAGS sep \", \"@@LABEL@@end for@]"));
 File.WriteAllText(Path.Combine(directory, "plain.json"), """
     { "name": "plain-file", "architecture": "scalar", "nativeWidth": 64, "littleEndian": true,
       "advSimd": false, "sse2": false, "ssse3": false, "sse42": false, "avx": false, "avx2": false,
@@ -251,12 +253,17 @@ void Manifest(bool controls, params object[] extra)
         new { name = "definitional", build = Build("Baseline"), profiles = scalar, expect = "certifies",
             proof = "Definitional.lean", theorem = "Definitional.correctness" },
         new { name = "templated", build = Build("Baseline"), profiles = scalar, expect = "certifies",
-            proof = new { template = "correctness", values = new Dictionary<string, string>
+            proof = new { template = "correctness", values = new Dictionary<string, object>
                 {
                     ["OPERATION"] = "+",
                     ["NOTE"] = "Generated from\n-- the @KIND@ template (@KIND@).",
                     ["KIND"] = "correctness",
-                    ["SUFFIX"] = "!"
+                    ["SUFFIX"] = "!",
+                    ["TAGS"] = new object[]
+                    {
+                        new Dictionary<string, string> { ["LABEL"] = "v1" },
+                        new Dictionary<string, string> { ["LABEL"] = "v2" }
+                    }
                 } },
             theorem = "Templated.correctness" },
         new { name = "witness-accepted", build = Build("Baseline"), profiles = scalar, expect = "certifies",
@@ -308,8 +315,11 @@ void Manifest(bool controls, params object[] extra)
         defaults = new { assembly = "Second/output/Second.dll" }, catalogs = new[] { "Package/Third.json" },
         templates = new Dictionary<string, object>
         {
-            ["correctness"] = new { path = "Correctness.lean.in", values = new Dictionary<string, string>
-                { ["OPERATION"] = "-", ["NOTE"] = "replaced", ["PREFIX"] = "@SUFFIX@", ["SUFFIX"] = "" } }
+            ["correctness"] = new { path = "Correctness.lean.in", values = new Dictionary<string, object>
+                {
+                    ["OPERATION"] = "-", ["NOTE"] = "replaced", ["PREFIX"] = "@SUFFIX@", ["SUFFIX"] = "",
+                    ["TAGS"] = Array.Empty<object>()
+                } }
         },
         profiles = new Dictionary<string, string> { ["plain"] = "@plain.json" },
         projects = new Dictionary<string, object>

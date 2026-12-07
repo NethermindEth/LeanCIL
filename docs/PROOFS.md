@@ -124,7 +124,7 @@ These commands name parts of an extraction:
 | Preserve mixed local contents | `LocalSnapshots`, `LoopFrame`, `LoopFrame.after_local_write` |
 | Prove checked loop paths | `LoopReaches`, `LoopSpec`, `cil_loop_steps` |
 | Supply symbolic operation evidence | Checked read, write and snapshot equalities, vector operation equalities |
-| Build concrete refutation witness memories | `FixtureMemory` (`fixtureMemory`, `fixtureMemory_validCall`, `FixtureCallable`, `fixtureMemory_call`) |
+| Build concrete fixture and refutation memories | `FixtureMemory` (`FixtureBuffer`, `bufferMemory`, `memoryOfAllocations`, `validCall_of_check`, `FixtureCallable`, `fixtureMemory`) |
 
 Select call evidence by field name: `result.post` and `result.framed` from `CallResult`,
 `preserved.formed` from `FrameInvariants`, and `call.wellFormed`, `call.readable` and

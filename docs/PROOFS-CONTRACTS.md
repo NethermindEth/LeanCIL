@@ -833,16 +833,20 @@ decidable observation rather than the raw pair equality. Elaborator `whnf` under
 heartbeats or memory on aggregate-home runs, whereas `decide +kernel` evaluates the decidable
 observation directly in the Lean kernel without adding axioms.
 
-For concrete refutation witnesses over contracts with byref buffers and static worlds,
-[FixtureMemory](../CIL/Safety/FixtureMemory.lean) (`CIL.Safety.FixtureMemory`, re-exported by
-`import CIL`) builds fixed-width `callerStack` witness memories parameterized by byte width and
-buffer bytes:
-`fixtureRef`, `fixtureView`, and `fixtureMemory` construct the references, views, and memory,
-`fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
-`fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`, and
-`fixtureMemory_staticWorld_compatible` prove its memory invariants and readbacks, and
-`fixtureMemory_call` packages `WellFormed`, `ValidCall`, and `StaticWorldValid` as
-`FixtureCallable`.
+For concrete safety fixtures and refutation witnesses over contracts with byref buffers and static
+worlds, [FixtureMemory](../CIL/Safety/FixtureMemory.lean) (`CIL.Safety.FixtureMemory`, re-exported
+by `import CIL`) provides three layers sharing `FixtureCallable`:
+`memoryOfAllocations`, `allocationsViewsValid`, `memoryOfAllocations_wellFormed`, `validCallCheck`,
+`validCall_of_check`, `staticWorld_of_empty`, and `memoryOfAllocations_call` prove `WellFormed`,
+`ValidCall`, and `StaticWorldValid` over arbitrary allocation and view lists;
+`FixtureBuffer` and `bufferMemory` (with `bufferMemory_wellFormed`, `bufferMemory_access`,
+`bufferMemory_read`, `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, and
+`cil_fixture_check`) configure per-buffer sizes, alignments, view offsets and lengths, read-only or
+write-only views, uninitialized outputs (`bytes := none`), and symbolic byte payloads; and
+`fixtureRef`, `fixtureView`, `fixtureMemory`, `fixtureMemory_wellFormed`, `fixtureMemory_access`,
+`fixtureMemory_read`, `fixtureMemory_read_exact`, `fixtureMemory_validCall`,
+`fixtureMemory_staticWorld`, `fixtureMemory_staticWorld_compatible`, and `fixtureMemory_call`
+provide uniform fixed-width `callerStack` buffers.
 
 Every settled outcome is a success or a fault other than fuel exhaustion and `unsupported`
 (`Settled`). An `unsupported` fault, such as a hole (`.unadmitted`), marks a run the model does

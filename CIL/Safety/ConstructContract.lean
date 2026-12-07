@@ -39,6 +39,19 @@ theorem ConstructStorage.fresh_le {memory updated : Memory} {temporary : Referen
     memory.nextIdentity ≤ temporary.allocation :=
   Nat.le_of_eq storage.fresh.symm
 
+/-- Standard single-output `ValidCall` for a constructor's fresh zeroed storage. -/
+theorem ConstructStorage.validCall {memory updated : Memory} {temporary : Reference} {size : Nat}
+    (storage : ConstructStorage memory updated temporary size) :
+    ValidCall updated [] [⟨temporary, size⟩] where
+  wellFormed := storage.formed
+  readable _ member := nomatch member
+  writable view member := by
+    simp only [List.mem_singleton] at member
+    subst member
+    exact storage.writable
+
+#print axioms ConstructStorage.validCall
+
 /-- Allocation identity strictly below the post-`newobj` watermark. -/
 theorem ConstructStorage.fresh_lt {memory updated : Memory} {temporary : Reference} {size : Nat}
     (storage : ConstructStorage memory updated temporary size) :
@@ -638,9 +651,148 @@ elab "cil_normalize_construct_stack" : tactic => do
     unless normalized == target do
       replaceMainGoal [← goal.replaceTargetDefEq normalized]
 
-/-- Apply a constructor contract at the fetched `newobj`, discharging `wellFormed` when
-    derivable from context and leaving any remaining `wellFormed`, the `precondition`, and the
-    continuation (with `stack.drop` normalized). -/
+open Lean Elab Tactic Meta in
+/-- Discharges construct `wellFormed` and `precondition` side goals (including tags renamed by
+    `cil_name_obligations` to `wellFormed.<callee>` / `precondition.<callee>`) when derivable from
+    context and the constructor's `ConstructStorage`, leaving any unproved goal untouched. -/
+elab "cil_construct_obligations_side" "[" facts:term,* "]" : tactic => do
+  let goals ← getGoals
+  let mut remaining : List MVarId := []
+  for goal in goals do
+    let tag ← goal.getTag
+    if tag == `wellFormed || tag.getRoot == `wellFormed then
+      let rem ← Tactic.run goal (evalTactic (← `(tactic| try cil_well_formed_side)))
+      remaining := remaining ++ rem
+    else if tag == `precondition || tag.getRoot == `precondition then
+      let rem ← Tactic.run goal do
+        let savedPre ← saveState
+        try
+          let (fvars, preGoal) ← (← getMainGoal).introNP 3
+          let tempExpr := mkFVar fvars[1]!
+          let storageExpr := mkFVar fvars[2]!
+          let storageSize? : Option Expr ← preGoal.withContext do
+            let sTy := (← instantiateMVars (← inferType storageExpr)).consumeMData
+            match argumentsOf? sTy `CIL.Safety.ConstructStorage 4 with
+            | some #[_, _, _, sWidth] => pure (some sWidth)
+            | _ => pure none
+          let mut work := [preGoal]
+          let mut allClosed := true
+          while !work.isEmpty do
+            let cur :: rest := work | break
+            work := rest
+            let (cur, curTarget) ← cur.withContext do
+              let raw := (← instantiateMVars (← cur.getType)).consumeMData
+              if raw.isAppOfArity ``And 2 || raw.eq?.isSome ||
+                  raw.isAppOf ``Memory.WellFormed ||
+                  raw.isAppOf `CIL.Safety.ValidCall ||
+                  raw.isAppOf `CIL.Safety.StaticWorldValid ||
+                  raw.isConstOf ``True then
+                pure (cur, raw)
+              else
+                let reduced := (← reduceContractPreType raw).consumeMData
+                let reduced ← if reduced == raw then pure (← whnf raw).consumeMData
+                  else pure reduced
+                pure (← cur.replaceTargetDefEq reduced, reduced)
+            if curTarget.isAppOfArity ``And 2 then
+              work := (← cur.apply (mkConst ``And.intro)) ++ work
+            else if curTarget.isConstOf ``True then
+              cur.assign (mkConst ``True.intro)
+            else
+              let closed : Bool ← cur.withContext do
+                let tryAssign (proof : Expr) : MetaM Bool := do
+                  if ← withNewMCtxDepth (isDefEq (← inferType proof) curTarget) then
+                    cur.assign proof
+                    return true
+                  return false
+                if curTarget.isAppOfArity ``Memory.WellFormed 1 then
+                  if ← tryAssign (← mkAppM `CIL.Safety.ConstructStorage.formed #[storageExpr]) then
+                    return true
+                  return (← Tactic.run cur (evalTactic (← `(tactic| cil_well_formed_side)))).isEmpty
+                else if let some (_, lhs, rhs) := curTarget.eq? then
+                  let lhsC := lhs.consumeMData
+                  if let some #[_, aRef, aWidth, _, _] :=
+                      argumentsOf? lhsC ``CIL.Safety.access 5 then
+                    -- Compare widths first so `isDefEq` never unfolds `CIL.Safety.access`.
+                    let sameWidth ← match storageSize? with
+                      | some sWidth => withNewMCtxDepth (isDefEq aWidth sWidth)
+                      | none => pure true
+                    if sameWidth then
+                      if ← tryAssign
+                          (← mkAppM `CIL.Safety.ConstructStorage.writable #[storageExpr]) then
+                        return true
+                    if ← cur.assumptionCore then return true
+                    if aRef.consumeMData == tempExpr ||
+                        (← whnf aRef).consumeMData == tempExpr then
+                      return false
+                    return (← dischargePreconditionGoal cur none facts.getElems).isEmpty
+                  else if let some #[_, rRef, rWidth, _] :=
+                      argumentsOf? lhsC ``CIL.Safety.read 4 then
+                    let sameWidth ← match storageSize? with
+                      | some sWidth => withNewMCtxDepth (isDefEq rWidth sWidth)
+                      | none => pure true
+                    if sameWidth then
+                      let zeroed ← mkAppM `CIL.Safety.ConstructStorage.zeroed #[storageExpr]
+                      if ← tryAssign zeroed then return true
+                      if rRef.consumeMData == tempExpr ||
+                          (← whnf rRef).consumeMData == tempExpr then
+                        let zTerm ← Term.exprToSyntax zeroed
+                        if (← Tactic.run cur
+                            (evalTactic (← `(tactic| simpa using $zTerm)))).isEmpty then
+                          return true
+                        return false
+                    if ← cur.assumptionCore then return true
+                    if rRef.consumeMData == tempExpr ||
+                        (← whnf rRef).consumeMData == tempExpr then
+                      return false
+                    return (← dischargePreconditionGoal cur none facts.getElems).isEmpty
+                  else if lhsC.isAppOfArity ``CIL.Safety.form 2 ||
+                      lhsC.isAppOfArity `CIL.Safety.SpanView.validate 2 then
+                    if ← cur.assumptionCore then return true
+                    return (← dischargePreconditionGoal cur none facts.getElems).isEmpty
+                  else
+                    if ← withNewMCtxDepth (isDefEq lhs rhs) then
+                      cur.assign (← mkEqRefl lhs)
+                      return true
+                    if ← cur.assumptionCore then return true
+                    return (← Tactic.run cur
+                      (evalTactic (← `(tactic| first | decide | trivial)))).isEmpty
+                else if let some #[_, ins, outs] :=
+                    argumentsOf? curTarget `CIL.Safety.ValidCall 3 then
+                  if ← withTransparency .reducible (tryAssign
+                      (← mkAppM `CIL.Safety.ConstructStorage.validCall #[storageExpr])) then
+                    return true
+                  if ← cur.assumptionCore then return true
+                  -- Skip caller search when the sole output is `temp` with a mismatched width.
+                  if ins.consumeMData.isAppOf ``List.nil then
+                    if let some #[_, hd, tl] := argumentsOf? outs.consumeMData ``List.cons 3 then
+                      if tl.consumeMData.isAppOf ``List.nil then
+                        if let some #[outRef, _] :=
+                            argumentsOf? (← whnf hd).consumeMData `CIL.Safety.ArgumentView.mk 2 then
+                          if outRef.consumeMData == tempExpr ||
+                              (← whnf outRef).consumeMData == tempExpr then
+                            return false
+                  return (← dischargePreconditionGoal cur none facts.getElems).isEmpty
+                else if curTarget.isAppOf `CIL.Safety.StaticWorldValid ||
+                    curTarget.isAppOf `CIL.Safety.Apart then
+                  if ← cur.assumptionCore then return true
+                  return (← dischargePreconditionGoal cur none facts.getElems).isEmpty
+                else
+                  if ← cur.assumptionCore then return true
+                  return (← Tactic.run cur
+                    (evalTactic (← `(tactic| first | decide | trivial)))).isEmpty
+              if !closed then
+                allClosed := false
+                break
+          if allClosed then setGoals [] else savedPre.restore
+        catch _ => savedPre.restore
+      remaining := remaining ++ rem
+    else
+      remaining := remaining ++ [goal]
+  setGoals remaining
+
+/-- Apply a constructor contract at the fetched `newobj`, discharging `wellFormed` and standard
+    storage `precondition` goals when derivable from context and leaving any remaining
+    `wellFormed`, `precondition`, and continuation (with `stack.drop` normalized). -/
 syntax "cil_contract_construct" term:max term:max term:max "[" term,* "]" : tactic
 
 macro_rules
@@ -659,6 +811,6 @@ macro_rules
       (by simp [CIL.Safety.Value.hasUnspecified, CIL.Value.hasUnspecified, $[$facts:term],*])
     all_goals try cil_normalize_construct_stack
     cil_name_obligations $holds
-    try (case wellFormed => cil_well_formed_side)))
+    cil_construct_obligations_side [$[$facts:term],*]))
 
 end CIL.Safety

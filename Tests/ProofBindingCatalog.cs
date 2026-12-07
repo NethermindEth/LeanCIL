@@ -143,8 +143,80 @@ try
     Expect(File.ReadAllText(Path.Combine(generated, "Add32scalar.lean")).Contains("\n  decide\n",
         StringComparison.Ordinal), "Recursive placeholder did not expand to its leaf value");
 
+    // Repetition with @for NAME@ ... @end for@, sep "...", empty lists, nested loops, dynamic scoping and errors.
+    Directory.Delete(generated, recursive: true);
+    var loopTemplate = Path.Combine(root, "templates", "Chain.lean.in");
+    File.WriteAllText(loopTemplate,
+        "-- @op@ [@for steps sep \", \"@@name@@end for@]\r\n" +
+        "theorem Chain.@op@ : True := by\r\n" +
+        "@for steps@\r\n" +
+        "  @step_line@\r\n" +
+        "  @for notes@\r\n" +
+        "  -- @note@\r\n" +
+        "  @end for@\r\n" +
+        "@end for@\r\n" +
+        "  trivial\r\n");
+    const string LoopBaseline = """
+        { "schema": 1, "generatedRoot": "proofs/Bindings", "families": [ {
+          "template": "templates/Chain.lean.in",
+          "rows": [
+            { "op": "TwoHop", "prefix": "h", "steps": [
+                { "name": "s1", "rhs": "trivial", "notes": [ { "note": "first" } ] },
+                { "name": "s2", "rhs": "h_s1", "notes": [] } ] },
+            { "op": "Empty", "prefix": "h", "steps": [] } ],
+          "assign": [
+            { "match": {}, "set": { "step_line": "have @prefix@_@name@ : True := @rhs@" } } ],
+          "gate": { "name": "Chain-@op@", "method": "Ops::@op@", "profiles": [ "scalar" ],
+                    "proof": "Chain@op@.lean", "theorem": "Chain.@op@" } } ] }
+        """;
+    File.WriteAllText(catalog, LoopBaseline);
+    var loopWrite = Bindings();
+    Expect(loopWrite.Code == 0 && Bindings("--check").Code == 0,
+        "Template loop catalog failed:\n" + loopWrite.Output);
+    var twoHop = File.ReadAllText(Path.Combine(generated, "ChainTwoHop.lean"));
+    Expect(twoHop ==
+        "-- TwoHop [s1, s2]\n" +
+        "theorem Chain.TwoHop : True := by\n" +
+        "  have h_s1 : True := trivial\n" +
+        "  -- first\n" +
+        "  have h_s2 : True := h_s1\n" +
+        "  trivial\n",
+        "Expanded multi-hop loop source did not match:\n" + twoHop);
+    var emptyHop = File.ReadAllText(Path.Combine(generated, "ChainEmpty.lean"));
+    Expect(emptyHop ==
+        "-- Empty []\n" +
+        "theorem Chain.Empty : True := by\n" +
+        "  trivial\n",
+        "Expanded empty loop source did not match:\n" + emptyHop);
+
+    void InvalidLoop(string expected, string message, Action<JsonObject> edit, string? customTemplate = null)
+    {
+        if (customTemplate is not null) File.WriteAllText(loopTemplate, customTemplate);
+        var document = JsonNode.Parse(LoopBaseline)!.AsObject();
+        edit(document["families"]![0]!.AsObject());
+        File.WriteAllText(catalog, document.ToJsonString());
+        Fails(Bindings("--check"), expected, message);
+    }
+    InvalidLoop("variable steps[0].spare of row", "Unused item key inside @for list was accepted", family =>
+        family["rows"]![0]!["steps"]![0]!.AsObject()["spare"] = "unused");
+    InvalidLoop("expects a string value, not a list", "Using @NAME@ on a list value was accepted", _ => { },
+        "-- @steps@\n");
+    InvalidLoop("expects a list of objects, not a string", "Using @for NAME@ on a string value was accepted", _ => { },
+        "@for op@\n@end for@\n");
+    InvalidLoop("Unclosed template loop: @for steps@", "Unclosed @for loop was accepted", _ => { },
+        "@for steps@\n@name@\n");
+    InvalidLoop("Unexpected @end for@ without a matching @for", "Stray @end for@ was accepted", _ => { },
+        "@end for@\n");
+    InvalidLoop("Invalid template directive", "Malformed @for directive was accepted", _ => { },
+        "@for steps bad@\n@end for@\n");
+    InvalidLoop("Cyclic template placeholder reference: @for steps@", "Cyclic @for loop was accepted", family =>
+        family["assign"]![0]!["set"]!["step_line"] = "@for steps@@name@@end for@",
+        "@for steps@\n@step_line@\n@end for@\n");
+    InvalidLoop("Template list entries must be JSON objects", "Non-object list entry was accepted", family =>
+        family["rows"]![0]!["steps"] = JsonNode.Parse("""["scalar"]"""));
+
     Console.WriteLine("PASS catalog rejects duplicate gates, unused or missing variables, " +
-        "cycles, conflicts and unsafe paths");
+        "cycles, conflicts, unsafe paths and @for loop errors");
 }
 finally
 {
