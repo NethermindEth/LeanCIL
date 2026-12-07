@@ -481,7 +481,8 @@ macro_rules
     try (cil_strict refine CIL.Safety.raises_of_run
            (by cil_lookup [$[$facts:term],*])
            (by cil_checked_side [$[$facts:term],*])
-           (by cil_checked_side [$[$facts:term],*]) ?_)
+           (by cil_checked_side [$[$facts:term],*]) ?_
+         try cil_normalize_frame)
     cil_normal_run
       cil_steps_from "cil_raise_steps took no step: the method or instruction lookup, or the \
         first step, did not close; pass the lookup hypothesis, feature facts or step facts"

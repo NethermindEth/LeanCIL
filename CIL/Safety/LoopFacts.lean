@@ -567,15 +567,42 @@ initialize registerBuiltinAttribute {
 }
 
 open Lean in
-/-- Whether `decl` is a walk-tail `let` alias exposed by `exposeWalkTailNames` so scanners do not
-    double-process aliases. -/
+/-- `MData` key tagging `have`-bound `Prop` aliases created by `exposeWalkTailNames` so scanners
+    and alias refreshes recognize them without reverting `let` proof bodies under `generalize`. -/
+def walkTailAliasTag : Name := `cilWalkTailAlias
+
+open Lean in
+/-- `MData` key recording the source `CallResult` local-declaration index on a `lastCall` alias. -/
+def walkTailCallIdxTag : Name := `cilWalkTailCallIdx
+
+open Lean in
+/-- Whether `decl` is a walk-tail alias exposed by `exposeWalkTailNames` so scanners do not
+    double-process aliases. Matches both `have`-bound `Prop` aliases tagged with `walkTailAliasTag`
+    and `let`-bound aliases such as `lastLocalMemory`. -/
 def isWalkTailAlias (decl : LocalDecl) : Bool :=
-  decl.isLet &&
-    (decl.userName == `lastCall || decl.userName == `walkBelow ||
-     decl.userName == `lastCallBelow || decl.userName == `walkHomes ||
-     decl.userName == `lastCallHomes || decl.userName == `lastCallGrown ||
-     decl.userName == `lastCallPost ||
-     decl.userName == `lastLocalMemory || decl.userName == `lastLocalWrite)
+  let hasTag := match decl.type with
+    | .mdata kv _ => kv.getBool walkTailAliasTag false
+    | _ => false
+  hasTag ||
+    (decl.isLet &&
+      (decl.userName == `lastCall || decl.userName == `walkBelow ||
+       decl.userName == `lastCallBelow || decl.userName == `walkHomes ||
+       decl.userName == `lastCallHomes || decl.userName == `lastCallGrown ||
+       decl.userName == `lastCallPost ||
+       decl.userName == `lastLocalMemory || decl.userName == `lastLocalWrite ||
+       decl.userName == `frameLeaveBelow || decl.userName == `frameReadback ||
+       decl.userName == `frameConfined))
+
+open Lean in
+/-- Extract the source `CallResult` local-context index recorded on a `lastCall` walk-tail alias,
+    if present. -/
+def walkTailCallIdx? (decl : LocalDecl) : Option Nat :=
+  match decl.type with
+  | .mdata kv _ =>
+    match kv.find walkTailCallIdxTag with
+    | some (.ofNat n) => some n
+    | _ => none
+  | _ => none
 
 open Lean Meta in
 /-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and

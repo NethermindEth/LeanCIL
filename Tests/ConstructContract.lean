@@ -613,9 +613,36 @@ theorem construct_then_stobj_32_into_valid_output_steps_in_one_walk
       exact storage.fresh_le)
   exact ⟨rfl, (leftBelow.read outRef outOld 32 1).trans readback⟩
 
+/-- After `cil_contract_construct` and a 32-byte output `stobj` walk, `exposeWalkTailNames`
+    automatically derives `frameLeaveBelow`, `frameReadback`, and `frameConfined` past the
+    construct temporary so the proof closes in one line with no manual `leaveFrame` boilerplate. -/
+theorem construct_stobj_32_exposes_frameLeaveBelow_frameReadback_and_frameConfined
+    (wordHolds : (wordFieldsContract 4).Holds [constructAndStobj32Method, Extracted.method1] 1)
+    (caller : Memory) (outRef : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [⟨outRef, 32⟩]) :
+    WP (Execution (fun fuel => invoke [constructAndStobj32Method, Extracted.method1] fuel 0
+      [.reference (.address outRef), .scalar (.i64 w0), .scalar (.i64 w1),
+       .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (sequentialWordBytes [w0, w1, w2, w3])) := by
+  have _ := valid
+  have hForm : form caller outRef = .ok outRef :=
+    valid.output_formed ⟨outRef, 32⟩ (by simp)
+  cil_contract_steps [hForm]
+  cil_contract_construct wordHolds (wordFieldsContract_constructs 4 (by decide))
+    (fun this => (this, [w0, w1, w2, w3])) []
+  intro t _ final _ storage built _
+  cil_contract_steps []
+  have _ : MemoryBelow caller.nextIdentity stored
+      (leaveFrame ⟨caller.nextIdentity, [], [t.allocation], 0, []⟩ stored) := frameLeaveBelow
+  exact ⟨frameConfined, rfl, frameReadback⟩
+
 #print axioms precondition_stays_open_when_unproved
 #print axioms construct_closes_wellFormed_after_call_and_length_precondition
 #print axioms construct_then_stobj_32_into_valid_output_steps_in_one_walk
+#print axioms construct_stobj_32_exposes_frameLeaveBelow_frameReadback_and_frameConfined
 
 #print axioms pair_holds
 #print axioms word_holds
