@@ -257,6 +257,31 @@ theorem WritableHomes.distinct {memory : Memory} {lower : Nat} {kinds slots}
 #print axioms CompleteWritableHomes.cons
 #print axioms CompleteWritableHomes.weaken
 #print axioms CompleteWritableHomes.home_at
+
+/-- Any byte home in `WritableHomes` bounds `lower` by `memory.nextIdentity` when `memory` is
+    well formed. -/
+theorem WritableHomes.lower_le_nextIdentity {memory : Memory} {lower : Nat} {kinds slots}
+    (homes : WritableHomes memory lower kinds slots) (formed : memory.WellFormed)
+    (index : Nat) (kind : CIL.LocalKind) (reference : Reference)
+    (specified : kinds[index]? = some kind)
+    (found : slots[index]? = some (.bytes kind reference)) :
+    lower ≤ memory.nextIdentity := by
+  obtain ⟨_, _, fresh, writable⟩ := homes.home_at index kind specified ⟨kind, reference, found⟩
+  exact Nat.le_trans fresh (Nat.le_of_lt (formed.access_bound writable))
+
+#print axioms WritableHomes.lower_le_nextIdentity
+
+/-- Non-empty `CompleteWritableHomes` bounds `lower` by `memory.nextIdentity` when `memory` is
+    well formed. -/
+theorem CompleteWritableHomes.lower_le_nextIdentity {memory : Memory} {lower : Nat}
+    {kind : CIL.LocalKind} {kinds : List CIL.LocalKind} {slots : List LocalSlot}
+    (homes : CompleteWritableHomes memory lower (kind :: kinds) slots)
+    (formed : memory.WellFormed) :
+    lower ≤ memory.nextIdentity := by
+  obtain ⟨_, _, fresh, writable⟩ := homes.home_at 0 kind rfl
+  exact Nat.le_trans fresh (Nat.le_of_lt (formed.access_bound writable))
+
+#print axioms CompleteWritableHomes.lower_le_nextIdentity
 #print axioms WritableHomes.home_bound
 #print axioms make_unknown_local
 #print axioms make_unknown_locals

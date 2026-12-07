@@ -2231,8 +2231,11 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
           let isPrivateHome ← privateHomeRefs.anyM fun hr =>
             withNewMCtxDepth (isDefEq hr rRef)
           unless isPrivateHome do
+            let (finalTy, finalPrf) ← match ← transportBelowFact before cProof cType with
+              | some pair => pure pair
+              | none => pure (cType, cProof)
             let nm ← mkFreshUserName `cilOutputFact
-            replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+            replaceMainGoal [(← addFact (← getMainGoal) nm finalTy finalPrf).2]
       else if let some #[fMem, _] := argumentsOf? lhsC ``form 2 then
         if ← memoryMatches fMem after then
           let nm ← mkFreshUserName `cilOutputFact
@@ -4694,36 +4697,9 @@ elab_rules : tactic
     let mut continuation? : Option MVarId := none
     for g in goals do
       let tag ← g.getTag
-      if tag == `wellFormed || tag.getRoot == `wellFormed then
-        let rem ← Tactic.run g (evalTactic (← `(tactic| try cil_well_formed_side)))
-        remaining := remaining ++ rem
-      else if tag == `precondition || tag.getRoot == `precondition then
-        let rem ← Tactic.run g do
-          let savedPre ← saveState
-          try
-            let sId := mkIdent (← mkFreshUserName `storage)
-            evalTactic (← `(tactic| intro _ _ $sId:ident))
-            let mut work := [← getMainGoal]
-            let mut openGoals : List MVarId := []
-            while !work.isEmpty do
-              let cur :: rest := work | break
-              work := rest
-              let curTarget ← cur.withContext do whnf (← instantiateMVars (← cur.getType))
-              let cur ← cur.replaceTargetDefEq curTarget
-              if curTarget.isAppOfArity ``And 2 then
-                work := (← cur.apply (mkConst ``And.intro)) ++ work
-              else
-                let r ← Tactic.run cur (evalTactic (← `(tactic| first
-                  | exact ($sId).formed
-                  | exact ($sId).writable
-                  | exact ($sId).zeroed
-                  | (simpa using ($sId).writable)
-                  | (simpa using ($sId).zeroed)
-                  | assumption)))
-                openGoals := openGoals ++ r
-            if openGoals.isEmpty then setGoals [] else savedPre.restore
-          catch _ => savedPre.restore
-        remaining := remaining ++ rem
+      if tag == `wellFormed || tag.getRoot == `wellFormed ||
+          tag == `precondition || tag.getRoot == `precondition then
+        remaining := remaining ++ [g]
       else
         continuation? := some g
     if let some cont := continuation? then

@@ -1,6 +1,7 @@
 import CIL.MethodIdentity
 import CIL.StructuralLabels
 import CIL.Safety.ConstructContract
+import CIL.Safety.CallingFields
 import CIL.Safety.WordMemory
 import CIL.Safety.ReturnMemory
 
@@ -225,7 +226,6 @@ theorem root_holds (pairHolds : pairContract.Holds Extracted.program pair)
   dsimp only [rootContract, MethodContract.Returns] at *
   cil_contract_steps []
   cil_contract_construct pairHolds pair_constructs (fun this => ⟨this, x, y⟩) []
-  case precondition => exact fun _ _ storage => ⟨storage.formed, storage.writable⟩
   intro t1 m1 final1 _ storage1 built1 kept1
   have framed1 := built1.framed
   have length : ∀ n, (numberBytes n 8).length = 8 := by simp [numberBytes]
@@ -234,7 +234,6 @@ theorem root_holds (pairHolds : pairContract.Holds Extracted.program pair)
     simp [pairBytes, length, List.take_of_length_le]
   cil_contract_steps [size1, high1, decode_word64]
   cil_contract_construct wordHolds word_constructs (fun this => ⟨this, y, 1#64, 2#64, x⟩) []
-  · exact fun _ _ storage => ⟨storage.formed, storage.writable⟩
   intro t2 m2 final2 _ storage2 built2 _
   have framed2 := built2.framed
   have size2 : (wordBytes ⟨t2, y, 1#64, 2#64, x⟩).length = 32 := by simp [wordBytes, length]
@@ -314,7 +313,6 @@ theorem caller_holds (lowHolds : lowContract.Holds program 1) : callerContract.H
   dsimp only [callerContract, MethodContract.Returns] at *
   cil_contract_steps []
   cil_contract_construct lowHolds low_constructs (fun this => ⟨this, x⟩) []
-  · exact fun _ _ storage => ⟨storage.formed, storage.writable, storage.zeroed⟩
   intro t m1 final _ storage built _
   have framed := built.framed
   have size : (lowBytes ⟨t, x⟩).length = 16 := by simp [lowBytes, numberBytes]
@@ -491,7 +489,6 @@ theorem wellFormed_stays_open_when_absent (lowHolds : Defaults.lowContract.Holds
       (fun result => result.2 = [.scalar (.i64 0)]) := by
   cil_contract_construct lowHolds Defaults.low_constructs (fun this => ⟨this, x⟩) []
   case wellFormed => exact lateFormed trivial
-  case precondition => exact fun _ _ storage => ⟨storage.formed, storage.writable, storage.zeroed⟩
   intro t _ _ _ _ _ _
   have size : (Defaults.lowBytes ⟨t, x⟩).length = 16 := by simp [Defaults.lowBytes, numberBytes]
   have high : ((Defaults.lowBytes ⟨t, x⟩).drop 8).take 8 = List.replicate 8 0 := by
@@ -499,6 +496,126 @@ theorem wellFormed_stays_open_when_absent (lowHolds : Defaults.lowContract.Holds
   have zero : BitVec.ofNat 64 (byteNumber (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
   cil_contract_steps [size, high, zero]
   rfl
+
+/-- Constructor contract with an extra non-storage precondition (`input.low ≠ 0`). -/
+private def nonzeroLowContract : MethodContract Defaults.LowInput Unit where
+  args input := [.reference (.address input.this), .scalar (.i64 input.low)]
+  results _ := []
+  pre input m := input.low ≠ 0 ∧ m.WellFormed ∧ access m input.this 16 1 true = .ok () ∧
+    read m input.this 16 1 = .ok (List.replicate 16 0)
+  footprint input := [(input.this, 16)]
+  post input _ final _ := read final input.this 16 1 = .ok (Defaults.lowBytes input)
+
+private theorem nonzeroLow_constructs :
+    nonzeroLowContract.Constructs 16 Defaults.LowInput.this
+      fun input _ => Defaults.lowBytes input :=
+  ⟨fun _ => rfl, fun _ _ _ _ readback => readback⟩
+
+/-- When a constructor's `precondition` requires an extra domain condition not derivable from
+    `ConstructStorage`, `cil_contract_construct` leaves `case precondition` untouched for the
+    caller rather than failing or partially mutating the goal. -/
+theorem precondition_stays_open_when_unproved
+    (hNonzero : nonzeroLowContract.Holds Defaults.program 1)
+    (x : CIL.W64) (m : Memory) (formed : m.WellFormed) (lateNz : True → x ≠ 0) :
+    WP (Execution (fun fuel => run Defaults.program fuel 0 1 [.scalar (.i64 x)]
+      ⟨0, [], [], 0, []⟩ [.scalar (.i64 x)] m))
+      (fun result => result.2 = [.scalar (.i64 0)]) := by
+  have _ := formed
+  cil_contract_construct hNonzero nonzeroLow_constructs (fun this => ⟨this, x⟩) []
+  case precondition =>
+    exact fun _ _ storage => ⟨lateNz trivial, storage.formed, storage.writable, storage.zeroed⟩
+  intro t _ _ _ _ _ _
+  have size : (Defaults.lowBytes ⟨t, x⟩).length = 16 := by simp [Defaults.lowBytes, numberBytes]
+  have high : ((Defaults.lowBytes ⟨t, x⟩).drop 8).take 8 = List.replicate 8 0 := by
+    simp [Defaults.lowBytes, numberBytes, List.take_of_length_le]
+  have zero : BitVec.ofNat 64 (byteNumber (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
+  cil_contract_steps [size, high, zero]
+  rfl
+
+/-- `cil_contract_construct` closes `wellFormed` after a `CallResult` without any hand
+    `enterFrame` in scope (propagating `WellFormed` through `CallResult.wellFormed`) and closes
+    `wordFieldsContract`'s `words.length = 4` precondition automatically. -/
+theorem construct_closes_wellFormed_after_call_and_length_precondition
+    (wordHolds : (wordFieldsContract 4).Holds Extracted.program word)
+    (m afterCall : Memory) (x y : CIL.W64)
+    (valid : ValidCall m [] [])
+    (prior : CallResult (MethodContract.mk (Input := Unit) (Output := Unit)
+      (fun _ => []) (fun _ => []) (fun _ _ => True) (fun _ => []) (fun _ _ _ _ => True))
+      Extracted.program 0 () m afterCall ()) :
+    WP (Execution (fun fuel => run Extracted.program fuel root 10
+      [.scalar (.i64 x), .scalar (.i64 y)] ⟨0, [], [], 0, []⟩
+      [.scalar (.i64 x), .scalar (.i64 2#64), .scalar (.i64 1#64), .scalar (.i64 y),
+       .scalar (.i64 y)] afterCall))
+      (fun result => result.2 = [.scalar (.i64 (y + x))]) := by
+  have _ := valid
+  have _ := prior
+  cil_contract_construct wordHolds (wordFieldsContract_constructs 4 (by decide))
+    (fun this => (this, [y, 1#64, 2#64, x])) []
+  intro t _ _ _ _ _ _
+  have size : (sequentialWordBytes [y, 1#64, 2#64, x]).length = 32 := by
+    simp [sequentialWordBytes, numberBytes_length]
+  have top : ((sequentialWordBytes [y, 1#64, 2#64, x]).drop 24).take 8 = numberBytes x.toNat 8 := by
+    simp only [sequentialWordBytes, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    rw [List.drop_append, List.drop_eq_nil_of_le (by simp [numberBytes_length]),
+      numberBytes_length, List.drop_append,
+      List.drop_eq_nil_of_le (by simp [numberBytes_length]), numberBytes_length,
+      List.drop_left' (numberBytes_length _ _)]
+    simp [numberBytes_length, List.take_of_length_le]
+  cil_contract_steps [size, top, decode_word64]
+  rfl
+
+/-- Method that constructs a 32-byte word aggregate and stores it via `stobj` directly into a
+    caller output reference (`store_constructed` pattern). -/
+private def wordTypeRef : CIL.Extraction.TypeExpr :=
+  .aggregate "Constructs.Word" 1
+
+cil_value_shape Extracted.fieldEnvironment wordTypeRef
+
+@[cil_code] private def constructAndStobj32Method : CIL.Method := {
+  environment := Extracted.fieldEnvironment
+  returnsValue := false
+  locals := []
+  code := [
+    .ldarg 0,
+    .ldarg 1, .ldarg 2, .ldarg 3, .ldarg 4,
+    .newobj (.arity 4),
+    .stobj wordTypeRef,
+    .ret]
+  links := [(5, .aggregate 1 32)] }
+
+/-- After `cil_contract_construct`, a 32-byte aggregate `stobj` of the constructed
+    `sequentialWordBytes` into a valid caller output steps automatically in one walk without a
+    manual `store_output` lemma. -/
+theorem construct_then_stobj_32_into_valid_output_steps_in_one_walk
+    (wordHolds : (wordFieldsContract 4).Holds [constructAndStobj32Method, Extracted.method1] 1)
+    (caller : Memory) (outRef : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [⟨outRef, 32⟩]) :
+    WP (Execution (fun fuel => invoke [constructAndStobj32Method, Extracted.method1] fuel 0
+      [.reference (.address outRef), .scalar (.i64 w0), .scalar (.i64 w1),
+       .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result => result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (sequentialWordBytes [w0, w1, w2, w3])) := by
+  have _ := valid
+  have hForm : form caller outRef = .ok outRef :=
+    valid.output_formed ⟨outRef, 32⟩ (by simp)
+  cil_contract_steps [hForm]
+  cil_contract_construct wordHolds (wordFieldsContract_constructs 4 (by decide))
+    (fun this => (this, [w0, w1, w2, w3])) []
+  intro t _ final _ storage built _
+  cil_contract_steps []
+  have outOld : outRef.allocation < caller.nextIdentity :=
+    valid.output_bound (output := ⟨outRef, 32⟩) (by simp)
+  have leftBelow := leaveFrame_preserves_memory_below
+    ⟨caller.nextIdentity, [], [t.allocation], 0, []⟩ stored caller.nextIdentity (by
+      intro id mem
+      simp only [List.mem_singleton] at mem
+      subst mem
+      exact storage.fresh_le)
+  exact ⟨rfl, (leftBelow.read outRef outOld 32 1).trans readback⟩
+
+#print axioms precondition_stays_open_when_unproved
+#print axioms construct_closes_wellFormed_after_call_and_length_precondition
+#print axioms construct_then_stobj_32_into_valid_output_steps_in_one_walk
 
 #print axioms pair_holds
 #print axioms word_holds

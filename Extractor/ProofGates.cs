@@ -11,10 +11,10 @@ partial class Program
 {
     sealed record GateProject(string path, string assembly, Dictionary<string, string>? properties = null);
     sealed record GateBuild(string project, Dictionary<string, string>? properties = null);
-    sealed record GateTemplate(string path, Dictionary<string, string>? values = null);
-    sealed record GateTemplateUse(string template, Dictionary<string, string>? values = null);
+    sealed record GateTemplate(string path, Dictionary<string, TemplateValue>? values = null);
+    sealed record GateTemplateUse(string template, Dictionary<string, TemplateValue>? values = null);
     sealed record GateRefutation(string theorem, string? proof = null, string? template = null,
-        Dictionary<string, string>? values = null);
+        Dictionary<string, TemplateValue>? values = null);
     sealed record GateVariant(string name, string expect, string? assembly = null, GateBuild? build = null,
         string[]? profiles = null, JsonElement? proof = null, string? theorem = null,
         string[]? initializedTypes = null, string? program = null, string? programOf = null,
@@ -41,7 +41,7 @@ partial class Program
     /// A proof the tool writes to `Path` from `Template` and its `Values` before anything reads the consumer
     /// sources; a template that cannot be instantiated fails its row at `Stage`.
     /// </summary>
-    sealed record GateGenerated(string Template, Dictionary<string, string> Values, string Path, string Stage);
+    sealed record GateGenerated(string Template, Dictionary<string, TemplateValue> Values, string Path, string Stage);
 
     /// <summary>The outcome of the refutation a `rejected` variant gives, checked against its extraction.</summary>
     sealed record GateRefutationResult(string proof, string theorem, string status, string stage, string? error,
@@ -720,7 +720,10 @@ partial class Program
         {
             if (!SafeGateName(name) || template is null || string.IsNullOrWhiteSpace(template.path) ||
                 template.values?.Values.Any(value => value is null) == true)
-                throw new InvalidDataException("Invalid template " + name + ": expected a path and string values.");
+                throw new InvalidDataException("Invalid template " + name +
+                    ": expected a path and string or list-of-objects values.");
+            foreach (var (key, value) in template.values ?? [])
+                ValidateTemplateValue("template " + name, "template", key, value, allowReserved: true);
             templates[name] = template;
         }
         // Results, generated paths and --profile use a named profile's name; extraction reads its file.
@@ -750,14 +753,14 @@ partial class Program
         }
 
         // A template is a key of `templates` or a file path; values given at the use override the entry's.
-        (string Path, Dictionary<string, string> Values)? Template(string owner, string? template,
-            Dictionary<string, string>? values)
+        (string Path, Dictionary<string, TemplateValue> Values)? Template(string owner, string? template,
+            Dictionary<string, TemplateValue>? values)
         {
             if (template is null)
                 return values is null ? null
                     : throw new InvalidDataException(owner + " gives values without a template.");
             if (generatedRoot is null) throw new InvalidDataException("Templates need generatedRoot: " + owner);
-            var merged = new Dictionary<string, string>(StringComparer.Ordinal);
+            var merged = new Dictionary<string, TemplateValue>(StringComparer.Ordinal);
             var path = template;
             if (templates.TryGetValue(template, out var entry))
             {
@@ -765,7 +768,12 @@ partial class Program
                 foreach (var (name, value) in entry.values ?? []) merged[name] = value;
             }
             foreach (var (name, value) in values ?? [])
-                merged[name] = value ?? throw new InvalidDataException(owner + " gives a null value for " + name);
+            {
+                if (value is null)
+                    throw new InvalidDataException(owner + " gives a null value for " + name);
+                ValidateTemplateValue(owner, "template", name, value, allowReserved: true);
+                merged[name] = value;
+            }
             return (Within(proofRoot, path), merged);
         }
 
@@ -825,7 +833,7 @@ partial class Program
                         "or a template.");
                 var refutationTemplate = Template("Refutation of " + owner, refutation?.template, refutation?.values);
                 string? proofPath = null;
-                (string, Dictionary<string, string>)? proofTemplate = null;
+                (string, Dictionary<string, TemplateValue>)? proofTemplate = null;
                 if (variant.proof is { } proof)
                 {
                     if (proof.ValueKind == JsonValueKind.String) proofPath = proof.GetString();
@@ -846,12 +854,12 @@ partial class Program
             rows.AddRange(gateRows);
 
             GateRow Row(string variant, string expect, string? assembly, GateBuildPlan? plan, string profile,
-                string proof, (string Path, Dictionary<string, string> Values)? proofTemplate, string theorem,
+                string proof, (string Path, Dictionary<string, TemplateValue> Values)? proofTemplate, string theorem,
                 string[]? initializedTypes, string? program, string? programOf, GateRefutation? refutation,
-                (string Path, Dictionary<string, string> Values)? refutationTemplate, string? statement)
+                (string Path, Dictionary<string, TemplateValue> Values)? refutationTemplate, string? statement)
             {
                 var generated = new List<GateGenerated>();
-                string Generate(string kind, (string Path, Dictionary<string, string> Values) template)
+                string Generate(string kind, (string Path, Dictionary<string, TemplateValue> Values) template)
                 {
                     // Built-in and named profiles are path segments; a profile file is named by its content key.
                     string[] directories = [.. generatedRoot!, gate.name,

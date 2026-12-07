@@ -81,7 +81,8 @@ internal static class CliDiagnostics
             "extraction" => "Run leancil extract on the built assembly, method and profile to see why.",
             "program comparison" => "Fix the fixture case, or the variant's program if the change is intended.",
             "refutation template" or "proof template" =>
-                "Give every template placeholder a value, every value a placeholder, and no placeholder cycles.",
+                "Give every template placeholder and @for loop a matching value, every value a placeholder, " +
+                "closed @for/@end for@ blocks, and no placeholder cycles.",
             "statement identity" => "State the theorem as the statement it is compared with, or a refutation as " +
                 "that statement's counterexample predicate (Refuted); name only declarations both proofs import.",
             "binding generation" => "Correct the catalog entry the diagnostic names, then rerun leancil bindings.",

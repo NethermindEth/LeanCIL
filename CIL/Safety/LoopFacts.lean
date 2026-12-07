@@ -528,12 +528,54 @@ def findStructFieldsByEqLhsHead (env : Environment) (structName lhsHead : Name) 
         | none => false
 
 open Lean in
-/-- Whether `decl` is a walk-tail `let` alias (`lastCall`, `walkBelow`, `lastCallBelow`, or
-    `walkHomes`) exposed by `exposeWalkTailNames` so scanners do not double-process aliases. -/
+/-- Registry of `@[cil_input_below]` transport lemmas indexed by the head constant of their
+    left-hand side (`f ... after = f ... before` from `MemoryBelow watermark before after`), used
+    to transport callee postconditions from entered memory back to caller memory. -/
+initialize inputBelowLemmas :
+    SimplePersistentEnvExtension (Name × Name) (Std.HashMap Name (Array Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun map (head, decl) =>
+      let existing := map.getD head #[]
+      if existing.contains decl then map else map.insert head (existing.push decl)
+    addImportedFn := fun modules =>
+      modules.foldl (fun acc entries =>
+        entries.foldl (fun map (head, decl) =>
+          let existing := map.getD head #[]
+          if existing.contains decl then map else map.insert head (existing.push decl)) acc) {} }
+
+open Lean Meta in
+/-- Marks an equality theorem `f ... after = f ... before` (from `MemoryBelow watermark before
+    after` and allocation bounds) for automatic post-call input transport back to caller memory. -/
+initialize registerBuiltinAttribute {
+  name := `cil_input_below
+  descr := "Register a MemoryBelow input-value transport lemma for post-call rewriting"
+  add := fun declName _ kind => do
+    unless kind == .global do
+      throwError "@[cil_input_below] must be a global attribute"
+    let env ← getEnv
+    let some cinfo := env.find? declName | throwError "Unknown declaration {declName}"
+    let rec concl : Expr → Expr
+      | .forallE _ _ body _ => concl body
+      | .mdata _ e => concl e
+      | e => e
+    let body := concl cinfo.type
+    let some (_, lhs, _) := body.eq?
+      | throwError "@[cil_input_below] expects an equality theorem `f ... after = f ... before`"
+    let some head := lhs.consumeMData.getAppFn.constName?
+      | throwError "@[cil_input_below] expects a constant-headed left-hand side"
+    setEnv (inputBelowLemmas.addEntry env (head, declName))
+}
+
+open Lean in
+/-- Whether `decl` is a walk-tail `let` alias exposed by `exposeWalkTailNames` so scanners do not
+    double-process aliases. -/
 def isWalkTailAlias (decl : LocalDecl) : Bool :=
   decl.isLet &&
     (decl.userName == `lastCall || decl.userName == `walkBelow ||
-     decl.userName == `lastCallBelow || decl.userName == `walkHomes)
+     decl.userName == `lastCallBelow || decl.userName == `walkHomes ||
+     decl.userName == `lastCallHomes || decl.userName == `lastCallGrown ||
+     decl.userName == `lastCallPost ||
+     decl.userName == `lastLocalMemory || decl.userName == `lastLocalWrite)
 
 open Lean Meta in
 /-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and

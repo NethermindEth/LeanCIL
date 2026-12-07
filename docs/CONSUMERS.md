@@ -164,11 +164,17 @@ variant at `program comparison` before proof checking.
 
 A template is a text file under `proofRoot`, or the name of a `templates` entry, whose `values`
 the use's own `values` replace name by name. A `template` string that names an entry refers to
-the entry, otherwise to a file. `gates` recursively replaces each `@NAME@` in the text and in
-replacement values with `values.NAME`, which may be empty or span lines, and changes nothing else;
-a placeholder without a value, a cyclic placeholder reference, or a value no placeholder uses
-(directly or through expansion) fails the variant at stage `refutation template` or
-`proof template`.
+the entry, otherwise to a file. Each value is either a string (for `@NAME@`) or a JSON array of
+objects whose properties are themselves template values (for `@for NAME@ ... @end for@` or
+`@for NAME sep "TEXT"@ ... @end for@`, where `TEXT` supports `\"`, `\\`, `\n`, `\r`, and `\t`).
+`gates` recursively expands each `@NAME@` and `@for` block in the text and in replacement values,
+and changes nothing else. A `@for` or `@end for@` directive alone on a line (apart from spaces or
+tabs) consumes its whole line and line break so multi-line loops leave no blank lines; inline
+directives strip nothing. Inside a `@for` body each entry's keys shadow enclosing variables, and
+outer placeholders expanded inside the body see the entry's scope. A placeholder without a value,
+a type mismatch between `@NAME@` and `@for NAME@`, an unclosed `@for` or stray `@end for@`, a
+cyclic reference, or an unused value at top level or inside a list entry fails the variant at
+stage `refutation template` or `proof template`.
 Before any proof request is built or any source is hashed, it writes the result with LF endings
 to `<proofRoot>/<generatedRoot>/<gate>/<profile>/<variant>/Refutation.lean` or `Proof.lean`, so
 the instantiated text is a consumer source like any other. A profile file given directly as
@@ -423,18 +429,22 @@ expands as follows:
 - A `handwritten` entry gives variables, a `proof` and a `theorem`. Every row it matches takes
   that proof and theorem and generates no source. An entry that matches no row adds a row of its
   own, which needs the variables of the gate's name, method and profiles.
-- Each row yields a gate by replacing each `@NAME@` of the `gate` patterns with the row's value
-  recursively, and, unless the row is handwritten, a source at `proof` with the template's text
-  substituted the same way. Values are strings, may be empty or span lines, and replace text
-  exactly.
+- Each row yields a gate by recursively expanding each `@NAME@` and `@for NAME [sep "TEXT"]@ ... @end for@`
+  block of the `gate` patterns with the row's values, and, unless the row is handwritten, a source
+  at `proof` with the template's text expanded the same way. Values in `dimensions`, `rows`, and
+  `assign[].set` are strings (which may be empty or span lines) or JSON arrays of objects for
+  `@for` repetition (including nested arrays); `exclude`, `assign[].match`, and `handwritten` match
+  scalar string variables. Standalone `@for` and `@end for@` lines consume their line break; inline
+  directives strip nothing.
 
 A variable given twice for one row, by two dimensions or by a row and an assign, is an error, and
 so are an `exclude` that matches no row, a row that two handwritten entries match, a placeholder
-without a value, a cyclic placeholder reference, and a variable that no placeholder (direct or
-nested) of the template or the gate and no assign's `match` uses. An `assign` that matches no row
-prints a `WARNING`. No variable may be named `proof` or `theorem`. Gate names follow the
-manifest's rules and must be unique ignoring case. Rows that generate one path must generate the
-same text, and generated paths must not differ only in case.
+without a value, a type mismatch between `@NAME@` and `@for NAME@`, an unclosed `@for` or stray
+`@end for@`, a cyclic reference, and a variable (at top level or inside a list entry) that no
+placeholder (direct or nested) of the template or the gate and no assign's `match` uses. An
+`assign` that matches no row prints a `WARNING`. No top-level variable may be named `proof` or
+`theorem`. Gate names follow the manifest's rules and must be unique ignoring case. Rows that
+generate one path must generate the same text, and generated paths must not differ only in case.
 
 `template`, `generatedRoot` and a handwritten `proof` are relative to the catalog, and a generated
 `proof` is relative to `generatedRoot`, which belongs to the catalog alone. Sources are UTF-8
@@ -1123,32 +1133,60 @@ boilerplate and name clashes:
   primitive `stobj`) from caller `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame`
   (including `.setup`-only entry bundles) in both stepping and `cil_contract_call`, carry `read`
   facts across apart writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads,
+  discharge 32-byte and arbitrary-width aggregate `stobj` stores (including `numberBytes` and
+  `sequentialWordBytes` payloads from `cil_contract_construct`) into valid caller outputs,
+  resolve local slots directly on folded `bind_entry` frames after `cil_contract_call`,
   continue across empty-footprint calls without local homes, rewrite pure-call `after = before`
   and output-fixing `output = e` postconditions (including on memory-writing calls, tuple outputs,
   and behind a `def`) in the active goal target while keeping `called`, `output`, and `call` in
-  context, and substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`,
-  snapshot `stloc`, and `ret` steps. `cil_contract_construct` closes its `wellFormed` side goal
-  automatically when derivable from context, and `cil_contract_construct (snapshots := ..)`,
-  `cil_carry_construct`, and a subsequent `cil_contract_steps (snapshots := ..)` carry
-  `LocalSnapshots`, `LoopFrame.homes`, `Checked.completeHomes`, `FrameInvariants.formed`, and
-  retained home access across a hand `enterFrame` and `newobj`.
+  context, transport callee postcondition inputs evaluated at entered memory back to caller memory
+  automatically for `ArgumentView.bytes`, `ArgumentView.word`, and any consumer lemma marked
+  `@[cil_input_below]` (with `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`,
+  `ValidCall.input_snapshot_after_below`, and the standalone `cil_transport_inputs` tactic), and
+  substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
+  `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
+  (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
+  `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
+  `precondition` goals automatically when derivable from context, leaving unproved side goals
+  untouched; `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
+  `cil_contract_steps (snapshots := ..)` carry `LocalSnapshots`, `LoopFrame.homes`,
+  `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access across a hand
+  `enterFrame` and `newobj`.
+- **Upgrading existing consumer proofs**: Because `cil_contract_construct` closes derivable
+  `wellFormed` and storage `precondition` goals automatically, remove explicit
+  `case wellFormed =>` and storage-only `case precondition =>` blocks that follow it (otherwise
+  Lean reports `Case tag ... not found`). Because memory-writing calls whose postcondition fixes
+  an output now substitute that output into the active goal, remove manual `rw [...]` steps on
+  `output_N` after such calls, or pass `with` to keep `output_N` unrewritten in the goal.
 - **Post-walk naming and carried-fact shadowing**: `cil_contract_steps (snapshots := ..)` carries
   `ValidCall` under fresh inaccessible names across local stores and calls so the caller's `valid`
   hypothesis stays unshadowed, while `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`,
   and `AccessBelow` restate under their original names at each later memory (and
   `cil_contract_prepare_allocating` restates `world` at the entered memory). Extract any
   entry-memory `world` or `homes` facts needed after stepping before running the walk. Both plain
-  and snapshot walks expose stable accessible `let` aliases `lastCall` (the newest `CallResult`),
+  and snapshot walks expose stable accessible `let` aliases: `lastCall` (the newest `CallResult`),
   `walkBelow` (the cumulative `MemoryBelow` chain ending at the walk's final memory),
   `lastCallBelow` (the `MemoryBelow` chain ending at `lastCall`'s entry memory, synthesized from
   `EntryMemory` or `enterFrame` even when zero stores precede `lastCall` and exposed even when
-  `lastCall` writes caller memory), and `walkHomes` (the `CompleteWritableHomes` discovered from
-  `Checked` or entry bundles and carried to the walk's final memory or `lastCall`'s entry memory).
-  Snapshot walks accept `with memory result evidence` to name their earliest composed call.
-- **Concrete refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by `import CIL`)
-  constructs width-parameterized witness memories (`fixtureRef`, `fixtureView`, `fixtureMemory`,
+  `lastCall` writes caller memory), `walkHomes` (the `CompleteWritableHomes` at the walk's final
+  memory, or `lastCall`'s entry memory when final memory has none), `lastCallHomes` (the
+  `CompleteWritableHomes` at `lastCall`'s entry memory, paired with `CompleteWritableHomes.lower_le_nextIdentity`
+  and `WritableHomes.lower_le_nextIdentity`), `lastCallGrown` (`caller.nextIdentity ≤ lastCallEntry.nextIdentity`),
+  `lastCallPost` (exposed when `lastCall.post` was transported from entered memory to caller memory
+  via `@[cil_input_below]`), and `lastLocalMemory` / `lastLocalWrite` (the newest snapshot
+  local-store memory and write fact from the walk, avoiding dependence on numbered `storedLocal_N`
+  / `localWrite_N` names). Snapshot walks accept `with memory result evidence` to name their
+  earliest composed call.
+- **Concrete safety and refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by
+  `import CIL`) provides three layers sharing `FixtureCallable`: arbitrary allocation/view lists
+  with decidable `WellFormed` and `ValidCall` checks (`memoryOfAllocations`, `allocationsViewsValid`,
+  `memoryOfAllocations_wellFormed`, `validCallCheck`, `validCall_of_check`, `staticWorld_of_empty`,
+  `memoryOfAllocations_call`), per-buffer `FixtureBuffer` and `bufferMemory` supporting per-buffer
+  size, alignment, view offset/length (such as a 32-byte view inside a 40-byte alignment-8
+  allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), and symbolic
+  payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
+  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`),
+  and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
   `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
   `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,
-  `fixtureMemory_staticWorld_compatible`, `FixtureCallable`, `fixtureMemory_call`) over
-  `Memory.WellFormed`, `ValidCall`, and `StaticWorldValid` for concrete `MethodContract.Refuted`
-  proofs.
+  `fixtureMemory_staticWorld_compatible`, `fixtureMemory_call`).

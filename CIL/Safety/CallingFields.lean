@@ -49,6 +49,50 @@ theorem ArgumentView.word_below {watermark : Nat} {before after : Memory}
 
 #print axioms ArgumentView.word_below
 
+/-- Caller input bytes stay unchanged across any memory evolution preserving allocations below
+    the caller's watermark. -/
+theorem ValidCall.input_bytes_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView} (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after) (input : ArgumentView)
+    (member : input ∈ inputs) : input.bytes after = input.bytes memory :=
+  input.bytes_below below (call.input_bound member)
+
+#print axioms ValidCall.input_bytes_after_below
+
+/-- Caller input words stay unchanged across any memory evolution preserving allocations below
+    the caller's watermark. -/
+theorem ValidCall.input_word_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView} (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after) (input : ArgumentView)
+    (member : input ∈ inputs) (offset : Nat) :
+    input.word after offset = input.word memory offset :=
+  input.word_below below (call.input_bound member) offset
+
+#print axioms ValidCall.input_word_after_below
+
+/-- Caller input bytes stay unchanged after entering a frame. -/
+theorem ValidCall.input_bytes_after_enterFrame {body : CIL.Method} {args : List Value}
+    {memory entered : Memory} {frame : Frame} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs)
+    (setup : enterFrame body args memory = .ok (frame, entered))
+    (input : ArgumentView) (member : input ∈ inputs) :
+    input.bytes entered = input.bytes memory :=
+  call.input_bytes_after_below (enterFrame_preserves_caller_memory _ _ _ _ _ setup) input member
+
+#print axioms ValidCall.input_bytes_after_enterFrame
+
+/-- Caller input words stay unchanged after entering a frame. -/
+theorem ValidCall.input_word_after_enterFrame {body : CIL.Method} {args : List Value}
+    {memory entered : Memory} {frame : Frame} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs)
+    (setup : enterFrame body args memory = .ok (frame, entered))
+    (input : ArgumentView) (member : input ∈ inputs) (offset : Nat) :
+    input.word entered offset = input.word memory offset :=
+  call.input_word_after_below (enterFrame_preserves_caller_memory _ _ _ _ _ setup) input member
+    offset
+
+#print axioms ValidCall.input_word_after_enterFrame
+
 /-- A valid input's snapshot is obtained by an actual checked read. -/
 theorem ValidCall.input_snapshot {memory : Memory} {inputs outputs : List ArgumentView}
     (call : ValidCall memory inputs outputs) (input : ArgumentView) (member : input ∈ inputs) :
@@ -57,6 +101,17 @@ theorem ValidCall.input_snapshot {memory : Memory} {inputs outputs : List Argume
   exact loaded.trans (congrArg Except.ok (read_result_snapshot loaded))
 
 #print axioms ValidCall.input_snapshot
+
+/-- A valid input reads back its caller bytes in any later memory preserving caller storage. -/
+theorem ValidCall.input_snapshot_after_below {memory after : Memory}
+    {inputs outputs : List ArgumentView} (call : ValidCall memory inputs outputs)
+    (below : MemoryBelow memory.nextIdentity memory after) (input : ArgumentView)
+    (member : input ∈ inputs) :
+    read after input.reference input.width 1 = .ok (input.bytes memory) :=
+  (below.read input.reference (call.input_bound member) input.width 1).trans
+    (call.input_snapshot input member)
+
+#print axioms ValidCall.input_snapshot_after_below
 
 /-- Every input reference is formed, independently of any output alias. -/
 theorem ValidCall.input_formed {memory : Memory} {inputs outputs : List ArgumentView}

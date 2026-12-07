@@ -4,10 +4,10 @@ import CIL.Safety.MethodContract
 /-!
 # Fixture witness memory tests
 
-Verifies `CIL/Safety/FixtureMemory.lean`: `fixtureMemory` satisfies `Memory.WellFormed`,
-`ValidCall`, `StaticWorldValid` and `FixtureCallable` at arbitrary native-sized widths, reads
-back exact and zero-padded byte buffers, and builds concrete `MethodContract.Refuted` witnesses
-without per-consumer memory boilerplate.
+Verifies `CIL/Safety/FixtureMemory.lean`: `fixtureMemory`, `bufferMemory`, `memoryOfAllocations`,
+`validCall_of_check`, and `FixtureCallable` cover uniform buffers, per-buffer sizes, offsets,
+alignment-8 access, read-only and write-only views, uninitialized outputs, symbolic payloads, and
+concrete `MethodContract.Refuted` witnesses.
 -/
 
 namespace Tests.FixtureMemory
@@ -50,12 +50,83 @@ theorem fixtureMemory_widths_and_reads :
 /-- `fixtureMemory_call` builds `FixtureCallable` in one step with default decidable checks for
     concrete views and compatible static descriptors. -/
 theorem fixtureMemory_call_builds_bundle :
-    FixtureCallable 32 [sampleWord32, sampleWord32]
+    FixtureCallable (fixtureMemory 32 [sampleWord32, sampleWord32])
       [fixtureView 32 0, ⟨fixtureRef 0, 8⟩] [fixtureView 32 1] [sampleStatic] :=
   fixtureMemory_call 32 [sampleWord32, sampleWord32]
     [fixtureView 32 0, ⟨fixtureRef 0, 8⟩] [fixtureView 32 1] [sampleStatic]
 
 #print axioms fixtureMemory_call_builds_bundle
+
+/-- Safety-fixture buffer layout: read-only 32-byte view at offset 8 inside a 40-byte
+    alignment-8 allocation, plus an uninitialized write-only 32-byte output buffer at
+    alignment 8. -/
+private abbrev safetyBuffers (inputBytes : List (BitVec 8)) : List FixtureBuffer :=
+  [ { size := 40, alignment := 8, viewStart := 8, viewLength := 32,
+      bytes := some inputBytes, readable := true, writable := false },
+    { size := 32, alignment := 8, bytes := none, readable := false, writable := true } ]
+
+/-- `bufferMemory` handles a read-only 32-byte view inside a 40-byte alignment-8 allocation and
+    an uninitialized write-only output buffer, supporting alignment-8 access and exact reads even
+    for symbolic payloads while rejecting writes to read-only views, reads of uninitialized
+    outputs and misaligned accesses. -/
+theorem bufferMemory_safety_fixture :
+    FixtureCallable (bufferMemory (safetyBuffers sampleWord32))
+      [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] [sampleStatic] ∧
+    read (bufferMemory (safetyBuffers sampleWord32)) ⟨0, 8⟩ 32 8 = .ok sampleWord32 ∧
+    access (bufferMemory (safetyBuffers sampleWord32)) ⟨1, 0⟩ 32 8 true = .ok () ∧
+    access (bufferMemory (safetyBuffers sampleWord32)) ⟨0, 8⟩ 8 8 true = .error .unwritable ∧
+    access (bufferMemory (safetyBuffers sampleWord32)) ⟨0, 12⟩ 8 8 false = .error .alignment ∧
+    read (bufferMemory (safetyBuffers sampleWord32)) ⟨1, 0⟩ 8 8 = .error .unreadable ∧
+    read (bufferMemory
+      [{ size := 32, alignment := 8, bytes := none, readable := true, writable := true }])
+      ⟨0, 0⟩ 8 8 = .error .uninitialized := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · exact bufferMemory_call (safetyBuffers sampleWord32)
+      [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] [sampleStatic]
+  · exact bufferMemory_read_exact (safetyBuffers sampleWord32) 0
+      { size := 40, alignment := 8, viewStart := 8, viewLength := 32,
+        bytes := some sampleWord32, readable := true, writable := false }
+      sampleWord32 8 rfl rfl (by decide)
+  · exact bufferMemory_access (safetyBuffers sampleWord32) ⟨1, 0⟩ 32 8 true
+  · rfl
+  · rfl
+  · rfl
+  · rfl
+
+#print axioms bufferMemory_safety_fixture
+
+/-- `bufferMemory_validCall` and `bufferMemory_read_exact` discharge automatically even when the
+    input byte payload is a free variable, because metadata checks never inspect byte contents. -/
+theorem bufferMemory_symbolic_payload (payload : List (BitVec 8)) (hLen : payload.length = 32) :
+    ValidCall (bufferMemory (safetyBuffers payload)) [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] ∧
+    read (bufferMemory (safetyBuffers payload)) ⟨0, 8⟩ 32 8 = .ok payload := by
+  refine ⟨?_, ?_⟩
+  · exact bufferMemory_validCall (safetyBuffers payload) [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩]
+  · exact bufferMemory_read_exact (safetyBuffers payload) 0
+      { size := 40, alignment := 8, viewStart := 8, viewLength := 32,
+        bytes := some payload, readable := true, writable := false }
+      payload 8 rfl rfl hLen
+
+#print axioms bufferMemory_symbolic_payload
+
+/-- `memoryOfAllocations_call` discharges `FixtureCallable` via `validCall_of_check` for arbitrary
+    allocations and multiple views sharing one allocation. -/
+theorem memoryOfAllocations_shared_allocation :
+    let allocs : List Allocation :=
+      [ ⟨.callerStack, ⟨64, 8, []⟩, true, [32, 64]⟩ ]
+    let views : List View :=
+      [ ⟨0, 0, 32, true, false⟩, ⟨0, 32, 32, false, true⟩ ]
+    let cells : AllocationId → Nat → Cell := fun _ offset =>
+      if offset < 32 then ⟨sampleWord32.getD offset 0, true⟩ else ⟨0, false⟩
+    FixtureCallable (memoryOfAllocations allocs views cells)
+      [⟨⟨0, 0⟩, 32⟩] [⟨⟨0, 32⟩, 32⟩] [sampleStatic] :=
+  memoryOfAllocations_call
+    [ ⟨.callerStack, ⟨64, 8, []⟩, true, [32, 64]⟩ ]
+    [ ⟨0, 0, 32, true, false⟩, ⟨0, 32, 32, false, true⟩ ]
+    (fun _ offset => if offset < 32 then ⟨sampleWord32.getD offset 0, true⟩ else ⟨0, false⟩)
+    [⟨⟨0, 0⟩, 32⟩] [⟨⟨0, 32⟩, 32⟩] [sampleStatic]
+
+#print axioms memoryOfAllocations_shared_allocation
 
 /-- A buggy method that subtracts instead of adding two 64-bit values loaded from caller buffers. -/
 @[cil_code] private def wrongAddMethod : CIL.Method := {

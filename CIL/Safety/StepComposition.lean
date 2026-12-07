@@ -1275,6 +1275,64 @@ attribute [cil_step, cil_instruction_step] CIL.NumericKind.width CIL.NumericKind
       return FrameAction.next (pc + 1) rest { frame with locals := frame.locals.set index slot }
         memory := id rfl
 
+/-- `ldloc` steps directly through a resolved local slot without unfolding `frame` in the
+    continuation. -/
+theorem step_ldloc_slot_eq (index : Nat) (stack : List Value) (slot : LocalSlot)
+    (atSlot : frame.locals[index]? = some slot) :
+    step body (.ldloc index) pc args frame stack memory = do
+      return FrameAction.next (pc + 1) ((← loadLocal memory slot) :: stack) frame memory := by
+  rw [step_ldloc_eq, atSlot]
+
+#print axioms step_ldloc_slot_eq
+
+/-- `ldloca` steps directly through a resolved local slot without unfolding `frame` in the
+    continuation. -/
+theorem step_ldloca_slot_eq (index : Nat) (stack : List Value) (slot : LocalSlot)
+    (atSlot : frame.locals[index]? = some slot) :
+    step body (.ldloca index) pc args frame stack memory = do
+      return FrameAction.next (pc + 1) ((← localAddress memory index slot) :: stack) frame
+        memory := by
+  rw [step_ldloca_eq, atSlot]
+
+#print axioms step_ldloca_slot_eq
+
+/-- `stloc` steps directly through a resolved local slot. -/
+theorem step_stloc_slot_eq (index : Nat) (value : Value) (rest : List Value) (slot : LocalSlot)
+    (atSlot : frame.locals[index]? = some slot) :
+    step body (.stloc index) pc args frame (value :: rest) memory = do
+      let (updated, after) ← storeLocal memory slot value
+      return FrameAction.next (pc + 1) rest
+        { frame with locals := frame.locals.set index updated } after := by
+  rw [step_stloc_eq, atSlot]
+
+#print axioms step_stloc_slot_eq
+
+private theorem list_set_eq_of_getElem? {α : Type} {xs : List α} {index : Nat} {value : α}
+    (atIndex : xs[index]? = some value) : xs.set index value = xs := by
+  induction xs generalizing index with
+  | nil => simp at atIndex
+  | cons head tail ih =>
+    cases index with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at atIndex
+      simp [atIndex]
+    | succ index =>
+      simp only [List.getElem?_cons_succ] at atIndex
+      simp [List.set_cons_succ, ih atIndex]
+
+/-- `stloc` into an unchanged local slot (such as a byte home) keeps a folded `frame` folded in
+    the continuation. -/
+theorem step_stloc_slot_same_eq (index : Nat) (value : Value) (rest : List Value)
+    (slot : LocalSlot) (after : Memory) (atSlot : frame.locals[index]? = some slot)
+    (stored : storeLocal memory slot value = .ok (slot, after)) :
+    step body (.stloc index) pc args frame (value :: rest) memory =
+      .ok (FrameAction.next (pc + 1) rest frame after) := by
+  rw [step_stloc_slot_eq body pc args frame memory index value rest slot atSlot, stored]
+  have unchanged : frame.locals.set index slot = frame.locals := list_set_eq_of_getElem? atSlot
+  simp [Bind.bind, Except.bind, Pure.pure, Except.pure, unchanged]
+
+#print axioms step_stloc_slot_same_eq
+
 /-- A homed argument load steps as `ldloc` of its home slot. -/
 theorem step_ldarg_home_ldloc (index : Nat) (stack : List Value) (slot : Nat)
     (access : body.argumentAccess index = .home slot) :
