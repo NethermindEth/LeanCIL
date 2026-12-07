@@ -1,6 +1,7 @@
 import CIL.Safety.ByteEncoding
 import CIL.Safety.Frames
 import CIL.Safety.MemoryLemmas
+import CIL.Safety.SpanSliceProgress
 
 /-!
 # A frame-owned field holding a readonly byte span
@@ -197,6 +198,93 @@ theorem store_wellFormed {field : ReadOnlySpanField} {before after : Memory} {vi
     · exact ⟨storage, found, by simp [address, shape, layout]⟩
     · exact saved.views grant earlier
 #print axioms store_wellFormed
+
+/-- Lifetime checks read only allocation descriptors. -/
+private theorem checkLifetime_congr {view : SpanView} {before after : Memory} {activation : Nat}
+    (same : after.allocations = before.allocations) :
+    checkLifetime view after activation = checkLifetime view before activation := by
+  simp only [checkLifetime, SpanView.validate_congr view after before same, liveAllocation, same]
+#print axioms checkLifetime_congr
+
+/-- A view that passed a lifetime check has a valid extent. -/
+private theorem checkLifetime_valid {view : SpanView} {memory : Memory} {activation : Nat}
+    (checked : checkLifetime view memory activation = .ok ()) : view.validate memory = .ok () := by
+  cases valid : view.validate memory with
+  | error reason => simp [checkLifetime, valid, Bind.bind, Except.bind] at checked
+  | ok _ => rfl
+#print axioms checkLifetime_valid
+
+/-- A home that admitted an assignment admits a reload through any handle on it.
+    Its descriptor must be unchanged and its cells readable. -/
+private theorem owner_reload {field reader : ReadOnlySpanField} {before after : Memory}
+    {activation : Nat} (checked : field.owner before true = .ok activation)
+    (same : reader.allocation = field.allocation)
+    (unchanged : after.allocations = before.allocations)
+    (readable : ∀ index < lengthBytes, permitted after false ⟨field.allocation, index⟩ = true) :
+    reader.owner after false = .ok activation := by
+  have live : liveAllocation after field.allocation = liveAllocation before field.allocation := by
+    simp only [liveAllocation, unchanged]
+  cases found : liveAllocation before field.allocation with
+  | error reason => simp [owner, found, Bind.bind, Except.bind] at checked
+  | ok storage =>
+    cases kind : storage.kind <;> by_cases shape : storage.layout = layout <;>
+      simp_all [owner, Bind.bind, Except.bind, Pure.pure, Except.pure, throw, throwThe,
+        MonadExceptOf.throw]
+    all_goals split at checked <;> simp_all
+#print axioms owner_reload
+
+/-- Every handle on the home loads exactly the view assigned to it, including its length. -/
+theorem load_store {field reader : ReadOnlySpanField} {before after : Memory} {view : SpanView}
+    (stored : field.store before view = .ok after) (same : reader.allocation = field.allocation) :
+    reader.load after = .ok view := by
+  cases writable : field.writable
+  · simp [store, writable, Bind.bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at stored
+  cases owned : field.owner before true with
+  | error reason => simp [store, writable, owned, Bind.bind, Except.bind] at stored
+  | ok activation =>
+  by_cases shape : (view.width != 1 || view.writable) = true
+  · simp [store, writable, owned, shape, Bind.bind, Except.bind, throw, throwThe,
+      MonadExceptOf.throw] at stored
+  cases lifetime : checkLifetime view before activation with
+  | error reason =>
+    simp [store, writable, owned, shape, lifetime, Bind.bind, Except.bind] at stored
+  | ok _ =>
+  simp only [store, writable, owned, shape, lifetime, Bind.bind, Except.bind, Pure.pure,
+    Except.pure, Bool.false_eq_true, ite_false, ite_true, Except.ok.injEq] at stored
+  let saved := setSlot before ⟨field.allocation, 0⟩ view.reference
+  have unchanged : after.allocations = before.allocations := by rw [← stored]; rfl
+  have slot : after.slots field.allocation 0 = view.reference := by rw [← stored]; simp [setSlot]
+  have cells : (List.range lengthBytes).map (after.cells field.allocation) =
+      (numberBytes view.length lengthBytes).map fun bits => (⟨bits, true⟩ : Cell) := by
+    rw [← stored]
+    apply List.ext_getElem (by simp [numberBytes_length])
+    intro index inRange inBytes
+    have encoded : index < (numberBytes view.length lengthBytes).length := by simpa using inBytes
+    simp [initializedCellAt_eq, List.getElem?_eq_getElem encoded]
+  have readable :
+      ∀ index < lengthBytes, permitted after false ⟨field.allocation, index⟩ = true := by
+    intro index bound
+    have widened := writeViews_permitted saved ⟨field.allocation, 0⟩ lengthBytes false
+      ⟨field.allocation, index⟩
+    simp only [permitted] at widened ⊢
+    rw [← stored, widened]
+    simp [viewContains, bound]
+  have bounded := SpanView.length_bounded view before (checkLifetime_valid lifetime)
+  have reloaded := owner_reload owned same unchanged readable
+  have relifetime : checkLifetime view after activation = .ok () :=
+    (checkLifetime_congr unchanged).trans lifetime
+  simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, not_or, Bool.not_eq_true,
+    Decidable.not_not] at shape
+  obtain ⟨width, readonly⟩ := shape
+  have decoded : byteNumber (numberBytes view.length lengthBytes) = view.length := by
+    rw [byteNumber_numberBytes]
+    exact Nat.mod_eq_of_lt (by simp only [lengthBytes]; omega)
+  have assigned :
+      (⟨after.slots field.allocation 0, view.length, 1, false⟩ : SpanView) = view := by
+    cases view; simp_all
+  simp [load, reloaded, same, cells, decoded, assigned, relifetime, Bind.bind, Except.bind,
+    Pure.pure, Except.pure, List.map_map, Function.comp_def]
+#print axioms load_store
 
 end ReadOnlySpanField
 end CIL.Safety

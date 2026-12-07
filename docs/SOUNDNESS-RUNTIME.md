@@ -659,17 +659,6 @@ null is rejected by name, since the model tests only object references.
 
 ## Sequential struct layout
 
-A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its declaring type and name when a supported span occurs in a ref struct.
-For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
-The extractor rejects these layouts.
-
-The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
-Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
-Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
-Ordinary byte operations cannot read or overwrite the home.
-Mapping CLI field tokens and struct locals to these homes remains open.
-
 Admitted layouts are reference-free and bounded by 65,536 bytes. Sequential fields include supported
 integers/enums, nested aggregates and admitted vectors. Closed same-assembly generic owners bind
 their original fields, arguments and constraints to substituted layouts. A generic layout's owner
@@ -684,6 +673,20 @@ alignment is not modeled. Storage is managed layout and is not interop marshalli
 Correspondence to
 [CoreCLR layout](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/classlayoutinfo.cpp)
 is assumed; runtime probes and kernel layout bounds supply different kinds of evidence.
+
+## Span fields in ref structs
+
+A stack-only struct containing a span requires typed field storage.
+The admission report identifies the field by its declaring type and name when a supported span occurs in a ref struct.
+For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
+The extractor rejects these layouts.
+
+The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
+Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
+`ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
+Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
+Ordinary byte operations cannot read or overwrite the home.
+Mapping CLI field tokens and struct locals to these homes remains open.
 
 ## Value tuples
 
