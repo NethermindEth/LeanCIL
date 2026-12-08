@@ -686,6 +686,8 @@ The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-spa
 Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
 `ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
 Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
+Assignment and copy compare frame storage labels, so they assume the field is reserved for the innermost frame, as the interpreter creates every frame-owned allocation.
+A suspended frame that owns no storage shares its label with its callee, so a field reserved for it would accept the callee's buffer and only the load would reject it ([#748](https://github.com/NethermindEth/LeanCIL/issues/748)).
 Ordinary byte operations cannot read or overwrite the home.
 Mapping CLI field tokens and struct locals to these homes remains open.
 

@@ -31,7 +31,9 @@ private def lengthBytes : Nat := 4
 /-- Protecting every length cell also excludes raw byte copies of the home. -/
 private def layout : Layout := ⟨lengthBytes, 1, [(0, lengthBytes)]⟩
 
-/-- Reserve an uninitialized field and register it with the frame that expires it on return. -/
+/-- Reserve an uninitialized field and register it with the frame that expires it on return.
+    The frame must be the innermost activation, as for every frame-owned allocation.
+    A suspended frame that owns no storage shares its label with its callee (issue #748). -/
 def reserve (memory : Memory) (frame : Frame) : Checked (ReadOnlySpanField × Frame × Memory) := do
   let (identity, memory) ← allocate memory ⟨.frame frame.activation, layout, true, []⟩
   let authority : View := ⟨identity, 0, lengthBytes, true, true⟩
@@ -75,7 +77,8 @@ private def owner (field : ReadOnlySpanField) (memory : Memory) (writing : Bool)
     throw (if writing then .unwritable else .unreadable)
   return activation
 
-/-- A borrowed stack buffer must belong to the owning frame or predate its entry. -/
+/-- A borrowed stack buffer must belong to the owning frame or predate its entry.
+    Storage labels identify frames because storage is created only for the innermost frame. -/
 private def checkLifetime (view : SpanView) (memory : Memory) (activation : Nat) :
     Checked Unit := do
   view.validate memory
