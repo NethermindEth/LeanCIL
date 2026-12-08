@@ -2643,6 +2643,197 @@ private partial def replaceLeafDAG (root leaf repl : Expr) : Expr :=
       (res, memo.insert e res)
   (go root {}).1
 
+open Lean in
+/-- Whether a hypothesis type `dt` (recursing through `And` conjunctions) names any `FVarId` in
+    `candidateFids` as the destination of a memory transition that `collectMemoryContext` can use
+    to derive preservation. -/
+private partial def hasMemoryTransitionTarget (candidateFids : Std.HashSet FVarId)
+    (candFidArr : Array FVarId) (dt : Expr) : Bool :=
+  let dt := dt.consumeMData
+  let hitTarget (m : Expr) : Bool :=
+    match m.consumeMData with
+    | .fvar fid => candidateFids.contains fid
+    | _ => false
+  if let some #[a, b] := argumentsOf? dt ``And 2 then
+    hasMemoryTransitionTarget candidateFids candFidArr a ||
+      hasMemoryTransitionTarget candidateFids candFidArr b
+  else if let some #[_, _, dst] := argumentsOf? dt ``MemoryBelow 3 then
+    hitTarget dst
+  else if let some #[_, dst] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+    hitTarget dst
+  else if let some #[_, _, dst, _, _, _] := argumentsOf? dt `CIL.Safety.LoopFrame 6 then
+    hitTarget dst
+  else if let some #[_, dst, _, _] := argumentsOf? dt `CIL.Safety.ConstructStorage 4 then
+    hitTarget dst
+  else if let some #[_, _, _, _, _, _, _, dst, _] :=
+      argumentsOf? dt ``CIL.Safety.CallResult 9 then
+    hitTarget dst
+  else if let some #[_, _, dst] := argumentsOf? dt ``CIL.Safety.Confined 3 then
+    hitTarget dst
+  else if let some #[_, _, dst] := argumentsOf? dt ``CIL.Safety.FrameInvariants 3 then
+    hitTarget dst
+  else if dt.isAppOf `CIL.Safety.MethodContract.pre then
+    candFidArr.any (fun fid => dt.containsFVar fid)
+  else if let some (_, lhs, rhs) := dt.eq? then
+    if lhs.consumeMData.isAppOfArity `CIL.Safety.enterFrame 3 ||
+        lhs.consumeMData.isAppOfArity ``CIL.Safety.write 4 then
+      candFidArr.any (fun fid => rhs.containsFVar fid)
+    else false
+  else if let .const structName _ := dt.getAppFn then
+    if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
+      candFidArr.any (fun fid => dt.containsFVar fid)
+    else false
+  else false
+
+open Lean Meta in
+/-- Single-pass `Simp.main` fallback rewriting one subterm `sub` to `sub'` using `subEq` with full
+    congruence theorems (for rare dependent applications). -/
+private def simpOneTransportSubterm (whole sub sub' subEq : Expr) :
+    MetaM (Option (Expr × Expr)) := do
+  let simpCtx ← Simp.mkContext
+    (config := { decide := false, zeta := false, beta := false, eta := false,
+                 iota := false, proj := false, singlePass := true, dsimp := false })
+    (congrTheorems := (← getSimpCongrTheorems))
+  let methods : Simp.Methods := {
+    pre := fun e => do
+      if e == sub || e.consumeMData == sub then
+        return .done { expr := sub', proof? := some subEq }
+      return .continue
+    dpre := fun e => return .done e }
+  let (res, _) ← Simp.main whole simpCtx (methods := methods)
+  if res.expr != whole then
+    if let some eqP := res.proof? then return some (res.expr, eqP)
+  return none
+
+open Lean Meta in
+/-- Binder-aware transport pass descending only into subexpressions that contain loose-bvar
+    `@[cil_input_below]` candidates (`hasBinderCand`), opening binders via `withLocalDecl` /
+    `withLetDecl`, running `rewriteClosedLeaves` on the instantiated body, and re-abstracting via
+    `funext`, `forall` congruence, or `let` congruence. -/
+private partial def transportInputsUnderBinders
+    (hasBinderCand : Expr → Bool)
+    (collectLeaves : Expr → Array (Expr × Array FVarId) × Array FVarId)
+    (rewriteClosedLeaves : Expr → Array (Expr × Array FVarId) → MetaM (Option (Expr × Expr)))
+    (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  if !hasBinderCand e then return none
+  let rewriteInstBody (bodyInst : Expr) : MetaM (Option (Expr × Expr)) := do
+    let (innerLeaves, _) := collectLeaves bodyInst
+    let mut bCur := bodyInst
+    let mut bEq? : Option Expr := none
+    if let some (b1, eq1) ← rewriteClosedLeaves bCur innerLeaves then
+      bCur := b1
+      bEq? := some eq1
+    if let some (b2, eq2) ←
+        transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves bCur then
+      bCur := b2
+      bEq? ← match bEq? with
+        | none => pure (some eq2)
+        | some prev => pure (some (← mkEqTrans prev eq2))
+    return bEq?.map (bCur, ·)
+  match e with
+  | .mdata md b =>
+    let some (b', eqB) ←
+      transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves b | return none
+    return some (.mdata md b', eqB)
+  | .lam n ty body bi =>
+    withLocalDecl n bi ty fun fvar => do
+      let some (bCur, eqBody) ← rewriteInstBody (body.instantiate1 fvar) | return none
+      let lam' ← mkLambdaFVars #[fvar] bCur
+      let eqLam ← mkAppM ``funext #[← mkLambdaFVars #[fvar] eqBody]
+      return some (lam', eqLam)
+  | .forallE _ ty body _ =>
+    if !(← isProp e) then return none
+    let mut curForall := e
+    let mut curForallEq? : Option Expr := none
+    if !body.hasLooseBVars && hasBinderCand ty then
+      if let some (ty', eqTy) ←
+          transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves ty then
+        if let some (nextF, stepEq) ← simpOneTransportSubterm curForall ty ty' eqTy then
+          curForall := nextF
+          curForallEq? := some stepEq
+    let .forallE n' ty' body' bi' := curForall | return curForallEq?.map (curForall, ·)
+    let bodyRes? ← withLocalDecl n' bi' ty' fun fvar => do
+      let some (bCur, eqBody) ← rewriteInstBody (body'.instantiate1 fvar) | return none
+      let forall' ← mkForallFVars #[fvar] bCur
+      let predEq ← mkAppM ``funext #[← mkLambdaFVars #[fvar] eqBody]
+      let predTy ← mkArrow ty' (mkSort Level.zero)
+      let motive ← withLocalDeclD `p predTy fun pVar => do
+        let fBody ← withLocalDecl n' bi' ty' fun xVar =>
+          mkForallFVars #[xVar] (mkApp pVar xVar)
+        mkLambdaFVars #[pVar] fBody
+      let stepEq ← mkCongrArg motive predEq
+      let eqTy ← mkEq curForall forall'
+      return some (forall', mkApp2 (mkConst ``id [Level.zero]) eqTy stepEq)
+    match bodyRes?, curForallEq? with
+    | some (f', eq2), some eq1 => return some (f', ← mkEqTrans eq1 eq2)
+    | some res, none => return some res
+    | none, some eq1 => return some (curForall, eq1)
+    | none, none => return none
+  | .letE n ty val body _ =>
+    let mut curVal := val
+    let mut curLet := e
+    let mut curLetEq? : Option Expr := none
+    if let some (val', eqVal) ←
+        transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves val then
+      let motive := mkLambda n .default ty body
+      if ← isTypeCorrect motive then
+        let nextLet := Expr.letE n ty val' body false
+        let stepEq ← mkCongrArg motive eqVal
+        let eqTy ← mkEq curLet nextLet
+        curVal := val'
+        curLet := nextLet
+        curLetEq? := some (mkApp2 (mkConst ``id [Level.zero]) eqTy stepEq)
+    let bodyRes? ← withLetDecl n ty curVal fun xVar => do
+      let some (bCur, eqBody) ← rewriteInstBody (body.instantiate1 xVar) | return none
+      let nextLet ← mkLetFVars #[xVar] bCur
+      let eqLet ← mkLetFVars #[xVar] eqBody
+      let eqTy ← mkEq curLet nextLet
+      return some (nextLet, mkApp2 (mkConst ``id [Level.zero]) eqTy eqLet)
+    match bodyRes?, curLetEq? with
+    | some (l', eq2), some eq1 => return some (l', ← mkEqTrans eq1 eq2)
+    | some res, none => return some res
+    | none, some eq1 => return some (curLet, eq1)
+    | none, none => return none
+  | .app fn arg =>
+    let fnRes? ← transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves fn
+    let argRes? ← transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves arg
+    match fnRes?, argRes? with
+    | none, none => return none
+    | some (fn', eqFn), none =>
+      try
+        return some (mkApp fn' arg, ← mkCongrFun eqFn arg)
+      catch _ =>
+        simpOneTransportSubterm e fn fn' eqFn
+    | none, some (arg', eqArg) =>
+      try
+        return some (mkApp fn arg', ← mkCongrArg fn eqArg)
+      catch _ =>
+        simpOneTransportSubterm e arg arg' eqArg
+    | some (fn', eqFn), some (arg', eqArg) =>
+      try
+        return some (mkApp fn' arg', ← mkCongr eqFn eqArg)
+      catch _ =>
+        let mut acc := e
+        let mut accEq? : Option Expr := none
+        if let some (a1, e1) ← simpOneTransportSubterm acc fn fn' eqFn then
+          acc := a1; accEq? := some e1
+        if let some (a2, e2) ← simpOneTransportSubterm acc arg arg' eqArg then
+          acc := a2
+          accEq? ← match accEq? with
+            | none => pure (some e2)
+            | some prev => pure (some (← mkEqTrans prev e2))
+        return accEq?.map (acc, ·)
+  | .proj s idx b =>
+    let some (b', eqB) ←
+      transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves b | return none
+    let bTy ← inferType b
+    let motive ← withLocalDeclD `x bTy fun xVar =>
+      mkLambdaFVars #[xVar] (.proj s idx xVar)
+    if ← isTypeCorrect motive then
+      return some (.proj s idx b', ← mkCongrArg motive eqB)
+    return none
+  | _ => return none
+
 open Lean Meta in
 /-- DAG-memoized core for transporting `@[cil_input_below]` terms (such as `ArgumentView.bytes`,
     `ArgumentView.word`, or registered consumer accessors) back to the earliest preserving caller
@@ -2684,71 +2875,62 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
       | _ => pure ()
     return found
-  -- Single O(|DAG|) pass collecting distinct maximal closed `@[cil_input_below]` leaves.
-  let candidates : Array (Expr × Array FVarId) := Id.run do
+  -- Single O(|DAG|) pass collecting distinct closed `@[cil_input_below]` leaves (including nested
+  -- ones inside outer arguments) and recording any memory fvars appearing under binders.
+  let collectLeaves (root : Expr) : Array (Expr × Array FVarId) × Array FVarId := Id.run do
     let mut visited : Std.HashSet Expr := {}
     let mut leafSeen : Std.HashSet Expr := {}
     let mut out : Array (Expr × Array FVarId) := #[]
-    let mut stack : Array Expr := #[expr]
+    let mut binderFids : Array FVarId := #[]
+    let mut stack : Array Expr := #[root]
     while !stack.isEmpty do
       let cur := stack.back!
       stack := stack.pop
       if !cur.hasFVar || visited.contains cur then continue
       visited := visited.insert cur
       let curC := cur.consumeMData
-      let isCand := !curC.hasLooseBVars && match curC.getAppFn.constName? with
+      let isHeadCand := match curC.getAppFn.constName? with
         | some nm => lemmaMap.contains nm
         | none => false
-      if isCand then
+      if isHeadCand then
         let fids := collectMemFVars curC
         if !fids.isEmpty then
-          if !leafSeen.contains curC then
-            leafSeen := leafSeen.insert curC
-            out := out.push (curC, fids)
-          continue
+          if !curC.hasLooseBVars then
+            if !leafSeen.contains curC then
+              leafSeen := leafSeen.insert curC
+              out := out.push (curC, fids)
+          else
+            for fid in fids do
+              if !binderFids.contains fid then
+                binderFids := binderFids.push fid
+      -- Always traverse arguments and bodies so nested reads inside an outer candidate (e.g.
+      -- `v.word caller (v.word entered 0).toNat`) are visited as well.
       match cur with
       | .app fn arg => stack := stack.push fn |>.push arg
       | .mdata _ b | .proj _ _ b => stack := stack.push b
       | .lam _ t b _ | .forallE _ t b _ => stack := stack.push t |>.push b
       | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
       | _ => pure ()
-    return out
-  if candidates.isEmpty then return none
+    return (out, binderFids)
+  let (candidates, binderMemFids) := collectLeaves expr
+  if candidates.isEmpty && binderMemFids.isEmpty then return none
   -- O(|lctx|) pre-check: skip `collectMemoryContext` when no candidate memory is the destination
-  -- of a `MemoryBelow`/`EntryMemory`/`enterFrame`/`write`/`CallResult`/`ConstructStorage`
-  -- transition (e.g. terms already evaluated at the caller's initial memory).
+  -- of a transition (`MemoryBelow`, `EntryMemory`, `LoopFrame`, `ConstructStorage`, `CallResult`,
+  -- `Confined`, `FrameInvariants`, `enterFrame`, `write`, `MethodContract.pre`, or user struct),
+  -- recursing through `And` conjunctions so bundled hypotheses reach `collectMemoryContext`.
   let mut candidateFids : Std.HashSet FVarId := {}
   for (_, fids) in candidates do
     for fid in fids do
       candidateFids := candidateFids.insert fid
+  for fid in binderMemFids do
+    candidateFids := candidateFids.insert fid
+  let candFidArr := candidateFids.toArray
   let mut anyTransitionTarget := false
   for decl in lctx do
     if decl.isImplementationDetail || isWalkTailAlias decl then continue
-    let dt := decl.type.consumeMData
-    let hitTarget (m : Expr) : Bool :=
-      match m.consumeMData with
-      | .fvar fid => candidateFids.contains fid
-      | _ => false
-    if let some #[_, _, dst] := argumentsOf? dt ``MemoryBelow 3 then
-      if hitTarget dst then anyTransitionTarget := true; break
-    else if let some #[_, dst] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
-      if hitTarget dst then anyTransitionTarget := true; break
-    else if let some #[_, _, dst, _, _, _] := argumentsOf? dt `CIL.Safety.LoopFrame 6 then
-      if hitTarget dst then anyTransitionTarget := true; break
-    else if let some #[_, dst, _, _] := argumentsOf? dt `CIL.Safety.ConstructStorage 4 then
-      if hitTarget dst then anyTransitionTarget := true; break
-    else if let some #[_, _, _, _, _, _, _, dst, _] :=
-        argumentsOf? dt ``CIL.Safety.CallResult 9 then
-      if hitTarget dst then anyTransitionTarget := true; break
-    else if let some (_, lhs, rhs) := dt.eq? then
-      if lhs.consumeMData.isAppOfArity `CIL.Safety.enterFrame 3 ||
-          lhs.consumeMData.isAppOfArity ``CIL.Safety.write 4 then
-        if candidateFids.toArray.any (fun fid => rhs.containsFVar fid) then
-          anyTransitionTarget := true; break
-    else if let .const structName _ := dt.getAppFn then
-      if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-        if candidateFids.toArray.any (fun fid => dt.containsFVar fid) then
-          anyTransitionTarget := true; break
+    if hasMemoryTransitionTarget candidateFids candFidArr decl.type then
+      anyTransitionTarget := true
+      break
   unless anyTransitionTarget do return none
   let ctx ← collectMemoryContext
   -- Collect distinct candidate earlier memories ordered from earliest in `lctx` to latest.
@@ -2757,6 +2939,8 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
     if ← arr.anyM (fun prev => exprMemEq prev m) then return arr
     return arr.push m
   for (_, src, _, _) in ctx.belowEdges do
+    rawSrcs ← pushSrc rawSrcs src
+  for (src, _, _, _) in ctx.confinedEdges do
     rawSrcs ← pushSrc rawSrcs src
   for (src, _, _) in ctx.enterSetups do
     rawSrcs ← pushSrc rawSrcs src
@@ -2769,136 +2953,199 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       | none => lctx.numIndices
     | _ => lctx.numIndices
   let sortedSrcs := rawSrcs.qsort fun a b => srcRank a < srcRank b
-  let mut belowCache : Std.HashMap FVarId (Array (Expr × Expr)) := {}
-  let mut ltCache : Std.HashMap (Expr × Expr) (Option Expr) := {}
-  let mut rewrites : Array (Expr × Expr × Expr) := #[]
-  for (leaf, fids) in candidates do
-    let some headNm := leaf.getAppFn.constName? | continue
-    let some lemmas := lemmaMap[headNm]? | continue
-    let leafArgs := leaf.getAppArgs
-    let mut hit? : Option (Expr × Expr) := none
-    for fid in fids do
-      let beforeMem := mkFVar fid
-      let belowCandidates ← match belowCache[fid]? with
-        | some cached => pure cached
-        | none =>
-          let mut arr : Array (Expr × Expr) := #[]
-          for src in sortedSrcs do
-            if ← exprMemEq src beforeMem then continue
-            let wm := mkApp (mkConst ``Memory.nextIdentity) src
-            if let some belowProof ← chainPreconditionBelow ctx wm src beforeMem then
-              arr := arr.push (src, belowProof)
-          belowCache := belowCache.insert fid arr
-          pure arr
-      if belowCandidates.isEmpty then continue
-      for (_, belowProof) in belowCandidates do
-        for lemmaName in lemmas do
-          let saved ← saveState
-          try
-            let c ← mkConstWithFreshMVarLevels lemmaName
-            let (mvars, _, concl) ← forallMetaTelescopeReducing (← inferType c)
-            let some (_, lhs, rhs) := concl.consumeMData.eq? | saved.restore; continue
-            let lhsC := lhs.consumeMData
-            let lhsArgs := lhsC.getAppArgs
-            -- Match arguments element-wise so a mismatch never unfolds `headNm`.
-            unless lhsC.getAppFn.constName? == some headNm &&
-                lhsArgs.size == leafArgs.size do
-              saved.restore; continue
-            let mut ok := true
-            for i in [:lhsArgs.size] do
-              unless ← isDefEq lhsArgs[i]! leafArgs[i]! do
-                ok := false; break
-            unless ok do saved.restore; continue
-            for mv in mvars do
-              if ← mv.mvarId!.isAssigned then continue
-              let mvTy := (← instantiateMVars (← mv.mvarId!.getType)).consumeMData
-              if mvTy.isAppOfArity ``CIL.Safety.MemoryBelow 3 then
-                unless ← isDefEq mv belowProof do
+  let belowCacheRef ← IO.mkRef ({} : Std.HashMap FVarId (Array (Expr × Expr)))
+  let ltCacheRef ← IO.mkRef ({} : Std.HashMap (Expr × Expr) (Option Expr))
+  let getBelowForFid (fid : FVarId) : MetaM (Array (Expr × Expr)) := do
+    if let some cached := (← belowCacheRef.get)[fid]? then
+      return cached
+    let beforeMem := mkFVar fid
+    let mut arr : Array (Expr × Expr) := #[]
+    for src in sortedSrcs do
+      if ← exprMemEq src beforeMem then continue
+      let wm := mkApp (mkConst ``Memory.nextIdentity) src
+      if let some belowProof ← chainPreconditionBelow ctx wm src beforeMem then
+        arr := arr.push (src, belowProof)
+    belowCacheRef.modify (·.insert fid arr)
+    return arr
+  let rewriteClosedLeaves (target : Expr) (leaves : Array (Expr × Array FVarId)) :
+      MetaM (Option (Expr × Expr)) := do
+    if leaves.isEmpty then return none
+    let mut rewrites : Array (Expr × Expr × Expr) := #[]
+    for (leaf, fids) in leaves do
+      let some headNm := leaf.getAppFn.constName? | continue
+      let some lemmas := lemmaMap[headNm]? | continue
+      let leafArgs := leaf.getAppArgs
+      let mut hit? : Option (Expr × Expr) := none
+      for fid in fids do
+        let belowCandidates ← getBelowForFid fid
+        if belowCandidates.isEmpty then continue
+        for (_, belowProof) in belowCandidates do
+          for lemmaName in lemmas do
+            let saved ← saveState
+            try
+              let c ← mkConstWithFreshMVarLevels lemmaName
+              let (mvars, _, concl) ← forallMetaTelescopeReducing (← inferType c)
+              let some (_, lhs, rhs) := concl.consumeMData.eq? | saved.restore; continue
+              let lhsC := lhs.consumeMData
+              let lhsArgs := lhsC.getAppArgs
+              -- Match arguments element-wise so a mismatch never unfolds `headNm`.
+              unless lhsC.getAppFn.constName? == some headNm &&
+                  lhsArgs.size == leafArgs.size do
+                saved.restore; continue
+              let mut ok := true
+              for i in [:lhsArgs.size] do
+                unless ← isDefEq lhsArgs[i]! leafArgs[i]! do
                   ok := false; break
-            unless ok do saved.restore; continue
-            for mv in mvars do
-              if ← mv.mvarId!.isAssigned then continue
-              let mvTy := (← instantiateMVars (← mv.mvarId!.getType)).consumeMData
-              if let some #[_, _, alloc, wm] := argumentsOf? mvTy ``LT.lt 4 then
-                let ltKey := (alloc, wm)
-                let ltPrf? ← match ltCache[ltKey]? with
-                  | some cached => pure cached
-                  | none =>
-                    let p ← proveAllocBoundLt ctx alloc wm
-                    ltCache := ltCache.insert ltKey p
-                    pure p
-                if let some ltPrf := ltPrf? then
-                  unless ← isDefEq mv ltPrf do
+              unless ok do saved.restore; continue
+              for mv in mvars do
+                if ← mv.mvarId!.isAssigned then continue
+                let mvTy := (← instantiateMVars (← mv.mvarId!.getType)).consumeMData
+                if mvTy.isAppOfArity ``CIL.Safety.MemoryBelow 3 then
+                  unless ← isDefEq mv belowProof do
                     ok := false; break
-                else
-                  ok := false; break
-              else if mvTy.isAppOfArity ``Eq 3 then
-                if let some (_, a, b) := mvTy.eq? then
-                  if ← isDefEq a b then
-                    mv.mvarId!.assign (← mkEqRefl a)
+              unless ok do saved.restore; continue
+              for mv in mvars do
+                if ← mv.mvarId!.isAssigned then continue
+                let mvTy := (← instantiateMVars (← mv.mvarId!.getType)).consumeMData
+                if let some #[_, _, alloc, wm] := argumentsOf? mvTy ``LT.lt 4 then
+                  let cacheable :=
+                    !alloc.hasAnyFVar (fun f => !lctx.contains f) &&
+                    !wm.hasAnyFVar (fun f => !lctx.contains f)
+                  let ltKey := (alloc, wm)
+                  let ltPrf? ← if cacheable then
+                    match (← ltCacheRef.get)[ltKey]? with
+                    | some cached => pure cached
+                    | none =>
+                      let p ← proveAllocBoundLt ctx alloc wm
+                      ltCacheRef.modify (·.insert ltKey p)
+                      pure p
+                  else
+                    proveAllocBoundLt ctx alloc wm
+                  if let some ltPrf := ltPrf? then
+                    unless ← isDefEq mv ltPrf do
+                      ok := false; break
+                  else
+                    ok := false; break
+                else if mvTy.isAppOfArity ``Eq 3 then
+                  if let some (_, a, b) := mvTy.eq? then
+                    if ← isDefEq a b then
+                      mv.mvarId!.assign (← mkEqRefl a)
+                    else
+                      ok := false; break
                   else
                     ok := false; break
                 else
                   ok := false; break
-              else
-                ok := false; break
-            unless ok do saved.restore; continue
-            let mut allAssigned := true
-            for mv in mvars do
-              unless ← mv.mvarId!.isAssigned do
-                allAssigned := false; break
-            unless allAssigned do saved.restore; continue
-            let newLeaf ← instantiateMVars rhs
-            if newLeaf.containsFVar fid then
-              saved.restore; continue
-            let proof ← instantiateMVars (mkAppN c mvars)
-            hit? := some (newLeaf, proof)
-            break
-          catch _ =>
-            saved.restore
+              unless ok do saved.restore; continue
+              let mut allAssigned := true
+              for mv in mvars do
+                unless ← mv.mvarId!.isAssigned do
+                  allAssigned := false; break
+              unless allAssigned do saved.restore; continue
+              let newLeaf ← instantiateMVars rhs
+              let countFid (e : Expr) : Nat :=
+                let rec go (x : Expr) : Nat :=
+                  if !x.hasFVar then 0
+                  else match x with
+                    | .fvar f => if f == fid then 1 else 0
+                    | .app fn arg => go fn + go arg
+                    | .mdata _ b | .proj _ _ b => go b
+                    | .lam _ t b _ | .forallE _ t b _ => go t + go b
+                    | .letE _ t v b _ => go t + go v + go b
+                    | _ => 0
+                go e
+              if !(countFid newLeaf < countFid leaf) then
+                saved.restore; continue
+              let proof ← instantiateMVars (mkAppN c mvars)
+              hit? := some (newLeaf, proof)
+              break
+            catch _ =>
+              saved.restore
+          if hit?.isSome then break
         if hit?.isSome then break
-      if hit?.isSome then break
-    if let some (newLeaf, eqProof) := hit? then
-      rewrites := rewrites.push (leaf, newLeaf, eqProof)
-  if rewrites.isEmpty then return none
+      if let some (newLeaf, eqProof) := hit? then
+        rewrites := rewrites.push (leaf, newLeaf, eqProof)
+    if rewrites.isEmpty then return none
+    let mut curExpr := target
+    let mut curEq? : Option Expr := none
+    for (leaf, newLeaf, leafEq) in rewrites do
+      let leafTy ← inferType leaf
+      let stepRes? : Option (Expr × Expr) ← withLocalDeclD `x leafTy fun xVar => do
+        let body := replaceLeafDAG curExpr leaf xVar
+        if body == curExpr then return none
+        let motive ← mkLambdaFVars #[xVar] body
+        if ← isTypeCorrect motive then
+          let nextExpr := replaceLeafDAG curExpr leaf newLeaf
+          let stepEq ← mkCongrArg motive leafEq
+          let eqTy ← mkEq curExpr nextExpr
+          return some (nextExpr, mkApp2 (mkConst ``id [Level.zero]) eqTy stepEq)
+        return none
+      let stepRes? ← match stepRes? with
+        | some res => pure (some res)
+        | none =>
+          -- Rare dependent-occurrence fallback: single-pass `Simp.main` with full congr theorems.
+          let simpCtx ← Simp.mkContext
+            (config := { decide := false, zeta := false, beta := false, eta := false,
+                         iota := false, proj := false, singlePass := true, dsimp := false })
+            (congrTheorems := (← getSimpCongrTheorems))
+          let methods : Simp.Methods := {
+            pre := fun e => do
+              if e == leaf || e.consumeMData == leaf then
+                return .done { expr := newLeaf, proof? := some leafEq }
+              return .continue
+            dpre := fun e => return .done e }
+          let (res, _) ← Simp.main curExpr simpCtx (methods := methods)
+          if res.expr != curExpr then
+            if let some eqP := res.proof? then pure (some (res.expr, eqP))
+            else pure none
+          else pure none
+      if let some (nextExpr, stepEq) := stepRes? then
+        curExpr := nextExpr
+        curEq? ← match curEq? with
+          | none => pure (some stepEq)
+          | some prev => pure (some (← mkEqTrans prev stepEq))
+    let some finalEq := curEq? | return none
+    return some (curExpr, finalEq)
   let mut curExpr := expr
   let mut curEq? : Option Expr := none
-  for (leaf, newLeaf, leafEq) in rewrites do
-    let leafTy ← inferType leaf
-    let stepRes? : Option (Expr × Expr) ← withLocalDeclD `x leafTy fun xVar => do
-      let body := replaceLeafDAG curExpr leaf xVar
-      if body == curExpr then return none
-      let motive ← mkLambdaFVars #[xVar] body
-      if ← isTypeCorrect motive then
-        let nextExpr := replaceLeafDAG curExpr leaf newLeaf
-        let stepEq ← mkCongrArg motive leafEq
-        let eqTy ← mkEq curExpr nextExpr
-        return some (nextExpr, mkApp2 (mkConst ``id [Level.zero]) eqTy stepEq)
-      return none
-    let stepRes? ← match stepRes? with
-      | some res => pure (some res)
-      | none =>
-        -- Rare dependent-occurrence fallback: single-pass `Simp.main` with full congr theorems.
-        let simpCtx ← Simp.mkContext
-          (config := { decide := false, zeta := false, beta := false, eta := false,
-                       iota := false, proj := false, singlePass := true, dsimp := false })
-          (congrTheorems := (← getSimpCongrTheorems))
-        let methods : Simp.Methods := {
-          pre := fun e => do
-            if e == leaf || e.consumeMData == leaf then
-              return .done { expr := newLeaf, proof? := some leafEq }
-            return .continue
-          dpre := fun e => return .done e }
-        let (res, _) ← Simp.main curExpr simpCtx (methods := methods)
-        if res.expr != curExpr then
-          if let some eqP := res.proof? then pure (some (res.expr, eqP))
-          else pure none
-        else pure none
-    if let some (nextExpr, stepEq) := stepRes? then
-      curExpr := nextExpr
-      curEq? ← match curEq? with
-        | none => pure (some stepEq)
-        | some prev => pure (some (← mkEqTrans prev stepEq))
+  if let some (nextExpr, stepEq) ← rewriteClosedLeaves curExpr candidates then
+    curExpr := nextExpr
+    curEq? := some stepEq
+  -- Binder-aware pass: only runs when `@[cil_input_below]` subterms with loose bvars appeared.
+  if !binderMemFids.isEmpty then
+    let mut transportableFids : Std.HashSet FVarId := {}
+    for fid in binderMemFids do
+      if !(← getBelowForFid fid).isEmpty then
+        transportableFids := transportableFids.insert fid
+    if !transportableFids.isEmpty then
+      let hasBinderCand (sub : Expr) : Bool := Id.run do
+        let mut visited : Std.HashSet Expr := {}
+        let mut stack : Array Expr := #[sub]
+        while !stack.isEmpty do
+          let cur := stack.back!
+          stack := stack.pop
+          if !cur.hasFVar || visited.contains cur then continue
+          visited := visited.insert cur
+          let curC := cur.consumeMData
+          if curC.hasLooseBVars then
+            if let some nm := curC.getAppFn.constName? then
+              if lemmaMap.contains nm then
+                let fids := collectMemFVars curC
+                if fids.any (transportableFids.contains ·) then
+                  return true
+          match cur with
+          | .app fn arg => stack := stack.push fn |>.push arg
+          | .mdata _ b | .proj _ _ b => stack := stack.push b
+          | .lam _ t b _ | .forallE _ t b _ => stack := stack.push t |>.push b
+          | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
+          | _ => pure ()
+        return false
+      if let some (nextExpr, stepEq) ←
+          transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves curExpr then
+        curExpr := nextExpr
+        curEq? ← match curEq? with
+          | none => pure (some stepEq)
+          | some prev => pure (some (← mkEqTrans prev stepEq))
   let some finalEq := curEq? | return none
   return some (curExpr, finalEq)
 
@@ -7083,7 +7330,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           catch _ => pure none
         return (some (leaveBelowTy, leaveBelow), frameReadback?, frameConfined?)
       let (frameLeaveBelow?, frameReadback?, frameConfined?) ← findLeaveFrameFacts
-      let tagPropType (valType : Expr) (extraTags : Array (Name × DataValue) := #[]) : Expr :=
+      let tagAliasType (valType : Expr) (extraTags : Array (Name × DataValue) := #[]) : Expr :=
         let kv := extraTags.foldl (fun m (k, v) => m.insert k v)
           (KVMap.empty.insert walkTailAliasTag (.ofBool true))
         .mdata kv valType
@@ -7098,7 +7345,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         let g ← match existing? with
           | some d => g.tryClear d.fvarId
           | none => pure g
-        let g ← g.assert aliasName (tagPropType valType extraTags) valExpr
+        let g ← g.assert aliasName (tagAliasType valType extraTags) valExpr
         let (_, g) ← g.intro1P
         return g
       let defineAlias (g : MVarId) (aliasName : Name) (valType valExpr : Expr) :
@@ -7112,7 +7359,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
         let g ← match existing? with
           | some d => g.tryClear d.fvarId
           | none => pure g
-        let g ← g.define aliasName valType valExpr
+        let g ← g.define aliasName (tagAliasType valType) valExpr
         let (_, g) ← g.intro1P
         return g
       if let some (callDecl, _) := newestCall? then

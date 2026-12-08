@@ -576,22 +576,12 @@ open Lean in
 def walkTailCallIdxTag : Name := `cilWalkTailCallIdx
 
 open Lean in
-/-- Whether `decl` is a walk-tail alias exposed by `exposeWalkTailNames` so scanners do not
-    double-process aliases. Matches both `have`-bound `Prop` aliases tagged with `walkTailAliasTag`
-    and `let`-bound aliases such as `lastLocalMemory`. -/
+/-- Whether `decl` is a walk-tail alias exposed by `exposeWalkTailNames` so scanners and alias
+    refreshes recognize generated aliases without colliding with user `let` or `have` bindings. -/
 def isWalkTailAlias (decl : LocalDecl) : Bool :=
-  let hasTag := match decl.type with
-    | .mdata kv _ => kv.getBool walkTailAliasTag false
-    | _ => false
-  hasTag ||
-    (decl.isLet &&
-      (decl.userName == `lastCall || decl.userName == `walkBelow ||
-       decl.userName == `lastCallBelow || decl.userName == `walkHomes ||
-       decl.userName == `lastCallHomes || decl.userName == `lastCallGrown ||
-       decl.userName == `lastCallPost ||
-       decl.userName == `lastLocalMemory || decl.userName == `lastLocalWrite ||
-       decl.userName == `frameLeaveBelow || decl.userName == `frameReadback ||
-       decl.userName == `frameConfined))
+  match decl.type with
+  | .mdata kv _ => kv.getBool walkTailAliasTag false
+  | _ => false
 
 open Lean in
 /-- Extract the source `CallResult` local-context index recorded on a `lastCall` walk-tail alias,

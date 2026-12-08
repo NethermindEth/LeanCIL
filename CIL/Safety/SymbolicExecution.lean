@@ -214,7 +214,6 @@ private partial def simplifyFrameListExpr (e : Expr) : Expr :=
     let l' := simplifyFrameListExpr l
     let r' := simplifyFrameListExpr r
     if l'.isAppOfArity ``List.nil 1 then r'
-    else if r'.isAppOfArity ``List.nil 1 then l'
     else if let some #[elemTy, hd, tl] := argumentsOf? l' ``List.cons 3 then
       let u := match l'.getAppFn with | .const _ [u0] => u0 | _ => Level.zero
       mkApp3 (mkConst ``List.cons [u]) elemTy hd
@@ -225,7 +224,6 @@ private partial def simplifyFrameListExpr (e : Expr) : Expr :=
     let l' := simplifyFrameListExpr l
     let r' := simplifyFrameListExpr r
     if l'.isAppOfArity ``List.nil 1 then r'
-    else if r'.isAppOfArity ``List.nil 1 then l'
     else if let some #[cTy, hd, tl] := argumentsOf? l' ``List.cons 3 then
       let u := match l'.getAppFn with | .const _ [u0] => u0 | _ => Level.zero
       mkApp3 (mkConst ``List.cons [u]) cTy hd

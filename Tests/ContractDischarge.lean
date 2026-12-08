@@ -3301,8 +3301,11 @@ theorem cil_contract_call_refreshes_lastCall_aliases
   obtain ⟨h0, h1, entered, enter⟩ := kernelEntry.checked outRef x caller valid
   -- Walk up to the second call (`hStore` omitted so the walk stops right at `storeProductRef`).
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, hPure]
-  -- `cil_contract_call ... with` refreshes `lastCall*` immediately to the second call.
+  -- `cil_contract_call ... with` refreshes `lastCall*` immediately to the second call without
+  -- clearing a caller's own `let` binding that happens to share an alias name.
+  let lastCallPost : Nat := 37
   cil_contract_call hStore (outRef, x, x + 1#64) [found] with called2 out2 call2
+  have _ : lastCallPost = 37 := rfl
   have _ : CallResult storeProductContract
       [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] 2
       (outRef, x, x + 1#64) storedLocal_1 called2 out2 := lastCall
@@ -3350,5 +3353,69 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
   rfl
 
 #print axioms non_allocating_entry_normalizes_empty_frame_locals
+
+/-- `cil_normalize_frame` preserves a symbolic `xs ++ []` local list without introducing a
+    non-definitional rewrite. -/
+theorem cil_normalize_frame_preserves_symbolic_append_nil
+    (xs : List LocalSlot) (P : Frame → Prop)
+    (h : P ⟨0, xs ++ [], [], 0, []⟩) :
+    P ⟨0, xs ++ [], [], 0, []⟩ := by
+  cil_normalize_frame
+  exact h
+
+#print axioms cil_normalize_frame_preserves_symbolic_append_nil
+
+/-- `cil_transport_inputs` reaches `collectMemoryContext` when preservation is given via
+    `Confined []` or inside an `And` conjunction, even when the goal mentions only `entered`. -/
+theorem cil_transport_inputs_unpacks_confined_and_conjunction
+    (caller entered : Memory) (v : ArgumentView)
+    (old : v.reference.allocation < caller.nextIdentity)
+    (keepConfined : Confined [] caller entered)
+    (keepConj : MemoryBelow caller.nextIdentity caller entered ∧ True)
+    (P : CIL.W64 → Prop) (hp : P (v.word caller 0)) :
+    (let _ := keepConfined; P (v.word entered 0)) ∧
+    (let _ := keepConj; P (v.word entered 0)) := by
+  constructor
+  · clear keepConj
+    have _ := old
+    cil_transport_inputs
+    exact hp
+  · clear keepConfined
+    have _ := old
+    cil_transport_inputs
+    exact hp
+
+#print axioms cil_transport_inputs_unpacks_confined_and_conjunction
+
+/-- `cil_transport_inputs` traverses arguments of outer `@[cil_input_below]` applications so
+    nested reads at `entered` inside an outer read at `caller` (or `entered`) are transported. -/
+theorem cil_transport_inputs_rewrites_nested_argument_reads
+    (caller entered : Memory) (v : ArgumentView)
+    (old : v.reference.allocation < caller.nextIdentity)
+    (keep : MemoryBelow caller.nextIdentity caller entered) :
+    v.word caller (v.word entered 0).toNat = v.word caller (v.word caller 0).toNat ∧
+    v.word entered (v.word entered 0).toNat = v.word caller (v.word caller 0).toNat := by
+  have _ := old
+  have _ := keep
+  cil_transport_inputs
+  exact ⟨rfl, rfl⟩
+
+#print axioms cil_transport_inputs_rewrites_nested_argument_reads
+
+/-- `cil_transport_inputs` transports `@[cil_input_below]` terms referencing bound variables under
+    lambdas and universal quantifiers without letting bound variables escape. -/
+theorem cil_transport_inputs_rewrites_under_lambda_and_forall
+    (caller entered : Memory) (v : ArgumentView)
+    (old : v.reference.allocation < caller.nextIdentity)
+    (keep : MemoryBelow caller.nextIdentity caller entered)
+    (P : CIL.W64 → Prop) (hAll : ∀ i : Nat, P (v.word caller i)) :
+    (fun i : Nat => v.word entered i) = (fun i : Nat => v.word caller i) ∧
+    (∀ i : Nat, P (v.word entered i)) := by
+  have _ := old
+  have _ := keep
+  cil_transport_inputs
+  exact ⟨rfl, hAll⟩
+
+#print axioms cil_transport_inputs_rewrites_under_lambda_and_forall
 
 end Tests.ContractDischarge
