@@ -26,6 +26,52 @@ theorem leaveFrame_preserves_memory_below (frame : Frame) (memory : Memory) (wat
 
 #print axioms leaveFrame_preserves_memory_below
 
+/-- Frame teardown after `enterFrame` preserves every caller identity below `m.nextIdentity`. -/
+theorem leaveFrame_preserves_memory_below_of_enterFrame {body : CIL.Method} {args : List Value}
+    {m entered updated : Memory} {frame : Frame}
+    (enter : enterFrame body args m = .ok (frame, entered)) :
+    MemoryBelow m.nextIdentity updated (leaveFrame frame updated) :=
+  leaveFrame_preserves_memory_below frame updated m.nextIdentity fun id member =>
+    ((enterFrame_fresh _ _ _ _ _ enter).2 id member).1
+
+/-- An empty ownership list trivially satisfies any watermark freshness bound. -/
+theorem owned_fresh_nil (watermark : Nat) :
+    ∀ x ∈ ([] : List Nat), watermark ≤ x :=
+  fun _ member => nomatch member
+
+/-- Prepending a fresh allocation identity `id ≥ watermark` to a list of fresh identities
+    preserves freshness across the list. -/
+theorem owned_fresh_list_cons {id watermark : Nat} {ids : List Nat}
+    (headFresh : watermark ≤ id) (tailFresh : ∀ x ∈ ids, watermark ≤ x) :
+    ∀ x ∈ id :: ids, watermark ≤ x := by
+  intro x member
+  simp only [List.mem_cons] at member
+  rcases member with rfl | rest
+  · exact headFresh
+  · exact tailFresh x rest
+
+/-- Prepending a fresh allocation identity `id ≥ watermark` preserves frame-ownership freshness. -/
+theorem owned_fresh_cons {frame : Frame} {id watermark : Nat}
+    (headFresh : watermark ≤ id)
+    (tailFresh : ∀ x ∈ frame.owned, watermark ≤ x) :
+    ∀ x ∈ ({ frame with owned := id :: frame.owned } : Frame).owned, watermark ≤ x :=
+  owned_fresh_list_cons headFresh tailFresh
+
+/-- Teardown of a frame extended with a fresh allocation `id ≥ watermark` preserves memory below
+    `watermark`. -/
+theorem leaveFrame_cons_preserves_memory_below (frame : Frame) (memory : Memory)
+    (id watermark : Nat) (headFresh : watermark ≤ id)
+    (tailFresh : ∀ x ∈ frame.owned, watermark ≤ x) :
+    MemoryBelow watermark memory (leaveFrame { frame with owned := id :: frame.owned } memory) :=
+  leaveFrame_preserves_memory_below { frame with owned := id :: frame.owned } memory watermark
+    (owned_fresh_cons headFresh tailFresh)
+
+#print axioms leaveFrame_preserves_memory_below_of_enterFrame
+#print axioms owned_fresh_nil
+#print axioms owned_fresh_list_cons
+#print axioms owned_fresh_cons
+#print axioms leaveFrame_cons_preserves_memory_below
+
 /-- A call keeps caller memory if its body does: frame entry and teardown touch only fresh
     identities. -/
 theorem MemoryBelow.frame_round_trip {body : CIL.Method} {args : List Value}
@@ -34,8 +80,7 @@ theorem MemoryBelow.frame_round_trip {body : CIL.Method} {args : List Value}
     (inside : MemoryBelow m.nextIdentity entered updated) :
     MemoryBelow m.nextIdentity m (leaveFrame frame updated) :=
   ((enterFrame_preserves_caller_memory _ _ _ _ _ enter).trans inside).trans
-    (leaveFrame_preserves_memory_below frame updated _ fun id member =>
-      ((enterFrame_fresh _ _ _ _ _ enter).2 id member).1)
+    (leaveFrame_preserves_memory_below_of_enterFrame enter)
 
 #print axioms MemoryBelow.frame_round_trip
 

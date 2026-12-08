@@ -103,6 +103,67 @@ theorem ConstructStorage.after_construct_form {memory updated final : Memory}
     form final target = .ok target :=
   ((storage.confined_nil framed).nil_memoryBelow.form target old).trans formedTarget
 
+/-- Prepending a `newobj` temporary allocation to `frame.owned` preserves freshness above any
+    earlier watermark `watermark ≤ memory.nextIdentity`. -/
+theorem ConstructStorage.owned_fresh_cons {memory updated : Memory} {temporary : Reference}
+    {size watermark : Nat} {frame : Frame}
+    (storage : ConstructStorage memory updated temporary size)
+    (grown : watermark ≤ memory.nextIdentity)
+    (ownedFresh : ∀ id ∈ frame.owned, watermark ≤ id) :
+    ∀ id ∈ ({ frame with owned := temporary.allocation :: frame.owned } : Frame).owned,
+      watermark ≤ id :=
+  owned_fresh_list_cons (Nat.le_trans grown storage.fresh_le) ownedFresh
+
+/-- After a write of constructed bytes into a caller output `output` (already stepped via
+    `cil_contract_steps`), retiring the frame owning `temporary` and any other fresh allocations
+    yields confinement to `[(output, size)]` relative to `caller` and readback after
+    `leaveFrame`. -/
+theorem ConstructStorage.after_write_leaveFrame {caller memory updated final stored : Memory}
+    {temporary output : Reference} {size : Nat} {bytes : List (BitVec 8)} {frame : Frame}
+    (entryBelow : MemoryBelow caller.nextIdentity caller memory)
+    (entryGrows : caller.nextIdentity ≤ memory.nextIdentity)
+    (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final)
+    (written : write final output bytes 1 = .ok stored)
+    (old : output.allocation < caller.nextIdentity)
+    (sized : bytes.length = size)
+    (ownedFresh : ∀ id ∈ frame.owned, caller.nextIdentity ≤ id) :
+    Confined [(output, size)] caller
+      (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored) ∧
+    read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
+      output size 1 = .ok bytes := by
+  have entryConfined : Confined [] caller memory :=
+    Confined.of_memoryBelow entryBelow entryGrows
+  have beforeWrite : Confined [] caller final :=
+    entryConfined.trans (storage.confined_nil framed)
+  have confinedAll : Confined [(output, size)] caller stored :=
+    (beforeWrite.widen (fun _ h => nomatch h)).trans
+      (Confined.write written (by simp [sized]))
+  have allFresh := storage.owned_fresh_cons entryGrows ownedFresh
+  have confinedLeft := confinedAll.after_leaveFrame allFresh
+  have readStored : read stored output size 1 = .ok bytes := by
+    simpa only [sized] using write_readback _ _ _ _ _ written
+  have exitBelow := leaveFrame_preserves_memory_below
+    { frame with owned := temporary.allocation :: frame.owned } stored _ allFresh
+  exact ⟨confinedLeft, (exitBelow.read output old size 1).trans readStored⟩
+
+/-- Specialization of `ConstructStorage.after_write_leaveFrame` when construction starts directly
+    in `caller` memory (no intervening entry or local writes). -/
+theorem ConstructStorage.after_write_leaveFrame_self {memory updated final stored : Memory}
+    {temporary output : Reference} {size : Nat} {bytes : List (BitVec 8)} {frame : Frame}
+    (storage : ConstructStorage memory updated temporary size)
+    (framed : Confined [(temporary, size)] updated final)
+    (written : write final output bytes 1 = .ok stored)
+    (old : output.allocation < memory.nextIdentity)
+    (sized : bytes.length = size)
+    (ownedFresh : ∀ id ∈ frame.owned, memory.nextIdentity ≤ id) :
+    Confined [(output, size)] memory
+      (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored) ∧
+    read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
+      output size 1 = .ok bytes :=
+  storage.after_write_leaveFrame (MemoryBelow.refl memory.nextIdentity memory) (Nat.le_refl _)
+    framed written old sized ownedFresh
+
 /-- Store constructed bytes into a caller output and retire the frame owning `temporary` and
     any other fresh allocations: yields the write at `final`, output formation, confinement to
     `[(output, size)]`, and readback after `leaveFrame`. -/
@@ -125,25 +186,8 @@ theorem ConstructStorage.store_output {memory updated final : Memory}
   obtain ⟨stored, written⟩ :=
     write_succeeds (bytes := bytes) (by simpa only [sized] using readyFinal)
   have formedOut := access_reference_valid _ _ _ _ _ readyFinal
-  have confinedAll : Confined [(output, size)] memory stored :=
-    ((storage.confined_nil framed).widen (fun _ h => nomatch h)).trans
-      (Confined.write written (by simp [sized]))
-  have allFresh :
-      ∀ id ∈ ({ frame with owned := temporary.allocation :: frame.owned } : Frame).owned,
-        memory.nextIdentity ≤ id := by
-    intro id member
-    simp only [List.mem_cons] at member
-    rcases member with rfl | rest
-    · exact storage.fresh_le
-    · exact ownedFresh id rest
-  have confinedLeft := confinedAll.after_leaveFrame allFresh
-  have readStored : read stored output size 1 = .ok bytes := by
-    simpa only [sized] using write_readback _ _ _ _ _ written
-  have exitBelow := leaveFrame_preserves_memory_below
-    { frame with owned := temporary.allocation :: frame.owned } stored _ allFresh
-  have readLeft :
-      read (leaveFrame { frame with owned := temporary.allocation :: frame.owned } stored)
-      output size 1 = .ok bytes := (exitBelow.read output old size 1).trans readStored
+  have ⟨confinedLeft, readLeft⟩ :=
+    storage.after_write_leaveFrame_self framed written old sized ownedFresh
   exact ⟨stored, written, formedOut, confinedLeft, readLeft⟩
 
 #print axioms ConstructStorage.fresh_le
@@ -152,6 +196,9 @@ theorem ConstructStorage.store_output {memory updated final : Memory}
 #print axioms ConstructStorage.confined_nil
 #print axioms ConstructStorage.after_construct_access
 #print axioms ConstructStorage.after_construct_form
+#print axioms ConstructStorage.owned_fresh_cons
+#print axioms ConstructStorage.after_write_leaveFrame
+#print axioms ConstructStorage.after_write_leaveFrame_self
 #print axioms ConstructStorage.store_output
 
 /-- Compose a fetched constructor through its contract: it returns void, and the continuation

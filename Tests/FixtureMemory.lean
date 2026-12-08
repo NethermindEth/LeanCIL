@@ -223,4 +223,93 @@ theorem divZeroMethod_refuted_by_fixtureMemory :
 
 #print axioms divZeroMethod_refuted_by_fixtureMemory
 
+/-- Four distinct 512-byte static descriptors matching x64-v3/v4 lookup tables. -/
+private def largeStaticDescriptor (id : Nat) (fill : BitVec 8) :
+    CIL.StaticDescriptor := {
+  identity := id
+  field := {
+    owner := .atom "Test" "Tables" .classType
+    name := name!"T"
+    index := id
+    type := .primitive .byte }
+  alignment := 8
+  bytes := List.replicate 512 fill }
+
+private def largeStaticDescriptors : List CIL.StaticDescriptor :=
+  [ largeStaticDescriptor 100 0x11#8,
+    largeStaticDescriptor 101 0x22#8,
+    largeStaticDescriptor 102 0x33#8,
+    largeStaticDescriptor 103 0x44#8 ]
+
+/-- `staticWorld_of_empty`, `fixtureMemory_call`, and `bufferMemory_call` close `descriptorsFit`
+    and `StaticDescriptorsCompatible` over multiple 512-byte descriptors at default `maxRecDepth`
+    (no `set_option maxRecDepth` needed). -/
+theorem large_static_descriptors_default_depth :
+    StaticWorldValid largeStaticDescriptors (fixtureMemory 32 [sampleWord32]) ∧
+    FixtureCallable (fixtureMemory 32 [sampleWord32])
+      [fixtureView 32 0] [] largeStaticDescriptors ∧
+    FixtureCallable (bufferMemory (safetyBuffers sampleWord32))
+      [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] largeStaticDescriptors :=
+  ⟨staticWorld_of_empty _ largeStaticDescriptors,
+   fixtureMemory_call 32 [sampleWord32] [fixtureView 32 0] [] largeStaticDescriptors,
+   bufferMemory_call (safetyBuffers sampleWord32)
+     [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] largeStaticDescriptors⟩
+
+#print axioms large_static_descriptors_default_depth
+
+private def sparseSafetyBuffers : List FixtureBuffer :=
+  [ FixtureBuffer.sparse 40 [(0, 0x11#8), (31, 0x22#8)]
+      (alignment := 8) (viewStart := 8) (viewLength := 32) (writable := false),
+    { size := 32, alignment := 8, bytes := none, readable := false, writable := true } ]
+
+/-- `sparseBytes` and `FixtureBuffer.sparse` build sparse `(offset, byte)` fixtures without hand
+    `List.range` conversions, with exact length and readback lemmas. -/
+theorem sparseBytes_and_buffer_fixture :
+    let sparse32 := sparseBytes 32 [(0, 0xAA#8), (31, 0xBB#8)]
+    sparse32.length = 32 ∧
+    sparse32.getD 0 0 = 0xAA#8 ∧
+    sparse32.getD 15 0 = 0#8 ∧
+    sparse32.getD 31 0 = 0xBB#8 ∧
+    read (fixtureMemory 32 [sparse32]) (fixtureRef 0) 32 1 = .ok sparse32 ∧
+    FixtureCallable (bufferMemory sparseSafetyBuffers) [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩]
+      [sampleStatic] ∧
+    read (bufferMemory sparseSafetyBuffers) ⟨0, 8⟩ 32 8 =
+      .ok (sparseBytes 32 [(0, 0x11#8), (31, 0x22#8)]) := by
+  refine ⟨sparseBytes_length _ _, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · decide +kernel
+  · decide +kernel
+  · decide +kernel
+  · exact fixtureMemory_read_exact 32 _ 0 _ rfl (sparseBytes_length _ _)
+  · exact bufferMemory_call sparseSafetyBuffers [⟨⟨0, 8⟩, 32⟩] [⟨⟨1, 0⟩, 32⟩] [sampleStatic]
+  · exact bufferMemory_read_exact sparseSafetyBuffers 0 _ _ 8 rfl rfl (sparseBytes_length _ _)
+
+#print axioms sparseBytes_and_buffer_fixture
+
+-- Concrete `FixtureMemory` witnesses depend only on `[propext, Quot.sound]`,
+-- without `Classical.choice`.
+
+/--
+info: 'Tests.FixtureMemory.fixtureMemory_call_builds_bundle' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms fixtureMemory_call_builds_bundle
+
+/--
+info: 'Tests.FixtureMemory.bufferMemory_safety_fixture' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms bufferMemory_safety_fixture
+
+/--
+info: 'Tests.FixtureMemory.large_static_descriptors_default_depth' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms large_static_descriptors_default_depth
+
+/--
+info: 'Tests.FixtureMemory.sparseBytes_and_buffer_fixture' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs in
+#print axioms sparseBytes_and_buffer_fixture
+
 end Tests.FixtureMemory

@@ -2043,11 +2043,15 @@ private inductive HomeReadback where
 private def extractReadback? (conjuncts : Array (Expr × Expr))
     (after kindExpr homeRef : Expr) : MetaM (Option HomeReadback) := do
   let kindW ← whnf kindExpr
-  for (cProof, cType) in conjuncts do
-    let some (_, lhs, rhs) := cType.consumeMData.eq? | continue
+  for (rawProof, rawType) in conjuncts do
+    let some (_, lhs, _) := rawType.consumeMData.eq? | continue
     let some #[rMem, rRef, rWidth, _] := argumentsOf? lhs ``read 4 | continue
     unless (← memoryMatches rMem after) && (← withNewMCtxDepth (isDefEq rRef homeRef)) do
       continue
+    let (cType, cProof) ← match ← transportAllInputsFact rawProof rawType with
+      | some pair => pure pair
+      | none => pure (rawType, rawProof)
+    let some (_, _, rhs) := cType.consumeMData.eq? | continue
     let some #[_, _, bytesVal] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | continue
     if let (``CIL.LocalKind.aggregate, #[widthExpr]) := kindW.getAppFnArgs then
       let widthVal := mkProj ``Fin 0 (← whnf widthExpr)
@@ -2224,25 +2228,34 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
       let lhsC := lhs.consumeMData
       if let some #[_, vMem] := argumentsOf? lhsC `CIL.Safety.SpanView.validate 2 then
         if ← memoryMatches vMem after then
+          let (finalTy, finalPrf) ← match ← transportAllInputsFact cProof cType with
+            | some pair => pure pair
+            | none => pure (cType, cProof)
           let nm ← mkFreshUserName `cilOutputFact
-          replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+          replaceMainGoal [(← addFact (← getMainGoal) nm finalTy finalPrf).2]
       else if let some #[rMem, rRef, _, _] := argumentsOf? lhsC ``read 4 then
         if ← memoryMatches rMem after then
           let isPrivateHome ← privateHomeRefs.anyM fun hr =>
             withNewMCtxDepth (isDefEq hr rRef)
           unless isPrivateHome do
-            let (finalTy, finalPrf) ← match ← transportBelowFact before cProof cType with
+            let (finalTy, finalPrf) ← match ← transportAllInputsFact cProof cType with
               | some pair => pure pair
               | none => pure (cType, cProof)
             let nm ← mkFreshUserName `cilOutputFact
             replaceMainGoal [(← addFact (← getMainGoal) nm finalTy finalPrf).2]
       else if let some #[fMem, _] := argumentsOf? lhsC ``form 2 then
         if ← memoryMatches fMem after then
+          let (finalTy, finalPrf) ← match ← transportAllInputsFact cProof cType with
+            | some pair => pure pair
+            | none => pure (cType, cProof)
           let nm ← mkFreshUserName `cilOutputFact
-          replaceMainGoal [(← addFact (← getMainGoal) nm cType cProof).2]
+          replaceMainGoal [(← addFact (← getMainGoal) nm finalTy finalPrf).2]
       else if let some #[aMem, _, _, _, _] := argumentsOf? lhsC ``access 5 then
         if ← memoryMatches aMem after then
-          discard <| assertSnapshotFact scope `callAccess cProof
+          let (_, finalPrf) ← match ← transportAllInputsFact cProof cType with
+            | some pair => pure pair
+            | none => pure (cType, cProof)
+          discard <| assertSnapshotFact scope `callAccess finalPrf
   catch _ => savedPost.restore
   let producedMemory ← producedByWalk before
   -- External/caller-output calls do not carry `MemoryBelow` or `ValidCall` across
@@ -3403,6 +3416,7 @@ private def assertFrameConfined : TacticM Unit := do
       let confinedType ← instantiateMVars (← inferType confined)
       if ← withNewMCtxDepth (isDefEq target confinedType) then
         (← getMainGoal).assign confined
+        replaceMainGoal []
         return
       let alreadyPresent ← (← getLCtx).anyM fun decl => do
         if decl.isImplementationDetail then return false
@@ -4714,10 +4728,13 @@ elab_rules : tactic
       let callId := mkIdent (suffixedName idx "constructedCall")
       let keptId := mkIdent (suffixedName idx "kept")
       let rem ← Tactic.run cont do
+        let (initIdx, initMem?) ← withMainContext do
+          return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
         evalTactic (← `(tactic| (
           intro $tempId $allocId $finalId $outId $storageId $callId $keptId
           try dsimp only [Nat.reduceAdd, Prod.fst, Prod.snd])))
         carryFactsAcrossConstruct (some snap)
+        exposeWalkTailNames initIdx initMem? none
       setGoals (remaining ++ rem)
     else
       setGoals remaining

@@ -256,12 +256,15 @@ inaccessible names across stores and calls so the caller's `valid` hypothesis st
 (while `cil_contract_prepare_allocating` restates `world` at the entered memory). If a proof needs
 an entry-memory `world` or `homes` fact after a walk, bind it before stepping.
 
-At the end of a contract walk (plain or snapshot), two stable accessible `let` aliases are exposed
-when they do not collide with a user's own non-`let` hypothesis: `lastCall` names the newest
-`CallResult` introduced by the walk, and `walkBelow` names the longest cumulative `MemoryBelow`
-chain ending at the walk's final memory (preferring chains from caller entry memory, then the
-walk's starting memory). Snapshot walks also accept `with memory result evidence` to rename the
-earliest `CallResult` they compose.
+At the end of a contract walk (plain or snapshot), stable accessible aliases are exposed
+when they do not collide with a user's own non-alias hypothesis (`Prop` aliases are introduced as
+`have` hypotheses so `generalize ... at *` never traverses proof terms, while `lastLocalMemory` is
+a `let` alias): `lastCall` names the newest `CallResult`, `walkBelow` names the longest cumulative
+`MemoryBelow` chain ending at the walk's final memory (preferring chains from caller entry memory,
+then the walk's starting memory), and postcondition goals ending in `leaveFrame` after a caller
+output write also expose `frameLeaveBelow`, `frameReadback`, and `frameConfined`. Snapshot walks
+also accept `with memory result evidence` to rename the earliest `CallResult` they compose, while
+still transporting `@[cil_input_below]` input terms in the goal target back to caller memory.
 
 A restated fact replaces the fact it restates when that one is stated at a memory the walk
 introduced, the `storedLocal` of an earlier store: the hypothesis the new one shadows is cleared, so
@@ -512,19 +515,26 @@ The tactic has these variants:
 | `cil_contract_steps [facts] until continuation` | Tries `continuation` before each step, the initial goal included; stops when it closes the goal or no instruction can be stepped |
 | `cil_contract_steps (snapshots := snapshots) [facts]` | Also takes numeric local stores and loads ([snapshot walks](#walk-local-stores-and-loads-with-snapshots)); accepts optional `until continuation` and `with memory result evidence` |
 
-At the end of a walk that introduces calls or memory transitions, the tactic exposes stable `let`
-aliases (never shadowing user non-`let` hypotheses): `lastCall` aliases the newest `CallResult`,
+At the end of a walk that introduces calls or memory transitions (and after
+`cil_contract_call ... with` or `cil_contract_construct (snapshots := ..)`), the tactic exposes
+stable accessible aliases (never shadowing user hypotheses; `Prop` aliases are `have`-bound so
+`generalize ... at *` stays fast, while `lastLocalMemory` is `let`-bound, and `lastCall*`
+refreshes whenever a newer `CallResult` is in scope): `lastCall` aliases the newest `CallResult`,
 `walkBelow` aliases the cumulative `MemoryBelow` chain ending at the walk's final memory,
 `lastCallBelow` aliases the `MemoryBelow` chain ending at `lastCall`'s entry memory (synthesized
 from `EntryMemory` or `enterFrame` when zero stores precede `lastCall`, and available even when
-`lastCall` writes caller memory so `walkBelow` does not apply), and `walkHomes` aliases the carried
-`CompleteWritableHomes` at the walk's final memory or `lastCall`'s entry memory. When a composed
-call's postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk
-rewrites `output` to `e` in the active goal target on both pure (`after = before`) and
+`lastCall` writes caller memory so `walkBelow` does not apply), `walkHomes` aliases the carried
+`CompleteWritableHomes` at the walk's final memory or `lastCall`'s entry memory, `lastCallHomes`
+and `lastCallGrown` describe `lastCall`'s entry memory, `lastCallPost` transports `lastCall.post`
+back to caller memory via `@[cil_input_below]`, and postcondition goals containing `leaveFrame`
+after a caller output write expose `frameLeaveBelow`, `frameReadback`, and `frameConfined`. When a
+composed call's postcondition proves `output = e` (including tuple outputs and behind a `def`), the
+walk rewrites `output` to `e` in the active goal target on both pure (`after = before`) and
 memory-writing calls while keeping `called`, `output`, and `call` in context; when `after = before`
 also holds, it rewrites `after` to `before`. Walks using `with memory result evidence` leave
 `memory` and `result` unrewritten in the goal target so callers can destructure `evidence.post`
-directly.
+directly while still transporting `@[cil_input_below]` subterms in the remaining goal target back
+to caller memory.
 
 Fixed-fuel `cil_checked_steps` can reuse a matching invocation or certificate at its actual child
 budget; a proof at a larger budget does not justify a smaller one. Contract and existential-child
@@ -549,7 +559,7 @@ the call's facts by field. The other tactics add the binders listed.
 
 | Tactic | Goals before the continuation | Continuation also receives |
 | --- | --- | --- |
-| `cil_contract_call holds input at site [facts]` | The precondition, only if it does not discharge automatically from context and `facts` | |
+| `cil_contract_call holds input at site [facts]` (optional `with memory result evidence`) | The precondition, only if it does not discharge automatically from context and `facts` | With `with`, introduces `memory`, `result`, `evidence` and refreshes `lastCall*` aliases |
 | `cil_formed_call holds input at site [facts]` (`run_call_of_contract_formed`) | The precondition and the caller memory's `WellFormed` | The call's `FrameInvariants` from the caller's memory to the callee's final memory |
 | `cil_certified_call certified input [facts]` (`run_call_of_certified`) | The precondition | The callee's `InvocationCertificate` |
 | `cil_contract_certified_call holds input [facts]` (`run_call_of_contract_certified`) | The precondition, the caller memory's `WellFormed` and its static world | The callee's fuel and `InvocationCertificate` |
@@ -835,14 +845,18 @@ observation directly in the Lean kernel without adding axioms.
 
 For concrete safety fixtures and refutation witnesses over contracts with byref buffers and static
 worlds, [FixtureMemory](../CIL/Safety/FixtureMemory.lean) (`CIL.Safety.FixtureMemory`, re-exported
-by `import CIL`) provides three layers sharing `FixtureCallable`:
+by `import CIL`) provides three layers sharing `FixtureCallable`, using `decide +kernel` by default
+for descriptor and validity checks (elaborating large static tables at default `maxRecDepth`) and
+depending only on `[propext, Quot.sound]` without `Classical.choice`:
 `memoryOfAllocations`, `allocationsViewsValid`, `memoryOfAllocations_wellFormed`, `validCallCheck`,
 `validCall_of_check`, `staticWorld_of_empty`, and `memoryOfAllocations_call` prove `WellFormed`,
 `ValidCall`, and `StaticWorldValid` over arbitrary allocation and view lists;
-`FixtureBuffer` and `bufferMemory` (with `bufferMemory_wellFormed`, `bufferMemory_access`,
+`FixtureBuffer` and `bufferMemory` (with `sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`,
+`bufferMemory_wellFormed`, `bufferMemory_access`,
 `bufferMemory_read`, `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, and
 `cil_fixture_check`) configure per-buffer sizes, alignments, view offsets and lengths, read-only or
-write-only views, uninitialized outputs (`bytes := none`), and symbolic byte payloads; and
+write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
+symbolic byte payloads; and
 `fixtureRef`, `fixtureView`, `fixtureMemory`, `fixtureMemory_wellFormed`, `fixtureMemory_access`,
 `fixtureMemory_read`, `fixtureMemory_read_exact`, `fixtureMemory_validCall`,
 `fixtureMemory_staticWorld`, `fixtureMemory_staticWorld_compatible`, and `fixtureMemory_call`
@@ -1150,7 +1164,12 @@ kept all older memory. The continuation also gets the constructor's invocation, 
 memory's `WellFormed`, static-world preservation, catalog agreement, `Confined` and `post`. No
 invocation, step or `loadLocal` equation is stated. `ConstructStorage.confined` moves `Confined`
 back to the memory before `newobj`; `Confined.forget_fresh` then drops the storage, which the
-caller's frame owns and expires on return.
+caller's frame owns and expires on return. When retiring a frame that owns a construct temporary
+after writing to a caller output, `ConstructStorage.after_write_leaveFrame`,
+`ConstructStorage.after_write_leaveFrame_self`, `ConstructStorage.owned_fresh_cons`,
+`Confined.write_after_below_leaveFrame`, `leaveFrame_preserves_memory_below_of_enterFrame`, and
+`leaveFrame_cons_preserves_memory_below` close the frame-exit confinement and readback directly
+(and `cil_contract_steps` exposes them as `frameLeaveBelow`, `frameReadback`, and `frameConfined`).
 
 Because `newobj` zeroes the storage, a field the constructor leaves unassigned reads back as
 zero instead of as an uninitialized read, so the readback is still full width. A contract may

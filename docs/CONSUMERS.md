@@ -1136,13 +1136,17 @@ boilerplate and name clashes:
   discharge 32-byte and arbitrary-width aggregate `stobj` stores (including `numberBytes` and
   `sequentialWordBytes` payloads from `cil_contract_construct`) into valid caller outputs,
   resolve local slots directly on folded `bind_entry` frames after `cil_contract_call`,
+  normalize empty entry frame local lists (`Frame.locals := []`) via `cil_normalize_frame`,
   continue across empty-footprint calls without local homes, rewrite pure-call `after = before`
   and output-fixing `output = e` postconditions (including on memory-writing calls, tuple outputs,
   and behind a `def`) in the active goal target while keeping `called`, `output`, and `call` in
-  context, transport callee postcondition inputs evaluated at entered memory back to caller memory
-  automatically for `ArgumentView.bytes`, `ArgumentView.word`, and any consumer lemma marked
-  `@[cil_input_below]` (with `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`,
-  `ValidCall.input_snapshot_after_below`, and the standalone `cil_transport_inputs` tactic), and
+  context, prefer caller `ValidCall` over post-entry `localValid` when preparing slice loads,
+  transport registered `@[cil_input_below]` terms (alongside `ArgumentView.bytes` and
+  `ArgumentView.word`) back to caller memory across call outputs, non-snapshot call facts,
+  private-home snapshot readbacks, `with` walks, `ite` branch guards, `frameReadback`, and
+  remaining goal targets (using DAG-memoized rewriting in `cil_transport_inputs`, plus
+  `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`, and
+  `ValidCall.input_snapshot_after_below`), and
   substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
   `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
@@ -1151,7 +1155,11 @@ boilerplate and name clashes:
   untouched; `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
   `cil_contract_steps (snapshots := ..)` carry `LocalSnapshots`, `LoopFrame.homes`,
   `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access across a hand
-  `enterFrame` and `newobj`.
+  `enterFrame` and `newobj`, and `ConstructStorage.after_write_leaveFrame`,
+  `ConstructStorage.after_write_leaveFrame_self`, `ConstructStorage.owned_fresh_cons`,
+  `Confined.write_after_below_leaveFrame`, `leaveFrame_preserves_memory_below_of_enterFrame`,
+  `owned_fresh_nil`, `owned_fresh_list_cons`, `owned_fresh_cons`, and
+  `leaveFrame_cons_preserves_memory_below` retire frames that own construct temporaries.
 - **Upgrading existing consumer proofs**: Because `cil_contract_construct` closes derivable
   `wellFormed` and storage `precondition` goals automatically, remove explicit
   `case wellFormed =>` and storage-only `case precondition =>` blocks that follow it (otherwise
@@ -1164,7 +1172,11 @@ boilerplate and name clashes:
   and `AccessBelow` restate under their original names at each later memory (and
   `cil_contract_prepare_allocating` restates `world` at the entered memory). Extract any
   entry-memory `world` or `homes` facts needed after stepping before running the walk. Both plain
-  and snapshot walks expose stable accessible `let` aliases: `lastCall` (the newest `CallResult`),
+  and snapshot walks (as well as `cil_contract_call ... with called output call` and
+  `cil_contract_construct (snapshots := ..)`) expose stable accessible aliases — `have`-bound for
+  `Prop` aliases so `generalize ... at *` never traverses proof terms, and `let`-bound for
+  `lastLocalMemory` — and refresh `lastCall*` whenever a newer `CallResult` enters context:
+  `lastCall` (the newest `CallResult`),
   `walkBelow` (the cumulative `MemoryBelow` chain ending at the walk's final memory),
   `lastCallBelow` (the `MemoryBelow` chain ending at `lastCall`'s entry memory, synthesized from
   `EntryMemory` or `enterFrame` even when zero stores precede `lastCall` and exposed even when
@@ -1173,17 +1185,25 @@ boilerplate and name clashes:
   `CompleteWritableHomes` at `lastCall`'s entry memory, paired with `CompleteWritableHomes.lower_le_nextIdentity`
   and `WritableHomes.lower_le_nextIdentity`), `lastCallGrown` (`caller.nextIdentity ≤ lastCallEntry.nextIdentity`),
   `lastCallPost` (exposed when `lastCall.post` was transported from entered memory to caller memory
-  via `@[cil_input_below]`), and `lastLocalMemory` / `lastLocalWrite` (the newest snapshot
+  via `@[cil_input_below]`), `lastLocalMemory` / `lastLocalWrite` (the newest snapshot
   local-store memory and write fact from the walk, avoiding dependence on numbered `storedLocal_N`
-  / `localWrite_N` names). Snapshot walks accept `with memory result evidence` to name their
-  earliest composed call.
+  / `localWrite_N` names), and on postcondition goals ending in `leaveFrame` after a caller-output
+  write (including after `ConstructStorage`), `frameLeaveBelow` (`MemoryBelow`), `frameReadback`
+  (output `read` transported across `leaveFrame` and `@[cil_input_below]`), and `frameConfined`
+  (`Confined [(outRef, width)] caller (leaveFrame ...)`). Snapshot walks accept
+  `with memory result evidence` to name their earliest composed call, and `cil_contract_call`
+  accepts `with memory result evidence` to introduce the continuation and refresh `lastCall*`.
 - **Concrete safety and refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by
-  `import CIL`) provides three layers sharing `FixtureCallable`: arbitrary allocation/view lists
+  `import CIL`) provides three layers sharing `FixtureCallable`, using `decide +kernel` by default
+  for `descriptorsFit`, `StaticDescriptorsCompatible`, `validCallCheck`, and `allocationsViewsValid`
+  (so large static descriptor tables elaborate at default `maxRecDepth`) and depending only on
+  `[propext, Quot.sound]` without `Classical.choice`: arbitrary allocation/view lists
   with decidable `WellFormed` and `ValidCall` checks (`memoryOfAllocations`, `allocationsViewsValid`,
   `memoryOfAllocations_wellFormed`, `validCallCheck`, `validCall_of_check`, `staticWorld_of_empty`,
   `memoryOfAllocations_call`), per-buffer `FixtureBuffer` and `bufferMemory` supporting per-buffer
   size, alignment, view offset/length (such as a 32-byte view inside a 40-byte alignment-8
-  allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), and symbolic
+  allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), sparse
+  `(offset, byte)` layouts (`sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`), and symbolic
   payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
   `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`),
   and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
