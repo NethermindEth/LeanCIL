@@ -105,6 +105,7 @@ import Tests.ProfileContract
 import Tests.ProfileEmbedding
 import Tests.PublicProofSurface
 import Tests.ReadOnlyArrayReferences
+import Tests.ReadOnlySpanField
 import Tests.ReferenceArrays
 import Tests.ReferenceTests
 import Tests.RegionRun

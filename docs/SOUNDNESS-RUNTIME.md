@@ -674,6 +674,23 @@ Correspondence to
 [CoreCLR layout](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/classlayoutinfo.cpp)
 is assumed; runtime probes and kernel layout bounds supply different kinds of evidence.
 
+## Span fields in ref structs
+
+A stack-only struct containing a span requires typed field storage.
+The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
+Each instantiation of a generic owner is therefore a separate blocker.
+For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
+The extractor rejects these layouts.
+
+The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
+Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
+`ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
+Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
+Assignment and copy compare frame storage labels, so they assume the field is reserved for the innermost frame, as the interpreter creates every frame-owned allocation.
+A suspended frame that owns no storage shares its label with its callee, so a field reserved for it would accept the callee's buffer and only the load would reject it ([#748](https://github.com/NethermindEth/LeanCIL/issues/748)).
+Ordinary byte operations cannot read or overwrite the home.
+Mapping CLI field tokens and struct locals to these homes remains open.
+
 ## Value tuples
 
 Only the exact supported `System.ValueTuple<T1,T2>` identity with two equal-width primitive integer
