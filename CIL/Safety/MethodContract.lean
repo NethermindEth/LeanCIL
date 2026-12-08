@@ -2644,6 +2644,34 @@ private partial def replaceLeafDAG (root leaf repl : Expr) : Expr :=
   (go root {}).1
 
 open Lean in
+/-- Count occurrences of free variable `fid` in `root`, memoized per distinct `Expr` subexpression
+    so DAG-shared terms (such as deep repeated additions in offsets) are visited in O(|DAG|) time.
+    Returns `(count, updatedMemo)` so consecutive queries over related terms share cached counts. -/
+private partial def countFVarOccurrencesDAG (fid : FVarId) (root : Expr)
+    (memo : Std.HashMap Expr Nat := {}) : Nat × Std.HashMap Expr Nat :=
+  if !root.hasFVar then (0, memo)
+  else if let some cached := memo[root]? then (cached, memo)
+  else
+    let (count, memo) := match root with
+      | .fvar f => (if f == fid then 1 else 0, memo)
+      | .app fn arg =>
+        let (c1, memo) := countFVarOccurrencesDAG fid fn memo
+        let (c2, memo) := countFVarOccurrencesDAG fid arg memo
+        (c1 + c2, memo)
+      | .mdata _ b | .proj _ _ b => countFVarOccurrencesDAG fid b memo
+      | .lam _ t b _ | .forallE _ t b _ =>
+        let (c1, memo) := countFVarOccurrencesDAG fid t memo
+        let (c2, memo) := countFVarOccurrencesDAG fid b memo
+        (c1 + c2, memo)
+      | .letE _ t v b _ =>
+        let (c1, memo) := countFVarOccurrencesDAG fid t memo
+        let (c2, memo) := countFVarOccurrencesDAG fid v memo
+        let (c3, memo) := countFVarOccurrencesDAG fid b memo
+        (c1 + c2 + c3, memo)
+      | _ => (0, memo)
+    (count, memo.insert root count)
+
+open Lean in
 /-- Whether a hypothesis type `dt` (recursing through `And` conjunctions) names any `FVarId` in
     `candidateFids` as the destination of a memory transition that `collectMemoryContext` can use
     to derive preservation, including `CIL` bundles with `setup`/`entryMemory` fields. -/
@@ -3066,18 +3094,9 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
                   allAssigned := false; break
               unless allAssigned do saved.restore; continue
               let newLeaf ← instantiateMVars rhs
-              let countFid (e : Expr) : Nat :=
-                let rec go (x : Expr) : Nat :=
-                  if !x.hasFVar then 0
-                  else match x with
-                    | .fvar f => if f == fid then 1 else 0
-                    | .app fn arg => go fn + go arg
-                    | .mdata _ b | .proj _ _ b => go b
-                    | .lam _ t b _ | .forallE _ t b _ => go t + go b
-                    | .letE _ t v b _ => go t + go v + go b
-                    | _ => 0
-                go e
-              if !(countFid newLeaf < countFid leaf) then
+              let (newCount, countMemo) := countFVarOccurrencesDAG fid newLeaf
+              let (oldCount, _) := countFVarOccurrencesDAG fid leaf countMemo
+              unless newCount < oldCount do
                 saved.restore; continue
               let proof ← instantiateMVars (mkAppN c mvars)
               hit? := some (newLeaf, proof)

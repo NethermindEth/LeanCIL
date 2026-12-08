@@ -3450,4 +3450,26 @@ theorem cil_transport_inputs_unpacks_cil_entry_bundle
 
 #print axioms cil_transport_inputs_unpacks_cil_entry_bundle
 
+/-- Elaborates to a depth-22 DAG-shared `Nat.add` expression (23 distinct nodes, 2^22 tree leaves)
+    to guard against unmemoized `Expr` traversals in `cil_transport_inputs`. -/
+local elab "deepSharedOffset " x:ident : term => open Lean Elab Term in do
+  let mut expr ← elabTerm x (some (mkConst ``Nat))
+  for _ in [:22] do
+    expr ← Meta.mkAppM ``Nat.add #[expr, expr]
+  return expr
+
+/-- `cil_transport_inputs` memoizes free-variable occurrence counts per distinct `Expr` node so
+    transporting a read with a depth-22 DAG-shared offset completes within default heartbeats. -/
+theorem cil_transport_inputs_shared_deep_offset_fast
+    (caller entered : Memory) (v : ArgumentView) (n : Nat)
+    (old : v.reference.allocation < caller.nextIdentity)
+    (keep : MemoryBelow caller.nextIdentity caller entered) :
+    v.word entered (deepSharedOffset n) = v.word caller (deepSharedOffset n) := by
+  have _ := old
+  have _ := keep
+  cil_transport_inputs
+  rfl
+
+#print axioms cil_transport_inputs_shared_deep_offset_fast
+
 end Tests.ContractDischarge
