@@ -3387,35 +3387,67 @@ theorem cil_transport_inputs_unpacks_confined_and_conjunction
 
 #print axioms cil_transport_inputs_unpacks_confined_and_conjunction
 
-/-- `cil_transport_inputs` traverses arguments of outer `@[cil_input_below]` applications so
-    nested reads at `entered` inside an outer read at `caller` (or `entered`) are transported. -/
+/-- `cil_transport_inputs` traverses arguments of outer `@[cil_input_below]` applications in
+    reverse postorder so enclosing reads precede any shared inner read (even when the inner read
+    also appears standalone in a later conjunct). -/
 theorem cil_transport_inputs_rewrites_nested_argument_reads
     (caller entered : Memory) (v : ArgumentView)
     (old : v.reference.allocation < caller.nextIdentity)
     (keep : MemoryBelow caller.nextIdentity caller entered) :
     v.word caller (v.word entered 0).toNat = v.word caller (v.word caller 0).toNat ∧
-    v.word entered (v.word entered 0).toNat = v.word caller (v.word caller 0).toNat := by
+    v.word entered (v.word entered 0).toNat = v.word caller (v.word caller 0).toNat ∧
+    v.word entered 0 = v.word caller 0 := by
   have _ := old
   have _ := keep
   cil_transport_inputs
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 #print axioms cil_transport_inputs_rewrites_nested_argument_reads
 
 /-- `cil_transport_inputs` transports `@[cil_input_below]` terms referencing bound variables under
-    lambdas and universal quantifiers without letting bound variables escape. -/
+    lambdas, universal quantifiers, and dependent quantifier domains (abstracting the closed reader
+    throughout the quantifier so dependent body types stay well-typed). -/
 theorem cil_transport_inputs_rewrites_under_lambda_and_forall
     (caller entered : Memory) (v : ArgumentView)
     (old : v.reference.allocation < caller.nextIdentity)
     (keep : MemoryBelow caller.nextIdentity caller entered)
-    (P : CIL.W64 → Prop) (hAll : ∀ i : Nat, P (v.word caller i)) :
+    (bound : (Nat → CIL.W64) → Nat)
+    (P : CIL.W64 → Prop) (Q : Nat → Prop)
+    (hAll : ∀ i : Nat, P (v.word caller i))
+    (hDep : ∀ x : Fin (bound (fun i => v.word caller i)), Q x.val) :
     (fun i : Nat => v.word entered i) = (fun i : Nat => v.word caller i) ∧
-    (∀ i : Nat, P (v.word entered i)) := by
+    (∀ i : Nat, P (v.word entered i)) ∧
+    (∀ x : Fin (bound (fun i => v.word entered i)), Q x.val) := by
   have _ := old
   have _ := keep
   cil_transport_inputs
-  exact ⟨rfl, hAll⟩
+  exact ⟨rfl, hAll, hDep⟩
 
 #print axioms cil_transport_inputs_rewrites_under_lambda_and_forall
+
+end Tests.ContractDischarge
+
+/-- One-field `CIL.Safety` structure carrying `entryMemory` (non-private so its root namespace is
+    `CIL`, exercising the `CIL`-namespace entry-bundle pre-check). -/
+structure CIL.Safety.EntryBundleTest (caller entered : CIL.Safety.Memory) : Prop where
+  entryMemory : CIL.Safety.EntryMemory caller entered
+
+namespace Tests.ContractDischarge
+open CIL.Safety
+
+/-- `cil_transport_inputs` allows `CIL`-namespace entry bundles with an `entryMemory` or `setup`
+    field to reach `collectMemoryContext`. -/
+theorem cil_transport_inputs_unpacks_cil_entry_bundle
+    (caller entered : Memory) (v : ArgumentView)
+    (old : v.reference.allocation < caller.nextIdentity)
+    (bundle : CIL.Safety.EntryBundleTest caller entered)
+    (P : CIL.W64 → Prop) (hp : P (v.word caller 0)) :
+    P (v.word entered 0) := by
+  have _ := old
+  have _ := bundle
+  cil_transport_inputs
+  exact hp
+
+#print axioms cil_transport_inputs_unpacks_cil_entry_bundle
 
 end Tests.ContractDischarge

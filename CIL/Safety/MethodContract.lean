@@ -2646,17 +2646,17 @@ private partial def replaceLeafDAG (root leaf repl : Expr) : Expr :=
 open Lean in
 /-- Whether a hypothesis type `dt` (recursing through `And` conjunctions) names any `FVarId` in
     `candidateFids` as the destination of a memory transition that `collectMemoryContext` can use
-    to derive preservation. -/
-private partial def hasMemoryTransitionTarget (candidateFids : Std.HashSet FVarId)
-    (candFidArr : Array FVarId) (dt : Expr) : Bool :=
+    to derive preservation, including `CIL` bundles with `setup`/`entryMemory` fields. -/
+private partial def hasMemoryTransitionTarget (env : Environment)
+    (candidateFids : Std.HashSet FVarId) (candFidArr : Array FVarId) (dt : Expr) : Bool :=
   let dt := dt.consumeMData
   let hitTarget (m : Expr) : Bool :=
     match m.consumeMData with
     | .fvar fid => candidateFids.contains fid
     | _ => false
   if let some #[a, b] := argumentsOf? dt ``And 2 then
-    hasMemoryTransitionTarget candidateFids candFidArr a ||
-      hasMemoryTransitionTarget candidateFids candFidArr b
+    hasMemoryTransitionTarget env candidateFids candFidArr a ||
+      hasMemoryTransitionTarget env candidateFids candFidArr b
   else if let some #[_, _, dst] := argumentsOf? dt ``MemoryBelow 3 then
     hitTarget dst
   else if let some #[_, dst] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
@@ -2680,8 +2680,12 @@ private partial def hasMemoryTransitionTarget (candidateFids : Std.HashSet FVarI
       candFidArr.any (fun fid => rhs.containsFVar fid)
     else false
   else if let .const structName _ := dt.getAppFn then
-    if structName.getRoot != `CIL && structName != ``Eq && structName != ``And then
-      candFidArr.any (fun fid => dt.containsFVar fid)
+    if structName != ``Eq && structName != ``And &&
+        candFidArr.any (fun fid => dt.containsFVar fid) then
+      if structName.getRoot != `CIL then true
+      else match getStructureInfo? env structName with
+        | some info => info.fieldNames.contains `setup || info.fieldNames.contains `entryMemory
+        | none => false
     else false
   else false
 
@@ -2745,6 +2749,26 @@ private partial def transportInputsUnderBinders
     if !(← isProp e) then return none
     let mut curForall := e
     let mut curForallEq? : Option Expr := none
+    if body.hasLooseBVars && hasBinderCand ty then
+      let readers ← IO.mkRef (#[] : Array Expr)
+      ty.forEach' fun sub => do
+        unless hasBinderCand sub do return false
+        if !sub.hasLooseBVars && (sub.isLambda || sub.isForall || sub.isLet) then
+          readers.modify (·.push sub)
+          return false
+        return true
+      for reader in ← readers.get do
+        let some (reader', eqReader) ←
+            transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves reader
+          | continue
+        let motive ← withLocalDeclD `reader (← inferType reader) fun x =>
+          mkLambdaFVars #[x] (replaceLeafDAG curForall reader x)
+        unless ← isTypeCorrect motive do continue
+        let stepEq ← mkCongrArg motive eqReader
+        curForall := replaceLeafDAG curForall reader reader'
+        curForallEq? ← match curForallEq? with
+          | none => pure (some stepEq)
+          | some prev => pure (some (← mkEqTrans prev stepEq))
     if !body.hasLooseBVars && hasBinderCand ty then
       if let some (ty', eqTy) ←
           transportInputsUnderBinders hasBinderCand collectLeaves rewriteClosedLeaves ty then
@@ -2875,49 +2899,48 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
       | _ => pure ()
     return found
-  -- Single O(|DAG|) pass collecting distinct closed `@[cil_input_below]` leaves (including nested
-  -- ones inside outer arguments) and recording any memory fvars appearing under binders.
+  -- Single O(|DAG|) pass collecting distinct closed `@[cil_input_below]` leaves in reverse
+  -- postorder (so every enclosing read precedes any shared inner read) and recording memory fvars
+  -- appearing under binders.
   let collectLeaves (root : Expr) : Array (Expr × Array FVarId) × Array FVarId := Id.run do
     let mut visited : Std.HashSet Expr := {}
     let mut leafSeen : Std.HashSet Expr := {}
     let mut out : Array (Expr × Array FVarId) := #[]
     let mut binderFids : Array FVarId := #[]
-    let mut stack : Array Expr := #[root]
+    let mut stack := #[(root, false)]
     while !stack.isEmpty do
-      let cur := stack.back!
+      let (cur, exiting) := stack.back!
       stack := stack.pop
-      if !cur.hasFVar || visited.contains cur then continue
-      visited := visited.insert cur
+      if !exiting then
+        if !cur.hasFVar || visited.contains cur then continue
+        visited := visited.insert cur
+        stack := stack.push (cur, true)
+        match cur with
+        | .app fn arg => stack := stack.push (fn, false) |>.push (arg, false)
+        | .mdata _ b | .proj _ _ b => stack := stack.push (b, false)
+        | .lam _ t b _ | .forallE _ t b _ => stack := stack.push (t, false) |>.push (b, false)
+        | .letE _ t v b _ => stack := stack.push (t, false) |>.push (v, false) |>.push (b, false)
+        | _ => pure ()
+        continue
       let curC := cur.consumeMData
-      let isHeadCand := match curC.getAppFn.constName? with
-        | some nm => lemmaMap.contains nm
-        | none => false
-      if isHeadCand then
-        let fids := collectMemFVars curC
-        if !fids.isEmpty then
-          if !curC.hasLooseBVars then
-            if !leafSeen.contains curC then
-              leafSeen := leafSeen.insert curC
-              out := out.push (curC, fids)
-          else
-            for fid in fids do
-              if !binderFids.contains fid then
-                binderFids := binderFids.push fid
-      -- Always traverse arguments and bodies so nested reads inside an outer candidate (e.g.
-      -- `v.word caller (v.word entered 0).toNat`) are visited as well.
-      match cur with
-      | .app fn arg => stack := stack.push fn |>.push arg
-      | .mdata _ b | .proj _ _ b => stack := stack.push b
-      | .lam _ t b _ | .forallE _ t b _ => stack := stack.push t |>.push b
-      | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
-      | _ => pure ()
-    return (out, binderFids)
+      let some name := curC.getAppFn.constName? | continue
+      unless lemmaMap.contains name do continue
+      let fids := collectMemFVars curC
+      if fids.isEmpty then continue
+      if curC.hasLooseBVars then
+        for fid in fids do
+          unless binderFids.contains fid do binderFids := binderFids.push fid
+      else if !leafSeen.contains curC then
+        leafSeen := leafSeen.insert curC
+        out := out.push (curC, fids)
+    -- Reverse postorder puts each enclosing read before every read it contains.
+    return (out.reverse, binderFids)
   let (candidates, binderMemFids) := collectLeaves expr
   if candidates.isEmpty && binderMemFids.isEmpty then return none
   -- O(|lctx|) pre-check: skip `collectMemoryContext` when no candidate memory is the destination
   -- of a transition (`MemoryBelow`, `EntryMemory`, `LoopFrame`, `ConstructStorage`, `CallResult`,
-  -- `Confined`, `FrameInvariants`, `enterFrame`, `write`, `MethodContract.pre`, or user struct),
-  -- recursing through `And` conjunctions so bundled hypotheses reach `collectMemoryContext`.
+  -- `Confined`, `FrameInvariants`, `enterFrame`, `write`, `MethodContract.pre`, entry bundle, or
+  -- user struct), recursing through `And` conjunctions so bundled hypotheses reach the collector.
   let mut candidateFids : Std.HashSet FVarId := {}
   for (_, fids) in candidates do
     for fid in fids do
@@ -2928,7 +2951,7 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
   let mut anyTransitionTarget := false
   for decl in lctx do
     if decl.isImplementationDetail || isWalkTailAlias decl then continue
-    if hasMemoryTransitionTarget candidateFids candFidArr decl.type then
+    if hasMemoryTransitionTarget env candidateFids candFidArr decl.type then
       anyTransitionTarget := true
       break
   unless anyTransitionTarget do return none
