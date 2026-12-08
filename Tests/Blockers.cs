@@ -121,6 +121,15 @@ public readonly ref struct DigitState
     public byte Last() => Digits[Start + Count - 1];
 }
 
+public readonly ref struct State<T> where T : unmanaged
+{
+    public readonly System.ReadOnlySpan<T> Digits;
+
+    public State(System.ReadOnlySpan<T> digits) => Digits = digits;
+
+    public T First() => Digits[0];
+}
+
 public static class SpanFields
 {
     public static byte ReadAfterWrite(byte[] digits, byte replacement)
@@ -129,6 +138,10 @@ public static class SpanFields
         digits[digits.Length - 1] = replacement;
         return state.Last();
     }
+
+    public static byte FirstByte(byte[] digits) => new State<byte>(digits).First();
+
+    public static int FirstInt(int[] digits) => new State<int>(digits).First();
 }
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
@@ -143,24 +156,41 @@ if (readAfterWrite([0, 1, 2], 57) != 57)
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
 var spanReport = Path.Combine(directory, "span-field-report.json");
-const string spanReader = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)";
 const string digitsField = "System.ReadOnlySpan`1<System.Byte> DigitState::Digits";
+const string byteStateField = "System.ReadOnlySpan`1<System.Byte> State`1<System.Byte>::Digits";
+const string intStateField = "System.ReadOnlySpan`1<System.Int32> State`1<System.Int32>::Digits";
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
-    entries = new[] { new { signature = spanReader, profile = "scalar" } }
+    entries = new[]
+    {
+        new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
+        new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
+        new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" }
+    }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
-var spanBlocker = spanResult.GetProperty("blockers").EnumerateArray().Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Unsupported span field: " + digitsField);
-var fieldInstructions = spanBlocker.GetProperty("sites").EnumerateArray()
+var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
+JsonElement SpanBlocker(string field) => spanBlockers.Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported span field: " + field);
+var fieldInstructions = SpanBlocker(digitsField).GetProperty("sites").EnumerateArray()
     .Where(site => site.TryGetProperty("instruction", out _))
     .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 1 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
     !fieldInstructions.Any(instruction => instruction.EndsWith("stfld " + digitsField, StringComparison.Ordinal)) ||
     !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
 {
     throw new InvalidOperationException("The span field must be identified at its constructor and reader.");
+}
+
+// Each closed instantiation of a generic owner is its own blocker, named by its substituted field type.
+var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
+bool Reaches(int entry, string field) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
+    .Any(id => id.GetString() == SpanBlocker(field).GetProperty("id").GetString());
+var ownBlockers = Reaches(1, byteStateField) && Reaches(2, intStateField);
+if (!ownBlockers || Reaches(1, intStateField) || Reaches(2, byteStateField))
+{
+    throw new InvalidOperationException("Each closed span field owner must be reported by the entry that reads it.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

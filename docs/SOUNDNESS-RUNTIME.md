@@ -677,7 +677,8 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 ## Span fields in ref structs
 
 A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its declaring type and name when a supported span occurs in a ref struct.
+The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
+Each instantiation of a generic owner is therefore a separate blocker.
 For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
 The extractor rejects these layouts.
 

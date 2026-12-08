@@ -373,7 +373,8 @@ internal static class MetadataValidation
                 if (byRefLike && Spans.Is(fieldType))
                 {
                     RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
-                    throw new InvalidDataException($"Unsupported span field: {field.FullName}");
+                    throw new InvalidDataException(
+                        $"Unsupported span field: {fieldType.FullName} {reference.FullName}::{field.Name}");
                 }
 
                 throw new InvalidDataException($"Unsupported field type: {fieldType.FullName}");
