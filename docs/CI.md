@@ -40,7 +40,7 @@ the Lean modules those import.
 | Other Markdown, `LICENSE` | none |
 | A workflow file other than `verification.yml` | none; that workflow runs its own jobs |
 | Opt-in `CIL/` modules not reachable from `CIL.lean`, extracted imports, the auditor or observation hooks (such as `CIL/Embedding/`, `CIL/Safety/Embedding/`, `CIL/Safety/AllocationRefinement.lean` and its renaming helpers, and `CIL/Safety/LoopScaffold.lean`) | suites that transitively import them, plus `docs` (falls back to all if unowned) |
-| Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,X86Base}.lean`) | `core`, `dispatch`, `divrem`, `docs`, `evidence`, `exportsprofiles`, `gates`, `intrinsics`, `templates`, `unsafe` |
+| Pure ISA-model SIMD leaf modules (`CIL/SIMD/{AES,AVX,AVX2,AVX512,AVX512DQ,AdvSimd,ArmBase,BMI1,BMI2,SSE,Sha3,X86Base}.lean`) | `core`, `dispatch`, `divrem`, `docs`, `evidence`, `exportsprofiles`, `gates`, `intrinsics`, `templates`, `unsafe` |
 | `StrictBinding.lean`, `StrictBinding/` | `assemblies`, `audit`, `cli`, `core`, `docs`, `imports`, `workspace`, every `exports*` partition and any direct owners |
 | Isolated `Extractor/` subsystems (`ProofOutline*.cs`/`OutlineInstructions.cs`, `ExceptionLint.cs`, `Blockers.cs`, `Template*.cs`, `ProofGates.cs`/`ProofBindingCatalog.cs`, contract-export bundle/manifest/metadata helpers) | their subsystem suites plus `blockers` and `docs` |
 | Other `CIL/`, `CIL.lean`, `Extractor/`, `Examples/Assembly/`, `Examples/FSharp/`, `Tests/Support.lean`, `scripts/CI/ExportVerificationSuites.cs`, a script compiled into the extractor | all |
@@ -477,6 +477,10 @@ silicon runner, for changes to the AES model, its hardware check, the probe or t
 The hardware check compares the runner's AESE and AESMC with the Lean model; the probe then
 validates the runner's runtime groups against the [profile constraints](RUNTIME-PROFILES.md) and
 uploads the observation. The x64 suites check x86 AESENC.
+
+The ARM64 SHA3 workflow runs only `Tests/Sha3Hardware.cs` on a macOS Apple silicon runner, for
+changes to the SHA3 model or its hardware check. It compares the runner's EOR3, BCAX, RAX1 and XAR,
+the last at every rotation, with the Lean model; the x64 suites skip that comparison.
 
 The self-admission Lean check workflow (`.github/workflows/self-admission.yml`) runs weekly and on
 manual dispatch across six parallel shards. Each shard prepares the certified `CIL` library, builds

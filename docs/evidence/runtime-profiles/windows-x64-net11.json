@@ -28,6 +28,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -61,6 +63,8 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": false,
       "vector256Accelerated": false
     }
@@ -94,6 +98,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -127,6 +133,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -160,6 +168,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -193,6 +203,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -226,6 +238,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": false
     }
@@ -259,6 +273,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": false
     }
@@ -292,6 +308,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -325,6 +343,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -358,6 +378,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -391,6 +413,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -424,6 +448,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -457,6 +483,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -490,6 +518,8 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -523,6 +553,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -556,6 +588,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -589,6 +623,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }
@@ -622,6 +658,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": false
     }
@@ -655,6 +693,8 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
       "vector256Accelerated": true
     }

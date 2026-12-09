@@ -72,6 +72,7 @@ modified output files.
 | `Avx512Vbmi.VL` | Agrees with `Avx512Vbmi`: both are false under the built-in profiles and true under a custom v4 profile declaring VBMI, where the unmodeled VBMI body blocks extraction. `Avx512Vbmi2.VL` stays unclassified, and observations that omit or split `avx512VbmiVL` are rejected. |
 | x86 `Aes` and `Aes.X64` | Read `aes`. |
 | ARM64 `Aes` and `Aes.Arm64` | Read `armAes`. |
+| ARM64 `Sha3` and `Sha3.Arm64` | Read `armSha3`: false under the built-in profiles and an ARM64 AES profile, true under a custom ARM64 profile declaring SHA3. Observations that omit or split `armSha364` are rejected. |
 
 All four AES getters are false under the built-in profiles, and each architecture's pair is true
 only under a custom profile declaring its flag. `Pclmulqdq` stays unclassified, and observations
@@ -105,6 +106,7 @@ model from them:
 | `Sse2.Multiply` on `Vector128.Create` lanes reinterpreted as `uint` | The compiled entry returns both unsigned low-half products for all four input words and preserves caller memory. Twelve cases also run on the host | Shifting all four inputs by 32 selects the odd lanes and returns `(5, 21)` where the contract requires `(12, 32)`. Other inputs distinguish signed and full-width products | Checked odd-lane refutation under `x64-sse42`. The scalar profile and forged intrinsic substitutions are rejected |
 | `Avx512F.CompareLessThan` followed by `Avx512DQ.MoveMask` | The compiled broadcast returns 255 for unsigned `left < right` and 0 otherwise, for every pair of words in well-formed caller memory | Replacing the comparison with `CompareGreaterThan` returns 0 for `(1, 2⁶³)` where the contract requires 255 | Checked refutation under `x64-v4`. Both binaries also run on hosts with AVX-512 F and DQ |
 | A portable AES hash round on `Aes.Encrypt` | Every 128-bit state and key, with eight seeded blocks compared against hardware. The x64 AESENC and ARM64 AESE/AESMC paths preserve caller storage | Loading the low key half twice drops bit 64 when only that bit is set. The modified assembly returns `0x63` in every byte for the zero state | Both AES profiles check the same contract and its refutation. Built-in profiles reject a reachable missing instruction, and forged AES call evidence fails |
+| A Keccak theta, rho and chi slice on `Sha3.Xor`, `BitwiseRotateLeftBy1AndXor`, `XorRotateRight` and `BitwiseClearXor` | Eight seeded lane pairs match the portable Keccak steps under a custom ARM64 SHA3 profile, and the host's result on ARM64 SHA3 hosts | | `arm64-advsimd` and an ARM64 AES profile reject the reachable calls, and forged evidence substituting EOR3 for BCAX fails |
 | Typed `Vector128` / `Vector256` `LoadUnsafe` and `StoreUnsafe` | Compiled transfers match independent byte slices, preserve surrounding bytes, and agree with host execution for byte-misaligned references and ordinary or wrapping element offsets. A compiled `Span<uint>` loop with an `int` index widened to `nuint` complements nine words through two vector iterations and a scalar step, matching the host and preserving the bytes around the span. `Tests.VectorUnsafe` checks bounds, permissions, lifetime, vector shapes and initialization masks in the model | | Exact operands under four profiles. Unsupported element types, widths and malformed signatures are rejected |
 | `Avx512F.VL.PermuteVar4x64x2` over a sign fill from `Vector256.LessThan<long>` | For every four-limb value and every selector vector, the result draws from the four limbs or the high limb's sign fill and preserves caller memory. Twelve cases also run against a scalar reference | With limbs (0, 1, 2, 2⁶³) and selectors (4, 5, 6, 7), the contract requires four all-one words. Broadcasting the low sign returns four zeros. Exchanging tables or selecting the table with bit 3 returns the four input limbs | All three compiled variants have checked refutations under `x64-v4`. On AVX-512 VL hosts, each variant also runs against its scalar reference on the twelve inputs and the counterexample |
 | `Vector256.Create` of eight `uint`s | The compiled method packs all eight arguments in lane order and preserves caller memory. One byte-for-byte case also runs on the host | Swapping the first two argument loads puts the only nonzero word in lane one instead of lane zero | Checked refutation under the scalar profile |
@@ -116,7 +118,9 @@ forged permutations, reversals and transfer offset forms are rejected.
 
 `Tests/AesHardware.cs` checks the host's own AES instructions against the Lean model on sixteen
 seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 AES
-workflow.
+workflow. `Tests/Sha3Hardware.cs` likewise checks ARM64 EOR3, BCAX and RAX1 on sixteen seeded
+vector triples and XAR at all 64 rotations, in the ARM64 SHA3 workflow and in the `intrinsics`
+suite on ARM64 SHA3 hosts.
 
 ### Evidence batches
 

@@ -60,13 +60,13 @@ verification.EnsureExtractorBuilt();
 var profileType = Assembly.Load(File.ReadAllBytes(ExtractorPath))
     .GetType("Nethermind.LeanCIL.FeatureProfile", throwOnError: true)!;
 var selectProfile = profileType.GetMethod("Select", BindingFlags.Static | BindingFlags.NonPublic)!;
-string DeclareAes(string name, string flag)
+string Declare(string name, params string[] flags)
 {
     var profile = JsonSerializer.SerializeToNode(selectProfile.Invoke(null, [name]),
         new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })!;
-    profile["name"] = $"{name}-{flag}";
-    profile[flag] = true;
-    var path = Path.Combine(root, $"{name}-{flag}.json");
+    profile["name"] = $"{name}-{string.Join('-', flags)}";
+    foreach (var flag in flags) profile[flag] = true;
+    var path = Path.Combine(root, $"{profile["name"]}.json");
     File.WriteAllText(path, profile.ToJsonString());
     return $"@{path}";
 }
@@ -74,7 +74,7 @@ var hardwareRoot = Path.Combine(root, "HardwareMembers");
 Directory.CreateDirectory(hardwareRoot);
 var hardwareImage = Path.Combine(hardwareRoot, "HardwareMembers.dll");
 var hardwareExamples = HardwareExamples.Write(assembly, hardwareImage,
-    DeclareAes("x64-v4", "aes"), DeclareAes("arm64-advsimd", "armAes"));
+    Declare("x64-v4", "aes"), Declare("arm64-advsimd", "armAes", "armSha3"));
 ExtractBatch("extract", "Examples", hardwareExamples.Select(example =>
     new GeneratedExtraction(hardwareImage, example.Selector,
         Path.Combine(hardwareRoot, example.Name), example.Profile)));
@@ -761,6 +761,36 @@ void RejectHardware(string folder, string example, string member, string replace
 RejectHardware("Shuffle256", "Shuffle256", "Avx2::Shuffle(", "add64", "add");
 RejectHardware("Shuffle128", "Shuffle128", "Ssse3::Shuffle(", "shiftLeftBytes", "shift");
 
+// Writes a proof that the extraction maps each word-argument input to its expected 128-bit vector.
+string WriteVectorResults(string output, string description, ulong[][] inputs, string[] expected)
+{
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    var claims = inputs.Select((input, index) =>
+    {
+        var arguments = string.Join(", ", input.Select(word => $".scalar (.i64 {word})"));
+        return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] CIL.Safety.Memory.empty).map Prod.snd =\n" +
+            $"      .ok [.scalar (.v128 {expected[index]})]";
+    }).ToList();
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        import CIL.Safety.Execution
+        namespace ExampleProof
+        /-- Successful observations identify the successful checked execution result. -/
+        private theorem result_of_toOption {error value : Type} {result : Except error value}
+            {expected : value} (observed : result.toOption = some expected) : result = .ok expected := by
+          cases result <;> simp_all [Except.toOption]
+        #print axioms result_of_toOption
+        /-- {{description}} -/
+        theorem correctness :
+            {{string.Join(" ∧\n    ", claims)}} := by
+          exact ⟨{{string.Join(", ", claims.Select(_ => "by apply result_of_toOption; decide +kernel"))}}⟩
+        #print axioms correctness
+        end ExampleProof
+        """);
+    return proof;
+}
+
 // The hash round is compared with the host CPU's AESENC under a custom x64 and a custom ARM64 AES
 // profile; the ARM64 extraction must agree, since AESE with a zero key, AESMC and the key are AESENC.
 if (!X86Aes.IsSupported) throw new InvalidOperationException("The AES differential test needs an x86 AES host");
@@ -784,34 +814,12 @@ var aesObserved = aesInputs.Select(input =>
 }).ToArray();
 foreach (var (label, profile) in new[]
 {
-    ("AesRound-x64", DeclareAes("x64-v4", "aes")), ("AesRound-arm64", DeclareAes("arm64-advsimd", "armAes"))
+    ("AesRound-x64", Declare("x64-v4", "aes")), ("AesRound-arm64", Declare("arm64-advsimd", "armAes"))
 })
 {
     var output = Path.Combine(root, label);
-    Directory.CreateDirectory(output);
-    var proof = Path.Combine(output, "Proof.lean");
-    var claims = aesInputs.Select((input, index) =>
-    {
-        var arguments = string.Join(", ", input.Select(word => $".scalar (.i64 {word})"));
-        return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] CIL.Safety.Memory.empty).map Prod.snd =\n" +
-            $"      .ok [.scalar (.v128 {aesObserved[index]})]";
-    }).ToList();
-    File.WriteAllText(proof, $$"""
-        import Extracted
-        import CIL.Safety.Execution
-        namespace ExampleProof
-        /-- Successful observations identify the successful checked execution result. -/
-        private theorem result_of_toOption {error value : Type} {result : Except error value}
-            {expected : value} (observed : result.toOption = some expected) : result = .ok expected := by
-          cases result <;> simp_all [Except.toOption]
-        #print axioms result_of_toOption
-        /-- The host CPU's AESENC rounds of seeded random states and keys. -/
-        theorem correctness :
-            {{string.Join(" ∧\n    ", claims)}} := by
-          exact ⟨{{string.Join(", ", claims.Select(_ => "by apply result_of_toOption; decide +kernel"))}}⟩
-        #print axioms correctness
-        end ExampleProof
-        """);
+    var proof = WriteVectorResults(output, "The host CPU's AESENC rounds of seeded random states and keys.",
+        aesInputs, aesObserved);
     pending.Add(new(selectors["AesRound"], proof, output, Profile: profile),
         () => Console.WriteLine($"PASS hash round matches the host CPU's AESENC on {AesCases} blocks: {label}"));
 }
@@ -840,7 +848,7 @@ if (observedWrongRound != expectedZeroRound || observedRound != (expectedZeroRou
 
 foreach (var (label, profile, arm) in new[]
 {
-    ("x64", DeclareAes("x64-v4", "aes"), false), ("arm64", DeclareAes("arm64-advsimd", "armAes"), true)
+    ("x64", Declare("x64-v4", "aes"), false), ("arm64", Declare("arm64-advsimd", "armAes"), true)
 })
 {
     var result = arm ? """
@@ -897,6 +905,60 @@ RejectHardware("AesRound-x64", "AesRound", "X86.Aes::Encrypt(", "armEncrypt", "e
 RejectHardware("AesRound-arm64", "AesRound", "Arm.Aes::MixColumns(", "armEncrypt", "mix");
 Run(["dotnet", "run", "--file", At("Tests/AesHardware.cs")], cwd: Root);
 Console.WriteLine("PASS host AES instructions match the Lean AES model");
+
+// The SHA3 slice runs on x64, so its expected vectors come from the portable Keccak steps it fuses;
+// Tests/Sha3Hardware.cs compares the instructions themselves on an ARM64 SHA3 host.
+const int Sha3Cases = 8;
+var sha3Random = new Random(20261209);
+ulong Sha3Word()
+{
+    var bytes = new byte[sizeof(ulong)];
+    sha3Random.NextBytes(bytes);
+    return BitConverter.ToUInt64(bytes);
+}
+static ulong Sha3Lane(ulong a, ulong b, ulong c)
+{
+    var theta = a ^ b ^ c ^ ulong.RotateLeft(a, 1);
+    return ulong.RotateRight(b ^ theta, 20) ^ (c & ~theta);
+}
+var sha3Inputs = Enumerable.Range(0, Sha3Cases)
+    .Select(_ => Enumerable.Range(0, 6).Select(_ => Sha3Word()).ToArray()).ToArray();
+var sha3Round = runtime.GetMethod("Sha3Round")!;
+var sha3Expected = sha3Inputs.Select(input =>
+{
+    var expected = Vector128.Create(Sha3Lane(input[0], input[2], input[4]), Sha3Lane(input[1], input[3], input[5]));
+    if (System.Runtime.Intrinsics.Arm.Sha3.IsSupported &&
+        (Vector128<ulong>)sha3Round.Invoke(null, input.Cast<object>().ToArray())! != expected)
+        throw new InvalidOperationException("The host SHA3 slice disagrees with the portable Keccak steps.");
+    return $"0x{expected.GetElement(1):X16}{expected.GetElement(0):X16}";
+}).ToArray();
+var sha3Profile = Declare("arm64-advsimd", "armSha3");
+var sha3Output = Path.Combine(root, "Sha3Round-arm64");
+var sha3Proof = WriteVectorResults(sha3Output, "The portable Keccak theta, rho and chi steps of seeded random lanes.",
+    sha3Inputs, sha3Expected);
+pending.Add(new(selectors["Sha3Round"], sha3Proof, sha3Output, Profile: sha3Profile),
+    () => Console.WriteLine($"PASS SHA3 slice matches the portable Keccak steps on {Sha3Cases} lane pairs"));
+pending.Flush();
+// Without armSha3 the reachable calls are rejected on the ARM64 built-in and on an AES-only profile.
+foreach (var (label, profile) in new[]
+{
+    ("arm64-advsimd", "arm64-advsimd"), ("arm64-advsimd-armAes", Declare("arm64-advsimd", "armAes"))
+})
+{
+    var rejectedOutput = Path.Combine(root, $"Sha3Round-{label}");
+    Directory.CreateDirectory(rejectedOutput);
+    File.Delete(Path.Combine(rejectedOutput, "Extracted.lean"));
+    var rejectedRound = Execute(
+        Extract("extract", assembly, "Examples", selectors["Sha3Round"], rejectedOutput, profile));
+    if (rejectedRound.Code == 0 || File.Exists(Path.Combine(rejectedOutput, "Extracted.lean")) ||
+        !rejectedRound.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
+        throw new InvalidOperationException($"Sha3Round admitted without SHA3 under {label}: {rejectedRound.Output}");
+    Console.WriteLine($"PASS Sha3Round rejected under {label}");
+}
+// Forged evidence must not substitute EOR3 for the BCAX the raw call names.
+RejectHardware("Sha3Round-arm64", "Sha3Round", "Arm.Sha3::BitwiseClearXor(", "sha3Xor", "eor3");
+Run(["dotnet", "run", "--file", At("Tests/Sha3Hardware.cs")], cwd: Root);
+Console.WriteLine("PASS host SHA3 instructions checked against the Lean SHA3 model");
 
 // The x64-v4 sign window extraction must return VPERMT2Q's documented result, which an AVX-512 host must
 // also produce. The windows a 256-bit arithmetic shift loads come first, then indices with random high bits.
