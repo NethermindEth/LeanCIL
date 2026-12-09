@@ -231,6 +231,25 @@ theorem Confined.form {footprint : List (Reference × Nat)} {before after : Memo
     rw [framed.allocations r.allocation old]
     exact valid
 
+/-- Pointer arithmetic that succeeds before a confined call gives the same reference after it,
+    because both the base and the result are formed references that `Confined` keeps formed. -/
+theorem Confined.add {footprint : List (Reference × Nat)} {before after : Memory}
+    {r r' : Reference} {size : Nat} {offset : BitVec 64}
+    (framed : Confined footprint before after) (formed : before.WellFormed)
+    (added : CIL.Safety.add before r size offset = .ok r') :
+    CIL.Safety.add after r size offset = .ok r' := by
+  simp only [CIL.Safety.add, Bind.bind, Except.bind] at added ⊢
+  cases first : CIL.Safety.form before r with
+  | error e => simp [first] at added
+  | ok r0 =>
+    have same := form_returns_input _ _ _ first
+    subst same
+    rw [first] at added
+    rw [framed.form formed first]
+    have result := form_returns_input _ _ _ added
+    subst result
+    exact framed.form formed added
+
 /-- Storing a formed mutable managed reference into a `.root` local slot updates that slot via
     `List.set` without modifying memory. -/
 theorem step_stloc_root_address {body : CIL.Method} {pc index : Nat} {args stack : List Value}
@@ -339,6 +358,7 @@ theorem step_ldloc_root_null {body : CIL.Method} {pc index : Nat} {args stack : 
 #print axioms LocalSnapshots.after_confined_nil
 #print axioms Confined.memoryBelow_of_above
 #print axioms Confined.form
+#print axioms Confined.add
 #print axioms step_stloc_root_address
 #print axioms step_stloc_root_from_readOnlyRoot_address
 #print axioms step_stloc_readOnlyRoot_address
