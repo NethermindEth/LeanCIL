@@ -11,6 +11,8 @@ where a single repair hop is wrong and on symbolic inputs; intrinsic results on 
 rewrite to their lane values; and a method steps through shift and multiply with them as facts.
 The byte shuffles are pinned on concrete vectors that a bit-7 or lane-crossing mutant fails.
 The AES round is pinned on the FIPS-197 example cipher, which mutants of each round step fail.
+The ARM64 SHA3 steps are pinned on lanes whose top and bottom bits a cross-lane rotation, a
+swapped BCAX mask or an RAX1 rotating the wrong operand would move.
 REV64, the two-table quadword permutation, signed lane comparison and 32-bit lane creation are
 pinned on vectors that a whole-vector reversal, a bit-3 table select, an unsigned comparison
 and a reversed lane order each fail.
@@ -624,6 +626,47 @@ theorem aes_mutants_rejected :
       armAesEncrypt roundStart roundKey1 := by
   decide +kernel
 #print axioms aes_mutants_rejected
+
+/-- Lanes with both edge bits set, so a rotation that crosses lanes or the wrong way shows. -/
+private def sha3Edges : V128 := pack128 0x8000000000000001 0xc000000000000002
+
+/-- Lanes with distinct bit patterns for the other SHA3 operands. -/
+private def sha3Pattern : V128 := pack128 0x0123456789abcdef 0xfedcba9876543210
+
+/-- EOR3, BCAX, RAX1 and XAR evaluate lanewise, with the operand order of the .NET API. -/
+theorem sha3_intrinsics :
+    evalIntrinsic (.armSha3 .xor3) [.v128 sha3Edges, .v128 sha3Pattern, .v128 (~~~0)] =
+      some (.v128 (pack128 0x7edcba9876543211 0xc123456789abcded)) ∧
+    evalIntrinsic (.armSha3 .bitwiseClearXor) [.v128 sha3Edges, .v128 (~~~0), .v128 sha3Pattern] =
+      some (.v128 (pack128 0x7edcba9876543211 0xc123456789abcded)) ∧
+    evalIntrinsic (.armSha3 .rotateLeftBy1AndXor) [.v128 0, .v128 sha3Edges] =
+      some (.v128 (pack128 0x0000000000000003 0x8000000000000005)) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 1] =
+      some (.v128 (pack128 0xc000000000000000 0x6000000000000001)) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 sha3Edges, .i32 63] =
+      some (.v128 0) := by
+  decide +kernel
+#print axioms sha3_intrinsics
+
+/-- XAR's rotation is a constant from 0 to 63; a larger or non-constant one is stuck. -/
+theorem sha3_rotation_range :
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 0] =
+      some (.v128 sha3Edges) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 64] = none ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i64 1] = none := by
+  decide +kernel
+#print axioms sha3_rotation_range
+
+/-- The pinned vectors reject a BCAX with value and mask swapped, an RAX1 that rotates its first
+    operand, and an XAR that rotates the whole 128-bit vector or rotates left. -/
+theorem sha3_mutants_rejected :
+    armSha3BitwiseClearXor sha3Edges sha3Pattern (~~~0) ≠
+      armSha3BitwiseClearXor sha3Edges (~~~0) sha3Pattern ∧
+    armSha3RotateLeftBy1AndXor sha3Edges 0 ≠ armSha3RotateLeftBy1AndXor 0 sha3Edges ∧
+    sha3Edges.rotateRight 1 ≠ armSha3XorRotateRight sha3Edges 0 1 ∧
+    map128 (·.rotateLeft 1) sha3Edges ≠ armSha3XorRotateRight sha3Edges 0 1 := by
+  decide +kernel
+#print axioms sha3_mutants_rejected
 
 /-- Bytes 0 to 15 in order, byte zero lowest. -/
 private def countingBytes : V128 := pack128 0x0706050403020100 0x0f0e0d0c0b0a0908

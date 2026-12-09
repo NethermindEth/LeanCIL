@@ -465,6 +465,14 @@ internal static class RuntimeModels
                 Require(Feature.ArmAes),
             $"{V128Byte} {Intrinsics}.Arm.Aes::MixColumns({V128Byte})" =>
                 Require(Feature.ArmAes),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::Xor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseClearXor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseRotateLeftBy1AndXor({V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::XorRotateRight({V128UInt64},{V128UInt64},System.Byte)" =>
+                Require(Feature.ArmSha3),
             $"{V256UInt64} {Avx2}::Permute4x64({V256UInt64},System.Byte)" =>
                 Require(Feature.Avx2),
             $"{V256UInt32} {Avx2}::Blend({V256UInt32},{V256UInt32},System.Byte)" =>

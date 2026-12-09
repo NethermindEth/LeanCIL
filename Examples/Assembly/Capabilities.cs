@@ -43,6 +43,9 @@ public static class Capabilities
         (X86Aes.IsSupported ? 1u : 0u) | (X86Aes.X64.IsSupported ? 2u : 0u) |
         (ArmAes.IsSupported ? 4u : 0u) | (ArmAes.Arm64.IsSupported ? 8u : 0u);
 
+    // Sha3.Arm64 folds with Sha3, so the two flags always agree.
+    public static uint Sha3Flags() => (Sha3.IsSupported ? 1u : 0u) | (Sha3.Arm64.IsSupported ? 2u : 0u);
+
     // Pclmulqdq shares .NET's AES group but stays unclassified until a modeled call needs it.
     public static bool CarrylessMultiply() => Pclmulqdq.IsSupported;
 

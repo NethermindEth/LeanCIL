@@ -11,7 +11,8 @@ internal static class RuntimeProfileValidation
         ("advSimd64", "advSimd", "AdvSimd.Arm64", "AdvSimd"),
         ("avx512VbmiVL", "avx512Vbmi", "Avx512Vbmi.VL", "Avx512Vbmi"),
         ("aesX64", "aes", "Aes.X64", "Aes"),
-        ("armAes64", "armAes", "Aes.Arm64", "Arm Aes")
+        ("armAes64", "armAes", "Aes.Arm64", "Arm Aes"),
+        ("armSha364", "armSha3", "Sha3.Arm64", "Sha3")
     ];
 
     internal static IEnumerable<(string Json, bool Valid)> Observations(IEnumerable<string> files)
