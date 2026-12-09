@@ -591,11 +591,12 @@ declarations.
 This entry route requires `OrdinaryFrame` on both sides: `opaqueVectorLocals` and
 `parameterHomes` are empty. Retained initializers stay exact, including initialized numeric helpers;
 their successful setup is derived from the actual source execution. Local widths must fit the native
-range; span element widths must be positive and less than `2^64`. These metadata conditions are
-explicit and checked; target frame-entry success is not assumed.
+range; span element widths must be positive and less than `2^64`, and every span field of a struct
+local must lie inside the struct. These metadata conditions are explicit and checked; target
+frame-entry success is not assumed.
 
-Starting from the same well-formed memory with bounded static bindings,
-`ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same fuel and
+Starting from the same well-formed memory with bounded static bindings, bounded string literals and
+frame labels already issued (`Memory.FrameLabelsBounded`), `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same fuel and
 exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
 the caller's allocations, bytes and authority agree exactly. They satisfy `SlotsAgreeBelow` too:
 a caller field holds the same reference in both wherever the source holds null or a caller
@@ -605,11 +606,15 @@ initial memory to the target's final memory. `ProgramRenaming.raises` transfers 
 and additionally requires valid initial arguments. These theorems use the proved complete
 dispatcher internally. The allocation relation extends through local setup, nested calls,
 constructors, static allocation and `localloc`; frame ownership and expiry remain checked.
+A span field assignment compares the backing frame's label with the field's allocation, and the
+relation keeps each label on the same side of every mapped identity as its image, so both runs
+accept or refuse the same assignment.
 
 `MethodContract.Holds.of_allocationRenaming` transfers the original complete contract, including its
 precondition and footprint. Supply proofs that the precondition establishes well-formed memory,
-bounded static bindings and bounded string literals (`Memory.LiteralsBounded`), that every output
-its postcondition admits encodes as scalars, and that its postcondition is preserved by
+bounded static bindings, bounded string literals (`Memory.LiteralsBounded`) and bounded frame labels
+(`Memory.FrameLabelsBounded`), that every output its postcondition admits encodes as scalars, and
+that its postcondition is preserved by
 `BytesBelow` and `SlotsAgreeBelow` on the initial caller prefix, given that the target's final
 memory has allocated past that prefix. The adapter derives confinement from the actual paired
 executions; it does not replace the contract with a weaker one.

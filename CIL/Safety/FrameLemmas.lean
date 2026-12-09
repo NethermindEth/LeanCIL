@@ -35,12 +35,14 @@ theorem formObject_leaveFrame (frame : Frame) (m : Memory) {object : Reference}
 #print axioms leaveFrame_expires_owned
 #print axioms formObject_leaveFrame
 
-theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
+theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory)
     (activation width : Nat) (reference : Reference) (hm : m.WellFormed)
-    (h : allocateHome m activation width alignment = .ok (reference, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (reference, result)) :
     result.WellFormed := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ with
+  cases ha :
+      allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ with
   | error fault => simp [ha, checkedAt, Except.mapError, Bind.bind, Except.bind] at h
   | ok value =>
     obtain ⟨id, memory⟩ := value

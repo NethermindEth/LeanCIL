@@ -370,7 +370,7 @@ theorem aggregate_forwarder_holds
         numberBytes input.1.toNat 8 ++ numberBytes input.2.1.toNat 8, same, rfl, readback⟩)
     rfl rfl
     ⟨rfl, rfl, rfl, rfl, rfl, nofun, fun _ _ => nofun, fun _ => nofun, fun _ => nofun,
-      fun _ => nofun, nofun, .inl rfl, rfl, rfl, rfl, rfl, rfl⟩
+      fun _ => nofun, nofun, fun _ _ => nofun, .inl rfl, rfl, rfl, rfl, rfl, rfl⟩
     (fun _ _ => rfl)
     (fun _ _ formed => ⟨formed, fun value member => by
       simp only [aggregateReturnContract, List.mem_cons, List.not_mem_nil, or_false] at member

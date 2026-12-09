@@ -1,6 +1,7 @@
 import CIL.Safety.Execution
 import CIL.Safety.SpanViewLemmas
 import CIL.Safety.ArrayViewLemmas
+import CIL.Safety.SpanFieldLemmas
 
 /-!
 # Instruction effects and value validity
@@ -677,6 +678,8 @@ inductive InstructionEffect : Memory → Memory → Prop where
       InstructionEffect m result
   | arraySlot {m result field view element}
       (h : storeArraySlot m field view element = .ok result) : InstructionEffect m result
+  | spanField {m result field view} (h : storeSpanField m field view = .ok result) :
+      InstructionEffect m result
 
 theorem InstructionEffect.wellFormed {m result : Memory} (effect : InstructionEffect m result)
     (hm : m.WellFormed) : result.WellFormed := by
@@ -686,6 +689,7 @@ theorem InstructionEffect.wellFormed {m result : Memory} (effect : InstructionEf
   | snapshot h => exact writeSnapshot_preserves_wellFormed _ _ _ _ _ hm h
   | slot h => exact storeSlot_preserves_wellFormed hm h
   | arraySlot h => exact storeArraySlot_preserves_wellFormed hm h
+  | spanField h => exact storeSpanField_wellFormed hm h
 
 theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionEffect m result) :
     AllocationExtension m result := by
@@ -699,6 +703,7 @@ theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionE
   | arraySlot h =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok h
     exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+  | spanField h => exact storeSpanField_extension h
 
 theorem storeValue_effect (m result : Memory) (reference : ManagedReference) (value : CIL.Value)
     (h : storeValue m reference value = .ok result) : InstructionEffect m result := by
@@ -1558,6 +1563,92 @@ theorem storeValueField_contract (offset width : Nat) (stack values : List Value
     | cases executed
     | split at executed
 #print axioms storeValueField_contract
+
+/-- A span operand read through `spanFieldOperand` stays valid. -/
+theorem spanFieldOperand_valid {memory : Memory} {value result : Value}
+    (converted : spanFieldOperand memory value = .ok result) (valid : value.Valid memory) :
+    result.Valid memory := by
+  cases value
+  case reference reference | readOnlyReference reference =>
+    cases reference with
+    | null =>
+      simp only [spanFieldOperand, Pure.pure, Except.pure, Except.ok.injEq] at converted
+      subst converted
+      exact valid
+    | address field =>
+      simp only [spanFieldOperand] at converted
+      cases stored : spanFieldStorage memory field with
+      | error _ =>
+        simp only [stored, Pure.pure, Except.pure, Except.ok.injEq] at converted
+        subst converted
+        exact valid
+      | ok _ =>
+        cases loaded : loadSpanField memory field with
+        | error _ =>
+          simp [stored, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind] at converted
+        | ok view =>
+          simp only [stored, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind,
+            Pure.pure, Except.pure, Except.ok.injEq] at converted
+          subst converted
+          exact loadSpanField_validate loaded
+  all_goals
+    simp only [spanFieldOperand, Pure.pure, Except.pure, Except.ok.injEq] at converted
+    subst converted
+    exact valid
+#print axioms spanFieldOperand_valid
+
+/-- Reading span fields among a stack's top operands keeps every value valid. -/
+theorem spanFieldOperands_valid {memory : Memory} :
+    ∀ {count : Nat} {stack operands : List Value},
+      spanFieldOperands memory count stack = .ok operands → ValuesValid memory stack →
+        ValuesValid memory operands
+  | 0, _, _, converted, valid => by cases converted; exact valid
+  | _ + 1, [], _, converted, _ => by cases converted; intro _ member; cases member
+  | count + 1, value :: rest, operands, converted, valid => by
+    simp only [spanFieldOperands, Bind.bind, Except.bind, Pure.pure, Except.pure] at converted
+    cases head : spanFieldOperand memory value with
+    | error _ => simp [head] at converted
+    | ok produced =>
+      cases others : spanFieldOperands memory count rest with
+      | error _ => simp [head, others] at converted
+      | ok tail =>
+        simp only [head, others, Except.ok.injEq] at converted
+        subst converted
+        exact ValuesValid.cons (spanFieldOperand_valid head (valid value (List.mem_cons_self ..)))
+          (spanFieldOperands_valid others valid.tail)
+#print axioms spanFieldOperands_valid
+
+/-- Loading a span field keeps memory and pushes the valid view the field holds. -/
+theorem loadSpanFieldValue_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : loadSpanFieldValue offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold loadSpanFieldValue at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.unchanged _) fun retained =>
+          ValuesValid.cons (loadSpanField_validate (checkedAt_ok (by assumption))) retained.tail
+    | cases executed
+    | split at executed
+#print axioms loadSpanFieldValue_contract
+
+/-- Assigning a span field is one span field effect and pops the view and its receiver. -/
+theorem storeSpanFieldValue_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : storeSpanFieldValue offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold storeSpanFieldValue at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.spanField (checkedAt_ok (by assumption)))
+          fun retained => retained.tail.tail
+    | cases executed
+    | split at executed
+#print axioms storeSpanFieldValue_contract
 
 set_option maxHeartbeats 800000 in
 theorem instruction_contract (operation : CIL.Instruction) (stack values : List Value)

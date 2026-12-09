@@ -57,7 +57,7 @@ theorem add_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvir
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
         Value.hasUnspecified, specified, staticInstruction, operation, viewOperandCount,
-        viewOperands] <;> rfl)]
+        viewOperands, spanFieldOperandCount, spanFieldOperands] <;> rfl)]
   rw [run_return (body := addMethod method profile declared environment) rfl rfl
     (by simp [step, returnFrom, observerCount, unspecifiedOperands, addMethod, result,
       CIL.Method.returnNarrow, returnedType, CIL.Extraction.declaredNarrow,
@@ -101,7 +101,7 @@ theorem add_error {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEn
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
         Value.hasUnspecified, specified, staticInstruction, operation, viewOperandCount,
-        viewOperands] <;> rfl)]
+        viewOperands, spanFieldOperandCount, spanFieldOperands] <;> rfl)]
   rfl
 
 /-- A partial vector is rejected before the integer-offset adapter runs. -/
@@ -162,7 +162,7 @@ theorem size_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvi
     environment, and proves its claim with the term the fixture generator writes. -/
 
 /-- A layout environment with one entry, as an extraction that reads a struct records. -/
-private def emittedEnvironment : CIL.LayoutEnvironment := { layouts := #[⟨⟨4, []⟩, 4⟩] }
+private def emittedEnvironment : CIL.LayoutEnvironment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] }
 
 /-- `int Unsafe.SizeOf<int>()` as a call site instantiates it. -/
 private def sizeOfInt : CIL.Extraction.MethodRef :=

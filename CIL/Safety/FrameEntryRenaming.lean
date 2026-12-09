@@ -16,7 +16,9 @@ structure OrdinaryFrame (body : CIL.Method) : Prop where
   noOpaque : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
   layouts : ∀ kind ∈ body.localKinds, localWidth kind < nativeLimit ∧
-    ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)
+    (∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) ∧
+    ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val
 
 /-- Ordinary unmodeled declarations whose physical home creation is supported. -/
 structure UnmodeledFrame (body : CIL.Method) : Prop where
@@ -24,7 +26,9 @@ structure UnmodeledFrame (body : CIL.Method) : Prop where
   noOpaque : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
   layouts : ∀ kind ∈ body.localKinds, localWidth kind < nativeLimit ∧
-    ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)
+    (∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) ∧
+    ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val
 
 /-- Entering a nested call adds its activation pair without changing existing scope witnesses. -/
 def enterScopes (scopes : Nat → Nat → Prop) (source target : Nat) : Nat → Nat → Prop :=
@@ -62,10 +66,13 @@ theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
   let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
   have extended : Memory.Renamed mapping enteredScopes source target :=
     related.extendScopes (fun left right scope => Or.inl scope)
+  have entryLabels : mapping.LabelsOrdered source.nextIdentity target.nextIdentity := by
+    rw [← related.sourceLimit, ← related.targetLimit]
+    exact mapping.labelsOrdered_limits
   obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
     extension, sourceMade, targetMade, remains, slots, owned⟩ :=
     extended.makeLocalsUnmodeled sourceFormed targetFormed staticBounds source.nextIdentity
-      target.nextIdentity (enterScopes_new _ _ _) selected targetReady.layouts
+      target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts
   let sourceFrame : Frame := ⟨source.nextIdentity, sourceSlots, sourceOwned, 0, []⟩
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
   refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter, extension,
@@ -78,7 +85,7 @@ theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
       targetMade, targetReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.map_nil, List.append_nil, targetFrame]
-  exact ⟨enterScopes_new _ _ _, slots, owned, rfl⟩
+  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, entryLabels.extend extension⟩
 #print axioms Memory.Renamed.enterFrameUnmodeled
 
 /-- Successful frame entry preserves retained initializers and inserts only private dead homes. -/
@@ -116,10 +123,13 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
   let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
   have extended : Memory.Renamed mapping enteredScopes source target :=
     related.extendScopes (fun left right scope => Or.inl scope)
+  have entryLabels : mapping.LabelsOrdered source.nextIdentity target.nextIdentity := by
+    rw [← related.sourceLimit, ← related.targetLimit]
+    exact mapping.labelsOrdered_limits
   obtain ⟨later, targetSlots, targetOwned, targetAfter, extension, targetMade,
     remains, slots, owned⟩ :=
     extended.makeLocalsInitialized sourceFormed targetFormed staticBounds source.nextIdentity
-      target.nextIdentity (enterScopes_new _ _ _) selected targetReady.layouts made
+      target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts made
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
   refine ⟨later, _, targetFrame, sourceAfter, targetAfter, extension, originalEntry,
     ?_, remains, ?_⟩
@@ -127,7 +137,7 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
       targetMade, targetReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.map_nil, List.append_nil, targetFrame]
-  exact ⟨enterScopes_new _ _ _, slots, owned, rfl⟩
+  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, entryLabels.extend extension⟩
 #print axioms Memory.Renamed.enterFrameInitialized
 
 /-- A sequential computation cannot introduce a throw when neither component can throw. -/
@@ -179,8 +189,9 @@ theorem storeLocal_scalar_not_thrown (memory : Memory) (kind : CIL.LocalKind)
 
 /-- Fresh home allocation reports checked memory faults rather than CLR exceptions. -/
 theorem allocateHome_not_thrown (memory : Memory) (activation width alignment : Nat)
+    (reserved : List (Nat × Nat))
     (exception : ExceptionType) :
-    allocateHome memory activation width alignment ≠ .error (.thrown exception) := by
+    allocateHome memory activation width alignment reserved ≠ .error (.thrown exception) := by
   intro failed
   unfold allocateHome checkedAt at failed
   repeat' first
@@ -195,8 +206,8 @@ theorem makeLocal_not_thrown (activation : Nat) (kind : CIL.LocalKind) (initial 
     (memory : Memory) (exception : ExceptionType) :
     makeLocal activation kind initial memory ≠ .error (.thrown exception) := by
   intro failed
-  have homes := allocateHome_not_thrown memory activation (localWidth kind)
-    (localAlignment kind) exception
+  have homes (width alignment : Nat) (reserved : List (Nat × Nat)) :=
+    allocateHome_not_thrown memory activation width alignment reserved exception
   have stores (memory : Memory) (reference : Reference) :=
     storeLocal_scalar_not_thrown memory kind reference initial exception
   unfold makeLocal at failed
@@ -205,7 +216,7 @@ theorem makeLocal_not_thrown (activation : Nat) (kind : CIL.LocalKind) (initial 
     | split at failed
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at failed
   all_goals cases failed
-  all_goals first | exact homes (by assumption) | exact stores _ _ (by assumption)
+  all_goals first | exact homes _ _ _ (by assumption) | exact stores _ _ (by assumption)
 #print axioms makeLocal_not_thrown
 
 /-- A list of local initializers cannot synthesize a named CLR exception. -/

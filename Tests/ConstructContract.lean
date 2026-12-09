@@ -18,9 +18,9 @@ open CIL
         fields := List.replicate 4 { type := .unsigned64 } },
       { identity := "Constructs.Logged", explicit := false, packing := 0, declaredSize := 0,
         fields := [{ type := .unsigned64 }] }]
-    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩,
-      ⟨⟨32, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩, ⟨24, 8, false⟩]⟩, 8⟩,
-      ⟨⟨8, [⟨0, 8, false⟩]⟩, 8⟩] }
+    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩,
+      ⟨⟨32, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩, ⟨24, 8, false⟩]⟩, 8, []⟩,
+      ⟨⟨8, [⟨0, 8, false⟩]⟩, 8, []⟩] }
 
 theorem layouts_valid : Extraction.LayoutsValid fieldEnvironment.rawLayouts fieldEnvironment.layouts .x64 :=
   by decide +kernel

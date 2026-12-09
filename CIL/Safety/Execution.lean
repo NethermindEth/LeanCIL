@@ -454,6 +454,7 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .intrinsic operation argc => intrinsicCall body.profile operation argc pc frame stack memory
   | .memory operation => do
     let operands ← viewOperands frame memory (viewOperandCount operation) stack
+    let operands ← spanFieldOperands memory (spanFieldOperandCount operation) operands
     let (memory, values) ← memoryInstruction operation operands memory
     return .next (pc + 1) values frame memory
   | .feature feature => featureCall body.profile feature pc frame stack memory
@@ -564,6 +565,7 @@ def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Lis
   | .classSlot offset slot => classFieldLoad field.owner offset slot stack memory
   | .value offset width signed => loadValueField offset width signed stack memory
   | .aggregate offset size => loadAggregateField offset size stack memory
+  | .span offset width writable => loadSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `stfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
@@ -574,6 +576,7 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .classSlot offset slot => classFieldStore field.owner offset slot stack memory
   | .value offset width _ => storeValueField offset width stack memory
   | .aggregate offset size => storeAggregateField offset size stack memory
+  | .span offset width writable => storeSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
@@ -582,7 +585,8 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
-  | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
+  | .value offset .. | .aggregate offset _ | .span offset .. =>
+    structFieldAddress offset stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
   | .unsupported reason => .error (.unsupported reason)
 
@@ -835,9 +839,10 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
     let (array, memory) ← allocateElements (body.elementShape element) length m
     return .next (pc + 1) (array :: rest) frame memory
   -- Object transfers use the checked shape of the instruction's closed type operand. A span load
-  -- reads a home as the view its slot holds when the load runs.
+  -- reads a home or a span field's address as the view it holds when the load runs.
   | .ldobj type, _ =>
     let operands ← viewOperands frame m (if Extraction.spanLocal type then 1 else 0) stack
+    let operands ← spanFieldOperands m (if Extraction.spanLocal type then 1 else 0) operands
     let (memory, values) ← transferObject (body.valueShape type) false operands m
     return .next (pc + 1) values frame memory
   | .stobj type, _ =>

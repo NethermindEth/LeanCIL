@@ -26,9 +26,9 @@ def pairRaw : RawLayout := {
 def publicRaw : List RawLayout := [leafRaw, pairRaw]
 def artifactRaw : List RawLayout := [privateRaw, leafRaw,
   { pairRaw with fields := [⟨.aggregate 1, none⟩, ⟨.unsigned64, none⟩] }]
-def privateLayout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4⟩
-def leafLayout : ComputedLayout := ⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩
-def pairLayout : ComputedLayout := ⟨⟨24, [⟨0, 16, true⟩, ⟨16, 8, false⟩]⟩, 8⟩
+def privateLayout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4, []⟩
+def leafLayout : ComputedLayout := ⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩
+def pairLayout : ComputedLayout := ⟨⟨24, [⟨0, 16, true⟩, ⟨16, 8, false⟩]⟩, 8, []⟩
 def publicComputed : Array ComputedLayout := #[leafLayout, pairLayout]
 def artifactComputed : Array ComputedLayout := #[privateLayout, leafLayout, pairLayout]
 

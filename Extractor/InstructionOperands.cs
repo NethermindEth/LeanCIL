@@ -93,6 +93,9 @@ internal static class InstructionOperands
                 throw new InvalidDataException($"Unsupported store to a span home: {site}");
             else SpanReferences.ValidateCopy(method, site, instructions);
         }
+        else if (site.OpCode.Code != Code.Sizeof && MetadataValidation.IsAggregate(operand, method.Module) &&
+            layouts.AggregateLayout(operand).Spans.Count > 0)
+            MetadataValidation.ByValue(operand, method.Module, profile.Architecture);
         else if (site.OpCode.Code == Code.Sizeof)
         {
             var size = MetadataValidation.IsAggregate(operand, method.Module) ? layouts.Size(operand) :

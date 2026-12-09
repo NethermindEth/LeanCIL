@@ -13,7 +13,7 @@ private def initialLocal : LocalKind → Value
   | .vector128 => .v128 0
   | .vector256 => .v256 0
   | .vector512 => .v512 0
-  | .aggregate size => .aggregate (List.replicate size.val 0)
+  | .aggregate size | .structWithSpans size _ => .aggregate (List.replicate size.val 0)
 
 /-- The value a local of `kind` starts with: its zero when the body initializes locals. -/
 def _root_.CIL.LocalKind.initialValue (initLocals : Bool) (kind : LocalKind) : Value :=

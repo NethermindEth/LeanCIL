@@ -38,6 +38,8 @@ theorem make_numeric_local (memory : Memory) (activation : Nat)
     cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
   have notObject : kind ≠ .object := by
     cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
+  have notStruct : ∀ size spans, kind ≠ .structWithSpans size spans := by
+    cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
   have bounded : localWidth kind < nativeLimit := by
     cases kind <;> simp only [localWidth, nativeLimit] <;>
       first | exact CIL.NarrowKind.width_lt _ | simp
@@ -162,13 +164,14 @@ theorem make_unknown_entry_local {caller memory : Memory} (entered : EntryMemory
     (notSpan : ∀ width writable, kind ≠ .span width writable)
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
-    (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object) :
+    (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans) :
     ∃ home result,
       makeLocal activation kind .unmodeled memory =
         .ok (.bytes kind home, [home.allocation], result) ∧
       EntryHome caller result kind home ∧ EntryMemory memory result := by
   obtain ⟨home, result, made, writable⟩ := make_unknown_local memory activation kind
-    entered.wellFormed numeric notSpan notArray notPointer notTable notObject
+    entered.wellFormed numeric notSpan notArray notPointer notTable notObject notStruct
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
   exact ⟨home, result, made, ⟨Nat.le_trans entered.grown fresh.1, fresh.2, writable⟩,
     EntryMemory.of_makeLocal entered.wellFormed made⟩

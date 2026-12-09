@@ -149,7 +149,7 @@ private def packetTag : CIL.Extraction.FieldRef :=
     rawLayouts := [{
       identity := "Packet", explicit := false, packing := 4, declaredSize := 12
       fields := [⟨.unsigned64, none⟩, ⟨.signed32, none⟩] }]
-    layouts := #[⟨packet, 4⟩] }
+    layouts := #[⟨packet, 4, []⟩] }
   code := [.ldloca 0, .initobj (.aggregate "Packet" 0), .ldloca 0, .ldarg 0,
     .stfld packetTag,
     .ldarg 1, .stloc 1, .ldloc 0, .ret]

@@ -858,7 +858,7 @@ private def wordLayout : RawLayout :=
 /-- `T::Word` and the layout CoreCLR computes for it. -/
 @[cil_code] def wordEnvironment : LayoutEnvironment :=
   { rawLayouts := [wordLayout],
-    layouts := #[⟨{ size := 8, fields := [{ offset := 0, width := 8 }] }, 8⟩] }
+    layouts := #[⟨{ size := 8, fields := [{ offset := 0, width := 8 }] }, 8, []⟩] }
 
 /-- A static aggregate load requires all eight bytes of the field's checked layout. -/
 theorem ordinaryStaticAggregateSizeRefused :

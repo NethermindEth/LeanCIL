@@ -103,6 +103,44 @@ theorem allocate_fresh (mapping : AllocationRenaming) :
   simp [allocate]
 #print axioms allocate_fresh
 
+/-- Activation labels `source` and `target` lie at or below the mapped limits and split the
+    mapped identities alike: an identity is issued at or after `source` exactly when its image is
+    issued at or after `target`. -/
+def LabelsOrdered (mapping : AllocationRenaming) (source target : Nat) : Prop :=
+  source ≤ mapping.sourceLimit ∧ target ≤ mapping.targetLimit ∧
+    ∀ identity, identity < mapping.sourceLimit →
+      (source ≤ identity ↔ target ≤ mapping.image identity)
+
+/-- Ordered labels stay ordered as the map extends, since new identities lie above both labels. -/
+theorem LabelsOrdered.extend {earlier later : AllocationRenaming} {source target : Nat}
+    (ordered : earlier.LabelsOrdered source target) (extension : earlier.Extends later) :
+    later.LabelsOrdered source target := by
+  obtain ⟨sourceBound, targetBound, split⟩ := ordered
+  refine ⟨Nat.le_trans sourceBound extension.source,
+    Nat.le_trans targetBound extension.target, ?_⟩
+  intro identity bound
+  by_cases old : identity < earlier.sourceLimit
+  · rw [extension.image identity old]
+    exact split identity old
+  · have fresh := extension.fresh identity (Nat.le_of_not_gt old) bound
+    exact ⟨fun _ => Nat.le_trans targetBound fresh,
+      fun _ => Nat.le_trans sourceBound (Nat.le_of_not_gt old)⟩
+#print axioms LabelsOrdered.extend
+
+/-- The labels of frames entered now are ordered: every mapped identity lies below both. -/
+theorem labelsOrdered_limits (mapping : AllocationRenaming) :
+    mapping.LabelsOrdered mapping.sourceLimit mapping.targetLimit :=
+  ⟨Nat.le_refl _, Nat.le_refl _, fun identity bound =>
+    ⟨fun above => absurd bound (Nat.not_lt_of_ge above),
+      fun above => absurd (mapping.bounded identity bound) (Nat.not_lt_of_ge above)⟩⟩
+#print axioms labelsOrdered_limits
+
+/-- A label already issued is ordered with itself under the identity map. -/
+theorem identity_labelsOrdered {limit label : Nat} (issued : label ≤ limit) :
+    (identity limit).LabelsOrdered label label :=
+  ⟨issued, issued, fun _ _ => Iff.rfl⟩
+#print axioms identity_labelsOrdered
+
 /-- Previously allocated private target identities stay outside every extended source image. -/
 theorem Extends.private {earlier later : AllocationRenaming} (extension : earlier.Extends later)
     (privateIdentity : AllocationId) (allocated : privateIdentity < earlier.targetLimit)

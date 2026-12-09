@@ -384,6 +384,7 @@ structure ForwardsOut (body calleeBody : CIL.Method) (loads : List Nat)
   notPointer : ∀ signature, kind ≠ .methodPointer signature
   notTable : ∀ signature, kind ≠ .methodTable signature
   notObject : kind ≠ .object
+  notStruct : ∀ size spans, kind ≠ .structWithSpans size spans
   fits : InitializerFits kind initial
   opaqueVectorLocals : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
@@ -405,6 +406,7 @@ theorem make_fitting_local (memory : Memory) (activation : Nat) (kind : CIL.Loca
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
     (fits : InitializerFits kind initial) :
     ∃ reference result,
       makeLocal activation kind initial memory =
@@ -415,11 +417,11 @@ theorem make_fitting_local (memory : Memory) (activation : Nat) (kind : CIL.Loca
   · subst unknown
     obtain ⟨reference, result, made, writable⟩ :=
       make_unknown_local memory activation kind wellFormed numeric notSpan notArray
-        notPointer notTable notObject
+        notPointer notTable notObject notStruct
     exact ⟨reference, result, made, writable, Or.inl rfl⟩
   · obtain ⟨number, encoded⟩ :=
       initializer_numeric_number fits numeric notSpan notArray notPointer notTable notObject
-        unknown
+        notStruct unknown
     obtain ⟨reference, result, made, readback, writable, -⟩ :=
       make_numeric_local memory activation kind initial number wellFormed encoded
     exact ⟨reference, result, made, writable, Or.inr ⟨number, encoded, readback⟩⟩
@@ -443,7 +445,7 @@ theorem ForwardsOut.enterFrame {body calleeBody : CIL.Method}
   obtain ⟨home, result, made, writable, holds⟩ :=
     make_fitting_local memory memory.nextIdentity kind initial wellFormed forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
-      forwards.fits
+      forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
   refine ⟨home, result, ?_, fresh.1, writable, holds,
     makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
@@ -618,6 +620,7 @@ structure ForwardsOutReturn (body calleeBody : CIL.Method) (loads : List Nat)
   notPointer : ∀ signature, kind ≠ .methodPointer signature
   notTable : ∀ signature, kind ≠ .methodTable signature
   notObject : kind ≠ .object
+  notStruct : ∀ size spans, kind ≠ .structWithSpans size spans
   fits : InitializerFits kind initial
   opaqueVectorLocals : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
@@ -642,7 +645,7 @@ theorem ForwardsOutReturn.enterFrame {body calleeBody : CIL.Method}
   obtain ⟨home, result, made, writable, holds⟩ :=
     make_fitting_local memory memory.nextIdentity kind initial wellFormed forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
-      forwards.fits
+      forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
   refine ⟨home, result, ?_, fresh.1, writable, holds,
     makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
@@ -792,6 +795,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
       .ok (.next (loads.length + 1 + 1 + 1) [.scalar (localScalar kind bytes)] frame final) := by
     have loadedLocal := loadLocal_of_read_numeric readHome forwards.numeric forwards.notSpan
       forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
+      forwards.notStruct
     simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
       Bool.false_eq_true, ↓reduceIte, frame, List.getElem?_cons_zero, loadedLocal,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
@@ -810,6 +814,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
     | methodPointer signature => exact (forwards.notPointer signature rfl).elim
     | methodTable signature => exact (forwards.notTable signature rfl).elim
     | object => exact (forwards.notObject rfl).elim
+    | structWithSpans size spans => exact (forwards.notStruct size spans rfl).elim
     | _ => rfl
   have scalarChecked : ∀ m, [Value.scalar (localScalar kind bytes)].mapM (checkedValue m) =
       .ok [.scalar (localScalar kind bytes)] := by

@@ -50,6 +50,13 @@ theorem caller_formed : caller.WellFormed := by
 
 /-- The caller binds no string literals. -/
 theorem caller_literals : caller.LiteralsBounded := fun _ member => nomatch member
+
+/-- The caller holds no frame allocation, so its frame labels are bounded. -/
+theorem caller_labels : caller.FrameLabelsBounded :=
+  .of_unlabeled fun identity allocation found label equal => by
+    simp only [caller] at found
+    split at found <;> cases found
+    cases equal
 #print axioms caller_literals
 
 /-- A one-byte local home carrying its frame's activation label. -/
@@ -65,7 +72,8 @@ theorem private_then_paired : ∃ privateMemory sourceAfter targetAfter,
     allocate privateMemory (home 2) = .ok (2, targetAfter) ∧
     MemoryBelow 1 caller targetAfter ∧ sourceAfter.nextIdentity = 2 ∧
     targetAfter.nextIdentity = 3 := by
-  have initial := Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools
+  have initial :=
+    Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools caller_labels
   obtain ⟨privateMemory, privateAllocated, privateRelated⟩ :=
     initial.skipTarget caller_formed (home 1) (by decide)
   have privateFormed := allocate_preserves_wellFormed caller privateMemory (home 1) 1
@@ -75,7 +83,16 @@ theorem private_then_paired : ∃ privateMemory sourceAfter targetAfter,
     ⟨.frame (Or.inr ⟨rfl, rfl⟩), rfl, rfl, rfl⟩
   obtain ⟨sourceAfter, targetAfter, sourceAllocated, targetAllocated, related⟩ :=
     privateRelated.allocate caller_formed privateFormed (by simp [caller])
-      (home 1) (home 2) descriptors (by decide)
+      (home 1) (home 2) descriptors (by decide) (labels := by
+        intro sourceLabel targetLabel sourceKind targetKind
+        cases sourceKind
+        cases targetKind
+        refine ⟨by simp [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller],
+          by simp [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller],
+          fun identity bound => ?_⟩
+        simp only [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller, id_eq]
+          at bound ⊢
+        omega)
   refine ⟨privateMemory, sourceAfter, targetAfter, privateAllocated, sourceAllocated, ?_, ?_,
     related.sourceLimit.symm, related.targetLimit.symm⟩
   · simpa only [next] using targetAllocated
@@ -142,7 +159,8 @@ theorem interleaved_frames :
       Frame.Renamed indices later (enterScopes Eq 1 1) sourceFrame targetFrame := by
   have selected : indices.Selects Eq sourceBody.localKinds targetBody.localKinds :=
     .skip CIL.LocalKind.word32 (.keep rfl (.skip CIL.LocalKind.word32 .nil))
-  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools).enterFrameUnmodeled
+  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
+    caller_labels).enterFrameUnmodeled
     caller_formed
     caller_formed
     (by simp [caller]) entry_ready.1 entry_ready.2 indices selected [] []
@@ -186,7 +204,8 @@ theorem initialized_helper_frames :
   have sourceEntry : ∃ frame after, enterFrame initializedSource [] caller = .ok (frame, after) :=
     ⟨_, _, rfl⟩
   obtain ⟨frame, after, entered⟩ := sourceEntry
-  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools).enterFrameInitialized
+  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
+    caller_labels).enterFrameInitialized
     caller_formed
     caller_formed
     (by simp [caller]) sourceReady targetReady indices selected [] [] entered

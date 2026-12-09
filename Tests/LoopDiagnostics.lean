@@ -23,7 +23,7 @@ private def tallyEnvironment : CIL.LayoutEnvironment := {
   rawLayouts := [{
     identity := "Tally", explicit := false, packing := 0, declaredSize := 0
     fields := [⟨.unsigned32, none⟩, ⟨.unsigned32, none⟩] }]
-  layouts := #[⟨layout, 4⟩] }
+  layouts := #[⟨layout, 4, []⟩] }
 
 def tallyCount : CIL.Extraction.FieldRef :=
   { owner := tallyType, index := 0, name := name!"Count",
@@ -304,7 +304,7 @@ private def mixedEnvironment : CIL.LayoutEnvironment := {
   rawLayouts := tallyEnvironment.rawLayouts ++ [{
     identity := "Mixed", explicit := false, packing := 0, declaredSize := 0
     fields := [⟨.unsigned8, none⟩, ⟨.signed16, none⟩, ⟨.unsigned32, none⟩, ⟨.aggregate 0, none⟩] }]
-  layouts := tallyEnvironment.layouts.push ⟨mixed, 4⟩ }
+  layouts := tallyEnvironment.layouts.push ⟨mixed, 4, []⟩ }
 
 def mixedFlag : CIL.Extraction.FieldRef :=
   { owner := .aggregate "Mixed" 1, index := 0, name := name!"Flag",

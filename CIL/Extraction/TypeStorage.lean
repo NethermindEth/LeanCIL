@@ -237,10 +237,12 @@ def typeStorage (layouts : List RawLayout) : TypeExpr → Option StorageType :=
   typeStorageAt (layouts[·]?)
 
 /-- The struct field tag a field holding `type` is declared with: a primitive's kind, an enum's
-    underlying kind, a checked struct's index, or an integer vector's width and element lane. -/
+    underlying kind, a checked struct's index, an integer vector's width and element lane, or a
+    span's element width and access. -/
 def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :=
   match typeStorage layouts type, type with
   | some (.field kind), _ => some kind
+  | some (.span width writable), _ => some (.span width writable)
   -- `typeStorage` has decided the vector's scope; the element primitive decides the lane.
   | some .vector128, .apply _ (.primitive element) =>
     FieldType.vector128 <$> element.fieldType?.bind VectorLane.ofField?

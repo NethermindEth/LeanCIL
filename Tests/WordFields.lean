@@ -11,7 +11,7 @@ def wordsLayouts : List CIL.Extraction.RawLayout := [
 /-- The layout CoreCLR computes for `T::Words`: the fields at offsets 0, 8, 16 and 24. -/
 def wordsComputed : Array CIL.Extraction.ComputedLayout := #[
   ⟨{ size := 32, fields := [{ offset := 0, width := 8 }, { offset := 8, width := 8 },
-    { offset := 16, width := 8 }, { offset := 24, width := 8 }] }, 8⟩]
+    { offset := 16, width := 8 }, { offset := 24, width := 8 }] }, 8, []⟩]
 
 theorem words_valid : CIL.Extraction.LayoutsValid wordsLayouts wordsComputed .x64 := by
   decide +kernel
@@ -44,7 +44,7 @@ cil_field_shape wordsEnvironment word3
   { rawLayouts := [
       { identity := "T::Pair", explicit := false, packing := 0, declaredSize := 0,
         fields := [{ type := .unsigned64 }, { type := .unsigned64 }] }]
-    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] }
+    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩] }
 
 theorem pair_valid : CIL.Extraction.LayoutsValid pairEnvironment.rawLayouts
     pairEnvironment.layouts .x64 := by decide +kernel

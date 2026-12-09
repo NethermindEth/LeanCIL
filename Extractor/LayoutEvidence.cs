@@ -165,6 +165,8 @@ internal sealed class LayoutEvidence
             return $".aggregate {index}";
         }
         if (MetadataValidation.VectorFieldWidth(type) is int width) return $"(.vector{width * 8} {VectorLane(type)})";
+        if (Spans.Width(type, Architecture) is int element)
+            return $"(.span {element} {LeanText.Bool(Spans.Writable(type))})";
         return EnumTypes.Storage(type).FullName switch
         {
             "System.SByte" => ".signed8", "System.Byte" => ".unsigned8", "System.Boolean" => ".boolean",
@@ -212,8 +214,9 @@ internal sealed class LayoutEvidence
             string.Join(", ", rawTypes.Select(type =>
             {
                 var index = emittedIndices[layouts.Signature(type)];
-                var alignment = layouts.AggregateLayout(type).Alignment;
-                return $"⟨layout{index}, {alignment}⟩";
+                var aggregate = layouts.AggregateLayout(type);
+                var spans = string.Join(", ", aggregate.Spans.Select(span => span.ToLean()));
+                return $"⟨layout{index}, {aggregate.Alignment}, [{spans}]⟩";
             })) + "]");
         decoderInputs?.Append(lean, start, lean.Length - start);
         lean.AppendLine("theorem layouts_validated : Extraction.LayoutsValid rawLayouts computedLayouts " +

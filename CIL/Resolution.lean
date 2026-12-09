@@ -676,22 +676,28 @@ inductive FieldShape where
   | value (offset width : Nat) (signed : Bool)
   /-- A nested struct field of a value type: `size` bytes at byte `offset` of the owner. -/
   | aggregate (offset size : Nat)
+  /-- A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct at byte `offset`, with
+      element width `width`, whose bytes the struct's home reserves. -/
+  | span (offset width : Nat) (writable : Bool)
   /-- A class instance field at model offset `offset`; its address is never formed. -/
   | classSlot (offset : Nat) (slot : ClassSlot)
   /-- A field outside the checked layouts and class slots; an access faults with `reason`. -/
   | unsupported (reason : String)
   deriving DecidableEq, Repr
 
-/-- The shape of a value-type field with checked layout entry `layout`, sign-extended on load
-    when `signed`. -/
-def FieldShape.ofLayout (layout : FieldLayout) (signed : Bool) : FieldShape :=
-  if layout.aggregate then .aggregate layout.offset layout.width
-  else .value layout.offset layout.width signed
+/-- The shape of a value-type field with checked layout entry `layout` and declared tag
+    `declared`: a span, a nested struct, or a value sign-extended on load when its tag is a
+    signed narrow integer. -/
+def FieldShape.ofLayout (layout : FieldLayout) (declared : Extraction.FieldType) : FieldShape :=
+  match declared with
+  | .span width writable => .span layout.offset width writable
+  | _ => if layout.aggregate then .aggregate layout.offset layout.width
+    else .value layout.offset layout.width (Extraction.signedField declared)
 
 /-- The byte offset `ldflda` adds to a struct receiver's address; `none` for a class slot,
     whose address is never formed, and for an unsupported field. -/
 def FieldShape.structOffset? : FieldShape → Option Nat
-  | .value offset .. | .aggregate offset _ => some offset
+  | .value offset .. | .aggregate offset _ | .span offset .. => some offset
   | _ => none
 
 /-- The slot of a class instance field typed `type`, apart from the size of a struct array
@@ -714,18 +720,18 @@ def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extrac
     return .array (.aggregate identity layout.layout.size)
   | _ => classSlotOf type
 
-/-- The checked layout entry of field `index` of the struct at layout `parent`, with whether a
-    load sign-extends it; `none` unless the field is declared with the tag `held` has, a
-    vector's element lane included. -/
+/-- The checked layout entry of field `index` of the struct at layout `parent`, with its declared
+    tag; `none` unless the field is declared with the tag `held` has, a vector's element lane
+    included. -/
 def LayoutEnvironment.structField? (environment : LayoutEnvironment) (parent index : Nat)
-    (held : Extraction.TypeExpr) : Option (FieldLayout × Bool) := do
+    (held : Extraction.TypeExpr) : Option (FieldLayout × Extraction.FieldType) := do
   let metadata ← environment.rawLayouts[parent]?
   let declared ← metadata.fields[index]?
   if Extraction.fieldKind? environment.rawLayouts held != some declared.type then none
   else pure ()
   let layout ← environment.layouts[parent]?
   let computed ← layout.layout.fields[index]?
-  return (computed, Extraction.signedField declared.type)
+  return (computed, declared.type)
 
 /-- How an access to `field` reaches memory. A class owner's field is the slot at the model
     offset of its index; a value-type owner's field is its checked layout entry when the operand
@@ -739,7 +745,7 @@ def LayoutEnvironment.fieldShape (environment : LayoutEnvironment)
   | owner => match Extraction.typeStorage environment.rawLayouts owner with
     | some (.field (.aggregate parent)) =>
       match environment.structField? parent field.index field.type with
-      | some (computed, signed) => FieldShape.ofLayout computed signed
+      | some (computed, declared) => FieldShape.ofLayout computed declared
       | none => .unsupported "Field outside the checked layouts"
     | _ => .unsupported "Field owner is not a value type"
 
@@ -847,7 +853,9 @@ theorem LayoutEnvironment.fieldShape_class_offset {environment : LayoutEnvironme
   · split at shape
     · split at shape
       · unfold FieldShape.ofLayout at shape
-        split at shape <;> cases shape
+        split at shape
+        · cases shape
+        · split at shape <;> cases shape
       · cases shape
     · cases shape
 
@@ -866,11 +874,12 @@ theorem LayoutEnvironment.fieldShape_class {environment : LayoutEnvironment}
 
 /-- A field of a struct owner resolves to its checked layout entry. -/
 theorem LayoutEnvironment.fieldShape_struct {environment : LayoutEnvironment}
-    {field : Extraction.FieldRef} {parent : Nat} {computed : FieldLayout} {signed : Bool}
+    {field : Extraction.FieldRef} {parent : Nat} {computed : FieldLayout}
+    {declared : Extraction.FieldType}
     (owner : Extraction.typeStorage environment.rawLayouts field.owner =
       some (.field (.aggregate parent)))
-    (found : environment.structField? parent field.index field.type = some (computed, signed)) :
-    environment.fieldShape field = FieldShape.ofLayout computed signed := by
+    (found : environment.structField? parent field.index field.type = some (computed, declared)) :
+    environment.fieldShape field = FieldShape.ofLayout computed declared := by
   unfold LayoutEnvironment.fieldShape
   split
   · next scope name owned =>
@@ -950,8 +959,7 @@ theorem LayoutEnvironment.structField?_eq {environment : LayoutEnvironment}
     (kind : Extraction.fieldKind? environment.rawLayouts held = some declared.type)
     (checked : environment.layouts.toList[parent]? = some layout)
     (entry : layout.layout.fields[index]? = some computed) :
-    environment.structField? parent index held =
-      some (computed, Extraction.signedField declared.type) := by
+    environment.structField? parent index held = some (computed, declared.type) := by
   rw [Array.getElem?_toList] at checked
   unfold LayoutEnvironment.structField?
   rw [raw]

@@ -186,7 +186,7 @@ theorem localAddress_result_valid (m : Memory) (index : Nat) (slot : LocalSlot) 
   | span _ _ _ => cases h; trivial
   | array _ _ => cases h
   | methodPointer _ _ | methodTable _ _ | object _ => cases h
-  | bytes kind r => exact formValue_result_valid m (.address r) value h
+  | bytes _ r | structWithSpans _ _ r => exact formValue_result_valid m (.address r) value h
 
 /-- An argument address is valid in the memory it was taken in, as its home's address is. -/
 theorem addressArgument_result_valid (body : CIL.Method) (index : Nat) (frame : Frame)
@@ -385,6 +385,17 @@ theorem StepContract.viewed {body : CIL.Method} {site : Nat} {operation : CIL.In
 
 #print axioms StepContract.viewed
 
+/-- A step that reads span fields among its operands has the contract of its converted stack. -/
+theorem StepContract.spanFields {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
+    {frame : Frame} {stack operands : List Value} {m : Memory} {action : FrameAction}
+    {count : Nat} (converted : spanFieldOperands m count stack = .ok operands)
+    (contract : StepContract body site operation frame operands m action) :
+    StepContract body site operation frame stack m action :=
+  ⟨contract.effect,
+    fun hm valid => contract.values hm (spanFieldOperands_valid converted valid)⟩
+
+#print axioms StepContract.spanFields
+
 theorem StepContract.staticInstruction {body : CIL.Method} {site : Nat}
     {operation : CIL.Instruction}
     {frame : Frame}
@@ -559,6 +570,7 @@ theorem fieldLoad_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef)
   · exact classFieldLoad_contract _ _ _ _ _ _ _ executed
   · exact loadValueField_contract _ _ _ _ _ _ _ executed
   · exact loadAggregateField_contract _ _ _ _ _ _ executed
+  · exact loadSpanFieldValue_contract _ _ _ _ _ _ _ executed
   · cases executed
 #print axioms fieldLoad_contract
 
@@ -572,6 +584,7 @@ theorem fieldStore_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef
   · exact classFieldStore_contract _ _ _ _ _ _ _ executed
   · exact storeValueField_contract _ _ _ _ _ _ executed
   · exact storeAggregateField_contract _ _ _ _ _ _ executed
+  · exact storeSpanFieldValue_contract _ _ _ _ _ _ _ executed
   · cases executed
 #print axioms fieldStore_contract
 
@@ -582,6 +595,7 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
     InstructionContract memory result stack values := by
   unfold fieldReference at executed
   split at executed
+  · exact structFieldAddress_contract _ _ _ _ _ executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · cases executed
@@ -627,8 +641,8 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     | (apply StepContract.spanInPlace <;> first | assumption | rfl)
     | exact StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption))
     | exact StepContract.instruction (observedTransfer_contract _ _ _ _ _ _ (by assumption))
-    | exact StepContract.viewed (by assumption)
-        (StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption)))
+    | exact StepContract.viewed (by assumption) (StepContract.spanFields (by assumption)
+        (StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption))))
     | refine StepContract.of_effect (.memory (.ordinary (.unchanged _))) ?_
   all_goals
     intro formed extended retained
@@ -717,6 +731,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
           | (apply fieldReference_contract; assumption)
     | solve |
         apply StepContract.viewed (by assumption)
+        apply StepContract.spanFields (by assumption)
         apply StepContract.instruction
         apply transferObject_contract
         assumption

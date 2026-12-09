@@ -248,7 +248,7 @@ theorem reference_add_byte_offsets (body : CIL.Method) (pc : Nat) (args : List V
   cases unspecified : offset.hasUnspecified <;>
     simp [modelStep_memory, step, staticInstruction, memoryInstruction, observerCount,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, Value.hasUnspecified, unspecified,
-      viewOperandCount, viewOperands]
+      viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands]
 #print axioms reference_add_byte_offsets
 
 /-- Reference addition rejects a substituted subtraction and a spurious encoded operand. -/

@@ -1399,8 +1399,8 @@ different contract.
 
 `MethodContract.Holds.forward_out` covers `ldarg*; ldloca 0; call k; ret`, which passes the address
 of a fresh numeric local as a last out argument and drops it. References, spans, arrays, method
-pointers and handler tables have no byte home; `ForwardsOut` excludes them with its `notSpan`,
-`notArray`, `notPointer` and `notTable` premises. `make_fitting_local` and `make_unknown_local`
+pointers, handler tables and structs with span fields have no byte home; `ForwardsOut` excludes
+them with its `notSpan`, `notArray`, `notPointer`, `notTable` and `notStruct` premises. `make_fitting_local` and `make_unknown_local`
 require the same exclusions. The local may hold any initializer that fits its kind; the extractor
 emits `.unmodeled` without `InitLocals` and the kind's zero with it.
 

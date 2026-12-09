@@ -186,6 +186,12 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             methods[method], methods);
         if (code != Code.Newobj) return;
         if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
-        else layouts.Size(MethodSpecialization.DeclaringType(target));
+        else
+        {
+            var constructed = MethodSpecialization.DeclaringType(target);
+            if (layouts.AggregateLayout(constructed).Spans.Count > 0)
+                MetadataValidation.ByValue(constructed, method.Module, profile.Architecture);
+            layouts.Size(constructed);
+        }
     }
 }

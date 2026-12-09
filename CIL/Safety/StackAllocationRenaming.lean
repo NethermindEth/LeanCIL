@@ -48,7 +48,8 @@ theorem Memory.Renamed.allocateStack {mapping : AllocationRenaming}
   · simp [CIL.Safety.allocateStack, malformed, zero, exhausted, Bind.bind, Except.bind] at allocated
   obtain ⟨sourceHome, targetHome, sourceMade, targetMade, homes⟩ :=
     related.allocateHome sourceFormed targetFormed staticBounds sourceFrame.activation
-      targetFrame.activation size stackAlignment frames.activation bounded (by decide)
+      targetFrame.activation size stackAlignment frames.activation frames.labels bounded
+      (by decide)
   have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
     change source.nextIdentity < mapping.sourceLimit + 1
     rw [related.sourceLimit]

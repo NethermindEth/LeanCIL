@@ -91,6 +91,7 @@ theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
   | readOnlyRoot value => simp only [CIL.Safety.loadLocal, same.formValue]
   | bytes kind reference => simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot]
   | opaque128 value => cases value <;> rfl
+  | structWithSpans size spans reference => rfl
   | span width writable value =>
     cases value <;> simp only [CIL.Safety.loadLocal, same.spanValidate]
   | array element value =>
@@ -102,10 +103,11 @@ theorem Memory.Equivalent.localAddress {m n : Memory} (same : m.Equivalent n)
   cases slot <;> simp only [CIL.Safety.localAddress, same.formValue]
 
 theorem Memory.Equivalent.allocateHome {m n : Memory} (same : m.Equivalent n)
-    (activation width alignment : Nat) :
+    (activation width alignment : Nat)
+    (reserved : List (Nat × Nat)) :
     ResultEquivalent MemoryLastEquivalent
-      (CIL.Safety.allocateHome m activation width alignment)
-      (CIL.Safety.allocateHome n activation width alignment) := by
+      (CIL.Safety.allocateHome m activation width alignment reserved)
+      (CIL.Safety.allocateHome n activation width alignment reserved) := by
   unfold CIL.Safety.allocateHome checkedAt
   apply ResultEquivalent.bind (same.allocate _ |>.mapError _)
   intro left right related
@@ -113,6 +115,12 @@ theorem Memory.Equivalent.allocateHome {m n : Memory} (same : m.Equivalent n)
   obtain ⟨other, otherMemory⟩ := right
   obtain ⟨rfl, memory⟩ := related
   exact .ok ⟨rfl, memory.prependView _⟩
+
+theorem Memory.Equivalent.initStructHome {m n : Memory} (same : m.Equivalent n)
+    (home : Reference) (size : Nat) (spans : List CIL.SpanField) (zero : Bool) :
+    (CIL.Safety.initStructHome m home size spans zero).Equivalent
+      (CIL.Safety.initStructHome n home size spans zero) :=
+  { same with cells := by simp only [CIL.Safety.initStructHome, same.cells] }
 
 theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     (slot : LocalSlot) (value : Value) :
@@ -172,6 +180,10 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     | span reference length => exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _ => exact .error _
+  | structWithSpans size spans reference =>
+    cases value
+    case scalar scalar => cases scalar <;> exact .error _
+    all_goals exact .error _
   | span width writable stored =>
     cases value
     case scalar scalar => cases scalar <;> exact .error _
@@ -220,7 +232,18 @@ theorem Memory.Equivalent.makeLocal {m n : Memory} (same : m.Equivalent n)
   | (split
      · exact .error _
      · cases initial <;> first | exact .error _ | exact .ok ⟨rfl, rfl, same⟩)
-  | (apply ResultEquivalent.bind (same.allocateHome _ _ _)
+  | (apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
+     intro left right related
+     obtain ⟨reference, memory⟩ := left
+     obtain ⟨other, otherMemory⟩ := right
+     obtain ⟨rfl, equivalent⟩ := related
+     split
+     · exact .ok ⟨rfl, rfl, equivalent.initStructHome _ _ _ _⟩
+     · split
+       · exact .ok ⟨rfl, rfl, equivalent.initStructHome _ _ _ _⟩
+       · exact .error _
+     · exact .error _)
+  | (apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
      intro left right related
      obtain ⟨reference, memory⟩ := left
      obtain ⟨other, otherMemory⟩ := right

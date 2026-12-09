@@ -559,7 +559,7 @@ theorem caller_embeds : MethodEmbeds [caller] 0 caller := by cil_embed
 private def otherSignature : Method := { caller with declared := instanceSignature }
 /-- caller with other layout tables. -/
 private def otherEnvironment : Method :=
-  { caller with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } }
+  { caller with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } }
 /-- caller with another link for its call. -/
 private def otherLink : Method :=
   { caller with links := [(1, .direct 9), (3, .virtual [(.void, 2)])] }

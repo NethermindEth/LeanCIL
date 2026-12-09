@@ -252,7 +252,8 @@ private def Stepped (width : Nat) : Prop :=
       fields := [] }
   let body : CIL.Method :=
     { code := [.stobj type, .ldobj type], locals := [], returnsValue := false
-      environment := { rawLayouts := [raw], layouts := #[⟨{ size := width, fields := [] }, 1⟩] } }
+      environment :=
+        { rawLayouts := [raw], layouts := #[⟨{ size := width, fields := [] }, 1, []⟩] } }
   let frame := Frame.mk 0 [] [] 0 []
   let address := Value.reference (.address target)
   let bytes := payload width

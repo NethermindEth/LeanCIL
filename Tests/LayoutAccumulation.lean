@@ -20,19 +20,19 @@ def noLayouts : Nat → Option ComputedLayout := fun _ => none
 
 /-- Field order and padding agree with sequential layout. -/
 theorem ordered : computeLayout noLayouts mixed =
-    some ⟨⟨24, [⟨0, 1, false⟩, ⟨8, 8, false⟩, ⟨16, 2, false⟩]⟩, 8⟩ := by decide +kernel
+    some ⟨⟨24, [⟨0, 1, false⟩, ⟨8, 8, false⟩, ⟨16, 2, false⟩]⟩, 8, []⟩ := by decide +kernel
 #print axioms ordered
 
 /-- Explicit offsets can overlap and need not increase in declaration order. -/
 theorem overlapping : computeLayout noLayouts { mixed with
       explicit := true, declaredSize := 16,
       fields := [⟨.unsigned64, some 2⟩, ⟨.unsigned32, some 0⟩] } =
-    some ⟨⟨16, [⟨2, 8, false⟩, ⟨0, 4, false⟩]⟩, 8⟩ := by decide +kernel
+    some ⟨⟨16, [⟨2, 8, false⟩, ⟨0, 4, false⟩]⟩, 8, []⟩ := by decide +kernel
 #print axioms overlapping
 
 /-- Empty layouts retain their one-byte size and missing nested layouts reject. -/
 theorem emptyAndMissing :
-    computeLayout noLayouts { mixed with fields := [] } = some ⟨⟨1, []⟩, 1⟩ ∧
+    computeLayout noLayouts { mixed with fields := [] } = some ⟨⟨1, []⟩, 1, []⟩ ∧
     computeLayout noLayouts { mixed with fields := [⟨.aggregate 0, none⟩] } = none := by
   decide +kernel
 #print axioms emptyAndMissing
@@ -51,7 +51,7 @@ theorem vectorProfiles :
     computeLayout noLayouts { mixed with fields := [⟨.vector256 .unsigned64, none⟩] } .scalar =
       none ∧
     computeLayout noLayouts { mixed with fields := [⟨.vector256 .unsigned64, none⟩] } .arm64 =
-      some ⟨⟨32, [⟨0, 32, false⟩]⟩, 16⟩ := by decide +kernel
+      some ⟨⟨32, [⟨0, 32, false⟩]⟩, 16, []⟩ := by decide +kernel
 #print axioms vectorProfiles
 
 /-- One `ulong`. -/
@@ -65,10 +65,10 @@ def parent : RawLayout := {
   fields := [⟨.aggregate 0, none⟩, ⟨.unsigned8, none⟩] }
 
 /-- The computed layout of `leaf`. -/
-def leafLayout : ComputedLayout := ⟨⟨8, [⟨0, 8, false⟩]⟩, 8⟩
+def leafLayout : ComputedLayout := ⟨⟨8, [⟨0, 8, false⟩]⟩, 8, []⟩
 
 /-- The computed layout of `parent`. -/
-def parentLayout : ComputedLayout := ⟨⟨16, [⟨0, 8, true⟩, ⟨8, 1, false⟩]⟩, 8⟩
+def parentLayout : ComputedLayout := ⟨⟨16, [⟨0, 8, true⟩, ⟨8, 1, false⟩]⟩, 8, []⟩
 
 /-- The correct table passes both checks. -/
 theorem nestedAccepted : layoutsValidIndexed [leaf, parent] #[leafLayout, parentLayout] .scalar =
@@ -91,10 +91,10 @@ Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms headerForm
 
 /-- `parent` with its byte one past where sequential layout places it. -/
-def offByOne : ComputedLayout := ⟨⟨16, [⟨0, 8, true⟩, ⟨9, 1, false⟩]⟩, 8⟩
+def offByOne : ComputedLayout := ⟨⟨16, [⟨0, 8, true⟩, ⟨9, 1, false⟩]⟩, 8, []⟩
 
 /-- `parent` with a size that still contains every field. -/
-def oversized : ComputedLayout := ⟨⟨24, [⟨0, 8, true⟩, ⟨8, 1, false⟩]⟩, 8⟩
+def oversized : ComputedLayout := ⟨⟨24, [⟨0, 8, true⟩, ⟨8, 1, false⟩]⟩, 8, []⟩
 
 /-- A claimed offset one byte off is rejected. -/
 theorem wrongOffset :
@@ -111,9 +111,9 @@ theorem wrongSize :
 /-- A struct cannot contain itself, even when the claimed table is self-consistent. -/
 theorem childAtParent :
     layoutsValidIndexed [{ parent with fields := [⟨.aggregate 0, none⟩] }]
-      #[⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩] .scalar = false ∧
+      #[⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩] .scalar = false ∧
     ¬ LayoutsValid [{ parent with fields := [⟨.aggregate 0, none⟩] }]
-      #[⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩] .scalar := by decide +kernel
+      #[⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩] .scalar := by decide +kernel
 #print axioms childAtParent
 
 /-- `parent` holding the layout at `child` and then a byte. -/
@@ -161,7 +161,7 @@ def genericTable : List RawLayout := [leaf, wrap 1 (.parameter 0) 0, wrap 2 wrap
 
 /-- The computed layouts of `genericTable`. -/
 def genericLayouts : Array ComputedLayout :=
-  #[leafLayout, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩]
+  #[leafLayout, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩]
 
 /-- The generic table passes both checks. -/
 theorem genericAccepted : layoutsValidIndexed genericTable genericLayouts .scalar = true ∧
@@ -220,7 +220,8 @@ def sameShapes (child : Nat) : List RawLayout :=
 
 /-- The computed layouts of `sameShapes`, the same for every `child` of equal shape. -/
 def sameShapeLayouts : Array ComputedLayout :=
-  #[leafLayout, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8⟩]
+  #[leafLayout, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩, ⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩,
+    ⟨⟨8, [⟨0, 8, true⟩]⟩, 8, []⟩]
 
 /-- Only the owner lookup tells `Wrap1` from `Wrap2`: storing the other owner of the same shape
     is rejected while the claimed table stays the same. -/
@@ -305,7 +306,7 @@ def enumWrap (storage : EnumStorage) (kind : FieldType) : RawLayout := {
 theorem enumArgumentFieldFollowsStorage :
     let integer := enumWrap .signed32 .signed32
     let widened := enumWrap .signed32 .signed64
-    let computed : Array ComputedLayout := #[.mk (.mk 4 [.mk 0 4 false]) 4]
+    let computed : Array ComputedLayout := #[.mk (.mk 4 [.mk 0 4 false]) 4 []]
     [genericLayoutValid (.ofList [integer]) integer,
       genericLayoutValid (.ofList [widened]) widened,
       layoutsValidIndexed [integer] computed .scalar,

@@ -102,7 +102,7 @@ private def bytesToVector : MethodRef :=
   environment := {
     rawLayouts := [{ identity := "Fixture::Bytes", explicit := true, packing := 1,
                      declaredSize := 32, fields := [] }]
-    layouts := #[⟨{ size := 32, fields := [] }, 1⟩] },
+    layouts := #[⟨{ size := 32, fields := [] }, 1, []⟩] },
   locals := [], returnsValue := true, code := [.ldobj (.aggregate "Fixture::Bytes" 0),
     .call bytesToVector,
     .call zeroMethod, .call (equalityMethod 256), .ret] }
@@ -166,7 +166,7 @@ private def pairEnvironment : CIL.LayoutEnvironment :=
   { rawLayouts := [
       { identity := "Pair", explicit := false, packing := 0, declaredSize := 0,
         fields := [{ type := .unsigned64 }, { type := .unsigned64 }] }]
-    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] }
+    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩] }
 
 private def low : CIL.Extraction.FieldRef :=
   { owner := .aggregate "Pair" 0, index := 0, name := name!"Low",

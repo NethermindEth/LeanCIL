@@ -332,6 +332,7 @@ theorem Memory.Equivalent.fieldLoad {m n : Memory} (same : m.Equivalent n) (body
   · exact same.classFieldLoad _ _ _ _
   · exact same.loadValueField _ _ _ _
   · exact same.loadAggregateField _ _ _
+  · exact same.loadSpanFieldValue _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldLoad
 
@@ -345,6 +346,7 @@ theorem Memory.Equivalent.fieldStore {m n : Memory} (same : m.Equivalent n) (bod
   · exact same.classFieldStore _ _ _ _
   · exact same.storeValueField _ _ _
   · exact same.storeAggregateField _ _ _
+  · exact same.storeSpanFieldValue _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldStore
 
@@ -371,6 +373,7 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
       (fieldReference body field stack n) := by
   unfold CIL.Safety.fieldReference
   split
+  · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
   · exact .error _
@@ -530,7 +533,7 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
   split
   all_goals try split
   all_goals try simp only [same.checkedValue, same.referenceEqual, same.referenceLess,
-    same.referenceSubtract, same.formValue, same.viewOperands]
+    same.referenceSubtract, same.formValue, same.viewOperands, same.spanFieldOperands]
   all_goals repeat' first
     | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
@@ -588,7 +591,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
   dsimp only
   split <;> try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
-    same.referenceNonNull, same.referenceEqual, same.referenceDifference,
+    same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
     same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
     same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
   all_goals repeat' first
@@ -720,7 +723,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        exact .ok (.next equivalent _ _ _))
     | split
   all_goals
-    apply ResultEquivalent.bind (same.allocateHome _ _ _)
+    apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
     intro left right related
     obtain ⟨reference, memory⟩ := left
     obtain ⟨otherReference, otherMemory⟩ := right

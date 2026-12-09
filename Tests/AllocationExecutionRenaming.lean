@@ -194,7 +194,7 @@ theorem transferred_return : ∃ final,
       .ok (final, [.scalar (.i32 16)]) ∧ MemoryBelow 1 initial final :=
   (programs_related returningCode).invoke_confined initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    (values := [.i32 16]) source_returns source_confined
+    AllocationRenaming.caller_labels (values := [.i32 16]) source_returns source_confined
 #print axioms transferred_return
 
 /-- The checked public exception transfer covers a throw after nested and dynamic allocation. -/
@@ -202,7 +202,7 @@ theorem transferred_exception :
     Raises (targetProgram throwingCode) 0 [] initial .invalidOperation :=
   (programs_related throwingCode).raises initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    (by intro value member; cases member)
+    AllocationRenaming.caller_labels (by intro value member; cases member)
     ⟨fuel, _, source_throws, rfl⟩
 #print axioms transferred_exception
 
@@ -232,7 +232,7 @@ theorem transferred_contract : scalarContract.Holds (targetProgram returningCode
     change memory = initial at permitted
     subst memory
     exact ⟨initial_formed, (by intro binding member; cases member),
-      (by intro binding member; cases member)⟩
+      (by intro binding member; cases member), AllocationRenaming.caller_labels⟩
   · intro _ _ _ output _ _
     exact ⟨[.i32 output], rfl⟩
   · intro input before sourceFinal targetFinal output permitted related agree _ post
@@ -285,10 +285,13 @@ theorem inserted_ready (kind : CIL.LocalKind) (initial : CIL.Value)
   intro selected member
   have same : selected = kind := List.mem_singleton.mp member
   subst selected
-  refine ⟨localWidth_bounded kind, ?_⟩
-  intro width writable same
-  subst kind
-  exact fits.1
+  refine ⟨localWidth_bounded kind, ?_, ?_⟩
+  · intro width writable same
+    subst kind
+    exact fits.1
+  · intro size spans same
+    subst kind
+    exact fits.1
 #print axioms inserted_ready
 
 /-- The exact operand map permits any admitted initializer for the one deleted declaration. -/
@@ -326,10 +329,10 @@ theorem inserted_related (kind : CIL.LocalKind) (initial : CIL.Value)
 theorem inserted_preserves_caller (kind : CIL.LocalKind) (initial : CIL.Value)
     (fits : InitializerFits kind initial)
     (memory : Memory) (formed : memory.WellFormed) (statics : memory.StaticBindingsBounded)
-    (literals : memory.LiteralsBounded) :
+    (literals : memory.LiteralsBounded) (labels : memory.FrameLabelsBounded) :
     ∃ final, invoke [inserted kind initial] 3 0 [] memory =
       .ok (final, [.scalar (.i32 7)]) ∧ MemoryBelow memory.nextIdentity memory final := by
-  exact (inserted_related kind initial fits).invoke_confined formed statics literals
+  exact (inserted_related kind initial fits).invoke_confined formed statics literals labels
     (values := [.i32 7]) (compact_returns memory) (.refl _ _)
 #print axioms inserted_preserves_caller
 
