@@ -117,6 +117,7 @@ local pushes, or `none`.
 | Step a numeric store and get the updated snapshots | `LocalSnapshots.store` |
 | Keep snapshots across a call confined apart from the homes | `LocalSnapshots.after_confined` |
 | Keep snapshots across a write, or memory that keeps old allocations | `after_write_apart`, `after_below` |
+| Forget remembered locals, or narrow them to a loop state's literal list | `LocalSnapshots.forget`, `LocalSnapshots.forget_listed`, `LoopFrame.forget_listed`, closed by `cil_remembers [defs]` |
 | The typed read of a remembered local whose slot is known | `snapshots.read_at specified slot` |
 | That read for a 64-bit word or a vector | `read_word64`, `read_vector128`, `read_vector256`, `read_vector512` |
 

@@ -52,6 +52,60 @@ theorem rememberLocal_knownLocals {values : List (Option CIL.Value)} {index : Na
     simp [rememberLocal, knownLocals, present]
   · simp [rememberLocal, knownLocals, same, Ne.symm same]
 
+/-- `known` remembers every value `values` lists, the head as local `start`. On a literal list,
+    `simp only [Remembers]` leaves one equation per listed value. -/
+def Remembers (known : Nat → Option CIL.Value) : Nat → List (Option CIL.Value) → Prop
+  | _, [] => True
+  | start, none :: rest => Remembers known (start + 1) rest
+  | start, some value :: rest => known start = some value ∧ Remembers known (start + 1) rest
+
+/-- What `known` remembers covers what `knownLocals values` remembers. -/
+theorem Remembers.knownLocals {known : Nat → Option CIL.Value}
+    {values : List (Option CIL.Value)} (remembers : Remembers known 0 values) :
+    ∀ index value, CIL.Safety.knownLocals values index = some value →
+      known index = some value := by
+  suffices shifted : ∀ start (values : List (Option CIL.Value)), Remembers known start values →
+      ∀ index value, values[index]?.join = some value → known (start + index) = some value by
+    intro index value found
+    simpa using shifted 0 values remembers index value found
+  intro start values
+  induction values generalizing start with
+  | nil => intro _ index value found; simp at found
+  | cons head rest tail =>
+    intro remembers index value found
+    cases index with
+    | zero =>
+      cases head with
+      | none => simp at found
+      | some listed =>
+        simp only [List.getElem?_cons_zero, Option.join_some] at found
+        exact found ▸ remembers.1
+    | succ index =>
+      have later : Remembers known (start + 1) rest := by
+        cases head with
+        | none => exact remembers
+        | some _ => exact remembers.2
+      simpa [Nat.add_assoc, Nat.add_comm 1 index] using tail (start + 1) later index value found
+
+/-- Close `Remembers known 0 values` when each listed value is `known`'s by definition, as after
+    a run of remembered stores. `values` must reduce to a literal list by unfolding the given
+    definitions. -/
+syntax "cil_remembers" (" [" term,* "]")? : tactic
+
+macro_rules
+  | `(tactic| cil_remembers $[[$definitions,*]]?) => do
+    let definitions : Array (Lean.TSyntax `term) := definitions.map (·.getElems) |>.getD #[]
+    `(tactic| ((simp only [CIL.Safety.Remembers, $[$definitions:term],*]) <;> (try and_intros) <;>
+      first | rfl | trivial))
+
+/-- Snapshots of `known` hold for `knownLocals values` when `known` remembers every listed
+    value. -/
+theorem LocalSnapshots.forget_listed {memory : Memory} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value} {values : List (Option CIL.Value)}
+    (snapshots : LocalSnapshots memory slots known) (remembers : Remembers known 0 values) :
+    LocalSnapshots memory slots (knownLocals values) :=
+  LocalSnapshots.forget snapshots remembers.knownLocals
+
 /-- A write keeps write access to every home. -/
 theorem WritableHomes.after_write {memory after : Memory} {lower : Nat} {kinds slots}
     {target : Reference} {bytes : List (BitVec 8)} {alignment : Nat}
@@ -366,6 +420,19 @@ theorem LoopFrame.leave_kept {known : Nat → Option CIL.Value} {body : CIL.Meth
   frame.kept.trans (leaveFrame_preserves_memory_below exited current _ fun id member =>
     ((enterFrame_fresh _ _ _ _ _ setup).2 id (owned ▸ member)).1)
 
+/-- The frame facts hold with the remembered locals narrowed to a literal `values`, as a loop
+    state lists them, when `known` remembers every listed value. -/
+theorem LoopFrame.forget_listed {known : Nat → Option CIL.Value}
+    {values : List (Option CIL.Value)}
+    (frame : LoopFrame footprint caller current kinds slots known)
+    (remembers : Remembers known 0 values) :
+    LoopFrame footprint caller current kinds slots (knownLocals values) :=
+  ⟨frame.confined, frame.wellFormed, frame.homes,
+    LocalSnapshots.forget_listed frame.snapshots remembers⟩
+
+#print axioms Remembers.knownLocals
+#print axioms LocalSnapshots.forget_listed
+#print axioms LoopFrame.forget_listed
 #print axioms LoopFrame.ofEntry
 #print axioms LoopFrame.kept
 #print axioms LoopFrame.leave_kept
