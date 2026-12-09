@@ -639,6 +639,40 @@ theorem construct_stobj_32_exposes_frameLeaveBelow_frameReadback_and_frameConfin
       (leaveFrame ⟨caller.nextIdentity, [], [t.allocation], 0, []⟩ stored) := frameLeaveBelow
   exact ⟨frameConfined, rfl, frameReadback⟩
 
+/-- Method that constructs a 32-byte word aggregate into a frame-owned temporary and returns a
+    scalar without writing to caller memory (`Confined []` shape). -/
+@[cil_code] private def constructAndReturnZeroMethod : CIL.Method := {
+  environment := Extracted.fieldEnvironment
+  returnsValue := true
+  locals := []
+  code := [
+    .ldarg 0, .ldarg 1, .ldarg 2, .ldarg 3,
+    .newobj (.arity 4),
+    .pop, .ldc_i8 0, .ret]
+  links := [(4, .aggregate 1 32)] }
+
+/-- When a method allocates a `ConstructStorage` temporary and writes nothing to caller memory,
+    `exposeWalkTailNames` derives `frameConfined : Confined [] caller (leaveFrame ...)` across
+    the construct temporary automatically. -/
+theorem construct_temporary_without_caller_write_exposes_empty_frameConfined
+    (wordHolds : (wordFieldsContract 4).Holds [constructAndReturnZeroMethod, Extracted.method1] 1)
+    (caller : Memory) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] []) :
+    WP (Execution (fun fuel => invoke [constructAndReturnZeroMethod, Extracted.method1] fuel 0
+      [.scalar (.i64 w0), .scalar (.i64 w1), .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result =>
+        Confined [] caller result.1 ∧
+        result.2 = [.scalar (.i64 0)]) := by
+  have _ := valid
+  cil_contract_steps []
+  cil_contract_construct wordHolds (wordFieldsContract_constructs 4 (by decide))
+    (fun this => (this, [w0, w1, w2, w3])) []
+  intro t _ final _ storage built _
+  cil_contract_steps []
+  exact ⟨frameConfined, rfl⟩
+
+#print axioms construct_temporary_without_caller_write_exposes_empty_frameConfined
+
 #print axioms precondition_stays_open_when_unproved
 #print axioms construct_closes_wellFormed_after_call_and_length_precondition
 #print axioms construct_then_stobj_32_into_valid_output_steps_in_one_walk

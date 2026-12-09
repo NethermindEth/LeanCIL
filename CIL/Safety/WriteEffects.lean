@@ -196,6 +196,15 @@ theorem write_readback (m result : Memory) (r : Reference) (bytes : List (BitVec
   rw [same] at snapshot
   exact snapshot
 
+/-- The written bytes read back at an explicit width equal to `bytes.length`. -/
+theorem write_readback_of_len {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
+    {width alignment : Nat} (h : write m r bytes alignment = .ok result)
+    (sized : bytes.length = width) :
+    read result r width alignment = .ok bytes := by
+  simpa only [sized] using write_readback m result r bytes alignment h
+
+#print axioms write_readback_of_len
+
 /-- A successful checked write preserves access to any previously accessible interval. -/
 theorem write_preserves_access {m result : Memory} {r q : Reference}
     {bytes : List (BitVec 8)} {writeAlignment width alignment : Nat} {writing : Bool}
