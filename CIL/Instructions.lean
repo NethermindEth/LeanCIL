@@ -351,6 +351,9 @@ structure StaticDescriptor where
   /-- A constructor-fixed value extraction cannot compute. Loads read the caller's static binding
       and fault without one; `bytes` gives only the width and its contents are never read. -/
   opaqueValue : Bool := false
+  /-- For an opaque field holding an array of this element: its storage is one class slot whose
+      reference a load reads as `ldfld` reads an array field. -/
+  array : Option ArrayElement := none
   deriving DecidableEq, Repr
 
 /-- How `this` reaches an instance method: an object reference for a class method, a managed

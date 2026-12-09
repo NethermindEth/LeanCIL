@@ -60,6 +60,103 @@ foreach (var method in runtime.GetMethods().Where(method => method.Name.StartsWi
     evidence.Add(proof, "PASS runtime and certified scalar value: " + method.Name);
 }
 
+// Static readonly primitive arrays load the caller's array; bound to the constructor's contents,
+// every load and store agrees with the runtime.
+const string arraysType = "Examples.StaticArrays";
+var arrays = Assembly.Load(File.ReadAllBytes(assembly)).GetType(arraysType)!;
+string ArrayBytes(string field)
+{
+    var values = (Array)arrays.GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+    var bytes = new List<byte>();
+    foreach (var value in values)
+        bytes.AddRange(value switch
+        {
+            long word => BitConverter.GetBytes(word),
+            byte octet => [octet],
+            _ => throw new InvalidOperationException("Unexpected static array element")
+        });
+    return "[" + string.Join(", ", bytes.Select(octet => $"(BitVec.ofNat 8 {octet})")) + "]";
+}
+var arrayCases = new (string Method, string Parameters, object[][] Arguments)[]
+{
+    ("At", "int", [[0], [1], [2], [3]]),
+    ("Length", "", [[]]),
+    ("Mixed", "int", [[0], [1], [2]]),
+    ("Overwrite", "long", [[long.MinValue], [5L]])
+};
+foreach (var (name, parameters, cases) in arrayCases)
+{
+    var output = Path.Combine(root, "Array-" + name);
+    Run(["dotnet", ExtractorPath, "extract", assembly, $"StaticArrays::{name}({parameters})", output,
+        "--assume-initialized", arraysType]);
+    var claims = new List<string>();
+    foreach (var arguments in cases)
+    {
+        var expected = Expected(arrays.GetMethod(name)!.Invoke(null, arguments)!);
+        var lean = string.Join(", ", arguments.Select(argument => ".scalar (" + Expected(argument) + ")"));
+        claims.Add($"(CIL.Safety.invoke Extracted.program 64 0 [{lean}] bound).map Prod.snd = " +
+            $".ok [.scalar ({expected})]");
+        // Restore the runtime array, which Overwrite changed.
+        if (name == "Overwrite") arrays.GetMethod(name)!.Invoke(null, [-2L]);
+    }
+    var tactic = claims.Count == 1 ? "rfl"
+        : $"refine ⟨{string.Join(", ", Enumerable.Repeat("?_", claims.Count))}⟩ <;> rfl";
+    var unboundArguments = string.Join(", ", cases[0].Select(argument => ".scalar (" + Expected(argument) + ")"));
+    var proof = Path.Combine(root, "Array-" + name + ".lean");
+    File.WriteAllText(proof, "import CIL.Safety.StaticBindings\n" +
+        File.ReadAllText(Path.Combine(output, "Extracted.lean")) + $$"""
+
+        namespace Extracted
+
+        /-- The identity extraction gave the static field with this metadata name. -/
+        def fieldIdentity (name : CIL.MetadataName) : Nat :=
+          ((Extracted.program.flatMap (·.staticSites.map Prod.snd)).find?
+            (·.field.name == name)).elim 0 (·.identity)
+
+        /-- Caller memory holding the arrays the static constructor stores. -/
+        def bound : CIL.Safety.Memory := CIL.Safety.Memory.boundStaticArrays
+          [(fieldIdentity name!"Limbs", {{ArrayBytes("Limbs")}}),
+           (fieldIdentity name!"Table", {{ArrayBytes("Table")}})]
+
+        theorem static_arrays : {{string.Join(" ∧\n    ", claims)}} := by
+          {{tactic}}
+        #print axioms static_arrays
+
+        /-- Without a binding the loads fault. -/
+        theorem unbound :
+            (CIL.Safety.invoke Extracted.program 64 0 [{{unboundArguments}}]
+              CIL.Safety.Memory.empty).toOption = none := rfl
+
+        end Extracted
+        """);
+    evidence.Add(proof, "PASS runtime and certified static array loads: " + name, "static_arrays");
+}
+var arraySource = File.ReadAllText(Path.Combine(root, "Array-At", "Extracted.lean"));
+foreach (var (name, after) in new[] { ("element", ", array := some .signed32"), ("array", "") })
+{
+    const string declared = ", array := some .signed64";
+    if (!arraySource.Contains(declared, StringComparison.Ordinal)) throw new Exception("Missing array descriptor");
+    var forged = Path.Combine(root, "Array-forged-" + name + ".lean");
+    File.WriteAllText(forged, arraySource.Replace(declared, after, StringComparison.Ordinal));
+    rejected.Add(forged, "PASS Lean evidence rejects a forged static array descriptor: " + name,
+        "MethodDecodeError.liveHole");
+}
+foreach (var (method, marker) in new[]
+{
+    ("Reference", "Unsupported field type: System.String[]"),
+    ("Rectangular", "Unsupported field type: System.Int64[0...,0...]"),
+    ("Mutable", "Unsupported static field load"),
+    ("Twice", "stores it 2 times"),
+    ("Address", "Unsupported static field address")
+})
+{
+    var result = Execute(["dotnet", ExtractorPath, "extract", assembly, $"StaticArrayRejections::{method}()",
+        Path.Combine(root, "Reject-array-" + method), "--assume-initialized", "Examples.StaticArrayRejections"]);
+    if (result.Code == 0 || !result.Output.Contains(marker, StringComparison.Ordinal))
+        throw new Exception("Incorrect static array rejection: " + method + "\n" + result.Output);
+    Console.WriteLine("PASS static array rejection: " + method);
+}
+
 evidence.Check();
 void Reject(string name, string dll, string method, string marker, bool assume = true)
 {

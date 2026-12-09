@@ -6,8 +6,11 @@ internal sealed record ParameterHome(int Argument, LocalKind Kind);
 /// <summary>What a static site reads: its value, an opaque binding, or the data block it addresses.</summary>
 internal abstract record StaticSiteDetail;
 
-/// <summary>A load whose value the caller binds; the zero bytes of the site fix only the load width.</summary>
-internal sealed record OpaqueStaticValue(bool? Signed) : StaticSiteDetail;
+/// <summary>
+/// A load whose value the caller binds; the zero bytes of the site fix only the load width. <paramref name="Array"/>
+/// is the Lean element of a primitive array field, whose binding is a slot holding the array.
+/// </summary>
+internal sealed record OpaqueStaticValue(bool? Signed, string? Array = null) : StaticSiteDetail;
 
 /// <summary>
 /// A load of a value an initializer computes; <paramref name="Signed"/> is null for aggregates and
@@ -50,7 +53,8 @@ internal sealed record StaticSite(int Pc, StaticIdentityRecord Identity, FieldRe
                 detail = $"alignment := {block.Alignment}";
                 break;
             case OpaqueStaticValue opaque:
-                detail = $"scalar := {Scalar(opaque.Signed)}, opaqueValue := true";
+                detail = $"scalar := {Scalar(opaque.Signed)}, opaqueValue := true" +
+                    (opaque.Array is { } element ? $", array := some {element}" : "");
                 break;
             case InitializedStaticValue value:
                 var method = value.Initializer is { } index ? calleeName(index) : "0";

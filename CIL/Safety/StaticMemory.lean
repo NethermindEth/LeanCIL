@@ -64,13 +64,16 @@ def staticReference (descriptor : CIL.StaticDescriptor) (m : Memory) :
       staticBindings := (descriptor.identity, reference) :: memory.staticBindings }, reference)
 
 /-- `ldsfld` at `pc`: an opaque value read from the caller's binding, or the value an initializer
-    was checked to produce. RVA data has no extracted value to load. -/
+    was checked to produce. An opaque array field's binding is a slot holding the array, which
+    loads as an array field does. RVA data has no extracted value to load. -/
 def staticLoad (body : CIL.Method) (pc : Nat) (memory : Memory) :
     ExecutionResult (Memory × Value) := do
   let some descriptor := body.staticAt pc |
     .error (.unsupported "Missing extracted static field identity")
   if descriptor.opaqueValue then
     let (memory, reference) ← staticReference descriptor memory
+    if let some element := descriptor.array then
+      return (memory, ← loadArraySlot memory reference element)
     let loaded ← checkedAt (.address reference) descriptor.bytes.length
       (read memory reference descriptor.bytes.length 1)
     let some value := staticLoadedValue { descriptor with bytes := loaded } | .error .invalidState

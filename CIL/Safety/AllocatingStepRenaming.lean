@@ -198,6 +198,7 @@ theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : Allocatio
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (sourceFormed : source.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceBody targetBody : CIL.Method) (metadata : StepMetadata sourceBody targetBody)
@@ -215,7 +216,7 @@ theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : Allocatio
       return FrameAction.next (pc + 1) (value :: stack.map (indices.value mapping)) targetFrame
         memory)
   rw [staticLoad_metadata metadata]
-  apply (related.staticLoadResult staticBounds sourceBody pc).bindWithSuccess
+  apply (related.staticLoadResult sourceFormed staticBounds sourceBody pc).bindWithSuccess
   intro first second loaded result
   rcases first with ⟨sourceAfter, value⟩
   rcases second with ⟨targetAfter, targetValue⟩
