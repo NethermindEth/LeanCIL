@@ -185,8 +185,8 @@ internal static class VerificationSuites
             "grow with the body; and the certificate index, feature getter, layout projection and extraction " +
             "home index libraries"),
         new("gates", "Tests/ProofGates.cs",
-            "manifest project builds, extraction, named profiles, per-variant and templated proofs, " +
-            "witness refutations, kernel statement comparison, binding catalogs, planned groups, " +
+            "manifest project builds, extraction, named profiles, contract imports, per-variant and templated " +
+            "proofs, witness refutations, kernel statement comparison, binding catalogs, planned groups, " +
             "changed-source selection, mutation expectations and the program comparison and refutation of a " +
             "method bound to CoreLib constructor rows"),
         new("stepping", "Tests/SteppingScaling.cs",

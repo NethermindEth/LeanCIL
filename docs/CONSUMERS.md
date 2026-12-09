@@ -100,7 +100,7 @@ Gate, variant and project names use letters, digits, `_`, `.` and `-`; gate and 
 must be unique ignoring case. A variant cannot be named `production`, and `profiles` must not
 repeat a profile. Unknown manifest properties are rejected. A gate may also give
 `initializedTypes` and `typeArguments`, with the meaning of the `extract` options
-`--assume-initialized` and `--type-argument`.
+`--assume-initialized` and `--type-argument`, and the contract import keys below.
 
 | Key | Meaning |
 | --- | --- |
@@ -111,6 +111,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `variants[].expect` | `certifies`, `rejected` or `unchanged`; see the table of verdicts below. |
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
 | `variants[].statement` | `independent` lets a `certifies` variant verify a theorem other than production's statement, such as one that accepts a witness. It is never the default. |
+| `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | [Contract imports](CONTRACT-INTERFACES.md) of the gate, as the `extract` options `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256`: a list of sidecars and three objects keyed by assembly simple name. Paths are relative to the manifest. Every variant of the gate extracts with them. |
 | `variants[].initializedTypes` | Replaces the gate's list. |
 | `variants[].program` | `same`, `renamed` or `different`: how the variant's program must relate to production's. Required with `unchanged` or `programOf`. |
 | `variants[].programOf` | Another variant of the gate whose extraction `program` compares with instead of production's. It must run under the same profiles. |
@@ -118,7 +119,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes` and `typeArguments` for every gate that does not give its own. |
+| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -284,8 +285,8 @@ paths select by file kind:
 
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
 - A template selects the variants instantiated from it, a profile file the variants extracted
-  with it, a catalog or a catalog family's template the gates generated from it, and the
-  manifest selects every variant.
+  with it, a sidecar or implementation the gates that import it, a catalog or a catalog family's
+  template the gates generated from it, and the manifest selects every variant.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
