@@ -4,9 +4,9 @@ import CIL.IntegerArithmetic
 /-!
 # Scalar intrinsics
 
-Portable integer helpers such as `Math.Min`, `BitOperations.PopCount` and
-`BinaryPrimitives.ReverseEndianness`. Their results do not depend on the hardware, so every
-profile may evaluate them.
+Portable integer helpers such as `Math.Min`, `BitOperations.PopCount`,
+`BinaryPrimitives.ReverseEndianness` and the `Int128` operators. Their results do not depend on
+the hardware, so every profile may evaluate them.
 -/
 
 namespace CIL
@@ -52,6 +52,20 @@ def ScalarResultWidth.value : ScalarResultWidth → Nat → Value
   | .word32, number => .i32 (BitVec.ofNat 32 number)
   | .word64, number => .i64 (BitVec.ofNat 64 number)
 
+/-- An operation on `System.Int128`, whose two's-complement bits a `v128` holds. -/
+inductive WideInteger where
+  /-- `Math.BigMul(long, long)`: the exact signed product. -/
+  | bigMul
+  /-- `+` and `-`, wrapping modulo `2^128`. -/
+  | add | subtract
+  /-- `>>`: an arithmetic shift by the count modulo 128. -/
+  | shiftRight
+  /-- The explicit conversion to `long` and `long.CreateTruncating`: the low 64 bits. -/
+  | truncate
+  /-- The implicit conversion from `long`: sign extension. -/
+  | widen
+  deriving DecidableEq, Repr
+
 /-- Portable runtime helpers, independent of hardware feature availability. -/
 inductive ScalarIntrinsic where
   | math (operation : IntegerMath) (width : Nat) (signed : Bool)
@@ -66,6 +80,7 @@ inductive ScalarIntrinsic where
   | divRem (width : Nat) (signed : Bool)
   /-- `Math.BigMul(int, int)` or `Math.BigMul(uint, uint)`: the exact 64-bit product. -/
   | bigMul32 (signed : Bool)
+  | int128 (operation : WideInteger)
   deriving DecidableEq, Repr
 
 /-- `Math.DivRem(T, T)` as its `ValueTuple<T, T>`: Item1 at offset 0 and Item2 at offset
@@ -125,7 +140,8 @@ def reverseBytes (x : BitVec w) : BitVec w :=
     (result <<< 8) ||| ((x >>> (8 * i)) &&& 255)) 0
 
 /-- A scalar intrinsic on its stack arguments, first argument first. An unsupported width
-    or ill-typed argument is stuck; counts use their declared result representation. -/
+    or ill-typed argument is stuck; counts use their declared result representation. An
+    `Int128` is the `v128` of its 16 little-endian bytes, as the runtime stores it. -/
 def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
   | .math operation width signed, args =>
     (evalIntegerMath operation width signed args).toOption
@@ -133,6 +149,14 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
   | .bigMul32 signed, [.i32 left, .i32 right] =>
     some (.i64 (BitVec.ofInt 64 (if signed then left.toInt * right.toInt
       else (left.toNat * right.toNat : Nat))))
+  | .int128 .bigMul, [.i64 left, .i64 right] =>
+    some (.v128 (BitVec.ofInt 128 (left.toInt * right.toInt)))
+  | .int128 .add, [.v128 left, .v128 right] => some (.v128 (left + right))
+  | .int128 .subtract, [.v128 left, .v128 right] => some (.v128 (left - right))
+  | .int128 .shiftRight, [.v128 value, .i32 count] =>
+    some (.v128 (value.sshiftRight (count.toNat % 128)))
+  | .int128 .truncate, [.v128 value] => some (.i64 (value.setWidth 64))
+  | .int128 .widen, [.i64 value] => some (.v128 (value.signExtend 128))
   | .isPow2 32 signed, [.i32 x] => some (.i32 (if isPowerOfTwo x signed then 1 else 0))
   | .isPow2 64 signed, [.i64 x] => some (.i32 (if isPowerOfTwo x signed then 1 else 0))
   | .log2 32 result, [.i32 x] => some (result.value x.toNat.log2)

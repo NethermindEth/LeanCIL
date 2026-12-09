@@ -73,8 +73,8 @@ internal static class LeanEmitter
         {
             "System.Int32" or "System.UInt32" => new LocalKind.Word32(),
             "System.Int64" or "System.UInt64" or "System.IntPtr" or "System.UIntPtr" => new LocalKind.Word64(),
-            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) =>
-                new LocalKind.Vector(128),
+            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) ||
+                WideIntegers.Is(type) => new LocalKind.Vector(128),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector256`1<", StringComparison.Ordinal) =>
                 new LocalKind.Vector(256),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector512`1<", StringComparison.Ordinal) =>

@@ -771,3 +771,11 @@ pinned .NET 11 `Math.cs` source: the quotient reuses CIL `div`, narrow operands 
 `int` and wrap, and the remainder is `left - quotient * right`. The equal-width tuple layout is
 recomputed from metadata and probed at run time. Correspondence to the runtime remains an
 assumption backed by exact signature checks and boundary comparisons that include both faults.
+
+`System.Int128` values are the `v128` of their 16 little-endian bytes: `Int128` is a sequential
+struct of `_lower` then `_upper` on little-endian targets, and every admitted profile is
+little-endian. Without a layout, no field, array, pointer or indirect access to one is admitted,
+so its 16-byte runtime alignment never enters a computed layout. `Math.BigMul(long, long)` and
+the `Int128` `+`, `-`, `>>` and `long` conversions are modelled from the pinned .NET 11
+`Int128.cs`, `Int64.cs` and `Math.cs` sources; correspondence remains an assumption backed by
+exact signature checks and runtime comparisons.

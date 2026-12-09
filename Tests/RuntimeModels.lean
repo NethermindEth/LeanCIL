@@ -1084,4 +1084,59 @@ theorem unclaimedSiteRefused (environment : LayoutEnvironment) (raw : RawInstruc
 
 #print axioms unclaimedSiteRefused
 
+
+namespace WideIntegers
+open CIL CIL.Extraction
+
+private def long : TypeExpr := .primitive .int64
+/-- `owner::name` returning `result` from `parameters`. -/
+private def member (owner : TypeExpr) (name : MetadataName) (result : TypeExpr)
+    (parameters : List TypeExpr) : MethodRef :=
+  { owner, name, hasThis := false, genericArity := 0, returnType := result, parameters }
+private def math : TypeExpr := .atom runtimeScope "System.Math" .classType
+
+-- `Math.BigMul(long, long)`, the operators and the conversions run their `Int128` intrinsics.
+example : runtimeModel {} .call (member math name!"BigMul" int128Type [long, long]) =
+    some (.intrinsic (.scalar (.int128 .bigMul)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Addition" int128Type
+    [int128Type, int128Type]) = some (.intrinsic (.scalar (.int128 .add)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_RightShift" int128Type
+    [int128Type, .primitive .int32]) =
+      some (.intrinsic (.scalar (.int128 .shiftRight)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Explicit" long [int128Type]) =
+    some (.intrinsic (.scalar (.int128 .truncate)) 1) := by decide +kernel
+example : runtimeModel {} .call createTruncatingMethod =
+    some (.intrinsic (.scalar (.int128 .truncate)) 1) := by decide +kernel
+
+-- Another result, operand, conversion target, type argument or owner has no model.
+example : runtimeModel {} .call (member math name!"BigMul" long [long, long]) = none := by
+  decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Addition" int128Type
+    [int128Type, long]) = none := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Explicit" (.primitive .int32)
+    [int128Type]) = none := by decide +kernel
+example : runtimeModel {} .call
+    { createTruncatingMethod with methodArguments := [long], parameters := [long] } = none := by
+  decide +kernel
+example : runtimeModel {} .call (member (.atom "Fixture" "System.Int128" .valueType)
+    name!"op_Addition" int128Type [int128Type, int128Type]) = none := by decide +kernel
+
+-- The intrinsics compute the runtime's two's-complement results.
+example : evalScalarIntrinsic (.int128 .bigMul) [.i64 (-3), .i64 (2 ^ 63)] =
+    some (.v128 (BitVec.ofInt 128 (3 * 2 ^ 63))) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .add) [.v128 (2 ^ 128 - 1), .v128 1] = some (.v128 0) := by
+  decide +kernel
+example : evalScalarIntrinsic (.int128 .shiftRight) [.v128 (2 ^ 127), .i32 (-1)] =
+    some (.v128 (2 ^ 128 - 1)) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .shiftRight) [.v128 (2 ^ 64), .i32 128] =
+    some (.v128 (2 ^ 64)) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .truncate) [.v128 (2 ^ 64 + 5)] = some (.i64 5) := by
+  decide +kernel
+example : evalScalarIntrinsic (.int128 .widen) [.i64 (-1)] = some (.v128 (2 ^ 128 - 1)) := by
+  decide +kernel
+-- An `Int128` operand on the stack is a `v128`; another value is stuck.
+example : evalScalarIntrinsic (.int128 .add) [.i64 1, .i64 1] = none := by decide +kernel
+
+end WideIntegers
+
 end Tests.RuntimeModels
