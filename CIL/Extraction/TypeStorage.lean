@@ -184,9 +184,13 @@ def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option St
   | type@(.apply (.objectConstructor ..) _) =>
     if (arrayPoolElement type).isSome then some .object else none
   | .primitive type => .field <$> type.fieldType?
-  -- CoreLib defines its own primitives; a runtime-scope atom has no storage.
-  | .atom scope name _ =>
-    if scope = coreLibraryScope then .field <$> primitiveField name else none
+  -- CoreLib defines its own primitives. Of the runtime-scope atoms only `Int128` has storage:
+  -- its 16 little-endian bytes, as a 128-bit vector holds them.
+  | .atom scope name kind =>
+    if scope = coreLibraryScope then .field <$> primitiveField name
+    else if scope = runtimeScope && name = "System.Int128" && kind = .valueType then
+      some .vector128
+    else none
   | .object _ _ => some .object
   | .aggregate identity index => do
     let metadata ← layoutAt index

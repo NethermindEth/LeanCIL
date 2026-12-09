@@ -4,6 +4,9 @@ import CIL.Extraction.IntegerMath
 
 namespace CIL.Extraction
 
+/-- `System.Int128`, which the runtime models hold as the `v128` of its two's-complement bits. -/
+def int128Type : TypeExpr := .atom runtimeScope "System.Int128" .valueType
+
 /-- The layout identity of a pair of runtime integers, including both argument scopes. -/
 def integerPairIdentity (element : String) : String :=
   let argument := s!"{runtimeScope}::{element}"
@@ -31,7 +34,7 @@ def integerPairResult (environment : CallLayouts) (type : TypeExpr)
 
 /-- Each form determines the result representation and whether the last parameter is byref. -/
 private inductive Form where
-  | tuple | remainderOut | product | productOut
+  | tuple | remainderOut | product | productOut | product128
   deriving DecidableEq
 
 /-- The scalar intrinsic or checked out-parameter write for a declared overload. -/
@@ -41,6 +44,7 @@ private def Form.model (form : Form) (width : Nat) (signed : Bool) : RuntimeMode
   | .remainderOut => .memory (.divRemOut width)
   | .product => .intrinsic (.scalar (.bigMul32 signed)) 2
   | .productOut => .memory (.bigMul64 signed)
+  | .product128 => .intrinsic (.scalar (.int128 .bigMul)) 2
 
 /-- One concrete declaration, including the environment-local index of a tuple result. -/
 private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType) (width : Nat)
@@ -54,12 +58,14 @@ private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType
   let spelled := element.display
   let result := match form with
     | .tuple => s!"System.ValueTuple`2<{spelled},{spelled}>"
+    | .product128 => "System.Int128"
     | _ => resultType.display
   let argumentNames := if out then s!"{spelled},{spelled},{spelled}&" else s!"{spelled},{spelled}"
   let target := s!"{runtimeScope}::{result} System.Math::{name}({argumentNames})"
   let returns := fun (type : TypeExpr) => match form, type with
     | .tuple, .aggregate identity _ => identity == integerPairIdentity spelled
     | .tuple, _ => false
+    | .product128, _ => type == int128Type
     | _, _ => type == .primitive resultType
   -- These declarations are non-generic, so their raw types equal the selected closed types.
   { operand := .external (fun method => method.signature 0) name (fun _ => some target)
@@ -70,7 +76,7 @@ private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType
       if form != .tuple || integerPairResult reader method.returnType element (width / 8)
       then some (form.model width signed) else none }
 
-/-- The twelve division and four multiplication declarations on the runtime Math owner. -/
+/-- The twelve division and five multiplication declarations on the runtime Math owner. -/
 def wideArithmeticEntries : List ModelEntry :=
   let owner := TypeExpr.atom runtimeScope "System.Math" .classType
   let division := arithmeticRow "DivRem"
@@ -80,7 +86,8 @@ def wideArithmeticEntries : List ModelEntry :=
        ++ [division .remainderOut .int32 32 true, division .remainderOut .int64 64 true] },
    { opcode := .call, owner, name := name!"BigMul", ownsName := true
      overloads := [multiply .product .int32 32 true, multiply .product .uint32 32 false,
-       multiply .productOut .int64 64 true, multiply .productOut .uint64 64 false] }]
+       multiply .productOut .int64 64 true, multiply .productOut .uint64 64 false,
+       multiply .product128 .int64 64 true] }]
 
 /-- Every admitted arithmetic overload runs an intrinsic or a checked memory operation. -/
 theorem wideArithmeticEntries_yields {property : RuntimeModel → Prop}
@@ -102,7 +109,7 @@ theorem wideArithmeticEntries_yields {property : RuntimeModel → Prop}
   rcases listed with rfl | rfl <;>
     simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at member
   · rcases member with ⟨⟨_, _, _⟩, _, rfl⟩ | rfl | rfl <;> apply holds _ _ _ _ _ resolved
-  · rcases member with rfl | rfl | rfl | rfl <;> apply holds _ _ _ _ _ resolved
+  · rcases member with rfl | rfl | rfl | rfl | rfl <;> apply holds _ _ _ _ _ resolved
 
 #print axioms wideArithmeticEntries_yields
 

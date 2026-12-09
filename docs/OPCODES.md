@@ -874,8 +874,9 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 `divRemBits_unsigned` and `divRemBits_narrow_signed` state the exact quotient and remainder,
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
-Native-width overloads use the validated 64-bit target. The 128-bit (`Int128` and `UInt128`
-`BigMul`), generic-math and other unlisted helper overloads are unsupported. The extractor
+Native-width overloads use the validated 64-bit target. `Math.BigMul(long, long)` returns its
+exact product as an [`Int128`](#int128). The `UInt128` `BigMul`, generic-math helpers other than
+`long.CreateTruncating<Int128>` and other unlisted helper overloads are unsupported. The extractor
 validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
 and signature. Correspondence to the runtime's implementation is an assumption; see
 [portable bit helpers](SOUNDNESS-RUNTIME.md#portable-bit-helpers).
@@ -888,6 +889,24 @@ ordinary transfers raise `ArgumentOutOfRangeException`; short try-reads write ze
 and return false, and short try-writes return false without modifying memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
 Floating-point and 128-bit span overloads are not admitted.
+
+### Int128
+
+`System.Int128` is admitted as a parameter, local, return and evaluation stack value, held as the
+`v128` of its 16 little-endian bytes, which is how the runtime stores it on every admitted
+profile. It shares the storage of a 128-bit vector but has no layout, so `sizeof`, `initobj`,
+`ldobj` and `stobj` of it, and `Int128` fields, arrays, spans and pointers, are rejected. The modelled calls are, from the pinned .NET runtime source:
+
+| Call | Result |
+| --- | --- |
+| `Math.BigMul(long, long)` | the exact signed product |
+| `+`, `-` (`op_Addition`, `op_Subtraction`) | the sum or difference modulo `2^128` |
+| `>>` (`op_RightShift(Int128, int)`) | an arithmetic shift by the count masked to 7 bits |
+| explicit conversion to `long`, `long.CreateTruncating<Int128>` | the low 64 bits |
+| implicit conversion from `long` | sign extension |
+
+Each runs the `Int128` scalar intrinsic of `CIL.WideInteger`. Other `Int128` members, checked
+operators and `UInt128` are unsupported.
 
 ### Vector storage and fields
 

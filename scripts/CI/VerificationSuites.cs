@@ -92,7 +92,8 @@ internal static class VerificationSuites
         new("blocks", "Tests/Blocks.cs", "block memory, alignment prefixes, runtime comparisons and safety faults"),
         new("unsafe", "Tests/UnsafeLayouts.cs",
             "layout-based Unsafe sizes, reference offsets and metadata validation"),
-        new("math", "Tests/IntegerMath.cs", "integer Math helpers, BigMul, runtime faults and universal minimum"),
+        new("math", "Tests/IntegerMath.cs",
+            "integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum"),
         new("intrinsics", "Tests/ExactIntrinsics.cs",
             "exact SIMD call signatures, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile " +
             "rejection and the library of generated runtime comparisons"),

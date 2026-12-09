@@ -94,7 +94,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `generics` | C# and F# generic method specialization, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
-| `math` | integer Math helpers, BigMul, runtime faults and universal minimum |
+| `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
 | `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
 | `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection |
 | `fsharp` | F# arithmetic, branches, calls, references and struct construction |
