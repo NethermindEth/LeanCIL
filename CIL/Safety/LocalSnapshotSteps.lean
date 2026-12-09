@@ -3884,7 +3884,7 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     TacticM Bool := do
   withMainContext do
     let target ← instantiateMVars (← getMainTarget)
-    if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome then
+    if activeInvokeGoal target then
       evalTactic (← `(tactic| cil_unfold_contracts))
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))

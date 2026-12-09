@@ -3893,29 +3893,94 @@ theorem cil_transport_inputs_rewrites_dependent_fin_quantifier
 
 #print axioms cil_transport_inputs_rewrites_dependent_fin_quantifier
 
-/-- Scanning a deeply shared 21-layer `Nat.add` DAG for positive `leaveFrame` terms visits each
-    node once and completes quickly within default heartbeats. -/
+/-- Mutual `MemoryBelow` preservation breaks cycles deterministically by declaration order so
+    swapped goals and repeated `cil_transport_inputs` calls both converge to the earlier memory. -/
+theorem cil_transport_inputs_mutual_cycle_prefers_earlier_decl
+    (a b : Memory) (v : ArgumentView) (P : CIL.W64 → CIL.W64 → Prop)
+    (boundA : v.reference.allocation < a.nextIdentity)
+    (boundB : v.reference.allocation < b.nextIdentity)
+    (ab : MemoryBelow a.nextIdentity a b)
+    (ba : MemoryBelow b.nextIdentity b a)
+    (h : P (v.word a 0) (v.word a 0)) :
+    P (v.word a 0) (v.word b 0) ∧ P (v.word b 0) (v.word a 0) := by
+  have _ := boundA; have _ := boundB; have _ := ab; have _ := ba
+  refine ⟨?_, ?_⟩
+  · cil_transport_inputs
+    cil_transport_inputs
+    exact h
+  · cil_transport_inputs
+    cil_transport_inputs
+    exact h
+
+#print axioms cil_transport_inputs_mutual_cycle_prefers_earlier_decl
+
+/-- Rewriting a read in a dependent application (`P : (n : Nat) → Fin (n + 1) → Prop`) abstracts
+    the read across the full expression when structural child rewriting leaves it behind. -/
+theorem cil_transport_inputs_rewrites_dependent_app_index
+    (a b : Memory) (v : ArgumentView)
+    (P : (n : Nat) → Fin (n + 1) → Prop)
+    (bound : v.reference.allocation < a.nextIdentity)
+    (kept : MemoryBelow a.nextIdentity a b)
+    (h : P (v.word a 0).toNat 0) :
+    P (v.word b 0).toNat 0 := by
+  have _ := bound; have _ := kept
+  cil_transport_inputs
+  exact h
+
+#print axioms cil_transport_inputs_rewrites_dependent_app_index
+
+/-- `cil_unfold_contracts` leaves `MethodContract.pre` hypotheses folded when `invoke` appears
+    only in a `run` goal's postcondition, and unfolds them when `invoke` is the active execution. -/
+theorem cil_unfold_contracts_checks_active_execution_for_pre_hyps
+    (caller : Memory) (outRef : Reference) (x : CIL.W64)
+    (hPre : rootStoreContract.pre (outRef, x) caller)
+    (hRun : WP (Execution (fun fuel => run [rootStoreThenCallStoreMethod, stubCallee] fuel 0 0
+      [.reference (.address outRef), .scalar (.i64 x)] ⟨0, [], [], 0, []⟩ [] caller))
+      (fun _ => WP (Execution (fun fuel => invoke [rootStoreThenCallStoreMethod, stubCallee] fuel 0
+        [.reference (.address outRef), .scalar (.i64 x)] caller)) (fun _ => True)))
+    (hInvoke : WP (Execution (fun fuel => invoke [rootStoreThenCallStoreMethod, stubCallee] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x)] caller)) (fun _ => True)) :
+    WP (Execution (fun fuel => run [rootStoreThenCallStoreMethod, stubCallee] fuel 0 0
+      [.reference (.address outRef), .scalar (.i64 x)] ⟨0, [], [], 0, []⟩ [] caller))
+      (fun _ => WP (Execution (fun fuel => invoke [rootStoreThenCallStoreMethod, stubCallee] fuel 0
+        [.reference (.address outRef), .scalar (.i64 x)] caller)) (fun _ => True)) ∧
+    WP (Execution (fun fuel => invoke [rootStoreThenCallStoreMethod, stubCallee] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x)] caller)) (fun _ => True) := by
+  refine ⟨?_, ?_⟩
+  · cil_unfold_contracts
+    run_tac Lean.Elab.Tactic.withMainContext do
+      let some d := (← Lean.getLCtx).findFromUserName? `hPre
+        | throwError "missing hPre"
+      let ty := (← Lean.instantiateMVars d.type).consumeMData
+      unless ty.isAppOf `CIL.Safety.MethodContract.pre do
+        throwError "expected hPre to stay folded on a run goal, got {ty}"
+    exact hRun
+  · cil_unfold_contracts
+    run_tac Lean.Elab.Tactic.withMainContext do
+      let some d := (← Lean.getLCtx).findFromUserName? `hPre
+        | throwError "missing hPre"
+      let ty := (← Lean.instantiateMVars d.type).consumeMData
+      unless ty.isAppOf `CIL.Safety.ValidCall do
+        throwError "expected hPre to unfold to ValidCall on an invoke goal, got {ty}"
+    have _ := hPre
+    exact hInvoke
+
+#print axioms cil_unfold_contracts_checks_active_execution_for_pre_hyps
+
+open Lean Elab Tactic Meta in
+/-- Scanning a shared arithmetic expression completes within the regression time budget. -/
 theorem exposeWalkTailNames_scans_shared_dag_linearly
-    (P : Nat → Prop) (n : Nat)
-    (h : P (let t0 := Nat.add n n
-            let t1 := Nat.add t0 t0; let t2 := Nat.add t1 t1; let t3 := Nat.add t2 t2
-            let t4 := Nat.add t3 t3; let t5 := Nat.add t4 t4; let t6 := Nat.add t5 t5
-            let t7 := Nat.add t6 t6; let t8 := Nat.add t7 t7; let t9 := Nat.add t8 t8
-            let t10 := Nat.add t9 t9; let t11 := Nat.add t10 t10; let t12 := Nat.add t11 t11
-            let t13 := Nat.add t12 t12; let t14 := Nat.add t13 t13; let t15 := Nat.add t14 t14
-            let t16 := Nat.add t15 t15; let t17 := Nat.add t16 t16; let t18 := Nat.add t17 t17
-            let t19 := Nat.add t18 t18; let t20 := Nat.add t19 t19
-            Nat.add t20 t20)) :
-    P (let t0 := Nat.add n n
-       let t1 := Nat.add t0 t0; let t2 := Nat.add t1 t1; let t3 := Nat.add t2 t2
-       let t4 := Nat.add t3 t3; let t5 := Nat.add t4 t4; let t6 := Nat.add t5 t5
-       let t7 := Nat.add t6 t6; let t8 := Nat.add t7 t7; let t9 := Nat.add t8 t8
-       let t10 := Nat.add t9 t9; let t11 := Nat.add t10 t10; let t12 := Nat.add t11 t11
-       let t13 := Nat.add t12 t12; let t14 := Nat.add t13 t13; let t15 := Nat.add t14 t14
-       let t16 := Nat.add t15 t15; let t17 := Nat.add t16 t16; let t18 := Nat.add t17 t17
-       let t19 := Nat.add t18 t18; let t20 := Nat.add t19 t19
-       Nat.add t20 t20) := by
-  run_tac exposeWalkTailNames 0 none none
+    (P : Nat → Prop) (n : Nat) (h : P n) : P n := by
+  run_tac
+    let mut term ← getFVarFromUserName `n
+    for _ in [:23] do
+      term := mkApp2 (mkConst ``Nat.add) term term
+    let goal ← mkFreshExprSyntheticOpaqueMVar (mkApp (← getFVarFromUserName `P) term)
+    let firstLocal := (← getLCtx).numIndices
+    let start ← IO.monoMsNow
+    let _ ← Tactic.run goal.mvarId! (exposeWalkTailNames firstLocal none none)
+    let elapsed := (← IO.monoMsNow) - start
+    if elapsed > 2000 then throwError "shared DAG scan took {elapsed} ms"
   exact h
 
 #print axioms exposeWalkTailNames_scans_shared_dag_linearly

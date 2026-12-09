@@ -194,6 +194,19 @@ def unfoldContractProjections (term : Expr) (onlyPre : Bool := false) : MetaM Ex
       return .done result
     return .visit result)
 
+open Lean in
+/-- Whether the active execution in a contract goal calls `invoke`. -/
+partial def activeInvokeGoal (target : Expr) : Bool :=
+  let e := target.consumeMData
+  if e.isAppOfArity ``CIL.Safety.invoke 5 then true
+  else if e.isAppOfArity `CIL.Safety.WP 3 then activeInvokeGoal (e.getArg! 1)
+  else if e.isAppOfArity `CIL.Safety.Execution 1 then activeInvokeGoal (e.getArg! 0)
+  else if e.isAppOfArity ``Exists 2 then activeInvokeGoal (e.getArg! 1)
+  else if e.isAppOfArity ``And 2 then activeInvokeGoal (e.getArg! 0)
+  else if let some (_, lhs, _) := e.eq? then activeInvokeGoal lhs
+  else if let .lam _ _ body _ := e then activeInvokeGoal body
+  else false
+
 open Lean Elab Tactic Meta in
 /-- State the goal with the projections of each defined contract unfolded, as
     `unfoldContractProjections` gives them, and on `invoke` goals unfold `MethodContract.pre` on
@@ -206,8 +219,7 @@ elab "cil_unfold_contracts" : tactic => withMainContext do
   let unfolded ← unfoldContractProjections target
   if unfolded != target then
     goal ← goal.replaceTargetDefEq unfolded
-  let isInvoke := (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome
-  if isInvoke then
+  if activeInvokeGoal target then
     let hasPre (e : Expr) : Bool :=
       match e.getAppFn with
       | .const nm _ => nm == `CIL.Safety.MethodContract.pre

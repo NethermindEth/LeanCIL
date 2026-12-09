@@ -3221,7 +3221,7 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
         else
           let mut acc := e
           let mut accEq? : Option Expr := none
-          for (leaf, newLeaf, leafEq) in rewrites do
+          for (leaf, newLeaf, leafEq) in acceptedRewrites do
             if let some (nextE, stepEq) ← simpOneTransportSubterm acc leaf newLeaf leafEq then
               acc := nextE
               accEq? ← match accEq? with
@@ -3232,7 +3232,36 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
     if !e.hasLooseBVars then
       memoRef.modify (·.insert e res)
     return res
-  go root true
+  let first ← go root true
+  let mut acc := (first.map (·.1)).getD root
+  let mut eq? := first.map (·.2)
+  let hasRemaining : Bool := Id.run do
+    let mut seen : Std.HashSet Expr := {}
+    let mut stack := #[acc]
+    while let some cur := stack.back? do
+      stack := stack.pop
+      if !cur.hasFVar || seen.contains cur then continue
+      seen := seen.insert cur
+      if rwMap.contains cur.consumeMData then return true
+      match cur with
+      | .app fn arg => stack := stack.push arg |>.push fn
+      | .mdata _ b | .proj _ _ b => stack := stack.push b
+      | .lam _ t b _ | .forallE _ t b _ => stack := stack.push b |>.push t
+      | .letE _ t v b _ => stack := stack.push b |>.push v |>.push t
+      | _ => pure ()
+    return false
+  unless hasRemaining do return first
+  for (leaf, newLeaf, leafEq) in acceptedRewrites do
+    let step? ← withLocalDeclD `x (← inferType leaf) fun x => do
+      let body := replaceLeafDAG acc leaf x
+      if body == acc then return none
+      let motive ← mkLambdaFVars #[x] body
+      unless ← isTypeCorrect motive do return none
+      return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
+    if let some (next, proof) := step? then
+      acc := next
+      eq? ← eq?.elim (pure (some proof)) fun prev => some <$> mkEqTrans prev proof
+  return eq?.map (acc, ·)
 
 open Lean Meta in
 /-- DAG-memoized core for transporting `@[cil_input_below]` terms (such as `ArgumentView.bytes`,
@@ -3402,7 +3431,12 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       for fid in fids do
         let belowCandidates ← getBelowForFid fid
         if belowCandidates.isEmpty then continue
-        for (_, belowProof) in belowCandidates do
+        for (src, belowProof) in belowCandidates do
+          let srcC := src.consumeMData
+          if let .fvar srcId := srcC then
+            if srcRank srcC > srcRank (mkFVar fid) then
+              if (← getBelowForFid srcId).any (fun (m, _) => m.consumeMData == mkFVar fid) then
+                continue
           for lemmaName in lemmas do
             let saved ← saveState
             try
@@ -8532,7 +8566,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
 open Lean Elab Tactic Meta in
 private def unfoldInvokeContractsIfNeeded : TacticM Unit := withMainContext do
   let target ← instantiateMVars (← getMainTarget)
-  if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome then
+  if activeInvokeGoal target then
     evalTactic (← `(tactic| cil_unfold_contracts))
 
 open Lean Elab Tactic Meta in
