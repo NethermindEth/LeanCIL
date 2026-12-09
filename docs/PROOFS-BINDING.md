@@ -132,6 +132,9 @@ generates no `entry.result`,
 after the homes through [`SpanView.validate_below`](../CIL/Safety/FrameMemoryBelow.lean), so an
 assigned span parameter stores without restating its validity. A local that allocates a home
 needs a fitting initializer or `.unmodeled`, and a numeric parameter home is rejected.
+A byref parameter home holds its argument in a root and allocates nothing. Setup reduces it with
+`makeParameterHomes_cons_reference` when the argument's `formValue` closes by `rfl`, as for null;
+for an argument whose formation needs memory facts, pass that lemma with them in `simplifying`.
 [SpanSum](../Examples/Proofs/SpanSum.lean), [FillWords](../Examples/Proofs/FillWords.lean),
 [Struct](../Examples/Proofs/Struct.lean), [Countdown](../Examples/Proofs/Countdown.lean),
 [CountCalls](../Examples/Proofs/CountCalls.lean) and
