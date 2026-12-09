@@ -76,6 +76,7 @@ grants read access to what it wrote).
 | Widen to a footprint whose entries enclose this one | `Confined.widen_within` |
 | Build `Within` and `Apart` across prefix, offset, or byte-length equalities | `Within.of_prefix`, `Within.of_offset`, `Within.of_len_eq`, `Apart.of_len_eq` |
 | Confine a write that lies inside one entry | `Confined.write_within` |
+| Confine a write of one element of a buffer the footprint lists | `Confined.write_element` |
 | Compose adjacent low/high half-width writes into full-width `Confined` and `read` (from `WellFormed`) | `Confined.two_half_writes`, `numberBytes_bitvec_append` |
 | Replace the upper half after intervening `MemoryBelow` writes while keeping the lower half (from `WellFormed`) | `Confined.repair_upper_write` |
 | Turn an empty-footprint `MemoryBelow` plus watermark growth into `Confined []` | `Confined.of_memoryBelow` |
