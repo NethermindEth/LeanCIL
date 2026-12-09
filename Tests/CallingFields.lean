@@ -179,6 +179,19 @@ theorem output_bounds_and_permissions (memory : Memory) (output _other : Referen
 
 #print axioms output_bounds_and_permissions
 
+/-- A span home over a four-word output loads as its view, and its last element is the output
+    advanced by three words. -/
+theorem output_span_home (memory : Memory) (output : Reference)
+    (call : ValidCall memory [] [words output]) :
+    loadLocal memory (.span 8 true (some ⟨.address output, 4, 8, true⟩)) =
+        .ok (.bufferSpan ⟨.address output, 4, 8, true⟩) ∧
+      SpanView.element ⟨.address output, 4, 8, true⟩ memory 3 =
+        .ok { output with offset := output.offset + 3 * 8 } :=
+  ⟨call.output_span_load (words output) (by simp) true (by simp [words]),
+    call.output_span_element (words output) (by simp) true 3 (by decide) (by simp [words])⟩
+
+#print axioms output_span_home
+
 /-- The two scalar helpers differ only in their checked arithmetic instruction. -/
 @[cil_code] def helper (subtract : Bool) : CIL.Method :=
   { locals := [], returnsValue := true,
