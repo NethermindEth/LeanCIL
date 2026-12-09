@@ -1142,12 +1142,17 @@ boilerplate and name clashes:
   and behind a `def`) in the active goal target while keeping `called`, `output`, and `call` in
   context, prefer caller `ValidCall` over post-entry `localValid` when preparing slice loads,
   transport registered `@[cil_input_below]` terms (alongside `ArgumentView.bytes` and
-  `ArgumentView.word`) back to caller memory across call outputs, non-snapshot call facts,
-  private-home snapshot readbacks, `with` walks, `ite` branch guards, `frameReadback`, and
-  remaining goal targets (using DAG-memoized rewriting in `cil_transport_inputs`, plus
-  `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`, and
-  `ValidCall.input_snapshot_after_below`), and
-  substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
+  `ArgumentView.word`) back to caller memory across local stores (`storedLocal*`), call outputs,
+  non-snapshot call facts, private-home snapshot readbacks, `with` walks, `ite` branch guards,
+  `frameReadback`, and remaining goal targets (using single-pass DAG-memoized structural
+  congruence in `cil_transport_inputs`, plus `ValidCall.input_bytes_after_below`,
+  `ValidCall.input_word_after_below`, and `ValidCall.input_snapshot_after_below`), evaluate
+  128-bit and 256-bit SIMD intrinsics via `@[cil_eval]` without unfolding vector payloads during
+  `stobj` or local-snapshot stepping, refold expanded `Frame.mk` back to a folded `enterFrame`
+  frame at `.ret` via `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre` on non-`let` local
+  hypotheses and kernel `.proj` contract projections in `cil_unfold_contracts`, provide
+  `cil_contract_returns` (applying `MethodContract.Holds.returns`, unfolding `MethodContract.post`,
+  and closing from `frameReadback` when matching), and substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
   `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
@@ -1184,13 +1189,16 @@ boilerplate and name clashes:
   memory, or `lastCall`'s entry memory when final memory has none), `lastCallHomes` (the
   `CompleteWritableHomes` at `lastCall`'s entry memory, paired with `CompleteWritableHomes.lower_le_nextIdentity`
   and `WritableHomes.lower_le_nextIdentity`), `lastCallGrown` (`caller.nextIdentity ≤ lastCallEntry.nextIdentity`),
-  `lastCallPost` (exposed when `lastCall.post` was transported from entered memory to caller memory
-  via `@[cil_input_below]`), `lastLocalMemory` / `lastLocalWrite` (the newest snapshot
-  local-store memory and write fact from the walk, avoiding dependence on numbered `storedLocal_N`
-  / `localWrite_N` names), and on postcondition goals ending in `leaveFrame` after a caller-output
-  write (including after `ConstructStorage`), `frameLeaveBelow` (`MemoryBelow`), `frameReadback`
-  (output `read` transported across `leaveFrame` and `@[cil_input_below]`), and `frameConfined`
-  (`Confined [(outRef, width)] caller (leaveFrame ...)`). Snapshot walks accept
+  `lastCallPost` (exposed when `lastCall.post` was transported from entered or local-store memory
+  to caller memory via `@[cil_input_below]`), `lastLocalMemory` / `lastLocalWrite` (the newest
+  snapshot local-store memory and write fact from the walk, avoiding dependence on numbered
+  `storedLocal_N` / `localWrite_N` names), and on postcondition goals ending in `leaveFrame`
+  (in both plain and snapshot walks, across direct writes, `CallResult` final memories, multi-write
+  / half-store / upper-half-repair sequences, trailing local stores, and `ConstructStorage`
+  empty-footprint `Confined []` frames), `frameLeaveBelow` (`MemoryBelow`), `frameReadback`
+  (direct, transported, or tiled output `read` across `leaveFrame` and `@[cil_input_below]`, with
+  trivial tuple projections reduced), and `frameConfined` (`Confined fp caller (leaveFrame ...)`).
+  Snapshot walks accept
   `with memory result evidence` to name their earliest composed call, and `cil_contract_call`
   accepts `with memory result evidence` to introduce the continuation and refresh `lastCall*`.
 - **Concrete safety and refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by

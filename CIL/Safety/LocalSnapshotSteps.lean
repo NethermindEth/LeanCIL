@@ -222,22 +222,44 @@ private structure SnapshotScope where
 private def SnapshotScope.start : TacticM SnapshotScope :=
   return { superseded := ← IO.mkRef #[] }
 
+/-- Operational equation LHS heads that are pairwise disjoint under definitional equality, used by
+    `mayUnify` to skip cross-kind `Eq` hypotheses without unfolding large payloads. -/
+private def disjointEqLhsHeads : Array Name := #[
+  ``GetElem?.getElem?, ``CIL.Safety.write, ``CIL.Safety.read, ``CIL.Safety.access,
+  ``CIL.Safety.form, ``CIL.Safety.step, ``CIL.Safety.localNumber, ``CIL.Safety.enterFrame,
+  ``CIL.Safety.modelStep]
+
 /-- Whether `left` and `right` may still be made equal by assigning metavariables: false when
     they are statements headed by different predicates once their reducible heads are unfolded,
-    or applications of one constant to arguments that differ at two distinct memory variables.
+    equations whose LHS heads are distinct core operational primitives, or applications of one
+    constant to arguments that differ at two distinct memory or non-`let` reference variables.
     Unification would settle these only after unfolding what mentions them, which costs more
     with every memory a walk has passed. -/
 private partial def mayUnify (left right : Expr) (statement := false) : MetaM Bool := do
   if left == right then return true
   match left, right with
-  | .fvar _, .fvar _ =>
+  | .fvar lFid, .fvar rFid =>
     -- Variables of other types, such as two proofs of one statement, may be equal.
-    if (← instantiateMVars (← inferType left)).isConstOf ``Memory then memoryMatches left right
+    let leftTy := (← instantiateMVars (← inferType left)).consumeMData
+    if leftTy.isConstOf ``Memory then memoryMatches left right
+    else if leftTy.isConstOf ``Reference then
+      let lctx ← getLCtx
+      let lIsLet := (lctx.find? lFid).any (·.isLet)
+      let rIsLet := (lctx.find? rFid).any (·.isLet)
+      if !lIsLet && !rIsLet then return false
+      else return true
     else return true
   | .app .., .app .. =>
     let function := left.getAppFn
     if function.isConst && function == right.getAppFn &&
         left.getAppNumArgs == right.getAppNumArgs then
+      if function.isConstOf ``Eq && left.getAppNumArgs == 3 then
+        if let (some lHead, some rHead) :=
+            ((left.getArg! 1).consumeMData.getAppFn.constName?,
+             (right.getArg! 1).consumeMData.getAppFn.constName?) then
+          if lHead != rHead && disjointEqLhsHeads.contains lHead &&
+              disjointEqLhsHeads.contains rHead then
+            return false
       -- Reading the arguments in place allocates nothing, and the check runs on every hypothesis.
       for position in [:left.getAppNumArgs] do
         unless ← mayUnify (left.getArg! position) (right.getArg! position) do return false
@@ -256,19 +278,26 @@ private partial def mayUnify (left right : Expr) (statement := false) : MetaM Bo
       mayUnify leftUnfolded rightUnfolded (statement := true)
   | _, _ => return true
 
-/-- `assumption` that tries only the hypotheses `mayUnify` leaves, since unifying a statement
-    about one memory with a hypothesis about another unfolds the accesses and writes in both,
-    and the context holds a hypothesis for each store. -/
+/-- `assumption` that tries only the hypotheses `mayUnify` leaves (trying reducible unification
+    before `.default`), since unifying a statement about one memory or operation with another
+    unfolds the accesses, writes, and vector payloads in both. -/
 elab "cil_cheap_assumption" : tactic => withMainContext do
   let goal ← getMainGoal
   let type ← instantiateMVars (← goal.getType)
   -- The goal with its reducible head unfolded once, so no hypothesis unfolds it again.
   let shape ← whnfR type
   let context ← getLCtx
+  let mut candidates : Array LocalDecl := #[]
   for step in [:context.numIndices] do
     let some declaration := context.decls[context.numIndices - 1 - step]! | continue
     if declaration.isImplementationDetail then continue
     unless ← mayUnify shape (← instantiateMVars declaration.type) (statement := true) do continue
+    if ← withReducible (isDefEq type declaration.type) then
+      goal.assign declaration.toExpr
+      replaceMainGoal []
+      return
+    candidates := candidates.push declaration
+  for declaration in candidates do
     if ← isDefEq type declaration.type then
       goal.assign declaration.toExpr
       replaceMainGoal []
@@ -480,9 +509,12 @@ private def findWellFormedAt (memory : Expr) : MetaM (Option Expr) := do
 /-- Close an existing snapshot obligation using checked facts and concrete local encodings. -/
 private def solveSnapshotPremise (goal : MVarId) (facts : Array Term) : TacticM Unit := do
   let shown ← instantiateMVars (← goal.getType)
-  -- The encoding of a stored value holds by `rfl`; looking for a hypothesis that states it would
-  -- unify it with each equation in scope, which costs more with every store.
-  let encoding := (shown.eq?.map (·.2.1)).any (·.isAppOf ``localNumber)
+  -- Encodings and concrete local slot lookups hold by `rfl`; scanning hypotheses first would
+  -- unify against every equation in scope, which costs more with every store.
+  let encoding := match shown.eq? with
+    | some (_, lhs, rhs) =>
+      lhs.isAppOf ``localNumber || (lhs.isAppOf ``GetElem?.getElem? && !rhs.hasExprMVar)
+    | none => false
   let general ← `(tactic| cil_strict
     (first
       | cil_cheap_assumption
@@ -1366,10 +1398,10 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
   let pc ← Term.exprToSyntax runPc
   let args ← Term.exprToSyntax runArgs
   let frame ← Term.exprToSyntax runFrame
-  let stack ← whnf runStack
+  let stack ← whnfR runStack
   let some #[_, operand, remaining] := argumentsOf? stack ``List.cons 3
     | throwError "The local store has no operand"
-  let value ← whnf operand
+  let value ← whnfR operand
   let some #[scalar] := argumentsOf? value ``Value.scalar 1
     | throwError "The local store is not numeric"
   let value ← Term.exprToSyntax scalar
@@ -2046,7 +2078,9 @@ private def extractReadback? (conjuncts : Array (Expr × Expr))
   for (rawProof, rawType) in conjuncts do
     let some (_, lhs, _) := rawType.consumeMData.eq? | continue
     let some #[rMem, rRef, rWidth, _] := argumentsOf? lhs ``read 4 | continue
-    unless (← memoryMatches rMem after) && (← withNewMCtxDepth (isDefEq rRef homeRef)) do
+    unless (← memoryMatches rMem after) &&
+        (rRef == homeRef || (← withNewMCtxDepth (withReducible (isDefEq rRef homeRef))) ||
+          (← withNewMCtxDepth (isDefEq rRef homeRef))) do
       continue
     let (cType, cProof) ← match ← transportAllInputsFact rawProof rawType with
       | some pair => pure pair
@@ -2055,7 +2089,7 @@ private def extractReadback? (conjuncts : Array (Expr × Expr))
     let some #[_, _, bytesVal] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | continue
     if let (``CIL.LocalKind.aggregate, #[widthExpr]) := kindW.getAppFnArgs then
       let widthVal := mkProj ``Fin 0 (← whnf widthExpr)
-      if ← withNewMCtxDepth (isDefEq rWidth widthVal) then
+      if rWidth == widthVal || (← withNewMCtxDepth (isDefEq rWidth widthVal)) then
         return some (.aggregate cProof widthExpr bytesVal)
     let bytesR ← whnfR bytesVal
     if let some #[numExpr, _] := argumentsOf? bytesR ``numberBytes 2 then
@@ -3248,186 +3282,6 @@ private def homeFormedFactsAt (memory : Expr) : TacticM (Array Term) := withMain
         found := found.push (← Term.exprToSyntax decl.toExpr)
   return found
 
-/-- Find all `enterFrame body args caller = .ok (entryFrame, entered)` hypotheses whose frame or
-    `owned` list matches `frame` in the local context, either directly or as the `.setup`
-    projection of a `bind_entry` `Checked` fact. Exact frame matches are returned before
-    `frame.owned`-only matches so callers prefer exact setups and can fall back if an earlier
-    setup's entry memory cannot be connected to the final memory. -/
-private def findEnterFrameSetups (frame : Expr) :
-    MetaM (Array (Expr × Expr × Expr × Bool)) := do
-  let frameOwned := mkApp (mkConst ``Frame.owned) frame
-  let mut exactMatches : Array (Expr × Expr × Expr × Bool) := #[]
-  let mut ownedMatches : Array (Expr × Expr × Expr × Bool) := #[]
-  let checkSetup (proof type : Expr) : MetaM (Option (Expr × Expr × Expr × Bool)) := do
-    let some (_, lhs, rhs) := type.consumeMData.eq? | return none
-    let some #[_, _, caller] := argumentsOf? lhs ``enterFrame 3 | return none
-    let some #[_, _, pair] := argumentsOf? (← whnfR rhs) ``Except.ok 3 | return none
-    let some #[_, _, f, entered] := argumentsOf? (← whnfR pair) ``Prod.mk 4 | return none
-    if ← withNewMCtxDepth (isDefEq f frame) then
-      return some (proof, caller, entered, true)
-    let fOwned := mkApp (mkConst ``Frame.owned) f
-    if ← withNewMCtxDepth (isDefEq frameOwned fOwned) then
-      return some (proof, caller, entered, false)
-    return none
-  let env ← getEnv
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    let type := (← instantiateMVars decl.type).consumeMData
-    if let some hit@(_, _, _, isExact) ← checkSetup decl.toExpr type then
-      if isExact then exactMatches := exactMatches.push hit
-      else ownedMatches := ownedMatches.push hit
-      continue
-    let head := type.getAppFn
-    if let .const structName _ := head then
-      if let some info := getStructureInfo? env structName then
-        if info.fieldNames.contains `setup then
-          try
-            let proj ← mkProjection decl.toExpr `setup
-            let projType ← instantiateMVars (← inferType proj)
-            if let some hit@(_, _, _, isExact) ← checkSetup proj projType then
-              if isExact then exactMatches := exactMatches.push hit
-              else ownedMatches := ownedMatches.push hit
-          catch _ => pure ()
-  return exactMatches ++ ownedMatches
-
-/-- Prove `MemoryBelow watermark src dst` by chaining `MemoryBelow` hypotheses at `watermark` in
-    the local context. -/
-private def proveMemoryBelow (watermark src dst : Expr) : MetaM (Option Expr) := do
-  if ← memoryMatches src dst then
-    return some (← mkAppM ``MemoryBelow.refl #[watermark, src])
-  let mut edges : Array (Expr × Expr × Expr) := #[]
-  for decl in ← getLCtx do
-    if decl.isImplementationDetail then continue
-    let type := (← instantiateMVars decl.type).consumeMData
-    if let some #[w, a, b] := argumentsOf? type ``MemoryBelow 3 then
-      if ← withNewMCtxDepth (isDefEq w watermark) then
-        edges := edges.push (a, b, decl.toExpr)
-  -- BFS from `src` to `dst` along `MemoryBelow watermark` edges.
-  let mut frontier : Array (Expr × Option Expr) := #[(src, none)]
-  let mut visited : Array Expr := #[src]
-  let mut head := 0
-  while head < frontier.size do
-    let (cur, curProof?) := frontier[head]!
-    head := head + 1
-    for (a, b, edgeProof) in edges do
-      unless ← memoryMatches a cur do continue
-      let nextProof ← match curProof? with
-        | none => pure edgeProof
-        | some p => mkAppM ``MemoryBelow.trans #[p, edgeProof]
-      if ← memoryMatches b dst then return some nextProof
-      if !(← visited.anyM (memoryMatches · b)) then
-        visited := visited.push b
-        frontier := frontier.push (b, some nextProof)
-  return none
-
-/-- Collect `leaveFrame frame final` subexpressions appearing in positive positions inside `target`,
-    skipping implication premises (`P → Q`), negations (`¬ P`), and binder/let types and values. -/
-private partial def collectPositiveLeaveFrames (target : Expr) : Array Expr :=
-  let rec visit (e : Expr) (acc : Array Expr) : Array Expr :=
-    let e := e.consumeMData.headBeta
-    if e.isAppOfArity ``Not 1 then
-      acc
-    else if e.isAppOfArity ``leaveFrame 2 && !e.hasLooseBVars then
-      if acc.contains e then acc else acc.push e
-    else
-      match e with
-      | .app fn arg => visit arg (visit fn acc)
-      | .lam _ _ body _ => visit body acc
-      | .forallE _ _ body _ => visit body acc
-      | .letE _ _ _ body _ => visit body acc
-      | .proj _ _ struct => visit struct acc
-      | _ => acc
-  visit target #[]
-
-/-- Collect caller memories named in positive `Confined _ caller after` positions inside `target`
-    whose post-memory matches `leaveExpr`. Empty-footprint `Confined []` callers are separated from
-    wider footprints so `assertFrameConfined` prefers an exact `Confined []` match first, while
-    implication premises (`P → Q`) and negations (`¬ P`) are skipped. -/
-private partial def collectConfinedCallers (target leaveExpr : Expr) :
-    MetaM (Array Expr × Array Expr) := do
-  let rec visit (e : Expr) (acc : Array Expr × Array Expr) :
-      MetaM (Array Expr × Array Expr) := do
-    let e := e.consumeMData.headBeta
-    if e.isAppOfArity ``Not 1 then
-      return acc
-    let mut (nilCallers, otherCallers) := acc
-    if let some #[footprint, callerExpr, afterExpr] := argumentsOf? e ``Confined 3 then
-      if !callerExpr.hasLooseBVars && !afterExpr.hasLooseBVars then
-        if ← memoryMatches afterExpr leaveExpr then
-          if (argumentsOf? (← whnfR footprint) ``List.nil 1).isSome then
-            nilCallers := nilCallers.push callerExpr
-          else
-            otherCallers := otherCallers.push callerExpr
-    match e with
-    | .app fn arg =>
-      let acc ← visit fn (nilCallers, otherCallers)
-      visit arg acc
-    | .lam _ _ body _ => visit body (nilCallers, otherCallers)
-    | .forallE _ _ body _ => visit body (nilCallers, otherCallers)
-    | .letE _ _ _ body _ => visit body (nilCallers, otherCallers)
-    | .proj _ _ struct => visit struct (nilCallers, otherCallers)
-    | _ => return (nilCallers, otherCallers)
-  visit target (#[], #[])
-
-/-- After a snapshot walk returns from an allocating frame (`leaveFrame frame final`), derive
-    `frameConfined : Confined [] caller (leaveFrame frame final)` via `Confined.frame_round_trip`
-    when `enterFrame`, `MemoryBelow caller.nextIdentity entered final`, and
-    `entered.nextIdentity ≤ final.nextIdentity` are provable from the context. Considers only
-    `leaveFrame` terms in positive positions (skipping implication premises and negations), prefers
-    setups whose caller memory matches a positive `Confined` proposition in the goal, and closes
-    the goal directly when the entire goal is that `Confined []` proposition. -/
-private def assertFrameConfined : TacticM Unit := do
-  if (← getGoals).isEmpty then return
-  withMainContext do
-  let target ← instantiateMVars (← getMainTarget)
-  if isActiveExecutionGoal target then return
-  let leaveExprs := collectPositiveLeaveFrames target
-  if leaveExprs.isEmpty then return
-  let mut nilPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
-  let mut otherPreferred : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
-  let mut fallback : Array (Expr × Expr × Expr × Expr × Expr × Bool) := #[]
-  for leaveExpr in leaveExprs do
-    let #[frame, final] := leaveExpr.getAppArgs | continue
-    let candidates ← findEnterFrameSetups frame
-    let (nilCallers, otherCallers) ← collectConfinedCallers target leaveExpr
-    for (setupProof, caller, entered, exactFrame) in candidates do
-      let entry := (frame, final, setupProof, caller, entered, exactFrame)
-      if ← nilCallers.anyM (memoryMatches caller ·) then
-        nilPreferred := nilPreferred.push entry
-      else if ← otherCallers.anyM (memoryMatches caller ·) then
-        otherPreferred := otherPreferred.push entry
-      else
-        fallback := fallback.push entry
-  for (frame, final, setupProof, caller, entered, exactFrame) in
-      nilPreferred ++ otherPreferred ++ fallback do
-    let saved ← saveState
-    try
-      let callerNext := mkApp (mkConst ``Memory.nextIdentity) caller
-      let some preserved ← proveMemoryBelow callerNext entered final | continue
-      let some grows ← proveNextIdentityLe entered final | continue
-      let confined ← if exactFrame then
-          mkAppM ``Confined.frame_round_trip #[setupProof, preserved, grows]
-        else
-          let frameOwned := mkApp (mkConst ``Frame.owned) frame
-          let sameOwned ← mkEqRefl frameOwned
-          mkAppOptM ``Confined.frame_round_trip_same_owned
-            #[none, none, none, none, none, none, some frame,
-              some setupProof, some sameOwned, some preserved, some grows]
-      let confinedType ← instantiateMVars (← inferType confined)
-      if ← withNewMCtxDepth (isDefEq target confinedType) then
-        (← getMainGoal).assign confined
-        replaceMainGoal []
-        return
-      let alreadyPresent ← (← getLCtx).anyM fun decl => do
-        if decl.isImplementationDetail then return false
-        withNewMCtxDepth (isDefEq (← instantiateMVars decl.type) confinedType)
-      if alreadyPresent then return
-      let idx := firstUnusedSuffix (← getLCtx) #["frameConfined"]
-      let name := suffixedName idx "frameConfined"
-      replaceMainGoal [(← addFact (← getMainGoal) name confinedType confined).2]
-      return
-    catch _ => saved.restore
-
 /-- The frame of the goal's active `run`, when the goal is still stepping one. -/
 private def snapshotRunFrame : TacticM (Option Expr) := do
   if (← getGoals).isEmpty then return none
@@ -3971,9 +3825,10 @@ private def nextSnapshotOpSkipsPrepare (facts : Array Term) : TacticM Bool := wi
         if !fact.raw.isIdent then continue
         let some d := lctx.findFromUserName? fact.raw.getId | continue
         if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
-          if ← withNewMCtxDepth (isDefEq l lookup) then
-            if let some #[_, b] := argumentsOf? (← whnfR r) ``Option.some 2 then
-              hit := some b; break
+          if l.consumeMData.isAppOf ``GetElem?.getElem? then
+            if ← withNewMCtxDepth (isDefEq l lookup) then
+              if let some #[_, b] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                hit := some b; break
       pure hit
   let some body := body? | return false
   let bodyW := (← whnf body).consumeMData
@@ -4025,6 +3880,7 @@ private def nextSnapshotOpSkipsPrepare (facts : Array Term) : TacticM Bool := wi
 private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     (continuation : Option Term) (limit : Option Nat) (rewritePurePost : Bool := true) :
     TacticM Bool := do
+  withMainContext <| evalTactic (← `(tactic| cil_unfold_contracts))
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
   let mut facts := facts
@@ -4111,7 +3967,73 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let before ← snapshotRunMemory
     let frameBefore ← snapshotRunFrame
     let goalsBefore := (← getGoals).length
-    let ordinary ← try
+    -- When the next instruction is a byte-backed `stloc`/`ldloc` and no user-supplied fact states
+    -- a `step` override, try snapshot handling first to avoid a doomed `.default` `rfl` attempt on
+    -- `storeLocal` with large vector payloads.
+    let tryRememberedFirst ← withMainContext do
+      let target ← instantiateMVars (← getMainTarget)
+      let some runApp := activeRunTerm? target | return false
+      let args := runApp.getAppArgs
+      let program := args[0]!
+      let methodIdx := args[2]!
+      let pcExpr := args[3]!
+      let runFrame := args[5]!
+      let some mIdx ← getNatValue? (← whnfR methodIdx) | return false
+      let some pcVal ← getNatValue? (← whnfR pcExpr) | return false
+      let lctx ← getLCtx
+      for fact in facts do
+        if fact.raw.isIdent then
+          if let some d := lctx.findFromUserName? fact.raw.getId then
+            if let some (_, l, _) := (← instantiateMVars d.type).consumeMData.eq? then
+              if l.consumeMData.isAppOf ``CIL.Safety.step then return false
+      let body? : Option Expr ← do
+        if let some b ← listElementAt? program mIdx then pure (some b)
+        else
+          let lookup ← mkAppM ``GetElem?.getElem? #[program, methodIdx]
+          let mut hit : Option Expr := none
+          for fact in facts do
+            if !fact.raw.isIdent then continue
+            let some d := lctx.findFromUserName? fact.raw.getId | continue
+            if let some (_, l, r) := (← instantiateMVars d.type).consumeMData.eq? then
+              if l.consumeMData.isAppOf ``GetElem?.getElem? then
+                if ← withNewMCtxDepth (isDefEq l lookup) then
+                  if let some #[_, b] := argumentsOf? (← whnfR r) ``Option.some 2 then
+                    hit := some b; break
+          pure hit
+      let some body := body? | return false
+      let bodyW := (← whnf body).consumeMData
+      let codeExpr? : Option Expr :=
+        if bodyW.isAppOf ``CIL.Method.mk && bodyW.getAppNumArgs > 1 then
+          some bodyW.getAppArgs[1]!
+        else none
+      let some codeExpr := codeExpr? | return false
+      let some opRaw ← listElementAt? codeExpr pcVal | return false
+      let opExpr := (← whnfR opRaw).consumeMData
+      let some opName := opExpr.getAppFn.constName? | return false
+      unless opName == ``CIL.Instruction.stloc || opName == ``CIL.Instruction.ldloc do
+        return false
+      let some #[idxExpr] := argumentsOf? opExpr opName 1 | return false
+      let some idx ← getNatValue? (← whnfR idxExpr) | return false
+      let frameW := (← whnf runFrame).consumeMData
+      unless frameW.isAppOfArity ``Frame.mk 5 do return false
+      let some slotVal ← listElementAt? frameW.getAppArgs[1]! idx | return false
+      return (← whnfR slotVal).isAppOf ``LocalSlot.bytes
+    let mut crossed : Option SnapshotStored := none
+    let mut externalWrite := false
+    let mut callBelow? : Option (Expr × Ident) := none
+    let mut extraFact? : Option Term := none
+    let mut handledByRemembered := false
+    if tryRememberedFirst then
+      let savedRem ← saveState
+      try
+        let (updated, stored, extra) ← remembered false
+        snapshot := updated
+        crossed := stored
+        extraFact? := extra
+        handledByRemembered := true
+      catch _ =>
+        savedRem.restore
+    let ordinary ← if handledByRemembered then pure false else try
         cilContractStepNormalized prepared (inSnapshotMode := true)
           (rewritePurePost := rewritePurePost)
         -- If a call left precondition side goals while a remembered local home's address is on
@@ -4152,11 +4074,9 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
               pure false
         else
           pure false
-    let mut crossed : Option SnapshotStored := none
-    let mut externalWrite := false
-    let mut callBelow? : Option (Expr × Ident) := none
-    let mut extraFact? : Option Term := none
-    if ordinary then
+    if handledByRemembered then
+      pure ()
+    else if ordinary then
       foldRunPc
       -- A step that changed memory may be a supplied store, or an external write (`initobj` /
       -- caller output store) whose snapshots follow it via `after_write_below`. A step that
@@ -4262,7 +4182,6 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
       else
         prepared := basePrepared ++ (← homeFormedFactsAt current)
   if progressed then
-    assertFrameConfined
     exposeWalkTailNames initialNumIndices initialMem? lastRunMem?
   return progressed
 

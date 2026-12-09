@@ -217,4 +217,22 @@ theorem checked_broadcast_shiftRight (value count : W64) :
 
 #print axioms checked_broadcast_shiftRight
 
+attribute [cil_eval]
+  CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_bextr_flag
+  CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128
+  CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_eq128
+  CIL.Vector.intrinsic_and128 CIL.Vector.intrinsic_or128
+  CIL.Vector.intrinsic_zero128 CIL.Vector.intrinsic_equal_all128
+  CIL.Vector.intrinsic_adv_extract CIL.Vector.intrinsic_sse_shift
+  CIL.Vector.intrinsic_sse_align CIL.Vector.intrinsic_reinterpret128
+  CIL.Vector.intrinsic_extract128
+  CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256
+  CIL.Vector.intrinsic_lt256 CIL.Vector.intrinsic_eq256
+  CIL.Vector.intrinsic_and256 CIL.Vector.intrinsic_reinterpret256
+  CIL.Vector.intrinsic_zero256 CIL.Vector.intrinsic_ones256
+  CIL.Vector.intrinsic_permute256 CIL.Vector.intrinsic_blend256
+  CIL.Vector.intrinsic_align256 CIL.Vector.intrinsic_ternary_add256
+  CIL.Vector.intrinsic_ternary_sub256 CIL.Vector.intrinsic_sign256
+  CIL.Vector.intrinsic_movemask256 CIL.Vector.intrinsic_testz256
+
 end CIL.Safety

@@ -26,6 +26,12 @@ theorem leaveFrame_preserves_memory_below (frame : Frame) (memory : Memory) (wat
 
 #print axioms leaveFrame_preserves_memory_below
 
+/-- `leaveFrame` depends only on `frame.owned`, so frames with identical owned lists expire
+    the exact same allocations. -/
+theorem leaveFrame_eq_of_owned_eq {left right : Frame} (sameOwned : left.owned = right.owned)
+    (memory : Memory) : leaveFrame left memory = leaveFrame right memory := by
+  simp only [leaveFrame, sameOwned]
+
 /-- Frame teardown after `enterFrame` preserves every caller identity below `m.nextIdentity`. -/
 theorem leaveFrame_preserves_memory_below_of_enterFrame {body : CIL.Method} {args : List Value}
     {m entered updated : Memory} {frame : Frame}
@@ -33,6 +39,21 @@ theorem leaveFrame_preserves_memory_below_of_enterFrame {body : CIL.Method} {arg
     MemoryBelow m.nextIdentity updated (leaveFrame frame updated) :=
   leaveFrame_preserves_memory_below frame updated m.nextIdentity fun id member =>
     ((enterFrame_fresh _ _ _ _ _ enter).2 id member).1
+
+/-- Frame teardown of any frame retaining the entered frame's `owned` list (for example after
+    updating a `.root` local or unfolding a `bind_entry` frame) preserves every caller identity
+    below `m.nextIdentity`. -/
+theorem leaveFrame_preserves_memory_below_of_enterFrame_same_owned
+    {body : CIL.Method} {args : List Value} {m entered updated : Memory}
+    {entryFrame finalFrame : Frame}
+    (enter : enterFrame body args m = .ok (entryFrame, entered))
+    (sameOwned : finalFrame.owned = entryFrame.owned := by rfl) :
+    MemoryBelow m.nextIdentity updated (leaveFrame finalFrame updated) :=
+  leaveFrame_preserves_memory_below finalFrame updated m.nextIdentity fun id member =>
+    ((enterFrame_fresh _ _ _ _ _ enter).2 id (sameOwned ▸ member)).1
+
+#print axioms leaveFrame_eq_of_owned_eq
+#print axioms leaveFrame_preserves_memory_below_of_enterFrame_same_owned
 
 /-- An empty ownership list trivially satisfies any watermark freshness bound. -/
 theorem owned_fresh_nil (watermark : Nat) :
