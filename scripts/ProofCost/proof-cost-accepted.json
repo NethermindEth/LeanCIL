@@ -22,5 +22,45 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.getter_decoding",
+    "measure": "heartbeats",
+    "from": 31710148,
+    "to": 35089166,
+    "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.supported",
+    "measure": "heartbeats",
+    "from": 7205271,
+    "to": 8606675,
+    "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.unclassified_nested",
+    "measure": "heartbeats",
+    "from": 3219277,
+    "to": 3789043,
+    "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.wrong_names",
+    "measure": "heartbeats",
+    "from": 2070171,
+    "to": 2189478,
+    "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
+  },
+  {
+    "group": "Tests.FeatureEvidence",
+    "name": "example@74ab8ef1",
+    "measure": "heartbeats",
+    "from": 1133614,
+    "to": 1198614,
+    "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
   }
 ]
