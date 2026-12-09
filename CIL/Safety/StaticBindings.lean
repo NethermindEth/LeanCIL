@@ -40,7 +40,8 @@ def Memory.boundStaticArrays (arrays : List (Nat × List (BitVec 8))) : Memory w
       | some byte => ⟨byte, true⟩
       | none => ⟨0, false⟩
   views := arrays.zipIdx.flatMap fun ((_, bytes), index) =>
-    [⟨2 * index, 0, objectFieldSlot, true, false⟩, ⟨2 * index + 1, 0, bytes.length, true, true⟩]
+    [⟨2 * index, 0, objectFieldSlot, true, false⟩,
+      ⟨2 * index + 1, 0, bytes.length, true, true⟩]
   nextIdentity := 2 * arrays.length
   staticBindings := arrays.zipIdx.map fun ((identity, _), index) => (identity, ⟨2 * index, 0⟩)
   slots := fun id offset =>

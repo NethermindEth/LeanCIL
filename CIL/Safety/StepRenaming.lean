@@ -129,8 +129,8 @@ theorem stepTransport : StepTransport := by
       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
       exact .ok (.next related frames)
     case ldsfld.refl field =>
-      exact ⟨mapping, .refl mapping, memories.stepLdsfld frames sourceFormed staticBounds sourceBody
-        targetBody metadata field pc arguments stack⟩
+      exact ⟨mapping, .refl mapping, memories.stepLdsfld frames sourceFormed staticBounds
+        sourceBody targetBody metadata field pc arguments stack⟩
     case ldsflda.refl field =>
       exact memories.stepStaticAddress frames sourceFormed targetFormed staticBounds sourceBody
         targetBody metadata _ (fun _ _ _ _ _ _ => rfl) pc arguments stack bounds

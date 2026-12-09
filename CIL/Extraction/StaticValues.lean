@@ -9,8 +9,8 @@ that produced the value. `StaticValuesValid` checks literal storage or reruns th
 interpreter from empty memory and requires exactly the emitted bytes. An opaque value has no
 initializer and zero placeholder bytes: loads read it from the caller's memory, so a proof holds
 for every value it may take. An opaque primitive array field is bound to one class slot whose
-reference the caller supplies, so the array's length and contents are caller preconditions. See the static-value section of `docs/SOUNDNESS.md` for what stays
-trusted.
+reference the caller supplies, so the array's length and contents are caller preconditions.
+See the static-value section of `docs/SOUNDNESS.md` for what stays trusted.
 -/
 
 namespace CIL.Extraction
@@ -46,7 +46,8 @@ def staticStoredBytes (descriptor : StaticDescriptor) (value : Value) : Option (
 def staticStorageMatches (type : TypeExpr) (descriptor : StaticDescriptor) : Bool :=
   match descriptor.array with
   | some element =>
-    descriptor.opaqueValue && descriptor.scalar.isNone && descriptor.bytes.length == objectFieldSlot &&
+    descriptor.opaqueValue && descriptor.scalar.isNone &&
+      descriptor.bytes.length == objectFieldSlot &&
       (type matches .array (.primitive _)) && valueArrayFieldElement type == some element
   | none =>
     match objectFieldShape type with
