@@ -2996,8 +2996,17 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
     (rewrites : Array (Expr × Expr × Expr)) : MetaM (Option (Expr × Expr)) := do
   if rewrites.isEmpty then return none
   let mut rwMap : Std.HashMap Expr (Expr × Expr) := {}
+  let mut acceptedRewrites : Array (Expr × Expr × Expr) := #[]
   for (leaf, newLeaf, leafEq) in rewrites do
-    rwMap := rwMap.insert leaf (newLeaf, leafEq)
+    let leafKey := leaf.consumeMData
+    if rwMap.contains leafKey then continue
+    let mut destination := newLeaf.consumeMData
+    while let some (next, _) := rwMap[destination]? do
+      destination := next.consumeMData
+    unless destination == leafKey do
+      rwMap := rwMap.insert leafKey (newLeaf, leafEq)
+      acceptedRewrites := acceptedRewrites.push (leafKey, newLeaf, leafEq)
+  if acceptedRewrites.isEmpty then return none
   -- Precompute in O(|DAG|) which subexpressions contain at least one rewritten leaf.
   let hasTarget : Std.HashSet Expr := Id.run do
     let mut visited : Std.HashSet Expr := {}
@@ -3106,7 +3115,7 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
           -- Rewriting inside a binder domain is rare; rewrite leaves via `simpOneTransportSubterm`.
           let mut acc := e
           let mut accEq? : Option Expr := none
-          for (leaf, newLeaf, leafEq) in rewrites do
+          for (leaf, newLeaf, leafEq) in acceptedRewrites do
             if let some (nextE, stepEq) ← simpOneTransportSubterm acc leaf newLeaf leafEq then
               acc := nextE
               accEq? ← match accEq? with
@@ -3133,13 +3142,13 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
             pure (some (Expr.forallE n ty' body bi, ← mkCongrArg motive eqTy))
           | none, some (body', eqBody) =>
             let motive := Expr.lam `q (mkSort Level.zero)
-              (Expr.forallE n ty (mkBVar 0) bi) .default
+              (Expr.forallE n ty (mkBVar 1) bi) .default
             pure (some (Expr.forallE n ty body' bi, ← mkCongrArg motive eqBody))
           | some (ty', eqTy), some (body', eqBody) =>
             let tySort ← inferType ty
             let arrowFn := Expr.lam `p tySort
               (Expr.lam `q (mkSort Level.zero)
-                (Expr.forallE n (mkBVar 1) (mkBVar 0) bi) .default) .default
+                (Expr.forallE n (mkBVar 1) (mkBVar 1) bi) .default) .default
             let eq1 ← mkCongrArg arrowFn eqTy
             pure (some (Expr.forallE n ty' body' bi, ← mkCongr eq1 eqBody))
         else if useFilter && !hasTarget.contains ty && (← isProp e) then
@@ -3159,8 +3168,17 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
         else
           let mut acc := e
           let mut accEq? : Option Expr := none
-          for (leaf, newLeaf, leafEq) in rewrites do
-            if let some (nextE, stepEq) ← simpOneTransportSubterm acc leaf newLeaf leafEq then
+          for (leaf, newLeaf, leafEq) in acceptedRewrites do
+            let direct? ← withLocalDeclD `x (← inferType leaf) fun x => do
+              let body := replaceLeafDAG acc leaf x
+              if body == acc then return none
+              let motive ← mkLambdaFVars #[x] body
+              unless ← isTypeCorrect motive do return none
+              return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
+            let next? ← match direct? with
+              | some result => pure (some result)
+              | none => simpOneTransportSubterm acc leaf newLeaf leafEq
+            if let some (nextE, stepEq) := next? then
               acc := nextE
               accEq? ← match accEq? with
                 | none => pure (some stepEq)
@@ -3229,6 +3247,24 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
   let env ← getEnv
   let lemmaMap := effectiveInputBelowMap env
   if lemmaMap.isEmpty then return none
+  -- Skip `lctx` scanning altogether when `expr` contains no registered `@[cil_input_below]` head.
+  let hasLemmaHead : Bool := Id.run do
+    let mut seen : Std.HashSet Expr := {}
+    let mut stack := #[expr]
+    while let some cur := stack.back? do
+      stack := stack.pop
+      if !cur.hasFVar || seen.contains cur then continue
+      seen := seen.insert cur
+      if let some nm := cur.consumeMData.getAppFn.constName? then
+        if lemmaMap.contains nm then return true
+      match cur with
+      | .app fn arg => stack := stack.push arg |>.push fn
+      | .mdata _ b | .proj _ _ b => stack := stack.push b
+      | .lam _ t b _ | .forallE _ t b _ => stack := stack.push b |>.push t
+      | .letE _ t v b _ => stack := stack.push b |>.push v |>.push t
+      | _ => pure ()
+    return false
+  unless hasLemmaHead do return none
   let lctx ← getLCtx
   -- Instantiate metavariables in local declaration types so `storedLocal*` memories introduced by
   -- `obtain` (whose uninstantiated type can be an assigned mvar) are recognized as `Memory`.
@@ -3238,7 +3274,8 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       let mut set : Std.HashSet FVarId := {}
       for d in lctx do
         if d.isImplementationDetail || isWalkTailAlias d then continue
-        if (← instantiateMVars d.type).consumeMData.isConstOf ``Memory then
+        let ty ← if d.type.hasExprMVar then instantiateMVars d.type else pure d.type
+        if ty.consumeMData.isConstOf ``Memory then
           set := set.insert d.fvarId
       pure set
   let isTargetMemFVar (fid : FVarId) : Bool := memFVarSet.contains fid
@@ -3313,7 +3350,7 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
   let mut anyTransitionTarget := false
   for decl in lctx do
     if decl.isImplementationDetail || isWalkTailAlias decl then continue
-    let dt ← instantiateMVars decl.type
+    let dt ← if decl.type.hasExprMVar then instantiateMVars decl.type else pure decl.type
     if hasMemoryTransitionTarget env candidateFids candFidArr dt then
       anyTransitionTarget := true
       break
@@ -7219,22 +7256,24 @@ def goalExecMemory? (target : Expr) : Option Expr :=
 open Lean Meta in
 /-- Collect `leaveFrame frame final` subexpressions in positive positions of `target`, skipping
     implication premises (`P → Q`), negations (`¬ P`), and binder/let types and values. -/
-private partial def collectPositiveLeaveFrames (target : Expr) : Array Expr :=
-  let rec visit (e : Expr) (acc : Array Expr) : Array Expr :=
-    let e := e.consumeMData.headBeta
-    if e.isAppOfArity ``Not 1 then
-      acc
-    else if e.isAppOfArity ``CIL.Safety.leaveFrame 2 && !e.hasLooseBVars then
-      if acc.contains e then acc else acc.push e
-    else
-      match e with
-      | .app fn arg => visit arg (visit fn acc)
-      | .lam _ _ body _ => visit body acc
-      | .forallE _ _ body _ => visit body acc
-      | .letE _ _ _ body _ => visit body acc
-      | .proj _ _ struct => visit struct acc
-      | _ => acc
-  visit target #[]
+private def collectPositiveLeaveFrames (target : Expr) : Array Expr := Id.run do
+  let mut seen : Std.HashSet Expr := {}
+  let mut found := #[]
+  let mut stack := #[target]
+  while let some next := stack.back? do
+    stack := stack.pop
+    let e := next.consumeMData.headBeta
+    if seen.contains e then continue
+    seen := seen.insert e
+    if e.isAppOfArity ``Not 1 then continue
+    if e.isAppOfArity ``CIL.Safety.leaveFrame 2 && !e.hasLooseBVars then
+      found := found.push e
+      continue
+    match e with
+    | .app fn arg => stack := stack.push arg |>.push fn
+    | .lam _ _ b _ | .forallE _ _ b _ | .letE _ _ _ b _ | .proj _ _ b => stack := stack.push b
+    | _ => pure ()
+  return found
 
 open Lean Meta in
 /-- Compare two `Memory` terms (typically `leaveFrame frame mem`) quickly, rejecting distinct
@@ -7256,13 +7295,17 @@ open Lean Meta in
 /-- Collect positive `Confined fp caller after` clauses in `target` whose post-memory matches
     `leaveExpr`, returning `(caller, reducedFootprint, isEmptyFootprint)` while skipping
     implication premises and negations. -/
-private partial def collectPositiveConfined (target leaveExpr : Expr) :
+private def collectPositiveConfined (target leaveExpr : Expr) :
     MetaM (Array (Expr × Expr × Bool)) := do
-  let rec visit (e : Expr) (acc : Array (Expr × Expr × Bool)) :
-      MetaM (Array (Expr × Expr × Bool)) := do
-    let e := e.consumeMData.headBeta
-    if e.isAppOfArity ``Not 1 then return acc
-    let mut acc := acc
+  let mut seen : Std.HashSet Expr := {}
+  let mut acc : Array (Expr × Expr × Bool) := #[]
+  let mut stack := #[target]
+  while let some next := stack.back? do
+    stack := stack.pop
+    let e := next.consumeMData.headBeta
+    if seen.contains e then continue
+    seen := seen.insert e
+    if e.isAppOfArity ``Not 1 then continue
     if let some #[fp, callerExpr, afterExpr] := argumentsOf? e ``CIL.Safety.Confined 3 then
       if !callerExpr.hasLooseBVars && !afterExpr.hasLooseBVars then
         if ← leaveExprMatches afterExpr leaveExpr then
@@ -7270,42 +7313,36 @@ private partial def collectPositiveConfined (target leaveExpr : Expr) :
           let isNil := fpR.isAppOf ``List.nil
           acc := acc.push (callerExpr, fpR, isNil)
     match e with
-    | .app fn arg =>
-      acc ← visit fn acc
-      visit arg acc
-    | .lam _ _ body _ => visit body acc
-    | .forallE _ _ body _ => visit body acc
-    | .letE _ _ _ body _ => visit body acc
-    | .proj _ _ struct => visit struct acc
-    | _ => return acc
-  visit target #[]
+    | .app fn arg => stack := stack.push arg |>.push fn
+    | .lam _ _ b _ | .forallE _ _ b _ | .letE _ _ _ b _ | .proj _ _ b => stack := stack.push b
+    | _ => pure ()
+  return acc
 
 open Lean Meta in
 /-- Collect positive `read mem ref width align` clauses in `target` whose memory matches
     `leaveExpr`, returning `(ref, width, align)` while skipping implication premises and
     negations. -/
-private partial def collectPositiveReads (target leaveExpr : Expr) :
+private def collectPositiveReads (target leaveExpr : Expr) :
     MetaM (Array (Expr × Expr × Expr)) := do
-  let rec visit (e : Expr) (acc : Array (Expr × Expr × Expr)) :
-      MetaM (Array (Expr × Expr × Expr)) := do
-    let e := e.consumeMData.headBeta
-    if e.isAppOfArity ``Not 1 then return acc
-    let mut acc := acc
+  let mut seen : Std.HashSet Expr := {}
+  let mut acc : Array (Expr × Expr × Expr) := #[]
+  let mut stack := #[target]
+  while let some next := stack.back? do
+    stack := stack.pop
+    let e := next.consumeMData.headBeta
+    if seen.contains e then continue
+    seen := seen.insert e
+    if e.isAppOfArity ``Not 1 then continue
     if let some #[rMem, rRef, rWidth, rAlign] := argumentsOf? e ``CIL.Safety.read 4 then
       if !rMem.hasLooseBVars && !rRef.hasLooseBVars && !rWidth.hasLooseBVars &&
           !rAlign.hasLooseBVars then
         if ← leaveExprMatches rMem leaveExpr then
           acc := acc.push (rRef, rWidth, rAlign)
     match e with
-    | .app fn arg =>
-      acc ← visit fn acc
-      visit arg acc
-    | .lam _ _ body _ => visit body acc
-    | .forallE _ _ body _ => visit body acc
-    | .letE _ _ _ body _ => visit body acc
-    | .proj _ _ struct => visit struct acc
-    | _ => return acc
-  visit target #[]
+    | .app fn arg => stack := stack.push arg |>.push fn
+    | .lam _ _ b _ | .forallE _ _ b _ | .letE _ _ _ b _ | .proj _ _ b => stack := stack.push b
+    | _ => pure ()
+  return acc
 
 open Lean Elab Tactic Meta in
 /-- Prove `∃ outer ∈ targetFp, Within (ref, widthExpr) outer` for a concrete closed footprint
@@ -8357,7 +8394,8 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
             for (outRef, outWidth, outAlign) in readTargets do
               let outAlloc := mkApp (mkConst ``Reference.allocation) outRef
               let some outOld ← proveAllocBoundLt ctx outAlloc callerNext | continue
-              let some readFinal ← proveReadAtFinal ctx leaveFinalMem outRef outWidth outAlign 3
+              let fuel := ctx.hyps.size + ctx.writeEdges.size
+              let some readFinal ← proveReadAtFinal ctx leaveFinalMem outRef outWidth outAlign fuel
                 | continue
               try
                 let shifted ← mkAppM ``MemoryBelow.read
@@ -8409,7 +8447,8 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           for (outRef, outWidth, outAlign) in readTargets do
             let outAlloc := mkApp (mkConst ``Reference.allocation) outRef
             let some outOld ← proveAllocBoundLt ctx outAlloc callerNext | continue
-            let some readFinal ← proveReadAtFinal ctx leaveFinalMem outRef outWidth outAlign 3
+            let fuel := ctx.hyps.size + ctx.writeEdges.size
+            let some readFinal ← proveReadAtFinal ctx leaveFinalMem outRef outWidth outAlign fuel
               | continue
             try
               let shifted ← mkAppM ``MemoryBelow.read
@@ -8491,12 +8530,18 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
   setGoals updatedGoals.toList
 
 open Lean Elab Tactic Meta in
+private def unfoldInvokeContractsIfNeeded : TacticM Unit := withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome then
+    evalTactic (← `(tactic| cil_unfold_contracts))
+
+open Lean Elab Tactic Meta in
 /-- Execute `cil_contract_steps` on the focused goal: prepare facts, take at least one step,
     then repeat depth-first across resulting subgoals, exposing `lastCall` and `walkBelow` on
     remaining goals. -/
 private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := true) :
     TacticM Unit := do
-  withMainContext <| evalTactic (← `(tactic| cil_unfold_contracts))
+  unfoldInvokeContractsIfNeeded
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
   let prepared ← prepareStepFacts facts
@@ -8546,7 +8591,7 @@ elab_rules : tactic
   | `(tactic| cil_contract_steps [$facts:term,*]) =>
     focus <| runContractSteps facts.getElems (rewritePurePost := true)
   | `(tactic| cil_contract_steps $count:num [$facts:term,*]) => do
-    withMainContext <| evalTactic (← `(tactic| cil_unfold_contracts))
+    unfoldInvokeContractsIfNeeded
     let (initialNumIndices, initialMem?) ← withMainContext do
       return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
     let prepared ← prepareStepFacts facts.getElems
@@ -8563,7 +8608,7 @@ elab_rules : tactic
           break
     exposeWalkTailNames initialNumIndices initialMem? none
   | `(tactic| cil_contract_steps [$facts:term,*] until $continuation) => do
-    withMainContext <| evalTactic (← `(tactic| cil_unfold_contracts))
+    unfoldInvokeContractsIfNeeded
     let (initialNumIndices, initialMem?) ← withMainContext do
       return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
     let prepared ← prepareStepFacts facts.getElems
@@ -8812,7 +8857,7 @@ syntax "cil_contract_returns" (ppSpace colGt term:max)? : tactic
 
 open Lean Elab Tactic Meta in
 elab_rules : tactic
-  | `(tactic| cil_contract_returns $[$framed?:term]?) => do
+  | `(tactic| cil_contract_returns $[$framed?:term]?) => focus do
     let framedTerm ← match framed? with
       | some t => pure t
       | none => pure (mkIdent `frameConfined)

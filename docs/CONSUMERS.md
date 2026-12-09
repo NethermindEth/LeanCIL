@@ -1150,7 +1150,7 @@ boilerplate and name clashes:
   128-bit and 256-bit SIMD intrinsics via `@[cil_eval]` without unfolding vector payloads during
   `stobj` or local-snapshot stepping, refold expanded `Frame.mk` back to a folded `enterFrame`
   frame at `.ret` via `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre` on non-`let` local
-  hypotheses and kernel `.proj` contract projections in `cil_unfold_contracts`, provide
+  hypotheses on `invoke` goals and kernel `.proj` contract projections in `cil_unfold_contracts`, provide
   `cil_contract_returns` (applying `MethodContract.Holds.returns`, unfolding `MethodContract.post`,
   and closing from `frameReadback` when matching), and substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
   `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal

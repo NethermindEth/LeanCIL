@@ -196,22 +196,35 @@ def unfoldContractProjections (term : Expr) (onlyPre : Bool := false) : MetaM Ex
 
 open Lean Elab Tactic Meta in
 /-- State the goal with the projections of each defined contract unfolded, as
-    `unfoldContractProjections` gives them, and unfold `MethodContract.pre` on non-`let` local
-    hypotheses so entry and step tactics see `ValidCall` and other preconditions directly. -/
+    `unfoldContractProjections` gives them, and on `invoke` goals unfold `MethodContract.pre` on
+    non-`let` local hypotheses so entry and step tactics see `ValidCall` and other preconditions
+    directly without unfolding callee preconditions accumulated on `run` goals. -/
 elab "cil_unfold_contracts" : tactic => withMainContext do
-  let mut goal ← getMainGoal
+  let initGoal ← getMainGoal
+  let mut goal := initGoal
   let target ← instantiateMVars (← goal.getType)
   let unfolded ← unfoldContractProjections target
   if unfolded != target then
     goal ← goal.replaceTargetDefEq unfolded
-  let lctx ← goal.withContext getLCtx
-  for decl in lctx do
-    if decl.isImplementationDetail || decl.isLet then continue
-    let declTy ← goal.withContext <| instantiateMVars decl.type
-    let unfoldedTy ← goal.withContext <| unfoldContractProjections declTy (onlyPre := true)
-    if unfoldedTy != declTy then
-      goal ← goal.replaceLocalDeclDefEq decl.fvarId unfoldedTy
-  replaceMainGoal [goal]
+  let isInvoke := (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome
+  if isInvoke then
+    let hasPre (e : Expr) : Bool :=
+      match e.getAppFn with
+      | .const nm _ => nm == `CIL.Safety.MethodContract.pre
+      | .proj `CIL.Safety.MethodContract idx _ => idx == 2
+      | _ => false
+    let lctx ← goal.withContext getLCtx
+    for decl in lctx do
+      if decl.isImplementationDetail || decl.isLet then continue
+      if !decl.type.hasExprMVar && (decl.type.find? hasPre).isNone then continue
+      let (declTy, unfoldedTy) ← goal.withContext do
+        let ty ← if decl.type.hasExprMVar then instantiateMVars decl.type else pure decl.type
+        if (ty.find? hasPre).isNone then return (ty, ty)
+        return (ty, ← unfoldContractProjections ty (onlyPre := true))
+      if unfoldedTy != declTy then
+        goal ← goal.replaceLocalDeclDefEq decl.fvarId unfoldedTy
+  if goal != initGoal then
+    replaceMainGoal [goal]
 
 open Lean Elab Tactic Meta in
 /-- State the goal with `leaveFrame frame memory` as `memory` wherever `frame` is a literal

@@ -509,10 +509,10 @@ have firstFramed := firstCall.framed
 
 The stepping tactics state the goal with the `args`, `results`, `pre`, `footprint` and `post` of
 each defined contract unfolded (including kernel structure projections, and `pre` on non-`let`
-local hypotheses), at entry, in each call's continuation, and at return; at `.ret`, an expanded
-`Frame.mk` whose `owned` matches a folded `enterFrame` frame is also refolded back to that entry
-frame via `leaveFrame_eq_of_owned_eq`. A fact read from `call.post` keeps the contract folded
-until `dsimp only [mixContract] at` it.
+local hypotheses on `invoke` goals), at entry, in each call's continuation, and at return; at
+`.ret`, an expanded `Frame.mk` whose `owned` matches a folded `enterFrame` frame is also refolded
+back to that entry frame via `leaveFrame_eq_of_owned_eq`. A fact read from `call.post` keeps the
+contract folded until `dsimp only [mixContract] at` it.
 
 A proof that composes calls with `WP.local_call` gets a `LoopFrame` after each call. `clear` the
 frame of the call before once the next one is introduced: the stepping tactics read every frame

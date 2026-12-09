@@ -3837,4 +3837,177 @@ theorem vector128_256bit_carry_kernel_steps_within_default_heartbeats
 
 #print axioms vector128_256bit_carry_kernel_steps_within_default_heartbeats
 
+/-- Mutual `MemoryBelow` preservation in both directions breaks rewrite cycles before traversal
+    and transports both reads to one memory so `cil_transport_inputs; rfl` closes. -/
+theorem cil_transport_inputs_breaks_mutual_memory_cycle
+    (a b : Memory) (v : ArgumentView)
+    (boundA : v.reference.allocation < a.nextIdentity)
+    (boundB : v.reference.allocation < b.nextIdentity)
+    (ab : MemoryBelow a.nextIdentity a b)
+    (ba : MemoryBelow b.nextIdentity b a) :
+    v.word a 0 = v.word b 0 := by
+  have _ := boundA; have _ := boundB; have _ := ab; have _ := ba
+  cil_transport_inputs
+  rfl
+
+#print axioms cil_transport_inputs_breaks_mutual_memory_cycle
+
+/-- Rewriting the consequent of a non-dependent implication binds `q` outside the implication
+    premise (`True → P (v.word entered 0)`). -/
+theorem cil_transport_inputs_rewrites_arrow_consequent
+    (caller entered : Memory) (v : ArgumentView) (P : CIL.W64 → Prop)
+    (bound : v.reference.allocation < caller.nextIdentity)
+    (kept : MemoryBelow caller.nextIdentity caller entered)
+    (h : True → P (v.word caller 0)) :
+    True → P (v.word entered 0) := by
+  have _ := bound; have _ := kept
+  cil_transport_inputs
+  exact h
+
+#print axioms cil_transport_inputs_rewrites_arrow_consequent
+
+/-- Rewriting both sides of a non-dependent implication transports both premise and consequent. -/
+theorem cil_transport_inputs_rewrites_arrow_both_sides
+    (caller entered : Memory) (v : ArgumentView) (P Q : CIL.W64 → Prop)
+    (bound : v.reference.allocation < caller.nextIdentity)
+    (kept : MemoryBelow caller.nextIdentity caller entered)
+    (h : Q (v.word caller 0) → P (v.word caller 0)) :
+    Q (v.word entered 0) → P (v.word entered 0) := by
+  have _ := bound; have _ := kept
+  cil_transport_inputs
+  exact h
+
+#print axioms cil_transport_inputs_rewrites_arrow_both_sides
+
+/-- Rewriting a closed read appearing in a dependent quantifier domain (`Fin (v.word ...).toNat`)
+    abstracts the read across the entire quantifier via `congrArg`. -/
+theorem cil_transport_inputs_rewrites_dependent_fin_quantifier
+    (caller entered : Memory) (v : ArgumentView) (P : Nat → Prop)
+    (bound : v.reference.allocation < caller.nextIdentity)
+    (kept : MemoryBelow caller.nextIdentity caller entered)
+    (h : ∀ i : Fin (v.word caller 0).toNat, P i.val) :
+    ∀ i : Fin (v.word entered 0).toNat, P i.val := by
+  have _ := bound; have _ := kept
+  cil_transport_inputs
+  exact h
+
+#print axioms cil_transport_inputs_rewrites_dependent_fin_quantifier
+
+/-- Scanning a deeply shared 21-layer `Nat.add` DAG for positive `leaveFrame` terms visits each
+    node once and completes quickly within default heartbeats. -/
+theorem exposeWalkTailNames_scans_shared_dag_linearly
+    (P : Nat → Prop) (n : Nat)
+    (h : P (let t0 := Nat.add n n
+            let t1 := Nat.add t0 t0; let t2 := Nat.add t1 t1; let t3 := Nat.add t2 t2
+            let t4 := Nat.add t3 t3; let t5 := Nat.add t4 t4; let t6 := Nat.add t5 t5
+            let t7 := Nat.add t6 t6; let t8 := Nat.add t7 t7; let t9 := Nat.add t8 t8
+            let t10 := Nat.add t9 t9; let t11 := Nat.add t10 t10; let t12 := Nat.add t11 t11
+            let t13 := Nat.add t12 t12; let t14 := Nat.add t13 t13; let t15 := Nat.add t14 t14
+            let t16 := Nat.add t15 t15; let t17 := Nat.add t16 t16; let t18 := Nat.add t17 t17
+            let t19 := Nat.add t18 t18; let t20 := Nat.add t19 t19
+            Nat.add t20 t20)) :
+    P (let t0 := Nat.add n n
+       let t1 := Nat.add t0 t0; let t2 := Nat.add t1 t1; let t3 := Nat.add t2 t2
+       let t4 := Nat.add t3 t3; let t5 := Nat.add t4 t4; let t6 := Nat.add t5 t5
+       let t7 := Nat.add t6 t6; let t8 := Nat.add t7 t7; let t9 := Nat.add t8 t8
+       let t10 := Nat.add t9 t9; let t11 := Nat.add t10 t10; let t12 := Nat.add t11 t11
+       let t13 := Nat.add t12 t12; let t14 := Nat.add t13 t13; let t15 := Nat.add t14 t14
+       let t16 := Nat.add t15 t15; let t17 := Nat.add t16 t16; let t18 := Nat.add t17 t17
+       let t19 := Nat.add t18 t18; let t20 := Nat.add t19 t19
+       Nat.add t20 t20) := by
+  run_tac exposeWalkTailNames 0 none none
+  exact h
+
+#print axioms exposeWalkTailNames_scans_shared_dag_linearly
+
+/-- `cil_cheap_assumption` keeps `step` and `modelStep` eligible for definitional unification in
+    both orientations on a Vector128 `stobj`. -/
+theorem cil_cheap_assumption_unifies_step_and_modelStep_vector128
+    (memory after : Memory) (target : Reference) (bits : BitVec 128)
+    (frame : Frame) (pc : Nat) (args : List Value)
+    (hModel : modelStep (some (.memory .store128)) vector128Add256Kernel pc frame
+      [.scalar (.v128 bits), .reference (.address target)] memory =
+      .ok (.next (pc + 1) [] frame after)) :
+    step vector128Add256Kernel (.stobj vector128UInt64) pc args frame
+      [.scalar (.v128 bits), .reference (.address target)] memory =
+      .ok (.next (pc + 1) [] frame after) := by
+  have _ := hModel
+  cil_cheap_assumption
+
+#print axioms cil_cheap_assumption_unifies_step_and_modelStep_vector128
+
+/-- `cil_contract_returns` focuses on the current goal and leaves sibling `PUnit.{2}` goals
+    untouched. -/
+def cil_contract_returns_focuses_without_assigning_sibling_punit
+    (hStore : storeProductContract.Holds [rootStoreThenCallStoreMethod, stubCallee] 1)
+    (outRef : Reference) (x : CIL.W64) (caller : Memory)
+    (valid : ValidCall caller [] [wideView outRef]) :
+    PProd
+      (WP (Execution (fun fuel => invoke [rootStoreThenCallStoreMethod, stubCallee] fuel 0
+        [.reference (.address outRef), .scalar (.i64 x)] caller))
+        (fun result =>
+          Confined [(outRef, 32)] caller result.1 ∧
+          rootStoreContract.Returns (outRef, x) caller result.1 result.2))
+      PUnit.{2} := by
+  refine ⟨?_, ?_⟩
+  have found :
+      ([rootStoreThenCallStoreMethod, stubCallee] : CIL.Program)[0]? =
+        some rootStoreThenCallStoreMethod := rfl
+  obtain ⟨h1, entered, enter⟩ := rootStoreEntry.checked outRef x caller valid
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, hStore]
+  cil_contract_returns
+  exact PUnit.unit
+
+#print axioms cil_contract_returns_focuses_without_assigning_sibling_punit
+
+/-- Five adjacent one-byte reads (four splits) assemble into a five-byte `frameReadback` alongside
+    `frameConfined`. -/
+theorem five_adjacent_byte_reads_expose_frameConfined_and_frameReadback
+    (caller entered finalMem : Memory) (outRef h0 : Reference)
+    (b0 b1 b2 b3 b4 : BitVec 8)
+    (valid : ValidCall caller [] [⟨outRef, 5⟩])
+    (setup : enterFrame stubCallee [] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (confined : Confined [(outRef, 5)] entered finalMem)
+    (wf : finalMem.WellFormed)
+    (r0 : read finalMem outRef 1 1 = .ok [b0])
+    (r1 : read finalMem { outRef with offset := outRef.offset + 1 } 1 1 = .ok [b1])
+    (r2 : read finalMem { outRef with offset := outRef.offset + 2 } 1 1 = .ok [b2])
+    (r3 : read finalMem { outRef with offset := outRef.offset + 3 } 1 1 = .ok [b3])
+    (r4 : read finalMem { outRef with offset := outRef.offset + 4 } 1 1 = .ok [b4]) :
+    Confined [(outRef, 5)] caller
+        (leaveFrame ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ finalMem) ∧
+      read (leaveFrame ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ finalMem) outRef 5 1 =
+        .ok ([b0] ++ ([b1] ++ ([b2] ++ ([b3] ++ [b4])))) := by
+  have _ := valid; have _ := setup; have _ := confined; have _ := wf
+  have _ := r0; have _ := r1; have _ := r2; have _ := r3; have _ := r4
+  run_tac exposeWalkTailNames 0 none none
+  exact ⟨frameConfined, frameReadback⟩
+
+#print axioms five_adjacent_byte_reads_expose_frameConfined_and_frameReadback
+
+/-- Without a confinement path from `caller`, the fallback `frameReadback` still splits five
+    adjacent one-byte reads into a five-byte readback. -/
+theorem five_adjacent_byte_reads_fallback_exposes_frameReadback
+    (caller entered finalMem : Memory) (outRef h0 : Reference)
+    (b0 b1 b2 b3 b4 : BitVec 8)
+    (valid : ValidCall caller [] [⟨outRef, 5⟩])
+    (setup : enterFrame stubCallee [] caller =
+      .ok (⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩, entered))
+    (wf : finalMem.WellFormed)
+    (r0 : read finalMem outRef 1 1 = .ok [b0])
+    (r1 : read finalMem { outRef with offset := outRef.offset + 1 } 1 1 = .ok [b1])
+    (r2 : read finalMem { outRef with offset := outRef.offset + 2 } 1 1 = .ok [b2])
+    (r3 : read finalMem { outRef with offset := outRef.offset + 3 } 1 1 = .ok [b3])
+    (r4 : read finalMem { outRef with offset := outRef.offset + 4 } 1 1 = .ok [b4]) :
+    False ∨
+      read (leaveFrame ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ finalMem) outRef 5 1 =
+        .ok ([b0] ++ ([b1] ++ ([b2] ++ ([b3] ++ [b4])))) := by
+  have _ := valid; have _ := setup; have _ := wf
+  have _ := r0; have _ := r1; have _ := r2; have _ := r3; have _ := r4
+  run_tac exposeWalkTailNames 0 none none
+  exact Or.inr frameReadback
+
+#print axioms five_adjacent_byte_reads_fallback_exposes_frameReadback
+
 end Tests.ContractDischarge

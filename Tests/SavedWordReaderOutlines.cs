@@ -179,8 +179,7 @@ static string Fill(string source, string method)
               dsimp only [Postcondition]
               refine ⟨?_, ?_⟩
               · simp [numericOfWidth, BitVec.ofNat_toNat, List.getElem?_eq_getElem, values1Read13Bound]
-              · simp only [objectEntry.frame] at held3Final held5Final
-                rw [held3Final.2, held5Final.2]
+              · rw [held3Final.2, held5Final.2]
                 exact ⟨next, consumed, by omega⟩
             """, StringComparison.Ordinal);
     }
@@ -199,7 +198,7 @@ static string Fill(string source, string method)
                 have remainingBound := (WordReader.Remaining.of initial wordReader).isLt
                 simp [BitVec.toNat_add, BitVec.toNat_setWidth]
                 omega
-              · simpa only [objectEntry.frame] using held3Final.2
+              · exact held3Final.2
             """, StringComparison.Ordinal);
     }
     var parameter = Regex.Match(source, @"def Precondition \(wordReader : Reference\) \((\w+) : W32\)")

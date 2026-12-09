@@ -257,7 +257,9 @@ private partial def mayUnify (left right : Expr) (statement := false) : MetaM Bo
         if let (some lHead, some rHead) :=
             ((left.getArg! 1).consumeMData.getAppFn.constName?,
              (right.getArg! 1).consumeMData.getAppFn.constName?) then
-          if lHead != rHead && disjointEqLhsHeads.contains lHead &&
+          let stepModel := (lHead == ``step && rHead == ``modelStep) ||
+            (lHead == ``modelStep && rHead == ``step)
+          if !stepModel && lHead != rHead && disjointEqLhsHeads.contains lHead &&
               disjointEqLhsHeads.contains rHead then
             return false
       -- Reading the arguments in place allocates nothing, and the check runs on every hypothesis.
@@ -3880,7 +3882,10 @@ private def nextSnapshotOpSkipsPrepare (facts : Array Term) : TacticM Bool := wi
 private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     (continuation : Option Term) (limit : Option Nat) (rewritePurePost : Bool := true) :
     TacticM Bool := do
-  withMainContext <| evalTactic (← `(tactic| cil_unfold_contracts))
+  withMainContext do
+    let target ← instantiateMVars (← getMainTarget)
+    if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isSome then
+      evalTactic (← `(tactic| cil_unfold_contracts))
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
   let mut facts := facts
