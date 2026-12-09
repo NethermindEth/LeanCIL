@@ -720,7 +720,10 @@ private def elabAllocatingEntry (name : Ident)
           let mut ks := kindsExpr
           let mut ss := slotsExpr
           repeat
-            match ks.consumeMData.getAppFnArgs, ss.consumeMData.getAppFnArgs with
+            -- Long list literals elaborate into `have` chunks; reduce them to the next cell.
+            ks ← Meta.whnfR ks
+            ss ← Meta.whnfR ss
+            match ks.getAppFnArgs, ss.getAppFnArgs with
             | (``List.nil, _), (``List.nil, _) => break
             | (``List.cons, #[_, kind, restKinds]), (``List.cons, #[_, slot, restSlots]) =>
               let (``LocalSlot.bytes, #[_, ref]) := slot.consumeMData.getAppFnArgs
