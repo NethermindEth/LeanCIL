@@ -975,6 +975,36 @@ methods and methods of generic types are rejected.
 - An extraction with recorded static-value assumptions cannot be exported. This restriction does
   not weaken the extractor's admission or profile rules.
 
+### Assumed contracts of native-backed methods
+
+An export whose method's body reaches a P/Invoke can publish its contract without an
+implementation proof when the manifest states the assumption it rests on. Such an export gives
+`assumption` and `profiles`, and no `artifact`, `theorem`, `program` or `referenceProfile`:
+
+```json
+{
+  "method": "Lib.Accelerators::KeccakF(ulong&)",
+  "contract": "Lib.Contracts.keccakF",
+  "profiles": [{ "profile": "scalar" }, { "profile": "arm64-advsimd" }],
+  "assumption": "KeccakF calls the zkVM keccak-f syscall, which permutes the 25-word state in place."
+}
+```
+
+- `profiles` lists distinct built-in profiles; each gets an assumed certification.
+- The method must be exportable as above, and it, or a method of its own module that its body
+  names transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
+  `[LibraryImport]` method calls.
+- The contract's interface is checked as for a proved export: the published module must match its
+  `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
+  digest is computed from it.
+- The certification records `assumption` in place of the theorem, statement and statement digest,
+  and no static identities or initialization assumptions.
+- `--bundle` is rejected, since an assumed export has no proof to bundle, and the command prints
+  the assumed exports.
+
+A caller imports the sidecar as for a proved export, and its report names the assumption; see
+[assumed contracts](CONTRACT-INTERFACES.md#assumed-contracts).
+
 Static identities are stable across separate extractions and body-only rebuilds. They use the
 full assembly identity and full field name. `StaticWorldValid` describes the fields in its
 descriptor list and permits other loaded immutable fields in the same valid registry. Its

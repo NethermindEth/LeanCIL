@@ -11,8 +11,9 @@ partial class Program
         ContractMethodSignature TypedSignature, ContractLayout[] Layouts, string ComputedLayouts, int[] LayoutIndices,
         InitializationAssumption[] InitializationAssumptions);
     sealed record ExportClosure(string Contract, string Kind, string Digest, string Canonical);
+    // An assumed export has its published closure and no checked statement, audit or author module.
     sealed record CheckedContractExport(PreparedContractExport Export, ExportClosure Closure,
-        string StatementDigest, string Statement, string AuditSource, string AuthorModule);
+        string? StatementDigest, string? Statement, string? AuditSource, string? AuthorModule);
 
     const string ExportTheorem = "LeanCILExportAudit.certified";
     internal const string ContractExportUsage =
@@ -72,13 +73,16 @@ partial class Program
         if (before.ContainsKey(ConsumerKey + output) || output == manifestPath || output == manifest.Assembly ||
             manifest.Interface.Any(source => source.Source == output))
             throw new InvalidDataException("Contract sidecar output overlaps an export input.");
+        bool assumed = manifest.Exports.Any(export => export.Assumption is not null);
+        if (bundle is not null && assumed)
+            throw new InvalidDataException("A source bundle cannot carry assumed exports, which have no proof to check.");
         if (bundle is not null) RequireBundleOutput(manifest, bundle);
         bool referenceAssembly = module.Assembly.CustomAttributes
             .Any(attribute => attribute.AttributeType.FullName == ReferenceAssemblyAttribute);
         if (referenceAssembly)
             throw new InvalidDataException("Cannot certify exports from a reference assembly.");
-        PreparedContractExport[] prepared =
-            manifest.Exports.Select(export => PrepareContractExport(manifest, module, export)).ToArray();
+        PreparedContractExport[] prepared = manifest.Exports.Select(export => export.Assumption is null
+            ? PrepareContractExport(manifest, module, export) : PrepareAssumedExport(module, export)).ToArray();
         if (prepared.Select(export => (export.Identity, export.Profile)).Distinct().Count() != prepared.Length)
             throw new InvalidDataException("Duplicate contract export method/profile pair.");
         bool contractVariesByProfile = prepared.GroupBy(export => export.Identity).Any(group =>
@@ -99,7 +103,10 @@ partial class Program
         {
             Dictionary<string, ExportClosure> publishedClosures =
                 CheckPublishedContractInterfaces(manifest, closureInterfaces, prepared, staging);
-            CheckedContractExport[] verified = VerifyContractExports(manifest, prepared, publishedClosures);
+            CheckedContractExport[] verified = [.. VerifyContractExports(manifest,
+                    prepared.Where(export => export.Request.Assumption is null).ToArray(), publishedClosures),
+                .. prepared.Where(export => export.Request.Assumption is not null).Select(export =>
+                    new CheckedContractExport(export, publishedClosures[export.Request.Contract], null, null, null, null))];
             if (!Same(before, ExportInputs(manifestPath, manifest)))
                 throw new InvalidDataException("Contract export inputs changed during verification.");
             string implementationHash = ContractInterface.Hash(implementation);
@@ -134,6 +141,10 @@ partial class Program
             Console.WriteLine("  Implementation SHA-256: " + implementationHash);
             Console.WriteLine("  Interface digest: " + sidecar.InterfaceDigest);
             Console.WriteLine("  Exports: " + exports.Length);
+            if (assumed)
+                Console.WriteLine("  Assumed without proof: " + string.Join(", ", exports.Where(export =>
+                    sidecar.Certifications.Any(record => record.Identity == export.Identity && record.Assumption is not null))
+                    .Select(export => export.Identity)));
         }
         finally
         {
@@ -149,6 +160,7 @@ partial class Program
     CheckedContractExport[] VerifyContractExports(ContractExportManifest manifest, PreparedContractExport[] exports,
         IReadOnlyDictionary<string, ExportClosure> published)
     {
+        if (exports.Length == 0) return [];
         CheckedContractExport?[] checkedExports = new CheckedContractExport?[exports.Length];
         ConsumerRequest[] requests = exports.Select((export, index) => PrepareExportRequest(
             manifest, export, published[export.Request.Contract], result => checkedExports[index] = result)).ToArray();
@@ -221,7 +233,8 @@ partial class Program
             }).ToArray();
 
     static ContractInterface[] DependencyInterfaces(PreparedContractExport[] prepared) =>
-        prepared.SelectMany(export => ImportGraph(export.Request.Artifact).Select(node =>
+        prepared.Where(export => export.Request.Assumption is null).SelectMany(export =>
+            ImportGraph(export.Request.Artifact).Select(node =>
                 ExtractionIdentity.Resolve(export.Request.Artifact, node.GetProperty("sidecarPath").GetString()!)))
             .Distinct(StringComparer.Ordinal).Select(path => ContractInterface.Read(File.ReadAllBytes(path))).ToArray();
 
@@ -251,7 +264,7 @@ partial class Program
         HashSet<string> dependencyPaths = new(StringComparer.Ordinal);
         foreach (string path in FrameworkBundleSources()) inputs["framework:" + path] = Sha(path);
 
-        foreach (ContractExportRequest export in manifest.Exports)
+        foreach (ContractExportRequest export in manifest.Exports.Where(export => export.Assumption is null))
         {
             foreach (string file in ExportArtifactFiles)
                 inputs["artifact:" + Path.Combine(export.Artifact, file)] = Sha(Path.Combine(export.Artifact, file));
@@ -360,6 +373,27 @@ partial class Program
             ExportInitializationAssumptions(identity));
     }
 
+    // An assumed export has no extraction: its metadata comes from the implementation's signature alone.
+    static PreparedContractExport PrepareAssumedExport(ModuleDefinition module, ContractExportRequest request)
+    {
+        FeatureProfile profile = FeatureProfile.Select(request.Profiles!.Single().Profile);
+        ContractMethodMetadata.Selection selection =
+            ContractMethodMetadata.Select(module, request.Method, request.TypeArguments ?? [], profile.Architecture);
+        MethodDefinition method = selection.Closed;
+        if (!IsExportableMethod(method))
+            throw new InvalidDataException(
+                "Contract exports require a public or protected static, non-virtual, closed method.");
+        if (!ImportResolution.ReachesPlatformInvoke(selection.Definition))
+            throw new InvalidDataException(
+                "An assumed contract export requires a method whose body reaches a P/Invoke: " + method.FullName);
+        var selectedLayouts = ImportedLayoutMetadata.Signature(selection.Reference, module, profile.Architecture);
+        return new(request, "", profile.Name, selection.Identity, method.FullName, method.Parameters.Count,
+            method.ReturnType.MetadataType != MetadataType.Void, method.IsPublic ? "public" : "protected",
+            false, [], [], [], selection.Definition.FullName, selection.ArgumentNames, selection.Signature,
+            [.. selectedLayouts.Select(item => item.Layout)],
+            ImportedLayoutMetadata.ComputedLean(selectedLayouts, profile.Architecture), [], []);
+    }
+
     static bool IsExportableMethod(MethodDefinition method)
     {
         bool closedStatic = method.IsStatic && !method.IsVirtual && !method.IsPInvokeImpl && !method.IsConstructor &&
@@ -440,7 +474,7 @@ theorem LeanCILExportAudit.publicLayouts : _root_.CIL.Extraction.LayoutProjectio
     Dictionary<string, ExportClosure> CheckPublishedContractInterfaces(ContractExportManifest manifest,
         InterfaceModule[] interfaces, PreparedContractExport[] exports, string staging)
     {
-        Library(Inputs(exports[0].Proof));
+        Library(CommonInputs());
         string certified = library!;
         string isolated = Path.Combine(staging, "interface");
         Directory.CreateDirectory(isolated);
@@ -507,9 +541,13 @@ theorem LeanCILExportAudit.publicLayouts : _root_.CIL.Extraction.LayoutProjectio
         {
             Certifications = exports.OrderBy(result => result.Export.Identity, StringComparer.Ordinal)
                 .ThenBy(result => result.Export.Profile, StringComparer.Ordinal)
-                .Select(result => new ContractCertification(result.Export.Identity, result.Export.Profile,
-                    sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, ExportTheorem,
-                    result.Statement, result.StatementDigest, result.Export.StaticIdentities)).ToArray()
+                .Select(result => result.Export.Request.Assumption is { } assumption
+                    ? new ContractCertification(result.Export.Identity, result.Export.Profile,
+                        sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, null, null, null,
+                        [], assumption)
+                    : new ContractCertification(result.Export.Identity, result.Export.Profile,
+                        sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, ExportTheorem,
+                        result.Statement, result.StatementDigest, result.Export.StaticIdentities)).ToArray()
         };
 
     static void PublishContractSidecar(string output, byte[] bytes)

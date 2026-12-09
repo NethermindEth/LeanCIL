@@ -928,29 +928,40 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.
+    // An assumed import carries the publisher's stated assumption in place of a theorem and statement.
     sealed record PublishedImport(int slot, string identity, string profile, string implementationSha256,
-        string interfaceDigest, string acceptedVia, string certificationTheorem, string certificationStatement,
-        string certificationStatementDigest, JsonElement staticIdentities, string deploymentObligation,
+        string interfaceDigest, string acceptedVia, string? certificationTheorem, string? certificationStatement,
+        string? certificationStatementDigest, JsonElement staticIdentities, string deploymentObligation,
         string? sidecarSha256 = null, bool certificationAuthenticated = false, string? sourceBundleDigest = null,
         JsonElement? typedSignature = null, JsonElement? layouts = null, string[]? typeArguments = null,
-        JsonElement[]? initializationAssumptions = null);
+        JsonElement[]? initializationAssumptions = null, string? assumption = null);
+
+    const string AssumedImport = "assumption";
+    const string AssumedImportObligation = "No proof covers the imported implementation; the publisher's stated " +
+        "assumption is the only evidence that it meets the contract. ";
 
     static PublishedImport[] PublishedImports(JsonElement extraction) => extraction.TryGetProperty("imports", out JsonElement imports)
         ? imports.EnumerateArray().Select(import => new PublishedImport(import.GetProperty("slot").GetInt32(),
             import.GetProperty("identity").GetString()!, import.GetProperty("profile").GetString()!,
             import.GetProperty("implementationSha256").GetString()!, import.GetProperty("interfaceDigest").GetString()!,
-            "published-certification", import.GetProperty("certificationTheorem").GetString()!,
-            import.GetProperty("certificationStatement").GetString()!, import.GetProperty("certificationStatementDigest").GetString()!,
+            ImportAssumption(import) is null ? "published-certification" : AssumedImport,
+            import.GetProperty("certificationTheorem").GetString(),
+            import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
+            (ImportAssumption(import) is null ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
             "Published interface sources execute code with verifier permissions during compilation.",
+            assumption: ImportAssumption(import),
             sidecarSha256: import.GetProperty("sidecarSha256").GetString()!,
             typedSignature: import.TryGetProperty("typedSignature", out JsonElement typed) ? typed : null,
             layouts: import.TryGetProperty("publishedLayouts", out JsonElement layouts) ? layouts : null,
             typeArguments: import.TryGetProperty("typeArguments", out JsonElement arguments) ? arguments.Deserialize<string[]>() : null,
             initializationAssumptions: InitializationAssumptions(import))).ToArray()
         : [];
+
+    static string? ImportAssumption(JsonElement import) =>
+        import.TryGetProperty("certificationAssumption", out JsonElement assumption) ? assumption.GetString() : null;
 
     static bool HasContractImports(ExtractionIdentity extraction) =>
         extraction.Sources.ContainsKey("ExtractedImports") == (extraction.Imports.Length > 0) ? extraction.Imports.Length > 0

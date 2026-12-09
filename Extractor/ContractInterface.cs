@@ -15,9 +15,17 @@ internal sealed record ContractExport(string Identity, string Signature, int Par
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractLayout[]? Layouts = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     ProfileInitializationAssumptions[]? InitializationAssumptions = null);
+/// <summary>
+/// The publisher's record that one export meets its contract under one profile: a checked theorem and its
+/// statement, or, for a method whose body reaches a P/Invoke, the stated assumption that replaces the proof.
+/// </summary>
 internal sealed record ContractCertification(string Identity, string Profile, string ImplementationSha256,
-    string InterfaceDigest, string ClosureDigest, string Theorem, string Statement, string StatementDigest,
-    StaticIdentityRecord[] StaticIdentities);
+    string InterfaceDigest, string ClosureDigest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Theorem,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Statement,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StatementDigest,
+    StaticIdentityRecord[] StaticIdentities,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Assumption = null);
 internal sealed record ContractDependency(string AssemblyIdentity, string ImplementationSha256, string InterfaceDigest);
 internal sealed record ContractInterface(int Schema, int SemanticsVersion, int FormatVersion, string FrameworkKey,
     string AssemblyIdentity, Guid Mvid, string TargetFramework, string ImplementationSha256, bool IsReferenceAssembly,
@@ -62,7 +70,13 @@ internal sealed record ContractInterface(int Schema, int SemanticsVersion, int F
             Require(export, "identity", "signature", "parameterCount", "hasThis", "returnsValue", "visibility", "contractConstant", "closureDigest", "profiles", "kind");
         foreach (JsonElement record in document.RootElement.GetProperty("certifications").EnumerateArray())
         {
-            Require(record, "identity", "profile", "implementationSha256", "interfaceDigest", "closureDigest", "theorem", "statement", "statementDigest", "staticIdentities");
+            Require(record, "identity", "profile", "implementationSha256", "interfaceDigest", "closureDigest", "staticIdentities");
+            if (record.TryGetProperty("assumption", out _))
+            {
+                if (new[] { "theorem", "statement", "statementDigest" }.Any(field => record.TryGetProperty(field, out _)))
+                    throw new InvalidDataException("An assumed contract certification cannot also name a theorem or statement.");
+            }
+            else Require(record, "theorem", "statement", "statementDigest");
             foreach (JsonElement identity in record.GetProperty("staticIdentities").EnumerateArray())
                 Require(identity, "identity", "assemblyIdentity", "fieldName");
         }
@@ -115,11 +129,21 @@ internal sealed record ContractInterface(int Schema, int SemanticsVersion, int F
         for (int index = 0; index < suppliedExports.Length; index++)
             ValidateDescriptorShape(suppliedExports[index], JsonSerializer.SerializeToElement(value.Exports[index], Json));
         if (value.Certifications.Any(record => record is null || !Digest(record.ImplementationSha256) ||
-            !Digest(record.InterfaceDigest) || !Digest(record.ClosureDigest) || !Constant(record.Theorem) ||
-            string.IsNullOrWhiteSpace(record.Statement) || !Digest(record.StatementDigest) || record.StaticIdentities is null ||
+            !Digest(record.InterfaceDigest) || !Digest(record.ClosureDigest) || record.StaticIdentities is null ||
+            (record.Assumption is null ? !Constant(record.Theorem!) || string.IsNullOrWhiteSpace(record.Statement) ||
+                !Digest(record.StatementDigest!) : string.IsNullOrWhiteSpace(record.Assumption)) ||
             record.StaticIdentities.Distinct().Count() != record.StaticIdentities.Length) ||
             value.Certifications.Select(record => (record.Identity, record.Profile)).Distinct().Count() != value.Certifications.Length)
             throw new InvalidDataException("Invalid or duplicate contract certification.");
+        foreach (ContractCertification certification in value.Certifications.Where(record => record.Assumption is not null))
+        {
+            // No implementation proof binds an assumed export's statics or initialization, so it may have neither.
+            ContractExport? export = value.Exports.FirstOrDefault(item => item.Identity == certification.Identity);
+            if (certification.StaticIdentities.Length != 0 ||
+                export is not null && InitializationAssumption.ForProfile(export, certification.Profile).Length != 0)
+                throw new InvalidDataException(
+                    "An assumed contract certification cannot carry static identities or initialization assumptions.");
+        }
         foreach (ContractCertification certification in value.Certifications) StaticIdentity.Validate(certification.StaticIdentities);
         if (value.ComputeInterfaceDigest() != value.InterfaceDigest)
             throw new InvalidDataException("Contract interface digest mismatch.");

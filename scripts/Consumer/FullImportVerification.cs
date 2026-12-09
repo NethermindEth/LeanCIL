@@ -55,6 +55,9 @@ partial class Program
         var selected = contract.Exports.Single(export => export.Identity == binding.GetProperty("identity").GetString());
         if (InitializationAssumption.ForProfile(selected, binding.GetProperty("profile").GetString()!).Length != 0)
             throw new InvalidDataException("Full verification rejects initialization assumptions.");
+        if (contract.Certifications.Any(record => record.Identity == selected.Identity &&
+            record.Profile == binding.GetProperty("profile").GetString() && record.Assumption is not null))
+            throw new InvalidDataException("Full verification cannot check an assumed contract import: " + selected.Identity);
         (string bundle, string digest, ContractBundleManifest inventory) =
             LocateFullBundle(contract, sidecar, overrides, used);
         return new(binding, sidecar, sidecarSha256, implementation, implementationSha256, contract, bundle, digest,
