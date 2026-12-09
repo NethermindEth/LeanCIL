@@ -85,6 +85,15 @@ example : runtimeModel {} .call reverseSbyte =
 example : runtimeModel {} .call popCount =
     some (.intrinsic (.scalar (.popCount 64 .word32)) 1) := by decide +kernel
 example : runtimeModel {} .call { popCount with returnType := ulong } = none := by decide +kernel
+-- `TrailingZeroCount` alone also takes the signed types, counting the same two's-complement bits.
+example : runtimeModel {} .call (helper bitOperations name!"TrailingZeroCount" long int) =
+    some (.intrinsic (.scalar (.trailingZeroCount 64 .word32)) 1) := by decide +kernel
+example : runtimeModel {} .call (helper bitOperations name!"TrailingZeroCount" int int) =
+    some (.intrinsic (.scalar (.trailingZeroCount 32 .word32)) 1) := by decide +kernel
+example : runtimeModel {} .call (helper bitOperations name!"TrailingZeroCount" short int) =
+    none := by decide +kernel
+example : runtimeModel {} .call (helper bitOperations name!"LeadingZeroCount" long int) =
+    none := by decide +kernel
 -- A count an integer type declares returns the type: a 64-bit word at 64 bits, a 32-bit word at
 -- 32 bits, and a 32-bit word holding the narrow value at 8 and 16 bits.
 example : runtimeModel {} .call ulongPopCount =
