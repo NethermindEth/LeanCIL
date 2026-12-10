@@ -923,12 +923,12 @@ static void CheckProcessInitDiagnostics()
         }
         finally { Console.SetError(original); }
     }
-    var cloneDiag = Capture("Lean library build",
-        "Command failed (-1073741502): git clone --no-hardlinks --no-checkout src dst\n");
+    var checkoutDiag = Capture("Lean library build",
+        "Command failed (-1073741502): git checkout --no-overlay HEAD\n");
     var auditDiag = Capture("kernel replay",
         "Command failed (-1073741502): leancil-audit req.json res.json\n");
     foreach (var (name, text, stage) in new[]
-        { ("clone", cloneDiag, "Lean library build"), ("audit", auditDiag, "kernel replay") })
+        { ("checkout", checkoutDiag, "Lean library build"), ("audit", auditDiag, "kernel replay") })
     {
         if (!text.Contains("0xC0000142", StringComparison.Ordinal) ||
             !text.Contains("STATUS_DLL_INIT_FAILED", StringComparison.Ordinal) ||

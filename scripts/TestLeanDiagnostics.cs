@@ -421,8 +421,8 @@ Require(open["obligations"]!.AsArray().Select(tag => tag!.GetValue<string>()).Se
 Console.WriteLine("PASS verify --format json reads failure records and obligation tags, and explains each null");
 
 // Windows STATUS_DLL_INIT_FAILED (0xC0000142 / -1073741502 / 3221225794) classification and bounded retry.
-var initClone = FailureReports.Classify("Lean library build",
-    "Command failed (-1073741502): git clone --no-hardlinks --no-checkout src dst\n",
+var initCheckout = FailureReports.Classify("Lean library build",
+    "Command failed (-1073741502): git checkout --no-overlay HEAD\n",
     null, "ExampleProof.correctness", proof, output, package);
 var initAudit = FailureReports.Classify("kernel replay",
     "Command failed (-1073741502): leancil-audit req.json res.json\n",
@@ -443,7 +443,7 @@ var forgedInit = FailureReports.Classify("proof checking",
     "Command failed (1): lake build\nerror: LeanCILProof0.lean:4:2: error: Lean exited with code 3221225794\n" +
     "error: LeanCILProof0.lean:5:2: unsolved goals\nh : code = -1073741502\n⊢ False\n",
     null, "ExampleProof.correctness", proof, output, package);
-Require(initClone.kind == FailureReports.ProcessInitFailed &&
+Require(initCheckout.kind == FailureReports.ProcessInitFailed &&
     initAudit.kind == FailureReports.ProcessInitFailed &&
     initTheoremAudit.kind == FailureReports.ProcessInitFailed &&
     initExtract.kind == FailureReports.ProcessInitFailed &&
