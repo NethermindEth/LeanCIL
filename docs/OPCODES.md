@@ -825,6 +825,7 @@ every admitted hardware profile.
 | `System.UInt32`, `System.UInt64`, `System.UIntPtr` | Static `Log2` | Floor base-two logarithm in the input's integer type; zero input returns zero. |
 | `System.Numerics.BitOperations` | `RoundUpToPowerOf2` on `uint`, `ulong` or `nuint` | Least power of two at least the input; zero for zero input or overflow |
 | `System.Buffers.Binary.BinaryPrimitives` | `ReverseEndianness` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | Reverse bytes within the value; preserve signed return conventions; byte/sbyte are identity operations |
+| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
 | `System.ArgumentNullException` | `ThrowIfNull(object, string)` | The call runs a checked guard that raises `ArgumentNullException` for a null argument and otherwise pops both operands; the parameter name is never read |
 | `System.ArgumentOutOfRangeException` | `ThrowIfZero`, `ThrowIfNegative`, `ThrowIfNegativeOrZero`, `ThrowIfEqual`, `ThrowIfNotEqual`, `ThrowIfGreaterThan`, `ThrowIfGreaterThanOrEqual`, `ThrowIfLessThan`, `ThrowIfLessThanOrEqual` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | The call runs a checked guard that raises `ArgumentOutOfRangeException` exactly when the integer test holds, comparing unsigned types as unsigned, and otherwise pops its operands; see [argument guards](SOUNDNESS-RUNTIME.md#argument-guards) |
 
@@ -875,7 +876,8 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
 Native-width overloads use the validated 64-bit target. The 128-bit (`Int128` and `UInt128`
-`BigMul`), generic-math and other unlisted helper overloads are unsupported. The extractor
+`BigMul`), generic-math helpers other than the integer `CreateTruncating` conversions and other
+unlisted helper overloads are unsupported. The extractor
 validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
 and signature. Correspondence to the runtime's implementation is an assumption; see
 [portable bit helpers](SOUNDNESS-RUNTIME.md#portable-bit-helpers).

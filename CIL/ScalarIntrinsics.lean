@@ -4,8 +4,9 @@ import CIL.IntegerArithmetic
 /-!
 # Scalar intrinsics
 
-Portable integer helpers such as `Math.Min`, `BitOperations.PopCount` and
-`BinaryPrimitives.ReverseEndianness`. Their results do not depend on the hardware, so every
+Portable integer helpers such as `Math.Min`, `BitOperations.PopCount`,
+`BinaryPrimitives.ReverseEndianness` and the truncating `CreateTruncating` conversions between
+primitive integers. Their results do not depend on the hardware, so every
 profile may evaluate them.
 -/
 
@@ -62,6 +63,8 @@ inductive ScalarIntrinsic where
   | reverseEndianness (width : Nat) (signed : Bool)
   | isPow2 (width : Nat) (signed : Bool)
   | log2 (width : Nat) (result : ScalarResultWidth) | roundUpToPowerOf2 (width : Nat)
+  /-- `T.CreateTruncating<S>(S)` from the `source`-bit integer `S` to the `target`-bit `T`. -/
+  | createTruncating (source : Nat) (sourceSigned : Bool) (target : Nat) (targetSigned : Bool)
   /-- `Math.DivRem(T, T)`, returning a `(T Quotient, T Remainder)` tuple. -/
   | divRem (width : Nat) (signed : Bool)
   /-- `Math.BigMul(int, int)` or `Math.BigMul(uint, uint)`: the exact 64-bit product. -/
@@ -124,6 +127,24 @@ def reverseBytes (x : BitVec w) : BitVec w :=
   (List.range (w / 8)).foldl (fun result i =>
     (result <<< 8) ||| ((x >>> (8 * i)) &&& 255)) 0
 
+/-- The integer a `width`-bit operand holds, read as `signed`. A narrow operand is the low
+    `width` bits of its `i32` slot, as at a call boundary; another slot is ill-typed. -/
+def integerOperand (width : Nat) (signed : Bool) : Value → Option Int
+  | .i32 bits => if width == 8 || width == 16 || width == 32 then
+      let low := bits.setWidth width
+      some (if signed then low.toInt else low.toNat) else none
+  | .i64 bits => if width == 64 then some (if signed then bits.toInt else bits.toNat) else none
+  | _ => none
+
+/-- `number` modulo `2 ^ width` in the stack slot of a `width`-bit integer: a narrow result is
+    sign- or zero-extended to `i32` as `signed` says. -/
+def wrapInteger (width : Nat) (signed : Bool) (number : Int) : Option Value :=
+  if width == 64 then some (.i64 (BitVec.ofInt 64 number))
+  else if width == 8 || width == 16 || width == 32 then
+    let bits := BitVec.ofInt width number
+    some (.i32 (if signed then bits.signExtend 32 else bits.zeroExtend 32))
+  else none
+
 /-- A scalar intrinsic on its stack arguments, first argument first. An unsupported width
     or ill-typed argument is stuck; counts use their declared result representation. -/
 def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
@@ -157,6 +178,8 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
     some (.i32 (if signed then result.signExtend 32 else result.zeroExtend 32))
   | .reverseEndianness 32 _, [.i32 x] => some (.i32 (reverseBytes x))
   | .reverseEndianness 64 _, [.i64 x] => some (.i64 (reverseBytes x))
+  | .createTruncating source sourceSigned target targetSigned, [value] =>
+    (integerOperand source sourceSigned value).bind (wrapInteger target targetSigned)
   -- Narrow helper parameters truncate at the call boundary, even for noncanonical CIL inputs.
   | .isPow2 width signed, [.i32 bits] =>
     if width == 8 || width == 16 then
@@ -180,5 +203,14 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
     if width == 8 || width == 16 then
       some (.i32 (((bits.setWidth width).rotateRight count.toNat).zeroExtend 32)) else none
   | _, _ => none
+
+/-- Between 64-bit integers `CreateTruncating` keeps the operand's bits: `long.CreateTruncating`
+    of a `ulong` reinterprets its sign, and the reverse conversion likewise. -/
+theorem createTruncating_word64 (sourceSigned targetSigned : Bool) (bits : W64) :
+    evalScalarIntrinsic (.createTruncating 64 sourceSigned 64 targetSigned) [.i64 bits] =
+      some (.i64 bits) := by
+  cases sourceSigned <;> simp [evalScalarIntrinsic, integerOperand, wrapInteger]
+
+#print axioms createTruncating_word64
 
 end CIL

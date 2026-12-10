@@ -149,3 +149,5 @@ verification.VerifyContractVariant(assembly, "Examples", contractSelector, Path.
     """, example: At("Examples/Proofs/CheckedNarrow.lean"));
 
 Console.WriteLine($"PASS {cases} conversion comparisons, universal narrowing and the truncation refutation");
+Run(["dotnet", "run", "--file", "Tests/TruncatingConversions.cs"], streamOutput: true,
+    progress: "CreateTruncating conversion tests");
