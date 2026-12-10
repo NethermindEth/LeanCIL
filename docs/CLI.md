@@ -246,7 +246,6 @@ The manifest lists the entries and the settings shared by all of them:
 | `initializedTypes` | Applies `--assume-initialized` to every entry. |
 | `references` | Pins referenced assemblies for every entry, as `--reference` does; paths are relative to the manifest. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | Contract imports for every entry, as the `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256` options of `extract`; paths are relative to the manifest. |
-| `assumptions` | The `--assume-contracts` file of every entry, relative to the manifest. |
 
 A sidecar beside the assembly is discovered as `extract` discovers it. `--assembly` has its
 `extract` meaning. Any other manifest key is rejected.
