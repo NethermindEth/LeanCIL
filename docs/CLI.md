@@ -86,6 +86,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--assume-initialized Namespace.Type]... [--reference Lib.dll]...
     [--import Lib.leancil.contracts]... [--import-implementation Lib=path]...
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
+    [--assume-contracts assumed.json]
 ```
 
 | Option | Meaning |
@@ -96,6 +97,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--assume-initialized` | A type the caller guarantees completed initialization successfully before invocation; see [initialization assumptions](#initialization-assumptions). |
 | `--reference` | A referenced assembly whose bodies are extracted too; see [referenced assemblies](#extract-from-referenced-assemblies). |
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
+| `--assume-contracts` | Contracts assumed of methods of the pinned assemblies; see [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods). |
 
 Build the example assembly and extract a method from it:
 
@@ -244,6 +246,7 @@ The manifest lists the entries and the settings shared by all of them:
 | `initializedTypes` | Applies `--assume-initialized` to every entry. |
 | `references` | Pins referenced assemblies for every entry, as `--reference` does; paths are relative to the manifest. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | Contract imports for every entry, as the `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256` options of `extract`; paths are relative to the manifest. |
+| `assumptions` | The `--assume-contracts` file of every entry, relative to the manifest. |
 
 A sidecar beside the assembly is discovered as `extract` discovers it. `--assembly` has its
 `extract` meaning. Any other manifest key is rejected.

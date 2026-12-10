@@ -195,7 +195,8 @@ def ImportSlotIndex.forLinks (imports : ImportSlotIndex) (methodCount : Nat)
       return (pc, <- slots.get? (target - methodCount))
     { calls, layouts := imports.layouts }
 
-/-- Each mention of an imported method in the instruction stream is a call at its linked pc. -/
+/-- Each mention of an imported method in the instruction stream is a call at its linked pc, and
+    a slot linked from a call of this module's method names that method's token. -/
 def BodyImports.checkUses (bound : BodyImports)
     (identities : Std.TreeMap (List Nat) ImportSlot) (code : List RawInstruction) : Bool :=
   let positions := Std.TreeMap.ofList bound.calls
@@ -205,7 +206,7 @@ def BodyImports.checkUses (bound : BodyImports)
       match site.target, expected with
       | .external name, some slot => instruction.opcode == 0x28 && slot.identity == name
       | .external name, none => !identities.contains (bytesOf name)
-      | .managed _, slot => slot.isNone
+      | .managed token, slot => slot.all (·.token == some token)
     | _, slot => slot.isNone
 
 /-- Every use of a registered import identity has its own direct call at its linked pc. -/
