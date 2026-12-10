@@ -130,7 +130,9 @@ generates no `entry.result`,
 `loadN` and `storeN`. `entry.setup` is the setup equation given each home's allocation equation
 `madeN` and `kept`. A fact `valid : view.validate memory = .ok ()` is also supplied in the memory
 after the homes through [`SpanView.validate_below`](../CIL/Safety/FrameMemoryBelow.lean), so an
-assigned span parameter stores without restating its validity. A local that allocates a home
+assigned span parameter stores without restating its validity. A span parameter home placed before
+a byte-backed parameter home stores in the memory after the homes allocated before it, so the fact
+is also transported there, along the `madeN` equations by `MemoryBelow.makeLocal_after`. A local that allocates a home
 needs a fitting initializer or `.unmodeled`, and a numeric parameter home is rejected.
 [SpanSum](../Examples/Proofs/SpanSum.lean), [FillWords](../Examples/Proofs/FillWords.lean),
 [Struct](../Examples/Proofs/Struct.lean), [Countdown](../Examples/Proofs/Countdown.lean),
