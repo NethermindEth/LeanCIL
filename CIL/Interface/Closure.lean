@@ -228,6 +228,15 @@ private def walk (environment : Environment) (roots : List Name) (serialize : Bo
     else break
   return entries
 
+/-- The unsafe `f._unsafe_rec` that the compiler adds to run a recursive safe definition `f`. The
+    kernel lets no safe declaration name an unsafe one, so it cannot enter a contract's meaning. -/
+private def compilerAuxiliary (environment : Environment) (name : Name) : Bool :=
+  match name with
+  | .str base "_unsafe_rec" => match environment.find? base with
+    | some info => !info.isUnsafe
+    | none => false
+  | _ => false
+
 /-- Declarations owned by the selected modules, including private and auxiliary declarations.
     Current-file declarations are found in the environment rather than imported catalogs. -/
 def interfaceDeclarations (environment : Environment) (interfaceModules : Array Name) :
@@ -236,6 +245,7 @@ def interfaceDeclarations (environment : Environment) (interfaceModules : Array 
   for moduleName in environment.header.moduleNames, data in environment.header.moduleData do
     unless interfaceModules.contains moduleName do continue
     for name in data.constNames ++ data.extraConstNames do
+      if compilerAuxiliary environment name then continue
       if environment.find? name |>.isSome then
         if interfaceModules.contains (definingModule environment name) then
           declarations := name :: declarations
@@ -249,7 +259,8 @@ def interfaceDeclarations (environment : Environment) (interfaceModules : Array 
     else
       constants.map₂.toList
     for (name, _) in candidates do
-      if definingModule environment name == environment.mainModule then
+      if definingModule environment name == environment.mainModule &&
+          !compilerAuxiliary environment name then
         declarations := name :: declarations
   return declarations
 
