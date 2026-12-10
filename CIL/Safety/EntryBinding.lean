@@ -155,7 +155,7 @@ theorem makeParameterHomes_cons_span {activation : Nat} (paramIndex : Nat) {widt
         let (slot, _) ← storeLocal m (.span width writable none) value
         let (homes, other, memory) ← makeParameterHomes activation rest args m
         return ((paramIndex, slot) :: homes, other, memory)) := by
-  conv_lhs => unfold makeParameterHomes
+  conv => lhs; unfold makeParameterHomes
   cases stored : storeLocal m (.span width writable none) value with
   | error fault =>
     simp [argAt, makeLocal, positive, bounded, stored, Bind.bind, Except.bind]
