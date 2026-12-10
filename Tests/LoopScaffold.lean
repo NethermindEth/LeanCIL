@@ -270,6 +270,35 @@ theorem unknown_storage (memory : Memory) (wellFormed : memory.WellFormed) :
 
 #print axioms unknown_storage
 
+/-- A span parameter whose home precedes a numeric one, as in `(ReadOnlySpan<byte>, ulong)`:
+    the span is stored in the memory after the local's home, before the numeric home exists. -/
+def spanFirst : CIL.Method := {
+  code := [.ret], locals := [.i64 7], returnsValue := false
+  localKinds := [.word64], parameterHomes := [(0, .span 4 false), (1, .word64)] }
+
+bind_entry spanFirstEntry (memory : Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (valid : view.validate memory = .ok ()) (width : view.width = 4)
+    (readOnly : view.writable = false) := spanFirst
+  with [.bufferSpan view, .scalar (.i64 9)] from memory allocating wellFormed
+  simplifying [valid, width, readOnly]
+
+/-- The frame orders the local, the span and the numeric parameter home as `enterFrame` does,
+    and the numeric home holds its argument. -/
+theorem span_first_homes (memory : Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (valid : view.validate memory = .ok ()) (width : view.width = 4)
+    (readOnly : view.writable = false) :
+    ∃ first second entered,
+      enterFrame spanFirst [.bufferSpan view, .scalar (.i64 9)] memory =
+        .ok (spanFirstEntry.frame memory view first second, entered) ∧
+      (spanFirstEntry.frame memory view first second).locals =
+        [.bytes .word64 first, .span 4 false (some view), .bytes .word64 second] ∧
+      read entered second 8 1 = .ok (numberBytes 9 8) ∧ entered.WellFormed := by
+  obtain ⟨first, second, entered, enter⟩ :=
+    spanFirstEntry.checked memory view wellFormed valid width readOnly
+  exact ⟨first, second, entered, enter.setup, rfl, enter.numeric2.loaded,
+    enter.entryMemory.wellFormed⟩
+#print axioms span_first_homes
+
 end Tests.AllocatingEntry
 
 namespace Tests.LoopVC
