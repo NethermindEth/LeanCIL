@@ -23,11 +23,13 @@ partial class Program
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null);
+        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
+        string[]? references = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null);
+        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
+        string[]? references = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -129,6 +131,8 @@ partial class Program
         internal required string[] Imports;
         /// <summary>The sidecars and implementations the gate names, whose change selects the row.</summary>
         internal required string[] ImportFiles;
+        /// <summary>The referenced assemblies whose bodies the gate extracts too, as full paths.</summary>
+        internal required string[] References;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
@@ -844,7 +848,8 @@ partial class Program
                 importImplementations = gate.importImplementations ?? defaults.importImplementations,
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
                 importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256,
-                assumptions = gate.assumptions ?? defaults.assumptions
+                assumptions = gate.assumptions ?? defaults.assumptions,
+                references = gate.references ?? defaults.references
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -855,6 +860,10 @@ partial class Program
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
             var imports = GateImports(gate, directory);
+            if (gate.references?.Any(string.IsNullOrWhiteSpace) == true ||
+                gate.references?.Distinct(StringComparer.Ordinal).Count() != gate.references?.Length)
+                throw new InvalidDataException("Gate " + gate.name + " lists an empty or duplicate reference.");
+            string[] references = [.. (gate.references ?? []).Select(path => Path.GetFullPath(path, directory))];
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -944,7 +953,8 @@ partial class Program
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
                     Imports = [.. imports.Arguments()],
                     ImportFiles = [.. imports.Paths, .. imports.Implementations.Values,
-                        .. Nethermind.LeanCIL.AssumedContracts.Files(imports.AssumedContracts)],
+                        .. Nethermind.LeanCIL.AssumedContracts.Files(imports.AssumedContracts), .. references],
+                    References = references,
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -1114,7 +1124,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments, row.Imports);
+                row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
