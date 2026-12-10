@@ -229,12 +229,17 @@ private def walk (environment : Environment) (roots : List Name) (serialize : Bo
   return entries
 
 /-- The unsafe `f._unsafe_rec` that the compiler adds to run a recursive safe definition `f`. The
-    kernel lets no safe declaration name an unsafe one, so it cannot enter a contract's meaning. -/
+    kernel lets no safe declaration name an unsafe one, so it cannot enter a contract's meaning. A
+    kernel replay does not add it, so a replayed module may list it without declaring it. -/
 private def compilerAuxiliary (environment : Environment) (name : Name) : Bool :=
   match name with
-  | .str base "_unsafe_rec" => match environment.find? base with
-    | some info => !info.isUnsafe
-    | none => false
+  | .str base "_unsafe_rec" =>
+    let unsafeOrAbsent := match environment.find? name with
+      | some info => info.isUnsafe || info.isPartial
+      | none => true
+    unsafeOrAbsent && match environment.find? base with
+      | some info => !info.isUnsafe
+      | none => false
   | _ => false
 
 /-- Declarations owned by the selected modules, including private and auxiliary declarations.
@@ -275,7 +280,7 @@ def validateInterfaceDeclarations (environment : Environment) (interfaceModules 
 The caller supplies every declaration, including private and unused declarations. -/
 def validateReplayedInterfaceDeclarations (environment : Environment) (declarations : List Name)
     (ownerOf : Name → Option Name) : Except String Unit := do
-  discard <| walk environment declarations false ownerOf
+  discard <| walk environment (declarations.filter (!compilerAuxiliary environment ·)) false ownerOf
 
 /-- The kind (`method` or `outcome`) and canonical closure of an exported contract constant.
 Its type must be `MethodContract` or `OutcomeContract`. Entries are sorted by name.
