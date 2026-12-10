@@ -517,7 +517,13 @@ internal static class MetadataValidation
     /// <summary>The name <c>--assume-initialized</c> gives a type: its full name in the selected assembly,
     /// otherwise qualified by the simple name of the pinned reference that declares it.</summary>
     internal static string InitializationName(string typeName, ModuleDefinition home, ModuleDefinition selected) =>
-        home == selected ? typeName : $"{typeName}, {home.Assembly.Name.Name}";
+        InitializationNames.Of(typeName, home.Assembly.Name.Name, home == selected);
+
+    /// <summary>The selected module and every pinned module, each with its types that have a static constructor.</summary>
+    internal static InitializationNames.Home[] InitializationHomes(ModuleDefinition selected) =>
+        [.. (PinnedAssemblies.Active?.Modules ?? []).Prepend(selected).Distinct().Select(home => new InitializationNames.Home(
+            home.Assembly.Name.FullName, home.Assembly.Name.Name, home == selected,
+            [.. home.GetTypes().Where(t => t.Methods.Any(m => m.IsConstructor && m.IsStatic)).Select(t => t.FullName)]))];
 
     // A qualified name holds a space, so the suggested command line quotes it.
     static string InitializationArgument(string name) => name.Contains(' ') ? $"\"{name}\"" : name;
@@ -532,14 +538,11 @@ internal static class MetadataValidation
     {
         profile.Validate();
         initializedTypes ??= [];
-        HashSet<string> initializable = initializedTypes.Count == 0 ? [] : new(
-            (PinnedAssemblies.Active?.Modules ?? []).Prepend(module).Distinct()
-                .SelectMany(home => home.GetTypes().Where(t => t.Methods.Any(m => m.IsConstructor && m.IsStatic))
-                    .Select(t => InitializationName(t.FullName, home, module))), StringComparer.Ordinal);
-        foreach (var name in initializedTypes)
-            if (!initializable.Contains(name))
-                throw new InvalidDataException("Initialization assumption must name a type with a static constructor " +
-                    $"in this assembly, or in a pinned reference as `Namespace.Type, Assembly`: {name}");
+        if (initializedTypes.Count > 0)
+        {
+            InitializationNames.Home[] homes = InitializationHomes(module);
+            foreach (var name in initializedTypes) _ = InitializationNames.Resolve(name, homes);
+        }
         string? Attribute(string name) => module.Assembly.CustomAttributes
             .SingleOrDefault(a => a.AttributeType.FullName == name)?.ConstructorArguments.Single().Value as string;
         if ((module.Assembly.Name.FullName != assemblyIdentity && module.Assembly.Name.Name != assemblyIdentity) ||

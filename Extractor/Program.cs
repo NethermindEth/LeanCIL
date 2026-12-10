@@ -422,11 +422,9 @@ internal static partial class Program
                     def Extracted.initializedTypes : List String := {IdentityText.QuoteList(initializedTypes)}
 
                     """;
-            var ownInitialization = initializedTypes.Select(type =>
-                pinned.References.Select(reference => reference.Module.Assembly.Name)
-                    .FirstOrDefault(name => type.EndsWith(", " + name.Name, StringComparison.Ordinal)) is { } home
-                    ? new InitializationAssumption(home.FullName, type[..^(home.Name.Length + 2)])
-                    : new InitializationAssumption(assemblyIdentity, type)).ToArray();
+            InitializationNames.Home[] initializationHomes = MetadataValidation.InitializationHomes(module);
+            var ownInitialization = initializedTypes.Select(type => InitializationNames.Resolve(type, initializationHomes))
+                .Select(target => new InitializationAssumption(target.Identity, target.TypeName)).ToArray();
             var initializationAssumptions = InitializationAssumption.Normalize(
                 ownInitialization.Concat(imports.InitializationAssumptions()));
             if (initializationAssumptions.Length > 0)
