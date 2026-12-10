@@ -252,8 +252,9 @@ rejected; run `leancil extract` again.
 ## Assumed contracts
 
 A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or
-`[LibraryImport]` function, has no IL that an implementation proof could cover. Its publisher can
-[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-methods):
+`[LibraryImport]` function, has no IL that an implementation proof could cover, and a managed
+method's proof may not exist yet. Its publisher can
+[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods):
 the export and its certification records both carry `assumption`, the publisher's statement of why
 the contract is trusted, and the certification has no `theorem`, `statement` or `statementDigest`.
 The interface digest covers the export's `assumption`, so the caller's pinned digest fixes whether
@@ -262,9 +263,10 @@ each export is assumed: a certification whose `assumption` differs from its expo
 An assumed certification records no static identities, and its export has no initialization
 assumptions. On import it passes every metadata, signature, visibility, profile, implementation
 SHA-256, interface digest and closure check that a proved one passes. It requires the
-implementation DLL, and the selected method, or a method of its own module that its body names
-transitively, must be a P/Invoke; a managed method cannot be assumed. Only the validation of the
-implementation body, which stops at the P/Invoke, is skipped.
+implementation DLL. Either the selected method, or a method of its own module that its body names
+transitively, is a P/Invoke, and only the validation of the implementation body, which stops at the
+P/Invoke, is skipped; or the method is managed, and its body passes extraction admission under the
+profile with no imports or initialization assumptions, so only the proof is skipped.
 
 A proved export whose extraction imports an assumed contract, directly or through its own imports,
 lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under
@@ -281,6 +283,63 @@ import also carries its `assumption` and no certification theorem or statement. 
 `assumedContracts` and `deploymentObligation`. The CLI prints `Verified assuming unproved
 contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
 verification rejects an import that is assumed or relies on an assumed contract.
+
+## Assumed contracts of the extracted assembly's methods
+
+A caller can also assume the contract of a method of the assembly it is extracted from, or of a
+pinned `--reference` assembly, instead of extracting its body: `extract --assume-contracts
+assumed.json` names each such method and the Lean modules that declare the contracts.
+
+```json
+{
+  "schema": 1,
+  "modules": [{ "name": "Fixture.Contracts", "path": "Contracts.lean" }],
+  "contracts": [{
+    "method": "Fixture.Ops::AddOne(ulong)",
+    "contract": "Fixture.addOne",
+    "kind": "method",
+    "assumption": "AddOne is proved by its own gate."
+  }]
+}
+```
+
+`method` is a selector resolved in exactly one pinned assembly; constructors and generic methods
+are rejected. `kind` is `method` (the default) or `outcome`, `assumption` states why the contract is
+trusted, and module paths are relative to the file. A `call` or `callvirt` of the method, with no
+`tail.` or `constrained.` prefix, links to an import slot that records the method's definition
+token and receiver; the kernel certificate accepts a call naming that token, in that assembly,
+with that arity, at the slot. A `tail.` or `constrained.` call of it is rejected, while `ldftn`
+and the method as the entry extract its body as usual. A `callvirt` slot stands for whatever
+override the call dispatches to, so the contract must hold of each.
+
+The modules are staged as [contract interface](#generated-proof-interface-and-guarantees) sources,
+so they may import only one another and trusted `CIL` and toolchain modules, and must not also be
+sources of the proof root. They are staged for every extraction that names the file, also one with
+no assumed call, so the proof of the assumed method states the same constant. The binding is
+reported like an [assumed contract](#assumed-contracts): `acceptedVia` `assumption`,
+`assumedContracts` and a `verified-assuming` gate row. `identity.json` records the file's path and
+SHA-256 in `assumedContractsFile`, and each such import has `local` and an empty `closureDigest`;
+`check` re-reads the file and rejects any change. Contract export and forced full verification
+reject an extraction that relies on such an assumption.
+
+A gate manifest names the file with `assumptions`. A `verified-assuming` row becomes
+`verified-composed` when every contract it assumes is of a method of its own assemblies and
+another `verified` or `verified-composed` production row of the same results proves it. That row:
+
+- has the assumed method as its entry, with the same assembly SHA-256 and profile name;
+- staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
+  source hashes, so the contract constant has the same definition for both rows;
+- relies on no initialization or static-value assumption;
+- states `C.Holds Extracted.program 0`, or `HoldsGiven Extracted.program Extracted.ImportsHold
+  (fun linked => C.Holds linked 0)`, for the same constant `C`, declared by a module of the file.
+  The audit inlines constants of the proof module, so a contract declared there proves nothing.
+
+A row whose `callvirt` of an assumed virtual method may reach an override (the method is neither
+final nor of a sealed type) is never composed: the callee's proof covers only its own body, and
+`identity.json` marks that binding `dispatched`. Rows are discharged from `verified` ones outward,
+so a cycle of assumptions stays `verified-assuming`. Each proof is checked by the kernel on its
+own; `CIL.Safety.composed` is the theorem that joins them, and no single kernel term for the linked
+program is built.
 
 ## Transitive imports
 

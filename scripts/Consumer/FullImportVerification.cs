@@ -130,6 +130,10 @@ partial class Program
     {
         ExtractionIdentity extraction = ExtractionIdentity.Read(output);
         if (extraction.Imports.Length == 0) throw new InvalidDataException(NoFullImports);
+        if (extraction.Imports.FirstOrDefault(binding => binding.TryGetProperty("local", out _)) is
+            { ValueKind: JsonValueKind.Object } local)
+            throw new InvalidDataException("Full verification cannot check an assumed contract import: " +
+                local.GetProperty("identity").GetString() + "; a gate proving that method's contract discharges it.");
         HashSet<string> used = new(StringComparer.Ordinal);
         foreach (var binding in extraction.Imports)
             RequireAgreedStaticRecords(binding, SelectFullBundle(output, binding, overrides, used));

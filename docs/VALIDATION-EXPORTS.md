@@ -31,6 +31,7 @@ Run one partition with `dotnet run --file scripts/Test.cs -- --suite NAME`:
 | `exportsinitialized` | A static-readonly struct library exports a named initialization premise; its caller retains the scoped premise, malformed descriptors reject, and full verification is unavailable |
 | `exportsprofiles` | One family theorem across three profiles, independent full composition, outcome families and scoped initialization premises; disagreeing flags, unequal programs, malformed selections, forged audit declarations and compiled-reference mutation reject |
 | `exportsassumed` | DllImport and LibraryImport callers export assumed contracts with no theorem; a caller verifies assuming them directly and through a gate (`verified-assuming`), and through a proved export that pins the assumption, and each report names it; a managed body, a proof artifact, a source bundle, assumed statics, a theorem beside an assumption, a certification that disagrees with its pinned export, a proved export that omits its assumed dependency, a proved native body and full verification reject |
+| `exportslocal` | a call of an assumed method of the extracted assembly binds a local slot that `check` replays and pins; the caller verifies assuming it and its report names it; its gate is `verified-assuming` alone and `verified-composed` beside a gate proving the same contract of that method, also in the results check; a gate proving it of another method, a contract declared in the proof module, a same-named contract of other source and a `callvirt` that may reach an override compose nothing, against a non-virtual control that does; generic, missing and unexplained assumed methods and full verification reject |
 
 [ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs) registers the 14 partitions
 and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.
@@ -46,8 +47,8 @@ and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.
   full cohorts (`full` and `mutations`) once; `--cohort NAME` selects one full cohort. Unknown,
   missing or duplicate selections fail before fixture setup.
 - `exportsstatics`, `exportsfullstatics`, `exportstransitive`, `exportstransitiveoutcomes`,
-  `exportstyped`, `exportsderived`, `exportsinitialized`, `exportsprofiles` and `exportsassumed`
-  run directly, with no core export bootstrap or nested post-call. Their fixture assertions are
+  `exportstyped`, `exportsderived`, `exportsinitialized`, `exportsprofiles`, `exportsassumed` and
+  `exportslocal` run directly, with no core export bootstrap or nested post-call. Their fixture assertions are
   separate from the 51 base case IDs, and a standalone fixture cannot use an empty base completion
   ledger to claim coverage.
 - `exports` records the `discovery.fixture` completion after the child succeeds; the child builds,

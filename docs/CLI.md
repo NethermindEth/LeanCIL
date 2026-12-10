@@ -86,6 +86,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--assume-initialized Namespace.Type]... [--reference Lib.dll]...
     [--import Lib.leancil.contracts]... [--import-implementation Lib=path]...
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
+    [--assume-contracts assumed.json]
 ```
 
 | Option | Meaning |
@@ -96,6 +97,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--assume-initialized` | A type the caller guarantees completed initialization successfully before invocation; see [initialization assumptions](#initialization-assumptions). |
 | `--reference` | A referenced assembly whose bodies are extracted too; see [referenced assemblies](#extract-from-referenced-assemblies). |
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
+| `--assume-contracts` | Contracts assumed of methods of the pinned assemblies; see [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods). |
 
 Build the example assembly and extract a method from it:
 
@@ -140,9 +142,11 @@ that precondition:
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
 ```
 
-Repeat `--assume-initialized` for each required type, using its exact metadata name. An assumption
-applies only to the named type in this assembly and does not propagate to helper types. It does
-not execute or prove initialization, or admit calls to static constructors.
+Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
+pinned `--reference` is named with that assembly's simple name, as
+`--assume-initialized "Namespace.Type, Lib"`, and is recorded in `initializationAssumptions` under
+that assembly's identity. An assumption applies only to the named type and does not propagate to
+helper types. It does not execute or prove initialization, or admit calls to static constructors.
 
 An assumption enables `ldsfld` of the type's static readonly struct fields whose value its static
 constructor fixes (see [static readonly values](OPCODES.md#static-readonly-values)). Each such
@@ -185,8 +189,9 @@ classes and the methods of its closed generic structs are specialized from its o
 their bodies stay attributed to its pin. A closed generic struct such as `Lib.Pair<ulong>` is laid
 out from the assembly that defines it, and its type arguments may be value types of the selected
 assembly or of any pinned reference, in either direction. Reference-type arguments, reference
-fields and layout cycles are rejected, as are static field loads, `calli` and types with static
-constructors in a referenced assembly. A closed entry type argument may name one of its structs as
+fields and layout cycles are rejected, as is `calli` in a referenced assembly. Its static readonly
+values load, from either assembly, and its types with static constructors are admitted, both under
+a qualified [initialization assumption](#initialization-assumptions); its RVA data is rejected. A closed entry type argument may name one of its structs as
 `Namespace.Type, Assembly`, by simple or full assembly name:
 
 ```sh
@@ -1462,8 +1467,8 @@ in [batch verification](CONSUMERS.md#batch-verification).
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
 the manifest, exact theorem guarantee, export restrictions, source bundle and
-[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-methods) of native-backed
-methods. All exports must pass before the sidecar is published.
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods) of native-backed
+or managed methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 

@@ -514,6 +514,20 @@ internal static class MetadataValidation
     const string RuntimeAsyncMethod = "Unsupported method metadata: runtime-async method\n" +
         "  Its body returns the awaited result, not the declared task.";
 
+    /// <summary>The name <c>--assume-initialized</c> gives a type: its full name in the selected assembly,
+    /// otherwise qualified by the simple name of the pinned reference that declares it.</summary>
+    internal static string InitializationName(string typeName, ModuleDefinition home, ModuleDefinition selected) =>
+        InitializationNames.Of(typeName, home.Assembly.Name.Name, home == selected);
+
+    /// <summary>The selected module and every pinned module, each with its types that have a static constructor.</summary>
+    internal static InitializationNames.Home[] InitializationHomes(ModuleDefinition selected) =>
+        [.. (PinnedAssemblies.Active?.Modules ?? []).Prepend(selected).Distinct().Select(home => new InitializationNames.Home(
+            home.Assembly.Name.FullName, home.Assembly.Name.Name, home == selected,
+            [.. home.GetTypes().Where(t => t.Methods.Any(m => m.IsConstructor && m.IsStatic)).Select(t => t.FullName)]))];
+
+    // A qualified name holds a space, so the suggested command line quotes it.
+    static string InitializationArgument(string name) => name.Contains(' ') ? $"\"{name}\"" : name;
+
     // With `blocked`, failures after the selector resolves, the entry's shape included, are recorded
     // and the walk continues past them; without it, the first failure throws. Only profile-reachable
     // code is checked.
@@ -524,9 +538,11 @@ internal static class MetadataValidation
     {
         profile.Validate();
         initializedTypes ??= [];
-        foreach (var name in initializedTypes)
-            if (!module.GetTypes().Any(t => t.FullName == name && t.Methods.Any(m => m.IsConstructor && m.IsStatic)))
-                throw new InvalidDataException($"Initialization assumption must name a type with a static constructor in this assembly: {name}");
+        if (initializedTypes.Count > 0)
+        {
+            InitializationNames.Home[] homes = InitializationHomes(module);
+            foreach (var name in initializedTypes) _ = InitializationNames.Resolve(name, homes);
+        }
         string? Attribute(string name) => module.Assembly.CustomAttributes
             .SingleOrDefault(a => a.AttributeType.FullName == name)?.ConstructorArguments.Single().Value as string;
         if ((module.Assembly.Name.FullName != assemblyIdentity && module.Assembly.Name.Name != assemblyIdentity) ||
@@ -668,17 +684,15 @@ internal static class MetadataValidation
             Check(method, null, () => ExceptionClauses.Validate(method), named: true);
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
-            var owner = method.DeclaringType.FullName;
+            var owner = InitializationName(method.DeclaringType.FullName, method.Module, selected);
             bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
-            Reject(() => !initialised && method.Module != selected,
-                $"Unsupported static initialisation in a referenced assembly: {owner}\n" +
-                "  Initialization assumptions name types of the selected assembly only.");
             // A static constructor is already reported as itself, not again through its owner.
-            Reject(() => !initialised && method.Module == selected && !(method.IsConstructor && method.IsStatic) &&
+            Reject(() => !initialised && !(method.IsConstructor && method.IsStatic) &&
                     !initializedTypes.Contains(owner, StringComparer.Ordinal),
                 $"Unsupported static initialisation: {owner} has a static constructor\n" +
                 "  It is never extracted. If every caller runs it first, pass " +
-                $"--assume-initialized {owner}; this records a caller precondition and does not prove it.");
+                $"--assume-initialized {InitializationArgument(owner)}; " +
+                "this records a caller precondition and does not prove it.");
             Check(method, null, () => ModifierTwins.Reject(method), named: true);
             Check(method, null, () =>
             {
@@ -733,6 +747,14 @@ internal static class MetadataValidation
             }
             void CallSite(Instruction instruction, MethodReference reference)
             {
+                try
+                {
+                    if (imports?.AdmitAssumed(reference, instruction, profile) == true) return;
+                }
+                catch (InvalidDataException error) when (Rejections.Of(error) is null)
+                {
+                    throw Call("Rejected assumed call", reference, method, instruction, error.Message, error);
+                }
                 if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;
@@ -833,12 +855,11 @@ internal static class MetadataValidation
                 StaticValues.Value value;
                 try
                 {
-                    if (module != selected)
-                        throw new InvalidDataException(
-                            $"Unsupported static field load in a referenced assembly: {loaded.FullName}");
                     FieldDefinition field = StaticValues.Field(loaded, module, profile.Architecture);
-                    if (!initializedTypes.Contains(field.DeclaringType.FullName, StringComparer.Ordinal))
-                        throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  Loading it requires --assume-initialized {field.DeclaringType.FullName}.");
+                    string initialization = InitializationName(field.DeclaringType.FullName, field.Module, selected);
+                    if (!initializedTypes.Contains(initialization, StringComparer.Ordinal))
+                        throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  " +
+                            $"Loading it requires --assume-initialized {InitializationArgument(initialization)}.");
                     value = staticValues.Resolve(loaded, profile.Architecture);
                     if (value.Opaque && instruction.OpCode.Code == Code.Ldsflda)
                         throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +

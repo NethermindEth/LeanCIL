@@ -13,19 +13,20 @@ internal static partial class Program
         "Usage: leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--reference Lib.dll]... [--import Lib.leancil.contracts]... " +
-        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...";
+        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
+        "[--assume-contracts assumed.json]";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
         "[--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--import Lib.leancil.contracts]... " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
-        "[--format json]\n" +
+        "[--assume-contracts assumed.json] [--format json]\n" +
         "       leancil check assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--import Lib.leancil.contracts]... " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
-        "[--format json]";
+        "[--assume-contracts assumed.json] [--format json]";
 
     static string FormatUsageEntry(string usage)
     {
@@ -346,6 +347,8 @@ internal static partial class Program
             if (recorded is { } recordedImports && recordedImports.TryGetProperty("imports", out JsonElement importRecords))
                 foreach (JsonElement binding in importRecords.EnumerateArray())
                 {
+                    // An assumed method of an extracted assembly is replayed from the recorded contracts file.
+                    if (binding.TryGetProperty("local", out _)) continue;
                     string sidecar = global::Program.ExtractionIdentity.Resolve(output, binding.GetProperty("sidecarPath").GetString()!);
                     if (importSources.Any(source => source.SidecarPath == sidecar)) continue;
                     string name = AssemblyNameReference.Parse(binding.GetProperty("identity").GetString()!.Split("::", 2)[0]).Name;
@@ -361,6 +364,24 @@ internal static partial class Program
             // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
             importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
             using ImportResolution imports = new(importSources);
+            string? assumedPath = importOptions.AssumedContracts;
+            JsonElement? recordedAssumed = recorded is { } recordedFile &&
+                recordedFile.TryGetProperty("assumedContractsFile", out JsonElement file) ? file : null;
+            if (recordedAssumed is { } priorFile)
+            {
+                string priorPath = global::Program.ExtractionIdentity.Resolve(output,
+                    priorFile.GetProperty("path").GetString()!);
+                if (assumedPath is not null && assumedPath != priorPath)
+                    throw new InvalidDataException("The assumed contracts file differs from the recorded extraction.");
+                assumedPath = priorPath;
+            }
+            else if (recorded is not null && assumedPath is not null)
+                throw new InvalidDataException("The recorded extraction assumes no contracts.");
+            AssumedContracts? assumedContracts = assumedPath is null ? null : AssumedContracts.Read(assumedPath,
+                [(module, Path.GetFullPath(assemblyPath), assemblyHash),
+                    .. pinned.References.Select(reference =>
+                        (reference.Module, reference.Path, reference.Pin.Sha256))]);
+            if (assumedContracts is not null) imports.Assume(assumedContracts);
             using var enumMetadata = EnumTypes.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();
@@ -390,10 +411,8 @@ internal static partial class Program
             string source = emitted.Source;
             var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
                 .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
-            var staticValues = new SortedSet<string>(loadedValues.Select(value => value.Field.FullName),
-                StringComparer.Ordinal);
-            var opaqueStaticValues = new SortedSet<string>(loadedValues.Where(value => value.Opaque)
-                .Select(value => value.Field.FullName), StringComparer.Ordinal);
+            var staticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: false);
+            var opaqueStaticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: true);
             if (initializedTypes.Count > 0)
                 source += $"""
 
@@ -401,8 +420,11 @@ internal static partial class Program
                     def Extracted.initializedTypes : List String := {IdentityText.QuoteList(initializedTypes)}
 
                     """;
-            var initializationAssumptions = InitializationAssumption.Normalize(initializedTypes.Select(type =>
-                new InitializationAssumption(assemblyIdentity, type)).Concat(imports.InitializationAssumptions()));
+            InitializationNames.Home[] initializationHomes = MetadataValidation.InitializationHomes(module);
+            var ownInitialization = initializedTypes.Select(type => InitializationNames.Resolve(type, initializationHomes))
+                .Select(target => new InitializationAssumption(target.Identity, target.TypeName)).ToArray();
+            var initializationAssumptions = InitializationAssumption.Normalize(
+                ownInitialization.Concat(imports.InitializationAssumptions()));
             if (initializationAssumptions.Length > 0)
                 source += "\n-- Named runtime premises inherited from this assembly and its contract imports.\n" +
                     "def Extracted.initializationAssumptions : List (String × String) := " +
@@ -423,7 +445,7 @@ internal static partial class Program
             if (imports.Bindings.Count > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
-            string manifest = JsonSerializer.Serialize(new
+            var manifestRecord = new
             {
                 schema = 3,
                 imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
@@ -466,7 +488,23 @@ internal static partial class Program
                 layouts = module.GetTypes().Where(t => t.IsValueType && t.IsExplicitLayout && t.Fields.Any(f => !f.IsStatic))
                     .Select(t => new { name = t.FullName, size = t.ClassSize,
                         fields = t.Fields.Where(f => !f.IsStatic).Select(f => new { name = f.Name, offset = f.Offset, type = f.FieldType.FullName }) })
-            }, new JsonSerializerOptions { WriteIndented = true });
+            };
+            JsonSerializerOptions indented = new() { WriteIndented = true };
+            string manifest;
+            if (assumedContracts is null) manifest = JsonSerializer.Serialize(manifestRecord, indented);
+            else
+            {
+                // Recorded only when given, so every other extraction keeps its manifest bytes.
+                var node = JsonSerializer.SerializeToNode(manifestRecord)!.AsObject();
+                node["assumedContractsFile"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
+                    ["sha256"] = assumedContracts.Sha256,
+                    ["modules"] = new System.Text.Json.Nodes.JsonArray(
+                        [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
+                };
+                manifest = node.ToJsonString(indented);
+            }
             string leanPath = Path.Combine(output, "Extracted.lean");
             string symbolPath = Path.Combine(output, "Symbols.lean");
             string? symbolSource = symbols is null ? null : Symbols.Emit(methods, symbols);
@@ -513,7 +551,7 @@ internal static partial class Program
             if (symbolNotice is not null) report.WriteLine("  " + symbolNotice);
             foreach (var name in initializedTypes)
                 report.WriteLine($"  Caller assumption: {name} initialization completed successfully before invocation.");
-            foreach (var assumption in initializationAssumptions.Where(item => item.AssemblyIdentity != assemblyIdentity))
+            foreach (var assumption in initializationAssumptions.Except(ownInitialization))
                 report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
                     "initialization completed successfully before invocation.");
             foreach (var name in staticValues)
