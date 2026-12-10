@@ -497,7 +497,9 @@ internal static partial class Program
                 node["assumedContractsFile"] = new System.Text.Json.Nodes.JsonObject
                 {
                     ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
-                    ["sha256"] = assumedContracts.Sha256
+                    ["sha256"] = assumedContracts.Sha256,
+                    ["modules"] = new System.Text.Json.Nodes.JsonArray(
+                        [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
                 };
                 manifest = node.ToJsonString(indented);
             }

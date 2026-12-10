@@ -23,8 +23,9 @@ internal sealed class ImportResolution : IDisposable
     /// <summary>
     /// The definition token and receiver of a method of an extracted assembly whose assumed contract stands in for its
     /// body; such a binding has no sidecar, and its implementation is the pinned assembly that defines the method.
+    /// `Dispatched` holds when a `callvirt` may reach an override, whose body a proof of the method does not cover.
     /// </summary>
-    internal sealed record LocalSlot(int Token, bool HasThis);
+    internal sealed record LocalSlot(int Token, bool HasThis, bool Dispatched);
     sealed record Library(Source Source, ContractInterface Interface, string SidecarSha256, ModuleDefinition Module)
     {
         // Read validates uniqueness before a library and its indexes can be published.
@@ -191,9 +192,12 @@ internal sealed class ImportResolution : IDisposable
                 resolved.Kind, null, null, null, resolved.Entry.assumption,
                 [new AssumedContract(resolved.AssemblyIdentity, identity, resolved.Entry.assumption)], false, [], [],
                 null, [], null, [], [], ImportedLayoutMetadata.ComputedLean([], profile.Architecture),
-                new LocalSlot(definition.MetadataToken.ToInt32(), definition.HasThis)));
+                new LocalSlot(definition.MetadataToken.ToInt32(), definition.HasThis, false)));
             bindingSlots.Add(identity, slot);
         }
+        if (instruction.OpCode.Code == Code.Callvirt && definition.IsVirtual && !definition.IsFinal &&
+            !definition.DeclaringType.IsSealed && bindings[slot].Local is { Dispatched: false } local)
+            bindings[slot] = bindings[slot] with { Local = local with { Dispatched = true } };
         sites[instruction] = slot;
         return true;
     }

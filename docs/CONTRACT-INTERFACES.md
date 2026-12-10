@@ -324,13 +324,21 @@ reject an extraction that relies on such an assumption.
 
 A gate manifest names the file with `assumptions`. A `verified-assuming` row becomes
 `verified-composed` when every contract it assumes is of a method of its own assemblies and
-another `verified` or `verified-composed` production row of the same results proves it: that row's
-entry is the assumed method, with the same assembly SHA-256 and profile name, it relies on no
-initialization or static-value assumption, and its theorem states `C.Holds Extracted.program 0`,
-or `HoldsGiven Extracted.program Extracted.ImportsHold (fun linked => C.Holds linked 0)`, for the
-same contract constant `C`. Rows are discharged from `verified` ones outward, so a cycle of
-assumptions stays `verified-assuming`. Each proof is checked by the kernel on its own;
-`CIL.Safety.composed` is the theorem that joins them, and no single kernel term for the linked
+another `verified` or `verified-composed` production row of the same results proves it. That row:
+
+- has the assumed method as its entry, with the same assembly SHA-256 and profile name;
+- staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
+  source hashes, so the contract constant has the same definition for both rows;
+- relies on no initialization or static-value assumption;
+- states `C.Holds Extracted.program 0`, or `HoldsGiven Extracted.program Extracted.ImportsHold
+  (fun linked => C.Holds linked 0)`, for the same constant `C`, declared by a module of the file.
+  The audit inlines constants of the proof module, so a contract declared there proves nothing.
+
+A row whose `callvirt` of an assumed virtual method may reach an override (the method is neither
+final nor of a sealed type) is never composed: the callee's proof covers only its own body, and
+`identity.json` marks that binding `dispatched`. Rows are discharged from `verified` ones outward,
+so a cycle of assumptions stays `verified-assuming`. Each proof is checked by the kernel on its
+own; `CIL.Safety.composed` is the theorem that joins them, and no single kernel term for the linked
 program is built.
 
 ## Transitive imports

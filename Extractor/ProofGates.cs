@@ -69,11 +69,14 @@ partial class Program
     /// </summary>
     /// <remarks>
     /// A row `assumes` the contracts its extraction assumes of methods of extracted assemblies, recorded only when
-    /// they are all it assumes; a production row `proves` the contract its theorem states of its entry, at index 0 of
-    /// its own extraction, recorded only when it rests on no initialization or static-value assumption.
+    /// they are all it assumes and no `callvirt` of them may reach an override; a production row `proves` the
+    /// contract its theorem states of its entry, at index 0 of its own extraction, recorded only when it rests on no
+    /// initialization or static-value assumption and the contract is declared by a module of its assumed-contracts
+    /// file. `assumptionsSha256` and `modulesDigest` pin that file and the source of every module it declares, which
+    /// may import only one another and trusted modules, so equal records name the same contract by content.
     /// </remarks>
     sealed record GateContract(string identity, string implementationSha256, string profile, string contract,
-        string kind);
+        string kind, string assumptionsSha256, string modulesDigest);
 
     /// <summary>
     /// The results of one run: the digest of the manifest and catalogs that defined the rows, the consumer's
@@ -1274,15 +1277,33 @@ partial class Program
     static GateContract[]? LocalAssumptions(string output, AssumedContract[] assumed)
     {
         var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
-        var local = identity.TryGetProperty("imports", out var imports)
-            ? imports.EnumerateArray().Where(import => import.TryGetProperty("local", out _)).Select(import =>
-                new GateContract(import.GetProperty("identity").GetString()!,
-                    import.GetProperty("implementationSha256").GetString()!, import.GetProperty("profile").GetString()!,
-                    import.GetProperty("contractConstant").GetString()!,
-                    import.GetProperty("contractKind").GetString()!))
-                .ToArray() : [];
+        if (AssumedModules(identity) is not { } staged) return null;
+        var (sha256, _, digest) = staged;
+        var records = identity.GetProperty("imports").EnumerateArray()
+            .Where(import => import.TryGetProperty("local", out _)).ToArray();
+        // A callvirt that may dispatch to an override is not discharged by a proof of the method's own body.
+        if (records.Any(import => import.GetProperty("local").GetProperty("dispatched").GetBoolean())) return null;
+        GateContract[] local = [.. records.Select(import => new GateContract(
+            import.GetProperty("identity").GetString()!,
+            import.GetProperty("implementationSha256").GetString()!, import.GetProperty("profile").GetString()!,
+            import.GetProperty("contractConstant").GetString()!, import.GetProperty("contractKind").GetString()!,
+            sha256, digest))];
         return local.Length > 0 && assumed.All(contract => local.Any(own => own.identity == contract.Identity))
             ? local : null;
+    }
+
+    /// <summary>
+    /// The SHA-256 of the assumed-contracts file an extraction staged, the modules it declares, and a digest of
+    /// their names and source hashes; null when it staged none.
+    /// </summary>
+    static (string Sha256, string[] Modules, string Digest)? AssumedModules(JsonElement identity)
+    {
+        if (!identity.TryGetProperty("assumedContractsFile", out var file)) return null;
+        string[] modules = [.. file.GetProperty("modules").EnumerateArray().Select(name => name.GetString()!)
+            .Order(StringComparer.Ordinal)];
+        var hashes = identity.GetProperty("importModules");
+        return (file.GetProperty("sha256").GetString()!, modules, ContentKey(string.Join("\n", modules.Select(name =>
+            name + "=" + hashes.GetProperty(name).GetString()))));
     }
 
     /// <summary>
@@ -1317,6 +1338,9 @@ partial class Program
             return head == "OfNat.ofNat" && arguments.Count == 3 && Constant(arguments[0], "Nat") &&
                 arguments[1][0].GetString() == "nat" && arguments[1][1].GetRawText() == "0";
         }
+        var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
+        if (AssumedModules(identity) is not { } staged) return null;
+        var (sha256, modules, digest) = staged;
         (string Contract, string Kind)? Holds(JsonElement claim, Func<JsonElement, bool> program)
         {
             var (head, arguments) = Spine(claim);
@@ -1326,8 +1350,10 @@ partial class Program
                 "CIL.Safety.OutcomeContract.Holds" => "outcome",
                 _ => null
             };
+            // The audit inlines constants of the proof module, so a named constant comes from an imported module,
+            // which must be one the assumed-contracts file declares.
             if (kind is null || arguments.Count < 3 || !program(arguments[^2]) || !Zero(arguments[^1]) ||
-                arguments[^3][0].GetString() != "const")
+                arguments[^3][0].GetString() != "const" || !modules.Contains(Dotted(arguments[^3][1])))
                 return null;
             return (Dotted(arguments[^3][2]), kind);
         }
@@ -1341,14 +1367,14 @@ partial class Program
                 : null
             : Holds(root, node => Constant(node, "Extracted.program"));
         if (proved is not { } contract) return null;
-        var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
         if (identity.TryGetProperty("entryTypeArguments", out var arguments) && arguments.GetArrayLength() > 0)
             return null;
         var entry = identity.TryGetProperty("entryDefinition", out var definition) ? definition
             : identity.GetProperty("entry");
         return new(identity.GetProperty("assemblyIdentity").GetString() + "::" + entry.GetString(),
             identity.GetProperty("assemblySha256").GetString()!,
-            identity.GetProperty("profile").GetProperty("Name").GetString()!, contract.Contract, contract.Kind);
+            identity.GetProperty("profile").GetProperty("Name").GetString()!, contract.Contract, contract.Kind,
+            sha256, digest);
     }
 
     /// <summary>

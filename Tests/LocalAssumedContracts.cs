@@ -11,6 +11,8 @@ using System.Text.Json;
 
 // A caller assumes the contract of a method of its own assembly: it verifies assuming it, its gate shows
 // verified-assuming, and once a gate proves that contract of the method the caller's row is verified-composed.
+const string VerifiedAssuming = "verified-assuming";
+const string VerifiedComposed = "verified-composed";
 var root = At("artifacts/LocalAssumedContracts-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 string[] cli = ["dotnet", ExtractorPath];
@@ -29,31 +31,57 @@ public static class Ops
     public static ulong Other(ulong value) => unchecked(value - ulong.MaxValue);
     public static ulong Generic<T>(ulong value) => value + 1;
 }
+public class Counter
+{
+    public virtual ulong Next(ulong value) => value + 1;
+    public ulong Plain(ulong value) => value + 1;
+    public ulong Step(ulong value) => Next(value);
+    public ulong StepPlain(ulong value) => Plain(value);
+}
 """);
 Run(["dotnet", "build", Path.Combine(project, "Fixture.csproj"), "-c", "Release"]);
 var dll = Path.Combine(project, "bin/LocalFixture.dll");
 
+string[] proofs = ["CallerProof", "LocalAddOneProof", "LocalNeverProof", "LocalInlineNeverProof",
+    "LocalTrivialCaller"];
 var consumer = Path.Combine(root, "Consumer");
 Directory.CreateDirectory(consumer);
 File.Copy(At("lean-toolchain"), Path.Combine(consumer, "lean-toolchain"));
 File.WriteAllText(Path.Combine(consumer, "lakefile.toml"), "name = \"consumer\"\n[[require]]\nname = \"leancil\"\n" +
     "git = " + JsonSerializer.Serialize(Root.Replace('\\', '/')) + "\nrev = \"" + revision + "\"\n" +
-    "[[lean_lib]]\nname = \"CallerProof\"\n[[lean_lib]]\nname = \"LocalAddOneProof\"\n");
+    string.Join("", proofs.Select(proof => "[[lean_lib]]\nname = \"" + proof + "\"\n")));
 Run(["lake", "update"], consumer);
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(consumer, "CallerProof.lean"));
-File.Copy(At("Tests/ContractImports/LocalAddOneProof.lean"), Path.Combine(consumer, "LocalAddOneProof.lean"));
-// The declaring module lies outside the proof root: verification stages it from the extraction.
+foreach (var proof in proofs.Skip(1))
+    File.Copy(At("Tests/ContractImports/" + proof + ".lean"), Path.Combine(consumer, proof + ".lean"));
+// The declaring modules lie outside the proof root: verification stages them from the extraction.
 var contracts = Path.Combine(root, "Contracts");
-Directory.CreateDirectory(contracts);
+Directory.CreateDirectory(Path.Combine(contracts, "Other"));
 File.Copy(At("Tests/ContractImports/ImportFixture.lean"), Path.Combine(contracts, "LocalContracts.lean"));
+File.Copy(At("Tests/ContractImports/LocalVacuous.lean"), Path.Combine(contracts, "LocalVacuous.lean"));
+// The same constant names declared by different source: a second file binds them to other content.
+File.Copy(At("Tests/ContractImports/ImportFixture.lean"), Path.Combine(contracts, "Other", "LocalContracts.lean"));
+File.WriteAllText(Path.Combine(contracts, "Other", "LocalVacuous.lean"),
+    File.ReadAllText(At("Tests/ContractImports/LocalVacuous.lean"))
+        .Replace("post _ _ _ _ := True", "post _ _ _ _ := False", StringComparison.Ordinal));
 
 const string Assumption = "AddOne returns its argument plus one.";
 var assumptions = Path.Combine(contracts, "assumed.json");
-void Assume(params object[] entries) => File.WriteAllText(assumptions, JsonSerializer.Serialize(new
+void AssumeIn(string file, params object[] entries) => File.WriteAllText(file, JsonSerializer.Serialize(new
 {
-    schema = 1, modules = new[] { new { name = "LocalContracts", path = "LocalContracts.lean" } },
+    schema = 1, modules = new[]
+    {
+        new { name = "LocalContracts", path = "LocalContracts.lean" },
+        new { name = "LocalVacuous", path = "LocalVacuous.lean" }
+    },
     contracts = entries
 }));
+void Assume(params object[] entries) => AssumeIn(assumptions, entries);
+object Never(string method) => new
+{
+    method = "LocalFixture.Counter::" + method + "(ulong)", contract = "LocalVacuous.never",
+    assumption = method + " is proved by its own gate."
+};
 object Entry(string method) => new { method, contract = "ImportFixture.addOne", assumption = Assumption };
 string[] Extract(string method, string output) =>
     [.. cli, "extract", dll, "LocalFixture.Ops::" + method + "(ulong)", output, "--assume-contracts", assumptions];
@@ -73,7 +101,9 @@ Assume(new { method = "LocalFixture.Ops::AddOne(ulong)", contract = "ImportFixtu
 Reject("Entry", "names a method, a contract constant, an assumption");
 Console.WriteLine("PASS a generic, a missing and an unexplained assumed method reject");
 
-Assume(Entry("LocalFixture.Ops::AddOne(ulong)"));
+Assume(Entry("LocalFixture.Ops::AddOne(ulong)"), Never("Next"), Never("Plain"));
+AssumeIn(Path.Combine(contracts, "Other", "assumed.json"), Entry("LocalFixture.Ops::AddOne(ulong)"),
+    Never("Next"), Never("Plain"));
 var caller = Path.Combine(root, "CallerArtifact");
 Run(Extract("Entry", caller));
 var identity = JsonDocument.Parse(File.ReadAllText(Path.Combine(caller, "identity.json"))).RootElement;
@@ -110,9 +140,10 @@ if (full.Code != 1 || !full.Output.Contains("cannot check an assumed contract im
 Console.WriteLine("PASS the caller verifies assuming the contract, its report names it, and full verification refuses");
 
 var gates = Path.Combine(root, "gates.json");
-object Gate(string name, string method, string proof, string theorem) => new
+object Gate(string name, string method, string proof, string theorem, string? file = null) => new
 {
-    name, method = "LocalFixture.Ops::" + method + "(ulong)", profiles = new[] { "scalar" }, proof, theorem
+    name, method = (method.Contains("::", StringComparison.Ordinal) ? method : "LocalFixture.Ops::" + method) +
+        "(ulong)", profiles = new[] { "scalar" }, proof, theorem, assumptions = file
 };
 void Gates(params object[] entries) => File.WriteAllText(gates, JsonSerializer.Serialize(new
 {
@@ -163,5 +194,27 @@ RunGates(Path.Combine(root, "Mismatched", "results.json"), [VerifiedAssuming, "v
     "ASSUMING caller/scalar/production");
 Console.WriteLine("PASS a gate proving the contract of another method leaves the caller verified-assuming");
 
-const string VerifiedAssuming = "verified-assuming";
-const string VerifiedComposed = "verified-composed";
+// Each soundness rule of discharge, against a control that composes. The trivial caller verifies
+// whatever it assumes, and `never` holds of every method, so only the discharge rules decide.
+var stepPlain = Gate("plain-caller", "LocalFixture.Counter::StepPlain", "LocalTrivialCaller.lean",
+    "LocalTrivialCaller.correctness");
+Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.lean", "LocalNeverProof.correctness"),
+    Gate("virtual-caller", "LocalFixture.Counter::Step", "LocalTrivialCaller.lean", "LocalTrivialCaller.correctness"),
+    Gate("virtual", "LocalFixture.Counter::Next", "LocalNeverProof.lean", "LocalNeverProof.correctness"));
+RunGates(Path.Combine(root, "Dispatch", "results.json"),
+    [VerifiedComposed, "verified", VerifiedAssuming, "verified"],
+    "COMPOSED plain-caller/scalar/production", "ASSUMING virtual-caller/scalar/production");
+Console.WriteLine("PASS a proof of a virtual method's own body discharges no callvirt that may reach an " +
+    "override, while a non-virtual callee's does");
+
+Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalInlineNeverProof.lean",
+    "LocalInlineNeverProof.correctness"));
+RunGates(Path.Combine(root, "Inline", "results.json"), [VerifiedAssuming, "verified"],
+    "ASSUMING plain-caller/scalar/production");
+Console.WriteLine("PASS a contract declared in the proof module itself discharges nothing");
+
+Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.lean", "LocalNeverProof.correctness",
+    "Contracts/Other/assumed.json"));
+RunGates(Path.Combine(root, "OtherContent", "results.json"), [VerifiedAssuming, "verified"],
+    "ASSUMING plain-caller/scalar/production");
+Console.WriteLine("PASS a proof of a same-named contract declared by other source discharges nothing");
