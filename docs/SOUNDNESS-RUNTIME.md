@@ -761,6 +761,15 @@ overloads remains a runtime assumption backed by exact signature checks and boun
 comparisons.
 See [SIMD](SIMD.md) and [OPCODES](OPCODES.md).
 
+`T.CreateTruncating<S>(S)` between the primitive integer types, native integers at 64 bits, is
+modelled from the pinned .NET 11 sources, such as
+[Int64.cs](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Int64.cs):
+the value itself when `S` is `T`, and otherwise the unchecked cast performed by the target's
+`TryConvertFromTruncating` or the source's `TryConvertToTruncating`. The model reads the source
+at its width and signedness and keeps that integer modulo `2^n` for the target's width `n`.
+Correspondence remains an assumption backed by exact signature checks and runtime comparisons of
+every pair.
+
 The runtime table owns the static `System.Math.DivRem` and `System.Math.BigMul` call entries.
 Each overload binds the raw MemberRef declaration to the selected closed signature and external
 target. A tuple result requires both raw fields to match the declared integer, default packing,

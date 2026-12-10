@@ -175,6 +175,7 @@ internal static class RuntimeModels
                 ValueTuples.RequirePair(reference.ReturnType, reference.Module, profile.Architecture);
             return true;
         }
+        if (TruncatingConversions.Admits(reference, profile)) return true;
         if (BitModels.Admits(reference, profile)) return true;
         if (UnsafeModels.CallModel(reference, profile.Architecture)) return true;
         if (reference.HasThis || reference.ExplicitThis || reference.HasGenericParameters ||

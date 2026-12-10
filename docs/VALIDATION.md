@@ -109,7 +109,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `primitive` | primitive memory, switch, sizeof and rejection proofs, and strings as opaque references |
 | `division` | integer division and remainder runtime comparisons and proofs |
 | `checked` | checked integer arithmetic runtime comparisons and proofs |
-| `conversions` | checked integer conversions runtime comparisons and proofs |
+| `conversions` | checked and CreateTruncating integer conversions runtime comparisons and proofs |
 | `layout` | sequential struct layout, runtime offsets and metadata validation |
 | `bits` | portable bit operations, endian reversal and runtime signature validation |
 | `copy` | typed copies, aliases, byte snapshots and rejection proofs |

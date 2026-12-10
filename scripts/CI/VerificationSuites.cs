@@ -116,7 +116,7 @@ internal static class VerificationSuites
         new("division", "Tests/Division.cs", "integer division and remainder runtime comparisons and proofs"),
         new("checked", "Tests/CheckedArithmetic.cs", "checked integer arithmetic runtime comparisons and proofs"),
         new("conversions", "Tests/CheckedConversions.cs",
-            "checked integer conversions runtime comparisons and proofs"),
+            "checked and CreateTruncating integer conversions runtime comparisons and proofs"),
         new("layout", "Tests/SequentialLayout.cs",
             "sequential struct layout, runtime offsets and metadata validation"),
         new("bits", "Tests/RuntimeBits.cs",
