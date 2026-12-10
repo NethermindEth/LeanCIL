@@ -171,6 +171,7 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
+    .spanIndexOfAnyExcept,
     .arrayFill element false, .bigMul64 false, .divRemOut 32,
     .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
@@ -794,6 +795,20 @@ theorem asSpan_result : run asSpanBody [.object .null] =
     .ok [.bufferSpan ⟨.null, 0, 1, true⟩] := rfl
 
 #print axioms asSpan_result
+
+cil_decoded_method searchBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"IndexOfAnyExcept"
+    (.primitive .int32) [span false, byte] [byte])
+
+/-- Every static byte is 7, so a search for 7 finds nothing and any other value stops at 0. -/
+theorem search_result :
+    run searchBody [.bufferSpan ⟨.address ⟨0, 0⟩, 16, 1, false⟩, .scalar (.i32 7)] staticMemory =
+      .ok [.scalar (.i32 (-1))] ∧
+    run searchBody [.bufferSpan ⟨.address ⟨0, 3⟩, 4, 1, false⟩, .scalar (.i32 0)] staticMemory =
+      .ok [.scalar (.i32 0)] := by
+  constructor <;> rfl
+
+#print axioms search_result
 
 cil_decoded_method fillArrayBody := wrapper FeatureProfile.scalar layouts
   (member (.atom runtimeScope "System.Array" .classType) name!"Fill" .void [.array byte,

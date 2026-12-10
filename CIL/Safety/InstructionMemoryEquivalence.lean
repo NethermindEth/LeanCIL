@@ -82,6 +82,20 @@ theorem Memory.Equivalent.spanCopyInstruction {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.spanCopyInstruction
 
+/-- Equivalent memories return the same index from a byte span search. -/
+theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same : m.Equivalent n)
+    (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction stack m)
+      (spanIndexOfAnyExceptInstruction stack n) := by
+  unfold CIL.Safety.spanIndexOfAnyExceptInstruction SpanView.bytes
+  simp only [same.spanValidate, same.read]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanIndexOfAnyExceptInstruction
+
 /-- Repeated snapshot writes preserve byte values and masks on equivalent memories. -/
 theorem Memory.Equivalent.spanFillSnapshot {m n : Memory} (same : m.Equivalent n)
     (view : SpanView) (element : List (BitVec 8 × Bool)) :
@@ -567,6 +581,7 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.viewObservationInstruction _ _
     · exact same.spanCopyInstruction _ _ _
     · exact same.spanFillInstruction _ _ _
+    · exact same.spanIndexOfAnyExceptInstruction _
     · exact same.arrayFillInstruction _ _ _
     · exact same.wideArithmeticInstruction _ _
     · exact same.wideArithmeticInstruction _ _

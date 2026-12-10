@@ -178,6 +178,7 @@ Examples:System.Boolean Examples.RefundingAllowance::Spend(Examples.RefundingAll
 Examples:System.Boolean Examples.SpanCopies::TryCopy(System.Span`1<System.Byte>,System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Boolean Examples.SpanCopies::TryCopyEnum(System.ReadOnlySpan`1<Examples.CopyCode>,System.Span`1<Examples.CopyCode>)	A	A	A	A	A	A	A	A
 Examples:System.Boolean Examples.SpanCopies::TryCopyReadOnly(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
+Examples:System.Boolean Examples.SpanSearch::PrefixNonZero(System.ReadOnlySpan`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Boolean Examples.StaticScalars::ReadBoolean()	B	B	B	B	B	B	B	B
 Examples:System.Boolean Examples.StaticValues::DifferentAddresses()	B	B	B	B	B	B	B	B
 Examples:System.Boolean Examples.StaticValues::SameAddress()	B	B	B	B	B	B	B	B
@@ -453,6 +454,8 @@ Examples:System.Int32 Examples.SpanReferences::Rebind(System.Span`1<T>&)	B	B	B	B
 Examples:System.Int32 Examples.SpanReferences::Sum(System.ReadOnlySpan`1<System.Byte>&)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanReferences::Tail(System.ReadOnlySpan`1<System.Byte>&)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanReferences::Temporary(System.ReadOnlySpan`1<System.Byte>)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.SpanSearch::ReadOnlyIndex(System.ReadOnlySpan`1<System.Byte>,System.Byte)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.SpanSearch::WritableIndex(System.Span`1<System.Byte>,System.Byte)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanTables::Count()	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.StackAllocation::FillAndRead(System.Int32,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.StackAllocation::Length(System.Int32)	A	A	A	A	A	A	A	A

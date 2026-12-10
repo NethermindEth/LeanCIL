@@ -140,6 +140,13 @@ operation uses the closed element width for copies, fills and clears under every
 Both `Array.Fill<T>` overloads bind the method parameter in the open declaration and require
 a primitive or enum element. The range overload also requires two int32 bounds.
 
+The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads
+over `ReadOnlySpan<T>` and `Span<T>`, closed over `byte`, to their exact System.Memory targets.
+`.spanIndexOfAnyExcept` reads the span's whole extent through `SpanView.bytes`, with read
+authority and initialization required for every byte, and pushes the index the .NET method
+(`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
+faults on some spans the runtime searches successfully, but never returns a different index.
+
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
 the method parameters. The closed reference fixes their types. `transferKind?` reads the

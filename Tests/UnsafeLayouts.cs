@@ -171,6 +171,7 @@ RunFixturesConcurrently(
     ("Tests/SpanCopies.cs", "Span copy checks"),
     ("Tests/ViewAccessors.cs", "View accessor checks"),
     ("Tests/BinarySpans.cs", "Endian span checks"),
+    ("Tests/SpanSearch.cs", "Span search checks"),
     ("Tests/AggregateSpans.cs", "Aggregate span checks"),
     ("Tests/SpanConstructors.cs", "Span constructor checks"),
     ("Tests/AggregateSpanFill.cs", "Aggregate fill checks"),
