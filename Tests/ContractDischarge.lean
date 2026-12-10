@@ -4608,6 +4608,27 @@ error: cil_contract_rfl: contract postcondition mismatch
 example : numberBytes (zeroSeq 100000) 8 = numberBytes 1 8 := by
   cil_contract_rfl
 
+set_option maxHeartbeats 2000 in
+/-- `cil_contract_rfl` proves zero-byte `numberBytes`/`List.replicate` equalities for any width
+    without spending the definitional-equality budget. -/
+theorem cil_contract_rfl_zero_buffer_eq_replicate (width : Nat) :
+    numberBytes 0 64 = List.replicate 64 0 ∧
+    numberBytes 0 width = List.replicate width 0 ∧
+    List.replicate 64 0 = numberBytes 0 64 := by
+  refine ⟨?_, ?_, ?_⟩ <;> cil_contract_rfl
+
+#print axioms cil_contract_rfl_zero_buffer_eq_replicate
+
+set_option maxHeartbeats 2000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   numberBytes 1 64
+  expected: List.replicate 64 0
+-/
+#guard_msgs in
+example : numberBytes 1 64 = List.replicate 64 0 := by
+  cil_contract_rfl
+
 /-- Assemble four 64-bit limbs into a 256-bit word (matching consumer `words`). -/
 private def fourWords (w0 w1 w2 w3 : CIL.W64) : BitVec 256 :=
   w3 ++ w2 ++ w1 ++ w0

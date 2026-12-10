@@ -9522,6 +9522,13 @@ elab_rules : tactic
     let stillOpen ← remaining.filterM fun g => return !(← g.isAssigned)
     setGoals stillOpen
 
+/-- Encoding zero yields one zero byte per position. -/
+theorem numberBytes_zero_eq_replicate (width : Nat) :
+    numberBytes 0 width = List.replicate width 0 := by
+  simp [numberBytes, List.map_const']
+
+#print axioms numberBytes_zero_eq_replicate
+
 /-- Close a contract postcondition equality (either `lhs = rhs` directly or `read m r w a = .ok rhs`
     backed by `frameReadback` / `frameReadback_*`) using structural comparison with reducible
     unfolding and ground evaluation. On a mismatch, fails immediately with the first differing
@@ -9537,6 +9544,18 @@ elab_rules : tactic
       | throwError "cil_contract_rfl: expected an equality goal, got{indentExpr target}"
     let lhsC := lhs.consumeMData
     let rhsC := rhs.consumeMData
+    if lhsC.isAppOfArity ``CIL.Safety.numberBytes 2 && rhsC.isAppOf ``List.replicate then
+      let proof := mkApp (mkConst ``numberBytes_zero_eq_replicate) lhsC.appArg!
+      if (← inferType proof) == target then
+        goal.assign proof
+        replaceMainGoal []
+        return
+    if lhsC.isAppOf ``List.replicate && rhsC.isAppOfArity ``CIL.Safety.numberBytes 2 then
+      let proof ← mkEqSymm (mkApp (mkConst ``numberBytes_zero_eq_replicate) rhsC.appArg!)
+      if (← inferType proof) == target then
+        goal.assign proof
+        replaceMainGoal []
+        return
     -- When the goal is a `read ... = .ok expected` obligation and a matching `frameReadback*` is
     -- in scope, compare the derived actual payload against `expected` directly.
     if let some #[tMem, tRef, tWidth, tAlign] := argumentsOf? lhsC ``CIL.Safety.read 4 then
