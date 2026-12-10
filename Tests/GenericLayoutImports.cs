@@ -41,8 +41,10 @@ using System;
 using System.Runtime.Intrinsics.X86;
 namespace TypedFixture;
 internal struct A_Private { public uint Tag; public A_Private(uint tag) { Tag = tag; } }
-public struct Leaf { public ulong Value; }
-public struct Pair { public Leaf Head; }
+public interface IMarker { }
+// Artifact layouts record these interfaces; their published entries carry none.
+public struct Leaf : IMarker { public ulong Value; }
+public struct Pair : IEquatable<Pair> { public Leaf Head; public bool Equals(Pair other) => Head.Value == other.Head.Value; }
 public struct Hidden { public ulong Value; }
 public static class Library
 {
