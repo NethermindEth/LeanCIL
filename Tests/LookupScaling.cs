@@ -2078,7 +2078,7 @@ void PlatformTableCosts()
     string[] relied =
     [
         Definition("System", "Console", ".classType"), Definition("System", "Object", ".objectRoot"),
-        Definition("System", "ValueType", ".valueTypeRoot"), Definition("System", "ValueTuple`2", ".valuePair"),
+        Definition("System", "ValueType", ".valueTypeRoot"), Definition("System", "ValueTuple`2", ".valueTuple 2"),
         Definition("System", "BitConverter", ".byteOrder"), Definition("", "Number", ".enumType 8"),
     ];
     string Table(int size) => $$"""
@@ -2345,7 +2345,7 @@ void ModelTableCosts()
             previous := elapsed
         /-- Repeated DivRem queries against two identical oversized rows. -/
         def timeOversizedTuple (count : Nat) : Nat → IO Nat :=
-          let identity := integerPairIdentity "System.UInt64"
+          let identity := integerTupleIdentity 2 "System.UInt64"
           let row : RawLayout := {
             identity, explicit := false, packing := 0, declaredSize := 0,
             fields := List.replicate count ⟨.unsigned64, none⟩ }
@@ -2356,7 +2356,7 @@ void ModelTableCosts()
             let start <- IO.monoNanosNow
             for i in [:count] do
               let pair := TypeExpr.aggregate identity ((i + trial) % 2)
-              if integerPairResult environment pair .uint64 8 then
+              if integerTupleResult environment pair .uint64 8 2 then
                 throw (IO.userError "DivRem accepted an oversized tuple")
             return (← IO.monoNanosNow) - start
         #eval checkScaling "DivRem oversized tuple queries" 250 timeOversizedTuple

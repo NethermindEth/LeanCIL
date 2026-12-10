@@ -94,7 +94,7 @@ private def HardwareRow.accepts (row : HardwareRow) (slot : HardwareSlot) (metho
     method.parameters == row.parameters.map (fun type => (operand type).1) &&
       method.returnType == (operand row.result).1 &&
       (row.result != .pair || (match method.returnType with
-        | .aggregate identity _ => identity == integerPairIdentity "System.UInt64"
+        | .aggregate identity _ => identity == integerTupleIdentity 2 "System.UInt64"
         | _ => false))
 
 /-- The open signature and external identity distinguish owner and method binders. -/
@@ -117,7 +117,7 @@ private def HardwareRow.binding (row : HardwareRow) (slot : HardwareSlot) : Mode
 private def HardwareRow.model (row : HardwareRow) (slot : HardwareSlot) (reader : CallLayouts)
     (method : MethodRef) : Option RuntimeModel := do
   let argument ← row.argument slot method
-  guard (row.result != .pair || integerPairResult reader method.returnType .uint64 8)
+  guard (row.result != .pair || integerTupleResult reader method.returnType .uint64 8 2)
   return .intrinsic (row.operation argument.1) row.parameters.length
 
 /-- The row selected by the closed types also supplies the external operand check. -/

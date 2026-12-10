@@ -180,7 +180,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             return;
         }
         if (code == Code.Call && RuntimeModels.CallModel(reference, profile) ||
-            code == Code.Newobj && Spans.ConstructorOperation(reference, profile.Architecture)) return;
+            code == Code.Newobj && RuntimeModels.ConstructorModel(reference, profile.Architecture)) return;
         RuntimeModels.ValidateCallScope(reference);
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),
             methods[method], methods);

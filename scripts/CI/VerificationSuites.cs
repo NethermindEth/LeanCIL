@@ -97,7 +97,8 @@ internal static class VerificationSuites
             "exact SIMD call signatures, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile " +
             "rejection and the library of generated runtime comparisons"),
         new("divrem", "Tests/TupleDivision.cs",
-            "X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection"),
+            "X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults " +
+            "and layout rejection"),
         new("fsharp", "Tests/FSharp.cs", "F# arithmetic, branches, calls, references and struct construction"),
         new("constructors", "Tests/Constructors.cs",
             "struct construction, initialized temporaries and constructor faults"),

@@ -365,12 +365,12 @@ The audit follows the exact assembly reference recorded in each forwarding row. 
 image matches its stated digest. Without the required platform image, `object-fields` has
 status `not covered`.
 
-For a selected `System.ValueTuple<T1,T2>` layout, the same option checks
-`value-tuple-field-order`. Supply the defining image or the complete forwarding chain for
-the pair's own System.Runtime reference. The audit checks the two generic parameter slots
-and reads the instance fields in declaration order: `Item1` has type `T1` and `Item2` has
-type `T2`. The object and pair can have different forwarding destinations. A missing pair
-destination leaves this fact uncovered. Runtime byte offsets remain a layout assumption.
+For a selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2,T3>` layout, the same
+option checks `value-tuple-field-order`. Supply the defining image or the complete forwarding
+chain for each tuple's own System.Runtime reference. The audit checks the generic parameter
+slots and reads the instance fields in declaration order: `Item1` has type `T1`, `Item2` has
+type `T2` and `Item3` has type `T3`. The object and each tuple can have different forwarding
+destinations. A missing tuple destination leaves this fact uncovered. Runtime byte offsets remain a layout assumption.
 
 For `platform-type-kinds`, supply the defining assembly and any intervening facades for every
 external type in the extraction's platform table. Lean checks each scoped type's flags, base

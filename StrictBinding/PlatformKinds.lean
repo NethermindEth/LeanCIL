@@ -64,7 +64,7 @@ private def coreBaseNamed (image : PreparedImage) (row : Nat) (expected : List N
   let reference ← checkedTokenOf Table.assemblyRef (scope / 4) .rowOverflow
   coreAssemblyAt image reference 0
 
-/-- The physical declaration determines its ordinary kind and arity. The five distinguished
+/-- The physical declaration determines its ordinary kind and arity. The six distinguished
     System types also require their exact top-level names, publisher and base. -/
 def physicalPlatformKind (image : PreparedImage) (row : Nat) (parts : List (List Nat)) :
     Except AuditError PlatformKind := do
@@ -74,14 +74,15 @@ def physicalPlatformKind (image : PreparedImage) (row : Nat) (parts : List (List
       let special := if name == asciiOf "Object" then some PlatformKind.objectRoot
         else if name == valueTypeName then some .valueTypeRoot
         else if name == enumName then some .enumRoot
-        else if name == valueTuplePairName then some .valuePair
+        else if let some arity := valueTupleArity? name then some (.valueTuple arity)
         else if name == asciiOf "BitConverter" then some .byteOrder
         else none
       if let some role := special then
         unless arity == role.arity do throw (.typeDefMismatch row .kind)
         let valid ← match role with
           | .objectRoot => pure (kind == .classType && (← physicalBase image row) == .none)
-          | .valuePair => pure (kind == .valueType && (← coreBaseNamed image row valueTypeName))
+          | .valueTuple _ =>
+            pure (kind == .valueType && (← coreBaseNamed image row valueTypeName))
           | .enumRoot => pure (kind == .classType && (← coreBaseNamed image row valueTypeName))
           | _ => pure (kind == .classType && (← coreBaseNamed image row (asciiOf "Object")))
         unless valid do throw (.typeDefMismatch row .base)

@@ -243,6 +243,11 @@ theorem primitiveFieldWidth_layout {kind : FieldType} {width : Nat}
 private def alignUp (size alignment : Nat) : Nat :=
   (size + alignment - 1) / alignment * alignment
 
+/-- CoreCLR's instance size of an auto-layout value type whose fields end at `size` on a 64-bit
+    target: the next power of two below the pointer size, otherwise the next multiple of it. -/
+def autoInstanceSize (size : Nat) : Nat :=
+  if size ≤ 2 then size else if size ≤ 4 then 4 else alignUp size 8
+
 /-- Auto layout is admitted only where it coincides with sequential placement. -/
 private def autoSequential (previous : Nat → Option ComputedLayout) (raw : RawLayout) : Bool :=
   !raw.explicit && raw.packing ≤ 0 && raw.declaredSize ≤ 0 &&
@@ -383,7 +388,8 @@ def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
     let (size, alignment, fields) ← layoutFields (placeField previous raw architecture pack)
       raw.fields 0 1 []
     let finalSize := max 1
-      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
+      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat
+        else if raw.auto then autoInstanceSize size else alignUp size alignment)
     if finalSize > 65536 then none else
       return ⟨⟨finalSize, fields⟩, alignment⟩
 /-- Distribute optional sequencing over a field-validation branch. -/
@@ -441,7 +447,8 @@ theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw 
             return (max size (offset + width), max alignment aligned,
               fields ++ [⟨offset, width, aggregate⟩])
     let finalSize := max 1
-      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
+      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat
+        else if raw.auto then autoInstanceSize size else alignUp size alignment)
     if finalSize > 65536 then none else
       return ⟨⟨finalSize, fields⟩, alignment⟩ := by
   simp only [computeLayout, layoutFields_eq_fold, List.reverse_nil, placeField_append]

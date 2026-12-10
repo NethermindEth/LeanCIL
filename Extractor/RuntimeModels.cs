@@ -116,7 +116,7 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2";
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.ValueTuple`3";
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -145,6 +145,10 @@ internal static class RuntimeModels
         reference.ReturnType.MetadataType == MetadataType.Void &&
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>A modelled <c>newobj</c>: a span constructor or a value tuple's item-wise constructor.</summary>
+    internal static bool ConstructorModel(MethodReference reference, string architecture) =>
+        Spans.ConstructorOperation(reference, architecture) || ValueTuples.Constructor(reference, architecture);
 
     /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
