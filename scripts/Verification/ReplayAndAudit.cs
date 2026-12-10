@@ -405,7 +405,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .. identity is null ? Array.Empty<string>() : ["--assembly", identity]];
 
     sealed record GeneratedExtraction(string Assembly, string Entry, string Output, string Profile = "scalar",
-        string[]? InitializedTypes = null, string[]? TypeArguments = null);
+        string[]? InitializedTypes = null, string[]? TypeArguments = null, string[]? Imports = null);
 
     // Share immutable assembly bytes and signature validation, retaining fresh modules per request
     // and the extractor's final check that every assembly, symbol and profile input is unchanged.
@@ -419,7 +419,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             {
                 assembly = request.Assembly, identity, entry = request.Entry, output = request.Output,
                 profile = request.Profile, initializedTypes = request.InitializedTypes,
-                typeArguments = request.TypeArguments
+                typeArguments = request.TypeArguments, imports = request.Imports
             })));
             Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]);
         }
@@ -885,14 +885,30 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         string? acceptedVia = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? sourceBundleDigest = null);
+        string? sourceBundleDigest = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        AssumedContract[]? assumedContracts = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? deploymentObligation = null);
 
-    static DeploymentDependency[] DeploymentDependencies(JsonElement identity) =>
-        identity.TryGetProperty("importGraph", out JsonElement graph) ? graph.EnumerateArray().Select(node =>
-            new DeploymentDependency(node.GetProperty("assemblyIdentity").GetString()!,
+    // A node whose exports the caller relies on without proof is accepted via assumption, wherever it sits.
+    static DeploymentDependency[] DeploymentDependencies(JsonElement identity)
+    {
+        AssumedContract[] assumed = AssumedContracts(identity);
+        return identity.TryGetProperty("importGraph", out JsonElement graph) ? graph.EnumerateArray().Select(node =>
+        {
+            string assembly = node.GetProperty("assemblyIdentity").GetString()!;
+            AssumedContract[] own = [.. assumed.Where(item => item.AssemblyIdentity == assembly)];
+            return new DeploymentDependency(assembly,
                 node.GetProperty("implementationSha256").GetString()!, node.GetProperty("interfaceDigest").GetString()!,
                 node.GetProperty("dependencies").EnumerateArray().Select(dependency => dependency.GetProperty("assemblyIdentity").GetString()!).ToArray(),
-                node.GetProperty("dependencies").GetArrayLength() > 0)).ToArray() : [];
+                node.GetProperty("dependencies").GetArrayLength() > 0,
+                own.Length == 0 ? null : AssumedImport, assumedContracts: own.Length == 0 ? null : own,
+                deploymentObligation: own.Length == 0 ? null : AssumedImportObligation.TrimEnd());
+        }).ToArray() : [];
+    }
 
     static bool ReferenceOnlyImports(ExtractionIdentity extraction) =>
         extraction.Imports.Any(import => import.GetProperty("isReferenceAssembly").GetBoolean()) ||
@@ -928,29 +944,57 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.
+    // An assumed import carries the publisher's stated assumption in place of a theorem and statement.
     sealed record PublishedImport(int slot, string identity, string profile, string implementationSha256,
-        string interfaceDigest, string acceptedVia, string certificationTheorem, string certificationStatement,
-        string certificationStatementDigest, JsonElement staticIdentities, string deploymentObligation,
+        string interfaceDigest, string acceptedVia, string? certificationTheorem, string? certificationStatement,
+        string? certificationStatementDigest, JsonElement staticIdentities, string deploymentObligation,
         string? sidecarSha256 = null, bool certificationAuthenticated = false, string? sourceBundleDigest = null,
         JsonElement? typedSignature = null, JsonElement? layouts = null, string[]? typeArguments = null,
-        JsonElement[]? initializationAssumptions = null);
+        JsonElement[]? initializationAssumptions = null, string? assumption = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        AssumedContract[]? assumedContracts = null);
+
+    const string AssumedImport = "assumption";
+    const string AssumedImportObligation = "No proof covers an assumed contract this import relies on; its " +
+        "publisher's stated assumption is the only evidence that the implementation meets it. ";
 
     static PublishedImport[] PublishedImports(JsonElement extraction) => extraction.TryGetProperty("imports", out JsonElement imports)
         ? imports.EnumerateArray().Select(import => new PublishedImport(import.GetProperty("slot").GetInt32(),
             import.GetProperty("identity").GetString()!, import.GetProperty("profile").GetString()!,
             import.GetProperty("implementationSha256").GetString()!, import.GetProperty("interfaceDigest").GetString()!,
-            "published-certification", import.GetProperty("certificationTheorem").GetString()!,
-            import.GetProperty("certificationStatement").GetString()!, import.GetProperty("certificationStatementDigest").GetString()!,
+            ImportedAssumedContracts(import).Length == 0 ? "published-certification" : AssumedImport,
+            import.GetProperty("certificationTheorem").GetString(),
+            import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
+            (ImportedAssumedContracts(import).Length == 0 ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
             "Published interface sources execute code with verifier permissions during compilation.",
+            assumption: ImportAssumption(import),
+            assumedContracts: ImportedAssumedContracts(import) is { Length: > 0 } assumed ? assumed : null,
             sidecarSha256: import.GetProperty("sidecarSha256").GetString()!,
             typedSignature: import.TryGetProperty("typedSignature", out JsonElement typed) ? typed : null,
             layouts: import.TryGetProperty("publishedLayouts", out JsonElement layouts) ? layouts : null,
             typeArguments: import.TryGetProperty("typeArguments", out JsonElement arguments) ? arguments.Deserialize<string[]>() : null,
             initializationAssumptions: InitializationAssumptions(import))).ToArray()
         : [];
+
+    /// <summary>The assumed contracts `import` relies on: its own, if assumed, and those its export names.</summary>
+    static AssumedContract[] ImportedAssumedContracts(JsonElement import) =>
+        import.TryGetProperty("assumedContracts", out JsonElement assumed)
+            ? assumed.Deserialize<AssumedContract[]>() ?? [] : [];
+
+    /// <summary>Every assumed contract the extraction's imports rely on, anywhere in its import graph.</summary>
+    static AssumedContract[]? AssumedContractsOrNull(JsonElement extraction) =>
+        AssumedContracts(extraction) is { Length: > 0 } assumed ? assumed : null;
+
+    static AssumedContract[] AssumedContracts(JsonElement extraction) =>
+        extraction.TryGetProperty("imports", out JsonElement imports)
+            ? AssumedContract.Ordered(imports.EnumerateArray().SelectMany(ImportedAssumedContracts)) : [];
+
+    static string? ImportAssumption(JsonElement import) =>
+        import.TryGetProperty("certificationAssumption", out JsonElement assumption) ? assumption.GetString() : null;
 
     static bool HasContractImports(ExtractionIdentity extraction) =>
         extraction.Sources.ContainsKey("ExtractedImports") == (extraction.Imports.Length > 0) ? extraction.Imports.Length > 0
@@ -983,4 +1027,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             ".Holds _root_." + import.GetProperty("contractConstant").GetString() + " linked " +
             (extraction.GetProperty("methods").GetArrayLength() + import.GetProperty("slot").GetInt32())).ToArray() : [];
 
+}
+
+/// <summary>An export, named by assembly and identity, whose contract its publisher assumed without proof.</summary>
+sealed record AssumedContract(
+    [property: System.Text.Json.Serialization.JsonPropertyName("assemblyIdentity")] string AssemblyIdentity,
+    [property: System.Text.Json.Serialization.JsonPropertyName("identity")] string Identity,
+    [property: System.Text.Json.Serialization.JsonPropertyName("assumption")] string Assumption)
+{
+    internal static AssumedContract[] Ordered(IEnumerable<AssumedContract> contracts) => [.. contracts.Distinct()
+        .OrderBy(item => item.AssemblyIdentity, StringComparer.Ordinal)
+        .ThenBy(item => item.Identity, StringComparer.Ordinal)];
 }
