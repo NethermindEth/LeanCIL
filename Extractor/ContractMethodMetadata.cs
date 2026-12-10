@@ -370,6 +370,8 @@ internal static class ContractMethodMetadata
         {
             GenericParameter parameter => (parameter.Type == GenericParameterType.Method ? "method:" : "type:") + parameter.Position,
             ByReferenceType reference => "byref:" + Part(OpenType(reference.ElementType)),
+            GenericInstanceType span when PrimitiveSpan(span) is not null =>
+                "span:" + Part(span.ElementType.FullName) + Part(OpenType(span.GenericArguments[0])),
             TypeSpecification => throw new InvalidDataException("Unsupported imported signature type: " + type.FullName),
             _ => "atom:" + Part(LayoutEvidence.Scope(type)) + Part(type.FullName) + (type.IsValueType ? "v" : "r")
         };
