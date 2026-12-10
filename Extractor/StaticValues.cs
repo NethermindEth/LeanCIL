@@ -69,15 +69,23 @@ internal static partial class StaticValues
     internal static FieldDefinition Field(FieldReference reference, ModuleDefinition module, string architecture = "scalar")
     {
         FieldDefinition? field = reference.Resolve();
-        if (field is null || reference.DeclaringType.Scope != module || reference.DeclaringType is TypeSpecification ||
-            field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
+        ModuleDefinition? home = reference.DeclaringType.Scope == module ? module :
+            PinnedAssemblies.Active?.ModuleOf(reference.DeclaringType);
+        if (field is null || home is null || reference.DeclaringType is TypeSpecification ||
+            field.Module != home || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
-            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly static readonly integer, enum or reference-free struct fields are loaded.");
-        RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only static " +
+                "readonly integer, enum or reference-free struct fields of pinned assemblies are loaded.");
+        RuntimeModels.ValidateTypeIdentity(field.FieldType, home, architecture);
         _ = Width(field, architecture);
         return field;
     }
+
+    /// <summary>The name reports give a loaded field: its full name, qualified by its assembly's simple name
+    /// when a pinned reference declares it.</summary>
+    internal static string DisplayName(FieldDefinition field, ModuleDefinition selected) =>
+        field.Module == selected ? field.FullName : $"{field.FullName}, {field.Module.Assembly.Name.Name}";
 
     internal static Value Resolve(FieldReference reference, ModuleDefinition module, string architecture = "scalar") =>
         new Context(module).Resolve(reference, architecture);

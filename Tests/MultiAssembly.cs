@@ -59,6 +59,13 @@ public struct GenericOn<T> : IFlag where T : unmanaged { public static bool IsAc
 public struct GenericPlain<T> : IScale where T : unmanaged { }
 // Last, so its constructor does not renumber the methods before it, whose tokens the strict audit cases name.
 public sealed class Marker { }
+public static class Limits
+{
+    public static readonly ulong Cap = 16777216;
+    public static readonly ulong Seed = Echo(42);
+    static ulong Echo(ulong x) => x;
+    public static ulong Clamp(ulong x) => x < Cap ? x : Cap;
+}
 """;
 
 string Library(string name, string step, string properties = "") =>
@@ -113,6 +120,12 @@ public struct Counter
         cell.Value = x;
         return Mix.Step(cell.Value);
     }
+}
+public static class LimitReader
+{
+    public static ulong Capped(ulong x) => x < Limits.Cap ? x : Limits.Cap;
+    public static ulong Seed() => Limits.Seed;
+    public static ulong Clamped(ulong x) => Limits.Clamp(x);
 }
 """);
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
@@ -259,6 +272,28 @@ Decided(("RunAppGenericOff", false), ("RunGenericOn", true));
 Proved("ScaledGenericPlain", "MultiFixture.Application::ScaledGenericPlain(ulong)",
     "Tests/MultiAssembly/Scaled.lean", referencedBody: true);
 
+// Static readonly values and static constructors of Lib types, under initialization assumptions named
+// `Namespace.Type, Assembly`: App loads Lib's literal and helper-initialized fields, and Lib loads its own.
+string[] limits = ["--assume-initialized", "MultiFixture.Limits, " + libName];
+Proved("Capped", "MultiFixture.LimitReader::Capped(ulong)", "Tests/MultiAssembly/Capped.lean",
+    referencedBody: false, limits);
+Proved("Seed", "MultiFixture.LimitReader::Seed()", "Tests/MultiAssembly/Seed.lean",
+    referencedBody: true, limits);
+Proved("Clamped", "MultiFixture.LimitReader::Clamped(ulong)", "Tests/MultiAssembly/Capped.lean",
+    referencedBody: true, limits);
+Proved("Seeded", "MultiFixture.Application::Seeded(ulong)", "Tests/MultiAssembly/Seeded.lean",
+    referencedBody: true, "--assume-initialized", "MultiFixture.Seeded, " + libName);
+JsonElement limitsIdentity = JsonSerializer.Deserialize<JsonElement>(
+    File.ReadAllText(Path.Combine(Artifact("Clamped"), "identity.json")));
+string recordedLimits = limitsIdentity.GetProperty("initializationAssumptions").ToString() + "\n" +
+    limitsIdentity.GetProperty("staticValues").ToString();
+if (!recordedLimits.Contains($"\"{libName}, Version=", StringComparison.Ordinal) ||
+    !recordedLimits.Contains("\"MultiFixture.Limits\"", StringComparison.Ordinal) ||
+    !recordedLimits.Contains($"\"System.UInt64 MultiFixture.Limits::Cap, {libName}\"", StringComparison.Ordinal))
+    throw new InvalidOperationException("A referenced initialization assumption is not scoped to its assembly:\n" +
+        recordedLimits);
+Console.WriteLine("PASS a referenced type's initialization assumption and static value name its pinned assembly");
+
 // Compile the caller against the original facade, then supply the facade that forwards the type.
 (string Caller, string[] References) ProveForwardedCall()
 {
@@ -335,8 +370,14 @@ RejectedExtract("duplicate reference", "Duplicate pinned assembly identity", dir
 RejectedExtract("version mismatch", "Pinned assembly does not match its reference", direct, Reference(versioned));
 RejectedExtract("platform reference", "Platform assemblies are runtime models",
     direct, [.. Reference(lib), .. Reference(typeof(object).Assembly.Location)]);
-RejectedExtract("referenced static initialiser", "Unsupported static initialisation in a referenced assembly",
+RejectedExtract("referenced static initialiser",
+    $"pass --assume-initialized \"MultiFixture.Seeded, {libName}\"",
     "MultiFixture.Application::Seeded(ulong)", Reference(lib));
+RejectedExtract("referenced static value", $"requires --assume-initialized \"MultiFixture.Limits, {libName}\"",
+    "MultiFixture.LimitReader::Capped(ulong)", Reference(lib));
+// A referenced type is named with its assembly; the bare name could be any pinned assembly's type.
+RejectedExtract("unqualified referenced initialization", "Initialization assumption must name a type",
+    "MultiFixture.LimitReader::Capped(ulong)", [.. Reference(lib), "--assume-initialized", "MultiFixture.Limits"]);
 RejectedExtract("unpinned entry type argument", "no single pinned --reference assembly",
     "MultiFixture.Application::Size(ulong)", "--type-argument", "MultiFixture.Cell, Other");
 // An interface of an unpinned assembly could hide a more specific body, so the default is not selected.
