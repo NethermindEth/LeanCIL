@@ -433,7 +433,8 @@ internal sealed class DeepCheckInputs
     }
 
     /// <summary>The admitted platform value tuples, whose fields deep verification checks.</summary>
-    static readonly string[] TupleNames = ["ValueTuple`2", "ValueTuple`3"];
+    // A property rather than a static field, so the type keeps no static constructor and stays self-admitted.
+    static string[] TupleNames => ["ValueTuple`2", "ValueTuple`3"];
 
     /// <summary>The first declared instance field that disagrees with a tuple's names or FIELD VAR signatures.
     /// The diagnostic accompanies a kernel rejection and plays no part in accepting the image.</summary>
