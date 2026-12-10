@@ -1504,44 +1504,44 @@ theorem forall_mem_cons {α : Type _} {p : α → Prop} {a : α} {l : List α}
 /-- Default recursion depth for `checkEqBounded` structural equality checks. -/
 private def checkEqDefaultDepth : Nat := 24
 
-/-- Raw heartbeat cap (100 user heartbeats) for the outermost `.default` `isDefEq` check in
-    `checkEqBounded`, keeping mismatched `BitVec.append` / `numberBytes` goals fast-failing. -/
+/-- Raw heartbeat cap (100 user heartbeats) for bounded `.default` `isDefEq` checks in
+    `checkEqBounded`, keeping mismatched `BitVec.append` / `numberBytes` and expensive closed
+    payload comparisons fast-failing. -/
 private def checkEqDefEqHeartbeats : Nat := 100000
 
 open Lean Meta in
 /-- Structural equality check that avoids `.default` `whnf` blowup on mismatched `BitVec.append` /
     `words` / `numberBytes` terms: checks pointer equality, `.reducible` `isDefEq`, a bounded
-    `.default` `isDefEq` at the outermost call (catching definitional equalities like unused
-    wrapper arguments or `x + 0 = x`), `.default` `isDefEq` on closed ground subterms
-    (`!hasFVar`), and recurses across matching head applications to pinpoint the first differing
-    non-proof subterm (`some (actual, expected)`). Returns `none` when both sides match. -/
+    `.default` `isDefEq` at the outermost call and on closed ground subterms (`!hasFVar`), and
+    recurses across matching head applications to pinpoint the first differing non-proof subterm
+    (`some (actual, expected)`). Returns `none` when both sides match. -/
 private partial def checkEqBounded (lhs rhs : Expr) (depth : Nat := checkEqDefaultDepth) :
     MetaM (Option (Expr × Expr)) := do
   let lhs := lhs.consumeMData
   let rhs := rhs.consumeMData
   if lhs == rhs then return none
   if ← withReducible (withNewMCtxDepth (isDefEq lhs rhs)) then return none
-  if depth == checkEqDefaultDepth then
+  let boundedDefEq (l r : Expr) : MetaM Bool := do
     let saved ← saveState
-    let same ← tryCatchRuntimeEx
+    tryCatchRuntimeEx
       (withTheReader Core.Context (fun ctx => { ctx with
         maxHeartbeats :=
           if ctx.maxHeartbeats == 0 then checkEqDefEqHeartbeats
           else min ctx.maxHeartbeats checkEqDefEqHeartbeats }) do
-        Core.withCurrHeartbeats <| withNewMCtxDepth (isDefEq lhs rhs))
+        Core.withCurrHeartbeats <| withNewMCtxDepth (isDefEq l r))
       (fun _ => do
         saved.restore
         pure false)
-    if same then return none
-  if !lhs.hasFVar && !rhs.hasFVar && !lhs.hasMVar && !rhs.hasMVar then
-    if ← withNewMCtxDepth (isDefEq lhs rhs) then return none
-    return some (lhs, rhs)
+  let closed := !lhs.hasFVar && !rhs.hasFVar && !lhs.hasMVar && !rhs.hasMVar
+  if depth == checkEqDefaultDepth || closed then
+    if ← boundedDefEq lhs rhs then return none
+    if closed then return some (lhs, rhs)
   if depth == 0 then return some (lhs, rhs)
   let lhsW := (← withReducible (whnf lhs)).consumeMData
   let rhsW := (← withReducible (whnf rhs)).consumeMData
   if lhsW == rhsW then return none
   if !lhsW.hasFVar && !rhsW.hasFVar && !lhsW.hasMVar && !rhsW.hasMVar then
-    if ← withNewMCtxDepth (isDefEq lhsW rhsW) then return none
+    if ← boundedDefEq lhsW rhsW then return none
     return some (lhsW, rhsW)
   let fnL := lhsW.getAppFn.consumeMData
   let fnR := rhsW.getAppFn.consumeMData

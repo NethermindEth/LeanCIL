@@ -4546,6 +4546,41 @@ theorem propTypeMayHaveHead_scans_shared_and_dag_linearly : True := by
 
 #print axioms propTypeMayHaveHead_scans_shared_and_dag_linearly
 
+set_option maxHeartbeats 20000 in
+/-- `extractByHeadFromProof` visits each shared proposition once on diamond `And` DAGs, returning
+    a single proof at depths 8, 12, 15, and 30 instead of exponentially many. -/
+theorem extractByHeadFromProof_visits_shared_diamond_once (m : Memory)
+    (wf : m.WellFormed) : True := by
+  have _ := wf
+  run_tac do
+    let lctx ← Lean.getLCtx
+    let some wfDecl := lctx.findFromUserName? `wf
+      | throwError "expected wf in local context"
+    let andConst := Lean.mkConst ``And
+    let introConst := Lean.mkConst ``And.intro
+    for depth in [8, 12, 15, 30] do
+      let mut leftTy := wfDecl.type
+      let mut leftPrf := wfDecl.toExpr
+      let mut rightTy := Lean.mkConst ``True
+      let mut rightPrf := Lean.mkConst ``True.intro
+      for _ in [:depth] do
+        let nextLTy := Lean.mkApp2 andConst leftTy rightTy
+        let nextLPrf := Lean.mkApp4 introConst leftTy rightTy leftPrf rightPrf
+        let nextRTy := Lean.mkApp2 andConst rightTy leftTy
+        let nextRPrf := Lean.mkApp4 introConst rightTy leftTy rightPrf leftPrf
+        leftTy := nextLTy
+        leftPrf := nextLPrf
+        rightTy := nextRTy
+        rightPrf := nextRPrf
+      let diamondTy := Lean.mkApp2 andConst leftTy rightTy
+      let diamondPrf := Lean.mkApp4 introConst leftTy rightTy leftPrf rightPrf
+      let found ← CIL.Safety.extractByHeadFromProof diamondPrf diamondTy #[``Memory.WellFormed]
+      if found.size != 1 then
+        throwError "expected 1 proof at depth {depth}, got {found.size}"
+  trivial
+
+#print axioms extractByHeadFromProof_visits_shared_diamond_once
+
 /-- Ordinary definition that ignores its second argument. -/
 private def blockBytes (x : Nat) (_tag : Bool) : List (BitVec 8) :=
   numberBytes x 8
@@ -4557,6 +4592,21 @@ theorem cil_contract_rfl_ignores_unused_arg_and_reduces_defeq (x : Nat) (xs : Li
   refine ⟨?_, ?_, ?_⟩ <;> cil_contract_rfl
 
 #print axioms cil_contract_rfl_ignores_unused_arg_and_reduces_defeq
+
+/-- Slowly reducing closed recursive function for bounded closed-term mismatch tests. -/
+private def zeroSeq : Nat → Nat
+  | 0 => 0
+  | n + 1 => zeroSeq n
+
+set_option maxHeartbeats 2000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   numberBytes (zeroSeq 100000) 8
+  expected: numberBytes 1 8
+-/
+#guard_msgs in
+example : numberBytes (zeroSeq 100000) 8 = numberBytes 1 8 := by
+  cil_contract_rfl
 
 /-- Assemble four 64-bit limbs into a 256-bit word (matching consumer `words`). -/
 private def fourWords (w0 w1 w2 w3 : CIL.W64) : BitVec 256 :=

@@ -690,50 +690,61 @@ def propTypeMayHaveHead (env : Environment) (type : Expr) (targetHeads : Array N
 open Lean Meta in
 /-- Extract every sub-proof from `proof : type` whose type has a head (or equality LHS head) in
     `targetHeads`, traversing `And`, consumer structures, and non-CIL `Prop` definitions such as
-    `CallingConditions`. Gated by `propTypeMayHaveHead` so unrelated hypotheses cost O(1). -/
+    `CallingConditions`. Gated by `propTypeMayHaveHead` so unrelated hypotheses cost O(1), and
+    tracks visited `(expr, fuel)` pairs so shared `And` DAGs yield each proposition once. -/
 partial def extractByHeadFromProof (proof type : Expr) (targetHeads : Array Name)
     (fuel : Nat := 3) : MetaM (Array (Name × Expr × Expr)) := do
-  let env ← getEnv
-  unless propTypeMayHaveHead env type targetHeads fuel do return #[]
-  let clean := type.consumeMData
-  let some head := clean.getAppFn.constName? | return #[]
-  if targetHeads.contains head then
-    return #[(head, proof, clean)]
-  if head == ``Eq && clean.getAppNumArgs == 3 then
-    if let some lhsHead := clean.getAppArgs[1]!.consumeMData.getAppFn.constName? then
-      if targetHeads.contains lhsHead then
-        return #[(lhsHead, proof, clean)]
+  unless propTypeMayHaveHead (← getEnv) type targetHeads fuel do return #[]
+  go proof type fuel |>.run' {}
+where
+  go (proof type : Expr) (fuel : Nat) :
+      StateRefT (Std.HashSet (Expr × Nat)) MetaM (Array (Name × Expr × Expr)) := do
+    let clean := type.consumeMData
+    let key := (clean, fuel)
+    if (← get).contains key then return #[]
+    modify (·.insert key)
+    let env ← getEnv
+    unless propTypeMayHaveHead env clean targetHeads fuel do return #[]
+    let some head := clean.getAppFn.constName? | return #[]
+    if targetHeads.contains head then
+      return #[(head, proof, clean)]
+    if head == ``Eq && clean.getAppNumArgs == 3 then
+      if let some lhsHead := clean.getAppArgs[1]!.consumeMData.getAppFn.constName? then
+        if targetHeads.contains lhsHead then
+          return #[(lhsHead, proof, clean)]
+      return #[]
+    if head == ``And && clean.getAppNumArgs == 2 then
+      let lhs := clean.getAppArgs[0]!
+      let rhs := clean.getAppArgs[1]!
+      let mut out : Array (Name × Expr × Expr) := #[]
+      if !(← get).contains (lhs.consumeMData, fuel) &&
+          propTypeMayHaveHead env lhs targetHeads fuel then
+        let leftP := mkApp3 (mkConst ``And.left) lhs rhs proof
+        out := out ++ (← go leftP lhs fuel)
+      if lhs != rhs && !(← get).contains (rhs.consumeMData, fuel) &&
+          propTypeMayHaveHead env rhs targetHeads fuel then
+        let rightP := mkApp3 (mkConst ``And.right) lhs rhs proof
+        out := out ++ (← go rightP rhs fuel)
+      return out
+    if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
+      return #[]
+    let structFields := findStructFieldsByHeads env head targetHeads
+    if !structFields.isEmpty then
+      let mut out : Array (Name × Expr × Expr) := #[]
+      for fieldName in structFields do
+        try
+          let proj ← mkProjection proof fieldName
+          let pType := (← instantiateMVars (← inferType proj)).consumeMData
+          out := out ++ (← go proj pType fuel)
+        catch _ => pure ()
+      return out
+    if fuel > 0 then
+      if let some (.defnInfo _) := env.find? head then
+        if let some unfolded ← unfoldDefinition? clean then
+          let unfolded := unfolded.headBeta.consumeMData
+          let typedProof := mkApp2 (mkConst ``id [Level.zero]) unfolded proof
+          return ← go typedProof unfolded (fuel - 1)
     return #[]
-  if head == ``And && clean.getAppNumArgs == 2 then
-    let lhs := clean.getAppArgs[0]!
-    let rhs := clean.getAppArgs[1]!
-    let mut out : Array (Name × Expr × Expr) := #[]
-    if propTypeMayHaveHead env lhs targetHeads fuel then
-      let leftP := mkApp3 (mkConst ``And.left) lhs rhs proof
-      out := out ++ (← extractByHeadFromProof leftP lhs targetHeads fuel)
-    if lhs != rhs && propTypeMayHaveHead env rhs targetHeads fuel then
-      let rightP := mkApp3 (mkConst ``And.right) lhs rhs proof
-      out := out ++ (← extractByHeadFromProof rightP rhs targetHeads fuel)
-    return out
-  if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
-    return #[]
-  let structFields := findStructFieldsByHeads env head targetHeads
-  if !structFields.isEmpty then
-    let mut out : Array (Name × Expr × Expr) := #[]
-    for fieldName in structFields do
-      try
-        let proj ← mkProjection proof fieldName
-        let pType := (← instantiateMVars (← inferType proj)).consumeMData
-        out := out ++ (← extractByHeadFromProof proj pType targetHeads fuel)
-      catch _ => pure ()
-    return out
-  if fuel > 0 then
-    if let some (.defnInfo _) := env.find? head then
-      if let some unfolded ← unfoldDefinition? clean then
-        let unfolded := unfolded.headBeta.consumeMData
-        let typedProof := mkApp2 (mkConst ``id [Level.zero]) unfolded proof
-        return ← extractByHeadFromProof typedProof unfolded targetHeads (fuel - 1)
-  return #[]
 
 open Lean in
 /-- Registry of `@[cil_input_below]` transport lemmas indexed by the head constant of their

@@ -651,11 +651,12 @@ if (logInfoVerify.Code != 0 || logInfoCheck.Code != 0 || logInfoBatch.Code != 1 
     logInfoBatchRequests is not { Count: 2 } ||
     logInfoBatchRequests[0]!["status"]!.GetValue<string>() != "verified" ||
     logInfoBatchRequests[1]!["status"]!.GetValue<string>() != "failed" ||
-    logInfoBatchRequests[1]!["report"]!["failures"]?[0]?["kind"]?.GetValue<string>() == "process-init-failed" ||
+    logInfoBatchRequests[1]?["report"]?["failures"]?[0]?["kind"]?.GetValue<string>()
+        is null or "process-init-failed" ||
     logInfoCheckRequests is not { Count: 2 } ||
     logInfoCheckRequests[0]!["status"]!.GetValue<string>() != "checked" ||
     logInfoCheckRequests[1]!["status"]!.GetValue<string>() != "failed" ||
-    logInfoCheckRequests[1]!["report"]!["failures"]?[0]?["kind"]?.GetValue<string>() == "process-init-failed")
+    logInfoCheckRequests[1]?["failure"]?["kind"]?.GetValue<string>() is null or "process-init-failed")
     throw new InvalidOperationException(
         "Multiline Lean.logInfo ending in 3221225794 falsely failed a successful consumer proof: " +
         logInfoBatch.Output + "\n" + logInfoCheckBatch.Output);
