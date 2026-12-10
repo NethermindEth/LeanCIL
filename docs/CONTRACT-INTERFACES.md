@@ -254,8 +254,10 @@ rejected; run `leancil extract` again.
 A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or
 `[LibraryImport]` function, has no IL that an implementation proof could cover. Its publisher can
 [export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-methods):
-the certification record carries `assumption`, the publisher's statement of why the contract is
-trusted, and no `theorem`, `statement` or `statementDigest`.
+the export and its certification records both carry `assumption`, the publisher's statement of why
+the contract is trusted, and the certification has no `theorem`, `statement` or `statementDigest`.
+The interface digest covers the export's `assumption`, so the caller's pinned digest fixes whether
+each export is assumed: a certification whose `assumption` differs from its export's is rejected.
 
 An assumed certification records no static identities, and its export has no initialization
 assumptions. On import it passes every metadata, signature, visibility, profile, implementation
@@ -264,13 +266,21 @@ implementation DLL, and the selected method, or a method of its own module that 
 transitively, must be a P/Invoke; a managed method cannot be assumed. Only the validation of the
 implementation body, which stops at the P/Invoke, is skipped.
 
+A proved export whose extraction imports an assumed contract, directly or through its own imports,
+lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under
+the interface digest. Importing that export validates its implementation against its own imports
+and rejects it when they rely on an assumed contract the list does not name.
+
 The caller theorem keeps the conditional `HoldsGiven ... ImportsHold` form, so the assumed contract
-is a hypothesis of the caller's result exactly as a published one is. `verified.json` lists the
-import with `acceptedVia` set to `assumption` and the stated `assumption`, and no certification
-theorem or statement. Its deployment obligation and the CLI output state that no proof covers the
-implementation. Forced full verification rejects an assumed import. Like other certification text,
-the assumption lies outside every pinned digest, so a sidecar can replace a proved certification by
-an assumed one under the same interface digest; the report names which one was accepted.
+is a hypothesis of the caller's result exactly as a published one is. `verified.json` lists every
+assumed contract the caller relies on, anywhere in its import graph, in top-level
+`assumedContracts`. Each import that reaches one has `acceptedVia` set to `assumption`, its
+`assumedContracts`, and a deployment obligation stating that no proof covers it; a directly assumed
+import also carries its `assumption` and no certification theorem or statement. Each
+`contractDependencies` node whose exports are assumed has `acceptedVia` set to `assumption`, its
+`assumedContracts` and `deploymentObligation`. The CLI prints `Verified assuming unproved
+contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
+verification rejects an import that is assumed or relies on an assumed contract.
 
 ## Transitive imports
 

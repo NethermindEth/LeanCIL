@@ -389,7 +389,9 @@ partial class Program
                 {
                     identitySha256 = identities[i].ToString(),
                     assemblySha256 = Sha(requests[i].Assembly), inputs = before[i], imports = PublishedImports(current),
-                    contractImports = ContractImportAssumptions(current), contractDependencies = DeploymentDependencies(current)
+                    contractImports = ContractImportAssumptions(current),
+                    contractDependencies = DeploymentDependencies(current),
+                    assumedContracts = AssumedContractsOrNull(current)
                 };
                 outcomes[i].Detail = null;
                 if (last[locations[i]] == i)
@@ -1317,7 +1319,7 @@ partial class Program
                     compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,
                     initializationAssumptions: InitializationAssumptions(extraction),
                     statementIdentity: requests[i].Statement is null ? null : Identity(audits[i].Proof),
-                    refutation: audits[i].Refutation);
+                    refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction));
                 var receipt = Path.Combine(session, "certified-result-" + i);
                 Directory.CreateDirectory(receipt);
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));

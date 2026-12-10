@@ -1482,10 +1482,13 @@ obligation. CLI output prints the certification as an unauthenticated sidecar
 record with its sidecar SHA-256, and the obligation. The caller theorem is
 conditional on those imported contracts.
 
-An import of an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts) has `acceptedVia`
-set to `assumption` and carries the publisher's `assumption` in place of the certification
-theorem, statement and digest, which are `null`. CLI output prints it as a stated assumption with
-no proof.
+An import that relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts),
+directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to `assumption`
+and lists them in `assumedContracts`; a directly assumed import carries the publisher's
+`assumption` in place of the certification theorem, statement and digest, which are `null`.
+`verified.json` lists every assumed contract in top-level `assumedContracts`, and the assumed
+`contractDependencies` nodes say so too. CLI output starts `Verified assuming unproved contracts`
+and prints each assumption, and `--format json` adds `assumedContracts` beside `result`.
 
 `--force-full-verify` freshly checks the selected library implementations and discharges those
 imports in a concrete linked CIL theorem; `--full-artifact Lib=directory`, repeatable, selects a

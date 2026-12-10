@@ -30,7 +30,7 @@ Run one partition with `dotnet run --file scripts/Test.cs -- --suite NAME`:
 | `exportsderived` | Standalone derived public contracts: `Holds.weaken` exports, sidecar-only callers, refuted weakenings |
 | `exportsinitialized` | A static-readonly struct library exports a named initialization premise; its caller retains the scoped premise, malformed descriptors reject, and full verification is unavailable |
 | `exportsprofiles` | One family theorem across three profiles, independent full composition, outcome families and scoped initialization premises; disagreeing flags, unequal programs, malformed selections, forged audit declarations and compiled-reference mutation reject |
-| `exportsassumed` | DllImport and LibraryImport callers export assumed contracts with no theorem; a caller verifies conditionally on them directly and through a gate and its report names the assumption; a managed body, a proof artifact, a source bundle, assumed statics, a theorem beside an assumption, a proved native body and full verification reject |
+| `exportsassumed` | DllImport and LibraryImport callers export assumed contracts with no theorem; a caller verifies assuming them directly and through a gate (`verified-assuming`), and through a proved export that pins the assumption, and each report names it; a managed body, a proof artifact, a source bundle, assumed statics, a theorem beside an assumption, a certification that disagrees with its pinned export, a proved export that omits its assumed dependency, a proved native body and full verification reject |
 
 [ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs) registers the 14 partitions
 and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.

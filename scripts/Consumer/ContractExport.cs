@@ -9,7 +9,7 @@ partial class Program
         bool Conditional, ContractDependency[] Dependencies, InterfaceModule[] ImportedInterfaces,
         StaticIdentityRecord[] StaticIdentities, string DefinitionSignature, string[] TypeArguments,
         ContractMethodSignature TypedSignature, ContractLayout[] Layouts, string ComputedLayouts, int[] LayoutIndices,
-        InitializationAssumption[] InitializationAssumptions);
+        InitializationAssumption[] InitializationAssumptions, AssumedContract[] AssumedDependencies);
     sealed record ExportClosure(string Contract, string Kind, string Digest, string Canonical);
     // An assumed export has its published closure and no checked statement, audit or author module.
     sealed record CheckedContractExport(PreparedContractExport Export, ExportClosure Closure,
@@ -142,9 +142,11 @@ partial class Program
             Console.WriteLine("  Interface digest: " + sidecar.InterfaceDigest);
             Console.WriteLine("  Exports: " + exports.Length);
             if (assumed)
-                Console.WriteLine("  Assumed without proof: " + string.Join(", ", exports.Where(export =>
-                    sidecar.Certifications.Any(record => record.Identity == export.Identity && record.Assumption is not null))
-                    .Select(export => export.Identity)));
+                Console.WriteLine("  Assumed without proof: " + string.Join(", ", exports
+                    .Where(export => export.Assumption is not null).Select(export => export.Identity)));
+            foreach (ContractExport export in exports.Where(export => export.AssumedDependencies is not null))
+                Console.WriteLine("  Conditional on assumed imports: " + export.Identity + " relies on " +
+                    string.Join(", ", export.AssumedDependencies!.Select(item => item.Identity)));
         }
         finally
         {
@@ -244,12 +246,20 @@ partial class Program
             {
                 CheckedContractExport first = group.First();
                 PreparedContractExport export = first.Export;
+                if (group.Any(result => result.Export.Request.Assumption != export.Request.Assumption))
+                    throw new InvalidDataException(
+                        "One exported method must be assumed under all of its profiles or none: " + group.Key);
                 string[] profiles =
                     group.Select(result => result.Export.Profile).Order(StringComparer.Ordinal).ToArray();
+                AssumedContract[] assumed =
+                    AssumedContract.Ordered(group.SelectMany(result => result.Export.AssumedDependencies));
+                if (assumed.Select(item => (item.AssemblyIdentity, item.Identity)).Distinct().Count() != assumed.Length)
+                    throw new InvalidDataException("Conflicting assumptions of one imported contract: " + group.Key);
                 return new ContractExport(group.Key, export.Signature, export.ParameterCount, false,
                     export.ReturnsValue, export.Visibility, export.Request.Contract, first.Closure.Digest, profiles,
                     first.Closure.Kind, export.DefinitionSignature, export.TypeArguments, export.TypedSignature,
-                    export.Layouts, PublishedInitializationAssumptions(group.Select(result => result.Export)));
+                    export.Layouts, PublishedInitializationAssumptions(group.Select(result => result.Export)),
+                    export.Request.Assumption, assumed.Length == 0 ? null : assumed);
             }).ToArray();
 
     static SortedDictionary<string, string> ExportInputs(string manifestPath, ContractExportManifest manifest)
@@ -370,7 +380,7 @@ partial class Program
             method.Parameters.Count, returnsValue, visibility,
             imports.Length != 0, dependencies, importedInterfaces, statics, selection.Definition.FullName,
             selection.ArgumentNames, selection.Signature, layouts, computedLayouts, projection,
-            ExportInitializationAssumptions(identity));
+            ExportInitializationAssumptions(identity), ExportAssumedDependencies(imports));
     }
 
     // An assumed export has no extraction: its metadata comes from the implementation's signature alone.
@@ -391,8 +401,12 @@ partial class Program
             method.ReturnType.MetadataType != MetadataType.Void, method.IsPublic ? "public" : "protected",
             false, [], [], [], selection.Definition.FullName, selection.ArgumentNames, selection.Signature,
             [.. selectedLayouts.Select(item => item.Layout)],
-            ImportedLayoutMetadata.ComputedLean(selectedLayouts, profile.Architecture), [], []);
+            ImportedLayoutMetadata.ComputedLean(selectedLayouts, profile.Architecture), [], [], []);
     }
+
+    // A conditional export carries forward each assumed contract its extraction's imports rely on.
+    static AssumedContract[] ExportAssumedDependencies(JsonElement[] imports) =>
+        AssumedContract.Ordered(imports.SelectMany(ImportedAssumedContracts));
 
     static bool IsExportableMethod(MethodDefinition method)
     {

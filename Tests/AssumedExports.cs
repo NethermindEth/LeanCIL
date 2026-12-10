@@ -10,8 +10,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-// A library method whose body reaches a P/Invoke exports its contract as a stated assumption; a caller in another
-// assembly verifies conditionally on it, directly and through a gate, and its report names the assumption.
+// A library method whose body reaches a P/Invoke exports its contract as a stated assumption; callers verify
+// conditionally on it, directly, through a gate and through a proved export, and every report names it.
 var root = At("artifacts/AssumedExports-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 string[] cli = ["dotnet", ExtractorPath];
@@ -49,7 +49,22 @@ public static class Application
     public static ulong Generated(ulong value) => Accelerators.AddOneGenerated(value);
 }
 """);
+var middle = Project("Mid", "Lib", """
+namespace AssumedFixture;
+public static class Middle
+{
+    public static ulong AddOne(ulong value) => Accelerators.AddOne(value);
+}
+""");
+var top = Project("Top", "Mid", """
+namespace AssumedFixture;
+public static class Top
+{
+    public static ulong Entry(ulong value) => Middle.AddOne(value);
+}
+""");
 Run(["dotnet", "build", Path.Combine(app, "App.csproj"), "-c", "Release"]);
+Run(["dotnet", "build", Path.Combine(top, "Top.csproj"), "-c", "Release"]);
 var dll = Path.Combine(library, "bin/AssumedFixture.Lib.dll");
 var appDll = Path.Combine(app, "bin/AssumedFixture.App.dll");
 string Package(string name, params string[] modules)
@@ -66,9 +81,12 @@ string Package(string name, params string[] modules)
 }
 var producer = Package("Producer", "PublishedAccelerators");
 var consumer = Package("Consumer", "CallerProof");
+var midPackage = Package("MidPackage", "MidPublished", "CallerProof");
 var contractSource = Path.Combine(producer, "PublishedAccelerators.lean");
 File.Copy(At("Tests/ContractImports/ImportFixture.lean"), contractSource);
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(consumer, "CallerProof.lean"));
+File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(midPackage, "CallerProof.lean"));
+File.WriteAllText(Path.Combine(midPackage, "MidPublished.lean"), "import PublishedAccelerators\n");
 
 const string Assumption = "AddOne calls the native add_one routine, whose result is its argument plus one.";
 var manifest = Path.Combine(root, "export.json");
@@ -114,34 +132,53 @@ if (certifications.Count != 2 || certifications.Any(record =>
 Console.WriteLine("PASS DllImport and LibraryImport callers export assumed certifications with no theorem or statics");
 
 var interfaceDigest = published["interfaceDigest"]!.GetValue<string>();
-string[] Imports() => ["--import", sidecar, "--import-implementation", "AssumedFixture.Lib=" + dll,
-    "--import-sha256", "AssumedFixture.Lib=" + Sha(dll), "--import-interface-sha256",
-    "AssumedFixture.Lib=" + interfaceDigest];
-string[] Extract(string method, string output) =>
-    [.. cli, "extract", appDll, "AssumedFixture.Application::" + method + "(ulong)", output, .. Imports()];
+string[] Import(string contracts, string assembly, string digest)
+{
+    var name = Path.GetFileNameWithoutExtension(assembly);
+    return ["--import", contracts, "--import-implementation", name + "=" + assembly,
+        "--import-sha256", name + "=" + Sha(assembly), "--import-interface-sha256", name + "=" + digest];
+}
+string[] Imports(string? digest = null) => Import(sidecar, dll, digest ?? interfaceDigest);
+string[] Extract(string method, string output, string? digest = null) =>
+    [.. cli, "extract", appDll, "AssumedFixture.Application::" + method + "(ulong)", output, .. Imports(digest)];
 var caller = Path.Combine(root, "CallerArtifact");
 Run(Extract("Entry", caller));
 Run(Extract("Generated", Path.Combine(root, "GeneratedArtifact")));
 var verified = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consumer, "CallerProof.lean"),
     "--proof-root", consumer]);
-void RequireAssumedReport(string output, string? text)
+var addOne = certifications[0]!["identity"]!.GetValue<string>();
+var libraryIdentity = published["assemblyIdentity"]!.GetValue<string>();
+// The report names the assumed AddOne at the top, on the import that reaches it and on Lib's graph node.
+void RequireAssumedReport(string output, string? text, bool direct = true)
 {
-    var import = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json"))).RootElement
-        .GetProperty("imports").EnumerateArray().Single();
-    if (import.GetProperty("acceptedVia").GetString() != "assumption" ||
-        import.GetProperty("assumption").GetString() != Assumption ||
-        import.TryGetProperty("certificationTheorem", out var theorem) && theorem.ValueKind != JsonValueKind.Null ||
+    var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json"))).RootElement;
+    var import = report.GetProperty("imports").EnumerateArray().Single();
+    var node = report.GetProperty("contractDependencies").EnumerateArray()
+        .Single(item => item.GetProperty("assemblyIdentity").GetString() == libraryIdentity);
+    bool NamesAddOne(JsonElement owner) =>
+        owner.GetProperty("assumedContracts").EnumerateArray().Single() is var item &&
+        item.GetProperty("assemblyIdentity").GetString() == libraryIdentity &&
+        item.GetProperty("identity").GetString() == addOne && item.GetProperty("assumption").GetString() == Assumption;
+    if (!NamesAddOne(report) || !NamesAddOne(import) || !NamesAddOne(node) ||
+        import.GetProperty("acceptedVia").GetString() != "assumption" ||
+        node.GetProperty("acceptedVia").GetString() != "assumption" ||
+        !node.GetProperty("deploymentObligation").GetString()!.Contains("No proof covers", StringComparison.Ordinal) ||
+        (direct ? import.GetProperty("assumption").GetString() != Assumption ||
+            import.TryGetProperty("certificationTheorem", out var theorem) && theorem.ValueKind != JsonValueKind.Null
+            : import.GetProperty("assumption").ValueKind != JsonValueKind.Null ||
+            import.GetProperty("certificationTheorem").ValueKind != JsonValueKind.String) ||
         !import.GetProperty("deploymentObligation").GetString()!.Contains("No proof covers",
             StringComparison.Ordinal) ||
-        text is not null && (!text.Contains("Imported contract accepted via assumption", StringComparison.Ordinal) ||
-            !text.Contains("Stated assumption", StringComparison.Ordinal) ||
+        text is not null && (!text.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
+            !text.Contains("Imported contract accepted via assumption", StringComparison.Ordinal) ||
+            !text.Contains("Assumed without proof: " + addOne, StringComparison.Ordinal) ||
             !text.Contains(Assumption, StringComparison.Ordinal)))
-        throw new InvalidOperationException("The report did not name the assumed import: " + import + "\n" + text);
+        throw new InvalidOperationException("The report did not name the assumed import: " + report + "\n" + text);
 }
 if (verified.Code != 0)
     throw new InvalidOperationException("The conditional caller did not verify: " + verified.Output);
 RequireAssumedReport(caller, verified.Output);
-Console.WriteLine("PASS a caller verifies conditionally on the assumed contract and its report names the assumption");
+Console.WriteLine("PASS a caller verifies assuming the unproved contract and its report names the assumption");
 
 var gates = Path.Combine(root, "gates.json");
 File.WriteAllText(gates, JsonSerializer.Serialize(new
@@ -161,13 +198,25 @@ File.WriteAllText(gates, JsonSerializer.Serialize(new
         importInterfaceSha256 = new Dictionary<string, string> { ["AssumedFixture.Lib"] = interfaceDigest }
     } }
 }));
-var gated = Execute([.. cli, "gates", gates, "--results", Path.Combine(root, "gate-results.json")]);
-var row = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "gate-results.json"))).RootElement
+var gateResults = Path.Combine(root, "GateResults", "results.json");
+var gated = Execute([.. cli, "gates", gates, "--results", gateResults]);
+var row = JsonDocument.Parse(File.ReadAllText(gateResults)).RootElement
     .GetProperty("rows").EnumerateArray().Single();
-if (gated.Code != 0 || row.GetProperty("status").GetString() != "verified")
-    throw new InvalidOperationException("The gate did not verify the assumed import's caller: " + gated.Output);
+if (gated.Code != 0 || row.GetProperty("status").GetString() != "verified-assuming" ||
+    !gated.Output.Contains("ASSUMING assumed/scalar/production", StringComparison.Ordinal) ||
+    !gated.Output.Contains("1 verified assuming unproved contracts", StringComparison.Ordinal))
+    throw new InvalidOperationException("The gate did not mark the assumed import's caller: " + gated.Output);
 RequireAssumedReport(row.GetProperty("output").GetString()!, null);
-Console.WriteLine("PASS a gate verifies the caller conditionally on the assumed contract");
+var plan = Path.Combine(root, "plan.json");
+var planned = Execute([.. cli, "gates", gates, "--plan", "1", "--format", "json"]);
+if (planned.Code != 0) throw new InvalidOperationException("The gate plan failed: " + planned.Output);
+File.WriteAllText(plan, planned.Stdout);
+var resultsCheck = Execute([.. cli, "gates", gates, "--require-results", Path.GetDirectoryName(gateResults)!,
+    "--plan", plan]);
+if (resultsCheck.Code != 0)
+    throw new InvalidOperationException("A verified-assuming row did not pass its results check: " +
+        resultsCheck.Output);
+Console.WriteLine("PASS a gate reports the caller as verified-assuming, which its results check accepts");
 
 var full = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consumer, "CallerProof.lean"),
     "--proof-root", consumer, "--force-full-verify"]);
@@ -176,15 +225,94 @@ if (full.Code != 1 || !full.Output.Contains("cannot check an assumed contract im
     throw new InvalidOperationException("Full verification accepted an assumed import: " + full.Output);
 Console.WriteLine("PASS full verification refuses an assumed import");
 
-void Reject(Action<JsonObject> mutate, string marker)
+// Mid proves its AddOne against Lib's assumed AddOne; its proved export must carry that assumption to Top.
+var midDll = Path.Combine(middle, "bin/AssumedFixture.Mid.dll");
+var topDll = Path.Combine(top, "bin/AssumedFixture.Top.dll");
+var midArtifact = Path.Combine(root, "MidArtifact");
+var midSidecar = Path.Combine(root, "AssumedFixture.Mid.leancil.contracts");
+Run([.. cli, "extract", midDll, "AssumedFixture.Middle::AddOne(ulong)", midArtifact, .. Imports()]);
+File.WriteAllText(Path.Combine(midArtifact, "verification.json"), JsonSerializer.Serialize(new
+{
+    schema = 1, proof = Path.GetRelativePath(midArtifact, Path.Combine(midPackage, "CallerProof.lean")),
+    theorem = "ExampleProof.correctness", proofRoot = Path.GetRelativePath(midArtifact, midPackage)
+}));
+var midManifest = Path.Combine(root, "mid-export.json");
+File.WriteAllText(midManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, assembly = midDll, proofRoot = midPackage,
+    @interface = new[] { new { module = "MidPublished", source = Path.Combine(midPackage, "MidPublished.lean") } },
+    exports = new[] { new { method = "AssumedFixture.Middle::AddOne(ulong)", artifact = midArtifact,
+        contract = "ImportFixture.addOne", theorem = "ExampleProof.correctness" } }
+}));
+var midExported = Execute([.. cli, "export-contracts", midManifest, "--output", midSidecar]);
+if (midExported.Code != 0 ||
+    !midExported.Output.Contains("Conditional on assumed imports:", StringComparison.Ordinal))
+    throw new InvalidOperationException("The conditional export did not name its assumed import: " +
+        midExported.Output);
+var midContract = JsonNode.Parse(File.ReadAllText(midSidecar))!.AsObject();
+var inherited = midContract["exports"]![0]!["assumedDependencies"]!.AsArray().Single()!;
+if (midContract["exports"]![0]!.AsObject().ContainsKey("assumption") ||
+    midContract["certifications"]![0]!["theorem"] is null ||
+    midContract["certifications"]![0]!.AsObject().ContainsKey("assumption") ||
+    inherited["assemblyIdentity"]!.GetValue<string>() != libraryIdentity ||
+    inherited["identity"]!.GetValue<string>() != addOne || inherited["assumption"]!.GetValue<string>() != Assumption)
+    throw new InvalidOperationException("The proved export did not pin its assumed dependency: " + midContract);
+var midDigest = midContract["interfaceDigest"]!.GetValue<string>();
+var topArtifact = Path.Combine(root, "TopArtifact");
+Run([.. cli, "extract", topDll, "AssumedFixture.Top::Entry(ulong)", topArtifact,
+    .. Import(midSidecar, midDll, midDigest), .. Imports()]);
+var topVerified = Execute([.. cli, "verify", topArtifact, "--proof", Path.Combine(consumer, "CallerProof.lean"),
+    "--proof-root", consumer]);
+if (topVerified.Code != 0)
+    throw new InvalidOperationException("The transitive caller did not verify: " + topVerified.Output);
+RequireAssumedReport(topArtifact, topVerified.Output, direct: false);
+Console.WriteLine("PASS a transitive assumption reaches the proved export's pinned record and the final report");
+
+// Dropping the inherited assumption from Mid's export, even under a digest the caller pins, rejects on import.
+var laundered = JsonNode.Parse(File.ReadAllText(midSidecar))!.AsObject();
+laundered["exports"]![0]!.AsObject().Remove("assumedDependencies");
+var launderedDigest = Redigest(laundered);
+var launderedSidecar = Path.Combine(root, "Laundered", "AssumedFixture.Mid.leancil.contracts");
+Directory.CreateDirectory(Path.GetDirectoryName(launderedSidecar)!);
+File.WriteAllText(launderedSidecar, laundered.ToJsonString());
+var launderedOutput = Path.Combine(root, "LaunderedArtifact");
+var launderedRun = Execute([.. cli, "extract", topDll, "AssumedFixture.Top::Entry(ulong)", launderedOutput,
+    .. Import(launderedSidecar, midDll, launderedDigest), .. Imports()]);
+if (launderedRun.Code != 1 ||
+    !launderedRun.Output.Contains("relies on assumed contracts its export does not name", StringComparison.Ordinal) ||
+    File.Exists(Path.Combine(launderedOutput, "identity.json")))
+    throw new InvalidOperationException("A proved export hid its assumed dependency: " + launderedRun.Output);
+Console.WriteLine("PASS a proved export that omits its assumed dependency rejects on import");
+
+// The interface digest over schema, versions, identity, modules, exports and dependencies, as the extractor pins it.
+static string Redigest(JsonObject contract)
+{
+    JsonObject descriptor = [];
+    foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
+        "targetFramework", "interfaceModules", "exports", "dependencies" })
+        descriptor[field] = contract[field]!.DeepClone();
+    var digest = ContentKey(descriptor.ToJsonString());
+    contract["interfaceDigest"] = digest;
+    foreach (var certification in contract["certifications"]!.AsArray())
+        certification!["interfaceDigest"] = digest;
+    return digest;
+}
+
+void Reject(Action<JsonObject> mutate, string marker, Action<JsonObject>? export = null)
 {
     var changed = JsonNode.Parse(original)!.AsObject();
     mutate(changed["certifications"]![0]!.AsObject());
+    string? digest = null;
+    if (export is not null)
+    {
+        export(changed["exports"]![0]!.AsObject());
+        digest = Redigest(changed);
+    }
     File.WriteAllText(sidecar, changed.ToJsonString());
     try
     {
         var output = Path.Combine(root, "Rejected-" + Guid.NewGuid().ToString("N"));
-        var rejected = Execute(Extract("Entry", output));
+        var rejected = Execute(Extract("Entry", output, digest));
         if (rejected.Code != 1 || !rejected.Output.Contains(marker, StringComparison.Ordinal) ||
             File.Exists(Path.Combine(output, "identity.json")))
             throw new InvalidOperationException("An invalid assumed certification was accepted: " + rejected.Output);
@@ -200,12 +328,18 @@ Reject(record => record["staticIdentities"] = new JsonArray(new JsonObject
     ["fieldName"] = "System.UInt64 AssumedFixture.Accelerators::Table"
 }), "cannot carry static identities");
 Reject(record => record["theorem"] = "Forged.certification", "cannot also name a theorem");
-// A proved certification keeps its body validation, which stops at the P/Invoke.
-Reject(record =>
+void Prove(JsonObject record)
 {
     record.Remove("assumption");
     record["theorem"] = "Forged.certification";
     record["statement"] = "Forged.statement";
     record["statementDigest"] = new string('d', 64);
-}, "no managed IL body");
-Console.WriteLine("PASS assumed statics, an assumption with a theorem and a proved native body reject on import");
+}
+// The pinned export says assumed, so a certification claiming a proof cannot replace the assumption.
+Reject(Prove, "disagree on whether it is assumed");
+// Proving the export under a digest the caller pins keeps the body validation, which stops at the P/Invoke.
+Reject(Prove, "no managed IL body", export => export.Remove("assumption"));
+// A certification cannot turn a pinned proved export into an assumed one.
+Reject(_ => { }, "disagree on whether it is assumed", export => export.Remove("assumption"));
+Console.WriteLine("PASS assumed statics, an assumption with a theorem, a certification that disagrees with its " +
+    "pinned export and a proved native body reject on import");

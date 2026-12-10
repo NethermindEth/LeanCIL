@@ -14,7 +14,11 @@ internal sealed record ContractExport(string Identity, string Signature, int Par
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractMethodSignature? TypedSignature = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractLayout[]? Layouts = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    ProfileInitializationAssumptions[]? InitializationAssumptions = null);
+    ProfileInitializationAssumptions[]? InitializationAssumptions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Assumption = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AssumedContract[]? AssumedDependencies = null);
+
 /// <summary>
 /// The publisher's record that one export meets its contract under one profile: a checked theorem and its
 /// statement, or, for a method whose body reaches a P/Invoke, the stated assumption that replaces the proof.
@@ -135,12 +139,29 @@ internal sealed record ContractInterface(int Schema, int SemanticsVersion, int F
             record.StaticIdentities.Distinct().Count() != record.StaticIdentities.Length) ||
             value.Certifications.Select(record => (record.Identity, record.Profile)).Distinct().Count() != value.Certifications.Length)
             throw new InvalidDataException("Invalid or duplicate contract certification.");
-        foreach (ContractCertification certification in value.Certifications.Where(record => record.Assumption is not null))
+        foreach (ContractExport export in value.Exports)
         {
-            // No implementation proof binds an assumed export's statics or initialization, so it may have neither.
+            AssumedContract[] dependencies = export.AssumedDependencies ?? [];
+            if (export.Assumption is not null && string.IsNullOrWhiteSpace(export.Assumption) ||
+                export.AssumedDependencies is { Length: 0 } ||
+                dependencies.Any(item => item is null || string.IsNullOrWhiteSpace(item.AssemblyIdentity) ||
+                    string.IsNullOrWhiteSpace(item.Identity) || string.IsNullOrWhiteSpace(item.Assumption)) ||
+                dependencies.Select(item => (item.AssemblyIdentity, item.Identity)).Distinct().Count() !=
+                    dependencies.Length ||
+                export.Assumption is not null && dependencies.Length != 0)
+                throw new InvalidDataException("Invalid assumed contract export: " + export.Identity);
+        }
+        foreach (ContractCertification certification in value.Certifications)
+        {
+            // The interface digest covers the export's assumption, so a certification cannot change its kind.
             ContractExport? export = value.Exports.FirstOrDefault(item => item.Identity == certification.Identity);
-            if (certification.StaticIdentities.Length != 0 ||
-                export is not null && InitializationAssumption.ForProfile(export, certification.Profile).Length != 0)
+            if (certification.Assumption != export?.Assumption)
+                throw new InvalidDataException(
+                    "Contract certification and its pinned export disagree on whether it is assumed: " +
+                    certification.Identity);
+            // No implementation proof binds an assumed export's statics or initialization, so it may have neither.
+            if (certification.Assumption is not null && (certification.StaticIdentities.Length != 0 ||
+                InitializationAssumption.ForProfile(export!, certification.Profile).Length != 0))
                 throw new InvalidDataException(
                     "An assumed contract certification cannot carry static identities or initialization assumptions.");
         }

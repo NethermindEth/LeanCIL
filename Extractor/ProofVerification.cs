@@ -610,14 +610,21 @@ partial class Program
                     output, proofRoot);
                 if (refutation is not null) FailureReports.Write(output, refutation);
                 ProofMessagesReport(Observed(verification.ProofMessages, trace, goals).Messages, proof, output);
-                Console.Write(VerifyReports.Serialize(VerifyReports.Result("verified", refutation, report.theorem,
+                var result = VerifyReports.Result("verified", refutation, report.theorem,
                     proof, output, proofRoot, null, report.axioms, view?.statement ?? StatementOf(report),
                     JsonMessages(verification.ProofMessages), trace, verification.ProofMessages is not null,
-                    goals, Specification(view), report.binding)));
+                    goals, Specification(view), report.binding);
+                if (report.assumedContracts is not null)
+                    result["assumedContracts"] = JsonSerializer.SerializeToNode(report.assumedContracts);
+                Console.Write(VerifyReports.Serialize(result));
                 reported = true;
                 return;
             }
-            Console.WriteLine($"Verified: {report.theorem}");
+            Console.WriteLine(report.assumedContracts is null
+                ? $"Verified: {report.theorem}" : $"Verified assuming unproved contracts: {report.theorem}");
+            foreach (AssumedContract assumed in report.assumedContracts ?? [])
+                Console.WriteLine($"  Assumed without proof: {assumed.Identity} in {assumed.AssemblyIdentity}: " +
+                    assumed.Assumption);
             Console.WriteLine($"  Assembly: {identity}");
             foreach (var line in SubjectLines(view))
                 Console.WriteLine("  " + line);
