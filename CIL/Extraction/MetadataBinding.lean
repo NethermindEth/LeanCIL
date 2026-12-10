@@ -889,7 +889,7 @@ theorem checkCallOperand_managed {env : MetadataEnv} {frame : Frame} {token targ
       checkCallReference env frame token site call = .ok () ∧
       site.definition = some (position, target) := by
   unfold checkCallOperand at checked
-  simp only [resolveCallMember] at checked
+  simp only [resolveCallMember, managed] at checked
   cases resolved : env.methodSite token with
   | error fault => simp [resolved, bind, Except.bind] at checked
   | ok site =>
