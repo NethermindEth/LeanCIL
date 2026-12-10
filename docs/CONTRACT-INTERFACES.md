@@ -252,8 +252,9 @@ rejected; run `leancil extract` again.
 ## Assumed contracts
 
 A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or
-`[LibraryImport]` function, has no IL that an implementation proof could cover. Its publisher can
-[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-methods):
+`[LibraryImport]` function, has no IL that an implementation proof could cover, and a managed
+method's proof may not exist yet. Its publisher can
+[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods):
 the export and its certification records both carry `assumption`, the publisher's statement of why
 the contract is trusted, and the certification has no `theorem`, `statement` or `statementDigest`.
 The interface digest covers the export's `assumption`, so the caller's pinned digest fixes whether
@@ -262,9 +263,10 @@ each export is assumed: a certification whose `assumption` differs from its expo
 An assumed certification records no static identities, and its export has no initialization
 assumptions. On import it passes every metadata, signature, visibility, profile, implementation
 SHA-256, interface digest and closure check that a proved one passes. It requires the
-implementation DLL, and the selected method, or a method of its own module that its body names
-transitively, must be a P/Invoke; a managed method cannot be assumed. Only the validation of the
-implementation body, which stops at the P/Invoke, is skipped.
+implementation DLL. Either the selected method, or a method of its own module that its body names
+transitively, is a P/Invoke, and only the validation of the implementation body, which stops at the
+P/Invoke, is skipped; or the method is managed, and its body passes extraction admission under the
+profile with no imports or initialization assumptions, so only the proof is skipped.
 
 A proved export whose extraction imports an assumed contract, directly or through its own imports,
 lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under

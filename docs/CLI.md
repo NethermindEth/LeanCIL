@@ -1462,8 +1462,8 @@ in [batch verification](CONSUMERS.md#batch-verification).
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
 the manifest, exact theorem guarantee, export restrictions, source bundle and
-[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-methods) of native-backed
-methods. All exports must pass before the sidecar is published.
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods) of native-backed
+or managed methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 

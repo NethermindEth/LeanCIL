@@ -393,9 +393,8 @@ partial class Program
         if (!IsExportableMethod(method))
             throw new InvalidDataException(
                 "Contract exports require a public or protected static, non-virtual, closed method.");
-        if (!ImportResolution.ReachesPlatformInvoke(selection.Definition))
-            throw new InvalidDataException(
-                "An assumed contract export requires a method whose body reaches a P/Invoke: " + method.FullName);
+        ImportResolution.ValidateAssumedBody(module, module.Assembly.Name.FullName, selection.Definition,
+            selection.Definition.FullName, request.TypeArguments, profile);
         var selectedLayouts = ImportedLayoutMetadata.Signature(selection.Reference, module, profile.Architecture);
         return new(request, "", profile.Name, selection.Identity, method.FullName, method.Parameters.Count,
             method.ReturnType.MetadataType != MetadataType.Void, method.IsPublic ? "public" : "protected",
