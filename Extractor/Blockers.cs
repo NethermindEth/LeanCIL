@@ -102,6 +102,8 @@ internal static partial class Blockers
         {
             switch (args[index])
             {
+                case "--assume-contracts":
+                    throw new ArgumentException("blockers does not take --assume-contracts.");
                 case var option when ImportOptions.Names(option): imports.Add(option, Option(args, ref index)); break;
                 case "--manifest" when manifestPath is null: manifestPath = Option(args, ref index); break;
                 case "--output" when outputPath is null: outputPath = Option(args, ref index); break;
