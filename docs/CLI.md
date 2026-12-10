@@ -142,9 +142,11 @@ that precondition:
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
 ```
 
-Repeat `--assume-initialized` for each required type, using its exact metadata name. An assumption
-applies only to the named type in this assembly and does not propagate to helper types. It does
-not execute or prove initialization, or admit calls to static constructors.
+Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
+pinned `--reference` is named with that assembly's simple name, as
+`--assume-initialized "Namespace.Type, Lib"`, and is recorded in `initializationAssumptions` under
+that assembly's identity. An assumption applies only to the named type and does not propagate to
+helper types. It does not execute or prove initialization, or admit calls to static constructors.
 
 An assumption enables `ldsfld` of the type's static readonly struct fields whose value its static
 constructor fixes (see [static readonly values](OPCODES.md#static-readonly-values)). Each such
@@ -187,8 +189,9 @@ classes and the methods of its closed generic structs are specialized from its o
 their bodies stay attributed to its pin. A closed generic struct such as `Lib.Pair<ulong>` is laid
 out from the assembly that defines it, and its type arguments may be value types of the selected
 assembly or of any pinned reference, in either direction. Reference-type arguments, reference
-fields and layout cycles are rejected, as are static field loads, `calli` and types with static
-constructors in a referenced assembly. A closed entry type argument may name one of its structs as
+fields and layout cycles are rejected, as is `calli` in a referenced assembly. Its static readonly
+values load, from either assembly, and its types with static constructors are admitted, both under
+a qualified [initialization assumption](#initialization-assumptions); its RVA data is rejected. A closed entry type argument may name one of its structs as
 `Namespace.Type, Assembly`, by simple or full assembly name:
 
 ```sh

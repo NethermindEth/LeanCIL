@@ -161,7 +161,9 @@ theorem ordinaryStaticStoreRefused :
 
 #print axioms ordinaryStaticStoreRefused
 
-/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. -/
+/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. A
+    framework scope's field is refused here; another assembly's field is bound to a pinned slice
+    by `StaticIdentitiesValid` instead. -/
 theorem ordinaryStaticRefusals :
     let field := bias.field
     let descriptor := bias
@@ -169,7 +171,7 @@ theorem ordinaryStaticRefusals :
     let changed := { init with literal := some (.i32 8) }
     let wrongLiteral := { descriptor with initializer := some changed }
     let wrongCallee := { descriptor with initializer := some { init with method := 1 } }
-    let other := { field with owner := .object "Foreign" "Statics" }
+    let other := { field with owner := .object Extraction.runtimeScope "Statics" }
     [126, 127, 128].all (fun opcode =>
       let pc := if opcode == 128 then 1 else 0
       let wrong := [{ field with name := name!"Other" }, { field with index := 0 },
