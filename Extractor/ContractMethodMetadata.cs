@@ -157,9 +157,11 @@ internal static class ContractMethodMetadata
     /// <summary>A <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> of a primitive integer <c>T</c>, which crosses
     /// an import boundary as one span value; null for any other type.</summary>
     internal static GenericInstanceType? PrimitiveSpan(TypeReference type) =>
-        type is GenericInstanceType span && RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime) &&
-        span.ElementType.FullName is "System.Span`1" or "System.ReadOnlySpan`1" && span.GenericArguments.Count == 1 &&
-        Primitive(span.GenericArguments[0]) ? span : null;
+        type is GenericInstanceType span && OpenSpan(span) && Primitive(span.GenericArguments[0]) ? span : null;
+
+    static bool OpenSpan(GenericInstanceType span) =>
+        RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime) &&
+        span.ElementType.FullName is "System.Span`1" or "System.ReadOnlySpan`1" && span.GenericArguments.Count == 1;
 
     internal static bool Primitive(TypeReference type) => type is not TypeSpecification &&
         RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime) && type.IsValueType &&
@@ -370,8 +372,11 @@ internal static class ContractMethodMetadata
         {
             GenericParameter parameter => (parameter.Type == GenericParameterType.Method ? "method:" : "type:") + parameter.Position,
             ByReferenceType reference => "byref:" + Part(OpenType(reference.ElementType)),
-            GenericInstanceType span when PrimitiveSpan(span) is not null =>
-                "span:" + Part(span.ElementType.FullName) + Part(OpenType(span.GenericArguments[0])),
+            // Spelled as an entry spells a generic instance, so imports match exported definition identities;
+            // the closed signature, compared separately, still admits only primitive elements.
+            GenericInstanceType span when OpenSpan(span) &&
+                (Primitive(span.GenericArguments[0]) || span.GenericArguments[0] is GenericParameter) =>
+                "generic:" + Part(OpenType(span.ElementType)) + Part("1") + Part(OpenType(span.GenericArguments[0])),
             TypeSpecification => throw new InvalidDataException("Unsupported imported signature type: " + type.FullName),
             _ => "atom:" + Part(LayoutEvidence.Scope(type)) + Part(type.FullName) + (type.IsValueType ? "v" : "r")
         };

@@ -41,6 +41,7 @@ public static partial class Accelerators
     public static ulong Stateful(ulong value) => value + _offset;
     public static ulong External(ulong value) => value + (ulong)System.Environment.TickCount64;
     public static void Copy(System.ReadOnlySpan<byte> source, System.Span<byte> target) => source.CopyTo(target);
+    public static void CopyGeneric<T>(System.ReadOnlySpan<T> source, System.Span<T> target) => source.CopyTo(target);
     static ulong _offset;
     static System.ReadOnlySpan<ulong> Ones => [1];
     [DllImport("__Internal")] static extern ulong native_add_one(ulong value);
@@ -56,6 +57,8 @@ public static class Application
     public static ulong ManagedEntry(ulong value) => Accelerators.Managed(value);
     public static void CopyEntry(System.ReadOnlySpan<byte> source, System.Span<byte> target) =>
         Accelerators.Copy(source, target);
+    public static void CopyGenericEntry(System.ReadOnlySpan<byte> source, System.Span<byte> target) =>
+        Accelerators.CopyGeneric(source, target);
 }
 """);
 var middle = Project("Mid", "Lib", """
@@ -365,30 +368,44 @@ Console.WriteLine("PASS assumed statics, an assumption with a theorem, a certifi
     "pinned export and a proved native body reject on import");
 
 // A span of a primitive crosses the boundary as one span value: an assumed export over spans publishes its typed
-// signature, and a caller that passes spans binds the import slot.
+// signature, and a caller that passes spans binds the import slot, also where the export is generic over the
+// span's element.
 var spanSource = Path.Combine(producer, "SpanImportFixture.lean");
 File.Copy(At("Tests/ContractImports/SpanImportFixture.lean"), spanSource);
 var spanManifest = Path.Combine(root, "span-export.json");
+const string byteSpans = "System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Byte>";
 var spanSidecar = Path.Combine(root, "Spans", "AssumedFixture.Lib.leancil.contracts");
 Directory.CreateDirectory(Path.GetDirectoryName(spanSidecar)!);
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
     schema = 1, assembly = dll, proofRoot = producer,
     @interface = new[] { new { module = "SpanImportFixture", source = spanSource } },
-    exports = new[] { new { method = "AssumedFixture.Accelerators::Copy(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Byte>)",
-        contract = "SpanImportFixture.copy", assumption = "Copy copies its source span to its target span.",
-        profiles = new[] { new { profile = "scalar" } } } }
+    exports = new object[]
+    {
+        new { method = $"AssumedFixture.Accelerators::Copy({byteSpans})",
+            contract = "SpanImportFixture.copy", assumption = "Copy copies its source span to its target span.",
+            profiles = new[] { new { profile = "scalar" } } },
+        new { method = "AssumedFixture.Accelerators::CopyGeneric(System.ReadOnlySpan`1<T>,System.Span`1<T>)",
+            typeArguments = new[] { "System.Byte" }, contract = "SpanImportFixture.copy",
+            assumption = "CopyGeneric copies its source span to its target span.",
+            profiles = new[] { new { profile = "scalar" } } }
+    }
 }));
 var spanExported = Execute([.. cli, "export-contracts", spanManifest, "--output", spanSidecar]);
 if (spanExported.Code != 0)
     throw new InvalidOperationException("An assumed export over spans was not published: " + spanExported.Output);
 var spanContract = JsonNode.Parse(File.ReadAllText(spanSidecar))!.AsObject();
-var spanParameters = spanContract["exports"]![0]!["typedSignature"]!["parameters"]!.AsArray();
-if (spanParameters.Count != 2 || spanParameters.Any(parameter => parameter!["kind"]!.GetValue<string>() != "span"))
+var spanExports = spanContract["exports"]!.AsArray();
+bool SpanParameters(JsonNode export) => export["typedSignature"]!["parameters"]!.AsArray() is var parameters &&
+    parameters.Count == 2 && parameters.All(parameter => parameter!["kind"]!.GetValue<string>() == "span");
+if (spanExports.Count != 2 || !spanExports.All(export => SpanParameters(export!)))
     throw new InvalidOperationException("The span parameters were not recorded as spans: " + spanContract);
-var spanCaller = Path.Combine(root, "SpanCallerArtifact");
-Run([.. cli, "extract", appDll,
-    "AssumedFixture.Application::CopyEntry(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Byte>)", spanCaller,
-    .. Import(spanSidecar, dll, spanContract["interfaceDigest"]!.GetValue<string>())]);
-Run([.. cli, "check", spanCaller]);
-Console.WriteLine("PASS an assumed export over spans publishes span parameters and its caller binds the import");
+foreach (var entry in new[] { "CopyEntry", "CopyGenericEntry" })
+{
+    var spanCaller = Path.Combine(root, "SpanCallerArtifact-" + entry);
+    Run([.. cli, "extract", appDll, $"AssumedFixture.Application::{entry}({byteSpans})", spanCaller,
+        .. Import(spanSidecar, dll, spanContract["interfaceDigest"]!.GetValue<string>())]);
+    Run([.. cli, "check", spanCaller]);
+}
+Console.WriteLine("PASS assumed exports over spans, one generic over the element, publish span parameters and " +
+    "their callers bind the imports");
