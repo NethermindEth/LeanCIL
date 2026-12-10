@@ -902,6 +902,19 @@ theorem spanCopyInstruction_contract (width : Nat) (tryCopy : Bool) (stack value
     | split at copied
 #print axioms spanCopyInstruction_contract
 
+/-- Comparing views changes no memory and pushes only a scalar flag. -/
+theorem spanEqualInstruction_contract (width : Nat) (stack values : List Value)
+    (memory result : Memory)
+    (compared : spanEqualInstruction width stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold spanEqualInstruction at compared
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at compared
+  repeat' first
+    | solve | cases compared; instruction_contract_close
+    | cases compared
+    | split at compared
+#print axioms spanEqualInstruction_contract
+
 /-- Fill and clear preserve the checked write effect and retain only valid stack values. -/
 theorem spanFillInstruction_contract (width : Nat) (clear : Bool) (stack values : List Value)
     (memory result : Memory)
@@ -1462,6 +1475,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact singleSpanInstruction_contract _ _ _ _ _ _ h
     · exact viewObservationInstruction_contract _ _ _ _ _ h
     · exact spanCopyInstruction_contract _ _ _ _ _ _ h
+    · exact spanEqualInstruction_contract _ _ _ _ _ h
     · exact spanFillInstruction_contract _ _ _ _ _ _ h
     · exact arrayFillInstruction_contract _ _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h
