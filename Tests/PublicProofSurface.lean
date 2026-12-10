@@ -282,6 +282,34 @@ theorem allocating_entry_exports (memory : Memory) (wellFormed : memory.WellForm
   exact ⟨home0, home1, entered, entry.setup, entry.wellFormed, entry.completeHomes⟩
 #print axioms allocating_entry_exports
 
+/-- A method with 40 byte-backed locals, more than one list-literal chunk of the frame holds. -/
+@[cil_code] def manyLocalsBody : CIL.Method :=
+  { locals := [
+      .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0,
+      .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0,
+      .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0,
+      .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0, .i64 0],
+    localKinds := [
+      .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64,
+      .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64,
+      .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64,
+      .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64, .word64],
+    returnsValue := true, code := [.ldloc 39, .ret] }
+
+set_option maxRecDepth 10000 in
+bind_entry manyLocalsEntry (memory : Memory) (wellFormed : memory.WellFormed) :=
+  manyLocalsBody with [] from memory allocating wellFormed
+
+/-- `bind_entry ... allocating` exports `completeHomes` however many locals the frame has. -/
+theorem many_locals_complete_homes (memory : Memory) (wellFormed : memory.WellFormed) :
+    ∃ entered slots,
+      CompleteWritableHomes entered memory.nextIdentity (List.replicate 40 .word64) slots := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, entered, entry⟩ :=
+    manyLocalsEntry.checked memory wellFormed
+  exact ⟨entered, _, entry.completeHomes⟩
+#print axioms many_locals_complete_homes
+
 /-- A method with mixed byte-backed and reference locals reads a caller field and returns it. -/
 @[cil_code] def mixedAllocRead : CIL.Method :=
   { environment := pairEnvironment,
