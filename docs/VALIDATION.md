@@ -96,7 +96,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
 | `math` | integer Math helpers, BigMul, runtime faults and universal minimum |
 | `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
-| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection |
+| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults and layout rejection |
 | `fsharp` | F# arithmetic, branches, calls, references and struct construction |
 | `constructors` | struct construction, initialized temporaries and constructor faults |
 | `instance` | struct instance calls, managed this and constructor calls |

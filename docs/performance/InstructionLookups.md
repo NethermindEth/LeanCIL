@@ -161,7 +161,7 @@ count. Tuple queries retain the same computed layout and change only the indexed
 | --- | ---: | ---: | ---: |
 | `RuntimeModelsAgree`, live nops | 1.811 | 3.515 | 7.257 |
 | `RuntimeModelsAgree`, dead nops with reverse-ordered links | 1.514 | 2.906 | 6.203 |
-| `integerPairResult`, oversized DivRem tuple | 0.486 | 0.973 | 1.908 |
+| `integerTupleResult`, oversized DivRem tuple | 0.486 | 0.973 | 1.908 |
 
 Each doubling permits up to 1.15 times the preceding median cost per instruction, or 1.25
 times the preceding median cost per tuple query. Run these rows alone with

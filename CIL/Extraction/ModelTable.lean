@@ -18,9 +18,11 @@ and the comparison of one reference. Modules that define entries import this one
 namespace CIL.Extraction
 
 /-- The type constructor of `type` with its type arguments removed, so every instance of a
-    generic owner such as `Span<T>` has one head. -/
+    generic owner such as `Span<T>` has one head. An aggregate keeps its identity and drops the
+    index of its layout in one method's environment. -/
 def TypeExpr.genericHead : TypeExpr → TypeExpr
   | .apply head _ => head.genericHead
+  | .aggregate identity _ => .aggregate identity 0
   | type => type
 
 /-- The raw operand a closed overload accepts. An external member binds its name, exact target

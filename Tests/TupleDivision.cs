@@ -430,3 +430,115 @@ Console.WriteLine("PASS Math.DivRem remainder rejected by the quotient contract"
         throw new InvalidOperationException("Forged Math.DivRem tuple accepted\n" + result.Output);
     Console.WriteLine("PASS rejection: math-tuple");
 }
+
+// Value tuples built by their item-wise constructor: CoreCLR keeps the items of a pair or triple of one
+// width in declaration order at multiples of that width, and reorders a triple of mixed widths. An auto-layout
+// instance below the pointer size is a power of two, and a larger one a multiple of the pointer size.
+static long TripleOffset<A, B, C>(int item)
+{
+    var tuple = default(ValueTuple<A, B, C>);
+    ref var start = ref Unsafe.As<ValueTuple<A, B, C>, byte>(ref tuple);
+    return item switch
+    {
+        0 => Unsafe.ByteOffset(ref start, ref Unsafe.As<A, byte>(ref tuple.Item1)),
+        1 => Unsafe.ByteOffset(ref start, ref Unsafe.As<B, byte>(ref tuple.Item2)),
+        _ => Unsafe.ByteOffset(ref start, ref Unsafe.As<C, byte>(ref tuple.Item3))
+    };
+}
+foreach (var (triple, width, size, expected) in new (Func<int, long>, long, int, int)[]
+{
+    (TripleOffset<sbyte, sbyte, sbyte>, 1, Unsafe.SizeOf<(sbyte, sbyte, sbyte)>(), 4),
+    (TripleOffset<ushort, ushort, ushort>, 2, Unsafe.SizeOf<(ushort, ushort, ushort)>(), 8),
+    (TripleOffset<uint, uint, uint>, 4, Unsafe.SizeOf<(uint, uint, uint)>(), 16),
+    (TripleOffset<long, long, long>, 8, Unsafe.SizeOf<(long, long, long)>(), 24),
+    (TripleOffset<nuint, nuint, nuint>, 8, Unsafe.SizeOf<(nuint, nuint, nuint)>(), 24)
+})
+    if (triple(0) != 0 || triple(1) != width || triple(2) != 2 * width || size != expected)
+        throw new InvalidOperationException("Runtime equal-width ValueTuple triple is not placed at 0, w and 2w " +
+            "in its auto-layout instance size");
+if (typeof(ValueTuple<,,>).IsAutoLayout != true || TripleOffset<uint, ulong, uint>(1) != 0)
+    throw new InvalidOperationException("Runtime (uint, ulong, uint) is not reordered by auto layout");
+Console.WriteLine("PASS runtime equal-width ValueTuple triples at 0, w and 2w in 4, 8, 16 and 24 bytes for " +
+    "1, 2, 4 and 8 byte items; (uint, ulong, uint) is reordered");
+
+byte[] TupleBytes(Type tuple, object value) =>
+    (byte[])runtimeBytes.MakeGenericMethod(tuple).Invoke(null, [value])!;
+var constructors = runtime.Assembly.GetType("Examples.ValueTuples")!;
+var tupleRequests = new List<GeneratedVerification>();
+var tupleCases = 0;
+foreach (var method in constructors.GetMethods(BindingFlags.Public | BindingFlags.Static))
+{
+    var parameters = method.GetParameters();
+    var type = parameters[0].ParameterType;
+    var values = operands[type];
+    var picks = new[] { values[0], values[values.Length / 2], values[^1] };
+    var claims = new List<(string Left, string Right)>();
+    foreach (var inputs in parameters.Length == 2
+        ? picks.SelectMany(first => picks.Select(second => new[] { first, second }))
+        : picks.SelectMany(first => picks.SelectMany(second => picks.Select(third => new[] { first, second, third }))))
+    {
+        var value = method.Invoke(null, inputs)!;
+        var result = method.ReturnType.IsGenericType
+            ? $".scalar (.aggregate [{string.Join(", ", TupleBytes(method.ReturnType, value))}])"
+            : StackArgument(value);
+        claims.Add(($"(CIL.Safety.invoke Extracted.program 64 0 [{string.Join(", ", inputs.Select(StackArgument))}] " +
+            "CIL.Safety.Memory.empty).map Prod.snd", $".ok [{result}]"));
+    }
+    var name = "Tuple" + method.Name;
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "BoundaryProof.lean");
+    File.WriteAllText(proof, BoundaryProof(claims));
+    var signature = string.Join(",", Enumerable.Repeat(LeanType(type), parameters.Length));
+    tupleRequests.Add(new GeneratedVerification($"ValueTuples::{method.Name}({signature})", proof, output));
+    tupleCases += claims.Count;
+}
+verification.VerifyGeneratedBatch(assembly, "Examples", tupleRequests);
+Console.WriteLine($"PASS {tupleCases} value tuple constructions, item reads and an item store against .NET");
+
+// A constructed tuple of mixed widths, mixed integer types or non-integer items, or a fourth item, never reaches
+// the model; the Lean models cover tuples of one integer type only.
+foreach (var (mutation, method, marker) in new[]
+{
+    ("mixed-triple", "Words", "auto layout reorders fields of different widths"),
+    ("mixed-sign-triple", "Words", "System.ValueTuple`3<System.Int32,System.UInt32,System.Int32>::.ctor"),
+    ("boolean-triple", "Words", "System.ValueTuple`3<System.Boolean,System.Boolean,System.Boolean>::.ctor"),
+    ("fourth-item", "Deconstruct", "Unresolved aggregate field")
+})
+{
+    var output = Path.Combine(root, "Reject-" + mutation);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var definition = module.GetType("Examples.ValueTuples").Methods.Single(m => m.Name == method);
+        var body = definition.Body;
+        if (mutation == "fourth-item")
+        {
+            var load = body.Instructions.Last(i => i.OpCode.Code == Code.Ldfld);
+            var original = (FieldReference)load.Operand;
+            load.Operand = new FieldReference("Item4", original.FieldType, original.DeclaringType);
+        }
+        else
+        {
+            var constructor = (MethodReference)body.Instructions.Single(i => i.OpCode.Code == Code.Newobj).Operand;
+            var tuple = new GenericInstanceType(((GenericInstanceType)constructor.DeclaringType).ElementType);
+            var system = module.TypeSystem;
+            foreach (var argument in mutation switch
+            {
+                "mixed-triple" => new[] { system.UInt32, system.UInt64, system.UInt32 },
+                "mixed-sign-triple" => [system.Int32, system.UInt32, system.Int32],
+                _ => [system.Boolean, system.Boolean, system.Boolean]
+            })
+                tuple.GenericArguments.Add(argument);
+            constructor.DeclaringType = tuple;
+            definition.ReturnType = tuple;
+        }
+        module.Write(dll);
+    }
+    var selector = $"ValueTuples::{method}(uint,uint,uint)";
+    var result = Execute(Extract("extract", dll, "Examples", selector, output, "scalar"));
+    if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) || !result.Output.Contains(marker))
+        throw new InvalidOperationException("Incorrect value tuple rejection: " + mutation + "\n" + result.Output);
+    Console.WriteLine("PASS rejection: " + mutation);
+}

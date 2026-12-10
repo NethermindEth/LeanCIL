@@ -652,14 +652,14 @@ private def hardwareDivRem : CIL.Extraction.MethodRef :=
   { owner := .atom CIL.Extraction.intrinsicsScope "System.Runtime.Intrinsics.X86.X86Base/X64"
       .classType,
     name := name!"DivRem", genericArity := 0, hasThis := false,
-    returnType := .aggregate (CIL.Extraction.integerPairIdentity "System.UInt64") 0,
+    returnType := .aggregate (CIL.Extraction.integerTupleIdentity 2 "System.UInt64") 0,
     parameters := [word, word, word] }
 
 def divRemMethod (profile : CIL.FeatureProfile) : CIL.Method :=
   { profile, returnsValue := true, locals := [], code := [.call hardwareDivRem],
     environment := {
       rawLayouts := [{
-        identity := CIL.Extraction.integerPairIdentity "System.UInt64"
+        identity := CIL.Extraction.integerTupleIdentity 2 "System.UInt64"
         explicit := false, auto := true, packing := 0, declaredSize := 0
         fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }]
       layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] } }

@@ -22,5 +22,21 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.CallDecoding",
+    "name": "Tests.CallDecoding.construction",
+    "measure": "heartbeats",
+    "from": 443311,
+    "to": 795366,
+    "reason": "A newobj without a model now scans the ValueTuple`3 constructor rows before decoding to a hole."
+  },
+  {
+    "group": "Tests.CallDecoding",
+    "name": "Tests.CallDecoding.divRemTupleLayout",
+    "measure": "heartbeats",
+    "from": 3212555,
+    "to": 3411217,
+    "reason": "Tuple identities are now indexed by arity, so DivRem resolves its pair among pair and triple identities."
   }
 ]

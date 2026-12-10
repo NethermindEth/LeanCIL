@@ -99,7 +99,7 @@ private def collectionType (name : String) (kind : PlatformKind) : PlatformDefin
 private def fieldPlatform : PlatformTable := platform_table%
   [runtimeType "Object" .objectRoot, collectionType "List`1" (.genericClass 1),
    collectionType "IList`1" (.genericInterface 1), runtimeType "Func`1" (.genericClass 1),
-   runtimeType "ValueTuple`2" .valuePair]
+   runtimeType "ValueTuple`2" (.valueTuple 2)]
 
 /-- The error binding `token` to `operand` gives, or `none` when it is accepted. -/
 private def check (token : Nat) (operand : RawOperand) : Option MetadataError :=

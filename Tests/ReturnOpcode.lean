@@ -104,7 +104,7 @@ theorem byte_not_full_width :
     the identity is as long as a closed generic struct's, whose comparison once exhausted the
     elaborator's recursion limit. -/
 private def pairLayouts : List Extraction.RawLayout := [
-  { identity := Extraction.integerPairIdentity "System.Int32",
+  { identity := Extraction.integerTupleIdentity 2 "System.Int32",
     explicit := false, auto := true, packing := -1, declaredSize := -1,
     fields := [{ type := .signed32, offset := none }, { type := .signed32, offset := none }] }]
 
@@ -116,7 +116,7 @@ private def mathDivRem (element : PrimitiveType) : Extraction.MethodRef :=
   let word := Extraction.TypeExpr.primitive element
   { owner := .atom Extraction.runtimeScope "System.Math" .classType, name := name!"DivRem",
     genericArity := 0, hasThis := false, parameters := [word, word],
-    returnType := .aggregate (Extraction.integerPairIdentity element.display) 0 }
+    returnType := .aggregate (Extraction.integerTupleIdentity 2 element.display) 0 }
 
 /-- `Math.DivRem(int, int)` in the emitted form: a declared struct return over a non-empty
     environment, with the identity written out as a literal as an extraction writes it. -/
@@ -148,7 +148,7 @@ theorem pair_return_exists :
 #print axioms pair_return_exists
 
 private def remainderField : Extraction.FieldRef :=
-  { owner := .aggregate (Extraction.integerPairIdentity "System.SByte") 0, index := 1, name := name!"Item2",
+  { owner := .aggregate (Extraction.integerTupleIdentity 2 "System.SByte") 0, index := 1, name := name!"Item2",
     type := .primitive .sbyte }
 
 /-- `Math.DivRem(sbyte, sbyte).Remainder` over a two-byte struct layout, whose
@@ -157,7 +157,7 @@ private def sbyteRemainder : Method :=
   { pairDivRem with
     environment := {
       rawLayouts := [
-        { identity := Extraction.integerPairIdentity "System.SByte", explicit := false, packing := 0, declaredSize := 0,
+        { identity := Extraction.integerTupleIdentity 2 "System.SByte", explicit := false, packing := 0, declaredSize := 0,
           fields := [{ type := .signed8 }, { type := .signed8 }] }]
       layouts := #[⟨⟨2, [⟨0, 1, false⟩, ⟨1, 1, false⟩]⟩, 1⟩] }
     declared := {

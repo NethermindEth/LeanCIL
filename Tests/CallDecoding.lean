@@ -135,7 +135,7 @@ theorem arithmetic_result_signedness :
       hasThis := false,
       genericArity := 0, parameters := [unsigned, unsigned],
       returnType := .primitive .int64 }
-    let pair := integerPairIdentity
+    let pair := integerTupleIdentity 2
     let divide := { multiply with
       name := name!"DivRem", parameters := [int32Type, int32Type],
       returnType := .aggregate (pair "System.UInt32") 0 }
@@ -151,7 +151,7 @@ theorem arithmetic_result_signedness :
 /-- DivRem binds the tuple's indexed declaration, both field types, packing and alignment. -/
 theorem divRemTupleLayout :
     let pair := "System.ValueTuple`2<System.UInt64,System.UInt64>"
-    let identity := integerPairIdentity "System.UInt64"
+    let identity := integerTupleIdentity 2 "System.UInt64"
     let word := TypeExpr.primitive .uint64
     let method : MethodRef := {
       owner := .atom runtimeScope "System.Math" .classType, name := name!"DivRem",
@@ -174,7 +174,7 @@ theorem divRemTupleLayout :
     let result := "System.ValueTuple`2<System.Boolean,System.Boolean>"
     let invalid := { method with
       parameters := [boolean, boolean]
-      returnType := .aggregate (integerPairIdentity "System.Boolean") 1 }
+      returnType := .aggregate (integerTupleIdentity 2 "System.Boolean") 1 }
     let target := s!"{result} System.Math::DivRem(System.Boolean,System.Boolean)"
     let unsupported := { site with
       method := invalid, declared := invalid.signature 0,

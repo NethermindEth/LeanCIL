@@ -4,29 +4,28 @@ import CIL.Extraction.IntegerMath
 
 namespace CIL.Extraction
 
-/-- The layout identity of a pair of runtime integers, including both argument scopes. -/
-def integerPairIdentity (element : String) : String :=
+/-- The layout identity of a value tuple of `arity` runtime integers, including every argument's
+    scope. -/
+def integerTupleIdentity (arity : Nat) (element : String) : String :=
   let argument := s!"{runtimeScope}::{element}"
-  s!"{runtimeScope}::System.ValueTuple`2<{argument},{argument}>"
+  s!"{runtimeScope}::System.ValueTuple`{arity}<{",".intercalate (List.replicate arity argument)}>"
 
-/-- The closed tuple resulting from DivRem, with its fields at offsets zero and one word. -/
-def integerPairResult (environment : CallLayouts) (type : TypeExpr)
-    (element : PrimitiveType) (width : Nat) : Bool :=
+/-- A closed tuple of `arity` items of `element`, with item `i` at offset `i * width` and the
+    auto-layout instance size: the layout CoreCLR gives a value tuple whose items share one
+    width. -/
+def integerTupleResult (environment : CallLayouts) (type : TypeExpr)
+    (element : PrimitiveType) (width arity : Nat) : Bool :=
   match type with
   | .aggregate identity index =>
     let validRaw := (layoutAt? environment.indexedRaw index).any fun raw =>
-      match raw.fields with
-      | [first, second] => raw.identity == identity && raw.packing <= 0 &&
-        element.fieldType?.any fun kind => first.type == kind && second.type == kind
-      | _ => false
-    identity == integerPairIdentity element.display && validRaw &&
+      raw.identity == identity && raw.packing <= 0 && raw.fields.length == arity &&
+        element.fieldType?.any fun kind => raw.fields.all (·.type == kind)
+    identity == integerTupleIdentity arity element.display && validRaw &&
       (layoutAt? environment.layouts index).any fun entry =>
-        entry.alignment == width && entry.layout.size == 2 * width &&
-          match entry.layout.fields with
-          | [first, second] => first.offset == 0 && first.width == width &&
-            second.offset == width && second.width == width &&
-            !first.aggregate && !second.aggregate
-          | _ => false
+        entry.alignment == width && entry.layout.size == autoInstanceSize (arity * width) &&
+          entry.layout.fields.length == arity &&
+          entry.layout.fields.zipIdx.all fun (field, position) =>
+            field.offset == position * width && field.width == width && !field.aggregate
   | _ => false
 
 /-- Each form determines the result representation and whether the last parameter is byref. -/
@@ -58,7 +57,7 @@ private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType
   let argumentNames := if out then s!"{spelled},{spelled},{spelled}&" else s!"{spelled},{spelled}"
   let target := s!"{runtimeScope}::{result} System.Math::{name}({argumentNames})"
   let returns := fun (type : TypeExpr) => match form, type with
-    | .tuple, .aggregate identity _ => identity == integerPairIdentity spelled
+    | .tuple, .aggregate identity _ => identity == integerTupleIdentity 2 spelled
     | .tuple, _ => false
     | _, _ => type == .primitive resultType
   -- These declarations are non-generic, so their raw types equal the selected closed types.
@@ -67,7 +66,7 @@ private def arithmeticRow (name : String) (form : Form) (element : PrimitiveType
       method.methodArguments.isEmpty && method.parameters == parameters &&
       returns method.returnType
     resolve := fun reader method =>
-      if form != .tuple || integerPairResult reader method.returnType element (width / 8)
+      if form != .tuple || integerTupleResult reader method.returnType element (width / 8) 2
       then some (form.model width signed) else none }
 
 /-- The twelve division and four multiplication declarations on the runtime Math owner. -/

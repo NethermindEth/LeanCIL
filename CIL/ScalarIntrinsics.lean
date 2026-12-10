@@ -66,6 +66,9 @@ inductive ScalarIntrinsic where
   | divRem (width : Nat) (signed : Bool)
   /-- `Math.BigMul(int, int)` or `Math.BigMul(uint, uint)`: the exact 64-bit product. -/
   | bigMul32 (signed : Bool)
+  /-- The item-wise constructor of a `ValueTuple` of `arity` integers of `width` bits, whose
+      instance is `size` bytes. -/
+  | valueTuple (width arity size : Nat)
   deriving DecidableEq, Repr
 
 /-- `Math.DivRem(T, T)` as its `ValueTuple<T, T>`: Item1 at offset 0 and Item2 at offset
@@ -84,6 +87,18 @@ where
     let (quotient, remainder) ← result
     return .aggregate (Safety.numberBytes quotient.toNat (w / 8) ++
       Safety.numberBytes remainder.toNat (w / 8))
+
+/-- A value tuple of `arity` integers of `width` bits in `size` bytes: each item truncated to
+    `width` at consecutive multiples of `width / 8` bytes, where CoreCLR's auto layout places
+    items of one width, then zero padding, as a constructed struct's storage starts zeroed. -/
+def evalValueTuple (width arity size : Nat) (items : List Value) : Option Value := do
+  if items.length != arity || size < arity * (width / 8) then none
+  let bytes ← items.mapM fun
+    | .i32 bits => if width == 8 || width == 16 || width == 32 then
+        some (Safety.numberBytes bits.toNat (width / 8)) else none
+    | .i64 bits => if width == 64 then some (Safety.numberBytes bits.toNat 8) else none
+    | _ => none
+  return .aggregate (bytes.flatten ++ List.replicate (size - arity * (width / 8)) 0)
 
 /-- The number of set bits. -/
 def population (x : BitVec w) : Nat := x.cpopNatRec w 0
@@ -130,6 +145,7 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
   | .math operation width signed, args =>
     (evalIntegerMath operation width signed args).toOption
   | .divRem width signed, args => (evalDivRem width signed args).toOption
+  | .valueTuple width arity size, args => evalValueTuple width arity size args
   | .bigMul32 signed, [.i32 left, .i32 right] =>
     some (.i64 (BitVec.ofInt 64 (if signed then left.toInt * right.toInt
       else (left.toNat * right.toNat : Nat))))

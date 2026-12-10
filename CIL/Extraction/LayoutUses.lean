@@ -27,7 +27,8 @@ def signedField (kind : FieldType) : Bool := kind == .signed8 || kind == .signed
 
 /-- The site and raw layout index of a struct construction or frame slot. -/
 inductive LayoutUse where
-  /-- A `newobj` of the struct, whose link states the size it allocates. -/
+  /-- A `newobj` of the struct, whose link states the size it allocates; a modelled constructor
+      has no link, and its model checks the struct's layout. -/
   | size (pc type : Nat)
   | local (slot type : Nat)
   | parameter (slot type : Nat)
@@ -43,6 +44,7 @@ def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
       -- A construction allocates the size its link states; its operand states none.
       return operation.constructs && match method.linkAt pc with
         | some (.aggregate _ width) => width.val == layout.layout.size
+        | none => true
         | _ => false).getD false
   | .local slot type => (do
       let layout ← layouts[type]?

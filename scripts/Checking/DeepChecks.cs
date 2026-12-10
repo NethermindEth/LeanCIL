@@ -566,7 +566,7 @@ partial class Program
             "the extraction carries no MemberRef link, or a link's target lacks physical coverage",
         BindingFact.PlatformTypeKinds => "the extraction selects no platform type or a defining or forwarding image is missing",
         BindingFact.EnumUnderlyingTypes => "the extraction selects no enum or a defining or forwarding image is missing",
-        BindingFact.ValueTupleFieldOrder => "the supplied images do not cover a selected System.ValueTuple pair",
+        BindingFact.ValueTupleFieldOrder => "the supplied images do not cover a selected System.ValueTuple pair or triple",
         BindingFact.ObjectFields => "the supplied images do not cover the extraction's platform definition of System.Object",
         BindingFact.LayoutContent =>
             "no value layout was selected, or a layout or import lacks physical coverage",
@@ -834,7 +834,7 @@ partial class Program
                 namespace BindingAudit
 
                 set_option debug.skipKernelTC true in
-                /-- The pinned platform pair declares the selected layout's two fields in generic slot order. -/
+                /-- Each pinned platform tuple declares the selected layout's fields in generic slot order. -/
                 theorem tupleFields : StrictBinding.{{TupleProposition(pairComplete)}} images
                     Extracted.methodEvidence Extracted.rawLayouts := by decide +kernel
 

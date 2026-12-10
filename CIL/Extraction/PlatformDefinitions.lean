@@ -39,22 +39,23 @@ inductive PlatformKind where
   | valueTypeRoot
   /-- `System.Enum`: a type that extends it is an enum. -/
   | enumRoot
-  /-- The value pair whose instance fields `Item1` and `Item2` are its first and its second. -/
-  | valuePair
+  /-- A value tuple of `arity` items whose instance fields `Item1`, `Item2`, ... are its first,
+      its second and so on. -/
+  | valueTuple (arity : Nat)
   /-- The class whose static `IsLittleEndian` field is the profile's byte order. -/
   | byteOrder
   deriving DecidableEq, Repr
 
 /-- Whether a type of this kind is a value type. -/
 def PlatformKind.isValue : PlatformKind → Bool
-  | .valueType | .genericValue _ | .enumType _ _ | .valuePair => true
+  | .valueType | .genericValue _ | .enumType _ _ | .valueTuple _ => true
   | _ => false
 
 /-- The number of generic parameters declared by the platform definition. -/
 def PlatformKind.arity : PlatformKind -> Nat
   | .genericClass count | .genericInterface count | .genericValue count => count
   | .enumType _ count => count
-  | .valuePair => 2
+  | .valueTuple count => count
   | _ => 0
 
 /-- Whether a signature's value-or-class byte, when it has one, agrees with the kind. -/

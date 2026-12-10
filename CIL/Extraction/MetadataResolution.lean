@@ -1042,21 +1042,31 @@ def valueTupleSimpleStem : List Nat := [86, 97, 108, 117, 101, 84, 117, 112, 108
 /-- `System.ValueTuple\``, the stem of every value tuple's name, as bytes. -/
 def valueTupleStem : List Nat := systemPrefix ++ valueTupleSimpleStem
 
-/-- `ValueTuple\`2`, the simple name of the pair, as bytes. -/
-def valueTuplePairName : List Nat := valueTupleSimpleStem ++ [50]
+/-- `ValueTuple\`n`, the simple name of the value tuple of `arity` items, as bytes. -/
+def valueTupleName (arity : Nat) : List Nat := valueTupleSimpleStem ++ [48 + arity]
 
-/-- `Item1`, the pair's first field, as bytes. -/
-def firstItemName : List Nat := [73, 116, 101, 109, 49]
+/-- The arity of an admitted value tuple's simple name: a pair or a triple. -/
+def valueTupleArity? (name : List Nat) : Option Nat :=
+  [2, 3].find? (valueTupleName · == name)
 
-/-- `Item2`, the pair's second field, as bytes. -/
-def secondItemName : List Nat := [73, 116, 101, 109, 50]
+/-- The arity of a top-level `System` type named as an admitted value tuple. -/
+def valueTupleParts? : List (List Nat) → Option Nat
+  | [space, name] => if space == systemNamespace then valueTupleArity? name else none
+  | _ => none
+
+/-- `Item1`, `Item2` or `Item3`, the name of an admitted value tuple's field at `index`, as
+    bytes. -/
+def itemName (index : Nat) : List Nat := [73, 116, 101, 109, 49 + index]
 
 /-- The value tuple names spell the texts they stand for. -/
 theorem value_tuple_names_spell :
     spelled? valueTupleStem = some "System.ValueTuple`" ∧
-      spelled? valueTuplePairName = some "ValueTuple`2" ∧
-      spelled? firstItemName = some "Item1" ∧ spelled? secondItemName = some "Item2" :=
-  ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+      spelled? (valueTupleName 2) = some "ValueTuple`2" ∧
+      spelled? (valueTupleName 3) = some "ValueTuple`3" ∧
+      spelled? (itemName 0) = some "Item1" ∧ spelled? (itemName 1) = some "Item2" ∧
+      spelled? (itemName 2) = some "Item3" :=
+  ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl,
+    by cil_kernel_rfl⟩
 #print axioms value_tuple_names_spell
 
 /-- The `System` type name of an element type byte, as bytes, so that no decision evaluates a
@@ -1533,7 +1543,7 @@ def typeAdmits (frame : Frame) : Nat → ResolvedType → TypeExpr → Bool
     | .genericInst head arguments, .aggregate identity index =>
       frame.layoutMatches index identity head (some arguments) && valueLike head.kind &&
         !head.modeledGenericValue && aggregateValueArgs fuel arguments &&
-        (if head.pinned || (head.parts == [systemNamespace, valueTuplePairName] &&
+        (if head.pinned || ((valueTupleParts? head.parts).isSome &&
             head.scope == bytesOf runtimeScope) ||
             arguments.toList.any (fun | .primitive _ => false | _ => true) then
           match frame.corlib with

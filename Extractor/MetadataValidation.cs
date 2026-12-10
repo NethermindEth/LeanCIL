@@ -407,7 +407,8 @@ internal static class MetadataValidation
         return result;
     }
 
-    // Equal-width primitive fields, where auto layout coincides with sequential placement.
+    // Equal-width primitive fields, where auto layout coincides with sequential placement. CoreCLR rounds an
+    // auto-layout value type below the pointer size up to a power of two, and a larger one to a pointer multiple.
     static AggregateInfo TupleLayout(TypeReference reference, ModuleDefinition module, string architecture)
     {
         RuntimeModels.ValidateTypeIdentity(reference, module, architecture);
@@ -416,7 +417,9 @@ internal static class MetadataValidation
         if (fields.Any(field => PrimitiveWidth(field.Type) != width))
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName} (auto layout reorders fields of different widths)");
         var offsets = fields.Select((field, index) => (field.Definition.FullName, index * width)).ToDictionary();
-        return new AggregateInfo(fields.Length * width, width, offsets);
+        var end = fields.Length * width;
+        var size = end <= 2 ? end : end <= 4 ? 4 : (end + 7) / 8 * 8;
+        return new AggregateInfo(size, width, offsets);
     }
 
     // `strings` admits System.String: a signature or local root may hold one, a generic argument or element not.
@@ -923,7 +926,7 @@ internal static class MetadataValidation
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
-                            Spans.ConstructorOperation(reference, profile.Architecture))
+                            RuntimeModels.ConstructorModel(reference, profile.Architecture))
                         {
                             callSites?.AddModel(instruction);
                             return;
