@@ -27,4 +27,32 @@ structure ValidCall (memory : Memory) (inputs outputs : List ArgumentView) : Pro
   /-- Each output range is writable, including initially unknown storage. -/
   writable : ∀ output ∈ outputs, access memory output.reference output.width 1 true = .ok ()
 
+/-- A well-formed memory and write authority over one range form a single-output `ValidCall`,
+    relaxing any stronger alignment check to byte alignment. -/
+theorem ValidCall.of_writable {memory : Memory} {reference : Reference} {width alignment : Nat}
+    (formed : memory.WellFormed)
+    (writable : access memory reference width alignment true = .ok ()) :
+    ValidCall memory [] [⟨reference, width⟩] := by
+  refine ⟨formed, (fun _ member => nomatch member), fun output member => ?_⟩
+  simp only [List.mem_singleton] at member
+  subst member
+  unfold access at writable ⊢
+  cases hf : form memory reference <;> simp only [hf, Bind.bind, Except.bind] at writable ⊢
+  · cases writable
+  · cases ha : liveAllocation memory reference.allocation <;> simp only [ha] at writable ⊢
+    · cases writable
+    · split at writable
+      · cases writable
+      · rename_i noRefSlots
+        split at writable
+        · rename_i inBounds
+          split at writable
+          · simp only [noRefSlots, inBounds, Nat.mod_one, Nat.zero_lt_one, decide_true,
+              beq_self_eq_true, Bool.and_self, ite_true, ite_false]
+            exact writable
+          · cases writable
+        · cases writable
+
+#print axioms ValidCall.of_writable
+
 end CIL.Safety

@@ -222,7 +222,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128
   CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_eq128
   CIL.Vector.intrinsic_and128 CIL.Vector.intrinsic_or128
-  CIL.Vector.intrinsic_zero128 CIL.Vector.intrinsic_equal_all128
+  CIL.Vector.intrinsic_zero128 CIL.Vector.intrinsic_ones128 CIL.Vector.intrinsic_equal_all128
   CIL.Vector.intrinsic_adv_extract CIL.Vector.intrinsic_sse_shift
   CIL.Vector.intrinsic_sse_align CIL.Vector.intrinsic_reinterpret128
   CIL.Vector.intrinsic_extract128

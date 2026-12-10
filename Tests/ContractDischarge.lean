@@ -4075,4 +4075,608 @@ theorem five_adjacent_byte_reads_fallback_exposes_frameReadback
 
 #print axioms five_adjacent_byte_reads_fallback_exposes_frameReadback
 
+/-- Method with a local store followed by 32-byte `initobj` on caller output. -/
+@[cil_code] private def storeLocalThenInitobj32Method : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 1, .stloc 0,
+    .ldarg 0, .initobj (.aggregate "T::Words" 0),
+    .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := false }
+
+/-- `initobj` writing `List.replicate 32 0` after snapshot local stores exposes `frameConfined`
+    and concrete-width-32 `frameReadback`, closing directly via `cil_contract_returns`. -/
+theorem initobj_after_snapshot_store_exposes_frameConfined_and_frameReadback
+    (caller entered : Memory) (outRef h0 : Reference) (x : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (enter : EntryChecked storeLocalThenInitobj32Method
+      [.reference (.address outRef), .scalar (.i64 x)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩ caller entered
+      [.word64] [.bytes .word64 h0]) :
+    WP (Execution (fun fuel => invoke [storeLocalThenInitobj32Method] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (List.replicate 32 0#8)) := by
+  have _ := valid
+  have found : ([storeLocalThenInitobj32Method] : CIL.Program)[0]? =
+      some storeLocalThenInitobj32Method := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  cil_contract_returns
+
+#print axioms initobj_after_snapshot_store_exposes_frameConfined_and_frameReadback
+
+/-- Frameless forwarding wrapper calling `storeProductContract` directly with no local frame. -/
+@[cil_code] private def framelessForwardStoreMethod : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .ldarg 2, .call storeProductRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := false
+  links := [(3, .direct 1)] }
+
+/-- A frameless method forwarding to a helper contract exposes `frameConfined` and
+    `frameReadback` without any `leaveFrame`, closing directly via `cil_contract_returns`. -/
+theorem frameless_call_forwarding_exposes_frameConfined_and_frameReadback
+    (caller : Memory) (outRef : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (hStore : storeProductContract.Holds [framelessForwardStoreMethod, stubCallee] 1) :
+    WP (Execution (fun fuel => invoke [framelessForwardStoreMethod, stubCallee] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x), .scalar (.i64 y)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid
+  cil_contract_steps [hStore]
+  cil_contract_returns
+
+#print axioms frameless_call_forwarding_exposes_frameConfined_and_frameReadback
+
+/-- A frameless symbolic lane write at offset `index * 8` (for `index < 4`) exposes
+    `frameConfined` over the enclosing 32-byte range via `Confined.write_element`. -/
+theorem frameless_symbolic_lane_write_exposes_frameConfined
+    (caller after : Memory) (outRef : Reference) (index : Nat) (word : CIL.W64)
+    (within : index < 4)
+    (written : write caller { outRef with offset := outRef.offset + index * 8 }
+      (numberBytes word.toNat 8) 1 = .ok after) :
+    Confined [(outRef, 32)] caller after ∧ True := by
+  have _ := within; have _ := written
+  run_tac do
+    let callerE ← Lean.Meta.getFVarFromUserName `caller
+    let afterE ← Lean.Meta.getFVarFromUserName `after
+    exposeWalkTailNames 0 (some callerE) (some afterE)
+  exact ⟨frameConfined, trivial⟩
+
+#print axioms frameless_symbolic_lane_write_exposes_frameConfined
+
+/-- A frameless `Reference.element` write at symbolic lane `index < count` exposes `frameConfined`
+    over `[(outRef, 8 * count)]` via `Confined.write_element`. -/
+theorem frameless_reference_element_write_exposes_frameConfined
+    (caller after : Memory) (outRef : Reference) (index count : Nat) (word : CIL.W64)
+    (within : index < count)
+    (written : write caller (outRef.element 8 index) (numberBytes word.toNat 8) 1 = .ok after) :
+    Confined [(outRef, 8 * count)] caller after ∧ True := by
+  have _ := within; have _ := written
+  run_tac do
+    let callerE ← Lean.Meta.getFVarFromUserName `caller
+    let afterE ← Lean.Meta.getFVarFromUserName `after
+    exposeWalkTailNames 0 (some callerE) (some afterE)
+  exact ⟨frameConfined, trivial⟩
+
+#print axioms frameless_reference_element_write_exposes_frameConfined
+
+/-- Method writing two distinct 8-byte caller outputs via `stind .i8`. -/
+@[cil_code] private def twoOutputStoreMethod : CIL.Method := {
+  code := [
+    .ldarg 0, .ldarg 2, .stind .i8,
+    .ldarg 1, .ldarg 3, .stind .i8,
+    .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- Multi-output contracts with `List.Pairwise (· ≠ ·)` distinctness expose numbered
+    `frameReadback` / `frameReadback_1` aliases in footprint order (even when postcondition read
+    conjuncts appear in reverse order) and close in one `cil_contract_returns`. -/
+theorem multi_output_pairwise_exposes_numbered_frameReadbacks_and_closes
+    (caller : Memory) (out0 out1 : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wordView out0, wordView out1])
+    (distinct : List.Pairwise (· ≠ ·) [out0.allocation, out1.allocation]) :
+    WP (Execution (fun fuel => invoke [twoOutputStoreMethod] fuel 0
+      [.reference (.address out0), .reference (.address out1),
+       .scalar (.i64 x), .scalar (.i64 y)] caller))
+      (fun result =>
+        Confined [(out0, 8), (out1, 8)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 out1 8 1 = .ok (numberBytes y.toNat 8) ∧
+        read result.1 out0 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid; have _ := distinct
+  cil_contract_steps []
+  have _ : read _ out0 8 1 = .ok (numberBytes x.toNat 8) := frameReadback
+  have _ : read _ out1 8 1 = .ok (numberBytes y.toNat 8) := frameReadback_1
+  cil_contract_returns
+
+#print axioms multi_output_pairwise_exposes_numbered_frameReadbacks_and_closes
+
+/-- Allocating method writing two distinct 8-byte caller outputs via a local slot. -/
+@[cil_code] private def framedTwoOutputStoreMethod : CIL.Method := {
+  code := [
+    .ldarg 2, .stloc 0,
+    .ldarg 0, .ldloc 0, .stind .i8,
+    .ldarg 1, .ldarg 3, .stind .i8,
+    .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := false }
+
+/-- Framed multi-output walks (`leaveFrame`) also number `frameReadback` and `frameReadback_1` in
+    footprint order even when the postcondition lists reads in reverse order. -/
+theorem framed_multi_output_numbers_frameReadbacks_in_footprint_order
+    (caller entered : Memory) (out0 out1 h0 : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wordView out0, wordView out1])
+    (distinct : List.Pairwise (· ≠ ·) [out0.allocation, out1.allocation])
+    (enter : EntryChecked framedTwoOutputStoreMethod
+      [.reference (.address out0), .reference (.address out1),
+       .scalar (.i64 x), .scalar (.i64 y)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩
+      caller entered [.word64] [.bytes .word64 h0]) :
+    WP (Execution (fun fuel => invoke [framedTwoOutputStoreMethod] fuel 0
+      [.reference (.address out0), .reference (.address out1),
+       .scalar (.i64 x), .scalar (.i64 y)] caller))
+      (fun result =>
+        Confined [(out0, 8), (out1, 8)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 out1 8 1 = .ok (numberBytes y.toNat 8) ∧
+        read result.1 out0 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid; have _ := distinct
+  have found : ([framedTwoOutputStoreMethod] : CIL.Program)[0]? =
+      some framedTwoOutputStoreMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  have _ := frameLeaveBelow
+  have _ : read _ out0 8 1 = .ok (numberBytes x.toNat 8) := frameReadback
+  have _ : read _ out1 8 1 = .ok (numberBytes y.toNat 8) := frameReadback_1
+  cil_contract_returns
+
+#print axioms framed_multi_output_numbers_frameReadbacks_in_footprint_order
+
+/-- Consumer-style by-value aggregate encoding wrapper. -/
+private def consumerValueEncoding (v : BitVec 256) : CIL.Value :=
+  .aggregate (numberBytes v.toNat 32)
+
+/-- Allocating method taking a by-value aggregate argument and returning it unchanged. -/
+@[cil_code] private def byValueIdentityMethod : CIL.Method := {
+  code := [.ldarg 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+/-- By-value aggregate wrappers (`consumerValueEncoding`) enter an allocating frame directly via
+    `cil_contract_steps (snapshots := ..)` without hand `WP.enter`, and `cil_contract_returns`
+    closes reflexive value postconditions automatically. -/
+theorem snapshot_walk_enters_by_value_aggregate_and_closes_reflexive_post
+    (caller : Memory) (v : BitVec 256)
+    (formed : caller.WellFormed) :
+    WP (Execution (fun fuel => invoke [byValueIdentityMethod] fuel 0
+      [.scalar (consumerValueEncoding v)] caller))
+      (fun result =>
+        Confined [] caller result.1 ∧
+        result.2 = [.scalar (consumerValueEncoding v)]) := by
+  have _ := formed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) []
+  cil_contract_returns
+
+#print axioms snapshot_walk_enters_by_value_aggregate_and_closes_reflexive_post
+
+/-- Literal 26-local `k44`-shaped multiply/accumulate body with repeated `ldloc`/`stloc`,
+    `ldloca`, and `addCarryRef` helper calls writing private homes followed by `storeProductRef`. -/
+@[cil_code] private def k44ShapedMethod : CIL.Method := {
+  code := [
+    .ldarg 1, .ldc_i8 0, .add, .stloc 0,   .ldarg 1, .ldc_i8 1, .add, .stloc 1,
+    .ldarg 1, .ldc_i8 2, .add, .stloc 2,   .ldarg 1, .ldc_i8 3, .add, .stloc 3,
+    .ldarg 1, .ldc_i8 4, .add, .stloc 4,   .ldarg 1, .ldc_i8 5, .add, .stloc 5,
+    .ldarg 1, .ldc_i8 6, .add, .stloc 6,   .ldarg 1, .ldc_i8 7, .add, .stloc 7,
+    .ldarg 1, .ldc_i8 8, .add, .stloc 8,   .ldarg 1, .ldc_i8 9, .add, .stloc 9,
+    .ldarg 1, .ldc_i8 10, .add, .stloc 10, .ldarg 1, .ldc_i8 11, .add, .stloc 11,
+    .ldarg 1, .ldc_i8 12, .add, .stloc 12, .ldarg 1, .ldc_i8 13, .add, .stloc 13,
+    .ldarg 1, .ldc_i8 14, .add, .stloc 14, .ldarg 1, .ldc_i8 15, .add, .stloc 15,
+    .ldarg 1, .ldc_i8 16, .add, .stloc 16, .ldarg 1, .ldc_i8 17, .add, .stloc 17,
+    .ldarg 1, .ldc_i8 18, .add, .stloc 18, .ldarg 1, .ldc_i8 19, .add, .stloc 19,
+    .ldarg 1, .ldc_i8 20, .add, .stloc 20, .ldarg 1, .ldc_i8 21, .add, .stloc 21,
+    .ldarg 1, .ldc_i8 22, .add, .stloc 22, .ldarg 1, .ldc_i8 23, .add, .stloc 23,
+    .ldarg 1, .ldc_i8 24, .add, .stloc 24, .ldarg 1, .ldc_i8 25, .add, .stloc 25,
+    .ldloc 0, .ldloc 1, .ldloca 12, .call addCarryRef {}, .stloc 2,
+    .ldloc 1, .ldloc 2, .ldloca 13, .call addCarryRef {}, .stloc 3,
+    .ldloc 2, .ldloc 3, .ldloca 14, .call addCarryRef {}, .stloc 4,
+    .ldloc 3, .ldloc 4, .ldloca 15, .call addCarryRef {}, .stloc 5,
+    .ldloc 4, .ldloc 5, .ldloca 16, .call addCarryRef {}, .stloc 6,
+    .ldloc 5, .ldloc 6, .ldloca 17, .call addCarryRef {}, .stloc 7,
+    .ldloc 6, .ldloc 7, .ldloca 18, .call addCarryRef {}, .stloc 8,
+    .ldloc 7, .ldloc 8, .ldloca 19, .call addCarryRef {}, .stloc 9,
+    .ldloc 8, .ldloc 9, .ldloca 20, .call addCarryRef {}, .stloc 10,
+    .ldloc 9, .ldloc 10, .ldloca 21, .call addCarryRef {}, .stloc 11,
+    .ldloc 10, .ldloc 11, .ldloca 22, .call addCarryRef {}, .stloc 12,
+    .ldloc 11, .ldloc 12, .ldloca 23, .call addCarryRef {}, .stloc 13,
+    .ldarg 0, .ldloc 0, .ldloc 13, .call storeProductRef {}, .ret]
+  locals := List.replicate 26 (.i64 0)
+  localKinds := List.replicate 26 .word64
+  links := [
+    (107, .direct 1), (112, .direct 1), (117, .direct 1), (122, .direct 1),
+    (127, .direct 1), (132, .direct 1), (137, .direct 1), (142, .direct 1),
+    (147, .direct 1), (152, .direct 1), (157, .direct 1), (162, .direct 1),
+    (167, .direct 2)]
+  returnsValue := false }
+
+private abbrev k44Slots (h : Fin 26 → Reference) : List LocalSlot :=
+  [.bytes .word64 (h 0), .bytes .word64 (h 1), .bytes .word64 (h 2), .bytes .word64 (h 3),
+   .bytes .word64 (h 4), .bytes .word64 (h 5), .bytes .word64 (h 6), .bytes .word64 (h 7),
+   .bytes .word64 (h 8), .bytes .word64 (h 9), .bytes .word64 (h 10), .bytes .word64 (h 11),
+   .bytes .word64 (h 12), .bytes .word64 (h 13), .bytes .word64 (h 14), .bytes .word64 (h 15),
+   .bytes .word64 (h 16), .bytes .word64 (h 17), .bytes .word64 (h 18), .bytes .word64 (h 19),
+   .bytes .word64 (h 20), .bytes .word64 (h 21), .bytes .word64 (h 22), .bytes .word64 (h 23),
+   .bytes .word64 (h 24), .bytes .word64 (h 25)]
+
+private abbrev k44Owned (h : Fin 26 → Reference) : List Nat :=
+  [(h 0).allocation, (h 1).allocation, (h 2).allocation, (h 3).allocation,
+   (h 4).allocation, (h 5).allocation, (h 6).allocation, (h 7).allocation,
+   (h 8).allocation, (h 9).allocation, (h 10).allocation, (h 11).allocation,
+   (h 12).allocation, (h 13).allocation, (h 14).allocation, (h 15).allocation,
+   (h 16).allocation, (h 17).allocation, (h 18).allocation, (h 19).allocation,
+   (h 20).allocation, (h 21).allocation, (h 22).allocation, (h 23).allocation,
+   (h 24).allocation, (h 25).allocation]
+
+set_option maxHeartbeats 200000 in
+/-- A 26-local `k44`-shaped snapshot walk with 12 `ref`-local helper calls and a terminal caller
+    output call completes well within default 200,000 heartbeats with O(N) context size. -/
+theorem k44_shaped_26_local_multiply_walk_within_default_heartbeats
+    (caller entered : Memory) (outRef : Reference) (h : Fin 26 → Reference) (x : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (enter : EntryChecked k44ShapedMethod
+      [.reference (.address outRef), .scalar (.i64 x)]
+      ⟨0, k44Slots h, k44Owned h, 0, []⟩ caller entered
+      (List.replicate 26 .word64) (k44Slots h))
+    (hAddCarry : addCarryContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 1)
+    (hStore : storeProductContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke [k44ShapedMethod, stubCallee, stubCallee] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes (x + 0#64).toNat 8)) := by
+  have _ := valid
+  have found : ([k44ShapedMethod, stubCallee, stubCallee] : CIL.Program)[0]? =
+      some k44ShapedMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
+    [found, enter.setup, hAddCarry, hStore]
+  run_tac do
+    let lctx ← Lean.getLCtx
+    if lctx.numIndices > 450 then
+      throwError "expected O(N) context size on 26-local walk, got {lctx.numIndices} declarations"
+  cil_contract_returns
+
+#print axioms k44_shaped_26_local_multiply_walk_within_default_heartbeats
+
+private def vector128AllBitsSetRef : CIL.Extraction.MethodRef := {
+  owner := vector128UInt64
+  name := name!"get_AllBitsSet"
+  hasThis := false
+  genericArity := 0
+  parameters := []
+  returnType := vector128UInt64 }
+
+/-- ARM-style Vector128 add kernel using `Vector128.AllBitsSet` (`intrinsic_ones128`),
+    `Vector128.Add`, and two 16-byte half-stores into a 32-byte caller output. -/
+@[cil_code] private def armVector128AddMethod : CIL.Method := {
+  profile := { advSimd := true }
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 0, .call vector128LoadUnsafeRef {}, .stloc 0,
+    .ldarg 1, .call vector128LoadUnsafeRef {}, .stloc 1,
+    .call vector128AllBitsSetRef {}, .stloc 2,
+    .ldloc 0, .ldloc 1, .call vector128AddRef {}, .ldloc 2, .call vector128AddRef {}, .stloc 3,
+    .ldarg 2, .ldloc 3, .stobj vector128UInt64,
+    .ldarg 0, .ldc_i8 2, .call vector128LoadUnsafeOffsetRef {}, .stloc 0,
+    .ldarg 1, .ldc_i8 2, .call vector128LoadUnsafeOffsetRef {}, .stloc 1,
+    .ldloc 0, .ldloc 1, .call vector128AddRef {}, .stloc 3,
+    .ldarg 2, .ldc_i4 2, .call unsafeAddUInt64Ref {}, .ldloc 3, .stobj vector128UInt64,
+    .ret]
+  locals := List.replicate 4 (.v128 0)
+  localKinds := List.replicate 4 .vector128
+  returnsValue := false }
+
+set_option maxHeartbeats 150000 in
+/-- ARM Vector128 kernel using `Vector128.AllBitsSet` (`intrinsic_ones128`) and half-stores
+    steps cleanly under 150,000 heartbeats and exposes 32-byte `frameConfined`/`frameReadback`. -/
+theorem arm_vector128_allBitsSet_add_walk_within_budget
+    (caller entered : Memory) (xRef yRef outRef h0 h1 h2 h3 : Reference)
+    (valid : ValidCall caller [wideView xRef, wideView yRef] [wideView outRef])
+    (enter : EntryChecked armVector128AddMethod
+      [.reference (.address xRef), .reference (.address yRef), .reference (.address outRef)]
+      ⟨0, [.bytes .vector128 h0, .bytes .vector128 h1, .bytes .vector128 h2,
+           .bytes .vector128 h3],
+       [h0.allocation, h1.allocation, h2.allocation, h3.allocation], 0, []⟩
+      caller entered
+      [.vector128, .vector128, .vector128, .vector128]
+      [.bytes .vector128 h0, .bytes .vector128 h1, .bytes .vector128 h2,
+       .bytes .vector128 h3]) :
+    WP (Execution (fun fuel => invoke [armVector128AddMethod] fuel 0
+      [.reference (.address xRef), .reference (.address yRef), .reference (.address outRef)]
+      caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        ∃ bs, read result.1 outRef 32 1 = .ok bs) := by
+  have _ := valid
+  have found : ([armVector128AddMethod] : CIL.Program)[0]? = some armVector128AddMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  exact ⟨frameConfined, rfl, _, frameReadback⟩
+
+#print axioms arm_vector128_allBitsSet_add_walk_within_budget
+
+/-- Contract with an extra explicit precondition that can be intentionally omitted to verify
+    open-precondition goal handling in multi-call snapshot walks. -/
+private def guardedStoreContract : MethodContract (Reference × CIL.W64 × CIL.W64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2.1), .scalar (.i64 input.2.2)]
+  results _ := []
+  pre input m := ValidCall m [] [wideView input.1] ∧ input.2.1 = input.2.1 ∧ True ∧ input.2.2 ≠ 0#64
+  footprint input := [(input.1, 32)]
+  post input _ after _ :=
+    read after input.1 8 1 = .ok (numberBytes input.2.1.toNat 8)
+
+/-- Leaving a call precondition unproved in a multi-call snapshot walk does not crash with an
+    unknown free variable; it leaves a clean open `precondition` goal that the proof closes. -/
+theorem snapshot_walk_unproved_call_precondition_stays_clean
+    (caller entered : Memory) (outRef h0 h1 : Reference) (x : CIL.W64) (hNz : x + 1#64 ≠ 0#64)
+    (valid : ValidCall caller [] [wideView outRef])
+    (enter : EntryChecked kernelWithPureCallThenStoreProduct
+      [.reference (.address outRef), .scalar (.i64 x)]
+      ⟨0, [.bytes .word64 h0, .bytes .word64 h1], [h0.allocation, h1.allocation], 0, []⟩
+      caller entered [.word64, .word64] [.bytes .word64 h0, .bytes .word64 h1])
+    (hPure : pureAddOneContract.Holds
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] 1)
+    (hGuarded : guardedStoreContract.Holds
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke
+      [kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] fuel 0
+      [.reference (.address outRef), .scalar (.i64 x)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid
+  have found : ([kernelWithPureCallThenStoreProduct, stubCallee, stubCallee] : CIL.Program)[0]? =
+      some kernelWithPureCallThenStoreProduct := rfl
+  -- Hide `hNz` behind `True → _` so `cil_contract_steps` leaves an open `precondition` subgoal
+  -- when `exposeWalkTailNames` runs at the end of the walk.
+  have hBox : True → x + 1#64 ≠ 0#64 := fun _ => hNz
+  clear hNz
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
+    [found, enter.setup, hPure, hGuarded]
+  · cil_contract_returns
+  · exact ⟨by assumption, rfl, trivial, hBox trivial⟩
+
+#print axioms snapshot_walk_unproved_call_precondition_stays_clean
+
+/-- Consumer-style `Prop` definition (not a `structure`) combining `ValidCall` and
+    `StaticWorldValid`, matching consumer `CallingConditions` wrappers. -/
+private def ConsumerCallingConditions (descriptors : List CIL.StaticDescriptor)
+    (memory : Memory) (inputs outputs : List ArgumentView) : Prop :=
+  ValidCall memory inputs outputs ∧ StaticWorldValid descriptors memory
+
+/-- Method reading a 16-byte slice via `Vector128.LoadUnsafe` from a `List.map` input view and
+    storing into a `List.map` output view under a `Prop`-`def` `ConsumerCallingConditions`. -/
+@[cil_code] private def mapViewCopyHalfMethod : CIL.Method := {
+  profile := { sse2 := true }
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 0, .call vector128LoadUnsafeRef {}, .stloc 0,
+    .ldarg 1, .ldloc 0, .stobj vector128UInt64,
+    .ldarg 0, .ldc_i8 2, .call vector128LoadUnsafeOffsetRef {}, .stloc 0,
+    .ldarg 1, .ldc_i4 2, .call unsafeAddUInt64Ref {}, .ldloc 0, .stobj vector128UInt64,
+    .ret]
+  locals := [.v128 0], localKinds := [.vector128], returnsValue := false }
+
+/-- Both `List.map wideView [...]` views in `ValidCall` and a `Prop`-`def`
+    `ConsumerCallingConditions` hypothesis unpack and step end-to-end without manual `obtain` or
+    `List.map` rewriting. -/
+theorem calling_conditions_prop_def_and_list_map_views_step_directly
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory)
+    (inRef outRef h0 : Reference)
+    (call : ConsumerCallingConditions descriptors caller
+      (List.map wideView [inRef]) (List.map wideView [outRef]))
+    (enter : EntryChecked mapViewCopyHalfMethod
+      [.reference (.address inRef), .reference (.address outRef)]
+      ⟨0, [.bytes .vector128 h0], [h0.allocation], 0, []⟩
+      caller entered [.vector128] [.bytes .vector128 h0]) :
+    WP (Execution (fun fuel => invoke [mapViewCopyHalfMethod] fuel 0
+      [.reference (.address inRef), .reference (.address outRef)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        ∃ bs, read result.1 outRef 32 1 = .ok bs) := by
+  have _ := call
+  have found : ([mapViewCopyHalfMethod] : CIL.Program)[0]? = some mapViewCopyHalfMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, call]
+  exact ⟨frameConfined, rfl, _, frameReadback⟩
+
+#print axioms calling_conditions_prop_def_and_list_map_views_step_directly
+
+/-- Higher-order `Prop` wrapper taking both conjuncts as parameters. -/
+private def PropBundle (p q : Prop) : Prop := p ∧ q
+
+/-- Wrapper definitions whose parameters carry `ValidCall` and `StaticWorldValid` beta-reduce their
+    arguments during prefiltering so `cil_contract_steps` steps and closes directly. -/
+theorem calling_conditions_bundled_prop_wrapper_steps_directly
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory)
+    (inRef outRef h0 : Reference)
+    (call : PropBundle
+      (ValidCall caller (List.map wideView [inRef]) (List.map wideView [outRef]))
+      (StaticWorldValid descriptors caller))
+    (enter : EntryChecked mapViewCopyHalfMethod
+      [.reference (.address inRef), .reference (.address outRef)]
+      ⟨0, [.bytes .vector128 h0], [h0.allocation], 0, []⟩
+      caller entered [.vector128] [.bytes .vector128 h0]) :
+    WP (Execution (fun fuel => invoke [mapViewCopyHalfMethod] fuel 0
+      [.reference (.address inRef), .reference (.address outRef)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        ∃ bs, read result.1 outRef 32 1 = .ok bs) := by
+  have _ := call
+  have found : ([mapViewCopyHalfMethod] : CIL.Program)[0]? = some mapViewCopyHalfMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, call]
+  exact ⟨frameConfined, rfl, _, frameReadback⟩
+
+#print axioms calling_conditions_bundled_prop_wrapper_steps_directly
+
+set_option maxHeartbeats 20000 in
+/-- `propTypeMayHaveHead` scans shared `And` DAGs (both identical conjuncts and shared children
+    under distinct parents) at depth 30 in linear time when the target head is absent. -/
+theorem propTypeMayHaveHead_scans_shared_and_dag_linearly : True := by
+  run_tac do
+    let env ← Lean.getEnv
+    let andConst := Lean.mkConst ``And
+    let mut identical := Lean.mkConst ``True
+    let mut left := Lean.mkConst ``True
+    let mut right := Lean.mkConst ``False
+    for _ in [:30] do
+      identical := Lean.mkApp2 andConst identical identical
+      let nextL := Lean.mkApp2 andConst left right
+      let nextR := Lean.mkApp2 andConst right left
+      left := nextL
+      right := nextR
+    let diamond := Lean.mkApp2 andConst left right
+    if CIL.Safety.propTypeMayHaveHead env identical #[``Memory.WellFormed] then
+      throwError "expected absent head on depth-30 identical And DAG"
+    if CIL.Safety.propTypeMayHaveHead env diamond #[``Memory.WellFormed] then
+      throwError "expected absent head on depth-30 diamond And DAG"
+  trivial
+
+#print axioms propTypeMayHaveHead_scans_shared_and_dag_linearly
+
+set_option maxHeartbeats 20000 in
+/-- `extractByHeadFromProof` visits each shared proposition once on diamond `And` DAGs, returning
+    a single proof at depths 8, 12, 15, and 30 instead of exponentially many. -/
+theorem extractByHeadFromProof_visits_shared_diamond_once (m : Memory)
+    (wf : m.WellFormed) : True := by
+  have _ := wf
+  run_tac do
+    let lctx ← Lean.getLCtx
+    let some wfDecl := lctx.findFromUserName? `wf
+      | throwError "expected wf in local context"
+    let andConst := Lean.mkConst ``And
+    let introConst := Lean.mkConst ``And.intro
+    for depth in [8, 12, 15, 30] do
+      let mut leftTy := wfDecl.type
+      let mut leftPrf := wfDecl.toExpr
+      let mut rightTy := Lean.mkConst ``True
+      let mut rightPrf := Lean.mkConst ``True.intro
+      for _ in [:depth] do
+        let nextLTy := Lean.mkApp2 andConst leftTy rightTy
+        let nextLPrf := Lean.mkApp4 introConst leftTy rightTy leftPrf rightPrf
+        let nextRTy := Lean.mkApp2 andConst rightTy leftTy
+        let nextRPrf := Lean.mkApp4 introConst rightTy leftTy rightPrf leftPrf
+        leftTy := nextLTy
+        leftPrf := nextLPrf
+        rightTy := nextRTy
+        rightPrf := nextRPrf
+      let diamondTy := Lean.mkApp2 andConst leftTy rightTy
+      let diamondPrf := Lean.mkApp4 introConst leftTy rightTy leftPrf rightPrf
+      let found ← CIL.Safety.extractByHeadFromProof diamondPrf diamondTy #[``Memory.WellFormed]
+      if found.size != 1 then
+        throwError "expected 1 proof at depth {depth}, got {found.size}"
+  trivial
+
+#print axioms extractByHeadFromProof_visits_shared_diamond_once
+
+/-- Ordinary definition that ignores its second argument. -/
+private def blockBytes (x : Nat) (_tag : Bool) : List (BitVec 8) :=
+  numberBytes x 8
+
+/-- `cil_contract_rfl` checks definitional equality before reporting an argument mismatch,
+    closing ignored-argument wrappers and basic definitional reductions (`x + 0`, `[] ++ xs`). -/
+theorem cil_contract_rfl_ignores_unused_arg_and_reduces_defeq (x : Nat) (xs : List Nat) :
+    blockBytes x true = blockBytes x false ∧ x + 0 = x ∧ [] ++ xs = xs := by
+  refine ⟨?_, ?_, ?_⟩ <;> cil_contract_rfl
+
+#print axioms cil_contract_rfl_ignores_unused_arg_and_reduces_defeq
+
+/-- Slowly reducing closed recursive function for bounded closed-term mismatch tests. -/
+private def zeroSeq : Nat → Nat
+  | 0 => 0
+  | n + 1 => zeroSeq n
+
+set_option maxHeartbeats 2000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   numberBytes (zeroSeq 100000) 8
+  expected: numberBytes 1 8
+-/
+#guard_msgs in
+example : numberBytes (zeroSeq 100000) 8 = numberBytes 1 8 := by
+  cil_contract_rfl
+
+set_option maxHeartbeats 2000 in
+/-- `cil_contract_rfl` proves zero-byte `numberBytes`/`List.replicate` equalities for any width
+    without spending the definitional-equality budget. -/
+theorem cil_contract_rfl_zero_buffer_eq_replicate (width : Nat) :
+    numberBytes 0 64 = List.replicate 64 0 ∧
+    numberBytes 0 width = List.replicate width 0 ∧
+    List.replicate 64 0 = numberBytes 0 64 := by
+  refine ⟨?_, ?_, ?_⟩ <;> cil_contract_rfl
+
+#print axioms cil_contract_rfl_zero_buffer_eq_replicate
+
+set_option maxHeartbeats 2000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   numberBytes 1 64
+  expected: List.replicate 64 0
+-/
+#guard_msgs in
+example : numberBytes 1 64 = List.replicate 64 0 := by
+  cil_contract_rfl
+
+/-- Assemble four 64-bit limbs into a 256-bit word (matching consumer `words`). -/
+private def fourWords (w0 w1 w2 w3 : CIL.W64) : BitVec 256 :=
+  w3 ++ w2 ++ w1 ++ w0
+
+set_option maxHeartbeats 20000 in
+/-- `cil_contract_rfl` closes ground `BitVec` normalizations within a tight heartbeat cap. -/
+theorem cil_contract_rfl_closes_ground_bitvec :
+    BitVec.signExtend 64 0#32 = 0#64 := by
+  cil_contract_rfl
+
+#print axioms cil_contract_rfl_closes_ground_bitvec
+
+-- `cil_contract_rfl` fails fast with a clear mismatch message on swapped limbs, wrong cross
+-- products, and wrong aliasing instead of unfolding `BitVec.append` / `numberBytes`.
+set_option maxHeartbeats 20000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   w0
+  expected: w1
+-/
+#guard_msgs in
+example (w0 w1 w2 w3 : CIL.W64) :
+    (Except.ok (numberBytes (fourWords w0 w1 w2 w3).toNat 32) : Checked (List (BitVec 8))) =
+      Except.ok (numberBytes (fourWords w1 w0 w2 w3).toNat 32) := by
+  cil_contract_rfl
+
+set_option maxHeartbeats 20000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   w1
+  expected: w2
+-/
+#guard_msgs in
+example (w0 w1 w2 w3 : CIL.W64) :
+    (Except.ok (numberBytes (fourWords (w0 * w1) w1 w2 w3).toNat 32) : Checked (List (BitVec 8))) =
+      Except.ok (numberBytes (fourWords (w0 * w2) w1 w2 w3).toNat 32) := by
+  cil_contract_rfl
+
+set_option maxHeartbeats 20000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   a
+  expected: b
+-/
+#guard_msgs in
+example (a b : CIL.W64) :
+    (Except.ok (numberBytes (a + a).toNat 8) : Checked (List (BitVec 8))) =
+      Except.ok (numberBytes (a + b).toNat 8) := by
+  cil_contract_rfl
+
 end Tests.ContractDischarge
