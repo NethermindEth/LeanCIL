@@ -321,8 +321,10 @@ partial class Program
                     .Any(path => changed.Contains(Path.GetFullPath(path, gates.ProofRoot)));
             return affected;
         }
-        var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs)
-            .Concat(row.ImportFiles)).ToHashSet(GatePathComparer);
+        // Import files are left out: a row can resolve a sidecar's implementation beside it or beside its
+        // assembly without naming it, so only its extraction tells whether a changed import affects it.
+        var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
+            .ToHashSet(GatePathComparer);
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
             row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
@@ -1301,11 +1303,12 @@ partial class Program
     {
         if (changed.Contains(extraction.Assembly)) return true;
         if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return true;
+        var identityPath = Path.Combine(extraction.Output, "identity.json");
+        using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
+        if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
         if (!changed.Any(path => Path.GetExtension(path) == ".cs")) return false;
         using var module = ModuleDefinition.ReadModule(extraction.Assembly);
         if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
-        var identityPath = Path.Combine(extraction.Output, "identity.json");
-        using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
         if (identity.RootElement.GetProperty("references").GetArrayLength() > 0) return true;
         foreach (var method in identity.RootElement.GetProperty("methods").EnumerateArray())
         {
@@ -1316,4 +1319,11 @@ partial class Program
         }
         return false;
     }
+
+    /// <summary>The sidecars and implementations an extraction bound, directly or through other imports.</summary>
+    static IEnumerable<string> ImportFilesOf(JsonElement identity, string output) =>
+        new[] { "imports", "importGraph" }
+            .SelectMany(key => identity.TryGetProperty(key, out var records) ? records.EnumerateArray() : [])
+            .SelectMany(record => new[] { "sidecarPath", "implementationPath" }
+                .Select(field => Path.GetFullPath(record.GetProperty(field).GetString()!, output)));
 }

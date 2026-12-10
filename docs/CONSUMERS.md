@@ -285,8 +285,10 @@ paths select by file kind:
 
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
 - A template selects the variants instantiated from it, a profile file the variants extracted
-  with it, a sidecar or implementation the gates that import it, a catalog or a catalog family's
-  template the gates generated from it, and the manifest selects every variant.
+  with it, a catalog or a catalog family's template the gates generated from it, and the
+  manifest selects every variant.
+- A sidecar or implementation selects the variants that name it or whose extraction imported it,
+  including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
