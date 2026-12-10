@@ -496,10 +496,12 @@ foreach (var method in constructors.GetMethods(BindingFlags.Public | BindingFlag
 verification.VerifyGeneratedBatch(assembly, "Examples", tupleRequests);
 Console.WriteLine($"PASS {tupleCases} value tuple constructions, item reads and an item store against .NET");
 
-// A constructed tuple of mixed widths or non-integer items, or a fourth item, never reaches the model.
+// A constructed tuple of mixed widths, mixed integer types or non-integer items, or a fourth item, never reaches
+// the model; the Lean models cover tuples of one integer type only.
 foreach (var (mutation, method, marker) in new[]
 {
     ("mixed-triple", "Words", "auto layout reorders fields of different widths"),
+    ("mixed-sign-triple", "Words", "System.ValueTuple`3<System.Int32,System.UInt32,System.Int32>::.ctor"),
     ("boolean-triple", "Words", "System.ValueTuple`3<System.Boolean,System.Boolean,System.Boolean>::.ctor"),
     ("fourth-item", "Deconstruct", "Unresolved aggregate field")
 })
@@ -522,9 +524,12 @@ foreach (var (mutation, method, marker) in new[]
             var constructor = (MethodReference)body.Instructions.Single(i => i.OpCode.Code == Code.Newobj).Operand;
             var tuple = new GenericInstanceType(((GenericInstanceType)constructor.DeclaringType).ElementType);
             var system = module.TypeSystem;
-            foreach (var argument in mutation == "mixed-triple"
-                ? new[] { system.UInt32, system.UInt64, system.UInt32 }
-                : [system.Boolean, system.Boolean, system.Boolean])
+            foreach (var argument in mutation switch
+            {
+                "mixed-triple" => new[] { system.UInt32, system.UInt64, system.UInt32 },
+                "mixed-sign-triple" => [system.Int32, system.UInt32, system.Int32],
+                _ => [system.Boolean, system.Boolean, system.Boolean]
+            })
                 tuple.GenericArguments.Add(argument);
             constructor.DeclaringType = tuple;
             definition.ReturnType = tuple;

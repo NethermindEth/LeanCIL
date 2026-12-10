@@ -60,9 +60,10 @@ internal static class ValueTuples
     }
 
     /// <summary>
-    /// <c>newobj</c> of the tuple's item-wise constructor, <c>.ctor(!0, ..., !n)</c>, on integer items of an admitted
-    /// equal-width layout; the model stores each argument in its item.
+    /// <c>newobj</c> of the tuple's item-wise constructor, <c>.ctor(!0, ..., !n)</c>, on items of one integer type;
+    /// the model stores each argument in its item.
     /// </summary>
+    /// <remarks>The Lean models are filed under homogeneous tuple identities only.</remarks>
     internal static bool Constructor(MethodReference reference, string architecture)
     {
         if (reference is not { Name: ".ctor", HasThis: true, ExplicitThis: false } ||
@@ -72,7 +73,8 @@ internal static class ValueTuples
             reference.Parameters.Count != ((GenericInstanceType)reference.DeclaringType).GenericArguments.Count ||
             reference.Parameters.Select((parameter, index) => parameter.ParameterType is GenericParameter
                 { Type: GenericParameterType.Type } item && item.Position == index).Contains(false) ||
-            ((GenericInstanceType)reference.DeclaringType).GenericArguments.Any(argument =>
+            ((GenericInstanceType)reference.DeclaringType).GenericArguments is var items &&
+            items.Any(argument => argument.MetadataType != items[0].MetadataType ||
                 argument.MetadataType is not (MetadataType.SByte or MetadataType.Byte or MetadataType.Int16 or
                     MetadataType.UInt16 or MetadataType.Int32 or MetadataType.UInt32 or MetadataType.Int64 or
                     MetadataType.UInt64 or MetadataType.IntPtr or MetadataType.UIntPtr))) return false;

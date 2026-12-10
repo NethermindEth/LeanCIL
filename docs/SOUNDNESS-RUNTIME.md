@@ -698,8 +698,8 @@ whose items are primitive integers of one width are admitted, with item `i` at o
 Their instance size is CoreCLR's auto-layout size: the items' extent rounded up to 4 bytes when
 it is 3 or 4, and to a multiple of 8 above that, so `(byte, byte, byte)` is 4 bytes. CoreCLR auto layout can reorder items of different widths; those tuples, other arities,
 enums/nested aggregates, tuple methods and tuple fields inside structs are excluded. `newobj` of the
-item-wise constructor `.ctor(!0, ..., !n)` of an admitted pair or triple of `sbyte`, `byte`,
-`short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` pushes the tuple holding its
+item-wise constructor `.ctor(!0, ..., !n)` of an admitted pair or triple whose items all have one
+type, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, pushes the tuple holding its
 arguments, each truncated to the item width, then zeroed padding; an in-place `call` of the constructor is not admitted.
 Lean checks the equal-width auto-layout restriction and the constructed layout. Faithful resolution
 and runtime ordering remain assumptions; [tuple tests](../Tests/TupleDivision.cs) probe both
