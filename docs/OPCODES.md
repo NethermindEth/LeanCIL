@@ -491,6 +491,12 @@ writing, so either overlap direction and exact aliases are supported. A short de
 raises `ArgumentException` or returns false without reading or writing bytes. Empty copies need
 no byte access; nonempty copies need write authority and preserve neighbouring bytes.
 
+`MemoryExtensions.IndexOfAnyExcept<byte>(ReadOnlySpan<byte>, byte)` and its `Span<byte>`
+overload return the index of the first byte other than the value, or -1. The model reads every
+byte of the span, so each must be readable and initialized even past the first mismatch; it
+needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
+element types and the multi-value and `SearchValues` overloads are unsupported.
+
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
 `ArgumentOutOfRangeException`. A short `TryRead` writes initialized `default(T)` to its out

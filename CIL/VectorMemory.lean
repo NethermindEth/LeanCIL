@@ -107,6 +107,9 @@ inductive MemoryOp where
   /-- Snapshot copying permits overlapping spans; try-copy returns false for a short target. -/
   | spanCopy (width : Nat) (tryCopy : Bool)
   | spanFill (width : Nat) (clear : Bool)
+  /-- `MemoryExtensions.IndexOfAnyExcept` over a byte span: the index of the first byte other
+      than the value, or -1. Every byte of the span must be readable and initialized. -/
+  | spanIndexOfAnyExcept
   /-- Fill an exact typed array, optionally taking int32 start/count, through checked storage. -/
   | arrayFill (element : ArrayElement) (counted : Bool)
   /-- `Math.BigMul` on 64-bit words: store the low word, push the unsigned or signed high. -/
@@ -166,6 +169,7 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .binaryWrite .. => 2
   | .spanCopy .. => 2
   | .spanFill _ clear => if clear then 1 else 2
+  | .spanIndexOfAnyExcept => 2
   | .arrayFill _ counted => if counted then 4 else 2
   | .marshalRead _ tryRead => if tryRead then 2 else 1
   | .marshalWrite .. => 2

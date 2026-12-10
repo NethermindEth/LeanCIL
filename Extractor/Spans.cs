@@ -63,6 +63,31 @@ internal static class Spans
         return true;
     }
 
+    /// <summary>The single-value IndexOfAnyExcept overloads over a byte span or readonly span.</summary>
+    internal static bool Search(MethodReference reference, string architecture)
+    {
+        if (reference.Name != "IndexOfAnyExcept" || reference.DeclaringType is TypeSpecification ||
+            reference.DeclaringType.FullName != "System.MemoryExtensions" ||
+            reference.HasThis || reference.ExplicitThis ||
+            !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) ||
+            reference is not GenericInstanceMethod
+                { GenericArguments: [{ MetadataType: MetadataType.Byte }] } method ||
+            method.ElementMethod.CallingConvention != MethodCallingConvention.Generic ||
+            method.ElementMethod.GenericParameters.Count != 1 ||
+            method.ReturnType.MetadataType != MetadataType.Int32)
+            return false;
+
+        var variable = method.ElementMethod.GenericParameters[0];
+        if (method.Parameters is not [{ ParameterType: GenericInstanceType span }, { ParameterType: var value }] ||
+            value != variable || span.ElementType.FullName is not ("System.Span`1" or "System.ReadOnlySpan`1") ||
+            span.GenericArguments is not [var element] || element != variable ||
+            !RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime))
+            return false;
+
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };
 

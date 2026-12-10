@@ -198,7 +198,8 @@ Test("test entry points", () =>
     Equal(Select(["Tests/ManagedPointerValues.lean"]), ["evidence"]);
     Equal(Select(["Tests/CompilerCorpusCoverage.cs"]), ["dispatch"]);
     foreach (var name in new[]
-        { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanConstructors", "AggregateSpanFill", "AggregateArrays" })
+        { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanSearch", "SpanConstructors", "AggregateSpanFill",
+            "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["unsafe"]);

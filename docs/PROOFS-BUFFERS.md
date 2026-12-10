@@ -177,6 +177,12 @@ destination write, so both overlap directions and self-copy preserve the origina
 preservation for the retained snapshot. Short destinations throw `ArgumentException` or return
 false without a source read or destination write; empty copies require no byte access.
 
+`IndexOfAnyExcept` on a byte span steps by `step_memory_spanIndexOfAnyExcept_eq` (and
+`step_memory_spanIndexOfAnyExcept_home_eq` through a span home). Given the view's validation and
+`view.bytes memory = .ok bytes`, `step_memory_spanIndexOfAnyExcept_of_bytes` pushes
+`indexOfAnyExcept bytes value`, and `indexOfAnyExcept_toInt_neg_iff_of_bytes` turns a negative
+result, as `clt` and `bge` compare it, into every byte equalling the value.
+
 Aggregate and integer-vector spans use the same `SpanView`, indexed references, checked
 loads/stores, byte snapshots and copy rules. Supply the validated element width rather than assuming
 one of the primitive widths. `Clear` initializes the byte extent. Aggregate/vector `Fill` repeats a

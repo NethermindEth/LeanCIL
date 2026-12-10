@@ -390,6 +390,23 @@ def spanCopyInstruction (width : Nat) (tryCopy : Bool) (stack : List Value) (mem
   let result ← checkedAt destination.reference count (writeIndexed memory target bytes 1)
   return (result, values)
 
+/-- The index of the first byte of `bytes` other than `value`, or -1 when every byte equals it,
+    as `MemoryExtensions.IndexOfAnyExcept` returns it. -/
+def indexOfAnyExcept (bytes : List (BitVec 8)) (value : BitVec 8) : CIL.W32 :=
+  match bytes.findIdx? (· != value) with
+  | some index => BitVec.ofNat 32 index
+  | none => -1
+
+/-- `IndexOfAnyExcept` on a byte span reads every byte of the span with read authority, even past
+    the first mismatch, and compares each with the low byte of the int32 operand. -/
+def spanIndexOfAnyExceptInstruction (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  let .scalar (.i32 value) :: .bufferSpan view :: rest := stack | .error .invalidState
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  if view.width != 1 then .error .invalidState else
+  let bytes ← checkedAt view.reference view.length (view.bytes memory)
+  return (memory, .scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest)
+
 /-- Aggregate and vector fill operands retain their exact byte width and initialization mask. -/
 def fillSnapshot (width : Nat) (value : CIL.Value) : Option (List (BitVec 8 × Bool)) := do
   let shape ← match value with
@@ -1286,6 +1303,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .observeView observation => viewObservationInstruction observation stack memory
   | .spanCopy width tryCopy => spanCopyInstruction width tryCopy stack memory
   | .spanFill width clear => spanFillInstruction width clear stack memory
+  | .spanIndexOfAnyExcept => spanIndexOfAnyExceptInstruction stack memory
   | .arrayFill element counted => arrayFillInstruction element counted stack memory
   | .bigMul64 _ | .divRemOut _ => wideArithmeticInstruction operation stack memory
   | .spanCreate | .createSpan _ => staticSpanInstruction operation stack memory

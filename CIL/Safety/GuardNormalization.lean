@@ -251,6 +251,9 @@ dsimproc [cil_step, cil_guard] reduceArgumentCount (CIL.Extraction.MethodRef.arg
     (CIL.MemoryOp.spanFill width true).argumentCount = 1 := rfl
 @[cil_guard] theorem guard_count_spanFill (width : Nat) :
     (CIL.MemoryOp.spanFill width false).argumentCount = 2 := rfl
+@[cil_guard] theorem guard_count_spanIndexOfAnyExcept :
+    CIL.MemoryOp.spanIndexOfAnyExcept.argumentCount = 2 := rfl
+#print axioms guard_count_spanIndexOfAnyExcept
 @[cil_guard] theorem guard_count_arrayFill (element : CIL.ArrayElement) :
     (CIL.MemoryOp.arrayFill element false).argumentCount = 2 := rfl
 @[cil_guard] theorem guard_count_arrayFillCounted (element : CIL.ArrayElement) :
