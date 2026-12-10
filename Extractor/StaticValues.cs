@@ -82,10 +82,17 @@ internal static partial class StaticValues
         return field;
     }
 
-    /// <summary>The name reports give a loaded field: its full name, qualified by its assembly's simple name
-    /// when a pinned reference declares it.</summary>
-    internal static string DisplayName(FieldDefinition field, ModuleDefinition selected) =>
-        field.Module == selected ? field.FullName : $"{field.FullName}, {field.Module.Assembly.Name.Name}";
+    /// <summary>The names reports give loaded fields, or only the opaque ones: each full name, qualified by its
+    /// assembly's simple name when a pinned reference declares it.</summary>
+    internal static SortedSet<string> DisplayNames(IEnumerable<Value> values, ModuleDefinition selected, bool opaqueOnly)
+    {
+        SortedSet<string> names = new(StringComparer.Ordinal);
+        foreach (Value value in values)
+            if (value.Opaque || !opaqueOnly)
+                names.Add(value.Field.Module == selected ? value.Field.FullName
+                    : $"{value.Field.FullName}, {value.Field.Module.Assembly.Name.Name}");
+        return names;
+    }
 
     internal static Value Resolve(FieldReference reference, ModuleDefinition module, string architecture = "scalar") =>
         new Context(module).Resolve(reference, architecture);

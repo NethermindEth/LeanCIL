@@ -411,10 +411,8 @@ internal static partial class Program
             string source = emitted.Source;
             var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
                 .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
-            var staticValues = new SortedSet<string>(
-                loadedValues.Select(value => StaticValues.DisplayName(value.Field, module)), StringComparer.Ordinal);
-            var opaqueStaticValues = new SortedSet<string>(loadedValues.Where(value => value.Opaque)
-                .Select(value => StaticValues.DisplayName(value.Field, module)), StringComparer.Ordinal);
+            var staticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: false);
+            var opaqueStaticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: true);
             if (initializedTypes.Count > 0)
                 source += $"""
 

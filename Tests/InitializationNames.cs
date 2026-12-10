@@ -23,7 +23,7 @@ Rejected("type without a static constructor", "Lib.Other, Lib", [app, lib], "mus
 
 static void Bound(string name, Home[] homes, string identity, string type)
 {
-    if (InitializationNames.Resolve(name, homes) != (identity, type))
+    if (InitializationNames.Resolve(name, homes) != new InitializationNames.Target(identity, type))
         throw new InvalidOperationException("Initialization assumption bound to the wrong assembly: " + name);
     Console.WriteLine("PASS initialization assumption bound: " + name);
 }
