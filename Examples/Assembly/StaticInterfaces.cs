@@ -287,6 +287,16 @@ public static class ComputedFlags
 
     static bool Middle => !Both;
 
+    // The flag prunes the comparison, so the gate returns false whatever its argument.
+    static bool Gate(ulong value) => StepOff.IsActive && value > 1;
+
+    // The argument chooses between two returned words, so the gate is not a constant.
+    static bool Split(ulong value)
+    {
+        if (value != 0) return true;
+        return false;
+    }
+
     // A recursive pair never returns, so neither getter is a constant.
     static bool Ping => Pong;
 
@@ -322,6 +332,14 @@ public static class ComputedFlags
         if (!Hush<Quiet>.Silent) value += (ulong)System.Environment.TickCount64;
         return value + 3;
     }
+
+    public static ulong TraceArgument(ulong value)
+    {
+        if (Gate(value)) value += (ulong)System.Environment.TickCount64;
+        return value + 4;
+    }
+
+    public static ulong CountSplit(ulong value) => Split(value) ? value + 1 : value;
 
     // A getter reading a static field is not a constant, so both blocks stay live.
     public static ulong CountConfigured(ulong value) => StaticScalars.ReadBoolean() ? value + 1 : value;
