@@ -491,6 +491,12 @@ writing, so either overlap direction and exact aliases are supported. A short de
 raises `ArgumentException` or returns false without reading or writing bytes. Empty copies need
 no byte access; nonempty copies need write authority and preserve neighbouring bytes.
 
+`MemoryExtensions.SequenceEqual` over two readonly spans of an integer element, which C# also
+binds for a writable receiver after converting it, compares the two views' bytes, which for an integer element is
+`IEquatable<T>.Equals`. Unequal lengths return false without reading either range, and empty views
+compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
+the comparer overloads are not modelled.
+
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
 `ArgumentOutOfRangeException`. A short `TryRead` writes initialized `default(T)` to its out

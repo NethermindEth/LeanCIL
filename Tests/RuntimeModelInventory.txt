@@ -30,6 +30,7 @@ System.Memory::System.Boolean System.Buffers.Binary.BinaryPrimitives::TryWriteUI
 System.Memory::System.Boolean System.Buffers.Binary.BinaryPrimitives::TryWriteUInt64LittleEndian(System.Span`1<System.Byte>,System.UInt64)
 System.Memory::System.Boolean System.Buffers.Binary.BinaryPrimitives::TryWriteUIntPtrBigEndian(System.Span`1<System.Byte>,System.UIntPtr)
 System.Memory::System.Boolean System.Buffers.Binary.BinaryPrimitives::TryWriteUIntPtrLittleEndian(System.Span`1<System.Byte>,System.UIntPtr)
+System.Memory::System.Boolean System.MemoryExtensions::SequenceEqual(System.ReadOnlySpan`1<T>,System.ReadOnlySpan`1<T>)
 System.Memory::System.Byte System.Buffers.Binary.BinaryPrimitives::ReverseEndianness(System.Byte)
 System.Memory::System.Int16 System.Buffers.Binary.BinaryPrimitives::ReadInt16BigEndian(System.ReadOnlySpan`1<System.Byte>)
 System.Memory::System.Int16 System.Buffers.Binary.BinaryPrimitives::ReadInt16LittleEndian(System.ReadOnlySpan`1<System.Byte>)
