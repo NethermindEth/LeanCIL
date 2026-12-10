@@ -12,6 +12,8 @@ internal sealed record ContractType(string Kind, string Scope, string Name, Cont
     {
         ContractMethodMetadata.RejectModifiers(type);
         if (type is ByReferenceType reference) return new("byref", "", "", Read(reference.ElementType));
+        if (ContractMethodMetadata.PrimitiveSpan(type) is { } span)
+            return new("span", TypeTests.RuntimeScope, span.ElementType.FullName, Read(span.GenericArguments[0]));
         if (type is TypeSpecification or GenericParameter)
             throw new InvalidDataException("Unsupported imported signature type: " + type.FullName);
         if (type.MetadataType == MetadataType.Void) RuntimeModels.ValidateTypeIdentity(type, type.Module);
@@ -30,6 +32,8 @@ internal sealed record ContractType(string Kind, string Scope, string Name, Cont
         "atom" when Head != TypeHead.None =>
             RuntimePrimitive ?? $".atom {IdentityText.Quote(Scope)} {IdentityText.Quote(Name)} {Head.ToLean()}",
         "byref" when Element is not null => ".byref (" + Element.Lean + ")",
+        "span" when Element is not null =>
+            $".apply (.constructor {GenericEvidence.ScopeTerm(Scope)} {IdentityText.Quote(Name)}) ({Element.Lean})",
         _ => throw new InvalidDataException("Invalid imported type metadata.")
     };
 }
@@ -89,6 +93,15 @@ internal static class ContractMethodMetadata
 
     internal static void ValidateType(ContractType type)
     {
+        if (type is not null && type.Kind == "span")
+        {
+            if (type.Scope != TypeTests.RuntimeScope || type.Name is not ("System.Span`1" or "System.ReadOnlySpan`1") ||
+                type.Head != TypeHead.None || type.Element is not { Kind: "atom" } element ||
+                element.Scope != TypeTests.RuntimeScope || !PrimitiveName(element.Name))
+                throw new InvalidDataException("Invalid imported type metadata.");
+            ValidateType(element);
+            return;
+        }
         if (type is null || type.Kind is not ("atom" or "byref" or "void") ||
             (type.Kind == "atom" && (string.IsNullOrWhiteSpace(type.Scope) || string.IsNullOrWhiteSpace(type.Name) ||
                 type.Element is not null || type.Head == TypeHead.None || !Enum.IsDefined(type.Head))) ||
@@ -140,6 +153,13 @@ internal static class ContractMethodMetadata
         if (method is GenericInstanceMethod generic)
             foreach (TypeReference argument in generic.GenericArguments) RejectModifiers(argument);
     }
+
+    /// <summary>A <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> of a primitive integer <c>T</c>, which crosses
+    /// an import boundary as one span value; null for any other type.</summary>
+    internal static GenericInstanceType? PrimitiveSpan(TypeReference type) =>
+        type is GenericInstanceType span && RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime) &&
+        span.ElementType.FullName is "System.Span`1" or "System.ReadOnlySpan`1" && span.GenericArguments.Count == 1 &&
+        Primitive(span.GenericArguments[0]) ? span : null;
 
     internal static bool Primitive(TypeReference type) => type is not TypeSpecification &&
         RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime) && type.IsValueType &&
