@@ -121,7 +121,8 @@ Required fields of a sidecar:
   `interfaceDigest`, `closureDigest`, `theorem`, `statement`, `statementDigest`,
   and `staticIdentities`. Each static entry has a decimal-string `identity`,
   `assemblyIdentity`, and `fieldName`. The selected record must bind the
-  selected export, profile, DLL and interface.
+  selected export, profile, DLL and interface. An [assumed](#assumed-contracts) record gives
+  `assumption` in place of `theorem`, `statement` and `statementDigest`.
 - `dependencies`: an empty array in version 1.
 - `fullVerificationLocator`: optional provenance metadata. This importer does not
   fetch or verify the named artifact.
@@ -133,7 +134,8 @@ Import signatures must use supported parameter and result types with matching as
 type identities. Profiles must name an exact built-in profile; custom profiles are not admitted.
 
 For an implementation DLL, the selected export is validated with its independently pinned
-direct dependencies and its explicitly declared initialization assumptions. Its own reachable
+direct dependencies and its explicitly declared initialization assumptions, unless its
+certification is [assumed](#assumed-contracts). Its own reachable
 static identity set must match the selected certification exactly. This validation checks
 metadata and serialization; it does not verify the imported theorem.
 
@@ -236,8 +238,8 @@ an interface macro or elaborator cannot forge a closure. The compiled interface
 artifacts are hashed before replay and must keep those hashes after the audit
 and before each later step. Consumer workspaces also
 reject source-name collisions and include their hashes in snapshot checks.
-A `verified.json` certificate lists `imports` accepted via `published-certification`, as well
-as `contractImports`; CLI output states the conditional assumptions and deployment
+A `verified.json` certificate lists `imports` accepted via `published-certification`, or
+`assumption` for an [assumed contract](#assumed-contracts), as well as `contractImports`; CLI output states the conditional assumptions and deployment
 obligations.
 Hashes and certification records never discharge those assumptions.
 
@@ -246,6 +248,39 @@ kind, sidecar path/hash, interface digest, contract constant and closure digest.
 It also hashes each generated interface source. The final extraction recheck
 runs before a successful report is published. A manifest of another schema is
 rejected; run `leancil extract` again.
+
+## Assumed contracts
+
+A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or
+`[LibraryImport]` function, has no IL that an implementation proof could cover. Its publisher can
+[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-methods):
+the export and its certification records both carry `assumption`, the publisher's statement of why
+the contract is trusted, and the certification has no `theorem`, `statement` or `statementDigest`.
+The interface digest covers the export's `assumption`, so the caller's pinned digest fixes whether
+each export is assumed: a certification whose `assumption` differs from its export's is rejected.
+
+An assumed certification records no static identities, and its export has no initialization
+assumptions. On import it passes every metadata, signature, visibility, profile, implementation
+SHA-256, interface digest and closure check that a proved one passes. It requires the
+implementation DLL, and the selected method, or a method of its own module that its body names
+transitively, must be a P/Invoke; a managed method cannot be assumed. Only the validation of the
+implementation body, which stops at the P/Invoke, is skipped.
+
+A proved export whose extraction imports an assumed contract, directly or through its own imports,
+lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under
+the interface digest. Importing that export validates its implementation against its own imports
+and rejects it when they rely on an assumed contract the list does not name.
+
+The caller theorem keeps the conditional `HoldsGiven ... ImportsHold` form, so the assumed contract
+is a hypothesis of the caller's result exactly as a published one is. `verified.json` lists every
+assumed contract the caller relies on, anywhere in its import graph, in top-level
+`assumedContracts`. Each import that reaches one has `acceptedVia` set to `assumption`, its
+`assumedContracts`, and a deployment obligation stating that no proof covers it; a directly assumed
+import also carries its `assumption` and no certification theorem or statement. Each
+`contractDependencies` node whose exports are assumed has `acceptedVia` set to `assumption`, its
+`assumedContracts` and `deploymentObligation`. The CLI prints `Verified assuming unproved
+contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
+verification rejects an import that is assumed or relies on an assumed contract.
 
 ## Transitive imports
 

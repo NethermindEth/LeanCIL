@@ -1461,8 +1461,9 @@ in [batch verification](CONSUMERS.md#batch-verification).
 `leancil export-contracts manifest.json [--output Lib.leancil.contracts] [--bundle directory]`
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
-the manifest, exact theorem guarantee, export restrictions and source bundle.
-All exports must pass before the sidecar is published.
+the manifest, exact theorem guarantee, export restrictions, source bundle and
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-methods) of native-backed
+methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 
@@ -1480,6 +1481,14 @@ certification theorem/statement/digest, `sidecarSha256`, `certificationAuthentic
 obligation. CLI output prints the certification as an unauthenticated sidecar
 record with its sidecar SHA-256, and the obligation. The caller theorem is
 conditional on those imported contracts.
+
+An import that relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts),
+directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to `assumption`
+and lists them in `assumedContracts`; a directly assumed import carries the publisher's
+`assumption` in place of the certification theorem, statement and digest, which are `null`.
+`verified.json` lists every assumed contract in top-level `assumedContracts`, and the assumed
+`contractDependencies` nodes say so too. CLI output starts `Verified assuming unproved contracts`
+and prints each assumption, and `--format json` adds `assumedContracts` beside `result`.
 
 `--force-full-verify` freshly checks the selected library implementations and discharges those
 imports in a concrete linked CIL theorem; `--full-artifact Lib=directory`, repeatable, selects a

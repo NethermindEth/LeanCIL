@@ -274,7 +274,10 @@ is `null` or the refutation's `proof`, `theorem`, `status`, `stage`, `error` and
 verify, and otherwise holds `status` (`same`, `different`, `unavailable` or `independent`) and
 the `production` and `variant` statements as the theorem audits print them. When a variant fails
 before its proof is checked, `stage` and `error` name that step. An `unchanged` variant's
-`status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. The JSON
+`status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. A certifying row
+whose caller relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts) passes with
+`status` `verified-assuming` in place of `verified`, and the text output prints an `ASSUMING` line
+for it and counts such rows in its summary. The JSON
 document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
 
@@ -329,8 +332,8 @@ seconds. The text form prints one group per line. An empty selection plans no gr
 `manifest` is the digest of the current manifest and catalogs; it takes no selection option.
 `--require-results directory --plan plan.json` reads every `*.json` file under the directory,
 each of which must be a results file. It fails unless each row the plan selected has exactly one
-result, with `status` `verified`, `rejected` or `unchanged`, and every file has the plan's
-`manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
+result, with `status` `verified`, `verified-assuming`, `rejected` or `unchanged`, and every file
+has the plan's `manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
 each row id that breaks a rule. A plan with no rows passes.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
@@ -974,6 +977,39 @@ methods and methods of generic types are rejected.
   [sidecar schema](CONTRACT-INTERFACES.md#sidecar-schema-1) describes.
 - An extraction with recorded static-value assumptions cannot be exported. This restriction does
   not weaken the extractor's admission or profile rules.
+
+### Assumed contracts of native-backed methods
+
+An export whose method's body reaches a P/Invoke can publish its contract without an
+implementation proof when the manifest states the assumption it rests on. Such an export gives
+`assumption` and `profiles`, and no `artifact`, `theorem`, `program` or `referenceProfile`:
+
+```json
+{
+  "method": "Lib.Accelerators::KeccakF(ulong&)",
+  "contract": "Lib.Contracts.keccakF",
+  "profiles": [{ "profile": "scalar" }, { "profile": "arm64-advsimd" }],
+  "assumption": "KeccakF calls the zkVM keccak-f syscall, which permutes the 25-word state in place."
+}
+```
+
+- `profiles` lists distinct built-in profiles; each gets an assumed certification.
+- The method must be exportable as above, and it, or a method of its own module that its body
+  names transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
+  `[LibraryImport]` method calls.
+- The contract's interface is checked as for a proved export: the published module must match its
+  `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
+  digest is computed from it.
+- The export records `assumption` under the interface digest, and the certification records it in
+  place of the theorem, statement and statement digest, with no static identities or initialization
+  assumptions. One method is assumed under all of its profiles or none.
+- `--bundle` is rejected, since an assumed export has no proof to bundle, and the command prints
+  the assumed exports.
+
+A caller imports the sidecar as for a proved export, and its report names the assumption. A proved
+export whose extraction relies on assumed contracts records them in `assumedDependencies` and the
+command prints them, so callers of that export see the same assumptions; see
+[assumed contracts](CONTRACT-INTERFACES.md#assumed-contracts).
 
 Static identities are stable across separate extractions and body-only rebuilds. They use the
 full assembly identity and full field name. `StaticWorldValid` describes the fields in its
