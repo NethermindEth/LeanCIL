@@ -1207,9 +1207,9 @@ boilerplate and name clashes:
   `Confined.write_element`, `CallResult` final memories, multi-write / half-store /
   upper-half-repair sequences, trailing local stores, and `ConstructStorage` empty-footprint
   `Confined []` frames), `frameLeaveBelow` (`MemoryBelow` on framed goals), `frameReadback` (and
-  `frameReadback_1`, ... on multi-output contracts: direct, transported, or tiled output `read`
-  across `leaveFrame` and `@[cil_input_below]`, with trivial tuple projections reduced), and
-  `frameConfined` (`Confined fp caller final`). Snapshot walks accept
+  `frameReadback_N` for additional footprint entries on multi-output contracts: direct, transported,
+  or tiled output `read` across `leaveFrame` and `@[cil_input_below]`, with trivial tuple
+  projections reduced), and `frameConfined` (`Confined fp caller final`). Snapshot walks accept
   `with memory result evidence` to name their earliest composed call, and `cil_contract_call`
   accepts `with memory result evidence` to introduce the continuation and refresh `lastCall*`.
 - **Concrete safety and refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by

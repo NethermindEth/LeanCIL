@@ -1501,18 +1501,38 @@ theorem forall_mem_cons {α : Type _} {p : α → Prop} {a : α} {l : List α}
 #print axioms forall_mem_nil
 #print axioms forall_mem_cons
 
+/-- Default recursion depth for `checkEqBounded` structural equality checks. -/
+private def checkEqDefaultDepth : Nat := 24
+
+/-- Raw heartbeat cap (100 user heartbeats) for the outermost `.default` `isDefEq` check in
+    `checkEqBounded`, keeping mismatched `BitVec.append` / `numberBytes` goals fast-failing. -/
+private def checkEqDefEqHeartbeats : Nat := 100000
+
 open Lean Meta in
 /-- Structural equality check that avoids `.default` `whnf` blowup on mismatched `BitVec.append` /
-    `words` / `numberBytes` terms: checks pointer equality, `.reducible` `isDefEq`, `.default`
-    `isDefEq` on closed ground subterms (`!hasFVar`), and recurses across matching head
-    applications to pinpoint the first differing non-proof subterm (`some (actual, expected)`).
-    Returns `none` when both sides match. -/
-private partial def checkEqBounded (lhs rhs : Expr) (depth : Nat := 24) :
+    `words` / `numberBytes` terms: checks pointer equality, `.reducible` `isDefEq`, a bounded
+    `.default` `isDefEq` at the outermost call (catching definitional equalities like unused
+    wrapper arguments or `x + 0 = x`), `.default` `isDefEq` on closed ground subterms
+    (`!hasFVar`), and recurses across matching head applications to pinpoint the first differing
+    non-proof subterm (`some (actual, expected)`). Returns `none` when both sides match. -/
+private partial def checkEqBounded (lhs rhs : Expr) (depth : Nat := checkEqDefaultDepth) :
     MetaM (Option (Expr × Expr)) := do
   let lhs := lhs.consumeMData
   let rhs := rhs.consumeMData
   if lhs == rhs then return none
   if ← withReducible (withNewMCtxDepth (isDefEq lhs rhs)) then return none
+  if depth == checkEqDefaultDepth then
+    let saved ← saveState
+    let same ← tryCatchRuntimeEx
+      (withTheReader Core.Context (fun ctx => { ctx with
+        maxHeartbeats :=
+          if ctx.maxHeartbeats == 0 then checkEqDefEqHeartbeats
+          else min ctx.maxHeartbeats checkEqDefEqHeartbeats }) do
+        Core.withCurrHeartbeats <| withNewMCtxDepth (isDefEq lhs rhs))
+      (fun _ => do
+        saved.restore
+        pure false)
+    if same then return none
   if !lhs.hasFVar && !rhs.hasFVar && !lhs.hasMVar && !rhs.hasMVar then
     if ← withNewMCtxDepth (isDefEq lhs rhs) then return none
     return some (lhs, rhs)
@@ -8834,12 +8854,12 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 catch _ => pure ()
             let some (chosenFp, fcTy, fcVal) := confinedHit? | continue
             let mut primaryTargets : Array (Expr × Expr × Expr) := #[]
-            for (rRef, rWidth, rAlign) in ← positiveReadsFor postClauses leaveApp do
-              primaryTargets := primaryTargets.push (rRef, rWidth, rAlign)
             let (chosenItems, _) ← peelListPrefix chosenFp
             for item in chosenItems do
               if let some #[_, _, r, w] := argumentsOf? (← whnf item) ``Prod.mk 4 then
                 primaryTargets := primaryTargets.push (r, w, mkNatLit 1)
+            for target in ← positiveReadsFor postClauses leaveApp do
+              primaryTargets := primaryTargets.push target
             let fallbackTargets ← collectFallbackTargets leaveFinalMem
             let frameReadbacks ← deriveReadbacks leaveFinalMem (some (leaveBelow, callerNext))
               primaryTargets fallbackTargets
@@ -8970,12 +8990,12 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 break
             let some (chosenFp, fcTy, fcVal) := confinedHit? | continue
             let mut primaryTargets : Array (Expr × Expr × Expr) := #[]
-            for (rRef, rWidth, rAlign) in ← positiveReadsFor postClauses postMem do
-              primaryTargets := primaryTargets.push (rRef, rWidth, rAlign)
             let (chosenItems, _) ← peelListPrefix chosenFp
             for item in chosenItems do
               if let some #[_, _, r, w] := argumentsOf? (← whnf item) ``Prod.mk 4 then
                 primaryTargets := primaryTargets.push (r, w, mkNatLit 1)
+            for target in ← positiveReadsFor postClauses postMem do
+              primaryTargets := primaryTargets.push target
             let fallbackTargets ← collectFallbackTargets postMem
             let frameReadbacks ← deriveReadbacks postMem none primaryTargets fallbackTargets
             return (none, frameReadbacks, some (fcTy, fcVal))

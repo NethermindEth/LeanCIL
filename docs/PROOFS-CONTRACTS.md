@@ -273,9 +273,9 @@ goals (both framed goals ending in `leaveFrame` and frameless goals with no loca
 expose `frameConfined` (covering direct writes, `initobj` / `List.replicate`, consumer-defined
 byte helpers, symbolic lane writes via `Confined.write_element`, `CallResult` tails, multi-write /
 half-store / upper-half-repair sequences, trailing local stores, and `ConstructStorage`
-empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_1`, ... for
-multi-output contracts, including tiled multi-write readbacks with trivial tuple projections
-reduced), and `frameLeaveBelow` on framed goals. Snapshot walks also accept
+empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_N` for additional
+footprint entries in multi-output contracts, including tiled multi-write readbacks with trivial
+tuple projections reduced), and `frameLeaveBelow` on framed goals. Snapshot walks also accept
 `with memory result evidence` to rename the earliest `CallResult` they compose, while still
 transporting `@[cil_input_below]` input terms in the goal target back to caller memory.
 
@@ -548,11 +548,11 @@ back to caller memory via `@[cil_input_below]` (including across intervening loc
 postcondition goals (framed `leaveFrame` goals and frameless goals alike) expose `frameConfined`
 (across direct writes, `initobj`, symbolic lane writes via `Confined.write_element`, `CallResult`
 final memories, multi-write / half-store / upper-half-repair sequences, trailing local stores, and
-`ConstructStorage` empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_1`,
-... for multi-output contracts, direct, transported, or tiled, with trivial tuple projections
-reduced), and `frameLeaveBelow` on framed goals. When a composed call's postcondition proves
-`output = e` (including tuple outputs and behind a `def`), the walk rewrites `output` to `e` in
-the active goal target on both pure (`after = before`) and memory-writing calls while keeping
+`ConstructStorage` empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_N`
+for additional footprint entries in multi-output contracts, direct, transported, or tiled, with
+trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When a composed call's
+postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
+`output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
 to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting

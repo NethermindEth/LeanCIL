@@ -612,25 +612,66 @@ def mkViewMemProof (viewsExpr viewW : Expr) (pos : Nat) : MetaM (Option Expr) :=
   catch _ => return none
 
 open Lean in
+/-- Memoized worker for `propTypeMayHaveHead`: tracks visited `(expr, fuel)` pairs so shared
+    `And` DAGs scan in linear time, and beta-reduces wrapper definitions against their applied
+    arguments before scanning their bodies. -/
+private partial def propTypeMayHaveHeadMemo (env : Environment) (targetHeads : Array Name) :
+    Expr → Nat → StateM (Std.HashSet (Expr × Nat)) Bool := fun type fuel => do
+  let clean := type.consumeMData
+  let key := (clean, fuel)
+  if (← get).contains key then return false
+  modify (·.insert key)
+  match clean.getAppFn.constName? with
+  | none => return false
+  | some head =>
+    if targetHeads.contains head then return true
+    else if head == ``And && clean.getAppNumArgs == 2 then
+      let lhs := clean.getAppArgs[0]!
+      let rhs := clean.getAppArgs[1]!
+      if ← propTypeMayHaveHeadMemo env targetHeads lhs fuel then return true
+      if lhs == rhs then return false
+      propTypeMayHaveHeadMemo env targetHeads rhs fuel
+    else if head == ``Eq && clean.getAppNumArgs == 3 then
+      return match clean.getAppArgs[1]!.consumeMData.getAppFn.constName? with
+        | some lhsHead => targetHeads.contains lhsHead
+        | none => false
+    else if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
+      return false
+    else if !(findStructFieldsByHeads env head targetHeads).isEmpty then
+      return true
+    else if fuel == 0 then
+      return false
+    else
+      match env.find? head with
+      | some (.defnInfo info) =>
+        let applied := info.value.beta clean.getAppArgs
+        let rec body : Expr → Expr
+          | .lam _ _ b _ => body b
+          | .mdata _ e => body e
+          | e => e
+        propTypeMayHaveHeadMemo env targetHeads (body applied) (fuel - 1)
+      | _ => return false
+
+open Lean in
 /-- Pure environment check for whether `type` (directly, through `And`, through a consumer
-    structure's fields, or through a non-CIL `Prop` definition such as `CallingConditions`)
-    mentions any head in `targetHeads` (including on the LHS of an equality for `access`). -/
-partial def propTypeMayHaveHead (env : Environment) (type : Expr) (targetHeads : Array Name)
+    structure's fields, or through a non-CIL `Prop` definition such as `CallingConditions` or
+    `Bundle p q`) mentions any head in `targetHeads` (including on the LHS of an equality for
+    `access`). Memoizes `(expr, fuel)` on recursive walks so shared `And` DAGs stay linear. -/
+def propTypeMayHaveHead (env : Environment) (type : Expr) (targetHeads : Array Name)
     (fuel : Nat := 3) : Bool :=
   let clean := type.consumeMData
   match clean.getAppFn.constName? with
   | none => false
   | some head =>
     if targetHeads.contains head then true
-    else if head == ``And && clean.getAppNumArgs == 2 then
-      propTypeMayHaveHead env (clean.getAppArgs[0]!) targetHeads fuel ||
-      propTypeMayHaveHead env (clean.getAppArgs[1]!) targetHeads fuel
     else if head == ``Eq && clean.getAppNumArgs == 3 then
       match clean.getAppArgs[1]!.consumeMData.getAppFn.constName? with
       | some lhsHead => targetHeads.contains lhsHead
       | none => false
     else if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
       false
+    else if head == ``And && clean.getAppNumArgs == 2 then
+      (propTypeMayHaveHeadMemo env targetHeads clean fuel).run' {}
     else if !(findStructFieldsByHeads env head targetHeads).isEmpty then
       true
     else if fuel == 0 then
@@ -638,11 +679,12 @@ partial def propTypeMayHaveHead (env : Environment) (type : Expr) (targetHeads :
     else
       match env.find? head with
       | some (.defnInfo info) =>
+        let applied := info.value.beta clean.getAppArgs
         let rec body : Expr → Expr
           | .lam _ _ b _ => body b
           | .mdata _ e => body e
           | e => e
-        propTypeMayHaveHead env (body info.value) targetHeads (fuel - 1)
+        (propTypeMayHaveHeadMemo env targetHeads (body applied) (fuel - 1)).run' {}
       | _ => false
 
 open Lean Meta in
@@ -669,7 +711,7 @@ partial def extractByHeadFromProof (proof type : Expr) (targetHeads : Array Name
     if propTypeMayHaveHead env lhs targetHeads fuel then
       let leftP := mkApp3 (mkConst ``And.left) lhs rhs proof
       out := out ++ (← extractByHeadFromProof leftP lhs targetHeads fuel)
-    if propTypeMayHaveHead env rhs targetHeads fuel then
+    if lhs != rhs && propTypeMayHaveHead env rhs targetHeads fuel then
       let rightP := mkApp3 (mkConst ``And.right) lhs rhs proof
       out := out ++ (← extractByHeadFromProof rightP rhs targetHeads fuel)
     return out

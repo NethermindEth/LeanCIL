@@ -443,6 +443,16 @@ var forgedInit = FailureReports.Classify("proof checking",
     "Command failed (1): lake build\nerror: LeanCILProof0.lean:4:2: error: Lean exited with code 3221225794\n" +
     "error: LeanCILProof0.lean:5:2: unsolved goals\nh : code = -1073741502\n⊢ False\n",
     null, "ExampleProof.correctness", proof, output, package);
+const string infoJob = "\u2139";
+var multilineInfo = $"{infoJob} [1/2] Built LeanCILProof0 (0.1s)\n" +
+    "info: LeanCILProof0.lean:2:0: Previous run output:\nerror: Lean exited with code 3221225794\n";
+var failedMultilineInfo = $"{failed} [1/1] Building LeanCILProof0 (0.1s)\n" +
+    "info: LeanCILProof0.lean:2:0: Previous run output:\nerror: Lean exited with code 3221225794\n" +
+    "error: LeanCILProof0.lean:5:2: unsolved goals\n⊢ False\n";
+var mixedNormalFail = multilineInfo +
+    $"{failed} [2/2] Building LeanCILProof1 (0.1s)\nerror: LeanCILProof1.lean:3:2: unsolved goals\n⊢ False\n";
+var mixedInitFail = multilineInfo +
+    $"{failed} [2/2] Building LeanCILProof1 (0.1s)\ntrace: .> lean.exe\nerror: Lean exited with code 3221225794\n";
 Require(initCheckout.kind == FailureReports.ProcessInitFailed &&
     initAudit.kind == FailureReports.ProcessInitFailed &&
     initTheoremAudit.kind == FailureReports.ProcessInitFailed &&
@@ -450,8 +460,12 @@ Require(initCheckout.kind == FailureReports.ProcessInitFailed &&
     initLake.kind == FailureReports.ProcessInitFailed,
     "0xC0000142 direct exits and Lake Lean init failures classify as process-init-failed");
 Require(initHidden.kind != FailureReports.ProcessInitFailed &&
-    forgedInit.kind == FailureReports.ElaborationError,
-    "hidden modules and proof-authored text never forge process-init-failed");
+    forgedInit.kind == FailureReports.ElaborationError &&
+    ProcessInitFailures.LakeInitModules(multilineInfo).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(failedMultilineInfo).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(mixedNormalFail).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(mixedInitFail).SequenceEqual(["LeanCILProof1"]),
+    "hidden modules, successful siblings, and located multiline logs never forge process-init-failed");
 var initJson = VerifyReports.Result("failed", initAudit, initAudit.theorem, initAudit.proof, output, package,
     "kernel replay", null, null, [], false, false, false);
 Require(initJson["failures"]![0]!["kind"]!.GetValue<string>() == FailureReports.ProcessInitFailed,

@@ -4173,7 +4173,8 @@ theorem frameless_reference_element_write_exposes_frameConfined
   locals := [], localKinds := [], returnsValue := false }
 
 /-- Multi-output contracts with `List.Pairwise (· ≠ ·)` distinctness expose numbered
-    `frameReadback` / `frameReadback_1` aliases and close in one `cil_contract_returns`. -/
+    `frameReadback` / `frameReadback_1` aliases in footprint order (even when postcondition read
+    conjuncts appear in reverse order) and close in one `cil_contract_returns`. -/
 theorem multi_output_pairwise_exposes_numbered_frameReadbacks_and_closes
     (caller : Memory) (out0 out1 : Reference) (x y : CIL.W64)
     (valid : ValidCall caller [] [wordView out0, wordView out1])
@@ -4184,15 +4185,54 @@ theorem multi_output_pairwise_exposes_numbered_frameReadbacks_and_closes
       (fun result =>
         Confined [(out0, 8), (out1, 8)] caller result.1 ∧
         result.2 = [] ∧
-        read result.1 out0 8 1 = .ok (numberBytes x.toNat 8) ∧
-        read result.1 out1 8 1 = .ok (numberBytes y.toNat 8)) := by
+        read result.1 out1 8 1 = .ok (numberBytes y.toNat 8) ∧
+        read result.1 out0 8 1 = .ok (numberBytes x.toNat 8)) := by
   have _ := valid; have _ := distinct
   cil_contract_steps []
-  have _ := frameReadback
-  have _ := frameReadback_1
+  have _ : read _ out0 8 1 = .ok (numberBytes x.toNat 8) := frameReadback
+  have _ : read _ out1 8 1 = .ok (numberBytes y.toNat 8) := frameReadback_1
   cil_contract_returns
 
 #print axioms multi_output_pairwise_exposes_numbered_frameReadbacks_and_closes
+
+/-- Allocating method writing two distinct 8-byte caller outputs via a local slot. -/
+@[cil_code] private def framedTwoOutputStoreMethod : CIL.Method := {
+  code := [
+    .ldarg 2, .stloc 0,
+    .ldarg 0, .ldloc 0, .stind .i8,
+    .ldarg 1, .ldarg 3, .stind .i8,
+    .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := false }
+
+/-- Framed multi-output walks (`leaveFrame`) also number `frameReadback` and `frameReadback_1` in
+    footprint order even when the postcondition lists reads in reverse order. -/
+theorem framed_multi_output_numbers_frameReadbacks_in_footprint_order
+    (caller entered : Memory) (out0 out1 h0 : Reference) (x y : CIL.W64)
+    (valid : ValidCall caller [] [wordView out0, wordView out1])
+    (distinct : List.Pairwise (· ≠ ·) [out0.allocation, out1.allocation])
+    (enter : EntryChecked framedTwoOutputStoreMethod
+      [.reference (.address out0), .reference (.address out1),
+       .scalar (.i64 x), .scalar (.i64 y)]
+      ⟨0, [.bytes .word64 h0], [h0.allocation], 0, []⟩
+      caller entered [.word64] [.bytes .word64 h0]) :
+    WP (Execution (fun fuel => invoke [framedTwoOutputStoreMethod] fuel 0
+      [.reference (.address out0), .reference (.address out1),
+       .scalar (.i64 x), .scalar (.i64 y)] caller))
+      (fun result =>
+        Confined [(out0, 8), (out1, 8)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 out1 8 1 = .ok (numberBytes y.toNat 8) ∧
+        read result.1 out0 8 1 = .ok (numberBytes x.toNat 8)) := by
+  have _ := valid; have _ := distinct
+  have found : ([framedTwoOutputStoreMethod] : CIL.Program)[0]? =
+      some framedTwoOutputStoreMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  have _ := frameLeaveBelow
+  have _ : read _ out0 8 1 = .ok (numberBytes x.toNat 8) := frameReadback
+  have _ : read _ out1 8 1 = .ok (numberBytes y.toNat 8) := frameReadback_1
+  cil_contract_returns
+
+#print axioms framed_multi_output_numbers_frameReadbacks_in_footprint_order
 
 /-- Consumer-style by-value aggregate encoding wrapper. -/
 private def consumerValueEncoding (v : BitVec 256) : CIL.Value :=
@@ -4452,6 +4492,71 @@ theorem calling_conditions_prop_def_and_list_map_views_step_directly
   exact ⟨frameConfined, rfl, _, frameReadback⟩
 
 #print axioms calling_conditions_prop_def_and_list_map_views_step_directly
+
+/-- Higher-order `Prop` wrapper taking both conjuncts as parameters. -/
+private def PropBundle (p q : Prop) : Prop := p ∧ q
+
+/-- Wrapper definitions whose parameters carry `ValidCall` and `StaticWorldValid` beta-reduce their
+    arguments during prefiltering so `cil_contract_steps` steps and closes directly. -/
+theorem calling_conditions_bundled_prop_wrapper_steps_directly
+    (descriptors : List CIL.StaticDescriptor) (caller entered : Memory)
+    (inRef outRef h0 : Reference)
+    (call : PropBundle
+      (ValidCall caller (List.map wideView [inRef]) (List.map wideView [outRef]))
+      (StaticWorldValid descriptors caller))
+    (enter : EntryChecked mapViewCopyHalfMethod
+      [.reference (.address inRef), .reference (.address outRef)]
+      ⟨0, [.bytes .vector128 h0], [h0.allocation], 0, []⟩
+      caller entered [.vector128] [.bytes .vector128 h0]) :
+    WP (Execution (fun fuel => invoke [mapViewCopyHalfMethod] fuel 0
+      [.reference (.address inRef), .reference (.address outRef)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        ∃ bs, read result.1 outRef 32 1 = .ok bs) := by
+  have _ := call
+  have found : ([mapViewCopyHalfMethod] : CIL.Program)[0]? = some mapViewCopyHalfMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, call]
+  exact ⟨frameConfined, rfl, _, frameReadback⟩
+
+#print axioms calling_conditions_bundled_prop_wrapper_steps_directly
+
+set_option maxHeartbeats 20000 in
+/-- `propTypeMayHaveHead` scans shared `And` DAGs (both identical conjuncts and shared children
+    under distinct parents) at depth 30 in linear time when the target head is absent. -/
+theorem propTypeMayHaveHead_scans_shared_and_dag_linearly : True := by
+  run_tac do
+    let env ← Lean.getEnv
+    let andConst := Lean.mkConst ``And
+    let mut identical := Lean.mkConst ``True
+    let mut left := Lean.mkConst ``True
+    let mut right := Lean.mkConst ``False
+    for _ in [:30] do
+      identical := Lean.mkApp2 andConst identical identical
+      let nextL := Lean.mkApp2 andConst left right
+      let nextR := Lean.mkApp2 andConst right left
+      left := nextL
+      right := nextR
+    let diamond := Lean.mkApp2 andConst left right
+    if CIL.Safety.propTypeMayHaveHead env identical #[``Memory.WellFormed] then
+      throwError "expected absent head on depth-30 identical And DAG"
+    if CIL.Safety.propTypeMayHaveHead env diamond #[``Memory.WellFormed] then
+      throwError "expected absent head on depth-30 diamond And DAG"
+  trivial
+
+#print axioms propTypeMayHaveHead_scans_shared_and_dag_linearly
+
+/-- Ordinary definition that ignores its second argument. -/
+private def blockBytes (x : Nat) (_tag : Bool) : List (BitVec 8) :=
+  numberBytes x 8
+
+/-- `cil_contract_rfl` checks definitional equality before reporting an argument mismatch,
+    closing ignored-argument wrappers and basic definitional reductions (`x + 0`, `[] ++ xs`). -/
+theorem cil_contract_rfl_ignores_unused_arg_and_reduces_defeq (x : Nat) (xs : List Nat) :
+    blockBytes x true = blockBytes x false ∧ x + 0 = x ∧ [] ++ xs = xs := by
+  refine ⟨?_, ?_, ?_⟩ <;> cil_contract_rfl
+
+#print axioms cil_contract_rfl_ignores_unused_arg_and_reduces_defeq
 
 /-- Assemble four 64-bit limbs into a 256-bit word (matching consumer `words`). -/
 private def fourWords (w0 w1 w2 w3 : CIL.W64) : BitVec 256 :=

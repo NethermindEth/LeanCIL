@@ -164,6 +164,7 @@ partial class Program
             if (ProcessInitFailures.IsExitCode(code))
                 throw new InvalidOperationException(
                     $"Command failed ({code}): {string.Join(' ', command)}\n{output}");
+            if (code == 0) return;
             var modules = ProcessInitFailures.LakeInitModules(output);
             if (modules.Count == 0) return;
             var failureMessage = $"Command failed ({code}): {string.Join(' ', command)}\n{output}";

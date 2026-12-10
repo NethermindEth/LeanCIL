@@ -877,25 +877,43 @@ internal static partial class ProcessInitFailures
     }
 
     /// <summary>
-    /// Module names whose Lake job ended with `error: Lean exited with code 3221225794` (or `null` outside any job
-    /// header). Only unlocated top-level lines match, so proof-authored strings cannot forge an init failure.
+    /// Module names whose failed Lake job ended with `error: Lean exited with code 3221225794` (or `null` outside any
+    /// job header). Ignores successful jobs and continuations of located Lean messages so proof-authored multiline
+    /// diagnostics cannot forge an init failure.
     /// </summary>
     internal static List<string?> LakeInitModules(string output, IReadOnlyCollection<string>? hidden = null)
     {
         var modules = new List<string?>();
         string? module = null;
+        var failedJob = true;
+        var inLocatedMessage = false;
         foreach (var line in output.ReplaceLineEndings("\n").Split('\n'))
         {
             if (LeanOutput.Job.Match(line) is { Success: true } job)
             {
+                failedJob = line[0] == '\u2716';
                 module = job.Groups["module"].Value;
+                inLocatedMessage = false;
                 continue;
             }
             if (FailureList.IsMatch(line))
             {
+                failedJob = false;
                 module = null;
+                inLocatedMessage = false;
                 continue;
             }
+            if (LeanOutput.Located.IsMatch(line))
+            {
+                inLocatedMessage = true;
+                continue;
+            }
+            if (line.StartsWith("trace: .> ", StringComparison.Ordinal))
+            {
+                inLocatedMessage = false;
+                continue;
+            }
+            if (!failedJob || inLocatedMessage) continue;
             if (module is not null && hidden?.Contains(module) == true) continue;
             if (LakeLeanInitLine.IsMatch(line)) modules.Add(module);
         }
