@@ -854,6 +854,13 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
         throw (.operandMismatch token)
       env.importMethodSite token frame identity
     | some _, _ => throw (.unresolvedMember token)
+    | none, .external identity =>
+      -- An unlinked call into an assembly the extraction neither carries nor describes, such
+      -- as one in dead code, names an opaque owner: its spelled identity is still checked, and
+      -- with no link it can only fault if it runs.
+      match env.methodSite token with
+      | .error (.missingPlatformDefinition _) => env.importMethodSite token frame identity
+      | result => result
     | none, _ => env.methodSite token
 
 /-- The operand target and typed reference both name the method at the token. -/
