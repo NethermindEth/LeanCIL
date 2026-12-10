@@ -13,19 +13,20 @@ internal static partial class Program
         "Usage: leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--reference Lib.dll]... [--import Lib.leancil.contracts]... " +
-        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...";
+        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
+        "[--assume-contracts assumed.json]";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
         "[--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--import Lib.leancil.contracts]... " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
-        "[--format json]\n" +
+        "[--assume-contracts assumed.json] [--format json]\n" +
         "       leancil check assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--import Lib.leancil.contracts]... " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
-        "[--format json]";
+        "[--assume-contracts assumed.json] [--format json]";
 
     static string FormatUsageEntry(string usage)
     {
