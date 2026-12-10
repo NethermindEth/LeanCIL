@@ -519,13 +519,53 @@ partial class Program : IDisposable
     // A reused process id must not append to an earlier process's trace, which a reader treats as old.
     static readonly string TraceFile = $"{Environment.ProcessId}-{Guid.NewGuid():N}.jsonl";
 
+    internal static readonly TimeSpan[] InitRetryDelays =
+        [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(750)];
+
+    /// <summary>
+    /// Runs `run`, retrying transient Windows DLL-initialization failures (`0xC0000142`) with bounded backoff.
+    /// `beforeRetry` cleans up any partial side effects before each retry.
+    /// </summary>
+    internal static (int Code, string Output, string Stdout, string Stderr) RunWithInitRetry(
+        Func<(int Code, string Output, string Stdout, string Stderr)> run,
+        Func<int, string, bool> shouldRetry, Action<TimeSpan> delay, Action? beforeRetry = null)
+    {
+        var result = run();
+        foreach (var wait in InitRetryDelays)
+        {
+            if (!shouldRetry(result.Code, result.Output)) return result;
+            delay(wait);
+            beforeRetry?.Invoke();
+            result = run();
+        }
+        return result;
+    }
+
+    static bool ShouldRetryInitFailure(string executable, int code, string output) =>
+        OperatingSystem.IsWindows() &&
+        (ProcessInitFailures.IsExitCode(code) ||
+            (ProcessInitFailures.IsLakeExecutable(executable) && code != 0 &&
+                ProcessInitFailures.IsLakeLeanInitFailure(output)));
+
     /// <summary>
     /// Runs `command` and returns its exit code and output. A Lean command that exits 0 after printing an internal
-    /// error fails here, unless `internalErrors` is false and the caller attributes them itself.
+    /// error fails here, unless `internalErrors` is false and the caller attributes them itself. Transient Windows
+    /// DLL-initialization exits (`0xC0000142`) are retried after `beforeRetry` cleans up any partial target.
     /// </summary>
-    static (int Code, string Output, string Stdout, string Stderr) Execute(IEnumerable<string> command, string? cwd = null, string? leanPath = null,
-        bool streamOutput = false, string? progress = null, IReadOnlyDictionary<string, string>? environment = null,
-        bool internalErrors = true)
+    static (int Code, string Output, string Stdout, string Stderr) Execute(IEnumerable<string> command,
+        string? cwd = null, string? leanPath = null, bool streamOutput = false, string? progress = null,
+        IReadOnlyDictionary<string, string>? environment = null, bool internalErrors = true,
+        Action? beforeRetry = null)
+    {
+        var args = command.ToArray();
+        return RunWithInitRetry(
+            () => ExecuteOnce(args, cwd, leanPath, streamOutput, progress, environment, internalErrors),
+            (code, output) => ShouldRetryInitFailure(args[0], code, output), Thread.Sleep, beforeRetry);
+    }
+
+    static (int Code, string Output, string Stdout, string Stderr) ExecuteOnce(string[] command, string? cwd,
+        string? leanPath, bool streamOutput, string? progress, IReadOnlyDictionary<string, string>? environment,
+        bool internalErrors)
     {
         var traceStage = progress;
         // Stdout stays the report in tool mode; a redirected stderr names only a stage that outlasts one interval.
@@ -541,8 +581,7 @@ partial class Program : IDisposable
         // Aggregate at the suite boundary; nested build/proof phases feed this summary.
         var summary = streamOutput && progress is not null ? new ProgressSummary(progress) : null;
         streamOutput |= progress is not null;
-        var args = command.ToArray();
-        args = PrepareProcessCommand(args, cwd ?? Root);
+        var args = PrepareProcessCommand(command, cwd ?? Root);
         var start = new ProcessStartInfo(args[0])
         {
             WorkingDirectory = cwd ?? Root,
@@ -628,13 +667,15 @@ partial class Program : IDisposable
     }
 
     static string Run(IEnumerable<string> command, string? cwd = null, string? leanPath = null,
-        bool streamOutput = false, string? progress = null, IReadOnlyDictionary<string, string>? environment = null)
+        bool streamOutput = false, string? progress = null, IReadOnlyDictionary<string, string>? environment = null,
+        Action? beforeRetry = null)
     {
         var args = command.ToArray();
-        var result = Execute(args, cwd, leanPath, streamOutput, progress, environment);
+        var result = Execute(args, cwd, leanPath, streamOutput, progress, environment, beforeRetry: beforeRetry);
 
         if (result.Code != 0)
-            throw new InvalidOperationException($"Command failed ({result.Code}): {string.Join(' ', args)}\n{result.Output}");
+            throw new InvalidOperationException(
+                $"Command failed ({result.Code}): {string.Join(' ', args)}\n{result.Output}");
 
         return result.Output;
     }
@@ -807,4 +848,63 @@ partial class Program : IDisposable
             "\nRemove unneeded variables or PATH entries from the environment leancil runs in.";
     }
 
+}
+
+/// <summary>
+/// Recognizes Windows DLL-initialization exits (`0xC0000142`, `STATUS_DLL_INIT_FAILED`), both as a direct child exit
+/// code (`-1073741502`) and as Lake's unlocated `error: Lean exited with code 3221225794` line.
+/// </summary>
+internal static partial class ProcessInitFailures
+{
+    internal const int StatusDllInitFailed = unchecked((int)0xC0000142);
+
+    [GeneratedRegex(@"\ACommand failed \((?:-1073741502|3221225794|0x[Cc]0000142)\):")]
+    private static partial Regex CommandFailedPrefix { get; }
+
+    [GeneratedRegex(@"^error: Lean exited with code (?:3221225794|-1073741502)$")]
+    private static partial Regex LakeLeanInitLine { get; }
+
+    [GeneratedRegex(@"^Some required (?:targets|builds) logged failures:")]
+    private static partial Regex FailureList { get; }
+
+    internal static bool IsExitCode(int code) => code == StatusDllInitFailed;
+
+    internal static bool IsLakeExecutable(string executable)
+    {
+        var name = executable[(executable.LastIndexOfAny(['/', '\\']) + 1)..];
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^".exe".Length];
+        return name.Equals("lake", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Module names whose Lake job ended with `error: Lean exited with code 3221225794` (or `null` outside any job
+    /// header). Only unlocated top-level lines match, so proof-authored strings cannot forge an init failure.
+    /// </summary>
+    internal static List<string?> LakeInitModules(string output, IReadOnlyCollection<string>? hidden = null)
+    {
+        var modules = new List<string?>();
+        string? module = null;
+        foreach (var line in output.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (LeanOutput.Job.Match(line) is { Success: true } job)
+            {
+                module = job.Groups["module"].Value;
+                continue;
+            }
+            if (FailureList.IsMatch(line))
+            {
+                module = null;
+                continue;
+            }
+            if (module is not null && hidden?.Contains(module) == true) continue;
+            if (LakeLeanInitLine.IsMatch(line)) modules.Add(module);
+        }
+        return modules;
+    }
+
+    internal static bool IsLakeLeanInitFailure(string output, IReadOnlyCollection<string>? hidden = null) =>
+        LakeInitModules(output, hidden).Count > 0;
+
+    internal static bool IsFailureMessage(string message, IReadOnlyCollection<string>? hidden = null) =>
+        CommandFailedPrefix.IsMatch(message) || IsLakeLeanInitFailure(message, hidden);
 }

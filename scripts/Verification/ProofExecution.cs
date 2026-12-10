@@ -1047,6 +1047,7 @@ partial class Program
                                 ImportPremise(extraction), replayTargets: replay);
                         }
                         catch (InvalidOperationException error)
+                            when (!ProcessInitFailures.IsFailureMessage(error.Message))
                         {
                             jointReplayRejected = error.Message.Contains(
                                 "while replaying declaration", StringComparison.Ordinal);

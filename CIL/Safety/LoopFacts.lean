@@ -206,6 +206,31 @@ def reachableLoopUnfolds (seed : Array Lean.Name) : TacticM (Array Lean.Name) :=
         mentioned := value.getUsedConstants.foldl (·.insert ·) mentioned
   return registered.filter included.contains
 
+open Lean in
+/-- Reduce `ArgumentView.reference`/`ArgumentView.width` projections on a literal
+    `ArgumentView.mk` so derived facts name the underlying reference and width directly. -/
+partial def cleanArgumentViewRef (expression : Lean.Expr) : Lean.Expr :=
+  Lean.Expr.replace (fun sub =>
+    match sub.consumeMData with
+    | .proj `CIL.Safety.ArgumentView 0 inner =>
+      match argumentsOf? inner.consumeMData `CIL.Safety.ArgumentView.mk 2 with
+      | some #[ref, _] => some (cleanArgumentViewRef ref)
+      | _ => none
+    | .proj `CIL.Safety.ArgumentView 1 inner =>
+      match argumentsOf? inner.consumeMData `CIL.Safety.ArgumentView.mk 2 with
+      | some #[_, width] => some (cleanArgumentViewRef width)
+      | _ => none
+    | e =>
+      if let some #[inner] := argumentsOf? e `CIL.Safety.ArgumentView.reference 1 then
+        match argumentsOf? inner.consumeMData `CIL.Safety.ArgumentView.mk 2 with
+        | some #[ref, _] => some (cleanArgumentViewRef ref)
+        | _ => none
+      else if let some #[inner] := argumentsOf? e `CIL.Safety.ArgumentView.width 1 then
+        match argumentsOf? inner.consumeMData `CIL.Safety.ArgumentView.mk 2 with
+        | some #[_, width] => some (cleanArgumentViewRef width)
+        | _ => none
+      else none) expression
+
 open Lean Elab Tactic Meta in
 /-- Assert the proof `fact` elaborates to as a hygienic hypothesis named after `base`, returning
     it and its statement; nothing when it does not elaborate to a proof without metavariables or
@@ -217,7 +242,10 @@ def assertLoopFact (base : Name) (fact : Term) (known : Array Expr) :
     let proof ← Term.withoutErrToSorry <| Term.elabTerm fact none
     Term.synthesizeSyntheticMVarsNoPostponing
     let proof ← instantiateMVars proof
-    let type ← instantiateMVars (← inferType proof)
+    let rawType ← instantiateMVars (← inferType proof)
+    let type := if base == `argumentForm then cleanArgumentViewRef rawType else rawType
+    let proof := if type != rawType then
+      mkApp2 (mkConst ``id [Level.zero]) type proof else proof
     if proof.hasMVar || type.hasMVar || !(← isProp type) || known.contains type then
       saved.restore
       return none
@@ -336,9 +364,9 @@ def rememberedIndices (list : Lean.Expr) (index : Nat := 0) : MetaM (Array Nat) 
 
 open Lean Elab Tactic Meta in
 /-- Return `false` only when `target` is a concrete `run`/`invoke` goal whose method body is a
-    closed `CIL.Method.mk` with a literal instruction list containing no `CIL.Instruction.ldfld`.
-    In that case `ValidCall.input_word_step` / `input_word_step_after_below` (which match only
-    `.ldfld`) can never fire. -/
+    closed `CIL.Method.mk` with a literal instruction list that can no longer reach any
+    `CIL.Instruction.ldfld` from the current `pc`. In that case `ValidCall.input_word_step` /
+    `input_word_step_after_below` (which match only `.ldfld`) can never fire. -/
 private def goalMethodMayHaveLdfld (target : Expr) (facts : Array Term) : TacticM Bool := do
   let exec? := target.find? fun expr =>
     expr.isAppOfArity `CIL.Safety.run 8 || expr.isAppOfArity `CIL.Safety.invoke 5
@@ -346,6 +374,9 @@ private def goalMethodMayHaveLdfld (target : Expr) (facts : Array Term) : Tactic
   let args := exec.getAppArgs
   let program := args[0]!
   let methodIdx := args[2]!
+  let currentPc : Nat ← if exec.isAppOfArity `CIL.Safety.run 8 then
+      pure ((← getNatValue? (← whnfR args[3]!)).getD 0)
+    else pure 0
   let some methodIndex ← getNatValue? (← whnfR methodIdx) | return true
   let body? : Option Expr ← do
     let mut remaining := program.consumeMData
@@ -375,16 +406,42 @@ private def goalMethodMayHaveLdfld (target : Expr) (facts : Array Term) : Tactic
   unless bodyReduced.isAppOf ``CIL.Method.mk && bodyReduced.getAppNumArgs > 1 do return true
   let env ← getEnv
   let mut code := bodyReduced.getAppArgs[1]!.consumeMData
+  let mut pc : Nat := 0
+  let mut hasLdfldBefore := false
+  let mut canReachBefore := false
+  let branchTargetOp (op : Name) : Bool :=
+    op == ``CIL.Instruction.br || op == ``CIL.Instruction.brfalse ||
+    op == ``CIL.Instruction.brtrue || op == ``CIL.Instruction.beq ||
+    op == ``CIL.Instruction.bne_un || op == ``CIL.Instruction.bge ||
+    op == ``CIL.Instruction.bge_un || op == ``CIL.Instruction.bgt ||
+    op == ``CIL.Instruction.bgt_un || op == ``CIL.Instruction.ble ||
+    op == ``CIL.Instruction.ble_un || op == ``CIL.Instruction.blt ||
+    op == ``CIL.Instruction.blt_un || op == ``CIL.Instruction.leave
   while true do
     if !code.isAppOfArity ``List.cons 3 && !code.isAppOfArity ``List.nil 1 then
       code := (← whnf code).consumeMData
     if let some #[_, head, tail] := argumentsOf? code ``List.cons 3 then
       let headOp := (← whnfR head).consumeMData
       let some constName := headOp.getAppFn.constName? | return true
-      if constName == ``CIL.Instruction.ldfld || !env.isConstructor constName then return true
+      if !env.isConstructor constName then return true
+      if constName == ``CIL.Instruction.ldfld then
+        if pc ≥ currentPc then return true
+        hasLdfldBefore := true
+      else if pc ≥ currentPc && hasLdfldBefore && !canReachBefore then
+        if branchTargetOp constName then
+          match headOp.getAppArgs[0]? with
+          | some targetExpr =>
+            match ← getNatValue? (← whnfR targetExpr) with
+            | some targetPc => if targetPc < currentPc then canReachBefore := true
+            | none => canReachBefore := true
+          | none => canReachBefore := true
+        else if constName == ``CIL.Instruction.switch ||
+            constName == ``CIL.Instruction.endfinally then
+          canReachBefore := true
+      pc := pc + 1
       code := tail.consumeMData
     else if code.isAppOfArity ``List.nil 1 then
-      return false
+      return hasLdfldBefore && canReachBefore
     else
       return true
   return true
@@ -527,6 +584,115 @@ def findStructFieldsByEqLhsHead (env : Environment) (structName lhsHead : Name) 
           | none => false
         | none => false
 
+open Lean Meta in
+/-- Reduce an `ArgumentView` expression (such as `wordView r`) to its `ArgumentView.mk` form,
+    returning `(viewW, reference, width)` when it exposes a literal constructor. -/
+def normalizeArgumentView? (view : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+  let viewC := view.consumeMData
+  let viewW ← if viewC.isAppOfArity `CIL.Safety.ArgumentView.mk 2 then pure viewC
+    else pure (← withTransparency .default (whnf viewC)).consumeMData
+  let some #[viewed, widthExpr] := argumentsOf? viewW `CIL.Safety.ArgumentView.mk 2 | return none
+  return some (viewW, viewed.consumeMData, widthExpr.consumeMData)
+
+open Lean Meta in
+/-- Build a kernel proof of `viewW ∈ viewsExpr` at index `pos`, supporting `List.map` wrappers
+    such as `List.map wordView [...]` where `viewsExpr[pos]?` reduces definitionally to
+    `some viewW`. -/
+def mkViewMemProof (viewsExpr viewW : Expr) (pos : Nat) : MetaM (Option Expr) := do
+  let some viewTy ← try pure (some (← inferType viewW)) catch _ => pure none | return none
+  try
+    let getElem ← mkAppM ``GetElem?.getElem? #[viewsExpr, mkNatLit pos]
+    let someView ← mkAppOptM ``Option.some #[some viewTy, some viewW]
+    unless ← withNewMCtxDepth (isDefEq getElem someView) do return none
+    let eqTy ← mkEq getElem someView
+    let eqProof := mkApp2 (mkConst ``id [Level.zero]) eqTy (← mkEqRefl someView)
+    let memProof ← mkAppOptM ``List.mem_of_getElem?
+      #[some viewTy, some viewsExpr, some (mkNatLit pos), some viewW, some eqProof]
+    return some memProof
+  catch _ => return none
+
+open Lean in
+/-- Pure environment check for whether `type` (directly, through `And`, through a consumer
+    structure's fields, or through a non-CIL `Prop` definition such as `CallingConditions`)
+    mentions any head in `targetHeads` (including on the LHS of an equality for `access`). -/
+partial def propTypeMayHaveHead (env : Environment) (type : Expr) (targetHeads : Array Name)
+    (fuel : Nat := 3) : Bool :=
+  let clean := type.consumeMData
+  match clean.getAppFn.constName? with
+  | none => false
+  | some head =>
+    if targetHeads.contains head then true
+    else if head == ``And && clean.getAppNumArgs == 2 then
+      propTypeMayHaveHead env (clean.getAppArgs[0]!) targetHeads fuel ||
+      propTypeMayHaveHead env (clean.getAppArgs[1]!) targetHeads fuel
+    else if head == ``Eq && clean.getAppNumArgs == 3 then
+      match clean.getAppArgs[1]!.consumeMData.getAppFn.constName? with
+      | some lhsHead => targetHeads.contains lhsHead
+      | none => false
+    else if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
+      false
+    else if !(findStructFieldsByHeads env head targetHeads).isEmpty then
+      true
+    else if fuel == 0 then
+      false
+    else
+      match env.find? head with
+      | some (.defnInfo info) =>
+        let rec body : Expr → Expr
+          | .lam _ _ b _ => body b
+          | .mdata _ e => body e
+          | e => e
+        propTypeMayHaveHead env (body info.value) targetHeads (fuel - 1)
+      | _ => false
+
+open Lean Meta in
+/-- Extract every sub-proof from `proof : type` whose type has a head (or equality LHS head) in
+    `targetHeads`, traversing `And`, consumer structures, and non-CIL `Prop` definitions such as
+    `CallingConditions`. Gated by `propTypeMayHaveHead` so unrelated hypotheses cost O(1). -/
+partial def extractByHeadFromProof (proof type : Expr) (targetHeads : Array Name)
+    (fuel : Nat := 3) : MetaM (Array (Name × Expr × Expr)) := do
+  let env ← getEnv
+  unless propTypeMayHaveHead env type targetHeads fuel do return #[]
+  let clean := type.consumeMData
+  let some head := clean.getAppFn.constName? | return #[]
+  if targetHeads.contains head then
+    return #[(head, proof, clean)]
+  if head == ``Eq && clean.getAppNumArgs == 3 then
+    if let some lhsHead := clean.getAppArgs[1]!.consumeMData.getAppFn.constName? then
+      if targetHeads.contains lhsHead then
+        return #[(lhsHead, proof, clean)]
+    return #[]
+  if head == ``And && clean.getAppNumArgs == 2 then
+    let lhs := clean.getAppArgs[0]!
+    let rhs := clean.getAppArgs[1]!
+    let mut out : Array (Name × Expr × Expr) := #[]
+    if propTypeMayHaveHead env lhs targetHeads fuel then
+      let leftP := mkApp3 (mkConst ``And.left) lhs rhs proof
+      out := out ++ (← extractByHeadFromProof leftP lhs targetHeads fuel)
+    if propTypeMayHaveHead env rhs targetHeads fuel then
+      let rightP := mkApp3 (mkConst ``And.right) lhs rhs proof
+      out := out ++ (← extractByHeadFromProof rightP rhs targetHeads fuel)
+    return out
+  if head.getRoot == `CIL || head == ``LE.le || head == ``LT.lt then
+    return #[]
+  let structFields := findStructFieldsByHeads env head targetHeads
+  if !structFields.isEmpty then
+    let mut out : Array (Name × Expr × Expr) := #[]
+    for fieldName in structFields do
+      try
+        let proj ← mkProjection proof fieldName
+        let pType := (← instantiateMVars (← inferType proj)).consumeMData
+        out := out ++ (← extractByHeadFromProof proj pType targetHeads fuel)
+      catch _ => pure ()
+    return out
+  if fuel > 0 then
+    if let some (.defnInfo _) := env.find? head then
+      if let some unfolded ← unfoldDefinition? clean then
+        let unfolded := unfolded.headBeta.consumeMData
+        let typedProof := mkApp2 (mkConst ``id [Level.zero]) unfolded proof
+        return ← extractByHeadFromProof typedProof unfolded targetHeads (fuel - 1)
+  return #[]
+
 open Lean in
 /-- Registry of `@[cil_input_below]` transport lemmas indexed by the head constant of their
     left-hand side (`f ... after = f ... before` from `MemoryBelow watermark before after`), used
@@ -650,11 +816,9 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
   if evidenceOnly then
     let stated ← context.anyM fun declaration => do
       let type := (← instantiateMVars declaration.type).consumeMData
-      if !(objectEvidenceIn type).isEmpty || type.isAppOfArity `CIL.Safety.ValidCall 3 then
+      if !(objectEvidenceIn type).isEmpty ||
+          propTypeMayHaveHead env type #[`CIL.Safety.ValidCall, ``CIL.Safety.access] then
         return true
-      if let .const structName _ := type.getAppFn then
-        if (findStructFieldByHead? env structName `CIL.Safety.ValidCall).isSome then
-          return true
       return false
     unless stated do return { core := facts }
   let explicitName? (fact : Term) : TacticM (Option Lean.Name) := do
@@ -683,9 +847,11 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       let isForallLoopFrame := match cleanType with
         | .forallE _ _ body _ => body.isAppOfArity `CIL.Safety.LoopFrame 6
         | _ => false
+      let isSnapshotAccess := declaration.userName.eraseMacroScopes == `snapshotAccess
       let keepMacroScoped :=
         explicitNames.contains declaration.userName ||
-        cleanType.isAppOfArity `CIL.Safety.ValidCall 3 ||
+        propTypeMayHaveHead env cleanType #[`CIL.Safety.ValidCall] ||
+        (!isSnapshotAccess && propTypeMayHaveHead env cleanType #[``CIL.Safety.access]) ||
         cleanType.isAppOfArity `CIL.Safety.EntryMemory 2 ||
         cleanType.isAppOfArity ``MemoryBelow 3 ||
         cleanType.isAppOfArity ``Memory.WellFormed 1 ||
@@ -757,12 +923,29 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
     if isInvokeGoal then !evidenceOnly || live.all (·.contains memory)
     else isLive memory
   let mut formedByMem : Std.HashMap Expr Term := {}
-  for (_, fTerm, fType) in typed do
-    if fType.isAppOfArity ``Memory.WellFormed 1 then
-      if let some m := lastArgument? fType then
-        unless formedByMem.contains m do
-          formedByMem := formedByMem.insert m fTerm
-    else if let some #[_, _, fMem, _, _, _] := argumentsOf? fType `CIL.Safety.LoopFrame 6 then
+  let mut accessEntries : Array (Expr × Expr × Expr × Bool × Term) := #[]
+  for (fName, fTerm, fType) in typed do
+    if propTypeMayHaveHead env fType #[``Memory.WellFormed, ``CIL.Safety.access] then
+      try
+        let fExpr ← Term.elabTerm fTerm none
+        for (head, subProof, subType) in
+            ← extractByHeadFromProof fExpr fType #[``Memory.WellFormed, ``CIL.Safety.access] do
+          if head == ``Memory.WellFormed then
+            if let some m := lastArgument? subType then
+              unless formedByMem.contains m do
+                let subTerm ← if subProof == fExpr then pure fTerm else Term.exprToSyntax subProof
+                formedByMem := formedByMem.insert m subTerm
+          else if head == ``CIL.Safety.access && fName.eraseMacroScopes != `snapshotAccess then
+            if let some (_, lhs, rhs) := subType.eq? then
+              if let some #[accMem, accRef, accWidth, _, accWriting] :=
+                  argumentsOf? lhs ``CIL.Safety.access 5 then
+                if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
+                  let isWritable := (← whnfR accWriting).isConstOf ``Bool.true
+                  let subTerm ← if subProof == fExpr then pure fTerm else Term.exprToSyntax subProof
+                  accessEntries :=
+                    accessEntries.push (accMem, accRef, accWidth, isWritable, subTerm)
+      catch _ => pure ()
+    if let some #[_, _, fMem, _, _, _] := argumentsOf? fType `CIL.Safety.LoopFrame 6 then
       if env.contains `CIL.Safety.LoopFrame.wellFormed && !formedByMem.contains fMem then
         formedByMem := formedByMem.insert fMem
           (Syntax.mkApp (mkCIdent `CIL.Safety.LoopFrame.wellFormed) #[fTerm])
@@ -800,25 +983,16 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
       candidates := candidates.push (.anonymous, fact, subject, memories, produced)
     else if ← isCaseDisequality type then
       candidates := candidates.push (`caseSplit, fact, variables #[type], #[], #[])
-    -- Collect `ValidCall` directly or from a consumer `Prop` structure field returning `ValidCall`.
-    let validCallEntry? : Option (Term × Expr) ← do
-      if type.isAppOfArity `CIL.Safety.ValidCall 3 then
-        pure (some (fact, type))
-      else if let .const structName _ := type.getAppFn then
-        if let some fieldName := findStructFieldByHead? env structName `CIL.Safety.ValidCall then
-          try
-            let factExpr ← Term.elabTerm fact none
-            let proj ← mkProjection factExpr fieldName
-            let pType := (← instantiateMVars (← inferType proj)).consumeMData
-            if pType.isAppOfArity `CIL.Safety.ValidCall 3 then
-              pure (some (← Term.exprToSyntax proj, pType))
-            else pure none
-          catch _ => pure none
-        else pure none
-      else pure none
-    if let some (validFact, validType) := validCallEntry? then
-      if let some #[memory, inputs, outputs] := argumentsOf? validType `CIL.Safety.ValidCall 3 then
-        validCallEntries := validCallEntries.push (validFact, validType, memory, inputs, outputs)
+    -- Collect `ValidCall` directly, from `And`, or from consumer `Prop` structures/definitions.
+    if propTypeMayHaveHead env type #[`CIL.Safety.ValidCall] then
+      try
+        let factExpr ← Term.elabTerm fact none
+        for (_, vcProof, vcType) in
+            ← extractByHeadFromProof factExpr type #[`CIL.Safety.ValidCall] do
+          if let some #[memory, inputs, outputs] := argumentsOf? vcType `CIL.Safety.ValidCall 3 then
+            let vcTerm ← if vcProof == factExpr then pure fact else Term.exprToSyntax vcProof
+            validCallEntries := validCallEntries.push (vcTerm, vcType, memory, inputs, outputs)
+      catch _ => pure ()
     for (side, evidence, stated) in objectEvidenceIn type do
       -- A straight-line goal names the object but not each memory its steps pass through.
       let some memory := argument? stated evidence.memory | continue
@@ -988,6 +1162,28 @@ def gatherLoopFactGroups (facts : Array Term) (evidenceOnly : Bool := false) :
           candidates := candidates.push (`frameLeave,
             applied `LoopFrame.leave_kept #[setupTerm, fact], variables #[frameMemory], #[],
             #[])
+  -- Synthesize single-output `ValidCall` entries from `WellFormed` + writable `access`, and expose
+  -- `access_reference_valid` directly under `evidenceOnly` when the reference appears in the goal
+  -- scope, so constructor walks step without a manual `ValidCall` while local-home `access`
+  -- hypotheses do not generate redundant facts.
+  let goalVars := variables scope.parts
+  let hole : Term ← `(_)
+  for (accMem, accRef, accWidth, isWritable, accTerm) in accessEntries do
+    let accVars := variables #[accRef]
+    if evidenceOnly && !accVars.isEmpty && !accVars.all goalVars.contains then continue
+    if isWritable && env.contains `CIL.Safety.ValidCall.of_writable then
+      if let some wfTerm := formedByMem[accMem]? then
+        let viewTy := mkConst `CIL.Safety.ArgumentView
+        let nilViews := mkApp (mkConst ``List.nil [Level.zero]) viewTy
+        let oneView := mkApp2 (mkConst `CIL.Safety.ArgumentView.mk) accRef accWidth
+        let outsExpr := mkApp3 (mkConst ``List.cons [Level.zero]) viewTy oneView nilViews
+        let vcType := mkApp3 (mkConst `CIL.Safety.ValidCall) accMem nilViews outsExpr
+        let vcTerm := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.of_writable) #[wfTerm, accTerm]
+        validCallEntries := validCallEntries.push (vcTerm, vcType, accMem, nilViews, outsExpr)
+    else if evidenceOnly && isLiveNow accMem then
+      candidates := candidates.push (`argumentForm,
+        applied `access_reference_valid #[hole, hole, hole, hole, hole, accTerm],
+        variables #[accRef], #[accMem], #[])
   let includeWordSteps ← if validCallEntries.isEmpty then pure true
     else if !evidenceOnly then pure true
     else goalMethodMayHaveLdfld target facts

@@ -76,6 +76,7 @@ grants read access to what it wrote).
 | Widen to a footprint whose entries enclose this one | `Confined.widen_within` |
 | Build `Within` and `Apart` across prefix, offset, or byte-length equalities | `Within.of_prefix`, `Within.of_offset`, `Within.of_len_eq`, `Apart.of_len_eq` |
 | Confine a write that lies inside one entry | `Confined.write_within` |
+| Confine a write of one element of a buffer the footprint lists | `Confined.write_element` |
 | Compose adjacent low/high half-width writes into full-width `Confined` and `read` (from `WellFormed`) | `Confined.two_half_writes`, `numberBytes_bitvec_append` |
 | Replace the upper half after intervening `MemoryBelow` writes while keeping the lower half (from `WellFormed`) | `Confined.repair_upper_write` |
 | Turn an empty-footprint `MemoryBelow` plus watermark growth into `Confined []` | `Confined.of_memoryBelow` |
@@ -268,12 +269,15 @@ when they do not collide with a user's own non-alias hypothesis (`Prop` aliases 
 `have` hypotheses so `generalize ... at *` never traverses proof terms, while `lastLocalMemory` is
 a `let` alias): `lastCall` names the newest `CallResult`, `walkBelow` names the longest cumulative `MemoryBelow` chain ending at the walk's final memory
 (preferring chains from caller entry memory, then the walk's starting memory), and postcondition
-goals ending in `leaveFrame` also expose `frameLeaveBelow`, `frameConfined` (covering direct
-writes, `CallResult` tails, multi-write / half-store / upper-half-repair sequences, trailing
-local stores, and `ConstructStorage` empty-footprint `Confined []` frames), and `frameReadback`
-(including tiled multi-write readbacks with trivial tuple projections reduced). Snapshot walks
-also accept `with memory result evidence` to rename the earliest `CallResult` they compose, while
-still transporting `@[cil_input_below]` input terms in the goal target back to caller memory.
+goals (both framed goals ending in `leaveFrame` and frameless goals with no local frame) also
+expose `frameConfined` (covering direct writes, `initobj` / `List.replicate`, consumer-defined
+byte helpers, symbolic lane writes via `Confined.write_element`, `CallResult` tails, multi-write /
+half-store / upper-half-repair sequences, trailing local stores, and `ConstructStorage`
+empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_1`, ... for
+multi-output contracts, including tiled multi-write readbacks with trivial tuple projections
+reduced), and `frameLeaveBelow` on framed goals. Snapshot walks also accept
+`with memory result evidence` to rename the earliest `CallResult` they compose, while still
+transporting `@[cil_input_below]` input terms in the goal target back to caller memory.
 
 A restated fact replaces the fact it restates when that one is stated at a memory the walk
 introduced, the `storedLocal` of an earlier store: the hypothesis the new one shadows is cleared, so
@@ -360,9 +364,12 @@ When a composed call returns a `CallResult` in snapshot mode:
   subsequent `newobj ReadOnlySpan<byte>(void*, int)` and `MemoryMarshal.GetReference` steps.
 - Contract stepping folds closed arithmetic and decidable `ite`/`dite` program counters left by
   `split`, preserves compound argument expressions (such as `CIL.Vector.zip256`) folded inside
-  `CallResult` inputs, accepts inline compound evidence terms in `[facts]`, and automatically
+  `CallResult` inputs, accepts inline compound evidence terms in `[facts]`, normalizes `List.map`
+  argument views in `ValidCall` and by-value aggregate wrappers on frame entry, derives
+  single-output `ValidCall` automatically from `(Memory.WellFormed, access ... true = .ok ())`
+  (`ValidCall.of_writable`), unpacks `List.Pairwise`/`List.Nodup` distinctness, and automatically
   discharges stored-word (`Memory.WellFormed` and sliced `access`), extra-input, writable-home
-  output, and consumer `Prop`-structure preconditions (such as `CallingConditions`).
+  output, and consumer `Prop` structure or `Prop` `def` preconditions (such as `CallingConditions`).
 
 #### Facts the walk does not carry
 
@@ -538,17 +545,18 @@ from `EntryMemory` or `enterFrame` when zero stores precede `lastCall`, and avai
 `CompleteWritableHomes` at the walk's final memory or `lastCall`'s entry memory, `lastCallHomes`
 and `lastCallGrown` describe `lastCall`'s entry memory, `lastCallPost` transports `lastCall.post`
 back to caller memory via `@[cil_input_below]` (including across intervening local stores), and
-postcondition goals containing `leaveFrame` expose `frameLeaveBelow`, `frameConfined` (across
-direct writes, `CallResult` final memories, multi-write / half-store / upper-half-repair
-sequences, trailing local stores, and `ConstructStorage` empty-footprint `Confined []` frames),
-and `frameReadback` (direct, transported, or tiled, with trivial tuple projections reduced). When a
-composed call's postcondition proves `output = e` (including tuple outputs and behind a `def`), the
-walk rewrites `output` to `e` in the active goal target on both pure (`after = before`) and
-memory-writing calls while keeping `called`, `output`, and `call` in context; when `after = before`
-also holds, it rewrites `after` to `before`. Walks using `with memory result evidence` leave
-`memory` and `result` unrewritten in the goal target so callers can destructure `evidence.post`
-directly while still transporting `@[cil_input_below]` subterms in the remaining goal target back
-to caller memory.
+postcondition goals (framed `leaveFrame` goals and frameless goals alike) expose `frameConfined`
+(across direct writes, `initobj`, symbolic lane writes via `Confined.write_element`, `CallResult`
+final memories, multi-write / half-store / upper-half-repair sequences, trailing local stores, and
+`ConstructStorage` empty-footprint `Confined []` frames), `frameReadback` (and `frameReadback_1`,
+... for multi-output contracts, direct, transported, or tiled, with trivial tuple projections
+reduced), and `frameLeaveBelow` on framed goals. When a composed call's postcondition proves
+`output = e` (including tuple outputs and behind a `def`), the walk rewrites `output` to `e` in
+the active goal target on both pure (`after = before`) and memory-writing calls while keeping
+`called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
+to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
+the goal target so callers can destructure `evidence.post` directly while still transporting
+`@[cil_input_below]` subterms in the remaining goal target back to caller memory.
 
 Fixed-fuel `cil_checked_steps` can reuse a matching invocation or certificate at its actual child
 budget; a proof at a larger budget does not justify a smaller one. Contract and existential-child
@@ -562,8 +570,14 @@ Prove a contract with these lemmas:
   of the values returned, which `MethodContract.Holds.returns framed post` closes by name. The
   returned values name the output; `(output := ())` gives it for a method that returns nothing.
   `cil_contract_returns` (optionally `cil_contract_returns framed`, defaulting to `frameConfined`)
-  applies `MethodContract.Holds.returns` (supplying `()` for `Unit` outputs), unfolds
-  `MethodContract.post`, and closes the postcondition automatically when `frameReadback` matches.
+  applies `MethodContract.Holds.returns` (supplying `()` for `Unit` outputs) or pairs `framed` on
+  raw `WP` postconditions, unfolds `MethodContract.post`, and closes the postcondition
+  automatically when `frameReadback` / `frameReadback_*`, `True`, bounded `rfl`, or a conjunction
+  of those closes it.
+- `cil_contract_rfl` closes a contract postcondition equality (directly or against a matching
+  `frameReadback*`) using bounded structural comparison with reducible unfolding and ground
+  evaluation, failing fast with the first differing `actual` vs `expected` subterm instead of
+  unfolding `BitVec.append` or `numberBytes` on mismatches.
 - `holds.result input permitted` gives a caller the final memory, output and `CallResult` of a
   proved contract outside the stepping tactics.
 

@@ -18,6 +18,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 CheckContractSpineScaling();
+CheckProcessInitDiagnostics();
 if (args is ["--spine-only"]) return;
 
 // One fixture project builds every case of `First` from its FixtureCase property; `Second` is a prebuilt
@@ -904,4 +905,37 @@ static void CheckContractSpineScaling()
         if (!IdentityExtractor::Program.StatesContract(term))
             throw new InvalidOperationException("Contract spine did not resolve to MethodContract.Holds");
     }
+}
+
+static void CheckProcessInitDiagnostics()
+{
+    static string Capture(string stage, string message)
+    {
+        var original = Console.Error;
+        using var writer = new StringWriter();
+        Console.SetError(writer);
+        try
+        {
+            var failure = new IdentityExtractor::Nethermind.LeanCIL.CliFailure(stage,
+                new InvalidOperationException(message));
+            IdentityExtractor::Nethermind.LeanCIL.CliDiagnostics.Write(failure, stage, invalid: true);
+            return writer.ToString();
+        }
+        finally { Console.SetError(original); }
+    }
+    var cloneDiag = Capture("Lean library build",
+        "Command failed (-1073741502): git clone --no-hardlinks --no-checkout src dst\n");
+    var auditDiag = Capture("kernel replay",
+        "Command failed (-1073741502): leancil-audit req.json res.json\n");
+    foreach (var (name, text, stage) in new[]
+        { ("clone", cloneDiag, "Lean library build"), ("audit", auditDiag, "kernel replay") })
+    {
+        if (!text.Contains("0xC0000142", StringComparison.Ordinal) ||
+            !text.Contains("STATUS_DLL_INIT_FAILED", StringComparison.Ordinal) ||
+            !text.Contains($"  Stage: {stage}", StringComparison.Ordinal) ||
+            !text.Contains("not a proof failure", StringComparison.Ordinal) ||
+            !text.Contains("Details:\nCommand failed (-1073741502):", StringComparison.Ordinal))
+            throw new InvalidOperationException($"Missing 0xC0000142 diagnostic for {name}:\n{text}");
+    }
+    Console.WriteLine("PASS CLI diagnostics classify 0xC0000142 process-init failures distinctly");
 }
