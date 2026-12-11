@@ -2058,8 +2058,8 @@ internal static partial class ProofOutline
             var stores = access.Stores + 1;
             if (access.Field.Kind == ClassViews.FieldKind.Array)
             {
-                lean.Line($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ := " +
-                    $"{fact}.store_whole {Whole(access.Array!, access.Stores)}");
+                lean.Wrapped($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ :=",
+                    $"{fact}.store_whole {Whole(access.Array!, access.Stores)}".Terms(), "");
                 lean.Wrapped($"{indent}generalize wrote{stores} :", [$"setSlot {ExecutionMemory(access.Stores)}",
                     $"({access.Field.Lean}.address {access.Object.Name})", access.Value!, $"= stored{stores}"],
                     $"at written{stores} framed{stores} held{stores}");

@@ -364,7 +364,7 @@ instruction at its call site, a `call` over the method it names, and `decrement.
 (`from countBody [k]` selects one of several); expected bodies take the index as a parameter of their
 link table, so `links := [(pc, .direct decrement)]` survives renumbering. A statement about the callee alone runs it by that index,
 as in `invoke Extracted.program 8 decrement [.scalar (.i32 x)] memory`, which returns
-`.ok (memory, [.scalar (.i32 (x - 1))])`. [CountCalls](../Examples/Proofs/CountCalls.lean) proves
+`.ok (memory.enterActivation, [.scalar (.i32 (x - 1))])`. [CountCalls](../Examples/Proofs/CountCalls.lean) proves
 the contract above and the loop that calls the helper through it.
 `method_named "sig"` is the bare index as a term. A missing signature lists the methods with the
 same name, or every method; a duplicate lists each index; a parent that does not call the method
@@ -549,14 +549,14 @@ def storedDead : Method := {
 
 theorem stored_invocation (memory : Safety.Memory) (value : W32) :
     Safety.invoke [stored] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps
 
 theorem stored_dead_embeds : MethodEmbedsDeadLocals [storedDead] 0 stored := by cil_embed
 
 theorem stored_dead_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [storedDead] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   stored_dead_embeds.invoke (stored_invocation memory value)
 #print axioms stored_dead_returns
 ```
