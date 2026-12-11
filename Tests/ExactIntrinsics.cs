@@ -1448,7 +1448,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- The saved vector fills the upper half and the return retires its private home. -/
     private theorem secondStore (data : Nat → BitVec 8) :
         run Extracted.program 6 0 13 (swap.args data) saved [] (highWritten data) =
-        .ok (expire (lowWritten data) 1, []) := by
+        .ok (expire (lowWritten data) 2, []) := by
       unfold lowWritten
       rw [← unpack data 0]
       with_unfolding_all rfl
@@ -1457,7 +1457,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- Every in-place swap exchanges both halves inside the caller footprint. -/
     theorem correctness : swap.Holds Extracted.program 0 := by
       rintro data _ rfl
-      refine ⟨19, (expire (lowWritten data) 1, []), ?_, framed data, (), rfl, swapped data⟩
+      refine ⟨19, (expire (lowWritten data) 2, []), ?_, framed data, (), rfl, swapped data⟩
       exact (firstLoad data 12).trans ((saveAndLoad data 8).trans ((firstStore data 6).trans (secondStore data)))
     """, """
     theorem correctness : swap.Refuted Extracted.program 0 := by

@@ -45,30 +45,32 @@ private def initial := entry.initialMemory.toOption.getD .empty
 private def frame : Safety.Frame := ⟨initial.nextIdentity, [], [], 0, []⟩
 private def args (value : W32) : List Safety.Value := [.scalar (.i32 value)]
 
+private def entered := initial.enterActivation
+
 private theorem loaded :
     (fun value => invoke Extracted.program 64 0 (args value) initial) =
-    fun value => run Extracted.program 63 0 1 (args value) frame (args value) initial := by
+    fun value => run Extracted.program 63 0 1 (args value) frame (args value) entered := by
   cil_kernel_rfl
 
 private theorem returned :
-    (fun value => run Extracted.program 62 0 expected.returnAt (args value) frame [] initial) =
-    fun value => .ok (initial, args value) := by cil_kernel_rfl
+    (fun value => run Extracted.program 62 0 expected.returnAt (args value) frame [] entered) =
+    fun value => .ok (entered, args value) := by cil_kernel_rfl
 
 private theorem thrown :
-    (fun value => run Extracted.program 62 0 2 (args value) frame [] initial) =
+    (fun value => run Extracted.program 62 0 2 (args value) frame [] entered) =
     fun _ => .error ⟨0, expected.throwAt, .thrown expected.raised⟩ := by cil_kernel_rfl
 
 private theorem branch (value : W32) :
     invoke Extracted.program 64 0 (args value) initial =
       run Extracted.program 62 0 (if value = 0 then expected.returnAt else 2) (args value) frame []
-        initial := by
+        entered := by
   have found : Extracted.program[0]? = some Extracted.method0 := Extracted.program_method0
   have code : Extracted.method0.code[1]? = some (.brfalse expected.returnAt) := by cil_kernel_rfl
   have load : invoke Extracted.program 64 0 (args value) initial =
-      run Extracted.program 63 0 1 (args value) frame (args value) initial := congrFun loaded value
+      run Extracted.program 63 0 1 (args value) frame (args value) entered := congrFun loaded value
   have stepTaken : Safety.step Extracted.method0 (.brfalse expected.returnAt) 1 (args value) frame
-      (args value) initial =
-        .ok (.next (if value = 0 then expected.returnAt else 2) [] frame initial) := by
+      (args value) entered =
+        .ok (.next (if value = 0 then expected.returnAt else 2) [] frame entered) := by
     unfold args
     rw [step_brfalse_i32_eq]
     by_cases zero : value = 0#32 <;> simp [CIL.truth, zero] <;> rfl
@@ -77,11 +79,12 @@ private theorem branch (value : W32) :
 /-- Every uint executes against the published program at the original 64-fuel bound. -/
 theorem outcome (value : W32) (tail : Program) :
     invoke (Extracted.program ++ tail) 64 0 (args value) initial =
-      if value = 0 then .ok (initial, args value)
+      if value = 0 then .ok (entered, args value)
       else .error ⟨0, expected.throwAt, .thrown expected.raised⟩ := by
   split
   · rename_i zero
-    apply invoke_extend ⟨tail, rfl⟩ _ _ _ _ (.ok (initial, args value)) (fun _ impossible => nomatch impossible)
+    apply invoke_extend ⟨tail, rfl⟩ _ _ _ _ (.ok (entered, args value))
+      (fun _ impossible => nomatch impossible)
     rw [branch, ite_eq_left zero]
     exact congrFun returned value
   · rename_i nonzero
@@ -131,7 +134,7 @@ theorem correctness :
     acceptsReplacement expected.throwAt (.throw (some expected.raised)) = false ∧
     raisedDetails = some expectedRaised ∧
     ∀ (value : W32) (tail : Program), invoke (Extracted.program ++ tail) 64 0 (args value) initial =
-      if value = 0 then .ok (initial, args value)
+      if value = 0 then .ok (entered, args value)
       else .error ⟨0, expected.throwAt, .thrown expected.raised⟩ :=
   ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl,
     by cil_kernel_rfl, by cil_kernel_rfl, raisedObject, outcome⟩

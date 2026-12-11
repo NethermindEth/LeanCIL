@@ -79,7 +79,8 @@ theorem terminates_stepped (args : List CIL.Safety.Value) (value : W32)
     intro final values called
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj called
     replace frame := frame.after_confined (Confined.enterActivation [] m)
-      (m.enterActivation_setup.wellFormed frame.wellFormed) (by simp) (by simp)
+      (m.enterActivation_setup.wellFormed frame.wellFormed)
+      (fun _ h => nomatch h) (fun _ h => nomatch h)
     change LoopTerminates Extracted.program countCalls args _ ⟨_, _, _, _⟩
     dsimp only [List.append_nil]
     cil_loop_recurse recurse (x - 1, count + 1)

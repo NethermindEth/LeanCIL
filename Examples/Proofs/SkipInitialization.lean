@@ -26,7 +26,8 @@ def uninitialized : Memory := { callerMemory with
 -- The compiled call consumes its reference without changing any caller byte,
 -- including initialization flags. It does not initialize an out parameter.
 theorem correctness :
-    invoke Extracted.program 4 0 [callerReference] uninitialized = .ok (uninitialized, []) := by
+    invoke Extracted.program 4 0 [callerReference] uninitialized =
+      .ok (uninitialized.enterActivation, []) := by
   rfl
 
 /-- A `SkipInit` call the runtime table models preserves every byte and initialization flag of

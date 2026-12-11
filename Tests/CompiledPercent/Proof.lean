@@ -199,7 +199,7 @@ theorem outcome (budget : Option Nat) :
     ∃ executable initial, linkedProgram = some executable ∧
       initialMemory inputs budget = .ok initial ∧
       ∀ value : W32, invoke executable 66 0 [.scalar (.i32 value)] initial =
-        if value ≤ 100 then .ok (initial, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok (initial.enterActivation, [.scalar (.i32 value)])
         else if budget.getD 128 < 128 then .error ⟨0, 5, .allocationFailure 128 (budget.getD 128)⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   let texts := operands inputs
@@ -232,7 +232,7 @@ def ordinaryExecution : Prop :=
   ∃ executable initial, linkedProgram = some executable ∧
     initialMemory inputs = .ok initial ∧
     ∀ value : W32, invoke executable 66 0 [.scalar (.i32 value)] initial =
-      if value ≤ 100 then .ok (initial, [.scalar (.i32 value)])
+      if value ≤ 100 then .ok (initial.enterActivation, [.scalar (.i32 value)])
       else .error ⟨0, 6, .thrown .argumentOutOfRange⟩
 
 /-- The checked caller satisfies its ordinary contract after loading the original image. -/
@@ -273,7 +273,7 @@ def imageExecution (budget : Option Nat) : Prop :=
   ∃ image initial, Extracted.translation_valid.entry .net11WinX64 = some image ∧
     image.initialMemory budget = .ok initial ∧
     ∀ value : W32, image.invoke 66 [.scalar (.i32 value)] budget = .ok
-      (if value ≤ 100 then .ok (initial, [.scalar (.i32 value)])
+      (if value ≤ 100 then .ok (initial.enterActivation, [.scalar (.i32 value)])
        else if budget.getD 128 < 128 then .error ⟨0, 5, .allocationFailure 128 (budget.getD 128)⟩
        else .error ⟨0, 6, .thrown .argumentOutOfRange⟩)
 
@@ -303,7 +303,7 @@ theorem verified (heapBytes : Nat) :
     ∃ executable initial, linkedProgram = some executable ∧
       initialMemory inputs heapBytes = .ok initial ∧
       (∀ value : W32, invoke executable 66 0 [.scalar (.i32 value)] initial =
-        if value ≤ 100 then .ok (initial, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok (initial.enterActivation, [.scalar (.i32 value)])
         else if heapBytes < 128 then .error ⟨0, 5, .allocationFailure 128 heapBytes⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩) ∧
       ∀ value : W32, 100 < value →

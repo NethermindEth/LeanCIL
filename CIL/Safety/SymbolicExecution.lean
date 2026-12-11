@@ -30,7 +30,8 @@ and loop tactics, the automation tests and downstream proofs all build on these;
 
 namespace CIL.Safety
 
-attribute [cil_guard] checkedValue_enterActivation form_enterActivation formValue_enterActivation
+attribute [cil_checked low] checkedValue_enterActivation form_enterActivation
+  formValue_enterActivation
   formObject_enterActivation add_enterActivation objectFieldAddress_enterActivation
   arrayElement_enterActivation runtimeTypeOf_enterActivation
   SpanView.validate_enterActivation SpanView.slice_enterActivation SpanView.element_enterActivation
@@ -1763,7 +1764,16 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
         if let some (_, fl, fr) := (← instantiateMVars rawType).consumeMData.eq? then
           if let some #[fm, frRef] := argumentsOf? fl.consumeMData ``CIL.Safety.form 2 then
             if let some #[_, _, okRef] := argumentsOf? fr.consumeMData ``Except.ok 3 then
-              if (← exprMemEq fm memory) && (← withNewMCtxDepth (isDefEq frRef refExpr)) &&
+              let rec stripAct : Nat → Expr → Expr
+                | 0, e => e.consumeMData
+                | n + 1, e =>
+                  match argumentsOf? e.consumeMData ``CIL.Safety.Memory.enterActivation 1 with
+                  | some #[inner] => stripAct n inner
+                  | _ => e.consumeMData
+              let memOk ← do
+                if ← exprMemEq fm memory then pure true
+                else exprMemEq (stripAct 8 fm) (stripAct 8 memory)
+              if memOk && (← withNewMCtxDepth (isDefEq frRef refExpr)) &&
                   (← withNewMCtxDepth (isDefEq okRef refExpr)) then
                 formProof? := some factExpr
                 break
@@ -3737,6 +3747,22 @@ private def collectValidCallsAt (memory : Expr) : TacticM (Array (Expr × Expr �
                 break
               reached := reached.push (eDst, nextProof)
             catch _ => pure ()
+      if transported?.isSome then break
+      if env.contains `CIL.Safety.ValidCall.after_memoryBelow then
+        let curNext := mkApp (mkConst ``Memory.nextIdentity) curMem
+        for (bw, bSrc, bDst, bProof) in belowEdges do
+          if (← exprMemEq bSrc curMem) &&
+              !(← reached.anyM fun (rm, _) => exprMemEq rm bDst) &&
+              (bw == curNext || (← withNewMCtxDepth (isDefEq bw curNext))) then
+            if let some dstWf ← lookupFormed formedMap formedExtra bDst then
+              try
+                let nextProof ← mkAppM `CIL.Safety.ValidCall.after_memoryBelow
+                  #[curProof, bProof, dstWf]
+                if ← exprMemEq bDst memory then
+                  transported? := some nextProof
+                  break
+                reached := reached.push (bDst, nextProof)
+              catch _ => pure ()
       if transported?.isSome then break
       if env.contains `CIL.Safety.ValidCall.after_write then
         for (wSrc, wDst, wProof) in writeEdges do
@@ -6530,6 +6556,7 @@ private def cilPrepareOutputStobj (memory reference scalar : Expr) (facts : Arra
               deltaTerm, bytesTerm, lengthProof, lengthProof]
           Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
             obtain ⟨$after, $addressed, $written, $readback, $retained⟩ := $store
+            try dsimp only [CIL.Safety.ArgumentView.reference] at $addressed:ident
             try dsimp only [CIL.Safety.ArgumentView.reference] at $written:ident $readback:ident
             try simp only [$[$rbSimp:term],*] at $readback:ident)))
           discard <| assertLoopFact `cilOutputCall retained #[]
@@ -7045,8 +7072,9 @@ def cilPrepareOutputStore (instructionFound : Term) (operation : Name)
         let store := Syntax.mkApp (mkCIdent `CIL.Safety.ValidCall.store_word)
           #[call, view, ← `(List.mem_of_getElem? (i := $(quote position)) rfl), offsetTerm,
             ← `(by dsimp only; first | decide | omega), word]
-        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic|
-          obtain ⟨$after, $addressed, $written, $readback, $retained⟩ := $store))
+        Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| (
+          obtain ⟨$after, $addressed, $written, $readback, $retained⟩ := $store
+          try dsimp only [CIL.Safety.ArgumentView.reference] at $addressed:ident)))
         discard <| assertLoopFact `cilOutputCall retained #[]
         -- Reached symbolic values already match the stepper; literal writes need its
         -- evaluated conversions as well.
