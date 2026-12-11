@@ -772,7 +772,9 @@ to an in-range slice. For static byte spans constructed with `newobj ReadOnlySpa
 (which return `.bufferSpan` views whose `MemoryMarshal.GetReference` yields `.readOnlyReference`),
 `SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`,
 `StaticBindingValid.spanView_validate`, and `MemoryBelow.spanView_validate` establish and transport
-span validity without opening memory internals. Vector `stobj`/`ldobj` round trips simplify
+span validity without opening memory internals. A typed span over a whole static field, as
+`RuntimeHelpers.CreateSpan<T>` builds it, steps by `StaticBindingValid.createSpan` when the element
+width divides the field's size and alignment. Vector `stobj`/`ldobj` round trips simplify
 directly through the `@[simp]`/`@[cil_checked]` `decode_word32`, `decode_word64`,
 `decode_vector128`, `decode_vector256`, and `decode_vector512` lemmas.
 

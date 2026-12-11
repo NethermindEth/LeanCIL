@@ -1,6 +1,7 @@
 import CIL.Safety.Execution
 import CIL.Safety.StepComposition
 import CIL.Safety.BoundaryStepRenaming
+import CIL.Safety.StaticReferences
 import CIL.Extraction.CallAgreement
 import CIL.Extraction.DecodedDefinition
 import CIL.Extraction.UnsafeCalls
@@ -34,6 +35,17 @@ private def staticMemory : Memory := {
 /-- A typed span over the whole field has one element per four bytes. -/
 example : memoryInstruction (.createSpan 4) [.reference (.address ⟨0, 0⟩)] staticMemory =
     .ok (staticMemory, [.span (.address ⟨0, 0⟩) 4]) := rfl
+
+/-- Over any memory, a valid static binding of 16 bytes aligned to 8 spans as two eight-byte
+    elements, the step a getter of a static `ReadOnlySpan<ulong>` takes. -/
+theorem createSpan_symbolic {memory : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (valid : StaticBindingValid memory descriptor reference)
+    (sized : descriptor.bytes.length = 16) (alignment : descriptor.alignment = 8) :
+    memoryInstruction (.createSpan 8) [.reference (.address reference)] memory =
+      .ok (memory, [.span (.address reference) 2]) :=
+  StaticBindingValid.createSpan valid (by decide) (by simp [sized]) (by simp [alignment])
+    (by simp [sized]) []
+#print axioms createSpan_symbolic
 
 /-- A method with no code, on the scalar profile. -/
 private def body : CIL.Method := { code := [], locals := [], returnsValue := false }
