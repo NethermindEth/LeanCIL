@@ -676,14 +676,17 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 ## Span fields in ref structs
 
-A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct over primitive elements has the
+A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct over primitive or integer vector
+elements has the
 layout field type `.span width writable`: sixteen bytes at eight-byte alignment, as CoreCLR lays
 out the runtime struct. The kernel keeps the span's reference in the memory slot at the field's
 offset, beside the bytes, and its `int32` length in the four bytes after the slot.
 `ldfld` reaches the field through a reference to the struct, a read-only one included, and
 revalidates the stored view against current memory, so a view over expired storage faults instead
 of escaping its lifetime. `stfld` needs a writable reference and a valid view of the field's
-element width, writable when the field is a `Span<T>`. `ldflda` of a span field is unsupported.
+element width, writable when the field is a `Span<T>`. `ldflda` of a span field is unsupported,
+so a method reads the span by copying the field to a local first; the admission report names the
+field at each `ldflda`, such as the receiver of an indexer call on the field.
 
 A struct records whether it holds a span field directly or through a nested struct
 (`RawLayout.spanFields`), and the layout check refuses a misstatement, a span field in a struct
