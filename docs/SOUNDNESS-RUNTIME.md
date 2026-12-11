@@ -148,7 +148,10 @@ scalar width and signedness, integer-vector width or aggregate size from the lay
 
 The decoder reads the checked fold role before resolving a call. An exact runtime
 `System.Type` comparison supplies its Boolean result. The constructor of an allowlisted
-exception emits `nop` inside the matching throw sequence.
+exception emits `nop` inside the matching throw sequence. The handler calls of a
+[folded interpolated string](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) emit `nop`, except its
+`ToStringAndClear`, which emits `newString`: the allocation of a `System.String` object with no modelled
+characters. A formatted value is popped by the `ldloca` of the next handler call. `newString` refuses to run under an explicit heap budget, since the string's size is unknown.
 
 At other unlinked sites, `siteClaim` refuses a call that no model claims, and the decoder emits
 a hole tagged with the raw opcode, which closed method construction refuses at a live site. An

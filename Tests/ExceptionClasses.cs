@@ -14,7 +14,8 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 // A pinned class over System.Exception: its constructor's base call runs the bound CoreLib Exception(string) rows,
-// and the caller throws the allocated object as its own class.
+// and the caller throws the allocated object as its own class. CheckedFormatted builds the message with a compiled
+// interpolated string, which folds into a fresh string whose characters are not modelled.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/ExceptionClasses");
@@ -23,36 +24,41 @@ const string Selector = "ExceptionClasses::Checked(uint)";
 var queue = new GeneratedQueue(verification, assembly);
 var runtime = Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.ExceptionClasses")!;
 using var metadata = ModuleDefinition.ReadModule(assembly);
-var body = metadata.GetType("Examples.ExceptionClasses").Methods.Single(method => method.Name == "Checked")
-    .Body.Instructions;
-var throwPc = body.IndexOf(body.Single(instruction => instruction.OpCode.Code == Code.Throw));
 string Run(uint value) =>
     $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] CIL.Safety.Memory.empty";
-var claims = new List<string>();
-foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
+foreach (var name in new[] { "Checked", "CheckedFormatted" })
 {
-    try
+    var body = metadata.GetType("Examples.ExceptionClasses").Methods.Single(method => method.Name == name)
+        .Body.Instructions;
+    var throwPc = body.IndexOf(body.Single(instruction => instruction.OpCode.Code == Code.Throw));
+    var claims = new List<string>();
+    foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
     {
-        var returned = (uint)runtime.GetMethod("Checked")!.Invoke(null, [value])!;
-        claims.Add($"({Run(value)}).map Prod.snd = .ok [.scalar (.i32 {returned})]");
+        try
+        {
+            var returned = (uint)runtime.GetMethod(name)!.Invoke(null, [value])!;
+            claims.Add($"({Run(value)}).map Prod.snd = .ok [.scalar (.i32 {returned})]");
+        }
+        catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "ReaderException")
+        {
+            claims.Add(
+                $"(match {Run(value)} with | .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) = true");
+        }
     }
-    catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "ReaderException")
+    foreach (var profile in new[] { "scalar", "x64-v3" })
     {
-        claims.Add($"(match {Run(value)} with | .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) = true");
+        var output = Path.Combine(root, name, profile);
+        Directory.CreateDirectory(output);
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" +
+            "/-- The checked value returns, and a value past a byte raises the declared class at its throw. -/\n" +
+            "theorem correctness :\n  " + string.Join(" ∧\n  ", claims) +
+            " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
+            "#print axioms correctness\nend ExampleProof\n");
+        queue.Add(new($"ExceptionClasses::{name}(uint)", proof, Path.Combine(output, "Verified"), Profile: profile),
+            () => Console.WriteLine(
+                $"PASS declared exception class {name} ({profile}): {claims.Count} runtime comparisons"));
     }
-}
-foreach (var profile in new[] { "scalar", "x64-v3" })
-{
-    var output = Path.Combine(root, profile);
-    Directory.CreateDirectory(output);
-    var proof = Path.Combine(output, "Proof.lean");
-    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" +
-        "/-- The checked value returns, and a value past a byte raises the declared class at its throw. -/\n" +
-        "theorem correctness :\n  " + string.Join(" ∧\n  ", claims) +
-        " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
-        "#print axioms correctness\nend ExampleProof\n");
-    queue.Add(new(Selector, proof, Path.Combine(output, "Verified"), Profile: profile),
-        () => Console.WriteLine($"PASS declared exception class ({profile}): {claims.Count} runtime comparisons"));
 }
 
 // The carried CoreLib rows are the Windows x64 image, so an arm64 extraction leaves the base call unbound.
@@ -70,7 +76,8 @@ Console.WriteLine("PASS arm64 refuses the unbound System.Exception base call");
 foreach (var (mutation, marker) in new[]
 {
     ("parameterless-base", "Rejected external call: System.Void System.Exception::.ctor()"),
-    ("field-read", "Unsupported member of a System.Exception class: Examples.ReaderException")
+    ("field-read", "Unsupported member of a System.Exception class: Examples.ReaderException"),
+    ("handler-load", "Unsupported use of an interpolated string handler")
 })
 {
     var output = Path.Combine(root, "Reject-" + mutation);
@@ -87,6 +94,16 @@ foreach (var (mutation, marker) in new[]
             call.Operand = new MethodReference(".ctor", module.TypeSystem.Void, baseType) { HasThis = true };
             constructor.GetILProcessor().Remove(call.Previous);
         }
+        else if (mutation == "handler-load")
+        {
+            // Copying the handler outside its fold would read state the fold does not model.
+            var formatted = module.GetType("Examples.ExceptionClasses").Methods
+                .Single(method => method.Name == "CheckedFormatted").Body;
+            var il = formatted.GetILProcessor();
+            var raise = formatted.Instructions.Single(instruction => instruction.OpCode.Code == Code.Throw);
+            il.InsertBefore(raise, il.Create(OpCodes.Ldloc, formatted.Variables[0]));
+            il.InsertBefore(raise, il.Create(OpCodes.Pop));
+        }
         else
         {
             var code = new FieldDefinition("Code", Mono.Cecil.FieldAttributes.Public, module.TypeSystem.Int32);
@@ -101,7 +118,8 @@ foreach (var (mutation, marker) in new[]
         }
         module.Write(dll);
     }
-    var result = Execute(Extract("extract", dll, "Examples", Selector, output, "x64-v3"));
+    var selector = mutation == "handler-load" ? "ExceptionClasses::CheckedFormatted(uint)" : Selector;
+    var result = Execute(Extract("extract", dll, "Examples", selector, output, "x64-v3"));
     if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
         !result.Output.Contains(marker, StringComparison.Ordinal))
         throw new InvalidOperationException($"Accepted {mutation}:\n{result.Output}");
