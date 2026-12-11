@@ -45,7 +45,9 @@ theorem physicalOwners :
 /-- The four closed static calls return the digits 1, 2, 3 and 4 in CLR evaluation order. -/
 theorem correctness :
     Safety.invoke Extracted.program 64 0 [] Safety.Memory.empty =
-      .ok (Safety.Memory.empty.enterActivation, [.scalar (.i32 1234)]) := by cil_kernel_rfl
+      .ok (Nat.repeat Safety.Memory.enterActivation 5 Safety.Memory.empty,
+        [.scalar (.i32 1234)]) := by
+  cil_kernel_rfl
 #print axioms correctness
 
 end ExampleProof

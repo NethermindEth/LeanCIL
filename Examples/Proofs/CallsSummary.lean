@@ -28,14 +28,21 @@ theorem correctness_stepped (memory : Safety.Memory) (x : W64) (wellFormed : mem
       (fun (final, values) => values = [.scalar (.i64 (x + 3))] ∧
         MemoryBelow memory.nextIdentity memory final) := by
   obtain ⟨reference, entered, enter⟩ := entry.checked memory x wellFormed
-  have ready := enter.numeric0.writable
+  have ready : access entered.enterActivation reference 8 1 true = .ok () :=
+    enter.numeric0.writable
   obtain ⟨first, firstWrite, firstStore, firstRead, -⟩ := store_local_word64 (x + 1) ready
   have readyAfter := snapshot_access_after_write ready firstWrite
-  obtain ⟨second, secondWrite, secondStore, secondRead⟩ := store_word64 (x + 3) readyAfter
+  obtain ⟨second, secondWrite, secondStore, secondRead⟩ :=
+    store_word64 (memory := first.enterActivation) (x + 3) readyAfter
   rw [← show x + 1 + 2#64 = x + 3 by bv_omega] at secondStore
+  have firstGrows : memory.nextIdentity ≤ first.nextIdentity := by
+    rw [write_nextIdentity firstWrite]
+    exact Nat.le_trans enter.entryMemory.grown entered.enterActivation_setup.fresh.1.next
   have below := MemoryBelow.frame_round_trip enter.setup
-    ((write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh firstWrite).trans
-      (write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh secondWrite))
+    ((entered.enterActivation_setup.below.weaken enter.entryMemory.grown).trans
+      ((write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh firstWrite).trans
+        ((first.enterActivation_setup.below.weaken firstGrows).trans
+          (write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh secondWrite))))
   suffices ran : ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
       .ok (leaveFrame (entry.frame memory reference) second, [.scalar (.i64 (x + 3))]) by
     obtain ⟨fuel, ran⟩ := ran
@@ -74,9 +81,11 @@ theorem increment_holds : incrementContract.Holds Extracted.program increment :=
 /-- `Mutate` meets its contract. -/
 theorem mutate_holds : mutateContract.Holds Extracted.program mutate := by
   rintro ⟨place, old⟩ memory ⟨ready, loaded⟩
-  obtain ⟨final, written, stored, readback⟩ := store_word64 (old + 2) ready
+  obtain ⟨final, written, stored, readback⟩ :=
+    store_word64 (memory := memory.enterActivation) (old + 2) ready
   refine MethodContract.Holds.intro final () ?_
-    (Confined.write written (by simp [mutateContract])) readback
+    ((Confined.enterActivation _ memory).trans (Confined.write written (by simp [mutateContract])))
+    readback
   cil_checked_steps [loaded, stored, access_reference_valid _ _ _ _ _ ready,
     checkedValue_address _ _ (access_reference_valid _ _ _ _ _ ready)]
 #print axioms mutate_holds
@@ -127,7 +136,9 @@ theorem correctness (memory : Safety.Memory) (x : W64) (wellFormed : memory.Well
   cil_contract_steps [incrementSummary.holds (.nil _), incrementContract, entry.frame]
     with middle value incremented
   obtain ⟨rfl, rfl⟩ := incremented.post
-  obtain ⟨stored, store, frame, -⟩ := (enter.frame []).store 0 (.i64 (x + 1)) rfl
+  have kept := (enter.frame []).after_confined (Confined.enterActivation [] entered)
+    (entered.enterActivation_setup.wellFormed enter.entryMemory.wellFormed) (by simp) (by simp)
+  obtain ⟨stored, store, frame, -⟩ := kept.store 0 (.i64 (x + 1)) rfl
   have permitted : mutateContract.pre (reference, x + 1) stored :=
     ⟨frame.homes.writable_at (kind := .word64) (home := reference) (index := 0) rfl,
       frame.snapshots.read_word64 (index := 0) rfl rfl⟩
