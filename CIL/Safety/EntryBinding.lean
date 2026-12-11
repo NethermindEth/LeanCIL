@@ -131,6 +131,21 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
       simp [hStore]
 #print axioms makeParameterHomes_cons_of_makeLocal
 
+/-- A byref parameter home holds its argument in a root and allocates nothing, when the argument
+    forms in memory. -/
+theorem makeParameterHomes_cons_reference {activation : Nat} (paramIndex : Nat)
+    {rest : List (Nat × CIL.LocalKind)} {args : List Value} {m : Memory}
+    {reference : ManagedReference}
+    (argAt : args[paramIndex]? = some (.reference reference))
+    (formed : formValue m reference = .ok (.reference reference)) :
+    makeParameterHomes activation ((paramIndex, .reference) :: rest) args m =
+      (do
+        let (homes, other, memory) ← makeParameterHomes activation rest args m
+        return ((paramIndex, .root (some reference)) :: homes, other, memory)) := by
+  simp only [makeParameterHomes, argAt, makeLocal, storeLocal_root m none reference formed,
+    Bind.bind, Except.bind, Pure.pure, Except.pure, List.nil_append]
+#print axioms makeParameterHomes_cons_reference
+
 /-- Derive parameterized frames, memory and local homes from checked allocation; an
     allocating entry also proves `wellFormed`, `writableHomes`, `completeHomes` (when every slot
     is a byte home), and the `LoopFrame` of all its homes for every footprint, and
@@ -432,6 +447,24 @@ private def allocatedLocals (body args : Term) (facts : Array Term) :
     | _ => throwError "Parameter homes must reduce to a list"
   return found
 
+/-- The parameter indices of `body`'s byref parameter homes, which hold a root and allocate
+    nothing. -/
+private def referenceParameterHomes (body : Term) : TermElabM (Array Nat) := do
+  let params ← Term.elabTerm (← `(CIL.Method.parameterHomes $body)) none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let mut params ← instantiateMVars params
+  let mut found := #[]
+  repeat
+    match (← Meta.whnf params).getAppFnArgs with
+    | (``List.cons, #[_, pair, paramTail]) =>
+      if let (``Prod.mk, #[_, _, paramIdxExpr, kind]) := (← Meta.whnf pair).getAppFnArgs then
+        if (← Meta.whnf kind).isConstOf ``CIL.LocalKind.reference then
+          if let some paramIdx ← (Meta.evalNat (← Meta.reduce paramIdxExpr)).run then
+            found := found.push paramIdx
+      params := paramTail
+    | _ => break
+  return found
+
 /-- The kind of each slot of the entered frame of `body`: its declared locals, then its parameter
     homes, as `enterFrame` appends them. -/
 private def frameKinds (body : Term) : TermElabM (Array Term) := do
@@ -562,6 +595,19 @@ private def elabAllocatingEntry (name : Ident)
               (args := $args) (by rfl) (by decide) (by intro _ _ e; cases e)
               (by intro _ e; cases e) (by intro _ e; cases e) (by intro _ e; cases e)
               (by decide) (by intro e; cases e) $madeId))
+        -- A byref home ahead of a byte-backed one must reduce before that home's equation applies;
+        -- its argument's formation is closed by `rfl` here, as for null, or left to `simplifying`.
+        for paramIdx in ← referenceParameterHomes body do
+          let candidate ← `(makeParameterHomes_cons_reference $(quote paramIdx)
+            (args := $args) rfl rfl)
+          let saved ← saveState
+          let accepted ← try
+              let _ ← Term.withoutErrToSorry <| Term.elabTerm candidate none
+              Term.synthesizeSyntheticMVarsNoPostponing
+              pure true
+            catch _ => pure false
+          saved.restore
+          if accepted then made := made.push candidate
         let normalizer ← allocationSimplifier definitions (facts ++ transported) made
         let outcome ← Term.elabTermEnsuringType (← `(enterFrame $body $args $memory)) none
         Term.synthesizeSyntheticMVarsNoPostponing

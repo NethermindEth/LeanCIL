@@ -118,6 +118,30 @@ theorem checked (memory : Memory) (reference : ManagedReference) (view : SpanVie
 
 end Tests.SymbolicStorageEntry
 
+namespace Tests.ReferenceParameterHome
+open CIL.Safety
+
+/-- An addressed byref parameter ahead of an addressed scalar parameter, as a method that passes
+    one of its `ref` parameters on by address. -/
+def body : CIL.Method := {
+  code := [.ret], locals := [], returnsValue := false
+  parameterHomes := [(0, .reference), (1, .word32)] }
+
+/-- A null byref argument's root reduces first, so the scalar home after it allocates in
+    symbolic memory with no `simplifying` facts. -/
+bind_entry entry (memory : Memory) (value : CIL.W32) (wellFormed : memory.WellFormed) := body
+  with [.reference .null, .scalar (.i32 value)] from memory allocating wellFormed
+
+/-- The entered frame keeps the null root ahead of the scalar's home. -/
+theorem null_root_then_home (memory : Memory) (value : CIL.W32) (wellFormed : memory.WellFormed) :
+    ∃ home entered, enterFrame body [.reference .null, .scalar (.i32 value)] memory =
+      .ok (entry.frame memory home, entered) := by
+  obtain ⟨home, entered, enter⟩ := entry.checked memory value wellFormed
+  exact ⟨home, entered, enter.setup⟩
+#print axioms null_root_then_home
+
+end Tests.ReferenceParameterHome
+
 namespace Tests.TypedHomeFacts
 open CIL.Safety
 
