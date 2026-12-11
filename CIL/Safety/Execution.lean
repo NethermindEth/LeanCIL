@@ -1104,7 +1104,7 @@ def recover (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame) (memor
   if body.unprotectedAt pc then .error state else
   match state.location.fault, state.exceptionObject with
   | .fuelExhausted, _ | .invalidState, _ | .unsupported _, none => .error state
-  | .thrown _, _ | .arithmetic _, _ | .unsupported _, some _ =>
+  | .thrown _, _ | .thrownClass _, _ | .arithmetic _, _ | .unsupported _, some _ =>
     match handlerFor memory state.exceptionObject pc 0 body.handlers with
     | .error fault => .error ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
     | .ok none => .error state

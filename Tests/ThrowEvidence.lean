@@ -422,6 +422,47 @@ theorem scoped_object :
       .error ⟨0, 1, .unsupported _⟩) = true := by
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms scoped_object
+
+/-- An assembly's own exception class, derived from CoreLib's `System.Exception`. -/
+private def declaredClass : TypeExpr := .object owner "Fixture.ReaderException"
+
+/-- One live object of `declaredClass` whose lineage lists `bases`. -/
+private def declaredMemory (bases : List TypeExpr) : Safety.Memory :=
+  { Safety.Memory.empty with
+    nextIdentity := 1
+    allocations := fun id => if id = 0 then
+      some ⟨.object ⟨declaredClass, bases⟩, ⟨8, 8, []⟩, true, []⟩ else none }
+
+/-- The bases of a class derived from CoreLib's `System.Exception`. -/
+private def exceptionBases : List TypeExpr :=
+  [.object coreLibraryScope "System.Exception", .object coreLibraryScope "System.Object"]
+
+/-- A declared exception raises its own class; without `System.Exception` in its lineage the
+    outcome stays inconclusive. -/
+theorem declared_object :
+    let raise := fun bases => invoke [throwBody [.ldarg 0, .throw]] 12 0
+      [.object (.address ⟨0, 0⟩)] (declaredMemory bases)
+    raise exceptionBases = .error ⟨0, 1, .thrownClass declaredClass⟩ ∧
+    (raise [.object coreLibraryScope "System.Object"] matches
+      .error ⟨0, 1, .unsupported _⟩) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms declared_object
+
+/-- A typed catch of the declared class, or of `System.Exception`, takes the raised object; a
+    catch of an unrelated class lets it leave the method. -/
+theorem declared_catch :
+    let guarded := fun type : TypeExpr =>
+      ({  code := [.ldarg 0, .throw, .pop, .leave 4, .ldc_i4 7, .ret]
+          locals := []
+          returnsValue := true
+          handlers := [⟨0, 2, 2, 4, .catch type⟩] } : Method)
+    let run := fun type => (invoke [guarded type] 12 0 [.object (.address ⟨0, 0⟩)]
+      (declaredMemory exceptionBases)).map Prod.snd
+    run declaredClass = .ok [.scalar (.i32 7)] ∧
+    run (.object coreLibraryScope "System.Exception") = .ok [.scalar (.i32 7)] ∧
+    run (.object owner "Fixture.OtherException") = .error ⟨0, 1, .thrownClass declaredClass⟩ := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms declared_catch
 end
 
 end Tests.ThrowEvidence
