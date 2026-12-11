@@ -48,21 +48,35 @@ private def readerWith (spanFields byRefLike : Bool) (packing : Int) : List RawL
   [{ identity := "T::Reader", explicit := false, packing, declaredSize := 0, byRefLike,
      spanFields, fields := [{ type := .span 1 false }, { type := .signed32 }] }]
 
+/-- The layout CoreCLR computes for `T::Reader` alone. -/
+private def readerComputed : Array ComputedLayout :=
+  #[⟨{ size := 24, fields := [{ offset := 0, width := 16 }, { offset := 16, width := 4 }] }, 8⟩]
+
+/-- The layout of `T::Reader` packed at four bytes. -/
+private def packedComputed : Array ComputedLayout :=
+  #[⟨{ size := 20, fields := [{ offset := 0, width := 16 }, { offset := 16, width := 4 }] }, 4⟩]
+
+/-- `rawLayouts` with `T::Outer` not stating the span field it holds. -/
+private def unstatedOuter : List RawLayout := [
+  { identity := "T::Reader", explicit := false, packing := 0, declaredSize := 0,
+    byRefLike := true, spanFields := true,
+    fields := [{ type := .span 1 false }, { type := .signed32 }] },
+  { identity := "T::Outer", explicit := false, packing := 0, declaredSize := 0,
+    byRefLike := true, spanFields := false,
+    fields := [{ type := .aggregate 0 }, { type := .signed32 }] }]
+
 -- A layout must state that it holds a span field, only a byref-like struct may hold one, and
 -- packing below eight bytes would misalign its reference.
 theorem refuses_misstated_span_layouts :
-    ¬ LayoutsValid (readerWith false true 0) #[computedLayouts[0]!] .x64 ∧
-      ¬ LayoutsValid (readerWith true false 0) #[computedLayouts[0]!] .x64 ∧
-      ¬ LayoutsValid (readerWith true true 4)
-        #[⟨{ size := 20, fields := [{ offset := 0, width := 16 }, { offset := 16, width := 4 }] },
-          4⟩] .x64 := by
+    ¬ LayoutsValid (readerWith false true 0) readerComputed .x64 ∧
+      ¬ LayoutsValid (readerWith true false 0) readerComputed .x64 ∧
+      ¬ LayoutsValid (readerWith true true 4) packedComputed .x64 := by
   decide +kernel
 #print axioms refuses_misstated_span_layouts
 
 -- A nested struct holding a span field makes its holder hold one too.
 theorem refuses_an_unstated_nested_span :
-    ¬ LayoutsValid (rawLayouts.set 1 { rawLayouts[1]! with spanFields := false })
-      computedLayouts .x64 := by
+    ¬ LayoutsValid unstatedOuter computedLayouts .x64 := by
   decide +kernel
 #print axioms refuses_an_unstated_nested_span
 

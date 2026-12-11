@@ -22,5 +22,37 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.FieldShape",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 14067360,
+    "to": 15609137,
+    "reason": "A struct field shape now checks that the held type holds no span field, so a span holder never moves as a value."
+  },
+  {
+    "group": "Tests.FieldShape",
+    "name": "cil_field_shape environment #5",
+    "measure": "heartbeats",
+    "from": 467908,
+    "to": 1300127,
+    "reason": "A struct field shape now checks that the held type holds no span field, so a span holder never moves as a value."
+  },
+  {
+    "group": "Tests.FieldShape",
+    "name": "cil_field_shape environment #6",
+    "measure": "heartbeats",
+    "from": 350262,
+    "to": 995650,
+    "reason": "A struct field shape now checks that the held type holds no span field, so a span holder never moves as a value."
+  },
+  {
+    "group": "Tests.WordFields",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 624061,
+    "to": 676136,
+    "reason": "A struct field shape now checks that the held type holds no span field, so a span holder never moves as a value."
   }
 ]
