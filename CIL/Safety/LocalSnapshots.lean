@@ -36,6 +36,13 @@ theorem LocalSnapshots.empty (memory : Memory) (slots : List LocalSlot) :
   intro index value impossible
   cases impossible
 
+/-- Snapshots of `known` hold for any `fewer` that remembers only values `known` remembers. -/
+theorem LocalSnapshots.forget {memory : Memory} {slots : List LocalSlot}
+    {known fewer : Nat → Option CIL.Value} (snapshots : LocalSnapshots memory slots known)
+    (sub : ∀ index value, fewer index = some value → known index = some value) :
+    LocalSnapshots memory slots fewer :=
+  fun index value found => snapshots index value (sub index value found)
+
 /-- Snapshots survive any change that keeps authority and initialization below the watermark
     and leaves every byte of each remembered home unchanged. -/
 theorem LocalSnapshots.after_unchanged {before after : Memory} {slots : List LocalSlot}
@@ -332,6 +339,7 @@ theorem NumericHomes.snapshots {memory : Memory} {lower : Nat} {specs slots}
     exact ⟨spec.kind, home, spec.value, spec.number, slot, spec.fits, sameValue, loaded⟩
 
 #print axioms LocalSnapshots.empty
+#print axioms LocalSnapshots.forget
 #print axioms LocalSnapshots.after_unchanged
 #print axioms LocalSnapshots.after_write_apart
 #print axioms LocalSnapshots.after_below
