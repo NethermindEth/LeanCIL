@@ -194,16 +194,20 @@ internal static class VerificationSelection
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
             "Throws", "SpanTables", "StaticValues", "StaticScalarValues", "TranslationAudit", "MetadataDifferential",
-            "Guards", "CallSiteAgreement" }
+            "Guards", "CallSiteAgreement", "ExceptionClasses" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",
             "ThrowEvidence", "SpanEvidence", "StaticValueEvidence", "LayoutCoverage", "ImportEvidence", "ImportedLayouts", "AssemblyPins",
             "BodyEncoding", "CallDecoding", "PercentRuntime", "PercentRuntime/Source",
-            "PercentRuntime/Startup", "PercentRuntime/Program", "CompiledPercent/Proof", "ExceptionConstructor/Proof" }
+            "PercentRuntime/Startup", "PercentRuntime/Program", "CompiledPercent/Proof", "ExceptionConstructor/Proof",
+            "ExceptionLineage" }
             .Select(name => $"Tests/{name}.lean"));
         inputs["imports"].UnionWith(["Tests/ContractClosure.lean", "Tests/ContractImports/Lib.leancil.contracts", "Tests/ContractImports/ImportFixture.lean", "Tests/ContractImports/Caller.lean",
             "Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs", "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
+        // The gates fixture copies the import fixture's projects by directory.
+        inputs["gates"].UnionWith(["Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs",
+            "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
         inputs["closures"].UnionWith(["Tests/ProgramClosures/Proof.lean",
             "Tests/ProgramClosures/Assembly/ProgramClosures.csproj", "Tests/ProgramClosures/Assembly/Closure.cs"]);
         inputs["unsafe"].UnionWith(["Tests/SkipInitialization.cs", "Tests/NullReferences.cs"]);

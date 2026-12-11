@@ -6,7 +6,8 @@ namespace Nethermind.LeanCIL;
 internal static partial class Program
 {
     sealed record ExtractionRequest(string Assembly, string? Identity, string Entry, string Output, string Profile,
-        string[]? InitializedTypes, string[]? TypeArguments = null);
+        string[]? InitializedTypes, string[]? TypeArguments = null, string[]? Imports = null,
+        string[]? References = null);
 
     // Only immutable assembly and PDB bytes cross requests. Validation rewrites Cecil instruction operands,
     // and symbols attach readers to modules, so every request owns fresh modules and symbol readers.
@@ -101,6 +102,14 @@ internal static partial class Program
                 string.IsNullOrWhiteSpace(request.Entry) || string.IsNullOrWhiteSpace(request.Output) ||
                 string.IsNullOrWhiteSpace(request.Profile))
                 throw new InvalidDataException("Incomplete extraction batch request.");
+            // Only option/value pairs of the contract import options may reach `extract`.
+            var imports = request.Imports ?? [];
+            var options = imports.Where((_, index) => index % 2 == 0);
+            if (imports.Length % 2 != 0 || options.Any(option => !ImportOptions.Names(option)))
+                throw new InvalidDataException("Extraction batch imports must be contract import option/value pairs.");
+            // `check` replays the references its extraction recorded and takes none.
+            if (args[0] == "check" && request.References is { Length: > 0 })
+                throw new InvalidDataException("A check request replays its recorded references.");
             if (!outputs.Add(global::Program.ResolvedPath(request.Output)))
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");
         }
@@ -111,7 +120,9 @@ internal static partial class Program
             var result = Run([args[0], request.Assembly, request.Entry, request.Output, request.Profile,
                 .. request.Identity is null ? Array.Empty<string>() : ["--assembly", request.Identity],
                 .. (request.InitializedTypes ?? []).SelectMany(type => new[] { "--assume-initialized", type }),
-                .. (request.TypeArguments ?? []).SelectMany(type => new[] { "--type-argument", type })], batch);
+                .. (request.TypeArguments ?? []).SelectMany(type => new[] { "--type-argument", type }),
+                .. request.Imports ?? [],
+                .. (request.References ?? []).SelectMany(path => new[] { "--reference", path })], batch);
             if (result != 0) return result;
         }
         batch.RequireUnchanged();

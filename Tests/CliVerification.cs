@@ -856,7 +856,7 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
                 "var root ="), []),
         ("watch", SourceSlice("scripts/Consumer/ProofWatch.cs", "static WatchSettings ParseWatchSettings("), []),
         ("blockers", SourceSlice("Extractor/Blockers.cs", "internal static int Run(",
-            "if (assemblyPath is null || manifestPath is null)") + "\n" + importNames, []),
+            "if (assemblyPath is null || manifestPath is null)") + "\n" + importNames, ["--assume-contracts"]),
         ("new-proof", SourceSlice("Extractor/ProofOutline.cs", "internal static void Run(", "var directory ="), []),
         ("verify", SourceSlice("Extractor/ProofVerification.cs", "internal static void VerifyArtifacts(",
             "Exception Rejected("), []),

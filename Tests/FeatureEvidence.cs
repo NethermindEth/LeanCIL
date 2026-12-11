@@ -525,7 +525,7 @@ foreach (var mutation in new[] { "scope", "field", "module-type" })
             break;
         case "field":
             load.Operand = new FieldReference("IsBigEndian", field.FieldType, field.DeclaringType);
-            diagnostic = "Only same-assembly static readonly";
+            diagnostic = "Only static readonly integer, enum or reference-free struct fields of pinned assemblies";
             break;
         case "module-type":
             const Mono.Cecil.TypeAttributes staticClass = Mono.Cecil.TypeAttributes.Public |

@@ -195,7 +195,8 @@ def ImportSlotIndex.forLinks (imports : ImportSlotIndex) (methodCount : Nat)
       return (pc, <- slots.get? (target - methodCount))
     { calls, layouts := imports.layouts }
 
-/-- Each mention of an imported method in the instruction stream is a call at its linked pc. -/
+/-- Each mention of an imported method in the instruction stream is a call at its linked pc, and
+    a slot linked from a call of this module's method names that method's token. -/
 def BodyImports.checkUses (bound : BodyImports)
     (identities : Std.TreeMap (List Nat) ImportSlot) (code : List RawInstruction) : Bool :=
   let positions := Std.TreeMap.ofList bound.calls
@@ -205,7 +206,7 @@ def BodyImports.checkUses (bound : BodyImports)
       match site.target, expected with
       | .external name, some slot => instruction.opcode == 0x28 && slot.identity == name
       | .external name, none => !identities.contains (bytesOf name)
-      | .managed _, slot => slot.isNone
+      | .managed token, slot => slot.all (·.token == some token)
     | _, slot => slot.isNone
 
 /-- Every use of a registered import identity has its own direct call at its linked pc. -/
@@ -783,8 +784,9 @@ private theorem indexedUnsigned?_eq (bytes : List Nat) (width offset site : Nat)
       cases readUnsigned site width rest <;> rfl
 #print axioms indexedUnsigned?_eq
 
-/-- A reader for the physical tokens at decoded `newobj` instructions of one checked body.
-Multiple sites share indexed instructions and bytes. A single site reads the two lists directly. -/
+/-- A reader for the physical tokens at decoded `newobj` and `call` instructions of one checked
+body. Multiple sites share indexed instructions and bytes. A single site reads the two lists
+directly. -/
 def BodyEvidence.constructorTokenReader? (body : BodyEvidence) (arity ownerArity : Nat)
     (indexed : Bool) : Option (Nat → Option Nat) := do
   let env ← body.environment.toOption
@@ -797,7 +799,7 @@ def BodyEvidence.constructorTokenReader? (body : BodyEvidence) (arity ownerArity
     else fun offset => (readUnsigned offset 4 (bytes.drop (offset + 1))).toOption.map Prod.fst
   return fun pc => do
     let site ← lookup pc
-    guard (site.opcode == 0x73)
+    guard (site.opcode == 0x73 || site.opcode == 0x28)
     operand site.offset
 
 /-- An indexed reader returns the same tokens and failures as individual list reads. -/
@@ -808,8 +810,8 @@ theorem BodyEvidence.constructorTokenReader?_indexed (body : BodyEvidence)
   simp [BodyEvidence.constructorTokenReader?, ← indexedUnsigned?_eq]
 #print axioms BodyEvidence.constructorTokenReader?_indexed
 
-/-- The metadata token encoded at a decoded `newobj` instruction. The byte offset comes from
-the decoder, so an earlier call or a matching byte inside another operand cannot select it. -/
+/-- The metadata token encoded at a decoded `newobj` or `call` instruction. The byte offset comes
+from the decoder, so a matching byte inside another operand cannot select it. -/
 def BodyEvidence.constructorTokenAt? (body : BodyEvidence) (arity ownerArity pc : Nat) :
     Option Nat := do
   let reader ← body.constructorTokenReader? arity ownerArity false

@@ -577,7 +577,12 @@ theorem ManagedCallsValid.tailCall_target {types : List DispatchType}
   have noReceiver : prefixes.constrained = none := by
     simpa [constrainedSiteValid, constrainedSiteCheck, constrainedSiteCheckWith,
       constrainedSiteWindow, live, rawAt, previous, found, typeTestSource] using window
-  obtain ⟨operand, callee⟩ := calls.direct_operand found live lowered rfl managed linked
+  have extracted : target < methods.length := by
+    refine Nat.lt_of_not_le fun outside => ?_
+    have plain := (calls.slot_call found live lowered rfl managed linked outside).1
+    simp [plain] at tail
+  obtain ⟨operand, callee⟩ :=
+    calls.direct_operand found live lowered rfl managed linked extracted
   have name : method = site.method := by simpa [callOperandMatches, noReceiver] using operand
   refine ⟨?_, callee⟩
   rw [tailAt, name]

@@ -9,10 +9,11 @@ partial class Program
         bool Conditional, ContractDependency[] Dependencies, InterfaceModule[] ImportedInterfaces,
         StaticIdentityRecord[] StaticIdentities, string DefinitionSignature, string[] TypeArguments,
         ContractMethodSignature TypedSignature, ContractLayout[] Layouts, string ComputedLayouts, int[] LayoutIndices,
-        InitializationAssumption[] InitializationAssumptions);
+        InitializationAssumption[] InitializationAssumptions, AssumedContract[] AssumedDependencies);
     sealed record ExportClosure(string Contract, string Kind, string Digest, string Canonical);
+    // An assumed export has its published closure and no checked statement, audit or author module.
     sealed record CheckedContractExport(PreparedContractExport Export, ExportClosure Closure,
-        string StatementDigest, string Statement, string AuditSource, string AuthorModule);
+        string? StatementDigest, string? Statement, string? AuditSource, string? AuthorModule);
 
     const string ExportTheorem = "LeanCILExportAudit.certified";
     internal const string ContractExportUsage =
@@ -72,13 +73,16 @@ partial class Program
         if (before.ContainsKey(ConsumerKey + output) || output == manifestPath || output == manifest.Assembly ||
             manifest.Interface.Any(source => source.Source == output))
             throw new InvalidDataException("Contract sidecar output overlaps an export input.");
+        bool assumed = manifest.Exports.Any(export => export.Assumption is not null);
+        if (bundle is not null && assumed)
+            throw new InvalidDataException("A source bundle cannot carry assumed exports, which have no proof to check.");
         if (bundle is not null) RequireBundleOutput(manifest, bundle);
         bool referenceAssembly = module.Assembly.CustomAttributes
             .Any(attribute => attribute.AttributeType.FullName == ReferenceAssemblyAttribute);
         if (referenceAssembly)
             throw new InvalidDataException("Cannot certify exports from a reference assembly.");
-        PreparedContractExport[] prepared =
-            manifest.Exports.Select(export => PrepareContractExport(manifest, module, export)).ToArray();
+        PreparedContractExport[] prepared = manifest.Exports.Select(export => export.Assumption is null
+            ? PrepareContractExport(manifest, module, export) : PrepareAssumedExport(module, export)).ToArray();
         if (prepared.Select(export => (export.Identity, export.Profile)).Distinct().Count() != prepared.Length)
             throw new InvalidDataException("Duplicate contract export method/profile pair.");
         bool contractVariesByProfile = prepared.GroupBy(export => export.Identity).Any(group =>
@@ -99,7 +103,10 @@ partial class Program
         {
             Dictionary<string, ExportClosure> publishedClosures =
                 CheckPublishedContractInterfaces(manifest, closureInterfaces, prepared, staging);
-            CheckedContractExport[] verified = VerifyContractExports(manifest, prepared, publishedClosures);
+            CheckedContractExport[] verified = [.. VerifyContractExports(manifest,
+                    prepared.Where(export => export.Request.Assumption is null).ToArray(), publishedClosures),
+                .. prepared.Where(export => export.Request.Assumption is not null).Select(export =>
+                    new CheckedContractExport(export, publishedClosures[export.Request.Contract], null, null, null, null))];
             if (!Same(before, ExportInputs(manifestPath, manifest)))
                 throw new InvalidDataException("Contract export inputs changed during verification.");
             string implementationHash = ContractInterface.Hash(implementation);
@@ -134,6 +141,12 @@ partial class Program
             Console.WriteLine("  Implementation SHA-256: " + implementationHash);
             Console.WriteLine("  Interface digest: " + sidecar.InterfaceDigest);
             Console.WriteLine("  Exports: " + exports.Length);
+            if (assumed)
+                Console.WriteLine("  Assumed without proof: " + string.Join(", ", exports
+                    .Where(export => export.Assumption is not null).Select(export => export.Identity)));
+            foreach (ContractExport export in exports.Where(export => export.AssumedDependencies is not null))
+                Console.WriteLine("  Conditional on assumed imports: " + export.Identity + " relies on " +
+                    string.Join(", ", export.AssumedDependencies!.Select(item => item.Identity)));
         }
         finally
         {
@@ -149,6 +162,7 @@ partial class Program
     CheckedContractExport[] VerifyContractExports(ContractExportManifest manifest, PreparedContractExport[] exports,
         IReadOnlyDictionary<string, ExportClosure> published)
     {
+        if (exports.Length == 0) return [];
         CheckedContractExport?[] checkedExports = new CheckedContractExport?[exports.Length];
         ConsumerRequest[] requests = exports.Select((export, index) => PrepareExportRequest(
             manifest, export, published[export.Request.Contract], result => checkedExports[index] = result)).ToArray();
@@ -221,7 +235,8 @@ partial class Program
             }).ToArray();
 
     static ContractInterface[] DependencyInterfaces(PreparedContractExport[] prepared) =>
-        prepared.SelectMany(export => ImportGraph(export.Request.Artifact).Select(node =>
+        prepared.Where(export => export.Request.Assumption is null).SelectMany(export =>
+            ImportGraph(export.Request.Artifact).Select(node =>
                 ExtractionIdentity.Resolve(export.Request.Artifact, node.GetProperty("sidecarPath").GetString()!)))
             .Distinct(StringComparer.Ordinal).Select(path => ContractInterface.Read(File.ReadAllBytes(path))).ToArray();
 
@@ -231,12 +246,20 @@ partial class Program
             {
                 CheckedContractExport first = group.First();
                 PreparedContractExport export = first.Export;
+                if (group.Any(result => result.Export.Request.Assumption != export.Request.Assumption))
+                    throw new InvalidDataException(
+                        "One exported method must be assumed under all of its profiles or none: " + group.Key);
                 string[] profiles =
                     group.Select(result => result.Export.Profile).Order(StringComparer.Ordinal).ToArray();
+                AssumedContract[] assumed =
+                    AssumedContract.Ordered(group.SelectMany(result => result.Export.AssumedDependencies));
+                if (assumed.Select(item => (item.AssemblyIdentity, item.Identity)).Distinct().Count() != assumed.Length)
+                    throw new InvalidDataException("Conflicting assumptions of one imported contract: " + group.Key);
                 return new ContractExport(group.Key, export.Signature, export.ParameterCount, false,
                     export.ReturnsValue, export.Visibility, export.Request.Contract, first.Closure.Digest, profiles,
                     first.Closure.Kind, export.DefinitionSignature, export.TypeArguments, export.TypedSignature,
-                    export.Layouts, PublishedInitializationAssumptions(group.Select(result => result.Export)));
+                    export.Layouts, PublishedInitializationAssumptions(group.Select(result => result.Export)),
+                    export.Request.Assumption, assumed.Length == 0 ? null : assumed);
             }).ToArray();
 
     static SortedDictionary<string, string> ExportInputs(string manifestPath, ContractExportManifest manifest)
@@ -251,7 +274,7 @@ partial class Program
         HashSet<string> dependencyPaths = new(StringComparer.Ordinal);
         foreach (string path in FrameworkBundleSources()) inputs["framework:" + path] = Sha(path);
 
-        foreach (ContractExportRequest export in manifest.Exports)
+        foreach (ContractExportRequest export in manifest.Exports.Where(export => export.Assumption is null))
         {
             foreach (string file in ExportArtifactFiles)
                 inputs["artifact:" + Path.Combine(export.Artifact, file)] = Sha(Path.Combine(export.Artifact, file));
@@ -342,6 +365,9 @@ partial class Program
         StaticIdentity.ValidateFields(statics, module);
         JsonElement[] imports =
             identity.TryGetProperty("imports", out JsonElement imported) ? imported.EnumerateArray().ToArray() : [];
+        if (imports.Any(binding => binding.TryGetProperty("local", out _)))
+            throw new InvalidDataException("Contract export rejects an extraction that assumes contracts of its own " +
+                "assembly's methods; prove them, or export them as assumed.");
         if (request.Program is not null && imports.Length != 0)
             throw new InvalidDataException("Profile-family transport requires a closed program without contract imports.");
         ContractDependency[] dependencies = imports.Select(binding => new ContractDependency(
@@ -357,8 +383,32 @@ partial class Program
             method.Parameters.Count, returnsValue, visibility,
             imports.Length != 0, dependencies, importedInterfaces, statics, selection.Definition.FullName,
             selection.ArgumentNames, selection.Signature, layouts, computedLayouts, projection,
-            ExportInitializationAssumptions(identity));
+            ExportInitializationAssumptions(identity), ExportAssumedDependencies(imports));
     }
+
+    // An assumed export has no extraction: its metadata comes from the implementation's signature alone.
+    static PreparedContractExport PrepareAssumedExport(ModuleDefinition module, ContractExportRequest request)
+    {
+        FeatureProfile profile = FeatureProfile.Select(request.Profiles!.Single().Profile);
+        ContractMethodMetadata.Selection selection =
+            ContractMethodMetadata.Select(module, request.Method, request.TypeArguments ?? [], profile.Architecture);
+        MethodDefinition method = selection.Closed;
+        if (!IsExportableMethod(method))
+            throw new InvalidDataException(
+                "Contract exports require a public or protected static, non-virtual, closed method.");
+        ImportResolution.ValidateAssumedBody(module, module.Assembly.Name.FullName, selection.Definition,
+            selection.Definition.FullName, request.TypeArguments, profile);
+        var selectedLayouts = ImportedLayoutMetadata.Signature(selection.Reference, module, profile.Architecture);
+        return new(request, "", profile.Name, selection.Identity, method.FullName, method.Parameters.Count,
+            method.ReturnType.MetadataType != MetadataType.Void, method.IsPublic ? "public" : "protected",
+            false, [], [], [], selection.Definition.FullName, selection.ArgumentNames, selection.Signature,
+            [.. selectedLayouts.Select(item => item.Layout)],
+            ImportedLayoutMetadata.ComputedLean(selectedLayouts, profile.Architecture), [], [], []);
+    }
+
+    // A conditional export carries forward each assumed contract its extraction's imports rely on.
+    static AssumedContract[] ExportAssumedDependencies(JsonElement[] imports) =>
+        AssumedContract.Ordered(imports.SelectMany(ImportedAssumedContracts));
 
     static bool IsExportableMethod(MethodDefinition method)
     {
@@ -440,7 +490,7 @@ theorem LeanCILExportAudit.publicLayouts : _root_.CIL.Extraction.LayoutProjectio
     Dictionary<string, ExportClosure> CheckPublishedContractInterfaces(ContractExportManifest manifest,
         InterfaceModule[] interfaces, PreparedContractExport[] exports, string staging)
     {
-        Library(Inputs(exports[0].Proof));
+        Library(CommonInputs());
         string certified = library!;
         string isolated = Path.Combine(staging, "interface");
         Directory.CreateDirectory(isolated);
@@ -507,9 +557,13 @@ theorem LeanCILExportAudit.publicLayouts : _root_.CIL.Extraction.LayoutProjectio
         {
             Certifications = exports.OrderBy(result => result.Export.Identity, StringComparer.Ordinal)
                 .ThenBy(result => result.Export.Profile, StringComparer.Ordinal)
-                .Select(result => new ContractCertification(result.Export.Identity, result.Export.Profile,
-                    sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, ExportTheorem,
-                    result.Statement, result.StatementDigest, result.Export.StaticIdentities)).ToArray()
+                .Select(result => result.Export.Request.Assumption is { } assumption
+                    ? new ContractCertification(result.Export.Identity, result.Export.Profile,
+                        sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, null, null, null,
+                        [], assumption)
+                    : new ContractCertification(result.Export.Identity, result.Export.Profile,
+                        sidecar.ImplementationSha256, sidecar.InterfaceDigest, result.Closure.Digest, ExportTheorem,
+                        result.Statement, result.StatementDigest, result.Export.StaticIdentities)).ToArray()
         };
 
     static void PublishContractSidecar(string output, byte[] bytes)
