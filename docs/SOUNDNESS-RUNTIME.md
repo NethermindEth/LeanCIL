@@ -18,8 +18,8 @@ Hardware getter models read their named flag from the method's profile, includin
 integers, booleans, characters, integer enums and vectors, or a reference-free aggregate admitted
 by the layout validator. Closed generic and padded aggregates use that same validator. A byref-like
 aggregate is admissible when its validated fields contain neither references nor byrefs; spans,
-arrays, classes, open generic arguments and unsupported storage are rejected. The query establishes
-neither initialized padding nor memory access, lifetime or escape authority.
+span fields, arrays, classes, open generic arguments and unsupported storage are rejected. The
+query establishes neither initialized padding nor memory access, lifetime or escape authority.
 
 The call keeps its member reference. The runtime model checks the open declaration and closed
 signature, then reads the queried element through the indexed layout reader. Feature-flow
@@ -676,11 +676,25 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 ## Span fields in ref structs
 
-A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
-Each instantiation of a generic owner is therefore a separate blocker.
-For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
-The extractor rejects these layouts.
+A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct over primitive elements has the
+layout field type `.span width writable`: sixteen bytes at eight-byte alignment, as CoreCLR lays
+out the runtime struct. The kernel keeps the span's reference in the memory slot at the field's
+offset, beside the bytes, and its `int32` length in the four bytes after the slot.
+`ldfld` reaches the field through a reference to the struct, a read-only one included, and
+revalidates the stored view against current memory, so a view over expired storage faults instead
+of escaping its lifetime. `stfld` needs a writable reference and a valid view of the field's
+element width, writable when the field is a `Span<T>`. `ldflda` of a span field is unsupported.
+
+A struct records whether it holds a span field directly or through a nested struct
+(`RawLayout.spanFields`), and the layout check refuses a misstatement, a span field in a struct
+that is not byref-like, explicit layout and packing below eight bytes. Such a struct moves only
+by address, because a byte copy would drop the references its slots keep: its value shape and
+the shape of a nested field of its type are unsupported, which refuses `ldobj`, `stobj`,
+`initobj`, `cpobj`, `sizeof` and nested `ldfld`/`stfld`/`ldflda`; the layout uses refuse a
+construction that pushes one, a parameter homed by value and a local the method loads or stores
+whole; `Unsafe.As` and `Unsafe.AsRef` refuse it, and `IsReferenceOrContainsReferences` is not
+answered `false` for it. The model's byte offsets inside such a struct are internal: no admitted
+operation reads its slot bytes as data.
 
 The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
 Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.

@@ -1156,6 +1156,30 @@ theorem step_stfld_aggregate_eq (field : CIL.Extraction.FieldRef) (offset size :
   split <;> rfl
 #print axioms step_stfld_aggregate_eq
 
+/-- A span field reads the view kept at its checked offset, when the receiver below is
+    specified. -/
+theorem step_ldfld_span_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
+    (writable : Bool) (shape : body.fieldShape field = .span offset width writable)
+    (stack : List Value) (specified : unspecifiedOperands 1 stack = false) :
+    step body (.ldfld field) pc args frame stack memory = (do
+      let (memory, stack) ← loadSpanField offset width writable stack memory
+      return .next (pc + 1) stack frame memory) := by
+  rw [step_ldfld_eq]
+  simp only [fieldLoad, shape, specified, Bool.false_eq_true, ite_false]
+#print axioms step_ldfld_span_eq
+
+/-- A span field store keeps the view at its checked offset, when both operands are
+    specified. -/
+theorem step_stfld_span_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
+    (writable : Bool) (shape : body.fieldShape field = .span offset width writable)
+    (stack : List Value) (specified : unspecifiedOperands 2 stack = false) :
+    step body (.stfld field) pc args frame stack memory = (do
+      let (memory, stack) ← storeSpanField offset width writable stack memory
+      return .next (pc + 1) stack frame memory) := by
+  rw [step_stfld_eq]
+  simp only [fieldStore, shape, specified, Bool.false_eq_true, ite_false]
+#print axioms step_stfld_span_eq
+
 /-- A struct ldflda computes its checked field offset and preserves the receiver's writability. -/
 theorem step_ldflda_struct_eq (field : CIL.Extraction.FieldRef) (offset : Nat)
     (addressed : (body.fieldShape field).structOffset? = some offset) (stack : List Value) :

@@ -51,12 +51,10 @@ theorem allocateHome_staticBindings {source target : Memory} {activation width a
   exact allocate_staticBindings (checkedAt_ok allocation)
 #print axioms allocateHome_staticBindings
 
-/-- Ordinary memory effects retain all registry bounds. -/
-theorem InstructionEffect.staticBindingsBounded {source target : Memory}
-    (effect : InstructionEffect source target) (bounded : source.StaticBindingsBounded) :
-    target.StaticBindingsBounded := by
-  apply bounded.preserve ?_ effect.allocations.next
-  cases effect with
+/-- Ordinary memory effects never change the static registry. -/
+theorem InstructionEffect.staticBindings {source target : Memory}
+    (effect : InstructionEffect source target) : target.staticBindings = source.staticBindings := by
+  induction effect with
   | unchanged => rfl
   | write success => exact write_staticBindings success
   | snapshot success => exact writeSnapshot_staticBindings success
@@ -66,6 +64,15 @@ theorem InstructionEffect.staticBindingsBounded {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
+  | spanSlot => rfl
+  | trans _ _ first second => exact second.trans first
+#print axioms InstructionEffect.staticBindings
+
+/-- Ordinary memory effects retain all registry bounds. -/
+theorem InstructionEffect.staticBindingsBounded {source target : Memory}
+    (effect : InstructionEffect source target) (bounded : source.StaticBindingsBounded) :
+    target.StaticBindingsBounded :=
+  bounded.preserve effect.staticBindings effect.allocations.next
 #print axioms InstructionEffect.staticBindingsBounded
 
 /-- Frame-local storage preserves existing registry bounds. -/

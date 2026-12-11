@@ -555,15 +555,17 @@ theorem modelStep_profile_congr {moved body : CIL.Method} (profile : moved.profi
 
 #print axioms modelStep_profile_congr
 
-/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
-    field at its checked offset and width through a reference or out of a struct value. A field
-    outside the checked layouts and class slots faults with its reason. -/
+/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, a struct field
+    at its checked offset and width through a reference or out of a struct value, or a span field
+    through a reference. A field outside the checked layouts and class slots faults with its
+    reason. -/
 def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .classSlot offset slot => classFieldLoad field.owner offset slot stack memory
   | .value offset width signed => loadValueField offset width signed stack memory
   | .aggregate offset size => loadAggregateField offset size stack memory
+  | .span offset width writable => loadSpanField offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `stfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
@@ -574,6 +576,7 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .classSlot offset slot => classFieldStore field.owner offset slot stack memory
   | .value offset width _ => storeValueField offset width stack memory
   | .aggregate offset size => storeAggregateField offset size stack memory
+  | .span offset width writable => storeSpanField offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
@@ -584,6 +587,7 @@ def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack 
   match body.fieldShape field with
   | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
+  | .span .. => .error (.unsupported "Span field address")
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `localloc` of the byte count alone on the stack: fresh storage owned by `frame`, zeroed when
