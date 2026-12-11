@@ -288,7 +288,7 @@ foreach (var mutation in new[]
         switch (mutation)
         {
             case "abstract": module.GetType("Examples.Tally").IsAbstract = true; break;
-            case "base": account.BaseType = new TypeReference("System", "Exception", module, runtime); break;
+            case "base": account.BaseType = new TypeReference("System", "Attribute", module, runtime); break;
             case "baseRejected":
                 var shape = module.GetType("Examples.Shape");
                 shape.IsAutoLayout = false;
@@ -385,7 +385,7 @@ foreach (var mutation in new[]
             "abstract" => "Unsupported construction of an abstract class: Examples.Tally\n" +
                 "  newobj of an abstract class fails at run time",
             "base" => "Unsupported class instance type: Examples.Account\n  Only classes deriving from System.Object " +
-                "through admitted classes are modelled; System.Exception is not one.",
+                "or System.Exception through admitted classes are modelled; System.Attribute is not one.",
             "baseRejected" => "Unsupported class instance type: Examples.Account\n  Its base class is not admitted: " +
                 "Unsupported class instance type: Examples.Shape\n    Explicit class layout",
             "explicit" => "Unsupported class instance type: Examples.Account\n  Explicit class layout",
