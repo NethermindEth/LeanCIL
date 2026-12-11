@@ -50,14 +50,11 @@ def multiplyContract : MethodContract BinaryOutputInput CIL.W64 where
 theorem multiply_holds {program : CIL.Program} {callee : Nat}
     (found : program[callee]? = some multiplyBody) : multiplyContract.Holds program callee := by
   intro input memory writable
-  obtain ⟨final, written, _, readback⟩ := store_word64 (memory := memory.enterActivation) (input.left * input.right) writable
+  have entryConfined := Confined.enterActivation [(input.low, 8)] memory
+  have entered : access memory.enterActivation input.low 8 1 true = .ok () := writable
   have formed := access_reference_valid _ _ _ _ _ writable
-  cil_contract_steps [found, formed]
-  refine run_next_exists _ found rfl (step_bigMul64_of_write (pc := 3) rfl
-    multiplyBody_model3 written) ?_
-  cil_contract_steps [found]
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])),
-    CIL.WideMultiply.high64 input.left input.right, rfl, rfl, readback⟩
+  cil_contract_steps [found, entered, formed]
+  cil_contract_returns
 
 #print axioms multiply_holds
 

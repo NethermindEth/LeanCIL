@@ -1137,8 +1137,13 @@ boilerplate and name clashes:
   `WP.enter`, discharge reads across `split` equalities and watermark-weakened `MemoryBelow`
   chains, derive post-entry `form` and 8-byte output store transport (`stind .i8`, `stfld`,
   primitive `stobj`) from caller `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame`
-  (including `.setup`-only entry bundles) in both stepping and `cil_contract_call`, carry `read`
-  facts across apart writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads,
+  (including `.setup`-only entry bundles) in both stepping and `cil_contract_call`, synthesize
+  out-parameter writes for unsigned and signed `Math.BigMul` (`UInt64` and `Int64`) targeting
+  caller outputs or `ldloca` `.word64` local homes (updating `LocalSnapshots`), carry output-only
+  `ValidCall` (`ValidCall.outputs_only`) and per-input reads across `Confined` calls without
+  requiring unrelated earlier inputs to be apart from the written output, carry `read` facts across
+  apart writes and `Confined` calls (unpacking `List.Pairwise`/`List.Nodup` distinctness and
+  reducing `MethodContract.footprint`) for `ldobj`, `ldind`, `ldfld`, and vector slice rereads,
   discharge 32-byte and arbitrary-width aggregate `stobj` stores (including `numberBytes`,
   `List.replicate`, `sequentialWordBytes`, and consumer-defined byte helpers with length lemmas in
   `[facts]`) into valid caller outputs, resolve local slots directly on folded `bind_entry` frames
@@ -1153,16 +1158,22 @@ boilerplate and name clashes:
   walks, `ite` branch guards, `frameReadback`, and remaining goal targets (using single-pass
   DAG-memoized structural congruence in `cil_transport_inputs`, plus
   `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`, and
-  `ValidCall.input_snapshot_after_below`), evaluate 128-bit and 256-bit SIMD intrinsics (including
-  `Vector128.AllBitsSet` / `CIL.Vector.intrinsic_ones128`) via `@[cil_eval]` without unfolding
-  vector payloads during `stobj` or local-snapshot stepping, refold expanded `Frame.mk` back to a
-  folded `enterFrame` frame at `.ret` via `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre`
-  on non-`let` local hypotheses on `invoke` goals and kernel `.proj` contract projections in
-  `cil_unfold_contracts`, provide `cil_contract_returns` (applying `MethodContract.Holds.returns`
-  or pairing `frameConfined` on raw `WP` postconditions, unfolding `MethodContract.post`, and
-  closing from `frameReadback` / `frameReadback_*`, `True`, bounded `rfl`, or conjunctions of
-  those) and `cil_contract_rfl` (fast-failing bounded equality / `frameReadback*` discharge with
-  first differing `actual` vs `expected` subterms), and substitute `CallResult.post` output
+  `ValidCall.input_snapshot_after_below`), evaluate 128-bit, 256-bit, and 512-bit SIMD intrinsics
+  (including arbitrary valid concrete immediates via `reduceEvalIntrinsicImmediate`,
+  `Vector128.AllBitsSet` / `CIL.Vector.intrinsic_ones128`, and AVX2/AVX-512/AdvSimd/SSE/BMI1
+  operations) via `@[cil_eval]` without unfolding vector payloads during `stobj` or local-snapshot
+  stepping, refold expanded `Frame.mk` back to a folded `enterFrame` frame at `.ret` via
+  `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre` on non-`let` local hypotheses on `invoke`
+  goals and kernel `.proj` contract projections in `cil_unfold_contracts`, provide
+  `cil_contract_returns` (applying `MethodContract.Holds.returns` or pairing `frameConfined` on raw
+  `WP` postconditions, unfolding `MethodContract.post` and consumer `Prop` postconditions, folding
+  tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat` sums, bridging
+  `BitVec.ofNat 64 (byteNumber (view.bytes mem))` to `view.word mem 0` via
+  `ArgumentView.ofNat_byteNumber_eq_word`, accepting `using [defs]` to unfold consumer definitions,
+  closing matching conjuncts from `frameReadback` / `frameReadback_*`, `True`, or bounded `rfl`, and
+  leaving any unclosed conjuncts as remaining goals) and `cil_contract_rfl` (fast-failing bounded
+  equality / tiled `numberBytes` / `frameReadback*` discharge with first differing `actual` vs
+  `expected` subterms), and substitute `CallResult.post` output
   equalities before flag-negating `ceq`/`xor`, snapshot `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`

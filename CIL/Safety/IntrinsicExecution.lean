@@ -218,21 +218,167 @@ theorem checked_broadcast_shiftRight (value count : W64) :
 #print axioms checked_broadcast_shiftRight
 
 attribute [cil_eval]
-  CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_bextr_flag
+  CIL.Vector.intrinsic_create128 CIL.Vector.intrinsic_create128_broadcast
+  CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_create256_broadcast
+  CIL.Vector.intrinsic_createScalar64_128 CIL.Vector.intrinsic_createScalar64_256
+  CIL.Vector.intrinsic_bextr32
   CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128
-  CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_eq128
+  CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_slt128 CIL.Vector.intrinsic_eq128
   CIL.Vector.intrinsic_and128 CIL.Vector.intrinsic_or128
+  CIL.Vector.intrinsic_xor128 CIL.Vector.intrinsic_not128
   CIL.Vector.intrinsic_zero128 CIL.Vector.intrinsic_ones128 CIL.Vector.intrinsic_equal_all128
+  CIL.Vector.intrinsic_extractMSB64_128 CIL.Vector.intrinsic_sum64_128
+  CIL.Vector.intrinsic_ashr128
   CIL.Vector.intrinsic_adv_extract CIL.Vector.intrinsic_sse_shift
   CIL.Vector.intrinsic_sse_align CIL.Vector.intrinsic_reinterpret128
   CIL.Vector.intrinsic_extract128
   CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256
-  CIL.Vector.intrinsic_lt256 CIL.Vector.intrinsic_eq256
-  CIL.Vector.intrinsic_and256 CIL.Vector.intrinsic_reinterpret256
+  CIL.Vector.intrinsic_lt256 CIL.Vector.intrinsic_slt256 CIL.Vector.intrinsic_eq256
+  CIL.Vector.intrinsic_and256 CIL.Vector.intrinsic_or256
+  CIL.Vector.intrinsic_xor256 CIL.Vector.intrinsic_not256
+  CIL.Vector.intrinsic_equal_all256 CIL.Vector.intrinsic_extractMSB64_256
+  CIL.Vector.intrinsic_sum64_256 CIL.Vector.intrinsic_extract256
+  CIL.Vector.intrinsic_reinterpret256
   CIL.Vector.intrinsic_zero256 CIL.Vector.intrinsic_ones256
   CIL.Vector.intrinsic_permute256 CIL.Vector.intrinsic_blend256
-  CIL.Vector.intrinsic_align256 CIL.Vector.intrinsic_ternary_add256
-  CIL.Vector.intrinsic_ternary_sub256 CIL.Vector.intrinsic_sign256
-  CIL.Vector.intrinsic_movemask256 CIL.Vector.intrinsic_testz256
+  CIL.Vector.intrinsic_avx_blend256 CIL.Vector.intrinsic_align256
+  CIL.Vector.intrinsic_ternary256 CIL.Vector.intrinsic_ashr256
+  CIL.Vector.intrinsic_movemask256 CIL.Vector.intrinsic_movemask32_256
+  CIL.Vector.intrinsic_testz256
+  CIL.Vector.intrinsic_avx2_band256 CIL.Vector.intrinsic_avx2_bor256
+  CIL.Vector.intrinsic_avx2_bxor256 CIL.Vector.intrinsic_avx2_andNot256
+  CIL.Vector.intrinsic_avx2_add256 CIL.Vector.intrinsic_avx2_eq256
+  CIL.Vector.intrinsic_avx2_signedgt256
+  CIL.Vector.intrinsic_avx2_shl64Count_low CIL.Vector.intrinsic_avx2_shr64Count_low
+  CIL.Vector.intrinsic_avx2_shl64Count CIL.Vector.intrinsic_avx2_shr64Count
+  CIL.Vector.intrinsic_avx2_shl64 CIL.Vector.intrinsic_avx2_shr64
+  CIL.Vector.intrinsic_avx2_multiplyEven32 CIL.Vector.intrinsic_avx2_shuffleBytes256
+  CIL.Vector.intrinsic_avx512_ltu64 CIL.Vector.intrinsic_avx512_gtu64
+  CIL.Vector.intrinsic_avx512_geu64 CIL.Vector.intrinsic_avx512_ltu512
+  CIL.Vector.intrinsic_avx512_gtu512 CIL.Vector.intrinsic_avx512_permuteVar256
+  CIL.Vector.intrinsic_avx512dq_movemask64 CIL.Vector.intrinsic_avx512dq_movemask512
+  CIL.Vector.intrinsic_avx512dq_mul64
+
+open Lean Meta in
+/-- Extract a concrete `Nat` literal from a `CIL.Value.i32` operand regardless of whether it is
+    spelled as `OfNat.ofNat n`, `BitVec.ofNat 32 n`, or `BitVec.ofInt 32 (Int.ofNat n)`. -/
+private def extractImmediateNat? (arg : Expr) : MetaM (Option Nat) := do
+  let a := arg.consumeMData
+  unless a.isAppOfArity ``CIL.Value.i32 1 do return none
+  let bv := a.appArg!.consumeMData
+  if bv.isAppOfArity ``BitVec.ofNat 2 then
+    return ← getNatValue? bv.appArg!
+  if bv.isAppOfArity ``OfNat.ofNat 3 then
+    return ← getNatValue? (bv.getArg! 1)
+  if bv.isAppOfArity ``BitVec.ofInt 2 then
+    let iv := bv.appArg!.consumeMData
+    if iv.isAppOfArity ``Int.ofNat 1 then
+      return ← getNatValue? iv.appArg!
+    if iv.isAppOfArity ``OfNat.ofNat 3 then
+      return ← getNatValue? (iv.getArg! 1)
+  return none
+
+open Lean Meta in
+/-- Peel a literal `List CIL.Value` expression into an array of its elements. -/
+private partial def peelValueList? (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr) :=
+  let c := e.consumeMData
+  if c.isAppOfArity ``List.nil 1 then some acc
+  else if c.isAppOfArity ``List.cons 3 then
+    peelValueList? (c.getArg! 2) (acc.push (c.getArg! 1))
+  else none
+
+open Lean Meta in
+/-- Evaluate immediate-parameterized SIMD intrinsics for any concrete valid immediate
+    (`0..bound-1`) by instantiating their generalized `@[cil_eval]` lemmas with a decided
+    range proof. -/
+simproc [cil_eval] reduceEvalIntrinsicImmediate (CIL.evalIntrinsic _ _) := fun expr => do
+  let_expr CIL.evalIntrinsic op argsList := expr | return .continue
+  let some args := peelValueList? argsList | return .continue
+  let opC := op.consumeMData
+  let mkBound (n bound : Nat) : MetaM (Option Expr) := do
+    unless n < bound do return none
+    return some (← mkDecideProof (← mkAppM ``LT.lt #[mkNatLit n, mkNatLit bound]))
+  let applyLemma (thm : Name) (thmArgs : Array Expr) : MetaM Simp.Step := do
+    let proof := mkAppN (mkConst thm) thmArgs
+    let some (_, _, rhs) := (← instantiateMVars (← inferType proof)).eq? | return .continue
+    let typed := mkApp2 (mkConst ``id [Level.zero]) (← mkEq expr rhs) proof
+    return .done { expr := rhs, proof? := some typed }
+  let matchUnary (ctor : Name) (nBound : Nat) (thm : Name) : MetaM Simp.Step := do
+    let #[vArg, immArg] := args | return .continue
+    let vC := vArg.consumeMData
+    unless vC.isAppOfArity ctor 1 do return .continue
+    let some n ← extractImmediateNat? immArg | return .continue
+    let some hn ← mkBound n nBound | return .continue
+    applyLemma thm #[vC.appArg!, mkNatLit n, hn]
+  let matchBinary (ctor : Name) (nBound : Nat) (thm : Name) : MetaM Simp.Step := do
+    let #[v1, v2, immArg] := args | return .continue
+    let (v1C, v2C) := (v1.consumeMData, v2.consumeMData)
+    unless v1C.isAppOfArity ctor 1 && v2C.isAppOfArity ctor 1 do return .continue
+    let some n ← extractImmediateNat? immArg | return .continue
+    let some hn ← mkBound n nBound | return .continue
+    applyLemma thm #[v1C.appArg!, v2C.appArg!, mkNatLit n, hn]
+  if opC.isAppOfArity ``CIL.Intrinsic.bmi1 1 &&
+      opC.appArg!.consumeMData.isConstOf ``CIL.BMI1Intrinsic.bextr32 then
+    let #[vArg, sArg, lArg] := args | return .continue
+    let vC := vArg.consumeMData
+    unless vC.isAppOfArity ``CIL.Value.i32 1 do return .continue
+    let (some s, some l) := (← extractImmediateNat? sArg, ← extractImmediateNat? lArg)
+      | return .continue
+    let (some hs, some hl) := (← mkBound s 256, ← mkBound l 256) | return .continue
+    return ← applyLemma ``CIL.Vector.intrinsic_bextr32
+      #[vC.appArg!, mkNatLit s, mkNatLit l, hs, hl]
+  if opC.isAppOfArity ``CIL.Intrinsic.vector 1 then
+    let inner := opC.appArg!.consumeMData
+    if inner.isAppOfArity ``CIL.VectorIntrinsic.ashr64 1 then
+      match ← getNatValue? inner.appArg! with
+      | some 128 => return ← matchUnary ``CIL.Value.v128 64 ``CIL.Vector.intrinsic_ashr128
+      | some 256 => return ← matchUnary ``CIL.Value.v256 64 ``CIL.Vector.intrinsic_ashr256
+      | _ => return .continue
+    if inner.isAppOfArity ``CIL.VectorIntrinsic.extract64 1 then
+      match ← getNatValue? inner.appArg! with
+      | some 128 => return ← matchUnary ``CIL.Value.v128 2 ``CIL.Vector.intrinsic_extract128
+      | some 256 => return ← matchUnary ``CIL.Value.v256 4 ``CIL.Vector.intrinsic_extract256
+      | _ => return .continue
+    return .continue
+  if opC.isAppOfArity ``CIL.Intrinsic.advSimd 1 &&
+      opC.appArg!.consumeMData.isConstOf ``CIL.AdvSimdIntrinsic.extract64 then
+    return ← matchBinary ``CIL.Value.v128 2 ``CIL.Vector.intrinsic_adv_extract
+  if opC.isAppOfArity ``CIL.Intrinsic.sse 1 then
+    let inner := opC.appArg!.consumeMData
+    if inner.isConstOf ``CIL.SSEIntrinsic.shiftLeftBytes then
+      return ← matchUnary ``CIL.Value.v128 256 ``CIL.Vector.intrinsic_sse_shift
+    if inner.isConstOf ``CIL.SSEIntrinsic.alignBytes then
+      return ← matchBinary ``CIL.Value.v128 256 ``CIL.Vector.intrinsic_sse_align
+    return .continue
+  if opC.isAppOfArity ``CIL.Intrinsic.avx 1 &&
+      opC.appArg!.consumeMData.isConstOf ``CIL.AVXIntrinsic.blend32 then
+    return ← matchBinary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_avx_blend256
+  if opC.isAppOfArity ``CIL.Intrinsic.avx2 1 then
+    let inner := opC.appArg!.consumeMData
+    if inner.isConstOf ``CIL.AVX2Intrinsic.permute4x64 then
+      return ← matchUnary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_permute256
+    if inner.isConstOf ``CIL.AVX2Intrinsic.blend32 then
+      return ← matchBinary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_blend256
+    if inner.isConstOf ``CIL.AVX2Intrinsic.shl64 then
+      return ← matchUnary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_avx2_shl64
+    if inner.isConstOf ``CIL.AVX2Intrinsic.shr64 then
+      return ← matchUnary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_avx2_shr64
+    return .continue
+  if opC.isAppOfArity ``CIL.Intrinsic.avx512 1 then
+    let inner := opC.appArg!.consumeMData
+    if inner.isConstOf ``CIL.AVX512Intrinsic.alignRight64 then
+      return ← matchBinary ``CIL.Value.v256 256 ``CIL.Vector.intrinsic_align256
+    if inner.isConstOf ``CIL.AVX512Intrinsic.ternaryLogic then
+      let #[v1, v2, v3, immArg] := args | return .continue
+      let (v1C, v2C, v3C) := (v1.consumeMData, v2.consumeMData, v3.consumeMData)
+      unless v1C.isAppOfArity ``CIL.Value.v256 1 &&
+          v2C.isAppOfArity ``CIL.Value.v256 1 && v3C.isAppOfArity ``CIL.Value.v256 1 do
+        return .continue
+      let some n ← extractImmediateNat? immArg | return .continue
+      let some hn ← mkBound n 256 | return .continue
+      return ← applyLemma ``CIL.Vector.intrinsic_ternary256
+        #[v1C.appArg!, v2C.appArg!, v3C.appArg!, mkNatLit n, hn]
+    return .continue
+  return .continue
 
 end CIL.Safety

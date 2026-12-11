@@ -1,5 +1,6 @@
 import Tests.WordFields
 import CIL.Safety.CallingFields
+import CIL.Safety.IntrinsicExecution
 import CIL.Safety.LocalSnapshotSteps
 import CIL.Safety.EntryBinding
 import CIL.Safety.ConstructContract
@@ -4680,6 +4681,610 @@ error: cil_contract_rfl: contract postcondition mismatch
 example (a b : CIL.W64) :
     (Except.ok (numberBytes (a + a).toNat 8) : Checked (List (BitVec 8))) =
       Except.ok (numberBytes (a + b).toNat 8) := by
+  cil_contract_rfl
+
+/-! ## Consumer Prop postconditions, tiled readbacks, and `using [...]` hints -/
+
+/-- Right-associated 256-bit word assembly from four 64-bit limbs. -/
+private def fourWordsRight (w0 w1 w2 w3 : CIL.W64) : BitVec 256 :=
+  w3 ++ (w2 ++ (w1 ++ w0))
+
+/-- Arithmetic 256-bit word assembly from four 64-bit limbs. -/
+private def arithWords (w0 w1 w2 w3 : CIL.W64) : Nat :=
+  w0.toNat + w1.toNat * 2 ^ 64 + w2.toNat * 2 ^ 128 + w3.toNat * 2 ^ 192
+
+/-- Consumer `Prop` wrapper for a 32-byte little-endian `BitVec 256` output postcondition. -/
+private def wordPost (ref : Reference) (val : BitVec 256) (final : Memory) : Prop :=
+  read final ref 32 1 = .ok (numberBytes val.toNat 32)
+
+/-- Consumer `Prop` wrapper for an arithmetic 32-byte `Nat` output postcondition. -/
+private def arithWordPost (ref : Reference) (val : Nat) (final : Memory) : Prop :=
+  read final ref 32 1 = .ok (numberBytes val 32)
+
+/-- Frameless method storing four 64-bit limbs to offsets `0, 8, 16, 24` of `arg0`. -/
+@[cil_code] private def fourWordWriteMethod : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 0, .ldarg 1, .stind .i8,
+    .ldarg 0, .ldc_i4 1, .call unsafeAddUInt64Ref {}, .ldarg 2, .stind .i8,
+    .ldarg 0, .ldc_i4 2, .call unsafeAddUInt64Ref {}, .ldarg 3, .stind .i8,
+    .ldarg 0, .ldc_i4 3, .call unsafeAddUInt64Ref {}, .ldarg 4, .stind .i8,
+    .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+private def fourWordWriteContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
+  args p := [
+    .reference (.address p.1), .scalar (.i64 p.2.1), .scalar (.i64 p.2.2.1),
+    .scalar (.i64 p.2.2.2.1), .scalar (.i64 p.2.2.2.2)]
+  results _ := []
+  pre p m := ValidCall m [] [wideView p.1]
+  footprint p := [(p.1, 32)]
+  post p _ final _ := wordPost p.1 (fourWords p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) final
+
+/-- `cil_contract_returns` unfolds consumer `Prop` postconditions and folds four tiled 8-byte
+    `numberBytes` writes into a 32-byte `fourWords` (`++`, left-associated) readback. -/
+theorem cil_contract_returns_unfolds_prop_and_folds_tiled_words :
+    fourWordWriteContract.Holds [fourWordWriteMethod] 0 := by
+  intro ⟨outRef, w0, w1, w2, w3⟩ caller valid
+  have found : ([fourWordWriteMethod] : CIL.Program)[0]? = some fourWordWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_unfolds_prop_and_folds_tiled_words
+
+private def fourWordWriteRightContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
+  args p := fourWordWriteContract.args p
+  results _ := []
+  pre p m := ValidCall m [] [wideView p.1]
+  footprint p := [(p.1, 32)]
+  post p _ final _ := wordPost p.1 (fourWordsRight p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) final
+
+/-- `cil_contract_returns` also folds right-associated 4-limb `BitVec.append` postconditions. -/
+theorem cil_contract_returns_folds_right_assoc_tiled_words :
+    fourWordWriteRightContract.Holds [fourWordWriteMethod] 0 := by
+  intro ⟨outRef, w0, w1, w2, w3⟩ caller valid
+  have found : ([fourWordWriteMethod] : CIL.Program)[0]? = some fourWordWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_folds_right_assoc_tiled_words
+
+private def fourWordWriteArithContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
+  args p := fourWordWriteContract.args p
+  results _ := []
+  pre p m := ValidCall m [] [wideView p.1]
+  footprint p := [(p.1, 32)]
+  post p _ final _ := arithWordPost p.1 (arithWords p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) final
+
+/-- `cil_contract_returns` folds tiled `numberBytes` readbacks against arithmetic `Nat` sums. -/
+theorem cil_contract_returns_folds_arith_tiled_words :
+    fourWordWriteArithContract.Holds [fourWordWriteMethod] 0 := by
+  intro ⟨outRef, w0, w1, w2, w3⟩ caller valid
+  have found : ([fourWordWriteMethod] : CIL.Program)[0]? = some fourWordWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_folds_arith_tiled_words
+
+set_option maxHeartbeats 20000 in
+/-- `cil_contract_rfl` closes tiled `numberBytes` equalities directly. -/
+theorem cil_contract_rfl_closes_tiled_numberBytes (w0 w1 w2 w3 : CIL.W64) :
+    numberBytes w0.toNat 8 ++ numberBytes w1.toNat 8 ++
+      numberBytes w2.toNat 8 ++ numberBytes w3.toNat 8 =
+      numberBytes (fourWords w0 w1 w2 w3).toNat 32 := by
+  cil_contract_rfl
+
+#print axioms cil_contract_rfl_closes_tiled_numberBytes
+
+set_option maxHeartbeats 20000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   w1
+  expected: w0
+-/
+#guard_msgs in
+example (w0 w1 w2 w3 : CIL.W64) :
+    numberBytes w0.toNat 8 ++ numberBytes w1.toNat 8 ++
+      numberBytes w2.toNat 8 ++ numberBytes w3.toNat 8 =
+      numberBytes (fourWords w1 w0 w2 w3).toNat 32 := by
+  cil_contract_rfl
+
+/-- Consumer definitions used to test `cil_contract_returns using [...]` and `ArgumentView.word`. -/
+private def consumerWord (w : CIL.W64) : CIL.W64 := w + 1#64
+private def consumerMask (w : CIL.W64) : CIL.W64 := w ^^^ 3#64
+
+/-- Frameless method loading one 64-bit word from `inRef` and storing two transformed words to
+    `out0` and `out1`. -/
+@[cil_code] private def wordTransformTwoOutMethod : CIL.Method := {
+  code := [
+    .ldarg 1, .ldarg 0, .ldind .i8, .ldc_i8 1, .add, .stind .i8,
+    .ldarg 2, .ldarg 0, .ldind .i8, .ldc_i8 3, .xor, .stind .i8,
+    .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+private def wordTransformContract :
+    MethodContract (Reference × Reference × Reference) Unit where
+  args p := [.reference (.address p.1), .reference (.address p.2.1), .reference (.address p.2.2)]
+  results _ := []
+  pre p m :=
+    ValidCall m [wordView p.1] [wordView p.2.1, wordView p.2.2] ∧
+    List.Pairwise (· ≠ ·) [p.1.allocation, p.2.1.allocation, p.2.2.allocation]
+  footprint p := [(p.2.1, 8), (p.2.2, 8)]
+  post p before final _ :=
+    read final p.2.1 8 1 = .ok (numberBytes (consumerWord ((wordView p.1).word before 0)).toNat 8) ∧
+    read final p.2.2 8 1 = .ok (numberBytes (consumerMask ((wordView p.1).word before 0)).toNat 8)
+
+/-- `cil_contract_returns using [...]` bridges `BitVec.ofNat 64 (byteNumber (view.bytes mem))`
+    to `view.word mem 0` and unfolds supplied consumer definitions. -/
+theorem cil_contract_returns_using_bridges_word_and_consumer_defs :
+    wordTransformContract.Holds [wordTransformTwoOutMethod] 0 := by
+  intro ⟨inRef, out0, out1⟩ caller pre
+  have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
+    some wordTransformTwoOutMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns using [consumerWord, consumerMask]
+
+#print axioms cil_contract_returns_using_bridges_word_and_consumer_defs
+
+/-- `cil_contract_returns using [...]` closes matching conjuncts and leaves only an unclosed
+    branching conjunct as the remaining goal. -/
+theorem cil_contract_returns_using_leaves_branching_conjunct
+    (flag : Bool) :
+    (MethodContract.mk (Input := Reference × Reference × Reference) (Output := Unit)
+      (fun p => [.reference (.address p.1), .reference (.address p.2.1),
+        .reference (.address p.2.2)])
+      (fun _ => [])
+      (fun p m =>
+        ValidCall m [wordView p.1] [wordView p.2.1, wordView p.2.2] ∧
+        List.Pairwise (· ≠ ·) [p.1.allocation, p.2.1.allocation, p.2.2.allocation])
+      (fun p => [(p.2.1, 8), (p.2.2, 8)])
+      (fun p before final _ =>
+        read final p.2.1 8 1 =
+          .ok (numberBytes (consumerWord ((wordView p.1).word before 0)).toNat 8) ∧
+        read final p.2.2 8 1 =
+          .ok (numberBytes (consumerMask ((wordView p.1).word before 0)).toNat 8) ∧
+        (if flag then True else True))).Holds [wordTransformTwoOutMethod] 0 := by
+  intro ⟨inRef, out0, out1⟩ caller pre
+  have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
+    some wordTransformTwoOutMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns using [consumerWord, consumerMask]
+  cases flag <;> trivial
+
+#print axioms cil_contract_returns_using_leaves_branching_conjunct
+
+/-! ## `Math.BigMul` stepping for caller outputs and local homes -/
+
+private def unsignedBigMulRef : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.runtimeScope "System.Math" .classType
+  name := name!"BigMul"
+  hasThis := false
+  genericArity := 0
+  parameters := [.primitive .uint64, .primitive .uint64, .byref (.primitive .uint64)]
+  returnType := .primitive .uint64 }
+
+private def signedBigMulRef : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.runtimeScope "System.Math" .classType
+  name := name!"BigMul"
+  hasThis := false
+  genericArity := 0
+  parameters := [.primitive .int64, .primitive .int64, .byref (.primitive .int64)]
+  returnType := .primitive .int64 }
+
+/-- Frameless method invoking unsigned `Math.BigMul` twice to write caller offsets `0` and `8`. -/
+@[cil_code] private def bigMulCallerOutMethod : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 1, .ldarg 2, .ldarg 0, .call unsignedBigMulRef {},
+    .ldarg 2, .ldarg 1, .ldarg 0, .ldc_i4 1, .call unsafeAddUInt64Ref {},
+      .call unsignedBigMulRef {},
+    .add, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+private def bigMulCallerOutContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64) CIL.W64 where
+  args p := [.reference (.address p.1), .scalar (.i64 p.2.1), .scalar (.i64 p.2.2)]
+  results out := [.scalar (.i64 out)]
+  pre p m := ValidCall m [] [pairView p.1]
+  footprint p := [(p.1, 16)]
+  post p _ final out :=
+    out = CIL.WideMultiply.high64 p.2.1 p.2.2 + CIL.WideMultiply.high64 p.2.2 p.2.1 ∧
+    read final p.1 16 1 =
+      .ok (numberBytes (p.2.1 * p.2.2).toNat 8 ++ numberBytes (p.2.2 * p.2.1).toNat 8)
+
+/-- Unsigned `Math.BigMul` targeting caller `ValidCall` outputs at offset `0` and offset `8` steps
+    directly in `cil_contract_steps` without manual `store_word64`. -/
+theorem bigMul_unsigned_caller_outputs_step_directly :
+    bigMulCallerOutContract.Holds [bigMulCallerOutMethod] 0 := by
+  intro ⟨outRef, a, b⟩ caller valid
+  have found : ([bigMulCallerOutMethod] : CIL.Program)[0]? = some bigMulCallerOutMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms bigMul_unsigned_caller_outputs_step_directly
+
+/-- Framed method passing `ldloca 0` as the `out ulong` target of unsigned `Math.BigMul`, then
+    reading the written low product back with `ldloc 0`. -/
+@[cil_code] private def bigMulLocalHomeMethod : CIL.Method := {
+  code := [
+    .ldarg 0, .ldarg 1, .ldloca 0, .call unsignedBigMulRef {},
+    .ldloc 0, .add, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true }
+
+bind_entry bigMulLocalEntry (a b : CIL.W64) (caller : Memory) (wf : caller.WellFormed) :=
+  bigMulLocalHomeMethod with [.scalar (.i64 a), .scalar (.i64 b)] from caller allocating wf
+
+private def bigMulLocalHomeContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
+  args p := [.scalar (.i64 p.1), .scalar (.i64 p.2)]
+  results out := [.scalar (.i64 out)]
+  pre _ m := m.WellFormed
+  footprint _ := []
+  post p _ _ out := out = CIL.WideMultiply.high64 p.1 p.2 + p.1 * p.2
+
+/-- Unsigned `Math.BigMul` writing into a `ldloca` `.word64` home updates `LocalSnapshots` so the
+    following `ldloc` reads back the low product automatically. -/
+theorem bigMul_unsigned_local_home_updates_snapshot :
+    bigMulLocalHomeContract.Holds [bigMulLocalHomeMethod] 0 := by
+  intro ⟨a, b⟩ caller wf
+  have found : ([bigMulLocalHomeMethod] : CIL.Program)[0]? = some bigMulLocalHomeMethod := rfl
+  obtain ⟨h0, entered, enter⟩ := bigMulLocalEntry.checked a b caller wf
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  cil_contract_returns
+
+#print axioms bigMul_unsigned_local_home_updates_snapshot
+
+/-- Frameless method invoking signed `Math.BigMul(long, long, out long)` into a caller output. -/
+@[cil_code] private def bigMulSignedOutMethod : CIL.Method := {
+  code := [.ldarg 1, .ldarg 2, .ldarg 0, .call signedBigMulRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+private def bigMulSignedOutContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64) CIL.W64 where
+  args p := [.reference (.address p.1), .scalar (.i64 p.2.1), .scalar (.i64 p.2.2)]
+  results out := [.scalar (.i64 out)]
+  pre p m := ValidCall m [] [wordView p.1]
+  footprint p := [(p.1, 8)]
+  post p _ final out :=
+    out = CIL.WideMultiply.signedHigh64 p.2.1 p.2.2 ∧
+    read final p.1 8 1 = .ok (numberBytes (p.2.1 * p.2.2).toNat 8)
+
+/-- Signed `Math.BigMul(Int64, Int64, out Int64)` targeting a caller output steps directly. -/
+theorem bigMul_signed_caller_output_steps_directly :
+    bigMulSignedOutContract.Holds [bigMulSignedOutMethod] 0 := by
+  intro ⟨outRef, a, b⟩ caller valid
+  have found : ([bigMulSignedOutMethod] : CIL.Program)[0]? = some bigMulSignedOutMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms bigMul_signed_caller_output_steps_directly
+
+/-! ## `List.Pairwise` unpacking and call-footprint reduction in framed slice loads -/
+
+private def helperStore32Ref : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Ops" .classType
+  name := name!"Write32"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64)]
+  returnType := .void }
+
+private def helperStore32Contract : MethodContract Reference Unit where
+  args outRef := [.reference (.address outRef)]
+  results _ := []
+  pre outRef m := ValidCall m [] [wideView outRef]
+  footprint outRef := [(outRef, 32)]
+  post outRef _ final _ := read final outRef 32 1 = .ok (List.replicate 32 0)
+
+/-- Framed method with 2 inputs and 3 outputs: writes `out0`, rereads `in0`, calls a helper
+    writing `out1`, rereads `in1`, writes `out2`, and returns. -/
+@[cil_code] private def fiveRefPairwiseMethod : CIL.Method := {
+  profile := { sse2 := true }
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 0, .call vector128LoadUnsafeRef {}, .stloc 0,
+    .ldarg 2, .ldloc 0, .stobj vector128UInt64,
+    .ldarg 0, .call vector128LoadUnsafeRef {}, .stloc 0,
+    .ldarg 3, .call helperStore32Ref {},
+    .ldarg 1, .call vector128LoadUnsafeRef {}, .stloc 1,
+    .ldarg 4, .ldloc 1, .stobj vector128UInt64,
+    .ret]
+  locals := [.v128 0, .v128 0]
+  localKinds := [.vector128, .vector128]
+  returnsValue := false
+  links := [(10, .direct 1)] }
+
+bind_entry fiveRefPairwiseEntry (in0 in1 out0 out1 out2 : Reference) (caller : Memory)
+    (wf : caller.WellFormed) :=
+  fiveRefPairwiseMethod with [
+    .reference (.address in0), .reference (.address in1),
+    .reference (.address out0), .reference (.address out1),
+    .reference (.address out2)]
+  from caller allocating wf
+
+private def fiveRefPairwiseContract :
+    MethodContract (Reference × Reference × Reference × Reference × Reference) Unit where
+  args p := [
+    .reference (.address p.1), .reference (.address p.2.1),
+    .reference (.address p.2.2.1), .reference (.address p.2.2.2.1),
+    .reference (.address p.2.2.2.2)]
+  results _ := []
+  pre p m :=
+    ValidCall m [wideView p.1, wideView p.2.1]
+      [wideView p.2.2.1, wideView p.2.2.2.1, wideView p.2.2.2.2] ∧
+    List.Pairwise (· ≠ ·)
+      [p.1.allocation, p.2.1.allocation, p.2.2.1.allocation,
+       p.2.2.2.1.allocation, p.2.2.2.2.allocation]
+  footprint p := [(p.2.2.1, 16), (p.2.2.2.1, 32), (p.2.2.2.2, 16)]
+  post p _ final _ :=
+    read final p.2.2.2.1 32 1 = .ok (List.replicate 32 0) ∧
+    (∃ bs, read final p.2.2.1 16 1 = .ok bs) ∧
+    (∃ bs, read final p.2.2.2.2 16 1 = .ok bs)
+
+/-- `cilPrepareSliceLoad` unpacks `List.Pairwise (· ≠ ·)` inside `MethodContract.pre` and reduces
+    `MethodContract.footprint` across `Confined` calls so framed rereads step automatically. -/
+theorem framed_five_ref_pairwise_and_call_footprint_rereads_step
+    (hHelper : helperStore32Contract.Holds [fiveRefPairwiseMethod, stubCallee] 1) :
+    fiveRefPairwiseContract.Holds [fiveRefPairwiseMethod, stubCallee] 0 := by
+  intro ⟨in0, in1, out0, out1, out2⟩ caller pre
+  have found : ([fiveRefPairwiseMethod, stubCallee] : CIL.Program)[0]? =
+    some fiveRefPairwiseMethod := rfl
+  obtain ⟨h0, h1, entered, enter⟩ :=
+    fiveRefPairwiseEntry.checked in0 in1 out0 out1 out2 caller pre.1.wellFormed
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup, hHelper]
+  cil_contract_returns
+  exact ⟨frameReadback_1, ⟨_, frameReadback⟩, ⟨_, frameReadback_2⟩⟩
+
+#print axioms framed_five_ref_pairwise_and_call_footprint_rereads_step
+
+/-! ## Output-only `ValidCall` and per-input read transport across `Confined` calls -/
+
+private def callOneWriteRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Ops" .classType
+  name := name!"InitOut"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64), .byref (.primitive .uint64)]
+  returnType := .void }
+
+private def callTwoOutOnlyRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Ops" .classType
+  name := name!"FinishOut"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64)]
+  returnType := .void }
+
+private def callTwoSubInputRef : CIL.Extraction.MethodRef := {
+  owner := .atom "T" "Ops" .classType
+  name := name!"CombineIn1"
+  hasThis := false
+  genericArity := 0
+  parameters := [.byref (.primitive .uint64), .byref (.primitive .uint64)]
+  returnType := .void }
+
+private def initOutContract : MethodContract (Reference × Reference) Unit where
+  args p := [.reference (.address p.1), .reference (.address p.2)]
+  results _ := []
+  pre p m := ValidCall m [wideView p.1] [wideView p.2]
+  footprint p := [(p.2, 32)]
+  post p _ final _ := read final p.2 32 1 = .ok (List.replicate 32 0)
+
+private def finishOutOnlyContract : MethodContract Reference Unit where
+  args outRef := [.reference (.address outRef)]
+  results _ := []
+  pre outRef m := ValidCall m [] [wideView outRef]
+  footprint outRef := [(outRef, 32)]
+  post outRef _ final _ := read final outRef 32 1 = .ok (List.replicate 32 1)
+
+private def combineIn1Contract : MethodContract (Reference × Reference) Unit where
+  args p := [.reference (.address p.1), .reference (.address p.2)]
+  results _ := []
+  pre p m := ValidCall m [wideView p.1] [wideView p.2]
+  footprint p := [(p.2, 32)]
+  post p _ final _ := read final p.2 32 1 = .ok (List.replicate 32 2)
+
+/-- Two-call method invoking `initOutContract` on `(in0, out0)` then `finishOutOnlyContract` on
+    `out0`, without any apartness between `in0` and `out0`. -/
+@[cil_code] private def twoCallOutOnlyMethod : CIL.Method := {
+  code := [
+    .ldarg 0, .ldarg 1, .call callOneWriteRef {},
+    .ldarg 1, .call callTwoOutOnlyRef {},
+    .ret]
+  locals := [], localKinds := [], returnsValue := false
+  links := [(2, .direct 1), (4, .direct 2)] }
+
+/-- Output-only `ValidCall called [] [wideView out0]` discharges automatically across an earlier
+    `Confined [(out0, 32)]` call even when `in0` is not known apart from `out0`. -/
+theorem output_only_validCall_discharges_across_confined_call
+    (caller : Memory) (in0 out0 : Reference)
+    (valid : ValidCall caller [wideView in0] [wideView out0])
+    (h1 : initOutContract.Holds [twoCallOutOnlyMethod, stubCallee, stubCallee] 1)
+    (h2 : finishOutOnlyContract.Holds [twoCallOutOnlyMethod, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke [twoCallOutOnlyMethod, stubCallee, stubCallee] fuel 0
+      [.reference (.address in0), .reference (.address out0)] caller))
+      (fun result =>
+        Confined [(out0, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 out0 32 1 = .ok (List.replicate 32 1)) := by
+  have _ := valid
+  have found : ([twoCallOutOnlyMethod, stubCallee, stubCallee] : CIL.Program)[0]? =
+    some twoCallOutOnlyMethod := rfl
+  cil_contract_steps [found, h1, h2]
+  exact ⟨by assumption, rfl, by assumption⟩
+
+#print axioms output_only_validCall_discharges_across_confined_call
+
+/-- Two-call method where call 1 writes `out0` (no apartness with `in0`) and call 2 reads `in1`
+    (which is apart from `out0`) and writes `out0`. -/
+@[cil_code] private def twoCallSubInputMethod : CIL.Method := {
+  code := [
+    .ldarg 0, .ldarg 2, .call callOneWriteRef {},
+    .ldarg 1, .ldarg 2, .call callTwoSubInputRef {},
+    .ret]
+  locals := [], localKinds := [], returnsValue := false
+  links := [(2, .direct 1), (5, .direct 2)] }
+
+/-- Per-input read transport discharges `ValidCall called [wideView in1] [wideView out0]` across
+    a `Confined [(out0, 32)]` call when only `in1` (and not `in0`) is apart from `out0`. -/
+theorem subset_input_validCall_discharges_across_confined_call
+    (caller : Memory) (in0 in1 out0 : Reference)
+    (valid : ValidCall caller [wideView in0, wideView in1] [wideView out0])
+    (apart1 : in1.allocation ≠ out0.allocation)
+    (h1 : initOutContract.Holds [twoCallSubInputMethod, stubCallee, stubCallee] 1)
+    (h2 : combineIn1Contract.Holds [twoCallSubInputMethod, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke [twoCallSubInputMethod, stubCallee, stubCallee] fuel 0
+      [.reference (.address in0), .reference (.address in1), .reference (.address out0)] caller))
+      (fun result =>
+        Confined [(out0, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 out0 32 1 = .ok (List.replicate 32 2)) := by
+  have _ := valid; have _ := apart1
+  have found : ([twoCallSubInputMethod, stubCallee, stubCallee] : CIL.Program)[0]? =
+    some twoCallSubInputMethod := rfl
+  cil_contract_steps [found, h1, h2]
+  exact ⟨by assumption, rfl, by assumption⟩
+
+#print axioms subset_input_validCall_discharges_across_confined_call
+
+/-! ## ARM `AdvSimd` 6-local add-overflow performance & generalized SIMD `@[cil_eval]` -/
+
+private def advSimdExtract128Ref : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.intrinsicsScope "System.Runtime.Intrinsics.Arm.AdvSimd" .classType
+  name := name!"ExtractVector128"
+  hasThis := false
+  genericArity := 0
+  parameters := [vector128UInt64, vector128UInt64, .primitive .byte]
+  returnType := vector128UInt64 }
+
+/-- Heavier ARM `Vector128` 256-bit add-with-overflow walk using `Vector128.AllBitsSet`,
+    `AdvSimd.ExtractVector128`, `Vector128.Add`, `Vector128.LessThan`, two 16-byte `stobj` stores,
+    and 6 `.vector128` local homes. -/
+@[cil_code] private def armAdvSimdAddOverflowMethod : CIL.Method := {
+  profile := { advSimd := true }
+  environment := Tests.WordFields.wordsEnvironment
+  code := [
+    .ldarg 0, .call vector128LoadUnsafeRef {}, .stloc 0,
+    .ldarg 1, .call vector128LoadUnsafeRef {}, .stloc 1,
+    .call vector128AllBitsSetRef {}, .stloc 2,
+    .ldloc 0, .ldloc 1, .call vector128AddRef {}, .stloc 3,
+    .ldloc 3, .ldloc 0, .call vector128LessThanRef {}, .stloc 4,
+    .ldloc 4, .ldloc 2, .ldc_i4 1, .call advSimdExtract128Ref {}, .stloc 5,
+    .ldloc 3, .ldloc 5, .call vector128SubRef {}, .stloc 3,
+    .ldarg 2, .ldloc 3, .stobj vector128UInt64,
+    .ldarg 0, .ldc_i8 2, .call vector128LoadUnsafeOffsetRef {}, .stloc 0,
+    .ldarg 1, .ldc_i8 2, .call vector128LoadUnsafeOffsetRef {}, .stloc 1,
+    .ldloc 0, .ldloc 1, .call vector128AddRef {}, .stloc 3,
+    .ldloc 3, .ldloc 0, .call vector128LessThanRef {}, .stloc 4,
+    .ldloc 3, .ldloc 4, .ldloc 2, .ldc_i4 1, .call advSimdExtract128Ref {},
+      .call vector128SubRef {}, .stloc 3,
+    .ldarg 2, .ldc_i4 2, .call unsafeAddUInt64Ref {}, .ldloc 3, .stobj vector128UInt64,
+    .ret]
+  locals := List.replicate 6 (.v128 0)
+  localKinds := List.replicate 6 .vector128
+  returnsValue := false }
+
+set_option maxHeartbeats 150000 in
+/-- Six-local ARM `AdvSimd` 256-bit add-overflow kernel completes well under default heartbeats
+    and exposes 32-byte `frameConfined` and `frameReadback`. -/
+theorem arm_advSimd_six_local_add_overflow_within_budget
+    (caller entered : Memory) (xRef yRef outRef h0 h1 h2 h3 h4 h5 : Reference)
+    (valid : ValidCall caller [wideView xRef, wideView yRef] [wideView outRef])
+    (enter : EntryChecked armAdvSimdAddOverflowMethod
+      [.reference (.address xRef), .reference (.address yRef), .reference (.address outRef)]
+      ⟨0, [.bytes .vector128 h0, .bytes .vector128 h1, .bytes .vector128 h2,
+           .bytes .vector128 h3, .bytes .vector128 h4, .bytes .vector128 h5],
+       [h0.allocation, h1.allocation, h2.allocation,
+        h3.allocation, h4.allocation, h5.allocation], 0, []⟩
+      caller entered
+      [.vector128, .vector128, .vector128, .vector128, .vector128, .vector128]
+      [.bytes .vector128 h0, .bytes .vector128 h1, .bytes .vector128 h2,
+       .bytes .vector128 h3, .bytes .vector128 h4, .bytes .vector128 h5]) :
+    WP (Execution (fun fuel => invoke [armAdvSimdAddOverflowMethod] fuel 0
+      [.reference (.address xRef), .reference (.address yRef), .reference (.address outRef)]
+      caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        ∃ bs, read result.1 outRef 32 1 = .ok bs) := by
+  have _ := valid
+  have found : ([armAdvSimdAddOverflowMethod] : CIL.Program)[0]? =
+    some armAdvSimdAddOverflowMethod := rfl
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [found, enter.setup]
+  exact ⟨frameConfined, rfl, _, frameReadback⟩
+
+#print axioms arm_advSimd_six_local_add_overflow_within_budget
+
+set_option maxHeartbeats 20000 in
+/-- Generalized `@[cil_eval]` lemmas and `reduceEvalIntrinsicImmediate` evaluate arbitrary valid
+    immediates and newly registered AVX2/AVX-512/AdvSimd/BMI1 operations cleanly. -/
+theorem simd_cil_eval_arbitrary_immediates_and_ops
+    (a b c : BitVec 256) (x y : BitVec 128) (u : CIL.W32) :
+    CIL.evalIntrinsic (.avx512 .ternaryLogic) [.v256 a, .v256 b, .v256 c, .i32 165] =
+      some (.v256 (CIL.Vector.ternaryLogic a b c 165)) ∧
+    CIL.evalIntrinsic (.avx .blend32) [.v256 a, .v256 b, .i32 5] =
+      some (.v256 (CIL.Vector.blend32 a b 5)) ∧
+    CIL.evalIntrinsic (.avx512 .alignRight64) [.v256 a, .v256 b, .i32 1] =
+      some (.v256 (CIL.Vector.alignRight64 a b 1)) ∧
+    CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 a, .i32 0x4E] =
+      some (.v256 (CIL.Vector.permute4x64 a 0x4E)) ∧
+    CIL.evalIntrinsic (.avx512 .geu64) [.v256 a, .v256 b] =
+      some (.v256 (CIL.Vector.zip256 (fun l r => CIL.Vector.mask64 (!BitVec.ult l r)) a b)) ∧
+    CIL.evalIntrinsic (.avx2 .shl64) [.v256 a, .i32 7] =
+      some (.v256 (CIL.Vector.map256 (fun l => l <<< 7) a)) ∧
+    CIL.evalIntrinsic (.avx2 .shr64) [.v256 a, .i32 9] =
+      some (.v256 (CIL.Vector.map256 (fun l => l >>> 9) a)) ∧
+    CIL.evalIntrinsic (.advSimd .extract64) [.v128 x, .v128 y, .i32 1] =
+      some (.v128 (CIL.Vector.advExtract64 x y 1)) ∧
+    CIL.evalIntrinsic (.sse .alignBytes) [.v128 x, .v128 y, .i32 12] =
+      some (.v128 (CIL.Vector.ssseAlignBytes x y 12)) ∧
+    CIL.evalIntrinsic (.bmi1 .bextr32) [.i32 u, .i32 4, .i32 12] =
+      some (.i32 (CIL.Vector.bextr32 u 4 12)) := by
+  simp only [cil_eval, and_self]
+
+#print axioms simd_cil_eval_arbitrary_immediates_and_ops
+
+private def avx512TernaryLogicRef : CIL.Extraction.MethodRef := {
+  owner := .atom CIL.Extraction.intrinsicsScope
+    "System.Runtime.Intrinsics.X86.Avx512F/VL" .classType
+  name := name!"TernaryLogic"
+  hasThis := false
+  genericArity := 0
+  parameters := [vector256UInt64, vector256UInt64, vector256UInt64, .primitive .byte]
+  returnType := vector256UInt64 }
+
+/-- Frameless method invoking `Avx512F.VL.TernaryLogic` with a non-hardcoded immediate (`0xA5`). -/
+@[cil_code] private def avx512TernaryLogic165Method : CIL.Method := {
+  profile := { avx512F := true, avx512FVL := true }
+  code := [.ldarg 0, .ldarg 1, .ldarg 2, .ldc_i4 165, .call avx512TernaryLogicRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true }
+
+/-- Stepping `Avx512F.VL.TernaryLogic` with arbitrary immediate `0xA5` succeeds directly via
+    `cil_contract_steps`. -/
+theorem avx512_ternaryLogic_arbitrary_immediate_steps
+    (caller : Memory) (a b c : BitVec 256) :
+    WP (Execution (fun fuel => invoke [avx512TernaryLogic165Method] fuel 0
+      [.scalar (.v256 a), .scalar (.v256 b), .scalar (.v256 c)] caller))
+      (fun result =>
+        result.1 = caller ∧
+        result.2 = [.scalar (.v256 (CIL.Vector.ternaryLogic a b c 165))]) := by
+  have found : ([avx512TernaryLogic165Method] : CIL.Program)[0]? =
+    some avx512TernaryLogic165Method := rfl
+  cil_contract_steps [found]
+  exact ⟨rfl, rfl⟩
+
+#print axioms avx512_ternaryLogic_arbitrary_immediate_steps
+
+set_option maxHeartbeats 2000 in
+/--
+error: cil_contract_rfl: contract postcondition mismatch
+  actual:   a <<< 3
+  expected: a >>> 3
+-/
+#guard_msgs in
+example (a : CIL.W64) : a <<< 3 = a >>> 3 := by
   cil_contract_rfl
 
 end Tests.ContractDischarge
