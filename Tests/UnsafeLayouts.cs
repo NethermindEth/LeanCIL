@@ -169,6 +169,7 @@ RunFixturesConcurrently(
     ("Tests/MarshaledMemory.cs", "Byte-span transfer checks"),
     ("Tests/ReinterpretedSpans.cs", "Span reinterpretation checks"),
     ("Tests/SpanCopies.cs", "Span copy checks"),
+    ("Tests/SpanSequenceEqual.cs", "Span comparison checks"),
     ("Tests/ViewAccessors.cs", "View accessor checks"),
     ("Tests/BinarySpans.cs", "Endian span checks"),
     ("Tests/AggregateSpans.cs", "Aggregate span checks"),

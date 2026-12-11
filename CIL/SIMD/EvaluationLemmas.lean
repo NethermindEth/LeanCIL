@@ -39,6 +39,9 @@ namespace CIL.Vector
     evalIntrinsic (.vector (.bor 128)) [.v128 a, .v128 b] = some (.v128 (a ||| b)) := rfl
 @[simp] theorem intrinsic_zero128 :
     evalIntrinsic (.vector (.zero 128)) [] = some (.v128 0) := rfl
+@[simp] theorem intrinsic_ones128 :
+    evalIntrinsic (.vector (.ones 128)) [] = some (.v128 (~~~0)) := rfl
+#print axioms intrinsic_ones128
 @[simp] theorem intrinsic_equal_all128 (a b : V128) :
     evalIntrinsic (.vector (.equalsAll 128)) [.v128 a, .v128 b] =
       some (.i32 (if a == b then 1 else 0)) := rfl

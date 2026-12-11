@@ -205,6 +205,13 @@ theorem write_readback_of_len {m result : Memory} {r : Reference} {bytes : List 
 
 #print axioms write_readback_of_len
 
+/-- A successful checked read of `width` bytes returns a list of length `width`. -/
+theorem read_length {m : Memory} {r : Reference} {width alignment : Nat} {bytes : List (BitVec 8)}
+    (h : read m r width alignment = .ok bytes) : bytes.length = width := by
+  simpa using congrArg List.length (read_result_snapshot h)
+
+#print axioms read_length
+
 /-- A successful checked write preserves access to any previously accessible interval. -/
 theorem write_preserves_access {m result : Memory} {r q : Reference}
     {bytes : List (BitVec 8)} {writeAlignment width alignment : Nat} {writing : Bool}

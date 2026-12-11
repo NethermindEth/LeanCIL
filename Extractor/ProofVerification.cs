@@ -97,6 +97,11 @@ partial class Program
         var run = RunBatch(manifest, Path.GetDirectoryName(manifestPath)!, options);
         var count = run.Results.Length;
         var failed = run.Results.Count(result => result.status == "failed");
+        var processInitFailed = run.Results.Count(result =>
+            result.status == "failed" && result.failure?.kind == FailureReports.ProcessInitFailed);
+        var failedSummary = processInitFailed > 0
+            ? $"{failed} failed ({processInitFailed} {FailureReports.ProcessInitFailed})"
+            : $"{failed} failed";
         if (options.ResultsPath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(options.ResultsPath)!);
@@ -111,9 +116,9 @@ partial class Program
                 ["requests"] = run.Reports,
             }));
         else Console.WriteLine(options.CheckOnly
-            ? $"Compile check: {count - failed} checked, {failed} failed of {count} requests. " +
+            ? $"Compile check: {count - failed} checked, {failedSummary} of {count} requests. " +
                 "No verification certificate."
-            : $"Batch: {count - failed} passed, {failed} failed of {count} requests.");
+            : $"Batch: {count - failed} passed, {failedSummary} of {count} requests.");
         return failed == 0 ? 0 : 1;
     }
 
@@ -289,8 +294,11 @@ partial class Program
                 else
                 {
                     var error = outcome.Located() ?? new InvalidOperationException("Verification produced no result.");
+                    var kindNote = FailureReports.IsProcessInitFailure(error.Message,
+                        error.Data[LeanDiagnostics.HiddenModulesKey] as string[])
+                        ? $", kind: {FailureReports.ProcessInitFailed}" : "";
                     Console.WriteLine($"FAIL {CliPaths.Display(outputs[i])} {request.theorem} (stage: {
-                        outcome.Stage})" + (expect == "rejected" ? $", no verified refutation of request {
+                        outcome.Stage}{kindNote})" + (expect == "rejected" ? $", no verified refutation of request {
                             request.refutes}" : ""));
                     CliDiagnostics.Write(new CliFailure(outcome.Stage, error), outcome.Stage, true);
                 }
@@ -704,7 +712,8 @@ partial class Program
             var failure = new CliFailure(stage, error);
             if (messages.Length > 0) failure.Data[CliDiagnostics.ProofMessagesKey] = messages;
             // A proof Lean or the audit refused is where an author next wants the goals.
-            if (!goals && stage is "proof checking" or "theorem audit")
+            if (!goals && stage is "proof checking" or "theorem audit" &&
+                failed.kind != FailureReports.ProcessInitFailed)
                 failure.Data[CliDiagnostics.HintKey] = "Goals: add --goals to print the goal at each `sorry` and " +
                     "failing tactic.";
             throw failure;

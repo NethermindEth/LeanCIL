@@ -61,6 +61,7 @@ repeats the request
 | `unsupported-extraction` | The method or something it calls is outside the supported subset | Report the named item |
 | `invalid-request` | The proof path, the theorem name or an import is wrong | Fix `--proof`, `--theorem` or the import |
 | `internal-error` | Lean or a LeanCIL tactic printed an internal error, such as `PANIC at ...` or `Error: index out of bounds`, and the run is rejected even when Lean exited with `0`. The report says nothing about whether the proof holds | Report the message, with the proof and the module it names, as a LeanCIL issue |
+| `process-init-failed` | A Windows child process exited with `0xC0000142` (`STATUS_DLL_INIT_FAILED`, `-1073741502` or Lake's `Lean exited with code 3221225794`) after bounded retries | Environment or resource-pressure failure (desktop heap exhaustion, load, pending restart); reduce `--parallel` or close background processes and rerun |
 | `elaboration-error` | A Lean error other than an unsolved goal or a resource limit: a failed tactic, a missing import, an unknown name | Read the error |
 | `unsolved-goal` | A tactic block left goals open, or a `--goals` run found open goals | Rerun with `--goals` |
 | `resource-limit` | Heartbeats or recursion depth ran out; `resource` names which | Confirm the method and profile first: a proof run on another method or of a false property also exhausts limits. Then split the proof or supply the missing fact |

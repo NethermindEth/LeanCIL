@@ -51,7 +51,9 @@ partial class Program
 
     /// <summary>The outcome of the refutation a `rejected` variant gives, checked against its extraction.</summary>
     sealed record GateRefutationResult(string proof, string theorem, string status, string stage, string? error,
-        string[]? axioms);
+        string[]? axioms,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        FailureReports.Report? failure = null);
 
     /// <summary>
     /// One variant under one profile, named by `id`, `gate/profile/variant`. `status` is the variant's verdict; the
@@ -539,7 +541,13 @@ partial class Program
                 problems.Add($"DUPLICATE {id} in " + string.Join(", ", results.Select(result =>
                     CliPaths.Display(result.File))));
             else if (!passing.Contains(results[0].Row.status))
-                problems.Add($"FAILED {id} (status: {results[0].Row.status}, stage: {results[0].Row.stage})");
+            {
+                var row = results[0].Row;
+                var kindNote = row.failure?.kind == FailureReports.ProcessInitFailed ||
+                    row.refutation?.failure?.kind == FailureReports.ProcessInitFailed
+                    ? $", kind: {FailureReports.ProcessInitFailed}" : "";
+                problems.Add($"FAILED {id} (status: {row.status}, stage: {row.stage}{kindNote})");
+            }
         }
         foreach (var problem in problems) Console.WriteLine(problem);
         foreach (var row in composed.Where(row => row.status == VerifiedComposed))
@@ -599,7 +607,9 @@ partial class Program
 
         foreach (var row in selected.Where(row => row.Failed && !options.Json))
         {
-            Console.WriteLine($"FAIL {row.Name} (stage: {row.Stage})");
+            var kindNote = row.Error is not null && FailureReports.IsProcessInitFailure(row.Error)
+                ? $", kind: {FailureReports.ProcessInitFailed}" : "";
+            Console.WriteLine($"FAIL {row.Name} (stage: {row.Stage}{kindNote})");
             CliDiagnostics.Write(new CliFailure(row.Stage!, new InvalidOperationException(row.Error)), row.Stage!,
                 invalid: true);
         }
@@ -672,8 +682,14 @@ partial class Program
         }
         var results = Compose(selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
-            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof) : null)).ToArray());
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof) : null, gates.ProofRoot)).ToArray());
         var failed = results.Count(result => result.status == "failed");
+        var processInitFailed = results.Count(result => result.status == "failed" &&
+            (result.failure?.kind == FailureReports.ProcessInitFailed ||
+                result.refutation?.failure?.kind == FailureReports.ProcessInitFailed));
+        var failedSummary = processInitFailed > 0
+            ? $"{failed} failed ({processInitFailed} {FailureReports.ProcessInitFailed})"
+            : $"{failed} failed";
         foreach (var (row, result) in selected.Zip(results).Where(pair => pair.Second.stage == StatementIdentityStage))
         {
             // A certifying variant whose statement differs from production's keeps no certificate.
@@ -691,8 +707,12 @@ partial class Program
                 string.Join(", ", result.assumes!.Select(contract => contract.identity)));
         foreach (var result in results.Where(result => result.status == "failed" && result.error is null))
             if (!options.Json)
-                Console.WriteLine($"FAIL {result.id} (refutation {result.refutation!.theorem}, " +
-                    $"stage: {result.refutation.stage})");
+            {
+                var kindNote = result.refutation!.failure?.kind == FailureReports.ProcessInitFailed
+                    ? $", kind: {FailureReports.ProcessInitFailed}" : "";
+                Console.WriteLine($"FAIL {result.id} (refutation {result.refutation.theorem}, " +
+                    $"stage: {result.refutation.stage}{kindNote})");
+            }
         if (options.ResultsPath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(options.ResultsPath)!);
@@ -708,7 +728,7 @@ partial class Program
                 ["variants"] = JsonSerializer.SerializeToNode(results, Json),
                 ["requests"] = run.Reports,
             }));
-        else Console.WriteLine($"Gates: {results.Length - failed} passed, {failed} failed of {results.Length} " +
+        else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
             "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
             (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
                 ? $" {assuming} verified assuming unproved contracts." : "") +
@@ -1136,14 +1156,18 @@ partial class Program
                 ExtractBatch("extract", null, batch.Select(row => row.Extraction!));
                 foreach (var row in batch) row.ExtractionStatus = "extracted";
             }
-            catch (InvalidOperationException) when (batch.Length > 1)
+            catch (InvalidOperationException error)
+                when (batch.Length > 1 && !ProcessInitFailures.IsFailureMessage(error.Message))
             {
                 foreach (var row in batch) Extract([row]);
             }
             catch (InvalidOperationException error)
             {
-                batch[0].ExtractionStatus = "failed";
-                batch[0].Fail("extraction", error.Message);
+                foreach (var row in batch)
+                {
+                    row.ExtractionStatus = "failed";
+                    row.Fail("extraction", error.Message);
+                }
             }
         }
     }
@@ -1251,15 +1275,19 @@ partial class Program
     /// at its own stage. An `unchanged` variant passes on its program comparison alone.
     /// </summary>
     static GateResult GateOutcome(GateRow row, bool checkOnly, (int? Refutation, int Proof)? index,
-        BatchResult[] results, (GateStatement? Statement, string? Error) statement, Report? report)
+        BatchResult[] results, (GateStatement? Statement, string? Error) statement, Report? report,
+        string? proofRoot = null)
     {
         var assumed = report?.assumedContracts;
         if (index is not { } requested)
         {
             var unchanged = row.Expect == "unchanged" && !row.Failed;
+            var failure = row.Failed && row.Error is not null && FailureReports.IsProcessInitFailure(row.Error)
+                ? FailureReports.Classify(row.Stage!, row.Error, null, row.Theorem, row.Proof, row.Output, proofRoot)
+                : null;
             return new(row.Name, row.Output, row.Proof, row.Theorem, checkOnly && !unchanged ? "checked" : row.Expect,
                 unchanged ? "unchanged" : "failed", unchanged ? "program comparison" : row.Stage!, row.Error, null,
-                null, null, 0, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
+                null, failure, 0, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
                 row.ProgramStatus, null, null);
         }
         var proof = results[requested.Proof];
@@ -1274,7 +1302,7 @@ partial class Program
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
-                refutation.stage, refutation.error, refutation.axioms), statement.Statement,
+                refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
             status == VerifiedAssuming ? LocalAssumptions(proof.output, assumed!) : null,
             status is "verified" or VerifiedAssuming && row.Variant == "production" && report is not null
                 ? ProvedContract(proof.output, report) : null);

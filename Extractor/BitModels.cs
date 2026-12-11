@@ -30,7 +30,8 @@ internal static class BitModels
             MetadataType.IntPtr or MetadataType.UIntPtr ? 64 : 32;
     }
 
-    // Signed Log2 can throw on a negative input. Signed narrow rotations have no model.
+    // Signed Log2 can throw on a negative input. Signed narrow rotations have no model. Of the signed
+    // counts BitOperations declares only TrailingZeroCount, which counts the two's-complement bits.
     static HashSet<string> Build()
     {
         var calls = new HashSet<string>(StringComparer.Ordinal);
@@ -45,7 +46,8 @@ internal static class BitModels
             {
                 if (name == "Log2" && signed) continue;
                 calls.Add($"{type} {type}::{name}({type})");
-                if (wide && !signed) calls.Add($"System.Int32 {Bits}::{name}({type})");
+                if (wide && (!signed || name == "TrailingZeroCount"))
+                    calls.Add($"System.Int32 {Bits}::{name}({type})");
             }
             if (wide && !signed) calls.Add($"{type} {Bits}::RoundUpToPowerOf2({type})");
             foreach (var name in new[] { "RotateLeft", "RotateRight" })

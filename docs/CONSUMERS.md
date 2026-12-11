@@ -226,10 +226,11 @@ A variant passes as follows:
 | `rejected` | Its refutation verifies against its extraction, with the same kernel replay and axiom audit as any theorem, at the `Refuted` form of production's contract statement, and its proof fails at proof checking. |
 | `unchanged` | Its program comparison holds. No proof is requested. |
 
-A build, extraction, program comparison or template failure, a missing proof, and a proof whose
-check printed an internal error each fail the variant; none counts as a rejection. Before it
-builds or extracts a row, `gates` removes the row's `verified.json` and `failed.json`, so a row
-that fails before its proof is checked keeps neither from an earlier run. A `rejected`
+A build, extraction, program comparison or template failure, a missing proof, a child process that
+exited with `0xC0000142` (`process-init-failed`), and a proof whose check printed an internal error
+each fail the variant; none counts as a rejection. Before it builds or extracts a row, `gates`
+removes the row's `verified.json` and `failed.json`, so a row that fails before its proof is checked
+keeps neither from an earlier run. A `rejected`
 variant's refutation and proof are requests on the same output, the proof last, so the output
 keeps no `verified.json`: neither the proof's, which was rejected, nor the refutation's, whose
 outcome is recorded in the results.
@@ -271,7 +272,9 @@ variant's proof (`output`,
 `elapsedSeconds`), where `status` is the variant's verdict, and `gate`, `profile`, `variant`,
 `build` (`built`, `failed` or `null` for a given assembly), `extraction` (`extracted` or
 `failed`), `program` (`passed`, `failed` or `null`), `refutation` and `statement`. `refutation`
-is `null` or the refutation's `proof`, `theorem`, `status`, `stage`, `error` and `axioms`.
+is `null` or the refutation's `proof`, `theorem`, `status`, `stage`, `error`, `axioms` and
+optional `failure`. When a row or refutation fails with `process-init-failed`, `failure` records
+that kind and status lines include `, kind: process-init-failed`.
 `statement` is `null` for production, an `unchanged` variant or a variant whose own leg did not
 verify, and otherwise holds `status` (`same`, `different`, `unavailable` or `independent`) and
 the `production` and `variant` statements as the theorem audits print them. When a variant fails
@@ -1169,9 +1172,12 @@ boilerplate and name clashes:
   `read`, and `form` postcondition facts so `MemoryMarshal.GetReference` and `ldobj` continue in
   the same walk.
 - **Automatic precondition discharge and rereads**: `cil_contract_steps` and `cil_contract_call`
-  unpack bundled consumer `Prop` structures (such as `CallingConditions`), `MethodContract.pre`
-  hypotheses, and `bind_entry` `Checked` fields, support `EntryHome`/`NumericEntryHome`, non-literal
-  view lists and abstract `ValidCall` tails, derive pairwise (`List.Pairwise`, quantified, and
+  unpack bundled consumer `Prop` structures and `Prop` `def`s (such as `CallingConditions`),
+  `MethodContract.pre` hypotheses, `List.Pairwise`/`List.Nodup` distinctness, and `bind_entry`
+  `Checked` fields, support `EntryHome`/`NumericEntryHome`, `List.map` and non-literal view lists,
+  abstract `ValidCall` tails, single-output constructor stepping directly from
+  `(Memory.WellFormed, access ... true = .ok ())` (`ValidCall.of_writable`), and by-value
+  aggregate wrappers on frame entry, derive pairwise (`List.Pairwise`, quantified, and
   pointwise) local-home distinctness and apartness from `WritableHomes` (including opaque `slots`
   witnessed by `slots[i]? = some (.bytes k h)`), discharge operand-word, 32-byte `.ldobj`, and
   vector loads (`Vector128`/`Vector256.LoadUnsafe` with or without literal offset, `Unsafe.Read`,
@@ -1182,27 +1188,31 @@ boilerplate and name clashes:
   primitive `stobj`) from caller `ValidCall` across `EntryMemory`, `MemoryBelow`, and `enterFrame`
   (including `.setup`-only entry bundles) in both stepping and `cil_contract_call`, carry `read`
   facts across apart writes and `Confined` calls for `ldobj`, `ldind`, and `ldfld` rereads,
-  discharge 32-byte and arbitrary-width aggregate `stobj` stores (including `numberBytes` and
-  `sequentialWordBytes` payloads from `cil_contract_construct`) into valid caller outputs,
-  resolve local slots directly on folded `bind_entry` frames after `cil_contract_call`,
-  normalize empty entry frame local lists (`Frame.locals := []`) via `cil_normalize_frame`,
-  continue across empty-footprint calls without local homes, rewrite pure-call `after = before`
-  and output-fixing `output = e` postconditions (including on memory-writing calls, tuple outputs,
-  and behind a `def`) in the active goal target while keeping `called`, `output`, and `call` in
-  context, prefer caller `ValidCall` over post-entry `localValid` when preparing slice loads,
-  transport registered `@[cil_input_below]` terms (alongside `ArgumentView.bytes` and
-  `ArgumentView.word`) back to caller memory across local stores (`storedLocal*`), call outputs,
-  non-snapshot call facts, private-home snapshot readbacks, `with` walks, `ite` branch guards,
-  `frameReadback`, and remaining goal targets (using single-pass DAG-memoized structural
-  congruence in `cil_transport_inputs`, plus `ValidCall.input_bytes_after_below`,
-  `ValidCall.input_word_after_below`, and `ValidCall.input_snapshot_after_below`), evaluate
-  128-bit and 256-bit SIMD intrinsics via `@[cil_eval]` without unfolding vector payloads during
-  `stobj` or local-snapshot stepping, refold expanded `Frame.mk` back to a folded `enterFrame`
-  frame at `.ret` via `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre` on non-`let` local
-  hypotheses on `invoke` goals and kernel `.proj` contract projections in `cil_unfold_contracts`, provide
-  `cil_contract_returns` (applying `MethodContract.Holds.returns`, unfolding `MethodContract.post`,
-  and closing from `frameReadback` when matching), and substitute `CallResult.post` output equalities before flag-negating `ceq`/`xor`, snapshot
-  `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
+  discharge 32-byte and arbitrary-width aggregate `stobj` stores (including `numberBytes`,
+  `List.replicate`, `sequentialWordBytes`, and consumer-defined byte helpers with length lemmas in
+  `[facts]`) into valid caller outputs, resolve local slots directly on folded `bind_entry` frames
+  after `cil_contract_call`, normalize empty entry frame local lists (`Frame.locals := []`) via
+  `cil_normalize_frame`, continue across empty-footprint calls without local homes, rewrite
+  pure-call `after = before` and output-fixing `output = e` postconditions (including on
+  memory-writing calls, tuple outputs, and behind a `def`) in the active goal target while keeping
+  `called`, `output`, and `call` in context, prefer caller `ValidCall` over post-entry `localValid`
+  when preparing slice loads, transport registered `@[cil_input_below]` terms (alongside
+  `ArgumentView.bytes` and `ArgumentView.word`) back to caller memory across local stores
+  (`storedLocal*`), call outputs, non-snapshot call facts, private-home snapshot readbacks, `with`
+  walks, `ite` branch guards, `frameReadback`, and remaining goal targets (using single-pass
+  DAG-memoized structural congruence in `cil_transport_inputs`, plus
+  `ValidCall.input_bytes_after_below`, `ValidCall.input_word_after_below`, and
+  `ValidCall.input_snapshot_after_below`), evaluate 128-bit and 256-bit SIMD intrinsics (including
+  `Vector128.AllBitsSet` / `CIL.Vector.intrinsic_ones128`) via `@[cil_eval]` without unfolding
+  vector payloads during `stobj` or local-snapshot stepping, refold expanded `Frame.mk` back to a
+  folded `enterFrame` frame at `.ret` via `leaveFrame_eq_of_owned_eq`, unfold `MethodContract.pre`
+  on non-`let` local hypotheses on `invoke` goals and kernel `.proj` contract projections in
+  `cil_unfold_contracts`, provide `cil_contract_returns` (applying `MethodContract.Holds.returns`
+  or pairing `frameConfined` on raw `WP` postconditions, unfolding `MethodContract.post`, and
+  closing from `frameReadback` / `frameReadback_*`, `True`, bounded `rfl`, or conjunctions of
+  those) and `cil_contract_rfl` (fast-failing bounded equality / `frameReadback*` discharge with
+  first differing `actual` vs `expected` subterms), and substitute `CallResult.post` output
+  equalities before flag-negating `ceq`/`xor`, snapshot `stloc`, and `ret` steps. `cil_contract_construct` closes both its `wellFormed` side goal
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
   `precondition` goals automatically when derivable from context, leaving unproved side goals
@@ -1241,13 +1251,14 @@ boilerplate and name clashes:
   `lastCallPost` (exposed when `lastCall.post` was transported from entered or local-store memory
   to caller memory via `@[cil_input_below]`), `lastLocalMemory` / `lastLocalWrite` (the newest
   snapshot local-store memory and write fact from the walk, avoiding dependence on numbered
-  `storedLocal_N` / `localWrite_N` names), and on postcondition goals ending in `leaveFrame`
-  (in both plain and snapshot walks, across direct writes, `CallResult` final memories, multi-write
-  / half-store / upper-half-repair sequences, trailing local stores, and `ConstructStorage`
-  empty-footprint `Confined []` frames), `frameLeaveBelow` (`MemoryBelow`), `frameReadback`
-  (direct, transported, or tiled output `read` across `leaveFrame` and `@[cil_input_below]`, with
-  trivial tuple projections reduced), and `frameConfined` (`Confined fp caller (leaveFrame ...)`).
-  Snapshot walks accept
+  `storedLocal_N` / `localWrite_N` names), and on postcondition goals (both framed `leaveFrame`
+  goals and frameless goals, across direct writes, `initobj`, symbolic lane writes via
+  `Confined.write_element`, `CallResult` final memories, multi-write / half-store /
+  upper-half-repair sequences, trailing local stores, and `ConstructStorage` empty-footprint
+  `Confined []` frames), `frameLeaveBelow` (`MemoryBelow` on framed goals), `frameReadback` (and
+  `frameReadback_N` for additional footprint entries on multi-output contracts: direct, transported,
+  or tiled output `read` across `leaveFrame` and `@[cil_input_below]`, with trivial tuple
+  projections reduced), and `frameConfined` (`Confined fp caller final`). Snapshot walks accept
   `with memory result evidence` to name their earliest composed call, and `cil_contract_call`
   accepts `with memory result evidence` to introduce the continuation and refresh `lastCall*`.
 - **Concrete safety and refutation fixture memories**: `CIL.Safety.FixtureMemory` (re-exported by
