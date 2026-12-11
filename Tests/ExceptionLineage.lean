@@ -62,9 +62,9 @@ theorem synthetic_exception_lineage :
       .ok ([(1, 0x02000002)], 2) := by rfl
 #print axioms synthetic_exception_lineage
 
+set_option maxRecDepth 65536 in
 /-- Through the pinned CoreLib slice of the bound `Exception(string)` constructor, the chain is
     `System.Exception` with the fourteen instance fields its definition declares. -/
-set_option maxRecDepth 65536 in
 theorem pinned_exception_lineage :
     lineage CIL.Runtime.Net11WinX64.Core.ExceptionMessageCtor.rows.own 0x02000090 =
       .ok ([(1, 0x02000090)], 14) := by rfl
