@@ -94,7 +94,7 @@ def MemoryOp.callReached : MemoryOp → Bool
   | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _ => true
   -- References, bit casts and guards
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
-  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. => true
+  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .primitiveCompare .. => true
   -- Opcode meanings: blocks, vector loads and stores, arrays
   | .copyBlock _ | .initBlock _
   | .load128 | .load256 | .load512 | .store128 | .store256 | .store512 => false
