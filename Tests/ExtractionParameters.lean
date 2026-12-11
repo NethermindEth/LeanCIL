@@ -265,8 +265,8 @@ theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array Com
   split at chosen
   · rename_i handler
     cases chosen
-    rw [eq_of_beq handler, ← (rfl : spanStored .object = spanLocal interpolationHandler),
-      ← storageKind_span kindOf]
+    have handlerStorage : spanLocal interpolationHandler = spanStored .object := rfl
+    rw [eq_of_beq handler, handlerStorage, ← storageKind_span kindOf]
     cases kind <;> rfl
   · rw [← orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched) chosen,
       ← storageKind_span kindOf]
