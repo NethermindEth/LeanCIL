@@ -1163,6 +1163,41 @@ theorem chained_two_home_calls_in_snapshot_mode (memory : Memory)
 
 #print axioms chained_two_home_calls_in_snapshot_mode
 
+/-- A caller passing its word home to a helper twice, with the home's own value as the input of
+    each call, then returning the home. -/
+@[cil_code] def remainderTwiceCaller : CIL.Method := {
+  code := [.ldarg 0, .stloc 0,
+    .ldloca 0, .ldloc 0, .call writeHomeHelperRef {},
+    .ldloca 0, .ldloc 0, .call writeHomeHelperRef {},
+    .ldloc 0, .ret]
+  locals := [.i64 0], localKinds := [.word64], returnsValue := true
+  links := [(4, .direct 1), (7, .direct 1)] }
+
+/-- Contract for a helper whose readback is a natural number, not the `toNat` of a word. -/
+def remainderHomeContract : MethodContract (Reference × BitVec 64) Unit where
+  args input := [.reference (.address input.1), .scalar (.i64 input.2)]
+  results _ := []
+  pre input memory := memory.WellFormed ∧ access memory input.1 8 1 true = .ok ()
+  footprint input := [(input.1, 8)]
+  post input _ after _ := read after input.1 8 1 = .ok (numberBytes (input.2.toNat % 10) 8)
+
+/-- A helper readback stated over a natural number is remembered as that number's word, so the
+    home reads back after the call, feeds the next call, and is returned. -/
+theorem number_readback_calls_in_snapshot_mode (memory : Memory) (home : Reference)
+    (boundary : Nat)
+    (homes : CompleteWritableHomes memory boundary [.word64] [.bytes .word64 home])
+    (formed : memory.WellFormed)
+    (hHelper : remainderHomeContract.Holds [remainderTwiceCaller, stubHelper] 1)
+    (first : BitVec 64) :
+    WP (Execution (fun fuel => run [remainderTwiceCaller, stubHelper] fuel 0 0
+      [.scalar (.i64 first)] ⟨0, [.bytes .word64 home], [], 0, []⟩ [] memory))
+      (fun result => result.2 =
+        [.scalar (.i64 (BitVec.ofNat 64 ((BitVec.ofNat 64 (first.toNat % 10)).toNat % 10)))]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [hHelper]
+  rfl
+
+#print axioms number_readback_calls_in_snapshot_mode
+
 /-- Helper method reference writing four `byref` vector homes. -/
 private def prepareAddRef : CIL.Extraction.MethodRef :=
   let word := CIL.Extraction.TypeExpr.primitive .uint64

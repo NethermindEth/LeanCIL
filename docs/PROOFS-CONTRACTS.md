@@ -326,7 +326,10 @@ When a composed call returns a `CallResult` in snapshot mode:
   postcondition supplies a checked readback, preserves untouched homes by `WritableHomes.distinct`,
   and carries `WellFormed`, `CompleteWritableHomes`, `WritableHomes`, `StaticWorldValid`,
   `MemoryBelow`, `ValidCall`, `AccessBelow`, caller reads, and caller buffer facts to the new
-  memory.
+  memory. A word or vector readback `read after home w 1 = .ok (numberBytes n w)` may state `n` as
+  any natural number, such as a remainder `(high * 2^64 + low) % d`: the home then remembers the
+  word `BitVec.ofNat (8 * w) n` (`read_numberBytes_bitVec_ofNat`), so a later load of the home,
+  and a later call taking it as an argument, see that word.
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
