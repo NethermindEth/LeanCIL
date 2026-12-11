@@ -797,7 +797,7 @@ theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
   case call method prefixes => exact step_relabel_call method prefixes
   case callvirt method => exact step_relabel_callvirt method
   case newobj constructor => exact step_relabel_newobj constructor
-  case cpblk | initblk | ldftn | ldstr => plain_cases; lockstep
+  case cpblk | initblk | ldftn | ldstr | newString => plain_cases; lockstep
   case ldsfld field => exact step_relabel_ldsfld field
   case ldsflda field => exact step_relabel_ldsflda field
   case ldobj | stobj | cpobj | sizeof =>
@@ -1299,7 +1299,7 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   case call method prefixes => exact step_raise_call method prefixes
   case callvirt method => exact step_raise_callvirt method
   case newobj constructor => exact step_raise_newobj constructor
-  case cpblk | initblk | ldftn | ldstr => plain_cases; raise_lockstep
+  case cpblk | initblk | ldftn | ldstr | newString => plain_cases; raise_lockstep
   case ldsfld =>
     plain_cases
     rw [staticLoad_congr context.statics]

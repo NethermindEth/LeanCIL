@@ -297,6 +297,13 @@ private def featureTransferAtWith {Locals : Type} (layouts : Array RawLayout) (r
   | some (.result value) => match state.stack with
     | _ :: _ :: stack => some { state with stack := some (if value then 1 else 0) :: stack }
     | _ => none
+  -- A folded interpolated string runs as its emitted `nop`s, the `pop`s of its formatted values
+  -- and one fresh string.
+  | some (.interpolation _) => some state
+  | some .freshString => some { state with stack := none :: state.stack }
+  | some .consumed => match state.stack with
+    | _ :: stack => some { state with stack := stack }
+    | [] => none
   | _ => match instruction with
     -- `leave` empties the stack; `endfinally` has no successor in the method's flow.
     | ⟨_, 221, .target _⟩ | ⟨_, 222, .target _⟩ => some { state with stack := [] }
@@ -481,6 +488,8 @@ def featureOpMatchesAt (layouts : Array RawLayout) (raw : RawMethod)
   | some .typeHead, _ | some .typeOperand, _ | some (.result _), _ | some (.typeBranch _), _ =>
     valueEncodingMatches previous instruction emitted
   | some (.raise raised), .throw folded => some raised == folded
+  | some (.interpolation _), .nop | some .freshString, .newString => true
+  | some .consumed, .pop => instruction.opcode == 18 || instruction.opcode == 65037
   | some .tailCall, .call method prefixes => match instruction.operand with
     | .call site => prefixes.tail && site.returnType == raw.returnType &&
       featureOpMatches layouts raw instruction (.call method { prefixes with tail := false })
@@ -501,7 +510,9 @@ theorem fixedRole_matches (layouts : Array RawLayout) (method : RawMethod)
     (role : FoldRole) (previous : Option RawInstruction) (raw : RawInstruction)
     (emitted : Instruction)
     (fixed : match role with
-      | .head | .interior | .typeHead | .typeOperand | .result _ | .typeBranch _ | .raise _ => True | _ => False) :
+      | .head | .interior | .typeHead | .typeOperand | .result _ | .typeBranch _ | .raise _
+      | .interpolation _ | .freshString | .consumed => True
+      | _ => False) :
     featureOpMatchesAt layouts method (some role) raw emitted previous = true ↔
       Instruction.ofRole? role previous raw = some emitted := by
   cases role with
@@ -513,6 +524,11 @@ theorem fixedRole_matches (layouts : Array RawLayout) (method : RawMethod)
       cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?, null, valid]
   | raise =>
     cases emitted <;> first | exact Iff.rfl | simp [featureOpMatchesAt, Instruction.ofRole?]
+  | interpolation | freshString =>
+    cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?]
+  | consumed =>
+    by_cases address : raw.opcode = 18 <;> by_cases wide : raw.opcode = 65037 <;>
+      cases emitted <;> simp [featureOpMatchesAt, Instruction.ofRole?, address, wide]
 
 #print axioms fixedRole_matches
 
@@ -522,7 +538,8 @@ def fixedRoleSite (instruction : RawInstruction) (role : Option FoldRole)
     (emitted : Instruction) : Bool :=
   (match role with
     | some .head | some .interior | some .typeHead | some .typeOperand | some (.result _)
-    | some (.typeBranch _) | some (.raise _) => true
+    | some (.typeBranch _) | some (.raise _) | some (.interpolation _) | some .freshString
+    | some .consumed => true
     | _ => false) &&
     !(boundSite instruction && !foldOwnsSite role) && !(emitted matches .unadmitted _)
 
@@ -577,7 +594,12 @@ theorem ManagedCallsValid.tailCall_target {types : List DispatchType}
   have noReceiver : prefixes.constrained = none := by
     simpa [constrainedSiteValid, constrainedSiteCheck, constrainedSiteCheckWith,
       constrainedSiteWindow, live, rawAt, previous, found, typeTestSource] using window
-  obtain ⟨operand, callee⟩ := calls.direct_operand found live lowered rfl managed linked
+  have extracted : target < methods.length := by
+    refine Nat.lt_of_not_le fun outside => ?_
+    have plain := (calls.slot_call found live lowered rfl managed linked outside).1
+    simp [plain] at tail
+  obtain ⟨operand, callee⟩ :=
+    calls.direct_operand found live lowered rfl managed linked extracted
   have name : method = site.method := by simpa [callOperandMatches, noReceiver] using operand
   refine ⟨?_, callee⟩
   rw [tailAt, name]
@@ -861,6 +883,9 @@ private theorem featureTransferAtWith_expand (layouts : Array RawLayout) (raw : 
     · split <;> split <;> simp_all [FeatureState.expand]
     · split <;> split <;> simp_all [FeatureState.expand]
     · simp
+  · split <;> simp_all [FeatureState.expand]
+  · simp_all [FeatureState.expand]
+  · simp_all [FeatureState.expand]
   · split <;> simp_all [FeatureState.expand]
   · split
     all_goals first

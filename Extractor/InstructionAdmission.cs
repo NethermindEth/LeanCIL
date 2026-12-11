@@ -15,7 +15,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
     {
         InstructionPrefixes.ValidatePrefix(method, site);
         if (site.Previous is { } previous) InstructionPrefixes.ValidatePrefix(method, previous);
-        if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null) return;
+        if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null ||
+            Interpolations.Analyze(method).Folded.Contains(site)) return;
         layouts.Require(method.Module, profile.Architecture);
         var code = site.OpCode.Code;
         if (code == Code.Calli && site.Operand is CallSite signature)

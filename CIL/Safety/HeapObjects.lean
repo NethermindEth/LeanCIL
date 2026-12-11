@@ -40,8 +40,34 @@ def runtimeTypeOf (memory : Memory) (receiver : Reference) : ExecutionResult Run
   | .object type => .ok type
   | _ => .error .invalidState
 
+/-- `System.Exception` as CoreLib defines it and as a reference assembly names it. -/
+def exceptionClasses : List CIL.Extraction.TypeExpr :=
+  [.object CIL.Extraction.coreLibraryScope CIL.ExceptionType.baseException.ownerName,
+    .atom CIL.Extraction.runtimeScope CIL.ExceptionType.baseException.ownerName .classType]
+
+/-- `System.Object` as CoreLib defines it and as a reference assembly names it. -/
+def objectClasses : List CIL.Extraction.TypeExpr :=
+  [.object CIL.Extraction.coreLibraryScope "System.Object",
+    .atom CIL.Extraction.runtimeScope "System.Object" .classType]
+
+/-- The scope and full name of a class spelling. -/
+private def classSpelling :
+    CIL.Extraction.TypeExpr → Option (String × CIL.Extraction.ClassName)
+  | .object scope name => some (scope, name)
+  | .atom scope name .classType => some (scope, .ofText name)
+  | _ => none
+
+/-- Runtime identity of two class spellings: two full names are two classes, while one full name
+    in two scopes may be one forwarded class. Other spellings defer to `sameRuntimeType`. -/
+def sameClass (left right : CIL.Extraction.TypeExpr) : Option Bool :=
+  match classSpelling left, classSpelling right with
+  | some (scope, name), some (otherScope, otherName) =>
+    if name != otherName then some false else if scope == otherScope then some true else none
+  | _, _ => CIL.Extraction.sameRuntimeType left right
+
 /-- The fault raised by `throw` at the top of the evaluation stack. A live object raises its
-    exact runtime exception type. A class outside the exception model is inconclusive. -/
+    exact runtime exception type, or `thrownClass` for another class whose lineage includes
+    `System.Exception`. Any other class is inconclusive. -/
 def throwFault (memory : Memory) : List Value → ExecutionFault
   | .object .null :: _ => .thrown .nullReference
   | .object (.address receiver) :: _ =>
@@ -51,7 +77,10 @@ def throwFault (memory : Memory) : List Value → ExecutionFault
       if receiver.offset != 0 then .invalidState else
       match CIL.Extraction.runtimeException? type.identity with
       | some exception => .thrown exception
-      | none => .unsupported "Thrown object has an unmodelled runtime exception type"
+      | none =>
+        if type.lineage.any fun base => exceptionClasses.any (sameClass base · == some true) then
+          .thrownClass type.identity
+        else .unsupported "Thrown object has an unmodelled runtime exception type"
   | _ => .invalidState
 
 /-- A reference to the start of a live object of the named runtime exception class. -/
@@ -139,31 +168,6 @@ def objectTest (memory : Memory) (type : CIL.Extraction.TypeExpr) (throwing : Bo
     else if throwing then .error (.thrown .invalidCast)
     else pure .null
 
-/-- `System.Exception` as CoreLib defines it and as a reference assembly names it. -/
-def exceptionClasses : List CIL.Extraction.TypeExpr :=
-  [.object CIL.Extraction.coreLibraryScope CIL.ExceptionType.baseException.ownerName,
-    .atom CIL.Extraction.runtimeScope CIL.ExceptionType.baseException.ownerName .classType]
-
-/-- `System.Object` as CoreLib defines it and as a reference assembly names it. -/
-def objectClasses : List CIL.Extraction.TypeExpr :=
-  [.object CIL.Extraction.coreLibraryScope "System.Object",
-    .atom CIL.Extraction.runtimeScope "System.Object" .classType]
-
-/-- The scope and full name of a class spelling. -/
-private def classSpelling :
-    CIL.Extraction.TypeExpr → Option (String × CIL.Extraction.ClassName)
-  | .object scope name => some (scope, name)
-  | .atom scope name .classType => some (scope, .ofText name)
-  | _ => none
-
-/-- Runtime identity of two class spellings: two full names are two classes, while one full name
-    in two scopes may be one forwarded class. Other spellings defer to `sameRuntimeType`. -/
-def sameClass (left right : CIL.Extraction.TypeExpr) : Option Bool :=
-  match classSpelling left, classSpelling right with
-  | some (scope, name), some (otherScope, otherName) =>
-    if name != otherName then some false else if scope == otherScope then some true else none
-  | _, _ => CIL.Extraction.sameRuntimeType left right
-
 /-- Whether a catch of class `type` takes the live object `reference`: its runtime class or a base
     its lineage lists is `type`, or `type` is `System.Object`. The lineage must include
     `System.Exception`, since the runtime wraps any other thrown object before a handler sees it,
@@ -208,6 +212,18 @@ def allocateObject (memory : Memory) (type : RuntimeType) (size : Nat) :
     (allocate memory ⟨.object type, ⟨size, objectAlignment, []⟩, true, [size]⟩)
   return (⟨identity, 0⟩,
     { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) })
+
+/-- The runtime type of a `System.String` instance. -/
+def stringObjectType : RuntimeType :=
+  ⟨.object CIL.Extraction.coreLibraryScope "System.String", []⟩
+
+/-- A fresh string whose characters are not modelled. Its real size depends on those characters,
+    so under a heap budget the allocation is unsupported rather than charged a guessed size;
+    without one it is an instance with no modelled bytes. -/
+def newString (memory : Memory) : ExecutionResult (Reference × Memory) :=
+  match memory.heapBudget with
+  | some _ => .error (.unsupported "Unmodelled string size under a heap budget")
+  | none => allocateObject memory stringObjectType 0
 
 /-- The runtime type of an array of `element` references. System.Array and System.Object are
     left out of its bases, as System.Object is left out of a class's. -/

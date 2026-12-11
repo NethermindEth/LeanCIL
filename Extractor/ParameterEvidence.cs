@@ -16,7 +16,7 @@ internal static class ParameterEvidence
             return $".{(type is ArrayType ? "methodTable" : "methodPointer")} " +
                 ManagedPointers.SignatureEvidence(signature);
         if (type is ByReferenceType or PointerType) return ".reference";
-        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type)) return ".object";
+        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type) || Interpolations.IsHandler(type)) return ".object";
         if (type is ArrayType array && MetadataValidation.IsAggregate(array.ElementType, module))
         {
             var identity = IdentityText.Quote(LayoutEvidence.Identity(array.ElementType));

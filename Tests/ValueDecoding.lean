@@ -229,8 +229,9 @@ def named : List (RawInstruction × Instruction) := [
   (⟨6, 111, .call instanceSite⟩, .call instanceSite.method { constrained := some int32 }),
   (⟨0, 115, .call accountConstruction⟩, .newobj accountConstruction.method)]
 
-/-- The explicit hole for an unadmitted opcode. -/
-def undecoded : List Name := [``Instruction.unadmitted]
+/-- The explicit hole for an unadmitted opcode, and the fresh string that only a folded
+    interpolated string emits. -/
+def undecoded : List Name := [``Instruction.unadmitted, ``Instruction.newString]
 
 /-- What each named opcode decodes to after its predecessor. -/
 def decodedNamed : List (Option Instruction) :=
@@ -782,7 +783,7 @@ private def decodedHeads : MetaM (List Name) := do
     list ← whnf (list.getArg! 2)
   return heads
 
-/-- info: decoded 102, undecoded 1 of 103 constructors -/
+/-- info: decoded 102, undecoded 2 of 104 constructors -/
 #guard_msgs in
 run_meta do
   let constructors := (← getConstInfoInduct ``Instruction).ctors

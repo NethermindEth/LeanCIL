@@ -1014,6 +1014,9 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
   | .ldstr text, _ => do
     let (memory, values) ← stringLiteralInstruction text stack m
     return .next (pc + 1) values frame memory
+  | .newString, _ => do
+    let (object, memory) ← newString m
+    return .next (pc + 1) (.object (.address object) :: stack) frame memory
   | .throw folded, _ => .error (match folded with
     | some exception => .thrown exception
     | none => throwFault m stack)
@@ -1104,7 +1107,7 @@ def recover (method : Nat) (body : CIL.Method) (pc : Nat) (frame : Frame) (memor
   if body.unprotectedAt pc then .error state else
   match state.location.fault, state.exceptionObject with
   | .fuelExhausted, _ | .invalidState, _ | .unsupported _, none => .error state
-  | .thrown _, _ | .arithmetic _, _ | .unsupported _, some _ =>
+  | .thrown _, _ | .thrownClass _, _ | .arithmetic _, _ | .unsupported _, some _ =>
     match handlerFor memory state.exceptionObject pc 0 body.handlers with
     | .error fault => .error ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
     | .ok none => .error state

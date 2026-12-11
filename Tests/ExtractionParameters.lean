@@ -261,9 +261,16 @@ theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array Com
   rw [List.getElem?_zipIdx, declared] at entry
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at entry
   obtain ⟨rfl, rfl⟩ := entry
-  have storedSpan := orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched) chosen
-  rw [← storedSpan, ← storageKind_span kindOf]
-  cases kind <;> rfl
+  try dsimp only at chosen
+  split at chosen
+  · rename_i handler
+    cases chosen
+    have handlerStorage : spanLocal interpolationHandler = spanStored .object := rfl
+    rw [eq_of_beq handler, handlerStorage, ← storageKind_span kindOf]
+    cases kind <;> rfl
+  · rw [← orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched) chosen,
+      ← storageKind_span kindOf]
+    cases kind <;> rfl
 #print axioms span_kind_iff_spanLocal
 
 end Tests.ExtractionParameters

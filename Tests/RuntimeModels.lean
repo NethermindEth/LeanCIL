@@ -1052,7 +1052,8 @@ theorem unlinkedVirtualClaim (environment : LayoutEnvironment) (offset : Nat) (s
 #print axioms unlinkedVirtualClaim
 
 /-- Whether a fold role fixes its entire instruction, stated per constructor: a role outside
-    the head and interior of a throw sequence must leave a live call to the claim check. -/
+    the head and interior of a throw sequence or the handler calls of an interpolated string must
+    leave a live call to the claim check. -/
 private def ownsWholeSite : Option FoldRole → Bool
   | none => false
   | some .head => true
@@ -1062,9 +1063,13 @@ private def ownsWholeSite : Option FoldRole → Bool
   | some (.raise _) => false
   | some .argument => false
   | some .tailCall => false
+  | some (.interpolation _) => true
+  | some .freshString => true
+  | some .consumed => false
   | some .blocked => false
 
-/-- Only throw head and interior roles exempt a site from its decoder and claim check. -/
+/-- Only throw head and interior roles and the handler roles of an interpolated string exempt a
+    site from its decoder and claim check. -/
 theorem foldOwnsSite_roles (role : Option FoldRole) : foldOwnsSite role = ownsWholeSite role := by
   cases role with
   | none => rfl

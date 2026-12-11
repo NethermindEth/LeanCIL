@@ -41,6 +41,26 @@ internal static class MetadataValidation
             $"{reason}: {reference.FullName}\n  Caller: {caller.FullName} at IL_{instruction.Offset:x4}" +
             (detail is null ? "" : "\n  " + detail), inner));
 
+    // A pinned exception class is constructed as a local allocation and thrown as the object it is.
+    static bool ThrowsDeclaredClass(MethodReference constructor) =>
+        ObjectTypes.Is(constructor.DeclaringType) && ObjectTypes.InheritedSlots(constructor.DeclaringType) != 0;
+
+    /// <summary>
+    /// Rejects an instance method of a class over System.Exception, or a field access on one, in a method without a
+    /// bound base <c>Exception(string)</c> call: only that binding carries the CoreLib rows the class's lineage and
+    /// field slots resolve through.
+    /// </summary>
+    static void ExceptionLineageCarried(MethodDefinition method, Instruction? site)
+    {
+        var owner = site is null ? method.HasThis ? method.DeclaringType : null
+            : site.OpCode.Code is Code.Ldfld or Code.Stfld or Code.Ldflda && site.Operand is FieldReference field
+                ? field.DeclaringType : null;
+        if (owner is null || !ObjectTypes.Is(owner) || ObjectTypes.InheritedSlots(owner) == 0) return;
+        throw new InvalidDataException($"Unsupported member of a System.Exception class: {owner.FullName}\n  " +
+            "Only a constructor whose base call is System.Exception(string) carries the CoreLib rows the class's " +
+            "lineage resolves through" + (site is null ? "." : $"; {site} needs them."));
+    }
+
     // Names the method whose own metadata or body failed validation.
     static T InMethod<T>(MethodDefinition method, Func<T> validate)
     {
@@ -202,15 +222,16 @@ internal static class MetadataValidation
 
         internal InstanceField[] Fields(TypeReference owner) => FieldSnapshot(Canonical(owner)).Fields;
 
-        // Class slots include inherited fields in base-first order. A working module and its original
-        // can have identical names but different Cecil field objects.
+        // Class slots include inherited fields in base-first order, after the CoreLib fields of a System.Exception
+        // root. A working module and its original can have identical names but different Cecil field objects.
         (int Count, Dictionary<FieldDefinition, int> Slots) ClassFields(TypeReference owner)
         {
             if (classFields.TryGetValue(owner, out var cached)) return cached;
             var ordered = ObjectTypes.Fields(owner);
+            var inherited = ObjectTypes.InheritedSlots(owner);
             var slots = new Dictionary<FieldDefinition, int>(ordered.Length, ReferenceEqualityComparer.Instance);
-            for (var index = 0; index < ordered.Length; index++) slots.TryAdd(ordered[index], index);
-            return classFields[owner] = (ordered.Length, slots);
+            for (var index = 0; index < ordered.Length; index++) slots.TryAdd(ordered[index], inherited + index);
+            return classFields[owner] = (inherited + ordered.Length, slots);
         }
 
         internal int ClassFieldCount(TypeReference owner) => ClassFields(owner).Count;
@@ -504,6 +525,18 @@ internal static class MetadataValidation
                     local.VariableType.FullName);
     }
 
+    // An interpolated string handler local holds an object slot that only a folded interpolation's ldloca names.
+    static void HandlerLocal(MethodDefinition method, VariableDefinition local)
+    {
+        var folded = Interpolations.Analyze(method).Folded;
+        foreach (Instruction instruction in method.Body.Instructions)
+            if (!folded.Contains(instruction) && instruction.OpCode.Code is Code.Ldloc_0 or Code.Ldloc_1 or
+                Code.Ldloc_2 or Code.Ldloc_3 or Code.Ldloc_S or Code.Ldloc or Code.Stloc_0 or Code.Stloc_1 or
+                Code.Stloc_2 or Code.Stloc_3 or Code.Stloc_S or Code.Stloc or Code.Ldloca_S or Code.Ldloca &&
+                FeatureConstants.Local(instruction) == local.Index)
+                throw Interpolations.LocalRefusal(instruction);
+    }
+
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
 
     const string OpenGenericMethod = "Unsupported method metadata: open generic method";
@@ -513,6 +546,20 @@ internal static class MetadataValidation
     const MethodImplAttributes RuntimeAsync = (MethodImplAttributes)0x2000;
     const string RuntimeAsyncMethod = "Unsupported method metadata: runtime-async method\n" +
         "  Its body returns the awaited result, not the declared task.";
+
+    /// <summary>The name <c>--assume-initialized</c> gives a type: its full name in the selected assembly,
+    /// otherwise qualified by the simple name of the pinned reference that declares it.</summary>
+    internal static string InitializationName(string typeName, ModuleDefinition home, ModuleDefinition selected) =>
+        InitializationNames.Of(typeName, home.Assembly.Name.Name, home == selected);
+
+    /// <summary>The selected module and every pinned module, each with its types that have a static constructor.</summary>
+    internal static InitializationNames.Home[] InitializationHomes(ModuleDefinition selected) =>
+        [.. (PinnedAssemblies.Active?.Modules ?? []).Prepend(selected).Distinct().Select(home => new InitializationNames.Home(
+            home.Assembly.Name.FullName, home.Assembly.Name.Name, home == selected,
+            [.. home.GetTypes().Where(t => t.Methods.Any(m => m.IsConstructor && m.IsStatic)).Select(t => t.FullName)]))];
+
+    // A qualified name holds a space, so the suggested command line quotes it.
+    static string InitializationArgument(string name) => name.Contains(' ') ? $"\"{name}\"" : name;
 
     // With `blocked`, failures after the selector resolves, the entry's shape included, are recorded
     // and the walk continues past them; without it, the first failure throws. Only profile-reachable
@@ -524,9 +571,11 @@ internal static class MetadataValidation
     {
         profile.Validate();
         initializedTypes ??= [];
-        foreach (var name in initializedTypes)
-            if (!module.GetTypes().Any(t => t.FullName == name && t.Methods.Any(m => m.IsConstructor && m.IsStatic)))
-                throw new InvalidDataException($"Initialization assumption must name a type with a static constructor in this assembly: {name}");
+        if (initializedTypes.Count > 0)
+        {
+            InitializationNames.Home[] homes = InitializationHomes(module);
+            foreach (var name in initializedTypes) _ = InitializationNames.Resolve(name, homes);
+        }
         string? Attribute(string name) => module.Assembly.CustomAttributes
             .SingleOrDefault(a => a.AttributeType.FullName == name)?.ConstructorArguments.Single().Value as string;
         if ((module.Assembly.Name.FullName != assemblyIdentity && module.Assembly.Name.Name != assemblyIdentity) ||
@@ -668,17 +717,15 @@ internal static class MetadataValidation
             Check(method, null, () => ExceptionClauses.Validate(method), named: true);
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
-            var owner = method.DeclaringType.FullName;
+            var owner = InitializationName(method.DeclaringType.FullName, method.Module, selected);
             bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
-            Reject(() => !initialised && method.Module != selected,
-                $"Unsupported static initialisation in a referenced assembly: {owner}\n" +
-                "  Initialization assumptions name types of the selected assembly only.");
             // A static constructor is already reported as itself, not again through its owner.
-            Reject(() => !initialised && method.Module == selected && !(method.IsConstructor && method.IsStatic) &&
+            Reject(() => !initialised && !(method.IsConstructor && method.IsStatic) &&
                     !initializedTypes.Contains(owner, StringComparer.Ordinal),
                 $"Unsupported static initialisation: {owner} has a static constructor\n" +
                 "  It is never extracted. If every caller runs it first, pass " +
-                $"--assume-initialized {owner}; this records a caller precondition and does not prove it.");
+                $"--assume-initialized {InitializationArgument(owner)}; " +
+                "this records a caller precondition and does not prove it.");
             Check(method, null, () => ModifierTwins.Reject(method), named: true);
             Check(method, null, () =>
             {
@@ -706,7 +753,8 @@ internal static class MetadataValidation
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
-                    if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
+                    if (Interpolations.IsHandler(local.VariableType)) HandlerLocal(method, local);
+                    else if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.
@@ -733,6 +781,14 @@ internal static class MetadataValidation
             }
             void CallSite(Instruction instruction, MethodReference reference)
             {
+                try
+                {
+                    if (imports?.AdmitAssumed(reference, instruction, profile) == true) return;
+                }
+                catch (InvalidDataException error) when (Rejections.Of(error) is null)
+                {
+                    throw Call("Rejected assumed call", reference, method, instruction, error.Message, error);
+                }
                 if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;
@@ -833,12 +889,11 @@ internal static class MetadataValidation
                 StaticValues.Value value;
                 try
                 {
-                    if (module != selected)
-                        throw new InvalidDataException(
-                            $"Unsupported static field load in a referenced assembly: {loaded.FullName}");
                     FieldDefinition field = StaticValues.Field(loaded, module, profile.Architecture);
-                    if (!initializedTypes.Contains(field.DeclaringType.FullName, StringComparer.Ordinal))
-                        throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  Loading it requires --assume-initialized {field.DeclaringType.FullName}.");
+                    string initialization = InitializationName(field.DeclaringType.FullName, field.Module, selected);
+                    if (!initializedTypes.Contains(initialization, StringComparer.Ordinal))
+                        throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  " +
+                            $"Loading it requires --assume-initialized {InitializationArgument(initialization)}.");
                     value = staticValues.Resolve(loaded, profile.Architecture);
                     if (value.Opaque && instruction.OpCode.Code == Code.Ldsflda)
                         throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +
@@ -898,7 +953,8 @@ internal static class MetadataValidation
                     continue;
                 }
                 if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Ldftn or Code.Ldvirtftn) || instruction.Operand is not MethodReference reference ||
-                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction))
+                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction) ||
+                    Interpolations.Analyze(method).Folded.Contains(instruction))
                     continue;
                 if (typeTests!.Operands.Contains(instruction) || typeTests.Results.ContainsKey(instruction))
                 {
@@ -909,7 +965,8 @@ internal static class MetadataValidation
                     {
                         if (throws!.Protected.Contains(instruction)) throw Throws.ProtectedRefusal(instruction);
                         // Fold recognition scans the whole body, but only reachable unsupported throws are rejected.
-                        if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw)
+                        if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw &&
+                            !ThrowsDeclaredClass(reference))
                             throw Call("Unsupported exception constructor", reference, method, instruction,
                                 "Folded throws require an allowlisted System.Runtime constructor with literal strings or null arguments.");
                         if (instruction.OpCode.Code != Code.Newobj && reference.Name == ".ctor" &&
@@ -974,9 +1031,16 @@ internal static class MetadataValidation
                 continue;
             var admission = new InstructionAdmission(method, profile, methodIndices, constrainedTargets,
                 layoutContext, imports, nativeOperands!, parameterHomes!, constructorSites);
+            var carriesException = constructorSites?.Any(site => site.OpCode.Code == Code.Call) == true;
+            if (!carriesException)
+                Check(method, null, () => ExceptionLineageCarried(method, null), named: true);
             foreach (var instruction in reachable!)
                 if (!skipped.Contains(instruction))
-                    Check(method, instruction, () => admission.Check(instruction), named: true);
+                    Check(method, instruction, () =>
+                    {
+                        if (!carriesException) ExceptionLineageCarried(method, instruction);
+                        admission.Check(instruction);
+                    }, named: true);
         }
         return methods;
     }

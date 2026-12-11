@@ -12,10 +12,20 @@ internal sealed class ImportResolution : IDisposable
     internal sealed record Binding(int Slot, string Identity, string ImplementationPath, string ImplementationSha256,
         string SidecarPath, string SidecarSha256, string InterfaceDigest, string ContractConstant,
         string ClosureDigest, string Signature, int ParameterCount, bool ReturnsValue, string Profile, string ContractKind,
-        string CertificationTheorem, string CertificationStatement, string CertificationStatementDigest, bool IsReferenceAssembly,
+        string? CertificationTheorem, string? CertificationStatement, string? CertificationStatementDigest,
+        string? CertificationAssumption, AssumedContract[] AssumedContracts, bool IsReferenceAssembly,
         StaticIdentityRecord[] StaticIdentities, InitializationAssumption[] InitializationAssumptions,
         string? DefinitionSignature, string[] TypeArguments, ContractMethodSignature? TypedSignature,
-        ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts);
+        ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        LocalSlot? Local = null);
+    /// <summary>
+    /// The definition token and receiver of a method of an extracted assembly whose assumed contract stands in for its
+    /// body; such a binding has no sidecar, and its implementation is the pinned assembly that defines the method.
+    /// `Dispatched` holds when a `callvirt` may reach an override, whose body a proof of the method does not cover.
+    /// </summary>
+    internal sealed record LocalSlot(int Token, bool HasThis, bool Dispatched);
     sealed record Library(Source Source, ContractInterface Interface, string SidecarSha256, ModuleDefinition Module)
     {
         // Read validates uniqueness before a library and its indexes can be published.
@@ -43,6 +53,7 @@ internal sealed class ImportResolution : IDisposable
     readonly Dictionary<string, int> bindingSlots = new(StringComparer.Ordinal);
     readonly Dictionary<Instruction, int> sites = [];
     readonly Dictionary<string, TypeDefinition> localLayouts = new(StringComparer.Ordinal);
+    AssumedContracts? assumed;
     internal IReadOnlyList<Binding> Bindings => bindings;
     internal Node[] Nodes => libraries.OrderBy(library => library.Interface.AssemblyIdentity, StringComparer.Ordinal)
         .Select(library => new Node(library.Interface.AssemblyIdentity, library.Interface.ImplementationSha256,
@@ -151,6 +162,46 @@ internal sealed class ImportResolution : IDisposable
         ownsLibraries = false;
     }
 
+    /// <summary>Binds calls of the methods <paramref name="contracts"/> names to their assumed contracts.</summary>
+    internal void Assume(AssumedContracts contracts) => assumed = contracts;
+
+    /// <summary>
+    /// Binds a call or callvirt of an assumed method of an extracted assembly to its import slot, and reports
+    /// whether it did; every other site is left to ordinary admission.
+    /// </summary>
+    internal bool AdmitAssumed(MethodReference reference, Instruction instruction, FeatureProfile profile)
+    {
+        if (assumed is null || instruction.OpCode.Code is not (Code.Call or Code.Callvirt) ||
+            reference.Resolve() is not { } definition || assumed.Find(definition) is not { } resolved)
+            return false;
+        if (instruction.Previous?.OpCode.Code is Code.Constrained or Code.Tail || reference is GenericInstanceMethod ||
+            reference.DeclaringType is TypeSpecification || reference.ExplicitThis ||
+            (reference.CallingConvention & ~MethodCallingConvention.Generic) != MethodCallingConvention.Default)
+            throw new InvalidDataException("An assumed contract binds plain calls of a non-generic method: " +
+                definition.FullName);
+        if (reference.FullName != definition.FullName || reference.HasThis != definition.HasThis)
+            throw new InvalidDataException("Mismatched assumed method reference: " + reference.FullName);
+        string identity = Nethermind.LeanCIL.AssumedContracts.Identity(resolved);
+        int slot = bindingSlots.GetValueOrDefault(identity, -1);
+        if (slot < 0)
+        {
+            slot = bindings.Count;
+            bindings.Add(new(slot, identity, resolved.ImplementationPath, resolved.ImplementationSha256,
+                assumed.Path, assumed.Sha256, assumed.Sha256, resolved.Entry.contract, "", definition.FullName,
+                definition.Parameters.Count, definition.ReturnType.MetadataType != MetadataType.Void, profile.Name,
+                resolved.Kind, null, null, null, resolved.Entry.assumption,
+                [new AssumedContract(resolved.AssemblyIdentity, identity, resolved.Entry.assumption)], false, [], [],
+                null, [], null, [], [], ImportedLayoutMetadata.ComputedLean([], profile.Architecture),
+                new LocalSlot(definition.MetadataToken.ToInt32(), definition.HasThis, false)));
+            bindingSlots.Add(identity, slot);
+        }
+        if (instruction.OpCode.Code == Code.Callvirt && definition.IsVirtual && !definition.IsFinal &&
+            !definition.DeclaringType.IsSealed && bindings[slot].Local is { Dispatched: false } local)
+            bindings[slot] = bindings[slot] with { Local = local with { Dispatched = true } };
+        sites[instruction] = slot;
+        return true;
+    }
+
     internal static bool External(MethodReference reference, ModuleDefinition module) =>
         reference.DeclaringType.Scope is AssemblyNameReference scope && scope.FullName != module.Assembly.Name.FullName;
 
@@ -229,7 +280,8 @@ internal sealed class ImportResolution : IDisposable
         if (library.Interface.IsReferenceAssembly &&
             InitializationAssumption.ForProfile(export, profile.Name).Length != 0)
             throw new InvalidDataException("Initialization assumptions require the implementation DLL metadata.");
-        if (!library.Interface.IsReferenceAssembly)
+        if (export.Assumption is not null) ValidateAssumed(library, export, definition, profile);
+        else if (!library.Interface.IsReferenceAssembly)
             ValidateImplementation(library, export, certification, profile);
         MarkUsed(library);
         int slot = bindingSlots.GetValueOrDefault(identity, -1);
@@ -239,7 +291,11 @@ internal sealed class ImportResolution : IDisposable
             bindings.Add(new(slot, identity, Path.GetFullPath(library.Source.ImplementationPath), library.Interface.ImplementationSha256,
                 Path.GetFullPath(library.Source.SidecarPath), library.SidecarSha256, library.Interface.InterfaceDigest,
                 export.ContractConstant, export.ClosureDigest, export.Signature, export.ParameterCount, export.ReturnsValue, profile.Name, export.Kind,
-                certification.Theorem, certification.Statement, certification.StatementDigest, library.Interface.IsReferenceAssembly,
+                certification.Theorem, certification.Statement, certification.StatementDigest, export.Assumption,
+                AssumedContract.Ordered((export.Assumption is { } assumed
+                    ? [new AssumedContract(library.Interface.AssemblyIdentity, identity, assumed)]
+                    : Array.Empty<AssumedContract>()).Concat(export.AssumedDependencies ?? [])),
+                library.Interface.IsReferenceAssembly,
                 certification.StaticIdentities, InitializationAssumption.ForProfile(export, profile.Name),
                 export.DefinitionSignature,
                 export.TypeArguments ?? [], export.TypedSignature, export.Layouts ?? [], metadata.ActualLayouts,
@@ -260,6 +316,59 @@ internal sealed class ImportResolution : IDisposable
             foreach (ContractDependency dependency in selected.Interface.Dependencies)
                 pending.Push(librariesByIdentity[dependency.AssemblyIdentity]);
         }
+    }
+
+    static void ValidateAssumed(Library library, ContractExport export, MethodDefinition definition, FeatureProfile profile)
+    {
+        if (library.Interface.IsReferenceAssembly)
+            throw new InvalidDataException("An assumed contract import requires the implementation DLL: " + definition.FullName);
+        ValidateAssumedBody(library.Module, library.Interface.AssemblyIdentity, definition,
+            export.DefinitionSignature ?? export.Signature, export.TypeArguments, profile);
+    }
+
+    /// <summary>
+    /// Rejects an assumed contract over <paramref name="definition"/> unless its body reaches a P/Invoke, or it is a
+    /// managed method that is extractable under <paramref name="profile"/> without imports or initialization
+    /// assumptions.
+    /// </summary>
+    /// <remarks>
+    /// The assumption stands in for the proof only: a managed body still passes the admission an extraction would,
+    /// so an assumed method cannot hide unsupported code, a cross-assembly call or mutable static state. Static data
+    /// it reads, such as a constant table, belongs to the implementation the caller pins by SHA-256.
+    /// </remarks>
+    internal static void ValidateAssumedBody(ModuleDefinition module, string assemblyIdentity, MethodDefinition definition,
+        string signature, string[]? typeArguments, FeatureProfile profile)
+    {
+        if (ReachesPlatformInvoke(definition)) return;
+        try { MetadataValidation.Validate(module, assemblyIdentity, signature, profile, typeArguments: typeArguments); }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException("An assumed contract requires a method whose body reaches a P/Invoke or " +
+                "is admitted under its profile: " + definition.FullName + ": " + error.Message, error);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> or a method of its own module that its body names, transitively, is a
+    /// P/Invoke, such as a <c>[DllImport]</c> declaration or the stub a <c>[LibraryImport]</c> method calls.
+    /// </summary>
+    internal static bool ReachesPlatformInvoke(MethodDefinition method)
+    {
+        HashSet<MethodDefinition> visited = [];
+        Stack<MethodDefinition> pending = new([method]);
+        while (pending.TryPop(out MethodDefinition? current))
+        {
+            if (!visited.Add(current)) continue;
+            if (current.IsPInvokeImpl) return true;
+            if (!current.HasBody) continue;
+            foreach (Instruction instruction in current.Body.Instructions)
+            {
+                MethodReference? callee = instruction.Operand as MethodReference;
+                if ((callee as GenericInstanceMethod)?.ElementMethod is { } element) callee = element;
+                if (callee is MethodDefinition target && target.Module == method.Module) pending.Push(target);
+            }
+        }
+        return false;
     }
 
     void ValidateImplementation(Library library, ContractExport export, ContractCertification certification, FeatureProfile profile)
@@ -288,6 +397,11 @@ internal sealed class ImportResolution : IDisposable
             if (!actualStatics.SequenceEqual(certifiedStatics))
                 throw new InvalidDataException("Contract import static identities differ from the selected implementation.");
             imports.ValidateStatics(actualStatics);
+            // Every assumed contract the implementation relies on must be named by its pinned export.
+            AssumedContract[] declared = export.AssumedDependencies ?? [];
+            if (imports.AssumedContracts().Any(assumed => !declared.Contains(assumed)))
+                throw new InvalidDataException(
+                    "Contract import relies on assumed contracts its export does not name: " + export.Identity);
             implementationState[key] = 2;
         }
         catch
@@ -296,6 +410,10 @@ internal sealed class ImportResolution : IDisposable
             throw;
         }
     }
+
+    /// <summary>The assumed contracts the bound imports rely on, directly or through their own imports.</summary>
+    internal AssumedContract[] AssumedContracts() =>
+        AssumedContract.Ordered(bindings.SelectMany(binding => binding.AssumedContracts));
 
     internal void ValidateStatics(IEnumerable<StaticIdentityRecord> application) =>
         StaticIdentity.Validate(application.Concat(bindings.SelectMany(binding => binding.StaticIdentities)));
@@ -394,7 +512,8 @@ internal sealed class ImportResolution : IDisposable
     {
         var digest = IdentityText.Quote(binding.ClosureDigest);
         var metadata = $"identity := {identity}, closureDigest := {digest}";
-        var arity = $"parameterCount := {binding.ParameterCount}, hasThis := false";
+        var arity = $"parameterCount := {binding.ParameterCount}, " +
+            $"hasThis := {LeanText.Bool(binding.Local?.HasThis == true)}";
         var result = $"returnsValue := {LeanText.Bool(binding.ReturnsValue)}";
         var typed = "";
         if (binding.TypedSignature is { } signature)
@@ -405,13 +524,26 @@ internal sealed class ImportResolution : IDisposable
             var layouts = $$"""{ published := {{published}}, actual := {{actual}}, computed := {{computed}} }""";
             typed = $", signature := some ({signature.Lean}), layouts := {layouts}";
         }
-        return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}} }""";
+        var token = binding.Local is { } local ? $", token := some {(uint)local.Token}" : "";
+        return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}}{{token}} }""";
     }
 
     internal int? Slot(Instruction instruction) => sites.TryGetValue(instruction, out var slot) ? slot : null;
 
-    // Bound libraries and their declared dependencies contribute modules to the extraction.
-    internal SortedDictionary<string, string> InterfaceModules() => Modules(libraries.Where(used.Contains));
+    // Bound libraries and their declared dependencies contribute modules to the extraction, and so do the modules
+    // declaring assumed contracts, whether or not a call binds one.
+    internal SortedDictionary<string, string> InterfaceModules()
+    {
+        SortedDictionary<string, string> modules = Modules(libraries.Where(used.Contains));
+        if (assumed is null) return modules;
+        foreach ((string name, string source) in assumed.Modules)
+        {
+            if (modules.Keys.Any(other => string.Equals(other, name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Conflicting contract interface module: " + name);
+            modules.Add(name, source);
+        }
+        return modules;
+    }
 
     static SortedDictionary<string, string> Modules(IEnumerable<Library> selected)
     {

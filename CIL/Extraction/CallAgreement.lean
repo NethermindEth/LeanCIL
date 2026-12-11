@@ -190,12 +190,16 @@ theorem RuntimeModelsAgree.foldOwnedSite {closed : RawMethod} {reachable : List 
 
 #print axioms RuntimeModelsAgree.foldOwnedSite
 
-/-- An ordinary static field belongs to a closed type in the method's assembly. -/
-private def localStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
+/-- An ordinary static field belongs to a closed type of a non-framework assembly. A field of
+    another assembly is admitted because `StaticIdentitiesValid` requires every static site's
+    token to resolve to a `Field` row of a carried, pinned slice. -/
+private def pinnedStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
   let scope := String.ofList ((metadataChars methodOwner).takeWhile (· != ':'))
   if scope.isEmpty || !ownedBy scope methodOwner then false else
   match owner with
-  | .object assembly _ | .atom assembly _ _ => scope == assembly
+  | .object assembly _ | .atom assembly _ _ =>
+    scope == assembly ||
+      !assembly.isEmpty && assembly != runtimeScope && assembly != coreLibraryScope
   | .primitive _ => scope == runtimeScope
   | .aggregate identity _ => ownedBy scope identity
   | _ => false
@@ -205,7 +209,7 @@ private def localStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
 private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner : String)
     (descriptor : StaticDescriptor) (opcode : Nat) : Option Instruction := do
   let field := descriptor.field
-  guard (localStaticOwner methodOwner field.owner && descriptor.alignment == 1)
+  guard (pinnedStaticOwner methodOwner field.owner && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
   if descriptor.scalar.isNone then
     guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)

@@ -551,6 +551,7 @@ output can lose admission without invalidating a theorem over an already admitte
 | --- | --- | --- |
 | Closed `typeof` equality/inequality calls, reference `ceq` and comparison branches | Exact type handles, runtime helper identities, substituted types, result and selected target; all encoded targets validated and no branch into the interior | Forwarding/scoped identity ambiguities, decorated names and arbitrary runtime `System.Type` use remain unsupported. Reference comparison relies on [CoreCLR runtime type equality](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Type.cs) and [GetTypeFromHandle](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/System.Private.CoreLib/src/System/Type.CoreCLR.cs). |
 | `throw new E(...)` | Allowlisted type/constructor, permitted literal/null arguments and final throw; no branch into the interior | No exception object, observable constructor effects or resource-exhaustion model; a protected throw is refused rather than folded. A construction bound to its CoreLib constructor, described below, is not folded. |
+| Compiled interpolated string `$"...{v}..."` | `ldloca h`, two `ldc.i4` and System.Runtime's `DefaultInterpolatedStringHandler..ctor(int32, int32)`, then `ldloca h` with `ldstr` and `AppendLiteral(string)` or an integer argument, constant or other local with `AppendFormatted<T>(T)` for an integer `T`, ending in `ldloca h` and `ToStringAndClear()`; at least one formatted value; every call token bound to its external member; no branch into the interior | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
 | `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its supported runtime exception class, checked against the platform reference or defining CoreLib scope. | An unknown class is inconclusive. Handler execution and rethrow are unsupported. |
 
 For a recognized exception constructor, the contract identifies the exception type on the throwing
@@ -608,6 +609,15 @@ its constructions to the CoreLib definitions placed once after the local methods
 getter declarations to `managedDeclarations`. Each appended row passes
 `ManagedPackage.rowValid` against the callable table, and a bound caller's body is checked
 against the source pins with CoreLib appended.
+
+The same package binds the base call `call System.Exception::.ctor(string)` in a constructor of a
+pinned class that derives directly from `System.Exception`. Its message needs no literal, since
+that constructor reads no resource. The constructor's body gains the facade slice and CoreLib's
+`Exception(string)` rows, which hold `System.Exception` with all of its fields and
+`System.Object`, and the call is linked `.direct` to that physical constructor, the first of the
+four CoreLib rows `ExceptionMessageCtor`, `ExceptionCtor`, `ObjectCtor` and `SetHResult`. The
+class's metadata then resolves its lineage through the carried rows, as
+[Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
 
 `Extracted.translation_valid.invoke target fuel args budget` starts from empty caller storage
 and reports binding, image loading and execution separately. The pinned .NET 11.0.0 Windows

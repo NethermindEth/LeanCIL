@@ -736,12 +736,13 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var instructions = method.Body.Instructions;
         var throws = Throws.Analyze(method, boundConstructors);
+        var interpolations = Interpolations.Analyze(method);
         for (var pc = 0; pc < instructions.Count; pc++)
         {
             var instruction = instructions[pc];
             if (!reachable.Contains(instruction)) continue;
             if (boundConstructors?.Contains(instruction) == true || throws.Operands.Contains(instruction) ||
-                throws.Raises.ContainsKey(instruction))
+                throws.Raises.ContainsKey(instruction) || interpolations.Folded.Contains(instruction))
                 continue;
             if (instruction.OpCode.Code == Code.Tail && instruction.Next?.OpCode.Code is Code.Call or Code.Calli)
                 continue;
@@ -872,7 +873,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var bases = classOwner
             ? ObjectTypes.Bases(original.DeclaringType)
-                .Select(type => $"({ByteLiterals.Utf8(LayoutEvidence.Scope(type))}, {ClassName(type)})")
+                .Select(type => $"({ByteLiterals.Utf8(ObjectTypes.BaseScope(type))}, {ClassName(type)})")
             : [];
         return $"{{ assembly := some assembly{assembly}Identity, " +
             $"owner := {ByteLiterals.Utf8(LayoutEvidence.Identity(original.DeclaringType))}, bases := {List(bases)}, " +

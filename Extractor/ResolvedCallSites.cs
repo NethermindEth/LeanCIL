@@ -35,9 +35,14 @@ internal sealed class ResolvedCallSites
     internal (CallKind Kind, int Method, int Arguments)? OutlineTarget(Instruction site,
         IReadOnlyDictionary<MethodDefinition, int> indices, ImportResolution? imports)
     {
-        if (site.OpCode.Code is not (Code.Call or Code.Callvirt)) return null;
+        var code = site.OpCode.Code;
+        if (code is not (Code.Call or Code.Callvirt)) return null;
         if (imports?.Slot(site) is int slot)
-            return (CallKind.Static, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count);
+        {
+            var reference = (MethodReference)site.Operand;
+            return (code == Code.Callvirt ? CallKind.Instance : CallKind.Static, indices.Count + slot,
+                reference.Parameters.Count + (reference.HasThis ? 1 : 0));
+        }
         if (!direct.TryGetValue(site, out var callee) || virtualSlots.ContainsKey(site)) return null;
         var kind = TailCalls.IsCall(site) ? CallKind.Tail :
             ObjectTypes.ReceiverCall(site) ? CallKind.Instance : CallKind.Static;
@@ -52,7 +57,8 @@ internal sealed class ResolvedCallSites
     {
         var code = site.OpCode.Code;
         if (imports?.Slot(site) is not null)
-            return code == Code.Call && site.Previous?.OpCode.Code != Code.Constrained && !TailCalls.IsCall(site);
+            return code is Code.Call or Code.Callvirt && site.Previous?.OpCode.Code != Code.Constrained &&
+                !TailCalls.IsCall(site);
         return code switch
         {
             Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained => direct.ContainsKey(site),
