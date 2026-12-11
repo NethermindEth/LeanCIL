@@ -866,7 +866,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             string constant = import.GetProperty("contractConstant").GetString()!;
             AuditedClosure closure = closures[constant];
             if (closure.error is not null) throw new InvalidDataException(closure.error);
-            if (ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
+            // A contract a caller assumes of its own assembly's method is read from the consumer's sources, with
+            // no published closure to match.
+            if (!import.TryGetProperty("local", out _) &&
+                ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);

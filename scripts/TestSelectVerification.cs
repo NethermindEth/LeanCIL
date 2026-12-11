@@ -340,7 +340,8 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
         ["exportsderived"] = ("derived", []),
         ["exportsinitialized"] = ("initialized", []),
         ["exportsprofiles"] = ("profiles", []),
-        ["exportsassumed"] = ("assumed", [])
+        ["exportsassumed"] = ("assumed", []),
+        ["exportslocal"] = ("local", [])
     };
     void ExactPlan(IEnumerable<ExportSuite> plan)
     {
@@ -353,7 +354,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
             Equal(entry.Cases, expected[entry.Name].Cases);
             var standalone =
                 entry.Cohort is "statics" or "fullstatics" or "transitive" or "transitiveoutcomes" or "typed" or
-                    "derived" or "initialized" or "profiles" or "assumed";
+                    "derived" or "initialized" or "profiles" or "assumed" or "local";
 
             Require(entry.Standalone == standalone, "Wrong standalone fixture kind: " + entry.Name);
             Require(entry.ChildScript == (entry.Cohort == "core" ? "Tests/ContractDiscovery.cs" : null),
@@ -369,6 +370,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
                 "initialized" => "Tests/InitializedExports.cs",
                 "profiles" => "Tests/ProfileFamilies.cs",
                 "assumed" => "Tests/AssumedExports.cs",
+                "local" => "Tests/LocalAssumedContracts.cs",
                 _ => "Tests/ContractExport.cs"
             };
             Require(entry.Script == script,
@@ -485,6 +487,10 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/LocalAssumedContracts.cs"]), ["exportslocal"]);
+    foreach (var name in new[] { "LocalAddOneProof", "LocalVacuous", "LocalNeverProof", "LocalInlineNeverProof",
+        "LocalTrivialCaller" })
+        Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportslocal"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =

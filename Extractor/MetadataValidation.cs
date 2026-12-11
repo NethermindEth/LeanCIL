@@ -733,6 +733,14 @@ internal static class MetadataValidation
             }
             void CallSite(Instruction instruction, MethodReference reference)
             {
+                try
+                {
+                    if (imports?.AdmitAssumed(reference, instruction, profile) == true) return;
+                }
+                catch (InvalidDataException error) when (Rejections.Of(error) is null)
+                {
+                    throw Call("Rejected assumed call", reference, method, instruction, error.Message, error);
+                }
                 if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;

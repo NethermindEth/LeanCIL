@@ -365,6 +365,9 @@ partial class Program
         StaticIdentity.ValidateFields(statics, module);
         JsonElement[] imports =
             identity.TryGetProperty("imports", out JsonElement imported) ? imported.EnumerateArray().ToArray() : [];
+        if (imports.Any(binding => binding.TryGetProperty("local", out _)))
+            throw new InvalidDataException("Contract export rejects an extraction that assumes contracts of its own " +
+                "assembly's methods; prove them, or export them as assumed.");
         if (request.Program is not null && imports.Length != 0)
             throw new InvalidDataException("Profile-family transport requires a closed program without contract imports.");
         ContractDependency[] dependencies = imports.Select(binding => new ContractDependency(
