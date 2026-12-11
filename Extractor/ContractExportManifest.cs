@@ -7,7 +7,8 @@ internal sealed record ContractSource(string Module, string Source);
 internal sealed record ContractExportProfile(string Profile, string Artifact);
 /// <summary>
 /// One export of a producer manifest: a method, its contract and the proof that the method meets it, or, with
-/// <see cref="Assumption"/>, the stated reason the contract of a native-backed method is trusted without one.
+/// <see cref="Assumption"/>, the stated reason the contract of a native-backed or admitted managed method is
+/// trusted without one.
 /// </summary>
 internal sealed record ContractExportRequest(string Method, string Artifact, string Contract, string Theorem,
     string[]? TypeArguments = null, ContractExportProfile[]? Profiles = null, string? Program = null,

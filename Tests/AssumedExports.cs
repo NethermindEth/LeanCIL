@@ -10,7 +10,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-// A library method whose body reaches a P/Invoke exports its contract as a stated assumption; callers verify
+// A library method whose body reaches a P/Invoke, or an admitted managed method, exports its contract as a stated
+// assumption; callers verify
 // conditionally on it, directly, through a gate and through a proved export, and every report names it.
 var root = At("artifacts/AssumedExports-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -36,7 +37,13 @@ public static partial class Accelerators
 {
     public static ulong AddOne(ulong value) => native_add_one(value);
     public static ulong AddOneGenerated(ulong value) => generated_add_one(value);
-    public static ulong Managed(ulong value) => value + 1;
+    public static ulong Managed(ulong value) => value + Ones[0];
+    public static ulong Stateful(ulong value) => value + _offset;
+    public static ulong External(ulong value) => value + (ulong)System.Environment.TickCount64;
+    public static void Copy(System.ReadOnlySpan<byte> source, System.Span<byte> target) => source.CopyTo(target);
+    public static void CopyGeneric<T>(System.ReadOnlySpan<T> source, System.Span<T> target) => source.CopyTo(target);
+    static ulong _offset;
+    static System.ReadOnlySpan<ulong> Ones => [1];
     [DllImport("__Internal")] static extern ulong native_add_one(ulong value);
     [LibraryImport("__Internal")] private static partial ulong generated_add_one(ulong value);
 }
@@ -47,6 +54,11 @@ public static class Application
 {
     public static ulong Entry(ulong value) => Accelerators.AddOne(value);
     public static ulong Generated(ulong value) => Accelerators.AddOneGenerated(value);
+    public static ulong ManagedEntry(ulong value) => Accelerators.Managed(value);
+    public static void CopyEntry(System.ReadOnlySpan<byte> source, System.Span<byte> target) =>
+        Accelerators.Copy(source, target);
+    public static void CopyGenericEntry(System.ReadOnlySpan<byte> source, System.Span<byte> target) =>
+        Accelerators.CopyGeneric(source, target);
 }
 """);
 var middle = Project("Mid", "Lib", """
@@ -107,29 +119,31 @@ void RejectExport(string marker, params string[] options)
     if (result.Code != 1 || !result.Output.Contains(marker, StringComparison.Ordinal) || File.Exists(sidecar))
         throw new InvalidOperationException("An invalid assumed export was published: " + result.Output);
 }
-Manifest(Assumed("AssumedFixture.Accelerators::Managed(ulong)"));
-RejectExport("requires a method whose body reaches a P/Invoke");
+Manifest(Assumed("AssumedFixture.Accelerators::Stateful(ulong)"));
+RejectExport("Unsupported static field load");
+Manifest(Assumed("AssumedFixture.Accelerators::External(ulong)"));
+RejectExport("reaches a P/Invoke or is admitted under its profile");
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)", artifact: "Artifact", theorem: "Proof.correctness"));
 RejectExport("cannot also specify artifact, theorem");
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)"));
 RejectExport("A source bundle cannot carry assumed exports", "--bundle", Path.Combine(root, "Bundles"));
-Console.WriteLine("PASS a managed method, an assumption with a proof artifact and a bundled assumption reject");
+Console.WriteLine("PASS a managed method that reads statics or is not admitted, an assumption with a proof artifact and a bundled assumption reject");
 
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)"),
-    Assumed("AssumedFixture.Accelerators::AddOneGenerated(ulong)"));
+    Assumed("AssumedFixture.Accelerators::AddOneGenerated(ulong)"), Assumed("AssumedFixture.Accelerators::Managed(ulong)"));
 var exported = Execute([.. cli, "export-contracts", manifest, "--output", sidecar]);
 if (exported.Code != 0 || !exported.Output.Contains("Assumed without proof:", StringComparison.Ordinal))
     throw new InvalidOperationException("Assumed exports were not published: " + exported.Output);
 var original = File.ReadAllText(sidecar);
 var published = JsonNode.Parse(original)!.AsObject();
 var certifications = published["certifications"]!.AsArray();
-if (certifications.Count != 2 || certifications.Any(record =>
+if (certifications.Count != 3 || certifications.Any(record =>
         record!["assumption"]?.GetValue<string>() != Assumption || record.AsObject().ContainsKey("theorem") ||
         record.AsObject().ContainsKey("statement") || record["staticIdentities"]!.AsArray().Count != 0) ||
     published["exports"]!.AsArray().Any(export => export!["kind"]!.GetValue<string>() != "method" ||
         export.AsObject().ContainsKey("initializationAssumptions")))
     throw new InvalidOperationException("Assumed certifications were not recorded without a theorem: " + original);
-Console.WriteLine("PASS DllImport and LibraryImport callers export assumed certifications with no theorem or statics");
+Console.WriteLine("PASS DllImport, LibraryImport and admitted managed methods export assumed certifications with no theorem or statics");
 
 var interfaceDigest = published["interfaceDigest"]!.GetValue<string>();
 string[] Import(string contracts, string assembly, string digest)
@@ -144,6 +158,8 @@ string[] Extract(string method, string output, string? digest = null) =>
 var caller = Path.Combine(root, "CallerArtifact");
 Run(Extract("Entry", caller));
 Run(Extract("Generated", Path.Combine(root, "GeneratedArtifact")));
+var managedCaller = Path.Combine(root, "ManagedArtifact");
+Run(Extract("ManagedEntry", managedCaller));
 var verified = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consumer, "CallerProof.lean"),
     "--proof-root", consumer]);
 var addOne = certifications[0]!["identity"]!.GetValue<string>();
@@ -178,7 +194,14 @@ void RequireAssumedReport(string output, string? text, bool direct = true)
 if (verified.Code != 0)
     throw new InvalidOperationException("The conditional caller did not verify: " + verified.Output);
 RequireAssumedReport(caller, verified.Output);
-Console.WriteLine("PASS a caller verifies assuming the unproved contract and its report names the assumption");
+var managedVerified = Execute([.. cli, "verify", managedCaller, "--proof", Path.Combine(consumer, "CallerProof.lean"),
+    "--proof-root", consumer]);
+var managed = addOne.Replace("::AddOne(", "::Managed(", StringComparison.Ordinal);
+if (managedVerified.Code != 0 ||
+    !managedVerified.Output.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
+    !managedVerified.Output.Contains("Assumed without proof: " + managed, StringComparison.Ordinal))
+    throw new InvalidOperationException("The managed assumed caller did not verify assuming it: " + managedVerified.Output);
+Console.WriteLine("PASS callers of a native-backed and a managed assumption verify and their reports name it");
 
 var gates = Path.Combine(root, "gates.json");
 File.WriteAllText(gates, JsonSerializer.Serialize(new
@@ -343,3 +366,46 @@ Reject(Prove, "no managed IL body", export => export.Remove("assumption"));
 Reject(_ => { }, "disagree on whether it is assumed", export => export.Remove("assumption"));
 Console.WriteLine("PASS assumed statics, an assumption with a theorem, a certification that disagrees with its " +
     "pinned export and a proved native body reject on import");
+
+// A span of a primitive crosses the boundary as one span value: an assumed export over spans publishes its typed
+// signature, and a caller that passes spans binds the import slot, also where the export is generic over the
+// span's element.
+var spanSource = Path.Combine(producer, "SpanImportFixture.lean");
+File.Copy(At("Tests/ContractImports/SpanImportFixture.lean"), spanSource);
+var spanManifest = Path.Combine(root, "span-export.json");
+const string byteSpans = "System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Byte>";
+var spanSidecar = Path.Combine(root, "Spans", "AssumedFixture.Lib.leancil.contracts");
+Directory.CreateDirectory(Path.GetDirectoryName(spanSidecar)!);
+File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, assembly = dll, proofRoot = producer,
+    @interface = new[] { new { module = "SpanImportFixture", source = spanSource } },
+    exports = new object[]
+    {
+        new { method = $"AssumedFixture.Accelerators::Copy({byteSpans})",
+            contract = "SpanImportFixture.copy", assumption = "Copy copies its source span to its target span.",
+            profiles = new[] { new { profile = "scalar" } } },
+        new { method = "AssumedFixture.Accelerators::CopyGeneric(System.ReadOnlySpan`1<T>,System.Span`1<T>)",
+            typeArguments = new[] { "System.Byte" }, contract = "SpanImportFixture.copy",
+            assumption = "CopyGeneric copies its source span to its target span.",
+            profiles = new[] { new { profile = "scalar" } } }
+    }
+}));
+var spanExported = Execute([.. cli, "export-contracts", spanManifest, "--output", spanSidecar]);
+if (spanExported.Code != 0)
+    throw new InvalidOperationException("An assumed export over spans was not published: " + spanExported.Output);
+var spanContract = JsonNode.Parse(File.ReadAllText(spanSidecar))!.AsObject();
+var spanExports = spanContract["exports"]!.AsArray();
+bool SpanParameters(JsonNode export) => export["typedSignature"]!["parameters"]!.AsArray() is var parameters &&
+    parameters.Count == 2 && parameters.All(parameter => parameter!["kind"]!.GetValue<string>() == "span");
+if (spanExports.Count != 2 || !spanExports.All(export => SpanParameters(export!)))
+    throw new InvalidOperationException("The span parameters were not recorded as spans: " + spanContract);
+foreach (var entry in new[] { "CopyEntry", "CopyGenericEntry" })
+{
+    var spanCaller = Path.Combine(root, "SpanCallerArtifact-" + entry);
+    Run([.. cli, "extract", appDll, $"AssumedFixture.Application::{entry}({byteSpans})", spanCaller,
+        .. Import(spanSidecar, dll, spanContract["interfaceDigest"]!.GetValue<string>())]);
+    Run([.. cli, "check", spanCaller]);
+}
+Console.WriteLine("PASS assumed exports over spans, one generic over the element, publish span parameters and " +
+    "their callers bind the imports");
