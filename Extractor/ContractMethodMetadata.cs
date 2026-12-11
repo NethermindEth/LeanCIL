@@ -270,6 +270,8 @@ internal static class ContractMethodMetadata
         if (open.DeclaringType is TypeSpecification || open.DeclaringType.HasGenericParameters || open.HasThis || open.ExplicitThis ||
             (open.CallingConvention & ~MethodCallingConvention.Generic) != MethodCallingConvention.Default)
             throw new InvalidDataException("Unsupported typed contract declaring type or calling convention.");
+        OpenType(open.ReturnType);
+        foreach (ParameterDefinition parameter in open.Parameters) OpenType(parameter.ParameterType);
         MethodDefinition[] matches = selected.GetTypes().Where(type => type.FullName == open.DeclaringType.FullName)
             .SelectMany(type => type.Methods).Where(method => method.Name == open.Name &&
                 method.GenericParameters.Count == open.GenericParameters.Count && SameSignature(method, open)).ToArray();
@@ -284,12 +286,27 @@ internal static class ContractMethodMetadata
 
     static bool SameSignature(MethodDefinition definition, MethodReference reference)
     {
+        // An overload of the selected method whose signature this importer cannot express is not
+        // the selected method, so it must not reject the call.
+        if (definition.Parameters.Count != reference.Parameters.Count || !Expressible(definition)) return false;
         RejectModifiers(definition);
         return definition.HasThis == reference.HasThis && definition.ExplicitThis == reference.ExplicitThis &&
             definition.CallingConvention == reference.CallingConvention &&
             OpenType(definition.ReturnType) == OpenType(reference.ReturnType) &&
             definition.Parameters.Select(parameter => OpenType(parameter.ParameterType)).SequenceEqual(
                 reference.Parameters.Select(parameter => OpenType(parameter.ParameterType)), StringComparer.Ordinal);
+    }
+
+    static bool Expressible(MethodDefinition definition)
+    {
+        try
+        {
+            RejectModifiers(definition);
+            OpenType(definition.ReturnType);
+            foreach (ParameterDefinition parameter in definition.Parameters) OpenType(parameter.ParameterType);
+            return true;
+        }
+        catch (InvalidDataException) { return false; }
     }
 
     static string DefinitionKey(MethodDefinition definition, bool entry)
