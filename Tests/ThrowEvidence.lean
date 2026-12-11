@@ -452,8 +452,10 @@ theorem declared_object :
     catch of an unrelated class lets it leave the method. -/
 theorem declared_catch :
     let guarded := fun type : TypeExpr =>
-      ({ code := [.ldarg 0, .throw, .pop, .leave 4, .ldc_i4 7, .ret], locals := [],
-        returnsValue := true, handlers := [⟨0, 2, 2, 4, .catch type⟩] } : Method)
+      ({  code := [.ldarg 0, .throw, .pop, .leave 4, .ldc_i4 7, .ret]
+          locals := []
+          returnsValue := true
+          handlers := [⟨0, 2, 2, 4, .catch type⟩] } : Method)
     let run := fun type => (invoke [guarded type] 12 0 [.object (.address ⟨0, 0⟩)]
       (declaredMemory exceptionBases)).map Prod.snd
     run declaredClass = .ok [.scalar (.i32 7)] ∧
