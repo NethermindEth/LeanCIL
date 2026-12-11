@@ -167,8 +167,8 @@ open CIL.Safety
 def body : Method := { code := [], locals := [], returnsValue := false, environment }
 
 /-- Loading the span field through a struct reference reads the view kept at offset 0. -/
-theorem data_load_reads_the_slot (frame : Frame) (memory : Memory) (receiver : Reference)
-    (rest : List Value) :
+theorem data_load_reads_the_slot (frame : Safety.Frame) (memory : Safety.Memory)
+    (receiver : Safety.Reference) (rest : List Safety.Value) :
     step body (.ldfld dataField) 0 [] frame (.reference (.address receiver) :: rest) memory =
       (do let (after, values) ← loadSpanField 0 1 false
             (.reference (.address receiver) :: rest) memory
@@ -178,8 +178,8 @@ theorem data_load_reads_the_slot (frame : Frame) (memory : Memory) (receiver : R
 #print axioms data_load_reads_the_slot
 
 /-- Storing the span field through a struct reference keeps the view at offset 0. -/
-theorem data_store_keeps_the_view (frame : Frame) (memory : Memory) (view : SpanView)
-    (receiver : Reference) (rest : List Value) :
+theorem data_store_keeps_the_view (frame : Safety.Frame) (memory : Safety.Memory)
+    (view : Safety.SpanView) (receiver : Safety.Reference) (rest : List Safety.Value) :
     step body (.stfld dataField) 0 [] frame
         (.bufferSpan view :: .reference (.address receiver) :: rest) memory =
       (do let (after, values) ← storeSpanField 0 1 false
@@ -192,8 +192,8 @@ theorem data_store_keeps_the_view (frame : Frame) (memory : Memory) (view : Span
 
 -- A null receiver dereferences null, a read-only one is not written, and a view of another
 -- element width or a read-only view for a writable field is an ill-typed state.
-theorem span_field_faults (memory : Memory) (view : SpanView) (receiver : Reference)
-    (held : ManagedReference) (length : Nat) :
+theorem span_field_faults (memory : Safety.Memory) (view : Safety.SpanView)
+    (receiver : Safety.Reference) (held : Safety.ManagedReference) (length : Nat) :
     loadSpanField 0 1 false [.readOnlyReference .null] memory =
         .error (.memory .nullDereference .null 0) ∧
       storeSpanField 0 1 false [.bufferSpan view, .readOnlyReference (.address receiver)]
@@ -206,7 +206,8 @@ theorem span_field_faults (memory : Memory) (view : SpanView) (receiver : Refere
 #print axioms span_field_faults
 
 -- The model forms no address of a span field, and that fault is not definite.
-theorem data_address_faults (frame : Frame) (memory : Memory) (receiver : Reference) :
+theorem data_address_faults (frame : Safety.Frame) (memory : Safety.Memory)
+    (receiver : Safety.Reference) :
     step body (.ldflda dataField) 0 [] frame [.reference (.address receiver)] memory =
       .error (.unsupported "Span field address") ∧
     (ExecutionFault.unsupported "Span field address").definite = false := by
