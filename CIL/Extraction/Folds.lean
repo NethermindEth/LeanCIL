@@ -410,6 +410,7 @@ def interpolationFold : List RawInstruction → Option (List FoldRole)
     guard formatted
     return .interpolation true :: .interpolation false :: .interpolation false ::
       .interpolation false :: roles
+  | _ => none
 
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where

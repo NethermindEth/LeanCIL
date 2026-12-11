@@ -590,6 +590,7 @@ theorem Memory.Equivalent.endFinallyStep {m n : Memory} (same : m.Equivalent n)
 
 #print axioms Memory.Equivalent.endFinallyStep
 
+set_option maxHeartbeats 400000 in
 theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Value)
     (frame : Frame) (stack : List Value) :
@@ -616,12 +617,6 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        intro left right related
        obtain ⟨array, memory⟩ := left
        obtain ⟨otherArray, otherMemory⟩ := right
-       obtain ⟨rfl, equivalent⟩ := related
-       exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind same.newString
-       intro left right related
-       obtain ⟨object, memory⟩ := left
-       obtain ⟨otherObject, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
     | (apply ResultEquivalent.bind (same.allocateObject _ _)
@@ -735,6 +730,12 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
+       exact .ok (.next equivalent _ _ _))
+    | (with_reducible apply ResultEquivalent.bind same.newString
+       intro left right related
+       obtain ⟨object, memory⟩ := left
+       obtain ⟨otherObject, otherMemory⟩ := right
+       obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
     | split
   all_goals
