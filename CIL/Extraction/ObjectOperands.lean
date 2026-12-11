@@ -29,6 +29,9 @@ private def addressedType (parameter localAt : Nat → Option TypeExpr)
 /-- The type of the span home loaded or addressed immediately before a span copy. -/
 private def spanCopySource (parameter localAt : Nat → Option TypeExpr)
     (previous : RawInstruction) : Option TypeExpr := do
+  if previous.opcode == 0x7c then
+    let .field _ _ type _ false := previous.operand | none
+    return type
   match argumentOperation previous with
   | some (.load index) =>
     let .byref type ← parameter index | none

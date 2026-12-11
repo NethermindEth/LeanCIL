@@ -6,6 +6,8 @@ import CIL.Safety.BufferContents
 namespace Tests.MemorySpanWriteContracts
 open CIL CIL.Safety
 
+attribute [local cil_guard] spanFieldOperands spanFieldOperand
+
 /-- A writable sequence, selected index and replacement element. -/
 structure WriteInput where
   base : Reference

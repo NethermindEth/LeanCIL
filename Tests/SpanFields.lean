@@ -42,6 +42,21 @@ private def environment : LayoutEnvironment := {
 /-- The extractor's layout table for `Holder` is the one `computeLayouts` derives. -/
 example : LayoutsValid [holder] environment.layouts .scalar := by decide
 
+/-- An outer aggregate cannot copy a nested span slot as ordinary bytes. -/
+theorem rejects_nested_span_holder :
+    computeLayouts [holder, { holder with
+      identity := "Tests::Outer"
+      fields := [{ type := .aggregate 0 }] }] .scalar = none := by decide
+#print axioms rejects_nested_span_holder
+
+/-- Explicit overlap cannot overlay an integer with a reserved span slot. -/
+theorem rejects_explicit_span_field :
+    computeLayouts [{ holder with
+      explicit := true, declaredSize := 16
+      fields := [{ type := .span 1 false, offset := some 0 },
+        { type := .signed32, offset := some 0 }] }] .scalar = none := by decide
+#print axioms rejects_explicit_span_field
+
 /-- `Holder.Buffer`. -/
 private def buffer : FieldRef :=
   { owner := .aggregate "Tests::Holder" 0, index := 0, type := byteSpan, name := name!"Buffer" }
@@ -130,5 +145,11 @@ theorem keeps_own_buffer :
     (invoke [ownBuffer] 16 0 [] memory).map Prod.snd = .ok [.scalar (.i32 2)] := by
   decide +kernel
 #print axioms keeps_own_buffer
+
+/-- A view produced by CreateSpan can be stored in a read-only field and loaded again. -/
+theorem stores_static_span :
+    (invoke [keeps] 16 0 [.span (.address ⟨0, 0⟩) 5] memory).map Prod.snd =
+      .ok [.scalar (.i32 5)] := by decide +kernel
+#print axioms stores_static_span
 
 end Tests.SpanFields

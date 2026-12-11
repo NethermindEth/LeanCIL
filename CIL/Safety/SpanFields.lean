@@ -196,6 +196,11 @@ def storeSpanFieldValue (offset width : Nat) (writable : Bool) (stack : List Val
     if view.width != width || view.writable != writable then .error .invalidState else
       let field ← spanFieldAddress memory receiver offset
       return (← checkedAt (.address field) spanFieldSize (storeSpanField memory field view), rest)
+  | .span reference length :: .reference (.address receiver) :: rest =>
+    if writable then .error .invalidState else
+      let field ← spanFieldAddress memory receiver offset
+      let view : SpanView := ⟨reference, length, width, false⟩
+      return (← checkedAt (.address field) spanFieldSize (storeSpanField memory field view), rest)
   | _ :: .readOnlyReference reference :: _ =>
     .error (.memory .unwritable reference spanFieldSize)
   | _ :: .reference .null :: _ => .error (.memory .nullDereference .null 0)

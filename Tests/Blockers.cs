@@ -130,8 +130,19 @@ public readonly ref struct State<T> where T : unmanaged
     public T First() => Digits[0];
 }
 
+public ref struct SpanHolder
+{
+    public System.ReadOnlySpan<int> Digits;
+}
+
 public static class SpanFields
 {
+    public static System.ReadOnlySpan<int> CopyField(ref SpanHolder holder)
+    {
+        ref System.ReadOnlySpan<int> digits = ref holder.Digits;
+        return digits;
+    }
+
     public static byte ReadAfterWrite(byte[] digits, byte replacement)
     {
         var state = new DigitState(digits, 1, digits.Length - 1, 0);
@@ -190,6 +201,11 @@ if (!spanLean.Contains("#[⟨layout0, 8, [⟨0, 1, false⟩]⟩]", StringCompari
 {
     throw new InvalidOperationException("The span field must be a reserved slot of its owner's home.");
 }
+
+// Returning the field through a ref local emits ldflda followed by ldobj of the same span type.
+var copyField = Path.Combine(directory, "span-field-copy");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
+Run(["dotnet", ExtractorPath, "check", copyField]);
 
 // Each closed instantiation of a generic owner is its own blocker.
 bool Reaches(int entry, string owner) => spanEntries[entry].GetProperty("blockers").EnumerateArray()

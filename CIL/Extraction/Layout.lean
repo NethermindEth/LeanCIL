@@ -230,6 +230,7 @@ private def fieldStorage (previous : Nat → Option ComputedLayout) (architectur
   | .vector256 _ => some (32, if architecture == .arm64 then 16 else 32, false)
   | .aggregate index => do
     let child ← previous index
+    guard child.spans.isEmpty
     return (child.layout.size, child.alignment, true)
   | .span .. => some (16, 8, false)
 
@@ -749,9 +750,9 @@ def genericLayoutValid (table : LayoutTable) (layout : RawLayout) : Bool :=
 /-- A heap-storable struct cannot contain a byref-like struct or a span field, even with no
     reference fields. -/
 def byRefLikeFieldsValid (table : LayoutTable) (layout : RawLayout) : Bool :=
-  layout.byRefLike || layout.fields.all (fun field => match field.type with
-    | .aggregate index => (table.entry index).any (fun child => !child.byRefLike)
-    | .span .. => false
+  layout.fields.all (fun field => match field.type with
+    | .aggregate index => layout.byRefLike || (table.entry index).any (fun child => !child.byRefLike)
+    | .span .. => layout.byRefLike && !layout.explicit
     | _ => true)
 
 /-- Reject forward references and cycles by computing strictly in metadata-table order. -/

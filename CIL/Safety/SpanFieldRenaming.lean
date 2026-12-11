@@ -361,6 +361,25 @@ theorem Memory.Renamed.storeSpanFieldValueResult {indices : LocalIndexMap}
         (.address field) spanFieldSize).bind
       intro left right memories
       exact .ok ⟨memories, rfl⟩
+  · rename_i reference length receiver rest
+    cases writable with
+    | true => cases observable
+    | false =>
+      let view : SpanView := ⟨reference, length, width, false⟩
+      have viewBound : reference.Below mapping.sourceLimit := bounds _ List.mem_cons_self
+      have receiverBound : receiver.allocation < mapping.sourceLimit :=
+        bounds _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference,
+        spanFieldAddress, Bool.false_eq_true, ite_false]
+      apply (related.checkedAdd receiver receiverBound 1 (BitVec.ofNat 64 offset) _
+        0).bindWithSuccess
+      intro field otherField found same
+      subst otherField
+      have fieldBound := spanFieldAddress_below related formed found
+      apply ((related.storeSpanField field fieldBound view viewBound).checkedAt
+        (.address field) spanFieldSize).bind
+      intro left right memories
+      exact .ok ⟨memories, rfl⟩
   all_goals cases observable
 #print axioms Memory.Renamed.storeSpanFieldValueResult
 
