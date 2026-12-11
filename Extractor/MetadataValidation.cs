@@ -525,6 +525,18 @@ internal static class MetadataValidation
                     local.VariableType.FullName);
     }
 
+    // An interpolated string handler local holds an object slot that only a folded interpolation's ldloca names.
+    static void HandlerLocal(MethodDefinition method, VariableDefinition local)
+    {
+        var folded = Interpolations.Analyze(method).Folded;
+        foreach (Instruction instruction in method.Body.Instructions)
+            if (!folded.Contains(instruction) && instruction.OpCode.Code is Code.Ldloc_0 or Code.Ldloc_1 or
+                Code.Ldloc_2 or Code.Ldloc_3 or Code.Ldloc_S or Code.Ldloc or Code.Stloc_0 or Code.Stloc_1 or
+                Code.Stloc_2 or Code.Stloc_3 or Code.Stloc_S or Code.Stloc or Code.Ldloca_S or Code.Ldloca &&
+                FeatureConstants.Local(instruction) == local.Index)
+                throw Interpolations.LocalRefusal(instruction);
+    }
+
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
 
     const string OpenGenericMethod = "Unsupported method metadata: open generic method";
@@ -741,7 +753,8 @@ internal static class MetadataValidation
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
-                    if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
+                    if (Interpolations.IsHandler(local.VariableType)) HandlerLocal(method, local);
+                    else if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.
@@ -940,7 +953,8 @@ internal static class MetadataValidation
                     continue;
                 }
                 if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Ldftn or Code.Ldvirtftn) || instruction.Operand is not MethodReference reference ||
-                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction))
+                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction) ||
+                    Interpolations.Analyze(method).Folded.Contains(instruction))
                     continue;
                 if (typeTests!.Operands.Contains(instruction) || typeTests.Results.ContainsKey(instruction))
                 {

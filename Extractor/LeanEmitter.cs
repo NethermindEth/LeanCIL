@@ -62,7 +62,9 @@ internal static class LeanEmitter
             return type is ArrayType ? new LocalKind.MethodTable(new(pointer))
                 : new LocalKind.MethodPointer(new(pointer));
         if (type is ByReferenceType or PointerType) return new LocalKind.Reference();
-        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type)) return new LocalKind.Object();
+        // An interpolated string handler local holds a null object slot that only folded instructions name.
+        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type) || Interpolations.IsHandler(type))
+            return new LocalKind.Object();
         if (Arrays.Of(type, architecture) is { } element) return new LocalKind.Array(element);
         if (Spans.Width(type, architecture) is { } width) return new LocalKind.Span(width, Spans.Writable(type));
         if (MetadataValidation.IsAggregate(type, module) || layouts?.IsImported(type) == true)

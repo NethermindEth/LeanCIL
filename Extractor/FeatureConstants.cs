@@ -83,6 +83,15 @@ internal sealed class FeatureConstants
         return value;
     }
 
+    /// <summary>A folded interpolated string handler instruction: a nop keeps the stack, a pop at
+    /// <paramref name="consumed"/> drops a formatted value, and the fresh string at <paramref name="result"/> pushes an
+    /// unknown value.</summary>
+    internal void Interpolated(bool consumed, bool result)
+    {
+        if (consumed) Pop();
+        if (result) _stack.Add(null);
+    }
+
     internal void Step(Instruction instruction, MethodDefinition method, FeatureProfile profile, HashSet<int> addressed,
         bool? typeTest = null, bool? constantCall = null)
     {
