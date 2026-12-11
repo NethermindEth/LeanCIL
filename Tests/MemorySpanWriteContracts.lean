@@ -41,7 +41,7 @@ theorem write_holds : writeContract.Holds Extracted.program 2 := by
   have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 4 input.index.toNat) := by
     unfold SpanView.element
-    rw [valid]
+    rw [SpanView.validate_enterActivation, valid]
     simpa [WriteInput.view, bound, Reference.element, Nat.mul_comm,
       Bind.bind, Except.bind] using formed
   have item (rest : List Safety.Value) :
@@ -53,7 +53,8 @@ theorem write_holds : writeContract.Holds Extracted.program 2 := by
     simp [bound, element, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure, unspecifiedOperands, MemoryOp.argumentCount,
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
-  have entered : enterFrame Extracted.method2 (writeContract.args input) memory =
+  have entered : enterFrame Extracted.method2
+      [.bufferSpan input.view, .scalar (.i32 input.index), .scalar (.i32 input.replacement)] memory =
       .ok (⟨memory.nextIdentity, [.span 4 true (some input.view)], [], 0, []⟩, memory.enterActivation) := by
     have checked := valid
     dsimp only [WriteInput.view] at checked
@@ -65,10 +66,11 @@ theorem write_holds : writeContract.Holds Extracted.program 2 := by
   cil_supply_fuel
   dsimp only [writeContract]
   simp only [Safety.invoke_eq, Extracted.program_method2]
-  simp [writeContract, checkedValue, numericValue, valid, checkedAt, Except.mapError,
-    Bind.bind, Except.bind, Pure.pure, Except.pure] at entered ⊢
-  rw [entered]
-  cil_checked_steps [WriteInput.view, loadLocal, valid, item, formed, written, referenceAt]
+  simp [checkedValue, numericValue, valid, entered, checkedAt, Except.mapError,
+    Bind.bind, Except.bind, Pure.pure, Except.pure, List.mapM_cons, List.mapM_nil]
+  have spanHome := loadLocal_span memory.enterActivation input.view 4 true valid rfl rfl
+  cil_checked_steps [WriteInput.view, spanHome, valid, element, bound, item, formed, written,
+    referenceAt]
 
 #print axioms write_holds
 /-- A logical sequence and the index and value selected by a caller. -/
@@ -102,7 +104,7 @@ theorem read_holds : readContract.Holds Extracted.program 1 := by
   have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 4 input.index.toNat) := by
     unfold SpanView.element
-    rw [valid]
+    rw [SpanView.validate_enterActivation, valid]
     simpa [ReadInput.view, bound, Reference.element, Nat.mul_comm,
       Bind.bind, Except.bind] using formed
   have scalar := Contents.load contents.enterActivation (by decide : ScalarWidth 4) selected
@@ -177,7 +179,8 @@ theorem slice_write_composes (program : Program)
   rintro updated values ⟨confined, result, rfl, contents⟩
   have validUpdated : input.view.validate updated = .ok () := by
     simpa only [SpanView.validate, WriteInput.view, liveAllocation,
-      confined.allocations _ (Nat.lt_trans backingAllocation (Nat.lt_succ_self _))] using valid
+      confined.allocations _ (Nat.lt_trans backingAllocation (Nat.lt_succ_self _))] using
+        (show input.view.validate memory.enterActivation = .ok () from valid)
   let readInput : ReadInput := ⟨input.base,
     input.values.set input.index.toNat input.replacement, input.index, input.replacement⟩
   have readView : readInput.view = input.view.asReadOnly := by

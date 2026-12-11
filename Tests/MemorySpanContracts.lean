@@ -38,7 +38,7 @@ theorem read_holds : readContract.Holds Extracted.program 1 := by
   have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 4 input.index.toNat) := by
     unfold SpanView.element
-    rw [valid]
+    rw [SpanView.validate_enterActivation, valid]
     simpa [ReadInput.view, bound, Reference.element, Nat.mul_comm,
       Bind.bind, Except.bind] using formed
   have scalar := Contents.load contents.enterActivation (by decide : ScalarWidth 4) selected
