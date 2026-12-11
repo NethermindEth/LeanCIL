@@ -253,6 +253,8 @@ dsimproc [cil_step, cil_guard] reduceArgumentCount (CIL.Extraction.MethodRef.arg
     (CIL.MemoryOp.spanReinterpret source target writable).argumentCount = 1 := rfl
 @[cil_guard] theorem guard_count_spanCopy (width : Nat) (tryCopy : Bool) :
     (CIL.MemoryOp.spanCopy width tryCopy).argumentCount = 2 := rfl
+@[cil_guard] theorem guard_count_spanEqual (width : Nat) :
+    (CIL.MemoryOp.spanEqual width).argumentCount = 2 := rfl
 @[cil_guard] theorem guard_count_spanClear (width : Nat) :
     (CIL.MemoryOp.spanFill width true).argumentCount = 1 := rfl
 @[cil_guard] theorem guard_count_spanFill (width : Nat) :

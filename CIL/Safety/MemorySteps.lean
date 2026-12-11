@@ -19,7 +19,7 @@ private theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (a b : Executio
 /-- Closes one memory step equation through `step` and both memory dispatchers. Both
     dispatchers check the same operands, so a decided guard leaves one arm and no `if`. -/
 local macro "memory_step_proof" : tactic => `(tactic| (
-  simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction,
+  simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction, spanEqualInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
     vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
     observerCount, viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,

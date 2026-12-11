@@ -71,6 +71,9 @@ public static class Bits
     public static int Leading64(ulong value) => BitOperations.LeadingZeroCount(value);
     public static int Trailing32(uint value) => BitOperations.TrailingZeroCount(value);
     public static int Trailing64(ulong value) => BitOperations.TrailingZeroCount(value);
+    public static int TrailingSigned32(int value) => BitOperations.TrailingZeroCount(value);
+    public static int TrailingSigned64(long value) => BitOperations.TrailingZeroCount(value);
+    public static int TrailingSignedNative(nint value) => BitOperations.TrailingZeroCount(value);
 
     public static short ReverseI16(short value) => BinaryPrimitives.ReverseEndianness(value);
     public static ushort ReverseU16(ushort value) => BinaryPrimitives.ReverseEndianness(value);

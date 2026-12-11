@@ -1047,6 +1047,7 @@ partial class Program
                                 ImportPremise(extraction), replayTargets: replay);
                         }
                         catch (InvalidOperationException error)
+                            when (!ProcessInitFailures.IsFailureMessage(error.Message))
                         {
                             jointReplayRejected = error.Message.Contains(
                                 "while replaying declaration", StringComparison.Ordinal);
@@ -1330,7 +1331,7 @@ internal static partial class LeanOutput
     // A Lake log entry or a Lean message that starts at a source position.
     [GeneratedRegex(@"^(?:(?:error|warning|info|trace): (?<location>.+?\.lean:\d+:\d+): |" +
         @"(?<location>.+?\.lean:\d+:\d+): (?:error|warning|info)(?:\([^)]*\))?: )")]
-    private static partial Regex Located { get; }
+    internal static partial Regex Located { get; }
 
     [GeneratedRegex(@"^(?:error|warning|info|trace): ")]
     private static partial Regex Entry { get; }
