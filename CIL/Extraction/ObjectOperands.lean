@@ -59,9 +59,9 @@ private def namedLocal : Instruction → Option Nat
   | _ => none
 
 /-- The live opcode and type pairs in instruction order, after checking span copies, resets and
-    constructor calls. An interpolated string handler local is named only by the `ldloca`s of a
-    folded interpolation, which emit `nop` or `pop`: its object slot never stands for the
-    handler. -/
+    constructor calls. No emitted instruction names an interpolated string handler local: only the
+    `ldloca`s of a folded interpolation address it, and they emit `nop` or `pop`, so its object
+    slot never stands for the handler. -/
 def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
     Option (List (Nat × TypeExpr)) := do
   let targets := Std.TreeSet.ofList (branchTargets raw.code) compare
@@ -76,9 +76,6 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
   for (current, live, emitted) in raw.code.zip (reachable.zip method.code) do
     if live then
       if (namedLocal emitted).bind locals.get? == some interpolationHandler then return ← none
-      if (current.opcode == 18 || current.opcode == 65037) && (emitted matches .nop | .pop) then
-        unless (encodedLocal current).bind locals.get? == some interpolationHandler do
-          return ← none
     if live && current.opcode == 40 then
       if let .call site := current.operand then
         if site.name == ".ctor" && spanLocal site.declaringType then
