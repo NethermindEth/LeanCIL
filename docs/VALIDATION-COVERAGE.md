@@ -865,12 +865,14 @@ These fixtures cover constrained and constant calls, all in the `dispatch` suite
   a chain, a body for a base abstract slot, the receiver's own override over all), diamond,
   re-abstraction and incomplete-closure rejection, a forged less specific target, a struct
   implementing another pin's interface and catalog entries outside their pin.
-- `Tests/ConstantCalls.lean` checks that constant and computed flag getters prune only the block
-  their word rules out, and rejects a swapped getter, a forged word, non-constant bodies and a
-  callee certificate claiming a word its body does not compute.
+- `Tests/ConstantCalls.lean` checks that constant and computed flag getters, and a gate taking an
+  argument, prune only the block their word rules out, and rejects a swapped getter, a forged
+  word, a call that leaves its argument, non-constant bodies and a callee certificate claiming a
+  word its body does not compute.
 - `Tests/ConstrainedCalls.cs` proves the pruned `ConstantFlags` and `ComputedFlags` entry points
-  (conjunction, negation, a getter chain, generic type tests and derived-interface bodies) against
-  the runtime, keeps a static-field getter live, rejects live, swapped and untracked flags, forged
+  (conjunction, negation, a getter chain, generic type tests, derived-interface bodies and a gate
+  taking an argument) against the runtime, keeps a static-field getter and an argument-dependent
+  gate live, rejects live, swapped and untracked flags, forged
   caller and callee certificates and a recursive getter pair, and prunes a getter computing false.
 - `Tests/ConstrainedCalls.cs` also proves, against the runtime, compiled most specific bodies
   (`MostSpecificBodies`, the derived generic `SpendRefunding` and derived flag getters in
