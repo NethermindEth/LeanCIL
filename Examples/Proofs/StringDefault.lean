@@ -27,7 +27,8 @@ theorem null_is_none (memory : Memory) (literal : Reference)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
       .ok (memory.enterActivation, [.object (.address literal)]) := by
-  cil_checked_steps [literalObject_of_lookup bound, formed]
+  have entered : memory.enterActivation.literals.lookup _ = some literal := bound
+  cil_checked_steps [literalObject_of_lookup entered, formed]
 
 #print axioms null_is_none
 
@@ -50,8 +51,9 @@ theorem correctness (memory : Memory) (label : ManagedReference) (literal : Refe
 theorem unbound_unsupported (memory : Memory) (unbound : memory.literals.lookup "none" = none) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
       .error ⟨0, 4, .unsupported "String literal is not bound by the caller"⟩ := by
-  have missing : literalObject memory "none" =
+  have missing : literalObject memory.enterActivation "none" =
       .error (.unsupported "String literal is not bound by the caller") := by
+    change literalObject memory _ = _
     simp only [literalObject, unbound]
   cil_checked_steps [missing]
 

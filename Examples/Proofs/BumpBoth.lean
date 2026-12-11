@@ -33,10 +33,12 @@ def bumpContract : MethodContract (Reference × W64) where
 theorem bump_holds : bumpContract.Holds Extracted.program bump := by
   rintro ⟨account, amount⟩ memory owned
   dsimp only [bumpContract] at owned
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
   obtain ⟨after, written, framed, held⟩ :=
-    owned.store (Account.Balance.of memory account + amount)
-  refine MethodContract.Holds.intro after [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [written]
+    entered.1.store (Account.Balance.of memory account + amount)
+  refine MethodContract.Holds.intro after [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [written, entered.2]
 
 #print axioms bump_holds
 
@@ -61,18 +63,22 @@ def bumpBothContract : MethodContract (Reference × Reference × W64) where
 theorem bumpBoth_holds (holds : bumpContract.Holds Extracted.program bump) :
     bumpBothContract.Holds Extracted.program bumpBoth := by
   rintro ⟨first, second, amount⟩ memory ⟨firstOwned, secondOwned⟩
-  cil_contract_steps [holds, bumpContract, firstOwned]
+  have firstEntry := firstOwned.frame (Confined.enterActivation [] memory) (by simp)
+  have secondEntry := secondOwned.frame (Confined.enterActivation [] memory) (by simp)
+  cil_contract_steps [holds, bumpContract, firstEntry.1]
     with middle values firstCall
   obtain ⟨rfl, firstHeld⟩ := firstCall.post
   have firstFramed := firstCall.framed
-  have secondHeld := secondOwned.across firstOwned.live firstFramed firstHeld
+  rw [firstEntry.2] at firstHeld
+  have secondHeld := secondEntry.1.across firstEntry.1.live firstFramed firstHeld
   cil_contract_steps [holds, bumpContract, secondHeld.1]
     with final values secondCall
   obtain ⟨rfl, secondFinal⟩ := secondCall.post
   have secondFramed := secondCall.framed
   dsimp only [bumpContract] at firstFramed secondFramed
   refine MethodContract.Holds.returns
-    ((firstFramed.widen (by simp)).trans (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
+    (((Confined.enterActivation _ memory).trans (firstFramed.widen (by simp))).trans
+      (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
   split
   · rename_i same
     subst same
@@ -80,7 +86,7 @@ theorem bumpBoth_holds (holds : bumpContract.Holds Extracted.program bump) :
   · rename_i distinct
     have firstFinal := firstHeld.1.across secondHeld.1.live secondFramed secondFinal
     simp only [Ne.symm distinct, ite_false, firstHeld.2] at firstFinal
-    simp only [distinct, ite_false, secondHeld.2] at secondFinal
+    simp only [distinct, ite_false, secondHeld.2, secondEntry.2] at secondFinal
     exact ⟨firstFinal, secondFinal⟩
 
 #print axioms bumpBoth_holds

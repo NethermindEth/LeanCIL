@@ -18,7 +18,8 @@ theorem correctness (memory : CIL.Safety.Memory) (literal : Reference)
     (bound : memory.literals.lookup "x" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
-  cil_checked_steps [literalObject_of_lookup bound, formed]
+  have entered : memory.enterActivation.literals.lookup _ = some literal := bound
+  cil_checked_steps [literalObject_of_lookup entered, formed]
 
 #print axioms correctness
 
@@ -27,8 +28,9 @@ theorem unbound_unsupported (memory : CIL.Safety.Memory)
     (unbound : memory.literals.lookup "x" = none) :
     ∃ fuel, invoke Extracted.program fuel 0 [] memory =
       .error ⟨0, 0, .unsupported "String literal is not bound by the caller"⟩ := by
-  have missing : literalObject memory "x" =
+  have missing : literalObject memory.enterActivation "x" =
       .error (.unsupported "String literal is not bound by the caller") := by
+    change literalObject memory _ = _
     simp only [literalObject, unbound]
   cil_checked_steps [missing]
 

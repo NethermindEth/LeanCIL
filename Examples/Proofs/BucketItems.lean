@@ -34,8 +34,12 @@ theorem correctness (memory : Memory) (bucket items target : Reference) (length 
     (live : LiveObject memory target) :
     ∃ fuel, invoke Extracted.program fuel first [.object (.address bucket)] memory =
       .ok (memory.enterActivation, [.object (.address target)]) := by
-  have loaded := element.facts held live
-  cil_checked_steps [readable.facts array element.object, loaded.1, loaded.2]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredElement := element.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  have loaded := enteredElement.1.facts (enteredElement.2.trans held) enteredLive
+  cil_checked_steps [entered.1.facts (entered.2.trans array) enteredElement.1.object,
+    loaded.1, loaded.2]
 
 #print axioms correctness
 
@@ -46,7 +50,8 @@ theorem null_items (memory : Memory) (bucket : Reference)
     (array : Bucket.Items.of memory bucket = .null) :
     ∃ fuel, invoke Extracted.program fuel first [.object (.address bucket)] memory =
       .error ⟨first, 3, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_null array]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans array)]
 
 #print axioms null_items
 
@@ -57,8 +62,10 @@ theorem empty_items (memory : Memory) (bucket items : Reference)
     (live : ReferenceArray.Live memory items nodeType 0) :
     ∃ fuel, invoke Extracted.program fuel first [.object (.address bucket)] memory =
       .error ⟨first, 3, .thrown .indexOutOfRange⟩ := by
-  cil_checked_steps [readable.facts array live.object,
-    live.slot_outside (index := 0) (Nat.le_refl _)]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  cil_checked_steps [entered.1.facts (entered.2.trans array) enteredLive.object,
+    enteredLive.slot_outside (index := 0) (Nat.le_refl _)]
 
 #print axioms empty_items
 

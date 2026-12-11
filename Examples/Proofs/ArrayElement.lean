@@ -31,7 +31,9 @@ theorem correctness (memory : Memory) (nodes target : Reference) (length : Nat)
     ∃ fuel, invoke Extracted.program fuel elementAt
         [.object (.address nodes), .scalar (.i32 index)] memory =
       .ok (memory.enterActivation, [.object (.address target)]) := by
-  have loaded := readable.facts held live
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  have loaded := entered.1.facts (entered.2.trans held) enteredLive
   cil_checked_steps [loaded.1, loaded.2]
 
 #print axioms correctness
@@ -43,7 +45,8 @@ theorem returns_null (memory : Memory) (nodes : Reference) (length : Nat) (index
     ∃ fuel, invoke Extracted.program fuel elementAt
         [.object (.address nodes), .scalar (.i32 index)] memory =
       .ok (memory.enterActivation, [.object .null]) := by
-  have loaded := readable.facts_null held
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have loaded := entered.1.facts_null (entered.2.trans held)
   cil_checked_steps [loaded.1, loaded.2]
 
 #print axioms returns_null
@@ -56,7 +59,7 @@ theorem index_out_of_range (memory : Memory) (nodes : Reference) (length : Nat)
     ∃ fuel, invoke Extracted.program fuel elementAt
         [.object (.address nodes), .scalar (.i32 index)] memory =
       .error ⟨elementAt, 2, .thrown .indexOutOfRange⟩ := by
-  have past := live.slot_outside outside
+  have past := (live.after_confined (Confined.enterActivation [] memory)).slot_outside outside
   cil_checked_steps [past]
 
 #print axioms index_out_of_range

@@ -25,8 +25,11 @@ theorem correctness (memory : Memory) (tiles pairs : Reference) (length : Nat)
     (whole : WholeArray memory Tiles.Pairs.elementType pairs length) :
     ∃ fuel, invoke Extracted.program fuel pairCount [.object (.address tiles)] memory =
       .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
-  obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
-  cil_checked_steps [formed, located, loaded, whole.valid]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredWhole := whole.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨formed, located, loaded⟩ := entered.1.facts (entered.2.trans held) enteredWhole
+    (by decide)
+  cil_checked_steps [formed, located, loaded, enteredWhole.valid, whole.valid]
 
 #print axioms correctness
 
@@ -36,7 +39,8 @@ theorem null_pairs (memory : Memory) (tiles : Reference)
     (held : Tiles.Pairs.of memory tiles = .null) :
     ∃ fuel, invoke Extracted.program fuel pairCount [.object (.address tiles)] memory =
       .error ⟨pairCount, 2, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_null held rfl]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans held) rfl]
 
 #print axioms null_pairs
 

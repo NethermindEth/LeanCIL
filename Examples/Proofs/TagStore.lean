@@ -41,11 +41,14 @@ theorem correctness (memory : Memory) (tags tagged text : Reference) (length : N
       ReferenceArray.Holds final tags textType length index.toNat (.address text) := by
   have storable := ReferenceArray.storableIn_of_lineage (element := textType) found kind rfl
     rfl (List.mem_cons_self ..)
-  obtain ⟨located, checked, stored, framed, holds⟩ := owned.store live storable
+  have enteredOwned := (owned.frame (Confined.enterActivation [] memory) (by simp)).1
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨located, checked, stored, framed, holds⟩ := enteredOwned.store enteredLive storable
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨_, ?_, framed, holds⟩
-  cil_checked_steps [readable.facts held live, located, checked, stored]
+  refine ⟨_, ?_, (Confined.enterActivation _ _).trans framed, holds⟩
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.facts (entered.2.trans held) enteredLive, located, checked, stored]
 
 #print axioms correctness
 
@@ -58,11 +61,13 @@ theorem stores_null (memory : Memory) (tags tagged : Reference) (length : Nat)
         [.object (.address tags), .scalar (.i32 index), .object (.address tagged)] memory =
         .ok (final, []) ∧
       ReferenceArray.Holds final tags textType length index.toNat .null := by
-  obtain ⟨located, checked, stored, -, holds⟩ := owned.store_null
+  have enteredOwned := (owned.frame (Confined.enterActivation [] memory) (by simp)).1
+  obtain ⟨located, checked, stored, -, holds⟩ := enteredOwned.store_null
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨_, ?_, holds⟩
-  cil_checked_steps [readable.load_null held, located, checked, stored]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans held), located, checked, stored]
 
 #print axioms stores_null
 
@@ -75,7 +80,11 @@ theorem index_out_of_range (memory : Memory) (tags tagged : Reference) (length :
     ∃ fuel, invoke Extracted.program fuel put
         [.object (.address tags), .scalar (.i32 index), .object (.address tagged)] memory =
       .error ⟨put, 4, .thrown .indexOutOfRange⟩ := by
-  cil_checked_steps [readable.load_forms forms, live.slot_outside outside]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredForms : Tagged.Tag.Forms memory.enterActivation tagged := by
+    simpa only [ReferenceField.Forms, entered.2, formObject_enterActivation] using forms
+  cil_checked_steps [entered.1.load_forms enteredForms,
+    (live.after_confined (Confined.enterActivation [] memory)).slot_outside outside]
 
 #print axioms index_out_of_range
 
@@ -85,7 +94,10 @@ theorem null_array (memory : Memory) (tagged : Reference) (index : BitVec 32)
     ∃ fuel, invoke Extracted.program fuel put
         [.object .null, .scalar (.i32 index), .object (.address tagged)] memory =
       .error ⟨put, 4, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_forms forms]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredForms : Tagged.Tag.Forms memory.enterActivation tagged := by
+    simpa only [ReferenceField.Forms, entered.2, formObject_enterActivation] using forms
+  cil_checked_steps [entered.1.load_forms enteredForms]
 
 #print axioms null_array
 
