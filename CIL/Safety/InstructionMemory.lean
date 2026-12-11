@@ -1542,6 +1542,59 @@ def storeValueField (offset width : Nat) (stack : List Value) (m : Memory) :
   | _, .scalar _ :: .reference .null :: _ => .error (.memory .nullDereference .null 0)
   | _, _ => .error (.unsupported "Not a memory instruction")
 
+/-- The view a span field at `field` keeps over elements of `width` bytes: the reference in the
+    memory slot at `field` and the `int32` length in the four bytes after it, checked against the
+    current memory, so a view over expired storage faults rather than escapes its lifetime. -/
+def loadSpanSlot (memory : Memory) (field : Reference) (width : Nat) (writable : Bool) :
+    ExecutionResult SpanView := do
+  let _ ← checkedAt (.address field) objectFieldSlot
+    (access memory field objectFieldSlot ordinaryAccessAlignment false)
+  let length ← checkedAt (.address field) 0
+    (add memory field 1 (BitVec.ofNat 64 objectFieldSlot))
+  let .i32 bits ← loadValue memory (.address length) 4 | .error .invalidState
+  let view : SpanView := ⟨memory.slots field.allocation field.offset, bits.toNat, width, writable⟩
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  return view
+
+/-- Stores `view` into the span field at `field`: its length into the four bytes after the
+    field's slot, then its reference into the slot. The view must still be valid. -/
+def storeSpanSlot (memory : Memory) (field : Reference) (view : SpanView) :
+    ExecutionResult Memory := do
+  let _ ← checkedAt (.address field) objectFieldSlot
+    (access memory field objectFieldSlot ordinaryAccessAlignment true)
+  let length ← checkedAt (.address field) 0
+    (add memory field 1 (BitVec.ofNat 64 objectFieldSlot))
+  let written ← checkedAt (.address length) 4
+    (write memory length (numberBytes view.length 4) ordinaryAccessAlignment)
+  let _ ← checkedAt view.reference 0 (view.validate written)
+  return setSlot written field view.reference
+
+/-- `ldfld` of a span field at byte `offset` of a byref-like struct through a reference to the
+    struct: the view the field keeps, writable for `Span<T>` even through a read-only receiver. -/
+def loadSpanField (offset width : Nat) (writable : Bool) (stack : List Value) (m : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  match stack with
+  | .reference (.address r) :: rest
+  | .readOnlyReference (.address r) :: rest =>
+    let field ← checkedAt (.address r) 0 (add m r 1 (BitVec.ofNat 64 offset))
+    return (m, .bufferSpan (← loadSpanSlot m field width writable) :: rest)
+  | .reference .null :: _ | .readOnlyReference .null :: _ =>
+    .error (.memory .nullDereference .null 0)
+  | _ => .error (.unsupported "Not a memory instruction")
+
+/-- `stfld` of a span field through a writable reference to the struct. The stored view must be
+    over elements of the field's width, and writable when the field is a `Span<T>`. -/
+def storeSpanField (offset width : Nat) (writable : Bool) (stack : List Value) (m : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  match stack with
+  | .bufferSpan view :: .reference (.address r) :: rest =>
+    if view.width != width || (writable && !view.writable) then .error .invalidState else
+    let field ← checkedAt (.address r) 0 (add m r 1 (BitVec.ofNat 64 offset))
+    return (← storeSpanSlot m field view, rest)
+  | _ :: .readOnlyReference r :: _ => .error (.memory .unwritable r 16)
+  | .bufferSpan _ :: .reference .null :: _ => .error (.memory .nullDereference .null 0)
+  | _ => .error (.unsupported "Not a memory instruction")
+
 /-- Runs loads, stores, vector lanes, constants and stack shuffles on the stack and memory. `step` falls back to it for ops with
     neither their own arm nor a value-only meaning; a `.memory` op goes to `memoryInstruction`
     without static-field metadata, and any other op is unsupported here. -/

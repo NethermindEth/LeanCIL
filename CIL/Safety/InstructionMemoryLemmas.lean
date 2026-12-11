@@ -677,19 +677,43 @@ inductive InstructionEffect : Memory → Memory → Prop where
       InstructionEffect m result
   | arraySlot {m result field view element}
       (h : storeArraySlot m field view element = .ok result) : InstructionEffect m result
+  /-- A span field keeps the reference of a view that is valid where it is stored. -/
+  | spanSlot {m field} {view : SpanView} (valid : view.validate m = .ok ()) :
+      InstructionEffect m (setSlot m field view.reference)
+  /-- Two effects in sequence, as a span field store writes its length and then its slot. -/
+  | trans {m middle result} (first : InstructionEffect m middle)
+      (second : InstructionEffect middle result) : InstructionEffect m result
+
+/-- A valid span view over storage names an allocation that was already issued. -/
+theorem SpanView.validate_issued {view : SpanView} {memory : Memory}
+    (wellFormed : memory.WellFormed) (valid : view.validate memory = .ok ())
+    (reference : Reference) (held : view.reference = .address reference) :
+    reference.allocation < memory.nextIdentity := by
+  cases present : memory.allocations reference.allocation with
+  | some allocation => exact (wellFormed.allocations _ _ present).1
+  | none =>
+    rcases view with ⟨stored, length, width, writable⟩
+    try simp only at held
+    subst held
+    unfold SpanView.validate liveAllocation at valid
+    simp only [present, Bind.bind, Except.bind] at valid
+    repeat' first | contradiction | split at valid | simp at valid
+#print axioms SpanView.validate_issued
 
 theorem InstructionEffect.wellFormed {m result : Memory} (effect : InstructionEffect m result)
     (hm : m.WellFormed) : result.WellFormed := by
-  cases effect with
+  induction effect with
   | unchanged => exact hm
   | write h => exact write_preserves_wellFormed _ _ _ _ _ hm h
   | snapshot h => exact writeSnapshot_preserves_wellFormed _ _ _ _ _ hm h
   | slot h => exact storeSlot_preserves_wellFormed hm h
   | arraySlot h => exact storeArraySlot_preserves_wellFormed hm h
+  | spanSlot valid => exact setSlot_preserves_wellFormed hm (SpanView.validate_issued hm valid)
+  | trans _ _ first second => exact second (first hm)
 
 theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionEffect m result) :
     AllocationExtension m result := by
-  cases effect with
+  induction effect with
   | unchanged => exact .refl _
   | write h => exact write_extends_allocations _ _ _ _ _ h
   | snapshot h => exact writeSnapshot_extends_allocations _ _ _ _ _ h
@@ -699,6 +723,8 @@ theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionE
   | arraySlot h =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok h
     exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+  | spanSlot => exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+  | trans _ _ first second => exact first.trans second
 
 theorem storeValue_effect (m result : Memory) (reference : ManagedReference) (value : CIL.Value)
     (h : storeValue m reference value = .ok result) : InstructionEffect m result := by
@@ -1572,6 +1598,64 @@ theorem storeValueField_contract (offset width : Nat) (stack values : List Value
     | cases executed
     | split at executed
 #print axioms storeValueField_contract
+
+/-- A span field load yields a view validated in the memory it reads. -/
+theorem loadSpanSlot_valid {memory : Memory} {field : Reference} {width : Nat} {writable : Bool}
+    {view : SpanView} (loaded : loadSpanSlot memory field width writable = .ok view) :
+    (Value.bufferSpan view).Valid memory := by
+  unfold loadSpanSlot at loaded
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+  repeat' first
+    | solve | cases loaded; apply checkedSpan_valid; assumption
+    | cases loaded
+    | split at loaded
+#print axioms loadSpanSlot_valid
+
+/-- A span field store writes the length bytes, then keeps a reference valid after the write. -/
+theorem storeSpanSlot_effect {memory result : Memory} {field : Reference} {view : SpanView}
+    (stored : storeSpanSlot memory field view = .ok result) : InstructionEffect memory result := by
+  unfold storeSpanSlot at stored
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at stored
+  repeat' first
+    | solve
+      | cases stored
+        exact .trans (.write (checkedAt_ok (by assumption)))
+          (.spanSlot (checkedAt_ok (by assumption)))
+    | cases stored
+    | split at stored
+#print axioms storeSpanSlot_effect
+
+/-- Reading a span field leaves memory unchanged and pushes a validated view. -/
+theorem loadSpanField_contract (offset width : Nat) (writable : Bool) (stack values : List Value)
+    (memory result : Memory)
+    (executed : loadSpanField offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold loadSpanField at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.unchanged _) (fun retained =>
+          ValuesValid.cons (loadSpanSlot_valid (by assumption)) retained.tail)
+    | cases executed
+    | split at executed
+#print axioms loadSpanField_contract
+
+/-- Writing a span field preserves memory authority and the validity of the stack. -/
+theorem storeSpanField_contract (offset width : Nat) (writable : Bool) (stack values : List Value)
+    (memory result : Memory)
+    (executed : storeSpanField offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold storeSpanField at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (storeSpanSlot_effect (by assumption))
+          (fun retained => retained.tail.tail)
+    | cases executed
+    | split at executed
+#print axioms storeSpanField_contract
 
 set_option maxHeartbeats 800000 in
 theorem instruction_contract (operation : CIL.Instruction) (stack values : List Value)

@@ -172,15 +172,22 @@ Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, 
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
 JsonElement SpanBlocker(string field) => spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Unsupported span field: " + field);
+    blocker.GetProperty("construct").GetString() == "Unsupported address of a span field: " + field);
 var fieldInstructions = SpanBlocker(digitsField).GetProperty("sites").EnumerateArray()
     .Where(site => site.TryGetProperty("instruction", out _))
     .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
+// The constructor's stfld is admitted; the indexer's receiver address of the field is not.
 if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
-    !fieldInstructions.Any(instruction => instruction.EndsWith("stfld " + digitsField, StringComparison.Ordinal)) ||
+    spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString()!.Contains("stfld")) ||
     !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
 {
-    throw new InvalidOperationException("The span field must be identified at its constructor and reader.");
+    throw new InvalidOperationException("The span field address must be identified at its reader.");
+}
+// A struct holding a span field moves only by address, so its construction onto the stack is refused.
+if (!spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString() ==
+    "Unsupported construction of a struct holding span fields: State`1<System.Byte>"))
+{
+    throw new InvalidOperationException("A span-holding struct must not be constructed as a stack value.");
 }
 
 // Each closed instantiation of a generic owner is its own blocker, named by its substituted field type.

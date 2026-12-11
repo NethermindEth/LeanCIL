@@ -10,7 +10,7 @@ internal static class MemoryTransfers
     {
         if (MetadataValidation.IsAggregate(type, module))
         {
-            MetadataValidation.AggregateLayout(type, module, architecture);
+            MetadataValidation.RequireMovable(type, module, architecture, "memory transfer");
             return;
         }
         MetadataValidation.Type(type, module, architecture: architecture);

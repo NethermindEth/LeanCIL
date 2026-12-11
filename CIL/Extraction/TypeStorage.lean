@@ -241,6 +241,7 @@ def typeStorage (layouts : List RawLayout) : TypeExpr → Option StorageType :=
 def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :=
   match typeStorage layouts type, type with
   | some (.field kind), _ => some kind
+  | some (.span width writable), _ => some (.span width writable)
   -- `typeStorage` has decided the vector's scope; the element primitive decides the lane.
   | some .vector128, .apply _ (.primitive element) =>
     FieldType.vector128 <$> element.fieldType?.bind VectorLane.ofField?
