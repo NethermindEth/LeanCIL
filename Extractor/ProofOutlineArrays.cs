@@ -133,13 +133,14 @@ internal static partial class ProofOutline
         lean.Line("        index.toNat < elements.length");
         lean.Line("  footprint := fun _ => []");
         lean.Line("  post := fun (values, index) initial final result =>");
-        lean.Line($"    final = initial ∧ arrayElement initial values index.toNat {width} = .ok result");
+        lean.Line($"    final = initial.enterActivation ∧ arrayElement initial values index.toNat {width} = .ok result");
         lean.Line();
         lean.Doc($"`{helper.Method.Name}` meets its contract; callers use only the contract.");
         lean.Line($"theorem {name}_holds : {name}Contract.Holds Extracted.program {method} := by");
         lean.Line("  rintro ⟨values, index⟩ initial ⟨valid, typed, elements, contents, bound⟩");
         lean.Line("  obtain ⟨item, found, _⟩ := contents.array_load valid (by decide) bound");
-        lean.Line("  refine MethodContract.Holds.intro initial item ?_ (Confined.refl _ _) ⟨rfl, found⟩");
+        lean.Wrapped("  refine MethodContract.Holds.intro", ["initial.enterActivation", "item", "?_",
+            "(Confined.enterActivation _ _)"], "⟨rfl, found⟩");
         lean.Line("  cil_checked_steps [arrayAddress_of_element true (index := .i32 index) typed rfl found, " +
             "valid,");
         lean.Line("    arrayElement_formed found, leaveFrame]");

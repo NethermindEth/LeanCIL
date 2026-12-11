@@ -50,7 +50,7 @@ theorem check_holds : checkContract.Holds literal 1 := by
   · have bound : ¬ 100#64 < v := by simpa using within
     simp only [checkContract, raisesAbove, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ m, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
   · have bound : 100#64 < v := by simpa using within
     simp only [checkContract, raisesAbove, within, ite_false]
     cil_raise_steps [bound]
@@ -66,7 +66,7 @@ def checkInRange : MethodContract W64 W64 where
 theorem check_in_range : checkInRange.Holds literal 1 := by
   rintro v m (within : v ≤ 100)
   have bound : ¬ 100#64 < v := by simpa using within
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps [bound]
 
 -- The method contract transfers to the extraction without reading `extractedCheck`.
@@ -89,12 +89,12 @@ theorem outer_holds (checkHolds : checkContract.Holds literal 1) : outerContract
     apply WP.step rfl (by rfl) (by cil_checked_step [])
     apply WP.call rfl outer_call (by cil_checked_step [])
       ((WP.adequate (post := fun result =>
-        Confined [] m result.1 ∧ checkContract.Returns v m result.1 result.2)).mpr
-        (checkHolds.returning (initial := m) trivial raised))
+        Confined [] m.enterActivation result.1 ∧ checkContract.Returns v m.enterActivation result.1 result.2)).mpr
+        (checkHolds.returning (initial := m.enterActivation) trivial raised))
     rintro final values ⟨framed, out, rfl, same⟩
     subst out
     apply WP.returned rfl (by rfl) (by cil_checked_step []) (by rfl)
-    exact ⟨framed, _, rfl, rfl⟩
+    exact ⟨(Confined.enterActivation _ m).trans framed, _, rfl, rfl⟩
 
 -- Both contracts transfer to the extraction; neither proof reads `extractedCheck`.
 theorem extracted_check : checkContract.Holds extracted 1 := check_embeds.holds (literal_set ▸ check_holds)

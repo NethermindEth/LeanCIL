@@ -376,12 +376,20 @@ theorem Memory.Equivalent.makeParameterHomes {m n : Memory} (same : m.Equivalent
       obtain ⟨rfl, rfl, resultEquivalent⟩ := related
       exact .ok ⟨rfl, rfl, resultEquivalent⟩
 
+/-- Equivalent memories issue the same frame identity and clear the same unallocated slots. -/
+theorem Memory.Equivalent.enterActivation {m n : Memory} (same : m.Equivalent n) :
+    m.enterActivation.Equivalent n.enterActivation := by
+  refine { same with cells := ?_, slots := ?_, nextIdentity := congrArg (· + 1) same.nextIdentity }
+  · simp [Memory.enterActivation, same.nextIdentity, same.allocations, same.cells]
+  · simp [Memory.enterActivation, same.nextIdentity, same.allocations, same.slots]
+#print axioms Memory.Equivalent.enterActivation
+
 theorem Memory.Equivalent.enterFrame {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (args : List Value) :
     ResultEquivalent MemoryLastEquivalent (CIL.Safety.enterFrame body args m)
       (CIL.Safety.enterFrame body args n) := by
   simp only [CIL.Safety.enterFrame, same.nextIdentity]
-  apply ResultEquivalent.bind (same.makeSelectedLocals _ _ _ _)
+  apply ResultEquivalent.bind (same.enterActivation.makeSelectedLocals _ _ _ _)
   intro left right related
   obtain ⟨locals, owned, memory⟩ := left
   obtain ⟨otherLocals, otherOwned, otherMemory⟩ := right

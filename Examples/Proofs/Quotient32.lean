@@ -7,7 +7,7 @@ namespace ExampleProof
 /-- Every nonzero divisor yields the natural-number quotient and preserves caller memory. -/
 theorem correctness_framed (memory : CIL.Safety.Memory) (x y : W32) (nonzero : y ≠ 0) :
     CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i32 x), .scalar (.i32 y)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 (x.toNat / y.toNat)))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 (x.toNat / y.toNat)))]) := by
   have calculation : divideValues false false (.i32 x) (.i32 y) =
       .ok (.i32 (BitVec.ofNat 32 (x.toNat / y.toNat))) := by
     simp only [divideValues, divideBits, nonzero, ite_false]

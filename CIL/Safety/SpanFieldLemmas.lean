@@ -19,7 +19,7 @@ theorem spanFieldAssignable_ok {memory : Memory} {field : Reference} {view : Spa
     ∃ storage, memory.allocations field.allocation = some storage ∧
       storage.kind ≠ .immutableStatic ∧
       (field.offset, spanFieldSize) ∈ storage.layout.referenceSlots ∧
-      spanFieldLifetime field storage memory view = .ok () := by
+      spanFieldLifetime storage memory view = .ok () := by
   unfold spanFieldAssignable at assignable
   cases found : spanFieldStorage memory field with
   | error _ => simp [found, Bind.bind, Except.bind] at assignable
@@ -99,9 +99,9 @@ theorem spanFieldWrite_other {memory : Memory} {field : Reference} {view : SpanV
 #print axioms spanFieldWrite_other
 
 /-- A view that passes a span field's lifetime check names an allocation already issued. -/
-theorem spanFieldLifetime_issued {field : Reference} {storage : Allocation} {memory : Memory}
+theorem spanFieldLifetime_issued {storage : Allocation} {memory : Memory}
     {view : SpanView} (formed : memory.WellFormed)
-    (checked : spanFieldLifetime field storage memory view = .ok ())
+    (checked : spanFieldLifetime storage memory view = .ok ())
     {reference : Reference} (address : view.reference = .address reference) :
     reference.allocation < memory.nextIdentity := by
   cases live : liveAllocation memory reference.allocation with
@@ -113,9 +113,9 @@ theorem spanFieldLifetime_issued {field : Reference} {storage : Allocation} {mem
 #print axioms spanFieldLifetime_issued
 
 /-- A view that passes a span field's lifetime check is a valid view. -/
-theorem spanFieldLifetime_validate {field : Reference} {storage : Allocation} {memory : Memory}
+theorem spanFieldLifetime_validate {storage : Allocation} {memory : Memory}
     {view : SpanView} {done : Unit}
-    (checked : spanFieldLifetime field storage memory view = .ok done) :
+    (checked : spanFieldLifetime storage memory view = .ok done) :
     view.validate memory = .ok () := by
   unfold spanFieldLifetime at checked
   cases valid : view.validate memory with
@@ -199,9 +199,9 @@ theorem Memory.Equivalent.spanFieldLengthCells {m n : Memory} (same : m.Equivale
   simp only [CIL.Safety.spanFieldLengthCells, same.cells]
 
 theorem Memory.Equivalent.spanFieldLifetime {m n : Memory} (same : m.Equivalent n)
-    (field : Reference) (storage : Allocation) (view : SpanView) :
-    CIL.Safety.spanFieldLifetime field storage m view =
-      CIL.Safety.spanFieldLifetime field storage n view := by
+    (storage : Allocation) (view : SpanView) :
+    CIL.Safety.spanFieldLifetime storage m view =
+      CIL.Safety.spanFieldLifetime storage n view := by
   have validated : view.validate m = view.validate n := by
     simp only [SpanView.validate, liveAllocation, same.allocations]
   simp only [CIL.Safety.spanFieldLifetime, validated, liveAllocation, same.allocations]

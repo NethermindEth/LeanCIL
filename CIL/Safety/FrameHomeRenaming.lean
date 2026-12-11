@@ -53,7 +53,7 @@ theorem Memory.Renamed.allocateHome {mapping : AllocationRenaming}
     exact ⟨⟨⟨bounded, positive⟩, Nat.le_refl _⟩, fun slot member => fit slot member⟩
   obtain ⟨sourceAllocated, targetAllocated, sourceMade, targetMade, allocated⟩ :=
     related.allocate sourceFormed targetFormed staticBounds _ _ descriptors valid
-      fun _ _ sourceKind targetKind => by cases sourceKind; cases targetKind; exact labels
+      fun _ _ sourceKind targetKind => by cases sourceKind; cases targetKind; exact labels.extend mapping.allocate_extends
   have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
     change source.nextIdentity < mapping.sourceLimit + 1
     rw [related.sourceLimit]
@@ -131,5 +131,56 @@ theorem Memory.Renamed.initPrivateStructHome {mapping : AllocationRenaming}
   simp only [CIL.Safety.initStructHome, privateHome identity inside, false_and, ite_false]
   exact related.cells identity inside offset
 #print axioms Memory.Renamed.initPrivateStructHome
+
+/-- Reserving both activation identities extends the map without adding byte storage. -/
+theorem Memory.Renamed.enterActivation {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit) :
+    Memory.Renamed mapping.allocate scopes source.enterActivation target.enterActivation := by
+  let descriptor : Allocation := ⟨.callerStack, ⟨0, 1, []⟩, true, [0]⟩
+  obtain ⟨left, right, first, second, paired⟩ := related.allocate sourceFormed targetFormed
+    staticBounds descriptor descriptor ⟨.same _, rfl, rfl, rfl⟩ (by decide)
+    (by intro _ _ kind; cases kind)
+  have unused := wellFormed_next_unused source sourceFormed
+  have otherUnused := wellFormed_next_unused target targetFormed
+  have valid : descriptor.valid = true := by decide
+  simp only [CIL.Safety.allocate, valid, Bool.not_true, Bool.false_eq_true, ite_false,
+    unused, otherUnused, Option.isSome_none, Except.ok.injEq, Prod.mk.injEq, true_and] at first second
+  subst left
+  subst right
+  have image : mapping.allocate.image source.nextIdentity = target.nextIdentity := by
+    rw [← related.sourceLimit, mapping.allocate_fresh, related.targetLimit]
+  have freshTest (m : Memory) (empty : m.allocations m.nextIdentity = none) (id : Nat) :
+      (id = m.nextIdentity ∧ m.allocations id = none) ↔ id = m.nextIdentity :=
+    ⟨And.left, fun equal => ⟨equal, equal ▸ empty⟩⟩
+  refine { paired with allocations := ?_, cells := ?_, slots := ?_, frameLabels := ?_ }
+  · intro id bound
+    by_cases old : id < mapping.sourceLimit
+    · simpa only [Memory.enterActivation, mapping.allocate_extends.image _ old] using
+        related.allocations id old
+    · have fresh : id = source.nextIdentity := by
+        change id < mapping.sourceLimit + 1 at bound
+        rw [← related.sourceLimit]; omega
+      subst id
+      simp only [Memory.enterActivation, image, unused, otherUnused]
+      exact .none
+  · intro id bound offset
+    simpa only [Memory.enterActivation, freshTest source unused, freshTest target otherUnused]
+      using paired.cells id bound offset
+  · intro id bound offset
+    simpa only [Memory.enterActivation, freshTest source unused, freshTest target otherUnused]
+      using paired.slots id bound offset
+  · intro id bound sourceLabel targetLabel sourceFound targetFound
+    by_cases old : id < mapping.sourceLimit
+    · rw [mapping.allocate_extends.image id old] at targetFound
+      exact (related.frameLabels id old _ _ sourceFound targetFound).extend mapping.allocate_extends
+    · have fresh : id = source.nextIdentity := by
+        change id < mapping.sourceLimit + 1 at bound
+        rw [← related.sourceLimit]; omega
+      subst id
+      simp [Memory.frameLabel, Memory.enterActivation, unused] at sourceFound
+#print axioms Memory.Renamed.enterActivation
 
 end CIL.Safety

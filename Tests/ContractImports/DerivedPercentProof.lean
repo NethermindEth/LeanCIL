@@ -29,7 +29,7 @@ theorem percent_exact : percentExact.Holds Extracted.program 0 := by
   · have bound : value ≤ 100#64 := within
     simp only [percentExact, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ memory, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ memory, _, rfl, rfl⟩
   · have bound : ¬ value ≤ 100#64 := within
     simp only [percentExact, within, ite_false]
     cil_raise_steps [bound]

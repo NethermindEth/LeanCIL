@@ -76,7 +76,7 @@ theorem physicalAssemblyCultures :
 /-- Both overloads execute in CLR evaluation order and return their respective digits. -/
 theorem correctness :
     Safety.invoke Extracted.program 64 0 [] Safety.Memory.empty =
-      .ok (Safety.Memory.empty, [.scalar (.i32 12)]) := by cil_kernel_rfl
+      .ok (Safety.Memory.empty.enterActivation, [.scalar (.i32 12)]) := by cil_kernel_rfl
 #print axioms correctness
 
 end ExampleProof

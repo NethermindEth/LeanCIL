@@ -139,15 +139,17 @@ def rootContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
 theorem pair_holds : pairContract.Holds Extracted.program pair := by
   rintro ⟨⟨id, offset⟩, low, high⟩ m ⟨formed, writable⟩
   dsimp only [pairContract] at low high m formed writable
-  obtain ⟨allocation, ready⟩ := access_requirements writable
+  have enteredFormed := m.enterActivation_setup.wellFormed formed
+  have enteredWritable : access m.enterActivation _ _ _ _ = .ok () := writable
+  obtain ⟨allocation, ready⟩ := access_requirements enteredWritable
   have length : ∀ v : CIL.W64, (numberBytes v.toNat 8).length = 8 := by simp [numberBytes]
-  have first := ready.slice formed 0 8 (by decide) (by decide)
+  have first := ready.slice enteredFormed 0 8 (by decide) (by decide)
   obtain ⟨m1, w1⟩ := write_succeeds (bytes := numberBytes low.toNat 8) (by simpa only [length] using first.access)
-  have formed1 := write_preserves_wellFormed _ _ _ _ _ formed w1
+  have formed1 := write_preserves_wellFormed _ _ _ _ _ enteredFormed w1
   have ready1 := ready.after_write w1
   have second := ready1.slice formed1 8 8 (by decide) (by decide)
   obtain ⟨m2, w2⟩ := write_succeeds (bytes := numberBytes high.toNat 8) (by simpa only [length] using second.access)
-  have a1 := ready.add_slice formed 1 0 8 (by decide) (by decide)
+  have a1 := ready.add_slice enteredFormed 1 0 8 (by decide) (by decide)
   have a2 := ready1.add_slice formed1 1 8 8 (by decide) (by decide)
   have f0 := access_reference_valid _ _ _ _ _ writable
   have f1 := access_reference_valid _ _ _ _ _ ready1.access
@@ -157,21 +159,23 @@ theorem pair_holds : pairContract.Holds Extracted.program pair := by
   have high2 := write_readback _ _ _ _ _ w2
   rw [length] at low2 high2
   have readback := read_append (left := 8) (right := 8) ((ready1.after_write w2).access) low2 high2
-  have c1 : Confined [(⟨id, offset⟩, 16)] m m1 :=
+  have c1 : Confined [(⟨id, offset⟩, 16)] m.enterActivation m1 :=
     Confined.write_within w1 ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩
   have c2 : Confined [(⟨id, offset⟩, 16)] m1 m2 :=
     Confined.write_within w2 ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩
-  refine MethodContract.Holds.intro m2 () ?_ (c1.trans c2) readback
+  refine MethodContract.Holds.intro m2 () ?_ ((Confined.enterActivation _ m).trans (c1.trans c2)) readback
   cil_checked_steps [f0, f1, a1, a2, w1, w2]
 
 theorem word_holds : wordContract.Holds Extracted.program word := by
   rintro ⟨⟨id, offset⟩, u0, u1, u2, u3⟩ m ⟨formed, writable⟩
   dsimp only [wordContract] at *
-  obtain ⟨allocation, ready⟩ := access_requirements writable
+  have enteredFormed := m.enterActivation_setup.wellFormed formed
+  have enteredWritable : access m.enterActivation _ _ _ _ = .ok () := writable
+  obtain ⟨allocation, ready⟩ := access_requirements enteredWritable
   have length : ∀ v : CIL.W64, (numberBytes v.toNat 8).length = 8 := by simp [numberBytes]
   obtain ⟨m1, w1⟩ := write_succeeds (bytes := numberBytes u0.toNat 8)
-    (by simpa only [length] using (ready.slice formed 0 8 (by decide) (by decide)).access)
-  have formed1 := write_preserves_wellFormed _ _ _ _ _ formed w1
+    (by simpa only [length] using (ready.slice enteredFormed 0 8 (by decide) (by decide)).access)
+  have formed1 := write_preserves_wellFormed _ _ _ _ _ enteredFormed w1
   have ready1 := ready.after_write w1
   obtain ⟨m2, w2⟩ := write_succeeds (bytes := numberBytes u1.toNat 8)
     (by simpa only [length] using (ready1.slice formed1 8 8 (by decide) (by decide)).access)
@@ -185,7 +189,7 @@ theorem word_holds : wordContract.Holds Extracted.program word := by
     (by simpa only [length] using (ready3.slice formed3 24 8 (by decide) (by decide)).access)
   have formed4 := write_preserves_wellFormed _ _ _ _ _ formed3 w4
   have ready4 := ready3.after_write w4
-  have a1 := ready.add_slice formed 1 0 8 (by decide) (by decide)
+  have a1 := ready.add_slice enteredFormed 1 0 8 (by decide) (by decide)
   have a2 := ready1.add_slice formed1 1 8 8 (by decide) (by decide)
   have a3 := ready2.add_slice formed2 1 16 8 (by decide) (by decide)
   have a4 := ready3.add_slice formed3 1 24 8 (by decide) (by decide)
@@ -214,9 +218,9 @@ theorem word_holds : wordContract.Holds Extracted.program word := by
       Confined [(⟨id, offset⟩, 32)] a b :=
     fun written inside => Confined.write_within written ⟨_, List.mem_singleton_self _, rfl, by simp, by simp; omega⟩
   cil_contract_steps [f0, f1, f2, f3, a1, a2, a3, a4, w1, w2, w3, w4]
-  refine ⟨(covered (start := 0) w1 (by simp [length])).trans
+  refine ⟨(Confined.enterActivation _ m).trans ((covered (start := 0) w1 (by simp [length])).trans
     ((covered w2 (by simp [length])).trans
-    ((covered w3 (by simp [length])).trans (covered w4 (by simp [length])))), (), rfl, ?_⟩
+    ((covered w3 (by simp [length])).trans (covered w4 (by simp [length]))))), (), rfl, ?_⟩
   simpa [wordBytes, List.append_assoc] using readback
 
 /-- Uses only the constructors' contracts at their `newobj` sites; neither constructor body is unfolded. -/
@@ -245,11 +249,12 @@ theorem root_holds (pairHolds : pairContract.Holds Extracted.program pair)
   cil_contract_steps [size2, top2, decode_word64]
   -- Both temporaries are fresh in the caller's frame, which expires them on return.
   have kept1 : Confined [] m final1 :=
-    (storage1.confined framed1).forget_fresh (fresh := [(t1, 16)]) (by simp [storage1.fresh])
+    (Confined.enterActivation _ m).trans <|
+      (storage1.confined framed1).forget_fresh (fresh := [(t1, 16)]) (by simp [storage1.fresh])
   have kept2 : Confined [] final1 final2 :=
     (storage2.confined framed2).forget_fresh (fresh := [(t2, 32)]) (by simp [storage2.fresh])
   have owned : ∀ id ∈ [t2.allocation, t1.allocation], m.nextIdentity ≤ id := by
-    simp [storage1.fresh, storage2.fresh, kept1.grows]
+    simp [storage1.fresh, storage2.fresh, kept1.grows, Memory.enterActivation]
   exact ⟨(kept1.trans kept2).after_leaveFrame owned, _, rfl, rfl⟩
 
 theorem root_correct : rootContract.Holds Extracted.program root := root_holds pair_holds word_holds
@@ -284,21 +289,23 @@ theorem low_constructs : lowContract.Constructs 16 LowInput.this fun input _ => 
 theorem low_holds : lowContract.Holds program 1 := by
   rintro ⟨⟨id, offset⟩, low⟩ m ⟨formed, writable, zeroed⟩
   dsimp only [lowContract] at *
-  obtain ⟨allocation, ready⟩ := access_requirements writable
+  have enteredFormed := m.enterActivation_setup.wellFormed formed
+  have enteredWritable : access m.enterActivation _ _ _ _ = .ok () := writable
+  obtain ⟨allocation, ready⟩ := access_requirements enteredWritable
   have length : ∀ n, (numberBytes n 8).length = 8 := by simp [numberBytes]
   obtain ⟨m1, w1⟩ := write_succeeds (bytes := numberBytes low.toNat 8)
-    (by simpa only [length] using (ready.slice formed 0 8 (by decide) (by decide)).access)
-  have a1 := ready.add_slice formed 1 0 8 (by decide) (by decide)
+    (by simpa only [length] using (ready.slice enteredFormed 0 8 (by decide) (by decide)).access)
+  have a1 := ready.add_slice enteredFormed 1 0 8 (by decide) (by decide)
   have f0 := access_reference_valid _ _ _ _ _ writable
   simp only [Nat.add_zero, Nat.one_mul] at a1 w1
   have assigned := write_readback _ _ _ _ _ w1
   rw [length] at assigned
-  have untouched := write_preserves_disjoint_read w1 (read_slice_bytes formed zeroed 8 8 (by decide) (by decide))
+  have untouched := write_preserves_disjoint_read w1 (read_slice_bytes enteredFormed ((read_enterActivation _ _ _ _).trans zeroed) 8 8 (by decide) (by decide))
     (Or.inr (Or.inr (by simp [length])))
   have readback := read_append (left := 8) (right := 8) (ready.after_write w1).access assigned untouched
   cil_contract_steps [f0, a1, w1]
-  exact ⟨Confined.write_within w1
-    ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩,
+  exact ⟨(Confined.enterActivation _ m).trans (Confined.write_within w1
+    ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩),
     (), rfl, by simpa [lowBytes] using readback⟩
 
 def callerContract : MethodContract CIL.W64 CIL.W64 where
@@ -321,8 +328,9 @@ theorem caller_holds (lowHolds : lowContract.Holds program 1) : callerContract.H
   have zero : BitVec.ofNat 64 (byteNumber (List.replicate 8 (0 : BitVec 8))) = 0 := by decide
   cil_contract_steps [size, high, zero]
   have kept : Confined [] m final :=
-    (storage.confined framed).forget_fresh (fresh := [(t, 16)]) (by simp [storage.fresh])
-  exact ⟨kept.after_leaveFrame (by simp [storage.fresh]), _, rfl, rfl⟩
+    (Confined.enterActivation _ m).trans <|
+      (storage.confined framed).forget_fresh (fresh := [(t, 16)]) (by simp [storage.fresh])
+  exact ⟨kept.after_leaveFrame (by simp [storage.fresh, Memory.enterActivation]), _, rfl, rfl⟩
 
 theorem caller_correct : callerContract.Holds program 0 := caller_holds low_holds
 
@@ -610,7 +618,7 @@ theorem construct_then_stobj_32_into_valid_output_steps_in_one_walk
       intro id mem
       simp only [List.mem_singleton] at mem
       subst mem
-      exact storage.fresh_le)
+      exact Nat.le_trans (Nat.le_succ _) storage.fresh_le)
   exact ⟨rfl, (leftBelow.read outRef outOld 32 1).trans readback⟩
 
 /-- After `cil_contract_construct` and a 32-byte output `stobj` walk, `exposeWalkTailNames`

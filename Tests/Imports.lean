@@ -74,7 +74,7 @@ def rootContract : MethodContract RootInput where
 /-- Proved once on the unlinked program; every linked program reuses it through `extend`. -/
 theorem mix_holds : mixContract.Holds Extracted.program mix := by
   rintro ⟨x, y⟩ m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 
 /-- The import's contract is the only assumption about `AddTo`; no body is fixed at its slot. -/
@@ -93,12 +93,13 @@ theorem root_given : HoldsGiven Extracted.program importsAdd (fun linked => root
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   cil_contract_steps [fr, fb]
   cil_formed_call addHolds ⟨r, b, r, x, y⟩ at addSite [fr, fb]
-  · exact ⟨readR, readB, writable⟩
-  · exact formed
+  · exact ⟨(read_enterActivation _ _ _ _).trans readR,
+      (read_enterActivation _ _ _ _).trans readB, writable⟩
+  · exact m.enterActivation_setup.wellFormed formed
   intro m1 sum added kept
   obtain ⟨rfl, readR1⟩ := added.post
   have formed1 := kept.formed
-  have framed1 := added.framed
+  have framed1 := (Confined.enterActivation _ m).trans added.framed
   have readB1 : read m1 b 8 1 = .ok (numberBytes y.toNat 8) :=
     (framed1.read_eq b bOld 8 1 disjoint.outside).trans readB
   have writable1 : access m1 r 8 1 true = .ok () := (framed1.access_write r rOld 8 1).trans writable
@@ -135,15 +136,15 @@ example : ∀ linked, Links Extracted.program linked → addContract.Holds linke
 theorem add_linked : importsAdd linkedProgram := by
   rintro ⟨a, b, res, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addContract] at *
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
-  have la := load_word64_of_read readA
-  have lb := load_word64_of_read readB
+  have la := load_word64_of_read ((read_enterActivation _ _ _ _).trans readA)
+  have lb := load_word64_of_read ((read_enterActivation _ _ _ _).trans readB)
   have found : linkedProgram[addTo]? = some addBody := rfl
   cil_contract_steps [found, fa, fb, fr, la, lb, store]
-  exact ⟨Confined.write wrote (by simp [numberBytes]), _, rfl, rfl, readback⟩
+  exact ⟨(Confined.enterActivation _ m).trans (Confined.write wrote (by simp [numberBytes])), _, rfl, rfl, readback⟩
 
 theorem root_linked : rootContract.Holds linkedProgram root :=
   root_given.discharge ⟨[addBody], rfl⟩ add_linked
@@ -282,7 +283,7 @@ theorem strict_given :
       dsimp only [percentContract]
       have truth : CIL.truth (.i64 v) = some true := by simp [CIL.truth]; exact zero
       cil_contract_steps [truth]
-      exact MethodContract.Holds.returns call.framed rfl
+      exact MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed) rfl
   · simp only [strictContract, strictRaises, within, ite_false]
     cil_raise_steps []
     cil_outcome_raise percentHolds v at percentSite []
@@ -312,7 +313,7 @@ theorem root_given :
     subst out
     dsimp only [strictContract]
     cil_contract_steps []
-    exact MethodContract.Holds.returns call.framed rfl
+    exact MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed) rfl
 
 @[cil_code] def percentBody : CIL.Method := { returnsValue := true, locals := [], code :=
   [.ldarg 0, .ldc_i4 (BitVec.ofInt 32 100), .conv_i8, .ble_un 7, .nop, .nop,
@@ -325,7 +326,7 @@ theorem percent_linked : importsPercent linkedProgram := by
   · have bound : v ≤ 100#64 := within
     simp only [percentContract, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ m, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentContract, within, ite_false]
     cil_raise_steps [bound]

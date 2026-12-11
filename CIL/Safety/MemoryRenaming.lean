@@ -20,7 +20,7 @@ def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :
 
 /-- Every frame allocation carries a label already issued. -/
 def Memory.FrameLabelsBounded (memory : Memory) : Prop :=
-  ∀ identity label, memory.frameLabel identity = some label → label ≤ memory.nextIdentity
+  ∀ identity label, memory.frameLabel identity = some label → label < memory.nextIdentity
 
 /-- An allocation has a frame label exactly when it is a frame allocation with that label. -/
 theorem Memory.frameLabel_eq_some {memory : Memory} {identity label : Nat} :

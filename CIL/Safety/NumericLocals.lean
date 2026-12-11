@@ -109,8 +109,10 @@ structure EntryMemory (caller memory : Memory) : Prop where
 
 /-- Frame entry starts from well-formed caller memory. -/
 theorem EntryMemory.start {memory : Memory} (wellFormed : memory.WellFormed) :
-    EntryMemory memory memory :=
-  ⟨MemoryBelow.refl _ _, Nat.le_refl _, wellFormed⟩
+    EntryMemory memory memory.enterActivation :=
+  ⟨memory.enterActivation_setup.below, memory.enterActivation_setup.fresh.1.next,
+    memory.enterActivation_setup.wellFormed wellFormed⟩
+#print axioms EntryMemory.start
 
 /-- Successive frame-entry allocations compose. -/
 theorem EntryMemory.trans {caller middle last : Memory} (first : EntryMemory caller middle)

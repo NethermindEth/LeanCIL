@@ -43,14 +43,14 @@ theorem helper_holds {program : CIL.Program} {callee : Nat}
     (found : program[callee]? = some helper) : contract.Holds program callee := by
   intro input memory writable
   let value := CIL.Vector.zip256 (· + ·) input.left input.right
-  obtain ⟨final, written⟩ := write_succeeds
+  obtain ⟨final, written⟩ := write_succeeds (m := memory.enterActivation)
     (bytes := numberBytes value.toNat 32)
-    (by simpa only [contract, numberBytes_length] using writable)
+    (by simpa only [contract, numberBytes_length, access_enterActivation] using writable)
   have formed := access_reference_valid _ _ _ _ _ writable
   have readback := write_readback _ _ _ _ _ written
   cil_contract_steps [found, formed, step_store256_of_write written,
     CIL.Vector.intrinsic_add256]
-  exact ⟨Confined.write written (by simp [numberBytes_length]), (), rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])), (), rfl,
     by simpa only [contract, numberBytes_length] using readback⟩
 #print axioms helper_holds
 

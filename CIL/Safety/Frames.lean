@@ -463,16 +463,29 @@ def makeParameterHomes (activation : Nat) (parameters : List (Nat × CIL.LocalKi
     let (homes, other, memory) ← makeParameterHomes activation rest args memory
     return ((index, slot) :: homes, owned ++ other, memory)
 
+/-- Issue a frame identity without creating byte storage. Clear unallocated cells and slots at
+    the new identity so unrelated memories agree on its contents after entry. -/
+def Memory.enterActivation (memory : Memory) : Memory :=
+  { memory with
+    nextIdentity := memory.nextIdentity + 1
+    cells := fun id offset =>
+      if id = memory.nextIdentity ∧ memory.allocations id = none then ⟨0, false⟩
+      else memory.cells id offset
+    slots := fun id offset =>
+      if id = memory.nextIdentity ∧ memory.allocations id = none then .null
+      else memory.slots id offset }
+
 /-- Sets up a callee activation under a fresh identity: its locals and parameter homes.
     Parameter homes are appended to the locals. -/
 def enterFrame (body : CIL.Method) (args : List Value) (m : Memory) :
     ExecutionResult (Frame × Memory) := do
   let activation := m.nextIdentity
   let (locals, owned, memory) ←
-    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m
+    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m.enterActivation
   let (parameters, parameterIds, memory) ←
     makeParameterHomes activation body.parameterHomes args memory
-  return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds, 0, []⟩, memory)
+  return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds,
+    0, []⟩, memory)
 
 /-- Ends an activation by expiring every allocation it owns. -/
 def leaveFrame (frame : Frame) (m : Memory) : Memory :=
@@ -483,7 +496,7 @@ theorem enterFrame_of_no_opaque (body : CIL.Method) (args : List Value) (m : Mem
     (noOpaque : body.opaqueVectorLocals = []) :
     enterFrame body args m = (do
       let activation := m.nextIdentity
-      let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m
+      let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m.enterActivation
       let (parameters, parameterIds, memory) ←
         makeParameterHomes activation body.parameterHomes args memory
       return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds, 0, []⟩,

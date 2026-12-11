@@ -129,7 +129,7 @@ private def escapes : Method :=
     its pc 7, fails with an expired lifetime at the caller's field. -/
 theorem rejects_callee_buffer :
     (invoke [escapes, fill] 32 0 [view 3] memory).map Prod.snd =
-      .error ⟨1, 7, .memory .expiredLifetime (.address ⟨1, 0⟩) spanFieldSize⟩ := by
+      .error ⟨1, 7, .memory .expiredLifetime (.address ⟨2, 0⟩) spanFieldSize⟩ := by
   decide +kernel
 #print axioms rejects_callee_buffer
 
@@ -155,5 +155,22 @@ theorem stores_static_span :
 /-- SequenceEqual reads both span operands through their field addresses. -/
 theorem equal_reads_both_fields (width : Nat) : spanFieldOperandCount (.spanEqual width) = 2 := rfl
 #print axioms equal_reads_both_fields
+
+/-- Allocate a buffer before creating its destination in an already suspended caller. -/
+private def lateField (own : Bool) : ExecutionResult (Checked Unit) := do
+  let empty : Method := { code := [.ret], locals := [], returnsValue := false }
+  let (caller, first) ← enterFrame empty [] { Memory.empty with stackLimit := 16 }
+  let (callee, second) ← enterFrame empty [] first
+  let (buffer, _, allocated) ← allocateStack second callee 1 true
+  let owner := if own then callee else caller
+  let (.structWithSpans _ _ field, _, home) ← makeLocal owner.activation holderKind
+    .unmodeled allocated | .error .invalidState
+  return (storeSpanField home field ⟨buffer, 1, 1, false⟩).map (fun _ => ())
+
+/-- A late home follows the lifetime of its owner, regardless of allocation order. -/
+theorem late_field_owner :
+    lateField false = .ok (.error .expiredLifetime) ∧ lateField true = .ok (.ok ()) := by
+  exact ⟨rfl, rfl⟩
+#print axioms late_field_owner
 
 end Tests.SpanFields

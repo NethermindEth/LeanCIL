@@ -73,7 +73,7 @@ private def compare : CIL.Method := {
 /-- Compiled equality observes readonly and writable views without changing memory. -/
 theorem mixed_capability_equality :
     invoke [compare] 8 0 [.readOnlyReference (.address ⟨0, 3⟩),
-      .reference (.address ⟨0, 3⟩)] memory = .ok (memory, [.scalar (.i32 1)]) := rfl
+      .reference (.address ⟨0, 3⟩)] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := rfl
 #print axioms mixed_capability_equality
 
 private def branch (operation : CIL.Instruction) : CIL.Method := {
@@ -83,13 +83,13 @@ private def branch (operation : CIL.Instruction) : CIL.Method := {
 /-- Null reference branches select the zero arm. -/
 theorem null_branch :
     invoke [branch (.brfalse 4)] 8 0 [.reference .null] memory =
-      .ok (memory, [.scalar (.i32 1)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := rfl
 #print axioms null_branch
 
 /-- Non-null readonly references select the nonzero arm without byte access authority. -/
 theorem readonly_branch :
     invoke [branch (.brtrue 4)] 8 0 [.readOnlyReference (.address ⟨0, 3⟩)] memory =
-      .ok (memory, [.scalar (.i32 1)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := rfl
 #print axioms readonly_branch
 
 private def compareBranch (operation : CIL.Instruction) : CIL.Method := {
@@ -100,20 +100,20 @@ private def compareBranch (operation : CIL.Instruction) : CIL.Method := {
 theorem reference_beq :
     invoke [compareBranch (.beq 5)] 9 0
       [.reference (.address ⟨0, 3⟩), .readOnlyReference (.address ⟨0, 3⟩)] memory =
-      .ok (memory, [.scalar (.i32 1)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := rfl
 #print axioms reference_beq
 
 /-- Inequality branches distinguish two positions within the same allocation. -/
 theorem reference_bne_un :
     invoke [compareBranch (.bne_un 5)] 9 0
       [.reference (.address ⟨0, 3⟩), .reference (.address ⟨0, 4⟩)] memory =
-      .ok (memory, [.scalar (.i32 1)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := rfl
 #print axioms reference_bne_un
 
 /-- Existing numeric equality still follows scalar semantics. -/
 theorem scalar_equality_unchanged :
     invoke [compare] 8 0 [.scalar (.i32 3), .scalar (.i32 4)] memory =
-      .ok (memory, [.scalar (.i32 0)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) := rfl
 #print axioms scalar_equality_unchanged
 
 /-- An object null cannot serve as a metadata-proven managed reference in a comparison. -/

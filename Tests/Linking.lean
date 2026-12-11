@@ -22,14 +22,16 @@ theorem addLib_closed : Closed addLib.program := Closed.of_check (by decide)
 theorem add_holds : addContract.Holds addProgram 0 := by
   rintro ⟨a, b, res, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addContract] at readA readB writable
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) writable
+  have entered : access m.enterActivation.enterActivation res 8 1 true = .ok () := writable
+  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) entered
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
   have la := load_word64_of_read readA
   have lb := load_word64_of_read readB
   refine MethodContract.Holds.intro stored _
-    ?_ (Confined.write wrote (by simp [addContract, numberBytes])) ⟨rfl, readback⟩
+    ?_ ((Confined.enterActivation _ m).trans ((Confined.enterActivation _ _).trans
+      (Confined.write wrote (by simp [addContract, numberBytes])))) ⟨rfl, readback⟩
   cil_checked_steps [fa, fb, fr, la, lb, store]
 
 @[cil_code] def linked : CIL.Program := link Tests.Imports.Calls.Extracted.program [addLib]
@@ -89,7 +91,7 @@ theorem check_holds : percentContract.Holds percentProgram 1 := by
   · have bound : v ≤ 100#64 := within
     simp only [percentContract, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ m, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentContract, within, ite_false]
     cil_raise_steps [bound]
@@ -107,7 +109,7 @@ theorem percent_holds : percentContract.Holds percentProgram 0 := by
     have same := call.post
     subst out
     cil_contract_steps []
-    exact MethodContract.Holds.returns call.framed rfl
+    exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed) rfl
   · simp only [percentContract, within, ite_false]
     cil_raise_steps []
     cil_outcome_raise check_holds v at checkSite []

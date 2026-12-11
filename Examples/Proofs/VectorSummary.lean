@@ -23,22 +23,22 @@ bind_method low lowBody := "System.UInt64 Examples.DivisionIntrinsics::UnsafeLow
 /-- The caller returns its argument plus one and keeps the caller memory, stepping `UnsafeLow`. -/
 theorem correctness_stepped (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i64 (x + 1))]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 (x + 1))]) := by
   cil_checked_steps
 #print axioms correctness_stepped
 
-/-- `UnsafeLow` returns its argument and changes no memory. -/
+/-- `UnsafeLow` returns its argument and preserves caller storage. -/
 def lowContract : MethodContract W64 W64 where
   args x := [.scalar (.i64 x)]
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post x initial final value := value = x ∧ final = initial
+  post x initial final value := value = x ∧ final = initial.enterActivation
 
 /-- `UnsafeLow` meets its contract. -/
 theorem low_holds : lowContract.Holds Extracted.program low := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory x ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms low_holds
 
@@ -73,7 +73,7 @@ theorem low_summary : ∃ record, Extracted.methodEvidence[low]? = some record �
     at the call once the runtime table gives each of its listed models. -/
 theorem correctness (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i64 (x + 1))]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 (x + 1))]) := by
   obtain ⟨record, -, summary⟩ := low_summary
   have resolved : ModelsResolve Extracted.environment lowModels :=
     .cons Extracted.method1_model1 (.cons Extracted.method1_model3 (.nil _))

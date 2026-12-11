@@ -227,6 +227,12 @@ def Contents (m : Memory) (base : Reference) (width : Nat) (xs : List (BitVec (8
 def Writable (m : Memory) (base : Reference) (width start count : Nat) : Prop :=
   ∀ i < count, access m (base.element width (start + i)) width 1 true = .ok ()
 
+/-- Entering a frame preserves write authority over each element of a buffer. -/
+theorem Writable.enterActivation {memory : Memory} {base : Reference} {width start count : Nat}
+    (writable : Writable memory base width start count) :
+    Writable memory.enterActivation base width start count := writable
+#print axioms Writable.enterActivation
+
 /-- An initialized prefix `xs`, then `room` writable elements that need not be readable. -/
 def Filled (m : Memory) (base : Reference) (width : Nat) (xs : List (BitVec (8 * width)))
     (room : Nat) : Prop :=
@@ -238,6 +244,12 @@ variable {m : Memory} {base : Reference} {width : Nat}
 
 /-- The empty buffer has contents anywhere; it asserts no formation, access or initialization. -/
 theorem Contents.nil : Contents m base width [] := fun _ _ found => by simp at found
+
+/-- Issuing a frame identity preserves every initialized element of a caller buffer. -/
+theorem Contents.enterActivation {xs : List (BitVec (8 * width))} (contents : Contents m base width xs) :
+    Contents m.enterActivation base width xs :=
+  fun index value found => (read_enterActivation _ _ _ _).trans (contents index value found)
+#print axioms Contents.enterActivation
 
 /-- A one-element buffer is exactly one scalar-width read. -/
 theorem Contents.singleton {x : BitVec (8 * width)} :

@@ -19,7 +19,9 @@ variable {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source 
 /-- Corresponding span fields have related storage, or the same fault. -/
 theorem Memory.Renamed.spanFieldStorage (related : Memory.Renamed mapping scopes source target)
     (field : Reference) (bound : field.allocation < mapping.sourceLimit) :
-    ResultEquivalent (Allocation.Related scopes) (CIL.Safety.spanFieldStorage source field)
+    ResultEquivalent (fun left right => Allocation.Related scopes left right ∧
+      ∀ owner other, left.kind = .frame owner → right.kind = .frame other →
+        mapping.LabelsOrdered owner other) (CIL.Safety.spanFieldStorage source field)
       (CIL.Safety.spanFieldStorage target (mapping.reference field)) := by
   unfold CIL.Safety.spanFieldStorage
   rw [related.form field bound]
@@ -28,15 +30,18 @@ theorem Memory.Renamed.spanFieldStorage (related : Memory.Renamed mapping scopes
   | ok formed =>
     simp only [Except.map, Bind.bind, Except.bind, AllocationRenaming.reference]
     have lookup := related.liveAllocation field.allocation bound
-    generalize CIL.Safety.liveAllocation source field.allocation = sourceLive at lookup ⊢
-    generalize CIL.Safety.liveAllocation target (mapping.image field.allocation) = targetLive
+    generalize sourceFound : CIL.Safety.liveAllocation source field.allocation = sourceLive at lookup ⊢
+    generalize targetFound : CIL.Safety.liveAllocation target (mapping.image field.allocation) = targetLive
       at lookup ⊢
     cases lookup with
     | error fault => exact .error fault
     | ok descriptor =>
       simp only [← descriptor.layout]
       split
-      · exact .ok descriptor
+      · refine .ok ⟨descriptor, fun owner other left right => ?_⟩
+        exact related.frameLabels _ bound _ _
+          (Memory.frameLabel_eq_some.mpr ⟨_, (liveAllocation_ok _ _ _ sourceFound).1, left⟩)
+          (Memory.frameLabel_eq_some.mpr ⟨_, (liveAllocation_ok _ _ _ targetFound).1, right⟩)
       · exact .error _
 #print axioms Memory.Renamed.spanFieldStorage
 
@@ -113,13 +118,14 @@ theorem Memory.Renamed.loadSpanField (related : Memory.Renamed mapping scopes so
 /-- Corresponding views pass corresponding lifetime checks alike, since the backing buffer's
     frame label splits mapped identities as its image's label does. -/
 theorem Memory.Renamed.spanFieldLifetime (related : Memory.Renamed mapping scopes source target)
-    (field : Reference) (bound : field.allocation < mapping.sourceLimit)
     {sourceStorage targetStorage : Allocation}
-    (storages : Allocation.Related scopes sourceStorage targetStorage) (view : SpanView)
+    (storages : Allocation.Related scopes sourceStorage targetStorage)
+    (owners : ∀ owner other, sourceStorage.kind = .frame owner → targetStorage.kind = .frame other →
+      mapping.LabelsOrdered owner other) (view : SpanView)
     (viewBound : view.reference.Below mapping.sourceLimit) :
-    CIL.Safety.spanFieldLifetime (mapping.reference field) targetStorage target
+    CIL.Safety.spanFieldLifetime targetStorage target
         (mapping.spanView view) =
-      CIL.Safety.spanFieldLifetime field sourceStorage source view := by
+      CIL.Safety.spanFieldLifetime sourceStorage source view := by
   unfold CIL.Safety.spanFieldLifetime
   rw [related.spanValidate view viewBound]
   cases view.validate source with
@@ -148,11 +154,10 @@ theorem Memory.Renamed.spanFieldLifetime (related : Memory.Renamed mapping scope
         have ordered (sourceLabel targetLabel : Nat)
             (sourceKind : backing.kind = .frame sourceLabel)
             (targetKind : targetBacking.kind = .frame targetLabel) :
-            sourceLabel ≤ field.allocation ↔ targetLabel ≤ mapping.image field.allocation :=
-          (related.frameLabels reference.allocation viewBound sourceLabel targetLabel
+            mapping.LabelsOrdered sourceLabel targetLabel :=
+          related.frameLabels reference.allocation viewBound sourceLabel targetLabel
             (Memory.frameLabel_eq_some.mpr ⟨_, sourcePresent, sourceKind⟩)
-            (Memory.frameLabel_eq_some.mpr ⟨_, targetPresent, targetKind⟩)).2.2
-              field.allocation bound
+            (Memory.frameLabel_eq_some.mpr ⟨_, targetPresent, targetKind⟩)
         have relatedCases {left right : StorageKind}
             (related : StorageKind.Related scopes left right) :
             left = right ∨ ∃ sourceLabel targetLabel,
@@ -164,32 +169,33 @@ theorem Memory.Renamed.spanFieldLifetime (related : Memory.Renamed mapping scope
         have storageKinds := relatedCases storages.kind
         generalize backing.kind = backingKind at backingKinds ordered ⊢
         generalize targetBacking.kind = targetBackingKind at backingKinds ordered ⊢
-        generalize sourceStorage.kind = storageKind at storageKinds ⊢
-        generalize targetStorage.kind = targetStorageKind at storageKinds ⊢
-        have congruent (sourceLabel targetLabel : Nat)
-            (labels : sourceLabel ≤ field.allocation ↔
-              targetLabel ≤ mapping.image field.allocation) :
-            (if targetLabel ≤ mapping.image field.allocation then (pure () : Checked Unit)
-              else .error .expiredLifetime) =
-            (if sourceLabel ≤ field.allocation then pure () else .error .expiredLifetime) :=
-          ite_congr (propext labels.symm) (fun _ => rfl) (fun _ => rfl)
+        generalize sourceStorage.kind = storageKind at storageKinds owners ⊢
+        generalize targetStorage.kind = targetStorageKind at storageKinds owners ⊢
+        have congruent {sourceLabel targetLabel owner other : Nat}
+            (back : mapping.LabelsOrdered sourceLabel targetLabel)
+            (home : mapping.LabelsOrdered owner other) :
+            (if targetLabel ≤ other then (pure () : Checked Unit) else .error .expiredLifetime) =
+            (if sourceLabel ≤ owner then pure () else .error .expiredLifetime) := by
+          have order := back.order owner home.issued
+          rw [home.mapped] at order
+          exact ite_congr (propext order.symm) (fun _ => rfl) (fun _ => rfl)
         rcases backingKinds with same | ⟨_, _, rfl, rfl⟩
         · subst same
           rcases storageKinds with same | ⟨_, _, rfl, rfl⟩
           · subst same
             cases backingKind with
             | frame label =>
-              cases storageKind <;> first | rfl | exact congruent _ _ (ordered label label rfl rfl)
+              cases storageKind <;> first | rfl | exact congruent (ordered label label rfl rfl) (owners _ _ rfl rfl)
             | _ => cases storageKind <;> rfl
           · cases backingKind with
-            | frame label => exact congruent _ _ (ordered label label rfl rfl)
+            | frame label => exact congruent (ordered label label rfl rfl) (owners _ _ rfl rfl)
             | _ => rfl
         · rcases storageKinds with same | ⟨_, _, rfl, rfl⟩
           · subst same
             cases storageKind with
-            | frame _ => exact congruent _ _ (ordered _ _ rfl rfl)
+            | frame _ => exact congruent (ordered _ _ rfl rfl) (owners _ _ rfl rfl)
             | _ => rfl
-          · exact congruent _ _ (ordered _ _ rfl rfl)
+          · exact congruent (ordered _ _ rfl rfl) (owners _ _ rfl rfl)
 #print axioms Memory.Renamed.spanFieldLifetime
 
 /-- A unit check is related to itself, including its exact fault. -/
@@ -208,7 +214,7 @@ theorem Memory.Renamed.spanFieldAssignable
         (mapping.spanView view)) := by
   unfold CIL.Safety.spanFieldAssignable
   apply ResultEquivalent.bind (related.spanFieldStorage field bound)
-  intro sourceStorage targetStorage storages
+  rintro sourceStorage targetStorage ⟨storages, owners⟩
   have immutable : (targetStorage.kind = .immutableStatic) =
       (sourceStorage.kind = .immutableStatic) := by
     have equal := storages.kind.immutable
@@ -220,7 +226,7 @@ theorem Memory.Renamed.spanFieldAssignable
     · have := congrArg (fun kind => kind == StorageKind.immutableStatic) kind
       simp only [beq_self_eq_true] at this
       exact (beq_iff_eq.mp (equal.symm.trans this))
-  rw [related.spanFieldLifetime field bound storages view viewBound]
+  rw [related.spanFieldLifetime storages owners view viewBound]
   simp only [immutable, related.spanFieldPermitted field bound, related.spanFieldType field bound,
     AllocationRenaming.spanView]
   exact unit_refl _

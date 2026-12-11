@@ -747,7 +747,7 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   that tests its arguments or throws, and in a body over words alone, one that only computes as
   well. The helper has 32- or 64-bit integer parameters and result and no locals, and its body
   only computes, tests and throws. The stub is a `MethodContract` whose `pre` is `sorry` and whose
-  `post` is `final = initial ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
+  `post` is `final = initial.enterActivation ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
   the helper's method index in `Extracted.program`, split with `by_cases` on each test. When
   `cil_loop_obligation` fails on a throwing side, its error says that the path is reached unless
   one of the definitions it unfolds rules it out. At the call the caller states `permitted1`,
@@ -760,7 +760,7 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   fields and locals, and stores nothing gets the same kind of contract. Its `pre` states the facts
   its body needs before the `sorry`: of an object, such as
   `LiveObject memory gauge ∧ Gauge.Limit.Readable memory gauge`, or `memory.WellFormed` for a
-  frame of locals. Its `post` is `final = initial ∧ sorry`, or `sorry` alone when the helper keeps
+  frame of locals. Its `post` is `final = initial.enterActivation ∧ sorry`, or `sorry` alone when the helper keeps
   locals, whose homes are allocated in the memory. Its `Holds` theorem closes each returning side
   with `MethodContract.Holds.returns`. At the call, `permitted1` gives those facts from the
   caller's own and leaves the rest of `pre` as the hole. The helper's `post` reads fields in the

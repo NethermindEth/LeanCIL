@@ -154,7 +154,8 @@ theorem numeric_frame_setup (body : CIL.Method) (specs : List NumericLocalSpec)
       NumericHomes result memory.nextIdentity specs frame.locals ∧
       MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
   obtain ⟨slots, owned, result, made, homes⟩ :=
-    make_numeric_locals memory memory.nextIdentity specs wellFormed
+    make_numeric_locals memory.enterActivation memory.nextIdentity specs
+      (memory.enterActivation_setup.wellFormed wellFormed)
   simp only [numericKinds, numericInitializers] at made
   let frame : Frame := ⟨memory.nextIdentity, slots, owned, 0, []⟩
   have setup : enterFrame body args memory = .ok (frame, result) := by
@@ -163,7 +164,8 @@ theorem numeric_frame_setup (body : CIL.Method) (specs : List NumericLocalSpec)
       List.map_nil,
       Bind.bind, Except.bind, Pure.pure, Except.pure, List.append_nil]
     rfl
-  exact ⟨frame, result, setup, homes, enterFrame_preserves_caller_memory _ _ _ _ _ setup,
+  exact ⟨frame, result, setup, homes.weaken memory.enterActivation_setup.fresh.1.next,
+    enterFrame_preserves_caller_memory _ _ _ _ _ setup,
     enterFrame_preserves_wellFormed _ _ _ _ _ wellFormed setup⟩
 
 #print axioms numeric_frame_setup

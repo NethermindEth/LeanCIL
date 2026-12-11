@@ -74,11 +74,11 @@ string Proof(string name, string bindings, string left, string right, string par
 
     theorem correctness (x y : W64) (memory : Safety.Memory) :
         Safety.invoke Extracted.program 4 {{left}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory, [.scalar (.i64 (x - y))]) ∧
+          .ok (memory.enterActivation, [.scalar (.i64 (x - y))]) ∧
         Safety.invoke Extracted.program 4 {{right}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory, [.scalar (.i64 (x ^^^ y))]) ∧
+          .ok (memory.enterActivation, [.scalar (.i64 (x ^^^ y))]) ∧
         Safety.invoke Extracted.program 32 {{parent}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory, [.scalar (.i64 ((x ^^^ y) + (x - y)))]) := by
+          .ok (memory.enterActivation.enterActivation.enterActivation, [.scalar (.i64 ((x ^^^ y) + (x - y)))]) := by
       exact ⟨rfl, rfl, rfl⟩
 
     #print axioms correctness

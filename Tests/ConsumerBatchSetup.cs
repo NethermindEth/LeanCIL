@@ -30,7 +30,7 @@ File.WriteAllText(Path.Combine(root, "Client", "Shared.lean"), """
     namespace Client
     theorem execution (x y : CIL.W64) (memory : CIL.Safety.Memory) :
         CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory, [.scalar (.i64 (x + y))]) := by rfl
+          .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := by rfl
     #print axioms execution
     end Client
     """);
@@ -40,7 +40,7 @@ File.WriteAllText(proof, """
     namespace ExampleProof
     theorem correctness (x y : CIL.W64) (memory : CIL.Safety.Memory) :
         CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory, [.scalar (.i64 (x + y))]) := Client.execution x y memory
+          .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := Client.execution x y memory
     #print axioms correctness
     end ExampleProof
     """);

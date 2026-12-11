@@ -122,20 +122,20 @@ theorem contract_steps_until_postcondition (frame : Frame) (memory : Memory)
 
 theorem mix_holds : mixContract.Holds Extracted.program mix := by
   rintro ⟨x, y⟩ m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 
 theorem add_holds : addContract.Holds Extracted.program addTo := by
   rintro ⟨a, b, res, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addContract] at readA readB writable
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
   have la := load_word64_of_read readA
   have lb := load_word64_of_read readB
   refine MethodContract.Holds.intro stored _
-    ?_ (Confined.write wrote (by simp [addContract, numberBytes])) ⟨rfl, readback⟩
+    ?_ ((Confined.enterActivation _ m).trans (Confined.write wrote (by simp [addContract, numberBytes]))) ⟨rfl, readback⟩
   cil_checked_steps [fa, fb, fr, la, lb, store]
 
 set_option maxHeartbeats 400000 in
@@ -150,13 +150,14 @@ theorem root_holds (mixHolds : mixContract.Holds Extracted.program mix)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   cil_contract_steps [fr, fb]
   cil_formed_call addHolds ⟨r, b, r, x, y⟩ at addSite [fr, fb]
-  case precondition => exact ⟨readR, readB, writable⟩
-  case wellFormed => exact formed
+  case precondition => exact ⟨(read_enterActivation _ _ _ _).trans readR,
+    (read_enterActivation _ _ _ _).trans readB, writable⟩
+  case wellFormed => exact m.enterActivation_setup.wellFormed formed
   -- The call supplies `m1.WellFormed`, which `mixContract.pre` needs; `addContract.post` does not state it.
   intro m1 sum added kept
   obtain ⟨rfl, readR1⟩ := added.post
   have formed1 := kept.formed
-  have framed1 := added.framed
+  have framed1 := (Confined.enterActivation _ m).trans added.framed
   have readB1 : read m1 b 8 1 = .ok (numberBytes y.toNat 8) :=
     (framed1.read_eq b bOld 8 1 disjoint.outside).trans readB
   have writable1 : access m1 r 8 1 true = .ok () := (framed1.access_write r rOld 8 1).trans writable
@@ -555,7 +556,7 @@ theorem carry_call_arguments_checked
     carryCallContract.Holds [carryCallCaller, fourWordCallee] 0 := by
   intro input memory _
   cil_contract_steps [calleeHolds, carryCallContract, fourWordContract] with called out call
-  exact ⟨call.framed, out, rfl, call.post⟩
+  exact ⟨(Confined.enterActivation _ memory).trans call.framed, out, rfl, call.post⟩
 
 #print axioms carry_call_arguments_checked
 
@@ -596,7 +597,7 @@ private def factoredContract : MethodContract (CIL.W64 × CIL.W64) CIL.W64 where
 theorem factored_args_steps : factoredContract.Holds [factoredAddBody] 0 := by
   intro input memory _
   cil_contract_steps []
-  exact ⟨Confined.refl [] memory, _, rfl, rfl⟩
+  exact ⟨Confined.enterActivation [] memory, _, rfl, rfl⟩
 
 #print axioms factored_args_steps
 
@@ -607,7 +608,7 @@ theorem factored_args_steps : factoredContract.Holds [factoredAddBody] 0 := by
       .ldc_i4 99, .ret] }
 
 theorem closed_branch_decides (memory : Memory) :
-    invoke [closedBranchBody] 16 0 [] memory = .ok (memory, [.scalar (.i32 42)]) := by
+    invoke [closedBranchBody] 16 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 42)]) := by
   cil_checked_steps
 
 #print axioms closed_branch_decides

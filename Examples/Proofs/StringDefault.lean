@@ -16,7 +16,7 @@ namespace ExampleProof
 theorem keeps_label (memory : Memory) (label : Reference)
     (formed : formObject memory (.address label) = .ok (.object (.address label))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address label)] memory =
-      .ok (memory, [.object (.address label)]) := by
+      .ok (memory.enterActivation, [.object (.address label)]) := by
   cil_checked_steps [formed]
 
 #print axioms keeps_label
@@ -26,7 +26,7 @@ theorem null_is_none (memory : Memory) (literal : Reference)
     (bound : memory.literals.lookup "none" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-      .ok (memory, [.object (.address literal)]) := by
+      .ok (memory.enterActivation, [.object (.address literal)]) := by
   cil_checked_steps [literalObject_of_lookup bound, formed]
 
 #print axioms null_is_none
@@ -38,7 +38,7 @@ theorem correctness (memory : Memory) (label : ManagedReference) (literal : Refe
     (bound : memory.literals.lookup "none" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object label] memory =
-      .ok (memory, [.object (if label = .null then .address literal else label)]) := by
+      .ok (memory.enterActivation, [.object (if label = .null then .address literal else label)]) := by
   cases label with
   | null => simpa using null_is_none memory literal bound formed
   | address reference =>

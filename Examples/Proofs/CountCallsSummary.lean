@@ -106,7 +106,7 @@ theorem correctness_stepped : CIL.Safety.Ensures Extracted.program countCalls
     started⟩
 #print axioms correctness_stepped
 
-/-- `Decrement` returns its argument less one and changes no memory. -/
+/-- `Decrement` returns its argument less one and preserves caller storage. -/
 def decrementContract : MethodContract W32 W32 where
   args x := [.scalar (.i32 x)]
   results v := [.scalar (.i32 v)]
@@ -117,7 +117,7 @@ def decrementContract : MethodContract W32 W32 where
 /-- `Decrement` meets its contract. -/
 theorem decrement_holds : decrementContract.Holds Extracted.program decrement := by
   rintro x m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 #print axioms decrement_holds
 

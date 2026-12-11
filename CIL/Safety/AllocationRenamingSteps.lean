@@ -43,7 +43,7 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
     (valid : sourceDescriptor.valid = true)
     (labels : ∀ sourceLabel targetLabel, sourceDescriptor.kind = .frame sourceLabel →
       targetDescriptor.kind = .frame targetLabel →
-        mapping.LabelsOrdered sourceLabel targetLabel :=
+        mapping.allocate.LabelsOrdered sourceLabel targetLabel :=
       by intro _ _ kind; cases kind) :
     ∃ sourceAfter targetAfter,
       allocate source sourceDescriptor = .ok (source.nextIdentity, sourceAfter) ∧
@@ -186,7 +186,7 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
       simp only [targetAfter, AllocationRenaming.allocate_fresh, related.targetLimit, ite_true,
         Option.some.injEq] at targetPresent
       subst sourcePresent targetPresent
-      exact (labels sourceLabel targetLabel sourceKind targetKind).extend mapping.allocate_extends
+      exact labels sourceLabel targetLabel sourceKind targetKind
 #print axioms Memory.Renamed.allocate
 /-- A private target-only allocation leaves every source observation unchanged. -/
 theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}

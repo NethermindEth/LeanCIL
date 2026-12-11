@@ -130,11 +130,11 @@ void QueueRuntime(string name, string folder)
     var allInputs = $"(∀ (value : CIL.W32) {initial}, (CIL.Safety.invoke Extracted.program {budget} 0 " +
         $"[.scalar (.i32 value)] {memory}).map Prod.snd = .ok [.scalar (.i32 ({result}))])";
     var comparisonPath = name == "Other" ? """
-        apply (firstComparison args frame [] initial 57).trans
+        apply (firstComparison args frame [] parent.enterActivation 57).trans
         apply (run_next (fuel := 56) Extracted.program_method1 Extracted.method1_instruction5
-          (show step _ _ 5 args frame [.scalar (.i32 0)] initial = .ok (.next 10 [] frame initial) from rfl)).trans
-        exact (secondComparison args frame [] initial 51).trans (by rfl)
-        """ : "exact (firstComparison args frame [] initial 57).trans (by rfl)";
+          (show step _ _ 5 args frame [.scalar (.i32 0)] parent.enterActivation = .ok (.next 10 [] frame parent.enterActivation) from rfl)).trans
+        exact (secondComparison args frame [] parent.enterActivation 51).trans (by rfl)
+        """ : "exact (firstComparison args frame [] parent.enterActivation 57).trans (by rfl)";
     var general = name == "ReferenceCases" ? """
         by
           intro value
@@ -149,14 +149,15 @@ void QueueRuntime(string name, string folder)
           intro value initial
           let args : List Value := [.scalar (.i32 value)]
           let result : List Value := [.scalar (.i32 (value + {{(name == "Marker" ? 1 : 2)}}))]
-          let frame : Frame := ⟨initial.nextIdentity, [], [], 0, []⟩
-          have child : invoke Extracted.program 62 1 args initial = .ok (initial, result) := by
-            apply invoke_of_run (frame := frame) (entered := initial) Extracted.program_method1 rfl rfl
+          let parent := initial.enterActivation
+          let frame : Frame := ⟨parent.nextIdentity, [], [], 0, []⟩
+          have child : invoke Extracted.program 62 1 args parent = .ok (parent.enterActivation, result) := by
+            apply invoke_of_run (frame := frame) (entered := parent.enterActivation) Extracted.program_method1 rfl rfl
             {{comparisonPath.Replace("\n", "\n    ")}}
-          have returned : invoke Extracted.program 64 0 args initial = .ok (initial, result) := by
-            apply invoke_of_run (frame := frame) (entered := initial) Extracted.program_method0 rfl rfl
+          have returned : invoke Extracted.program 64 0 args initial = .ok (parent.enterActivation, result) := by
+            apply invoke_of_run (frame := ⟨initial.nextIdentity, [], [], 0, []⟩) (entered := parent) Extracted.program_method0 rfl rfl
             apply Eq.trans (run_next (fuel := 63) Extracted.program_method0 Extracted.method0_instruction0
-              (show step _ _ 0 args frame [] initial = .ok (.next 1 args frame initial) from rfl))
+              (show step _ _ 0 args _ [] parent = .ok (.next 1 args _ parent) from rfl))
             exact run_call_of_invoke (fuel := 62) (rest := []) Extracted.program_method0
               Extracted.method0_instruction1 rfl child rfl
           change (invoke Extracted.program 64 0 args initial).map Prod.snd = .ok result

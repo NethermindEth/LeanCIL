@@ -1389,11 +1389,17 @@ theorem sum_forwards : sumContract.Holds Extracted.program sum :=
     (fun _ _ _ => plainLoads_unchanged (by decide) _)
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    (fun _ _ ⟨left, right, writable⟩ => ⟨(read_enterActivation _ _ _ _).trans left,
+      (read_enterActivation _ _ _ _).trans right, writable⟩) (fun _ _ _ _ _ post => post)
 ```
 
 `Forwards body calleeBody loads method callee narrow` fixes the body to `forwarderCode loads method`,
-a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes, so frame entry and exit leave memory
-unchanged and the callee's precondition, footprint and postcondition carry over verbatim. The loads
+a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes. The callee runs in `memory.enterActivation`, which advances
+`nextIdentity` and preserves caller storage. The `prepared` premise establishes the callee's
+precondition in this memory. The `returned` premise relates its postcondition to the forwarder's
+original memory. Use `contract.withArgs forwarded post` when the wrapper needs its own
+postcondition. For example, a wrapper and a leaf helper with no homes return
+`initial.enterActivation.enterActivation`. The footprint stays the same. The loads
 are data: each is an argument index, read as `Method.argumentAccess` says, which narrows `bool`,
 `char`, `byte`, `sbyte`, `short` and `ushort` parameters, and enums over them, to their declared
 width. The lemma has these

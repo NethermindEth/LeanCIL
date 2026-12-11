@@ -30,7 +30,7 @@ theorem correctness (memory : Memory) (nodes target : Reference) (length : Nat)
     (live : LiveObject memory target) :
     ∃ fuel, invoke Extracted.program fuel elementAt
         [.object (.address nodes), .scalar (.i32 index)] memory =
-      .ok (memory, [.object (.address target)]) := by
+      .ok (memory.enterActivation, [.object (.address target)]) := by
   have loaded := readable.facts held live
   cil_checked_steps [loaded.1, loaded.2]
 
@@ -42,7 +42,7 @@ theorem returns_null (memory : Memory) (nodes : Reference) (length : Nat) (index
     (held : ReferenceArray.of memory nodes index.toNat = .null) :
     ∃ fuel, invoke Extracted.program fuel elementAt
         [.object (.address nodes), .scalar (.i32 index)] memory =
-      .ok (memory, [.object .null]) := by
+      .ok (memory.enterActivation, [.object .null]) := by
   have loaded := readable.facts_null held
   cil_checked_steps [loaded.1, loaded.2]
 

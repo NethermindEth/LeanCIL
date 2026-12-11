@@ -465,7 +465,7 @@ if (Selected("Countdown"))
         $"""
         def Postcondition (_ : ArrayView) (values1Elements : List {word}) (index : W32)
             (initial final : Memory) (result : {word}) : Prop :=
-          final = initial ∧ values1Elements[index.toNat]? = some result
+          final = initial.enterActivation ∧ values1Elements[index.toNat]? = some result
         """),
     ("      sorry -- Postcondition of `values1Elements[index.toNat]`", $"      simp [Postcondition{memory}]"),
     ("    sorry -- Precondition excludes an index outside `values1`", "    exact values1Bound assumed")];
@@ -549,7 +549,7 @@ const string storedHole = "sorry -- Postcondition of the returned value, with `h
 // signed word, which each side of its test then proves, and its caller proves `pre` at the call.
 (string Hole, string Filled)[] SaturateStub(params int[] lines) => [
     ("  pre := fun (value, limit) memory => sorry", "  pre := fun (value, limit) memory => True"),
-    ("final = initial ∧ sorry", "final = initial ∧ result.toInt = min value.toInt limit.toInt"),
+    ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt"),
     ("""
           -- what `saturateContract.post` states of the returned value where `value.toInt <
           -- limit.toInt`, from `permitted`, its `pre`
@@ -611,7 +611,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     ("HelperThrows", [
         ("  pre := fun (value, limit) memory => sorry",
             "  pre := fun (value, limit) memory => value.toInt ≤ limit.toInt"),
-        ("final = initial ∧ sorry", "final = initial ∧ result = value"),
+        ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ result = value"),
         ("""
               -- what `withinContract.post` states of the returned value where not `limit.toInt <
               -- value.toInt`, from `permitted`, its `pre`
@@ -626,7 +626,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     // A helper that only computes is stepped in one run, leaving what its `post` states of the result.
     ("HelperComputes", [
         ("  pre := fun value memory => sorry", "  pre := fun value memory => True"),
-        ("final = initial ∧ sorry", "final = initial ∧ result = value + value"),
+        ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ result = value + value"),
         ("    sorry -- what `doubledContract.post` states of the returned value, from `permitted`, its `pre`",
             "    rfl"),
         ("def Precondition (value : W32) : Prop := sorry", "def Precondition (value : W32) : Prop := True"),
@@ -665,8 +665,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     // The helper's `pre` already asks the facts its field load needs, which the caller gives from its own.
     ("HelperObject", [
         ("Gauge.Limit.Readable memory gauge ∧ sorry", "Gauge.Limit.Readable memory gauge ∧ True"),
-        ("final = initial ∧ sorry",
-            "final = initial ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt"),
+        ("final = initial.enterActivation ∧ sorry",
+            "final = initial.enterActivation ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt"),
         ("""
             -- what `cappedContract.post` states of the returned value where `branch1` holds, from
             -- `permitted`, its `pre`
@@ -723,8 +723,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     // Each call's `post` reads the limit in the frame's memory, which the frame's equations name in `initial`.
     ("HelperObjectLocal", [
         ("Gauge.Limit.Readable memory gauge ∧ sorry", "Gauge.Limit.Readable memory gauge ∧ True"),
-        ("final = initial ∧ sorry",
-            "final = initial ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt"),
+        ("final = initial.enterActivation ∧ sorry",
+            "final = initial.enterActivation ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt"),
         .. new[] { "holds", "fails" }.Select(side =>
             ($"    -- what `cappedContract.post` states of the returned value where `branch1` {side}, from\n" +
                 "    -- `permitted`, its `pre`\n    sorry", "    omega")),
@@ -745,7 +745,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
     ("HelperObjectThrows", [
         ("Gauge.Limit.Readable memory gauge ∧ sorry",
             "Gauge.Limit.Readable memory gauge ∧ value.toInt ≤ (Gauge.Limit.of memory gauge).toInt"),
-        ("final = initial ∧ sorry", "final = initial ∧ result = value"),
+        ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ result = value"),
         ("""
             -- what `checkedContract.post` states of the returned value where `branch1` fails, from
             -- `permitted`, its `pre`
@@ -2083,13 +2083,13 @@ if (Selected("ReceiverArraySum"))
 // follow from fails at the caller.
 foreach (var (helper, label, stated, wrong) in new[]
 {
-    ("HelperResult", "a post its helper does not meet", "final = initial ∧ result.toInt = min value.toInt limit.toInt",
-        "final = initial ∧ result.toInt = max value.toInt limit.toInt"),
+    ("HelperResult", "a post its helper does not meet", "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt",
+        "final = initial.enterActivation ∧ result.toInt = max value.toInt limit.toInt"),
     ("HelperResult", "a postcondition its helper's post does not give", $"  result.toInt = {smallerLevel}",
         "  result = Gauge.Level.of initial gauge"),
     ("HelperObject", "a post its object helper does not meet",
-        "final = initial ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt",
-        "final = initial ∧ result.toInt = max value.toInt (Gauge.Limit.of initial gauge).toInt")
+        "final = initial.enterActivation ∧ result.toInt = min value.toInt (Gauge.Limit.of initial gauge).toInt",
+        "final = initial.enterActivation ∧ result.toInt = max value.toInt (Gauge.Limit.of initial gauge).toInt")
 })
 {
     if (!Selected(helper)) continue;

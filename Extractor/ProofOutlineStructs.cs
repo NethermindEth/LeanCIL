@@ -236,6 +236,15 @@ internal static partial class ProofOutline
             Footer(lean);
             return lean.ToString();
         }
+        const string entered = "initial.enterActivation";
+        lean.Line("  have enteredFormed := initial.enterActivation_setup.wellFormed wellFormed");
+        lean.Wrapped("  have enteredReceiver :", [$"form {entered}", receiver, $"= .ok {receiver}"], $":= {receiverForm}");
+        foreach (var field in walk.Fields)
+        {
+            if (field.Initial is not null) lean.Line($"  have {field.Read} := {field.Read}.enterActivation");
+            if (field.Stored)
+                lean.Line($"  have {field.Owned} := {field.Owned}.enterActivation");
+        }
         var steps = new List<string> { receiverForm, "CIL.NarrowKind.extend" };
         // The facts that load a field unsigned, which the proof simplifies at the element of the address.
         var unsignedLoads = new List<string>();
@@ -256,7 +265,7 @@ internal static partial class ProofOutline
             var access = field.Initial is not null
                 ? $"read_access ({field.Read} 0 _ rfl)"
                 : $"{field.Owned} 0 (by omega)";
-            FieldAddress(lean, "initial", "wellFormed", receiverForm, receiver, field, access,
+            FieldAddress(lean, entered, "enteredFormed", receiverForm, receiver, field, access,
                 "added" + field.Offset);
             steps.Add("added" + field.Offset);
             if (field.Initial is not null)
@@ -267,8 +276,8 @@ internal static partial class ProofOutline
                 if (field.Width < 4) steps.Add("loaded" + field.Offset + "Signed");
             }
         }
-        var final = "initial";
-        var confined = "Confined.refl _ _";
+        var final = entered;
+        var confined = "(Confined.enterActivation _ initial)";
         var contents = walk.Fields.Where(field => field.Initial is not null)
             .ToDictionary(field => field, field => field.Read!);
         var ownership = walk.Fields.Where(field => field.Stored)
@@ -292,10 +301,10 @@ internal static partial class ProofOutline
                 lean.Line($"      bytes).symm.trans written{level}");
                 steps.Add($"encoded{level}");
             }
-            var formed = index == 0 ? "wellFormed" : $"formed{index}";
+            var formed = index == 0 ? "enteredFormed" : $"formed{index}";
             lean.Line($"  have formed{level} := write_preserves_wellFormed _ _ _ _ _ {formed} written{level}");
             // A write changes bytes only, so the receiver still forms.
-            var previousForm = index == 0 ? receiverForm : $"form{index}";
+            var previousForm = index == 0 ? "enteredReceiver" : $"form{index}";
             lean.Line($"  have form{level} : form stored{level} {receiver} = .ok {receiver} :=");
             lean.Line($"    (form_congr (by rw [write_allocations _ _ _ _ _ written{level}])).trans {previousForm}");
             steps.AddRange([$"written{level}", $"form{level}"]);
@@ -332,12 +341,11 @@ internal static partial class ProofOutline
                 }
             }
             final = $"stored{level}";
-            var previousMemory = index == 0 ? "initial" : $"stored{index}";
+            var previousMemory = index == 0 ? entered : $"stored{index}";
             lean.Line($"  have changed{level} : Confined {footprint} {previousMemory} {final} :=");
             lean.Line($"    confined{level}.widen (by simp)");
-            if (index > 0)
-                lean.Line($"  have combined{level} := {confined}.trans changed{level}");
-            confined = index == 0 ? $"changed{level}" : $"combined{level}";
+            lean.Line($"  have combined{level} := {confined}.trans changed{level}");
+            confined = $"combined{level}";
         }
         foreach (var load in unsignedLoads) lean.Line($"  simp only [Reference.element_zero] at {load}");
         if (spec.Result is null)

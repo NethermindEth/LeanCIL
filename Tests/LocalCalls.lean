@@ -50,13 +50,13 @@ def multiplyContract : MethodContract BinaryOutputInput CIL.W64 where
 theorem multiply_holds {program : CIL.Program} {callee : Nat}
     (found : program[callee]? = some multiplyBody) : multiplyContract.Holds program callee := by
   intro input memory writable
-  obtain ⟨final, written, _, readback⟩ := store_word64 (input.left * input.right) writable
+  obtain ⟨final, written, _, readback⟩ := store_word64 (memory := memory.enterActivation) (input.left * input.right) writable
   have formed := access_reference_valid _ _ _ _ _ writable
   cil_contract_steps [found, formed]
   refine run_next_exists _ found rfl (step_bigMul64_of_write (pc := 3) rfl
     multiplyBody_model3 written) ?_
   cil_contract_steps [found]
-  exact ⟨Confined.write written (by simp [numberBytes_length]),
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])),
     CIL.WideMultiply.high64 input.left input.right, rfl, rfl, readback⟩
 
 #print axioms multiply_holds
@@ -146,7 +146,7 @@ theorem caller_invokes (memory : Memory) (formed : memory.WellFormed) (left righ
 /-- Omitting the helper exposes the actual uninitialized local read, at its checked location. -/
 theorem uninitialized_output_rejected :
     invoke [{ callerBody with code := [.ldloc 0, .ret] }] 1 0 [] Memory.empty =
-      .error ⟨0, 0, .memory .uninitialized (.address ⟨0, 0⟩) 8⟩ := by
+      .error ⟨0, 0, .memory .uninitialized (.address ⟨1, 0⟩) 8⟩ := by
   rfl
 
 #print axioms uninitialized_output_rejected
@@ -154,7 +154,7 @@ theorem uninitialized_output_rejected :
 /-- A returned address to a private home is checked after teardown and cannot escape. -/
 theorem escaped_home_rejected :
     invoke [{ callerBody with code := [.ldloca 0, .ret] }] 2 0 [] Memory.empty =
-      .error ⟨0, 1, .memory .expiredLifetime (.address ⟨0, 0⟩) 0⟩ := by
+      .error ⟨0, 1, .memory .expiredLifetime (.address ⟨1, 0⟩) 0⟩ := by
   rfl
 
 #print axioms escaped_home_rejected
@@ -172,7 +172,7 @@ theorem wrong_helper_rejected :
 theorem wrong_output_home_rejected :
     invoke [{ callerBody with code := callerBody.code.set 2 (.ldloca 1) }, multiplyBody]
       10 0 [.scalar (.i64 2), .scalar (.i64 3)] Memory.empty =
-      .error ⟨0, 5, .memory .uninitialized (.address ⟨0, 0⟩) 8⟩ := by
+      .error ⟨0, 5, .memory .uninitialized (.address ⟨1, 0⟩) 8⟩ := by
   rfl
 
 #print axioms wrong_output_home_rejected
@@ -239,13 +239,13 @@ theorem arithmetic_holds (subtract : Bool) {program : CIL.Program} {callee : Nat
     (arithmeticContract subtract).Holds program callee := by
   intro input memory writable
   obtain ⟨final, written, _, readback⟩ :=
-    store_word64 (arithmeticWord subtract input.left input.right) writable
+    store_word64 (memory := memory.enterActivation) (arithmeticWord subtract input.left input.right) writable
   have formed := access_reference_valid _ _ _ _ _ writable
   have stored := step_stind_i8_of_write written
   cases subtract <;>
     cil_contract_steps [found, formed, stored, arithmeticBody, arithmeticContract,
       multiplyContract, arithmeticWord, arithmeticFlag]
-  all_goals exact ⟨Confined.write written (by simp [numberBytes_length]), _, rfl, rfl, readback⟩
+  all_goals exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])), _, rfl, rfl, readback⟩
 
 #print axioms arithmetic_holds
 

@@ -27,7 +27,7 @@ var transcript = "Command failed (1): lake build +LeanCILProof:olean\n" + replay
     error: Client/Shared.lean:7:43: Tactic `rfl` failed: The left-hand side
       CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory
     is not definitionally equal to the right-hand side
-      .ok (memory, [.scalar (.i64 (x - y))])
+       .ok (memory.enterActivation, [.scalar (.i64 (x - y))])
 
     error: Client/Shared.lean:9:0: unknown identifier 'missing'
     warning: Client/Shared.lean:11:0: declaration uses 'sorry'

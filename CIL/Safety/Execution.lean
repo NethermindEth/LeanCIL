@@ -125,6 +125,12 @@ def checkedValue (m : Memory) : Value → ExecutionResult Value
   -- A home names a slot of one frame, so no value that crosses a frame boundary is one.
   | .spanHome _ => .error .invalidState
 
+/-- Issuing an activation leaves the storage and type checks on a stack value unchanged. -/
+@[simp] theorem checkedValue_enterActivation (memory : Memory) (value : Value) :
+    checkedValue memory.enterActivation value = checkedValue memory value := by
+  cases value <;> rfl
+#print axioms checkedValue_enterActivation
+
 /-- What a call passes for `value`: for a span home, the view its slot of `frame` holds when the
     call runs; every other value unchanged. A home whose slot holds no view faults. -/
 def spanView (frame : Frame) (memory : Memory) : Value → ExecutionResult Value

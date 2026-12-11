@@ -44,6 +44,31 @@ theorem enterScopes_new (scopes : Nat → Nat → Prop) (source target : Nat) :
     enterScopes scopes source target source target := Or.inr ⟨rfl, rfl⟩
 #print axioms enterScopes_new
 
+/-- Entering paired activations issues their labels before either side creates a local home. -/
+private theorem Memory.Renamed.enterMarkers {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit) :
+    ∃ left right,
+      source.enterActivation = left ∧
+      target.enterActivation = right ∧
+      Memory.Renamed mapping.allocate (enterScopes scopes source.nextIdentity target.nextIdentity)
+        left right ∧ left.WellFormed ∧ right.WellFormed ∧
+      (∀ binding ∈ left.staticBindings, binding.2.allocation < mapping.allocate.sourceLimit) ∧
+      mapping.allocate.LabelsOrdered source.nextIdentity target.nextIdentity := by
+  have extended := related.extendScopes (after := enterScopes scopes source.nextIdentity
+    target.nextIdentity) (fun _ _ scope => Or.inl scope)
+  have labels : mapping.allocate.LabelsOrdered source.nextIdentity target.nextIdentity := by
+    rw [← related.sourceLimit, ← related.targetLimit]
+    exact mapping.labelsOrdered_limits
+  refine ⟨_, _, rfl, rfl, extended.enterActivation sourceFormed targetFormed staticBounds,
+    source.enterActivation_setup.wellFormed sourceFormed,
+    target.enterActivation_setup.wellFormed targetFormed, ?_, labels⟩
+  exact fun binding member => Nat.lt_of_lt_of_le (staticBounds _ member) mapping.allocate_extends.source
+#print axioms Memory.Renamed.enterMarkers
+
 /-- Ordinary frame entry allocates corresponding retained homes and private deleted homes. -/
 theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -63,29 +88,26 @@ theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
         sourceAfter targetAfter ∧
       Frame.Renamed indices later (enterScopes scopes source.nextIdentity target.nextIdentity)
         sourceFrame targetFrame := by
-  let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
-  have extended : Memory.Renamed mapping enteredScopes source target :=
-    related.extendScopes (fun left right scope => Or.inl scope)
-  have entryLabels : mapping.LabelsOrdered source.nextIdentity target.nextIdentity := by
-    rw [← related.sourceLimit, ← related.targetLimit]
-    exact mapping.labelsOrdered_limits
+  obtain ⟨left, right, first, second, extended, leftFormed, rightFormed, bounds, entryLabels⟩ :=
+    related.enterMarkers sourceFormed targetFormed staticBounds
   obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
     extension, sourceMade, targetMade, remains, slots, owned⟩ :=
-    extended.makeLocalsUnmodeled sourceFormed targetFormed staticBounds source.nextIdentity
+    extended.makeLocalsUnmodeled leftFormed rightFormed bounds source.nextIdentity
       target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts
   let sourceFrame : Frame := ⟨source.nextIdentity, sourceSlots, sourceOwned, 0, []⟩
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter, extension,
+  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter, mapping.allocate_extends.trans extension,
     ?_, ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ sourceReady.noOpaque, sourceReady.initializers,
-      sourceMade, sourceReady.parameterHomes]
+      first, sourceMade, sourceReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.map_nil, List.append_nil, sourceFrame]
   · simp only [enterFrame_of_no_opaque _ _ _ targetReady.noOpaque, targetReady.initializers,
-      targetMade, targetReady.parameterHomes]
+      second, targetMade, targetReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.map_nil, List.append_nil, targetFrame]
-  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, entryLabels.extend extension⟩
+  have labels := entryLabels.extend extension
+  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, labels⟩
 #print axioms Memory.Renamed.enterFrameUnmodeled
 
 /-- Successful frame entry preserves retained initializers and inserts only private dead homes. -/
@@ -109,9 +131,11 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
         sourceAfter targetAfter ∧
       Frame.Renamed indices later (enterScopes scopes source.nextIdentity target.nextIdentity)
         sourceFrame targetFrame := by
+  obtain ⟨left, right, first, second, extended, leftFormed, rightFormed, bounds, entryLabels⟩ :=
+    related.enterMarkers sourceFormed targetFormed staticBounds
   have originalEntry := entered
   simp only [enterFrame_of_no_opaque _ _ _ sourceReady.noOpaque,
-    sourceReady.parameterHomes, Bind.bind, Except.bind] at entered
+    first, sourceReady.parameterHomes, Bind.bind, Except.bind] at entered
   split at entered
   · cases entered
   rename_i locals made
@@ -120,24 +144,19 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
     Pure.pure, Except.pure, List.map_nil, List.append_nil,
     Except.ok.injEq, Prod.mk.injEq] at entered
   obtain ⟨rfl, rfl⟩ := entered
-  let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
-  have extended : Memory.Renamed mapping enteredScopes source target :=
-    related.extendScopes (fun left right scope => Or.inl scope)
-  have entryLabels : mapping.LabelsOrdered source.nextIdentity target.nextIdentity := by
-    rw [← related.sourceLimit, ← related.targetLimit]
-    exact mapping.labelsOrdered_limits
   obtain ⟨later, targetSlots, targetOwned, targetAfter, extension, targetMade,
     remains, slots, owned⟩ :=
-    extended.makeLocalsInitialized sourceFormed targetFormed staticBounds source.nextIdentity
+    extended.makeLocalsInitialized leftFormed rightFormed bounds source.nextIdentity
       target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts made
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, _, targetFrame, sourceAfter, targetAfter, extension, originalEntry,
+  refine ⟨later, _, targetFrame, sourceAfter, targetAfter, mapping.allocate_extends.trans extension, originalEntry,
     ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ targetReady.noOpaque,
-      targetMade, targetReady.parameterHomes]
+      second, targetMade, targetReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.map_nil, List.append_nil, targetFrame]
-  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, entryLabels.extend extension⟩
+  have labels := entryLabels.extend extension
+  exact ⟨enterScopes_new _ _ _, slots, owned, rfl, labels⟩
 #print axioms Memory.Renamed.enterFrameInitialized
 
 /-- A sequential computation cannot introduce a throw when neither component can throw. -/

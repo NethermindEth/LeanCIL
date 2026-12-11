@@ -72,7 +72,7 @@ private def memory : Safety.Memory := { Safety.Memory.empty with
 private def arg (offset : Nat) : Safety.Value := .reference (.address ⟨0,offset⟩)
 private def code (pos : Nat) := invoke [method] 5 0 [arg pos] memory
 /-- Two interior pointers move back exactly four bytes without accessing storage. -/
-theorem withinAllocation : code 8 = .ok (memory,[arg 4]) ∧ code 4 = .ok (memory,[arg 0]) := by
+theorem withinAllocation : code 8 = .ok (memory.enterActivation,[arg 4]) ∧ code 4 = .ok (memory.enterActivation,[arg 0]) := by
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms withinAllocation
 /-- The helper cannot cross below the beginning of a represented allocation. -/
@@ -99,9 +99,9 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
     (live : checkedValue before (.reference input) = .ok (.reference input))
     (moved : referenceSubtract before input (.i32 4) = .ok output)
     (valid : checkedValue before (.reference output) = .ok (.reference output)) :
-    invoke [method] 5 0 [.reference input] before = .ok (before,[.reference output]) := by
+    invoke [method] 5 0 [.reference input] before = .ok (before.enterActivation,[.reference output]) := by
   let frame : Safety.Frame := ⟨before.nextIdentity,[],[],0,[]⟩
-  apply invoke_of_run (body := method) (frame := frame) (entered := before) rfl
+  apply invoke_of_run (body := method) (frame := frame) (entered := before.enterActivation) rfl
   · simp [List.mapM_cons, List.mapM_nil, live, bind, Except.bind, pure, Except.pure]
   · with_unfolding_all rfl
   · have lookup : [method][0]? = some method := rfl
@@ -110,27 +110,27 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
     have sub : method.code[2]? = some .sub := by cil_kernel_rfl
     have ret : method.code[3]? = some .ret := by cil_kernel_rfl
     have access : method.argumentAccess 0 = .value none := by cil_kernel_rfl
-    have args : Safety.step method (.ldarg 0) 0 [.reference input] frame [] before =
-        .ok (.next 1 [.reference input] frame before) := by
+    have args : Safety.step method (.ldarg 0) 0 [.reference input] frame [] before.enterActivation =
+        .ok (.next 1 [.reference input] frame before.enterActivation) := by
       rw [step_ldarg_value_eq _ _ _ _ _ _ _ access]
       change (do let v ← checkedValue before (.reference input)
-                 pure (FrameAction.next 1 [v] frame before)) = _
+                 pure (FrameAction.next 1 [v] frame before.enterActivation)) = _
       rw [live]
       rfl
     rw [run_next lookup arg args]
     rw [run_next (op := .ldc_i4 4) (target := 2)
           (values := [.scalar (.i32 4), .reference input]) (nextFrame := frame)
-          (updated := before) lookup four (by rfl)]
+          (updated := before.enterActivation) lookup four (by rfl)]
     have stepSub : Safety.step method .sub 2 [.reference input] frame [.scalar (.i32 4),.reference input]
-        before = .ok (.next 3 [.reference output] frame before) := by
+        before.enterActivation = .ok (.next 3 [.reference output] frame before.enterActivation) := by
       change (do let adjusted ← referenceSubtract before input (.i32 4)
-                 pure (FrameAction.next 3 [.reference adjusted] frame before)) = _
+                 pure (FrameAction.next 3 [.reference adjusted] frame before.enterActivation)) = _
       rw [moved]
       rfl
     rw [run_next lookup sub stepSub]
     have narrow : method.returnNarrow = none := by cil_kernel_rfl
     have returns : method.returnsValue = true := by cil_kernel_rfl
-    apply run_return (updated := before) lookup ret
+    apply run_return (updated := before.enterActivation) lookup ret
     · rw [step_ret_eq, narrow, returns]
       have specified : unspecifiedOperands 1 [.reference output] = false := rfl
       simp [specified, returnFrom, List.mapM_cons, List.mapM_nil, valid, bind, Except.bind,

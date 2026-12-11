@@ -535,7 +535,7 @@ private def elabAllocatingEntry (name : Ident)
   let (homes, frameBinders, frameParameters, frameValue, parameters) ←
       liftTermElabM <| Term.elabBinders binders fun variables => do
     let homes ← allocatedLocals body args facts
-    withAllocatedHomes memory homes 0 memory #[] fun introduced final => do
+    withAllocatedHomes memory homes 0 (← `(($memory).enterActivation)) #[] fun introduced final => do
       let references ← (List.range homes.size).toArray.mapM fun position =>
         entryAt "bind_entry" introduced (3 * position)
       let finalValue ← Term.elabTerm final (some (mkConst ``Memory))
@@ -581,7 +581,7 @@ private def elabAllocatingEntry (name : Ident)
         let (``Prod.mk, #[_, _, frame, entered]) := pair.getAppFnArgs
           | throwError "Entry facts leave the allocated frame unresolved"
         if frame.hasMVar then throwError "Entry facts leave the allocated frame unresolved"
-        unless entered == (← instantiateMVars finalValue) do
+        unless ← Meta.isDefEq entered (← instantiateMVars finalValue) do
           throwError "Frame entry allocates storage other than its local homes"
         let homeIds ← references.mapM localOf
         let userIds ← variables.mapM localOf
@@ -605,9 +605,10 @@ private def elabAllocatingEntry (name : Ident)
   elabCommand (← `(attribute [local cil_loop_unfold] $frameName))
   let frameApplied ← `($frameName $(frameParameters ++ homeNames)*)
   let entered := mkIdent `entered
-  let final := match homes.back? with
+  let initialMemory ← `(($memory).enterActivation)
+  let final : Term := match homes.back? with
     | some home => indexed "allocated" home.index
-    | none => memory
+    | none => initialMemory
   -- The frame facts follow the frame's local indices: every slot, a home or not, in order.
   let (slots, kinds) ← liftTermElabM <| Term.elabBinders binders fun _ =>
     withHomeReferences homes.toList do

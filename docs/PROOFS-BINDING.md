@@ -606,9 +606,10 @@ initial memory to the target's final memory. `ProgramRenaming.raises` transfers 
 and additionally requires valid initial arguments. These theorems use the proved complete
 dispatcher internally. The allocation relation extends through local setup, nested calls,
 constructors, static allocation and `localloc`; frame ownership and expiry remain checked.
-A span field assignment compares the backing frame's label with the field's allocation, and the
-relation keeps each label on the same side of every mapped identity as its image, so both runs
-accept or refuse the same assignment.
+Each frame reserves its activation identity before allocating local or parameter homes. A span
+field can keep a stack buffer owned by its own frame or an older frame. Allocation renaming
+preserves both owners and their order, so assigning a callee's buffer to a caller's field fails
+even when the caller allocates the field after the buffer.
 
 `MethodContract.Holds.of_allocationRenaming` transfers the original complete contract, including its
 precondition and footprint. Supply proofs that the precondition establishes well-formed memory,

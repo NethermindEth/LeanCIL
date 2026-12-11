@@ -6,7 +6,7 @@ import CIL.Safety.SymbolicExecution
 
 `Examples.Guards.Count(count)` calls `ArgumentOutOfRangeException.ThrowIfNegative(count)` and
 returns `count`. The caller binds the parameter name loaded at the guard site. A negative count
-raises `ArgumentOutOfRangeException` and any other count returns with memory unchanged.
+raises `ArgumentOutOfRangeException` and any other count returns with caller storage preserved.
 -/
 
 open CIL.Safety
@@ -21,7 +21,7 @@ theorem correctness (memory : Memory) (literal : Reference) (count : CIL.W32)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i32 count)] memory =
       if count.toInt < 0 then .error ⟨0, 2, .thrown .argumentOutOfRange⟩
-      else .ok (memory, [.scalar (.i32 count)]) := by
+      else .ok (memory.enterActivation, [.scalar (.i32 count)]) := by
   have outcome : zeroGuardOutcome .negative 32 true (.i32 count) =
       if count.toInt < 0 then .error (.thrown .argumentOutOfRange)
       else .ok () := by
@@ -40,7 +40,7 @@ theorem zero_returned (memory : Memory) (literal : Reference)
     (bound : memory.literals.lookup parameterName = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i32 0)] memory =
-      .ok (memory, [.scalar (.i32 0)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
   simpa using correctness memory literal 0 bound formed
 
 #print axioms zero_returned

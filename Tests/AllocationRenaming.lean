@@ -87,12 +87,7 @@ theorem private_then_paired : ∃ privateMemory sourceAfter targetAfter,
         intro sourceLabel targetLabel sourceKind targetKind
         cases sourceKind
         cases targetKind
-        refine ⟨by simp [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller],
-          by simp [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller],
-          fun identity bound => ?_⟩
-        simp only [AllocationRenaming.skipTarget, AllocationRenaming.identity, caller, id_eq]
-          at bound ⊢
-        omega)
+        exact AllocationRenaming.labelsOrdered_limits _)
   refine ⟨privateMemory, sourceAfter, targetAfter, privateAllocated, sourceAllocated, ?_, ?_,
     related.sourceLimit.symm, related.targetLimit.symm⟩
   · simpa only [next] using targetAllocated
@@ -169,13 +164,13 @@ theorem interleaved_frames :
 /-- Independent source execution allocates only its retained word64 home. -/
 theorem source_frame_shape :
     (enterFrame sourceBody [] caller).map (fun result => (result.1.locals, result.2.nextIdentity)) =
-      .ok ([.bytes .word64 ⟨1, 0⟩], 2) := rfl
+      .ok ([.bytes .word64 ⟨2, 0⟩], 3) := rfl
 #print axioms source_frame_shape
 
-/-- Independent target execution allocates both dead homes and relocates the live home to two. -/
+/-- Independent target execution allocates both dead homes and relocates the live home to allocation three. -/
 theorem target_frame_shape :
     (enterFrame targetBody [] caller).map (fun result => (result.1.locals, result.2.nextIdentity)) =
-      .ok ([.bytes .word32 ⟨1, 0⟩, .bytes .word64 ⟨2, 0⟩, .bytes .word32 ⟨3, 0⟩], 4) := rfl
+      .ok ([.bytes .word32 ⟨2, 0⟩, .bytes .word64 ⟨3, 0⟩, .bytes .word32 ⟨4, 0⟩], 5) := rfl
 #print axioms target_frame_shape
 
 /-- The reachable Multiply helper's extracted word64 zero remains an initialized retained home. -/

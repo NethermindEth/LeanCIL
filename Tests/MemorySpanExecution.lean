@@ -85,7 +85,7 @@ private def escaping : Method := {
 
 theorem expired_local_cannot_escape :
     (invoke [escaping] 16 0 [] memory).map Prod.snd =
-      .error ⟨0, 3, .memory .expiredLifetime (.address ⟨1, 0⟩) 0⟩ := rfl
+      .error ⟨0, 3, .memory .expiredLifetime (.address ⟨2, 0⟩) 0⟩ := rfl
 #print axioms expired_local_cannot_escape
 
 /-- Thirty-two writable bytes, byte `i` holding `i`. -/

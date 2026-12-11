@@ -188,7 +188,8 @@ theorem unknown_frame_setup (body : CIL.Method)
       CompleteWritableHomes result memory.nextIdentity body.localKinds frame.locals ∧
       MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
   obtain ⟨slots, owned, result, made, homes⟩ :=
-    make_unknown_locals memory memory.nextIdentity body.localKinds wellFormed numeric notSpan notArray
+    make_unknown_locals memory.enterActivation memory.nextIdentity body.localKinds
+      (memory.enterActivation_setup.wellFormed wellFormed) numeric notSpan notArray
       notPointer notTable notObject notStruct
   let frame : Frame := ⟨memory.nextIdentity, slots, owned, 0, []⟩
   have setup : enterFrame body args memory = .ok (frame, result) := by
@@ -197,7 +198,8 @@ theorem unknown_frame_setup (body : CIL.Method)
       List.map_nil,
       Bind.bind, Except.bind, Pure.pure, Except.pure, List.append_nil]
     rfl
-  exact ⟨frame, result, setup, homes, enterFrame_preserves_caller_memory _ _ _ _ _ setup,
+  exact ⟨frame, result, setup, homes.weaken memory.enterActivation_setup.fresh.1.next,
+    enterFrame_preserves_caller_memory _ _ _ _ _ setup,
     enterFrame_preserves_wellFormed _ _ _ _ _ wellFormed setup⟩
 
 theorem WritableHomes.home_bound {memory : Memory} {lower : Nat} {kinds slots}
@@ -476,7 +478,8 @@ theorem mixed_frame_setup (body : CIL.Method)
       WritableHomes result memory.nextIdentity body.localKinds frame.locals ∧
       MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
   obtain ⟨slots, owned, result, made, homes, below, formed⟩ :=
-    make_mixed_locals memory memory.nextIdentity body.localKinds body.locals wellFormed
+    make_mixed_locals memory.enterActivation memory.nextIdentity body.localKinds body.locals
+      (memory.enterActivation_setup.wellFormed wellFormed)
       sameLength fits
   let frame : Frame := ⟨memory.nextIdentity, slots, owned, 0, []⟩
   have setup : enterFrame body args memory = .ok (frame, result) := by
@@ -484,7 +487,9 @@ theorem mixed_frame_setup (body : CIL.Method)
       made, parameters, makeParameterHomes, List.map_nil, Bind.bind, Except.bind,
       Pure.pure, Except.pure, List.append_nil]
     rfl
-  exact ⟨frame, result, setup, homes, below, formed⟩
+  exact ⟨frame, result, setup, homes.weaken memory.enterActivation_setup.fresh.1.next,
+    memory.enterActivation_setup.below.trans (below.weaken memory.enterActivation_setup.fresh.1.next),
+    formed⟩
 
 /-- An empty kind and slot list trivially has every kind backed by a byte slot. -/
 theorem CompleteWritableHomes.allByteSlots_nil :

@@ -31,7 +31,7 @@ def readContract : MethodContract ReadInput (BitVec 8) where
     Contents memory input.base 1 input.values ∧
     input.values[input.index.toNat]? = some input.expected
   footprint _ := []
-  post input before after value := after = before ∧ value = input.expected
+  post input before after value := after = before.enterActivation ∧ value = input.expected
 
 /-- The unsigned byte return narrowing leaves a zero-extended byte unchanged. -/
 theorem extend_byte (x : BitVec 8) :
@@ -49,18 +49,17 @@ theorem read_holds : readContract.Holds Extracted.program 0 := by
   obtain ⟨valid, contents, selected⟩ := permitted
   have bound : input.index.toNat < input.values.length :=
     List.getElem?_eq_some_iff.mp selected |>.1
-  have loaded := contents input.index.toNat input.expected selected
+  have loaded := contents.enterActivation input.index.toNat input.expected selected
   have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
-  have element : input.view.element memory input.index.toNat =
+  have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 1 input.index.toNat) := by
     unfold SpanView.element
     rw [valid]
     simpa [ReadInput.view, bound, Reference.element, Bind.bind, Except.bind] using formed
-  have scalar := Contents.load contents (by decide : ScalarWidth 1) selected
+  have scalar := Contents.load contents.enterActivation (by decide : ScalarWidth 1) selected
   have item (rest : List Safety.Value) :
       memoryInstruction (.spanItem 1)
-        (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest) memory =
-        .ok (memory, .readOnlyReference
+        (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest) memory.enterActivation = .ok (memory.enterActivation, .readOnlyReference
           (.address (input.base.element 1 input.index.toNat)) :: rest) := by
     simp only [memoryInstruction, otherMemoryInstruction]
     simp only [ReadInput.view] at element ⊢
@@ -68,7 +67,7 @@ theorem read_holds : readContract.Holds Extracted.program 0 := by
       Pure.pure, Except.pure, unspecifiedOperands, MemoryOp.argumentCount,
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
   refine MethodContract.Holds.intro (c := readContract) (input := input)
-    memory input.expected ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+    memory.enterActivation input.expected ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_supply_fuel
   dsimp only [readContract]
   simp only [Safety.invoke_eq, Extracted.program_method0]

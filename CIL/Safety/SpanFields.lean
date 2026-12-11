@@ -105,16 +105,16 @@ def spanFieldType (memory : Memory) (field : Reference) : Checked (Nat × Bool) 
   return (byteNumber (widthCells.map (·.bits)), access.bits == 1)
 
 /-- A view the span field at `field` in `storage` may hold. A buffer owned by a frame must
-    belong to a frame entered no later than the field's home was allocated; storage outside every
+    belong to the frame that owns the field or an earlier frame; storage outside every
     frame outlives every frame buffer and holds none. -/
-def spanFieldLifetime (field : Reference) (storage : Allocation) (memory : Memory)
+def spanFieldLifetime (storage : Allocation) (memory : Memory)
     (view : SpanView) : Checked Unit := do
   view.validate memory
   let .address reference := view.reference | return ()
   let backing ← liveAllocation memory reference.allocation
   match backing.kind, storage.kind with
-  | .frame source, .frame _ =>
-    if source ≤ field.allocation then return () else .error .expiredLifetime
+  | .frame source, .frame owner =>
+    if source ≤ owner then return () else .error .expiredLifetime
   | .frame _, _ => .error .expiredLifetime
   | _, _ => return ()
 
@@ -145,7 +145,7 @@ def spanFieldAssignable (memory : Memory) (field : Reference) (view : SpanView) 
   unless spanFieldPermitted memory true field do throw .unwritable
   let (width, writable) ← spanFieldType memory field
   if view.width != width || view.writable != writable then throw .unsupportedLayout
-  spanFieldLifetime field storage memory view
+  spanFieldLifetime storage memory view
 
 /-- The memory once the span field at `field` holds `view`: its reference in the slot table, its
     length in the length cells, and read authority over the field, as a write grants. -/

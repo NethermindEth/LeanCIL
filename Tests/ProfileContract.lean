@@ -54,7 +54,7 @@ theorem uniform : ∀ body ∈ program, body.profile = avx2Profile := by decide
 /-- Under `avx2Profile` the method returns `1`; the only proof that steps the body. -/
 theorem avx2_holds : avx2Contract.Holds program 0 := by
   rintro - memory -
-  refine MethodContract.Holds.intro memory _ ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation _ ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps [program, avx2Profile]
 
 /-- The contract holds on x86-64-v4, with agreement checked by `decide`. -/
@@ -146,7 +146,7 @@ def emptyMemory : CIL.Safety.Memory :=
 theorem baseline_rejected : avx2Contract.Refuted (reprofile program baselineProfile) 0 := by
   have baselineRun :
       CIL.Safety.invoke (reprofile program baselineProfile) 10 0 [] emptyMemory =
-        Except.ok (emptyMemory, [.scalar (.i32 0)]) := by
+        Except.ok (emptyMemory.enterActivation, [.scalar (.i32 0)]) := by
     cil_checked_steps [reprofile, program, baselineProfile]
   refine .of_return (input := ()) (initial := emptyMemory) trivial baselineRun ?_
   rintro ⟨-, out, encoded, returned⟩

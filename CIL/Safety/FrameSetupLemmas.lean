@@ -822,13 +822,35 @@ theorem makeParameterHomes_setup (m result : Memory) (activation : Nat)
             exact first.append (ih memory' final rest other hr)
     · cases h
 
+/-- Issuing a frame identity preserves every caller allocation and creates no local homes. -/
+theorem Memory.enterActivation_setup (m : Memory) :
+    FrameSetup m.nextIdentity m m.enterActivation [] [] := by
+  have grows := Nat.le_succ m.nextIdentity
+  refine ⟨⟨⟨grows, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
+    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_⟩, rfl, rfl, ?_,
+    by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩⟩
+  · intro id bound offset
+    simp [Memory.enterActivation, Nat.ne_of_lt bound]
+  · intro id bound offset
+    simp [Memory.enterActivation, Nat.ne_of_lt bound]
+  · intro formed
+    refine ⟨fun id a found => ⟨Nat.lt_of_lt_of_le (formed.allocations id a found).1 grows,
+      (formed.allocations id a found).2⟩, ?_, formed.views, formed.pools.mono grows⟩
+    intro id offset ref held
+    change (if _ then ManagedReference.null else m.slots id offset) = _ at held
+    split at held
+    · cases held
+    · exact Nat.lt_of_lt_of_le (formed.slots id offset ref held) grows
+#print axioms Memory.enterActivation_setup
+
 /-- Everything `enterFrame` guarantees about the memory it returns and the frame's slots. -/
 theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Memory)
     (frame : Frame) (h : enterFrame body args m = .ok (frame, result)) :
     FrameSetup frame.activation m result frame.locals frame.owned := by
   simp only [enterFrame] at h
+  have start := m.enterActivation_setup
   cases hl : makeSelectedLocals m.nextIdentity body.opaqueVectorLocals body.localKinds
-      body.locals m <;>
+      body.locals m.enterActivation <;>
     simp only [hl, Bind.bind, Except.bind] at h
   · cases h
   · rename_i locals
@@ -839,8 +861,8 @@ theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Mem
     · rename_i parameters
       obtain ⟨parameters, ids, final⟩ := parameters
       cases h
-      exact (makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
-        (makeParameterHomes_setup _ _ _ _ _ _ _ hp)
+      exact start.append ((makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
+        (makeParameterHomes_setup _ _ _ _ _ _ _ hp))
 
 /-- Entering a frame charges nothing to the object heap budget, so a caller's grant reaches the
     callee's first `newobj` whole. -/

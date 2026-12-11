@@ -19,7 +19,7 @@ def get_BitsContract : MethodContract Reference W64 where
   results result := [.scalar (.i64 result)]
   pre := fun word memory => LiveObject memory word ∧ Word.Bits.Readable memory word
   footprint := fun _ => []
-  post := fun word initial final result => final = initial ∧ result = (Word.Bits.of initial word)
+  post := fun word initial final result => final = initial.enterActivation ∧ result = (Word.Bits.of initial word)
 
 /-- `get_Bits` meets its contract; callers use only the contract. -/
 theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
@@ -27,7 +27,7 @@ theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
   dsimp only [get_BitsContract] at *
   obtain ⟨wordLive, wordBits⟩ := permitted
   cil_contract_steps [leaveFrame]
-  exact MethodContract.Holds.returns (Confined.refl _ _) ⟨rfl, rfl⟩
+  exact MethodContract.Holds.returns (Confined.enterActivation _ _) ⟨rfl, rfl⟩
 
 #print axioms get_Bits_holds
 
@@ -67,7 +67,7 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
   obtain ⟨post1, rfl⟩ := post1
   subst called1
   try cil_contract_steps [get_BitsContract, leaveFrame]
-  refine ⟨_, rfl, Confined.refl _ _, ?_⟩
+  refine ⟨_, rfl, (Confined.enterActivation _ _).trans (Confined.enterActivation _ _), ?_⟩
   intro word held
   rw [receiverWordHeld] at held
   cases held

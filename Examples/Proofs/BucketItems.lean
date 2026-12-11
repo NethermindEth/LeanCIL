@@ -33,7 +33,7 @@ theorem correctness (memory : Memory) (bucket items target : Reference) (length 
     (held : ReferenceArray.of memory items 0 = .address target)
     (live : LiveObject memory target) :
     ∃ fuel, invoke Extracted.program fuel first [.object (.address bucket)] memory =
-      .ok (memory, [.object (.address target)]) := by
+      .ok (memory.enterActivation, [.object (.address target)]) := by
   have loaded := element.facts held live
   cil_checked_steps [readable.facts array element.object, loaded.1, loaded.2]
 

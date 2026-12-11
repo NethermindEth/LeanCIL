@@ -17,25 +17,25 @@ open CIL CIL.Safety CIL.Extraction
 bind_method identity identityBody :=
   "System.UInt64 Examples.GenericMethods::Identity<System.UInt64>(System.UInt64)"
 
-/-- The identity specialization returns its argument and changes no memory. -/
+/-- The identity specialization returns its argument and preserves caller storage. -/
 def identityContract : MethodContract W64 W64 where
   args x := [.scalar (.i64 x)]
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post x initial final value := value = x ∧ final = initial
+  post x initial final value := value = x ∧ final = initial.enterActivation
 
 /-- The caller returns its argument and keeps the caller memory, stepping the specialization. -/
 theorem correctness_stepped (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i64 x)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 x)]) := by
   cil_checked_steps
 #print axioms correctness_stepped
 
 /-- The specialization meets its contract. -/
 theorem identity_holds : identityContract.Holds Extracted.program identity := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory x ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms identity_holds
 
@@ -79,7 +79,7 @@ theorem calls_name_summary {pin : AssemblyPin} {token : Nat} {arguments : List T
     the call. -/
 theorem correctness (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i64 x)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 x)]) := by
   obtain ⟨record, -, summary⟩ := identity_summary
   refine (WP.exact_iff (execution := Execution fun fuel =>
     invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory)).mp ?_

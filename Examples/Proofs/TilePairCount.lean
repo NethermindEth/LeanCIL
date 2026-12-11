@@ -24,7 +24,7 @@ theorem correctness (memory : Memory) (tiles pairs : Reference) (length : Nat)
     (held : Tiles.Pairs.of memory tiles = .address pairs)
     (whole : WholeArray memory Tiles.Pairs.elementType pairs length) :
     ∃ fuel, invoke Extracted.program fuel pairCount [.object (.address tiles)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
   obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
   cil_checked_steps [formed, located, loaded, whole.valid]
 

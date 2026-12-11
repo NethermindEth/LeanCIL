@@ -789,7 +789,7 @@ cil_resolution_facts sumMethod
     arguments and the constant `-1`, with memory unchanged. -/
 theorem sum_returns (memory : Safety.Memory) (left right : W32) :
     ∃ fuel, Safety.invoke [sumMethod] fuel 0 [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
   cil_checked_steps
 #print axioms sum_returns
 
@@ -825,7 +825,7 @@ example : callerMethod.code[2]? = some (.call sumSite.method) ∧
 theorem caller_returns (memory : Safety.Memory) (left right : W32) :
     ∃ fuel, Safety.invoke [callerMethod, sumMethod] fuel 0
         [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
   cil_checked_steps
 #print axioms caller_returns
 
@@ -887,7 +887,8 @@ open CIL.Safety in
 /-- Entering the decoded method's frame makes its struct local from `List.replicate 8 0`, the
     term a caller's hypothesis about the local names. -/
 theorem aggregate_local_frame_entry (memory entered : Safety.Memory) (slot : Reference)
-    (made : makeLocal memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0)) memory =
+    (made : makeLocal memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0))
+      memory.enterActivation =
       .ok (.bytes (.aggregate 8) slot, [slot.allocation], entered)) :
     enterFrame aggregateLocalMethod [] memory =
       .ok ({ activation := memory.nextIdentity, locals := [.bytes (.aggregate 8) slot],

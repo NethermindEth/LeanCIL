@@ -14,6 +14,25 @@ def addMethod (method : CIL.Extraction.MethodRef) (profile : CIL.FeatureProfile)
   { profile := profile, code := [.ldarg 0, .ldarg 1, .call method {}, .ret],
     locals := [], returnsValue := true, declared := declared, environment := environment }
 
+/-- Issuing the wrapper's identity preserves pointer displacement and its exact fault. -/
+private theorem add_enterActivation (memory : Memory) (size : Nat) (signed : Bool)
+    (offset : CIL.Value) (reference : ManagedReference) :
+    memoryInstruction (.add size signed) [.scalar offset, .reference reference]
+        memory.enterActivation =
+      (memoryInstruction (.add size signed) [.scalar offset, .reference reference] memory).map
+        (fun result => (memory.enterActivation, result.2)) := by
+  unfold memoryInstruction
+  split
+  · rfl
+  · simp only [referenceAddInstruction]
+    cases parsed : CIL.offsetValue signed offset <;> simp only [parsed]
+    · rfl
+    · rename_i displacement
+      change (do let address ← displaceReference memory reference size displacement
+                 pure (memory.enterActivation, [Value.reference address])) = _
+      cases displaceReference memory reference size displacement <;> rfl
+#print axioms add_enterActivation
+
 /-- An in-bounds `Unsafe.Add` over arguments read whole returns the offset reference. -/
 theorem add_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvironment}
     {element : CIL.Extraction.TypeExpr}
@@ -56,8 +75,8 @@ theorem add_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvir
     (by
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
-        Value.hasUnspecified, specified, staticInstruction, operation, viewOperandCount,
-        viewOperands, spanFieldOperandCount, spanFieldOperands] <;> rfl)]
+        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation, viewOperandCount,
+        viewOperands, spanFieldOperandCount, spanFieldOperands, add_enterActivation, operation] <;> rfl)]
   rw [run_return (body := addMethod method profile declared environment) rfl rfl
     (by simp [step, returnFrom, observerCount, unspecifiedOperands, addMethod, result,
       CIL.Method.returnNarrow, returnedType, CIL.Extraction.declaredNarrow,
@@ -100,8 +119,8 @@ theorem add_error {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEn
     (by
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
-        Value.hasUnspecified, specified, staticInstruction, operation, viewOperandCount,
-        viewOperands, spanFieldOperandCount, spanFieldOperands] <;> rfl)]
+        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation, viewOperandCount,
+        viewOperands, spanFieldOperandCount, spanFieldOperands, add_enterActivation, operation] <;> rfl)]
   rfl
 
 /-- A partial vector is rejected before the integer-offset adapter runs. -/
@@ -133,21 +152,21 @@ theorem size_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvi
   let body := sizeMethod method profile declared environment
   let frame : Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
   let values := [Value.scalar (.i32 size)]
-  have pushes : step body (.call method {}) 0 [] frame [] memory =
-      .ok (.next 1 values frame memory) :=
+  have pushes : step body (.call method {}) 0 [] frame [] memory.enterActivation =
+      .ok (.next 1 values frame memory.enterActivation) :=
     step_call_model (body := body) (pc := 0) (method := method) (prefixes := {})
-      (args := []) (frame := frame) (memory := memory) rfl found rfl []
+      (args := []) (frame := frame) (memory := memory.enterActivation) rfl found rfl []
   have narrow : body.returnNarrow = none := by
     simp only [body, sizeMethod, CIL.Method.returnNarrow, returnedType]
     rfl
-  have returns : step body .ret 1 [] frame values memory = .ok (.returned values memory) := by
-    change returnFrom body.returnNarrow true values memory = _
+  have returns : step body .ret 1 [] frame values memory.enterActivation = .ok (.returned values memory.enterActivation) := by
+    change returnFrom body.returnNarrow true values memory.enterActivation = _
     rw [narrow]
     rfl
   have next := run_next (program := [body]) (fuel := 7) (method := 0) rfl rfl pushes
   have done := run_return (program := [body]) (fuel := 6) (method := 0) rfl rfl returns
     (by rfl)
-  have entered : enterFrame body [] memory = .ok (frame, memory) := rfl
+  have entered : enterFrame body [] memory = .ok (frame, memory.enterActivation) := rfl
   change (invoke [body] 8 0 [] memory).map Prod.snd = _
   simp only [invoke_eq, List.getElem?_cons_zero, List.mapM_nil, entered, Except.mapError,
     Bind.bind, Except.bind, Pure.pure, Except.pure, next, done]

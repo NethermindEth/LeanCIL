@@ -141,19 +141,19 @@ def addContract : MethodContract (W64 × W64) W64 where
   results sum := [.scalar (.i64 sum)]
   pre _ _ := True
   footprint _ := []
-  post := fun (left, right) initial final sum => sum = left + right ∧ final = initial
+  post := fun (left, right) initial final sum => sum = left + right ∧ final = initial.enterActivation
 
 /-- The adder meets its contract at index 1 of `program`. -/
 theorem add_holds : addContract.Holds program 1 := by
   rintro ⟨left, right⟩ memory -
-  refine MethodContract.Holds.intro memory (left + right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation (left + right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms add_holds
 
 /-- The adder meets its contract as the only method of a program. -/
 theorem add_holds_alone : addContract.Holds [addMethod] 0 := by
   rintro ⟨left, right⟩ memory -
-  refine MethodContract.Holds.intro memory (left + right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation (left + right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms add_holds_alone
 
@@ -222,7 +222,7 @@ theorem other_token_refused {models : List ModelledCall}
 theorem caller_returns (memory : Safety.Memory) (left right : W64) :
     WP (Execution (fun fuel => invoke program fuel 0
         [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (left + right))]) := by
+      (fun (final, values) => final = memory.enterActivation.enterActivation ∧ values = [.scalar (.i64 (left + right))]) := by
   cil_contract_steps [addSummary.holds (.nil _), addContract] with after sum added
   obtain ⟨rfl, rfl⟩ := added.post
   exact ⟨rfl, rfl⟩

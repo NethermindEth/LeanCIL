@@ -44,14 +44,16 @@ def secondValueContract : MethodContract Reference W64 where
   pre node memory := Node.Next.Readable memory node ∧
     ∃ next, Node.Next.of memory node = .address next ∧ Node.Value.Readable memory next
   footprint _ := []
-  post node initial final result := final = initial ∧
+  post node initial final result := final = initial.enterActivation ∧
     ∀ next, Node.Next.of initial node = .address next → result = Node.Value.of initial next
 
 /-- `Link` meets its contract: one `stfld` into the `Next` slot. -/
 theorem link_holds : linkContract.Holds Extracted.program link := by
   rintro ⟨node, next⟩ memory ⟨owned, nextLive⟩
-  obtain ⟨stored, framed, held⟩ := owned.store nextLive
-  refine MethodContract.Holds.intro _ [] ?_ framed ⟨rfl, held⟩
+  have entered := Confined.enterActivation [] memory
+  have old := (owned.frame entered (by simp)).1
+  obtain ⟨stored, framed, held⟩ := old.store (nextLive.after_confined entered)
+  refine MethodContract.Holds.intro _ [] ?_ ((Confined.enterActivation _ memory).trans framed) ⟨rfl, held⟩
   cil_checked_steps [stored]
 
 #print axioms link_holds
@@ -59,7 +61,7 @@ theorem link_holds : linkContract.Holds Extracted.program link := by
 /-- `SecondValue` meets its contract: two field loads, through the `Next` slot. -/
 theorem secondValue_holds : secondValueContract.Holds Extracted.program secondValue := by
   rintro node memory ⟨readable, next, held, valueReadable⟩
-  refine MethodContract.Holds.intro memory (Node.Value.of memory next) ?_ (Confined.refl _ _)
+  refine MethodContract.Holds.intro memory.enterActivation (Node.Value.of memory next) ?_ (Confined.enterActivation _ _)
     ⟨rfl, fun other otherHeld => by rw [held] at otherHeld; cases otherHeld; rfl⟩
   cil_checked_steps [readable.facts held valueReadable.live]
 

@@ -26,7 +26,7 @@ theorem correctness (memory : Memory) (samples values : Reference) (length : Nat
     (held : Samples.Values.of memory samples = .address values)
     (whole : WholeArray memory .signed32 values length) :
     ∃ fuel, invoke Extracted.program fuel valuesOf [.object (.address samples)] memory =
-      .ok (memory, [.array ⟨.address values, length, .signed32⟩]) := by
+      .ok (memory.enterActivation, [.array ⟨.address values, length, .signed32⟩]) := by
   obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
   cil_checked_steps [formed, located, loaded, whole.valid]
 
@@ -37,7 +37,7 @@ theorem null_values (memory : Memory) (samples : Reference)
     (readable : Samples.Values.Readable memory samples)
     (held : Samples.Values.of memory samples = .null) :
     ∃ fuel, invoke Extracted.program fuel valuesOf [.object (.address samples)] memory =
-      .ok (memory, [.array ⟨.null, 0, .signed32⟩]) := by
+      .ok (memory.enterActivation, [.array ⟨.null, 0, .signed32⟩]) := by
   cil_checked_steps [readable.load_null held rfl]
 
 #print axioms null_values

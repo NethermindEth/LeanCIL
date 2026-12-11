@@ -239,8 +239,8 @@ rejects builds that shift every store by one word or skip every other word.
 
 [The span predicate proof](../Examples/Proofs/SpanAllZero.lean) and [the span fold
 proof](../Examples/Proofs/SpanSum.lean) state their results over `SpanContents`, the library's
-description of what a span holds. `Loops.AllZero` returns whether `values.all (· == 0)` and leaves
-caller memory unchanged; `Loops.Sum` returns `values.sum` with wrapping `ulong` addition while a
+description of what a span holds. `Loops.AllZero` returns whether `values.all (· == 0)` and preserves
+all caller storage. `Loops.Sum` returns `values.sum` with wrapping `ulong` addition while a
 frame home holds the running total, and keeps all memory below the caller's allocation watermark.
 Both theorems hold for every length, including null empty spans. Each invariant relates the
 remaining suffix to the answer (`remaining.all (· == 0) = result`,

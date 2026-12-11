@@ -23,7 +23,7 @@ theorem correctness (memory : Memory) (samples values : Reference) (length : Nat
     (held : Samples.Values.of memory samples = .address values)
     (whole : WholeArray memory .signed32 values length) :
     ∃ fuel, invoke Extracted.program fuel count [.object (.address samples)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
   obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
   cil_checked_steps [formed, located, loaded, whole.valid]
 

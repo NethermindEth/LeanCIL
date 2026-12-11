@@ -67,7 +67,7 @@ def maskContract (subtract : Bool) : MethodContract (V256 × V256) W32 where
   results value := [.scalar (.i32 value)]
   pre _ _ := True
   footprint _ := []
-  post input before after result := after = before ∧ result = cascade subtract input.1 input.2
+  post input before after result := after = before.enterActivation ∧ result = cascade subtract input.1 input.2
 
 /-- The checked CIL body computes the shared carry/borrow expression without memory writes. -/
 theorem mask_holds (subtract : Bool) {program : Program} {callee : Nat}
@@ -79,7 +79,7 @@ theorem mask_holds (subtract : Bool) {program : Program} {callee : Nat}
       intrinsic_avx2_add256, intrinsic_avx2_eq256, intrinsic_avx512_ltu256,
       intrinsic_avx512dq_movemask256, pack256_allOnes]
   all_goals
-    refine ⟨Confined.refl _ memory, _, rfl, rfl, ?_⟩
+    refine ⟨Confined.enterActivation _ memory, _, rfl, rfl, ?_⟩
     simp only [cascade, propagate, generate, lanes, Bool.false_eq_true, ite_false, ite_true,
       ← pack256_allOnes]
     all_goals rfl
@@ -132,7 +132,7 @@ def repairContract (subtract : Bool) : MethodContract (W32 × V256 × V256) V256
   results value := [.scalar (.v256 value)]
   pre _ _ := True
   footprint _ := []
-  post input before after result := after = before ∧
+  post input before after result := after = before.enterActivation ∧
     result = repaired subtract input.1 input.2.1 input.2.2
 
 /-- Checked scalar shifts and vector construction preserve the exact incoming lane flags. -/
@@ -141,7 +141,7 @@ theorem repair_holds (subtract : Bool) {program : Program} {callee : Nat}
     (repairContract subtract).Holds program callee := by
   rintro ⟨flags, left, right⟩ memory _
   cases subtract <;> cil_contract_steps [found, profile, flagCode]
-  all_goals exact ⟨Confined.refl _ memory, _, rfl, rfl, rfl⟩
+  all_goals exact ⟨Confined.enterActivation _ memory, _, rfl, rfl, rfl⟩
 #print axioms repair_holds
 
 /-- The established library arithmetic identifies the checked repair as wrapping addition. -/
@@ -174,7 +174,7 @@ def arithmeticContract (subtract : Bool) : MethodContract (V256 × V256) V256 wh
   results result := [.scalar (.v256 result)]
   pre _ _ := True
   footprint _ := []
-  post input before after result := after = before ∧
+  post input before after result := after = before.enterActivation.enterActivation.enterActivation ∧
     result = if subtract then input.1 - input.2 else input.1 + input.2
 
 /-- The caller composes proved helper contracts, preserving the checked call/return semantics. -/
@@ -194,7 +194,8 @@ theorem caller_holds (subtract : Bool) {program : Program}
   intro repairedMemory result repairResult
   obtain ⟨rfl, rfl⟩ := repairResult.post
   cil_contract_steps [caller]
-  refine ⟨Confined.refl _ _, _, rfl, rfl, ?_⟩
+  refine ⟨(Confined.enterActivation _ _).trans ((Confined.enterActivation _ _).trans
+    (Confined.enterActivation _ _)), _, rfl, rfl, ?_⟩
   cases subtract
   · exact repaired_add left right
   · exact repaired_subtract left right
@@ -254,12 +255,14 @@ theorem stored_holds (subtract : Bool) :
   intro current result called
   obtain ⟨rfl, rfl⟩ := called.post
   obtain ⟨final, written⟩ := write_succeeds
+    (m := memory.enterActivation.enterActivation.enterActivation.enterActivation)
     (bytes := numberBytes (if subtract then input.leftValue - input.rightValue
       else input.leftValue + input.rightValue).toNat 32)
-    (by simpa only [numberBytes_length] using writable)
+    (by simpa only [numberBytes_length, access_enterActivation] using writable)
   have readback := write_readback _ _ _ _ _ written
   cil_contract_steps [step_store256_of_write written]
-  refine ⟨Confined.write written (by simp [numberBytes_length]), (), rfl, ?_⟩
+  refine ⟨(Confined.enterActivation _ _).trans ((called.framed.widen (by simp [arithmeticContract])).trans
+    (Confined.write written (by simp [numberBytes_length]))), (), rfl, ?_⟩
   simpa only [storedContract, numberBytes_length] using readback
 #print axioms stored_holds
 

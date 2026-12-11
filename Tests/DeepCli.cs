@@ -316,7 +316,7 @@ void CheckGenericConstraints()
         set_option maxRecDepth 16384 in
         theorem twice (value : W32) (memory : Safety.Memory) :
             Safety.invoke Extracted.program 32 0 [.scalar (.i32 value)] memory =
-              .ok (memory, [.scalar (.i32 ((value + 1) + 1))]) := rfl
+              .ok (memory.enterActivation.enterActivation.enterActivation.enterActivation.enterActivation, [.scalar (.i32 ((value + 1) + 1))]) := rfl
         #print axioms twice
         """);
     Run([.. cli, "verify", extracted, "--proof", proof, "--theorem", "twice",

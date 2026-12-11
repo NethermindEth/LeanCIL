@@ -6,7 +6,7 @@ import CIL.Safety.SymbolicExecution
 
 `Examples.Guards.Required(label)` calls `ArgumentNullException.ThrowIfNull(label)` and returns
 `label`. Proved: a null label raises `ArgumentNullException` at the guard and any other label is
-returned unchanged with memory unchanged.
+returned unchanged with caller storage preserved.
 -/
 
 open CIL.Safety
@@ -31,7 +31,7 @@ theorem keeps_label (memory : Memory) (label literal : Reference)
     (bound : memory.literals.lookup parameterName = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address label)] memory =
-      .ok (memory, [.object (.address label)]) := by
+      .ok (memory.enterActivation, [.object (.address label)]) := by
   cil_checked_steps [labelFormed, literalObject_of_lookup bound, formed]
 
 #print axioms keeps_label
@@ -44,7 +44,7 @@ theorem correctness (memory : Memory) (label : ManagedReference) (literal : Refe
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object label] memory =
       if label = .null then .error ⟨0, 2, .thrown .argumentNull⟩
-      else .ok (memory, [.object label]) := by
+      else .ok (memory.enterActivation, [.object label]) := by
   cases label with
   | null => simpa using null_raises memory literal bound formed
   | address reference =>

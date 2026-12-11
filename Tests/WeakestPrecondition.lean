@@ -19,21 +19,21 @@ open CIL.Safety
 @[cil_code] def subtractBody : CIL.Method :=
   { locals := [], code := [.ldarg 0, .ldarg 1, .sub, .ret], returnsValue := true }
 
-/-- Addition terminates with wrapping arithmetic and exactly preserves caller memory. -/
+/-- Addition terminates with wrapping arithmetic and preserves all caller storage. -/
 theorem add (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [addBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (left + right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left + right))]) := by
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
 
 #print axioms add
 
-/-- Subtraction terminates with wrapping arithmetic and exactly preserves caller memory. -/
+/-- Subtraction terminates with wrapping arithmetic and preserves all caller storage. -/
 theorem subtract (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [subtractBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (left - right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left - right))]) := by
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
 

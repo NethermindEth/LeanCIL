@@ -191,7 +191,7 @@ theorem overlapping_fields (memory : Memory) (left right : Reference)
     WP (Execution (fun fuel => invoke [readPair] fuel 0
       [.reference (.address left), .reference (.address right), .reference (.address left)]
       memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64
+      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64
         ((pairView left).word memory 0 + (pairView right).word memory 8))]) := by
   cil_contract_steps []
   exact ⟨rfl, rfl⟩

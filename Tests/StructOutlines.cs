@@ -73,7 +73,7 @@ if (readSource.Contains("-- not outlined:", StringComparison.Ordinal))
     throw new InvalidOperationException("Initial narrow field contents were not outlined:\n" + readSource);
 readSource = Regex.Replace(readSource, @"(def Precondition[\s\S]*?: Prop :=) sorry", "$1 True");
 readSource = Regex.Replace(readSource, @"(def Postcondition[\s\S]*?: Prop :=) sorry",
-    "$1\n  final = initial ∧ result = narrowTotalsSmall.setWidth 32 +\n" +
+    "$1\n  final = initial.enterActivation ∧ result = narrowTotalsSmall.setWidth 32 +\n" +
     "    narrowTotalsSigned.signExtend 32 + narrowTotalsCount");
 readSource = readSource.Replace("case postcondition => sorry", "case postcondition => exact ⟨rfl, rfl⟩",
     StringComparison.Ordinal);

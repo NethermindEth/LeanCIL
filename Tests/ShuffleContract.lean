@@ -30,7 +30,7 @@ private def shuffleContract {n : Nat} (shape : CIL.SnapshotShape) (pack : BitVec
   results value := [.scalar (pack value)]
   pre input memory := readable shape pack input.1 memory ∧ readable shape pack input.2 memory
   footprint _ := []
-  post input before after value := after = before ∧
+  post input before after value := after = before.enterActivation ∧
     value = permute input.1.bits input.2.bits
 
 /-- AVX2 shuffles the two 128-bit halves independently. -/

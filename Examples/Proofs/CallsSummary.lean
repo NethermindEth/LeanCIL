@@ -46,13 +46,13 @@ theorem correctness_stepped (memory : Safety.Memory) (x : W64) (wellFormed : mem
     checkedValue_address _ _ (access_reference_valid _ _ _ _ _ readyAfter), numericOfWidth]
 #print axioms correctness_stepped
 
-/-- `Increment` returns its argument plus one and changes no memory. -/
+/-- `Increment` returns its argument plus one and preserves caller storage. -/
 def incrementContract : MethodContract W64 W64 where
   args x := [.scalar (.i64 x)]
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post x initial final value := value = x + 1 ∧ final = initial
+  post x initial final value := value = x + 1 ∧ final = initial.enterActivation
 
 /-- `Mutate` adds two to the word its argument names and writes nothing else. -/
 def mutateContract : MethodContract (Reference × W64) Unit where
@@ -67,7 +67,7 @@ def mutateContract : MethodContract (Reference × W64) Unit where
 /-- `Increment` meets its contract. -/
 theorem increment_holds : incrementContract.Holds Extracted.program increment := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory (x + 1) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation (x + 1) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms increment_holds
 

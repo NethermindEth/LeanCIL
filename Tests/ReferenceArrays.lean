@@ -29,7 +29,7 @@ theorem allocation_charges_budget :
 
 /-- The array is returned as an object reference. -/
 theorem allocation_returns_array :
-    (invoke [creator] 8 0 [] budgeted).map Prod.snd = .ok [.object (.address ⟨0, 0⟩)] := rfl
+    (invoke [creator] 8 0 [] budgeted).map Prod.snd = .ok [.object (.address ⟨1, 0⟩)] := rfl
 #print axioms allocation_returns_array
 
 /-- A negative length throws `OverflowException`; an unaffordable one is a model fault. -/
@@ -49,11 +49,11 @@ private def twoArrays : CIL.Method :=
 second `newarr` requests 24. Ordinary execution returns the first array. -/
 theorem cumulative_array_budget :
     (invoke [twoArrays] 16 0 [] Memory.empty).map Prod.snd =
-      .ok [.object (.address ⟨0, 0⟩)] ∧
+      .ok [.object (.address ⟨1, 0⟩)] ∧
     invoke [twoArrays] 16 0 [] budgeted = .error ⟨0, 3, .allocationFailure 24 8⟩ ∧
     (invoke [twoArrays] 16 0 [] { Memory.empty with heapBudget := some 48 }).map
       (fun (memory, values) => (memory.heapBudget, values)) =
-      .ok (some 0, [.object (.address ⟨0, 0⟩)]) := ⟨rfl, rfl, rfl⟩
+      .ok (some 0, [.object (.address ⟨1, 0⟩)]) := ⟨rfl, rfl, rfl⟩
 #print axioms cumulative_array_budget
 
 /-- Array extents are checked in ordinary execution even when global memory is available. -/
@@ -185,7 +185,7 @@ theorem root_object_refused :
     runs [.ldc_i4 1, .newarr rootObject, .ret] [] budgeted =
       .error ⟨0, 1, .unsupported ElementShape.rootObjectElement⟩ ∧
     (runs [.ldc_i4 1, .newarr (.object "Examples" "Examples.Object"), .ret] []
-      budgeted).map Prod.snd = .ok [.object (.address ⟨0, 0⟩)] := ⟨rfl, rfl⟩
+      budgeted).map Prod.snd = .ok [.object (.address ⟨1, 0⟩)] := ⟨rfl, rfl⟩
 #print axioms root_object_refused
 
 /-- `newarr` of two `Node` references. -/
@@ -198,9 +198,9 @@ theorem root_object_refused :
 theorem stepped_allocation (memory : CIL.Safety.Memory) (formed : memory.WellFormed)
     (budget : objectFieldSlot * 2 ≤ memory.heapBudget.getD (objectFieldSlot * 2)) :
     ∃ fuel, invoke [allocating] fuel 0 [] memory =
-      .ok (objectMemory memory (referenceArrayType node) (objectFieldSlot * 2),
-        [.object (.address ⟨memory.nextIdentity, 0⟩)]) := by
-  have allocated := newReferenceArray_ok formed node (value := .i32 2) (length := 2)
+      .ok (objectMemory memory.enterActivation (referenceArrayType node) (objectFieldSlot * 2),
+        [.object (.address ⟨memory.enterActivation.nextIdentity, 0⟩)]) := by
+  have allocated := newReferenceArray_ok (memory.enterActivation_setup.wellFormed formed) node (value := .i32 2) (length := 2)
     (Or.inl rfl) (by decide) (by decide) budget
   simp only [node]
   cil_checked_steps [allocated, node, objectMemory_formObject]

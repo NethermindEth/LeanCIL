@@ -34,31 +34,31 @@ private def subtract : CIL.Method := {
 /-- Pointer subtraction checks positions without requiring readable storage. -/
 theorem subtract_bytes :
     invoke [subtract] 8 0 [.reference (.address ⟨0, 5⟩), .scalar (.i32 3)] memory =
-      .ok (memory, [.reference (.address ⟨0, 2⟩)]) := rfl
+      .ok (memory.enterActivation, [.reference (.address ⟨0, 2⟩)]) := rfl
 #print axioms subtract_bytes
 
 /-- A negative int32 byte displacement moves the reference forward. -/
 theorem subtract_negative_bytes :
     invoke [subtract] 8 0 [.reference (.address ⟨0, 2⟩), .scalar (.i32 4294967293)] memory =
-      .ok (memory, [.reference (.address ⟨0, 5⟩)]) := rfl
+      .ok (memory.enterActivation, [.reference (.address ⟨0, 5⟩)]) := rfl
 #print axioms subtract_negative_bytes
 
 /-- Native offsets have the same byte-unit semantics. -/
 theorem subtract_native_bytes :
     invoke [subtract] 8 0 [.reference (.address ⟨0, 5⟩), .scalar (.i64 3)] memory =
-      .ok (memory, [.reference (.address ⟨0, 2⟩)]) := rfl
+      .ok (memory.enterActivation, [.reference (.address ⟨0, 2⟩)]) := rfl
 #print axioms subtract_native_bytes
 
 /-- Subtraction cannot discard a reference's readonly restriction. -/
 theorem subtract_preserves_readonly :
     invoke [subtract] 8 0 [.readOnlyReference (.address ⟨0, 5⟩), .scalar (.i32 3)] memory =
-      .ok (memory, [.readOnlyReference (.address ⟨0, 2⟩)]) := rfl
+      .ok (memory.enterActivation, [.readOnlyReference (.address ⟨0, 2⟩)]) := rfl
 #print axioms subtract_preserves_readonly
 
 /-- Two same-allocation pointers produce a native byte difference. -/
 theorem positive_difference :
     invoke [subtract] 8 0 [.reference (.address ⟨0, 5⟩), .reference (.address ⟨0, 2⟩)] memory =
-      .ok (memory, [.scalar (.i64 3)]) := rfl
+      .ok (memory.enterActivation, [.scalar (.i64 3)]) := rfl
 #print axioms positive_difference
 
 /-- Negative differences preserve their two's-complement native representation. -/

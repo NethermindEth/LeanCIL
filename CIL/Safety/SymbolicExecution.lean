@@ -14,6 +14,7 @@ import CIL.Safety.AggregateMemorySteps
 import CIL.Safety.LoopFacts
 import CIL.TermAccess
 import CIL.Safety.NormalNodes
+import CIL.Safety.ActivationMemory
 
 /-!
 # Checked symbolic execution
@@ -28,6 +29,13 @@ and loop tactics, the automation tests and downstream proofs all build on these;
 -/
 
 namespace CIL.Safety
+
+attribute [cil_guard] checkedValue_enterActivation form_enterActivation formValue_enterActivation
+  formObject_enterActivation add_enterActivation objectFieldAddress_enterActivation
+  arrayElement_enterActivation runtimeTypeOf_enterActivation
+  SpanView.validate_enterActivation SpanView.slice_enterActivation SpanView.element_enterActivation
+  access_enterActivation read_enterActivation
+  loadValue_enterActivation readSnapshot_enterActivation
 
 open Lean Elab Tactic Conv in
 /-- Replaces the focused term by its full reduction; stepping applies it to the goal's fuel. -/
@@ -4329,6 +4337,10 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
               frontier := frontier.push (bDst, some nextBelow)
   let earlierForms ← earlierFormsRef.get
   if earlierForms.isEmpty then return none
+  -- Entering a storage-free activation preserves the meaning of reference formation.
+  if let some #[caller] := argumentsOf? memory ``Memory.enterActivation 1 then
+    for (source, proof) in earlierForms do
+      if ← exprMemEq source caller then return some proof
   let writeEdges ← writeEdgesRef.get
   let enterEdges ← enterEdgesRef.get
   let confinedEdges ← confinedEdgesRef.get

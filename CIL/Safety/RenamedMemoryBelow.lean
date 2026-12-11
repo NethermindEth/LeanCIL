@@ -118,7 +118,7 @@ theorem Memory.RenamedBelow.allocate {watermark : Nat} {mapping : AllocationRena
     (valid : sourceDescriptor.valid = true)
     (labels : ∀ sourceLabel targetLabel, sourceDescriptor.kind = .frame sourceLabel →
       targetDescriptor.kind = .frame targetLabel →
-        mapping.LabelsOrdered sourceLabel targetLabel :=
+        mapping.allocate.LabelsOrdered sourceLabel targetLabel :=
       by intro _ _ kind; cases kind) :
     ∃ sourceAfter targetAfter,
       CIL.Safety.allocate source sourceDescriptor = .ok (source.nextIdentity, sourceAfter) ∧

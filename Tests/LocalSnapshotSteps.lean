@@ -970,12 +970,12 @@ def equalPostContract : MethodContract (BitVec 64) (BitVec 64) where
   results w := [.scalar (.i64 w)]
   pre _ _ := True
   footprint _ := []
-  post w before after result := after = before ∧ result = w
+  post w before after result := after = before.enterActivation ∧ result = w
 
 theorem equalPostContract_holds :
     equalPostContract.Holds [callEqualPostCaller, equalPostHelper] 1 := by
   intro w memory _
-  refine ⟨3, (memory, [.scalar (.i64 w)]), ?_, Confined.refl [] memory, w, rfl, rfl, rfl⟩
+  refine ⟨3, (memory.enterActivation, [.scalar (.i64 w)]), ?_, Confined.enterActivation [] memory, w, rfl, rfl, rfl⟩
   cil_checked_steps []
 
 #print axioms equalPostContract_holds
@@ -992,7 +992,9 @@ theorem equality_post_call_in_snapshot_mode (memory : Memory) (slots : List Loca
       (fun result => result.2 = [.scalar (.i64 word)] ∧
         StaticWorldValid descriptors result.1) := by
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [equalPostContract_holds]
-  exact ⟨rfl, world⟩
+  refine ⟨rfl, ?_⟩
+  rw [lastCall.post.1]
+  exact storedLocal.enterActivation_setup.staticWorld _ (by cil_well_formed_side) world
 
 #print axioms equality_post_call_in_snapshot_mode
 
@@ -1028,7 +1030,7 @@ theorem writeHomeContract_holds :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true = .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
@@ -1036,6 +1038,7 @@ theorem writeHomeContract_holds :
   have confined : Confined [(target, 8)] memory after := by
     have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
       (by simp)
+    apply (Confined.enterActivation _ memory).trans
     simpa [numberBytes_length] using c
   have refFormed := access_reference_valid _ _ _ _ _ ready
   refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
@@ -1071,7 +1074,7 @@ theorem writeHomeContract_holds_apart :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true = .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
@@ -1079,6 +1082,7 @@ theorem writeHomeContract_holds_apart :
   have confined : Confined [(target, 8)] memory after := by
     have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
       (by simp)
+    apply (Confined.enterActivation _ memory).trans
     simpa [numberBytes_length] using c
   have refFormed := access_reference_valid _ _ _ _ _ ready
   refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
