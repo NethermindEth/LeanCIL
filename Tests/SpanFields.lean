@@ -152,4 +152,8 @@ theorem stores_static_span :
       .ok [.scalar (.i32 5)] := by decide +kernel
 #print axioms stores_static_span
 
+/-- SequenceEqual reads both span operands through their field addresses. -/
+theorem equal_reads_both_fields (width : Nat) : spanFieldOperandCount (.spanEqual width) = 2 := rfl
+#print axioms equal_reads_both_fields
+
 end Tests.SpanFields
