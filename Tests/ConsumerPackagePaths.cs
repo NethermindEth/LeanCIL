@@ -89,6 +89,8 @@ partial class Program
             Reject(linkedPackage, Path.Combine(link, "..", "outside"), "an absolute path");
             Console.WriteLine("PASS a package reached through a directory link holds its own directories");
 
+            CheckSharedPackagesDirectory(work, outside, Require);
+
             // Lean reports an audited module with links followed; the check still names one file.
             var olean = Path.Combine(built, "Proof.olean");
             var shadow = Path.Combine(outside, "Proof.olean");
@@ -159,6 +161,46 @@ partial class Program
         }
         // A recursive delete removes a link without entering the directory it names.
         finally { Directory.Delete(work, true); }
+    }
+
+    /// <summary>
+    /// A package whose `.lake/packages` links to a directory shared with other packages reads its dependencies there,
+    /// spelled under its own packages directory; a dependency that leaves the shared directory is still rejected.
+    /// </summary>
+    static void CheckSharedPackagesDirectory(string work, string outside, Action<bool, string> require)
+    {
+        var shared = Path.Combine(work, "shared");
+        var dependency = Path.Combine(shared, "dependency");
+        Directory.CreateDirectory(dependency);
+        Run(["git", "init", "-q"], dependency);
+        Run(["git", "-c", "user.name=leancil", "-c", "user.email=leancil@localhost", "commit", "-q",
+            "--allow-empty", "-m", "dependency"], dependency);
+        var revision = Run(["git", "rev-parse", "HEAD"], dependency).Trim();
+        var package = Path.Combine(work, "sharing");
+        Directory.CreateDirectory(Path.Combine(package, ".lake"));
+        require(TryLinkDirectory(Path.Combine(package, ".lake", "packages"), shared),
+            "Could not link a packages directory to a shared one.");
+        void Manifest(string name) => File.WriteAllText(Path.Combine(package, "lake-manifest.json"),
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                version = "1.1.0", packagesDir = ".lake/packages", lakeDir = ".lake", name = "sharing",
+                packages = new[] { new { type = "git", name, rev = revision, url = "https://example.invalid/x" } }
+            }));
+        Manifest("dependency");
+        var read = ConsumerDependencies(package).Single();
+        var spelled = Path.Combine(Path.GetFullPath(package), ".lake", "packages", "dependency");
+        require(read.Directory == spelled && read.Source == spelled && read.Revision == revision,
+            "A dependency in a shared packages directory was rejected or not spelled under the package.");
+        require(TryLinkDirectory(Path.Combine(shared, "escape"), outside),
+            "Could not link a shared dependency outside the shared directory.");
+        Manifest("escape");
+        try
+        {
+            ConsumerDependencies(package);
+            throw new Exception("A dependency that leaves its shared packages directory through a link was accepted.");
+        }
+        catch (InvalidDataException) { }
+        Console.WriteLine("PASS dependencies are read from a shared packages directory and stay inside it");
     }
 
     /// <summary>
