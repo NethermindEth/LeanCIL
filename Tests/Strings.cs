@@ -89,7 +89,8 @@ verification.VerifyContractVariant(changedAssembly, "Examples", loadSelector, Pa
       cil_checked_steps [formed]
       have atSite : Extracted.method0.code[4]? = some (.ldstr (text 65536)) := by decide +kernel
       apply Eq.trans (run_next (body := Extracted.method0) rfl atSite (by
-        rw [step_ldstr_eq, literalObject_of_lookup (memory := memory.enterActivation) bound, formed]
+        rw [step_ldstr_eq, literalObject_of_lookup (memory := memory.enterActivation) bound,
+          formObject_enterActivation, formed]
         rfl))
       cil_checked_steps [formed]
     """, """

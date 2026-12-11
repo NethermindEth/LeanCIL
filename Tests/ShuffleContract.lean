@@ -99,9 +99,9 @@ def witness128 : InputSpan 128 × InputSpan 128 :=
    ⟨⟨1, 0⟩, 16, 0x80808080808080808080808080808080⟩)
 
 /-- Reversing the operands selects masked control bytes as data and returns them unchanged. -/
-theorem refuted_of_reversed128 {program : CIL.Program} {fuel : Nat}
+theorem refuted_of_reversed128 {program : CIL.Program} {fuel : Nat} {final : Memory}
     (ran : invoke program fuel 0 (shuffle128.args witness128) witnessMemory =
-      .ok (witnessMemory, [.scalar (.v128 witness128.2.bits)])) :
+      .ok (final, [.scalar (.v128 witness128.2.bits)])) :
     shuffle128.Refuted program 0 := by
   have ready : shuffle128.pre witness128 witnessMemory :=
     ⟨⟨rfl, by decide, rfl⟩, ⟨rfl, by decide, rfl⟩⟩
