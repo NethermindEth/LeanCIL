@@ -704,7 +704,7 @@ theorem Memory.Renamed.stepNewString {indices : LocalIndexMap} {mapping : Alloca
       obtain ⟨targetAfter, targetAllocated, memories⟩ := related.allocateObject sourceFormed
         targetFormed staticBounds _ _ object sourceAfter allocated
       refine ⟨mapping.allocate, mapping.allocate_extends, ?_⟩
-      simp only [allocated, targetAllocated, Bind.bind, Except.bind]
+      simp only [targetAllocated, Bind.bind, Except.bind]
       rw [← indices.values_extends mapping.allocate_extends stack bounds]
       simpa only [List.map_cons, AllocationRenaming.value, LocalIndexMap.value,
         AllocationRenaming.managedReference, Pure.pure, Except.pure] using

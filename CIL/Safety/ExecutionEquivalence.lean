@@ -731,7 +731,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (with_reducible apply ResultEquivalent.bind same.newString
+    | (apply ResultEquivalent.bind same.newString
        intro left right related
        obtain ⟨object, memory⟩ := left
        obtain ⟨otherObject, otherMemory⟩ := right
