@@ -214,7 +214,7 @@ theorem data_address_faults (frame : Safety.Frame) (memory : Safety.Memory)
   refine ⟨?_, rfl⟩
   rw [step_ldflda_eq]
   simp only [fieldReference, dataField_shape (body := body) rfl, unspecifiedOperands, List.take,
-    List.any, Value.hasUnspecified, Bool.false_or, Bool.false_eq_true, ite_false]
+    List.any, Safety.Value.hasUnspecified, Bool.false_or, Bool.false_eq_true, ite_false]
   all_goals rfl
 #print axioms data_address_faults
 
