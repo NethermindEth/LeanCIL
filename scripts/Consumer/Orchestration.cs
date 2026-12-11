@@ -157,6 +157,27 @@ partial class Program
                 Fail([members[k]], failure);
             }
         }
+        // A Windows DLL-init exit (0xC0000142) from Lake or a Lean child fails the affected request(s) before
+        // `ExpectRejection` can mistake the crash for a rejected proof.
+        void FailProcessInitErrors(int[] members, string[] names, string[] command, int code, string output)
+        {
+            if (ProcessInitFailures.IsExitCode(code))
+                throw new InvalidOperationException(
+                    $"Command failed ({code}): {string.Join(' ', command)}\n{output}");
+            if (code == 0) return;
+            var modules = ProcessInitFailures.LakeInitModules(output);
+            if (modules.Count == 0) return;
+            var failureMessage = $"Command failed ({code}): {string.Join(' ', command)}\n{output}";
+            if (modules.Any(module => module is null || !names.Contains(module)))
+                throw new InvalidOperationException(failureMessage);
+            for (var k = 0; k < members.Length; k++)
+            {
+                if (!modules.Contains(names[k])) continue;
+                var failure = new InvalidOperationException(failureMessage);
+                failure.Data[LeanDiagnostics.HiddenModulesKey] = names.Where((_, other) => other != k).ToArray();
+                Fail([members[k]], failure);
+            }
+        }
         var comparer = CollidingLocationComparer;
         var all = Enumerable.Range(0, requests.Count).ToArray();
         var identities = new Sha256Digest[requests.Count];
@@ -768,6 +789,7 @@ partial class Program
             RequireExtractionArtifacts();
             RequireGeneratedArtifacts();
             FailInternalErrors(members, names, command, build.Code, build.Output);
+            FailProcessInitErrors(members, names, command, build.Code, build.Output);
             var buildFailure = build.Code == 0 ? null
                 : new InvalidOperationException($"Command failed ({build.Code}): {string.Join(' ', command)}\n{build.Output}");
             string[] importDirectories = [];
@@ -796,6 +818,7 @@ partial class Program
             for (var k = 0; k < members.Length; k++)
             {
                 var i = members[k];
+                if (!Live(i)) continue;
                 if (!built[k])
                 {
                     // Display only: a module that failed to check has no trace, so its messages come from the log.
@@ -1060,7 +1083,7 @@ partial class Program
                         });
                 }
                 // An ineligible or rejected joint set still needs individual failure attribution.
-                catch (InvalidOperationException error)
+                catch (InvalidOperationException error) when (!ProcessInitFailures.IsFailureMessage(error.Message))
                 {
                     // Eligibility or metadata failures may still permit a plain joint replay.
                     jointReplayRejected = error.Message.Contains("while replaying declaration", StringComparison.Ordinal);
@@ -1105,6 +1128,7 @@ partial class Program
                                 continue;
                             }
                             catch (InvalidOperationException error)
+                                when (!ProcessInitFailures.IsFailureMessage(error.Message))
                             {
                                 ownKernelRejected = error.Message.Contains(
                                     "while replaying declaration", StringComparison.Ordinal);
@@ -1366,6 +1390,7 @@ partial class Program
             var build = Execute(command, session, progress: "Compile checking consumer proofs and dependencies",
                 internalErrors: false);
             FailInternalErrors(members, names, command, build.Code, build.Output);
+            FailProcessInitErrors(members, names, command, build.Code, build.Output);
             var (directories, _) = ConsumerImportDirectories(session);
             if (prepared.Copied.Any(pair => !File.Exists(pair.Key) || Sha(pair.Key) != pair.Value))
                 throw new InvalidDataException("Consumer sources changed during the compile check.");

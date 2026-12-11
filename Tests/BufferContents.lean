@@ -71,6 +71,16 @@ theorem producer_extends {m after : Memory} {base : Reference} {xs : List (BitVe
     Filled after base 8 (xs ++ [x]) room :=
   filled.push written
 
+/-- Two lane stores into a 25-lane state stay inside the state's footprint entry, wherever it is
+    listed. -/
+theorem lane_writes_confined {m middle after : Memory} {state output : Reference}
+    {x y : BitVec (8 * 8)}
+    (first : write m (state.element 8 3) (numberBytes x.toNat 8) 1 = .ok middle)
+    (second : write middle (state.element 8 24) (numberBytes y.toNat 8) 1 = .ok after) :
+    Confined [(output, 32), (state, 8 * 25)] m after :=
+  (Confined.write_element first (count := 25) (by simp) (by decide)).trans
+    (Confined.write_element second (count := 25) (by simp) (by decide))
+
 /-- An uninitialized byte inside any element refutes contents, whatever value is claimed. -/
 theorem uninitialized_rejected {m : Memory} {base : Reference} {xs : List (BitVec (8 * 8))} {i j : Nat}
     (bound : i < xs.length) (byte : j < 8)
@@ -361,5 +371,6 @@ theorem consecutive_calls_need_growth :
 #print axioms span_survives_consecutive_calls
 #print axioms callee_contents_reach_caller_exit
 #print axioms consecutive_calls_need_growth
+#print axioms lane_writes_confined
 
 end Tests.BufferContents

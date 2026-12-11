@@ -42,6 +42,9 @@ partial class Program
             }
             var result = Execute(command, cwd, leanPath, progress: progress, environment: LeanEnvironment);
             if (auditExecutable is not null) CheckedAuditExecutable();
+            if (ProcessInitFailures.IsExitCode(result.Code))
+                throw new InvalidOperationException(
+                    $"Command failed ({result.Code}): {string.Join(' ', command)}\n{result.Output}");
             if (result.Code != 0) return false;
             var replayed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var line in result.Stdout.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -846,7 +849,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             return true;
         }
         // Duplicate declarations and replay failures retain the independent checker diagnostics.
-        catch (InvalidOperationException) { return false; }
+        catch (InvalidOperationException error) when (!ProcessInitFailures.IsFailureMessage(error.Message))
+        {
+            return false;
+        }
     }
 
     void CheckContractInterfaces(ExtractionIdentity extraction, string[] modules, string leanPath,
