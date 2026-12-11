@@ -48,9 +48,9 @@ var cases = new[]
     new PoolCase("ReturnTwice", "[.scalar (.i32 3)]",
         ".error (poolViolation \"rental has already been returned\")", 0, "[List.replicate 16 93]"),
     new PoolCase("ReadReturnedSpan", "[.scalar (.i32 3)]",
-        ".error (.memory .unreadable (.address ⟨1, 0⟩) 1)", 0, "[19 :: List.replicate 15 93]"),
+        ".error (.memory .unreadable (.address ⟨2, 0⟩) 1)", 0, "[19 :: List.replicate 15 93]"),
     new PoolCase("WriteReturnedSpan", "[.scalar (.i32 3)]",
-        ".error (.memory .unwritable (.address ⟨1, 0⟩) 1)", 0, "[List.replicate 16 93]"),
+        ".error (.memory .unwritable (.address ⟨2, 0⟩) 1)", 0, "[List.replicate 16 93]"),
     new PoolCase("ReturnNewArray", "[.scalar (.i32 3)]",
         ".error (poolViolation \"array has no rental obligation\")", 0, "[]"),
     new PoolCase("ReturnUnrented", "[.array ⟨.null, 0, .unsigned8⟩]",
@@ -61,9 +61,9 @@ var cases = new[]
     new PoolCase("ReturnNull", "[.object .null]", ".error (.thrown .nullReference)", 0, "[]"),
     new PoolCase("RentBytes", "[.scalar (.i32 0x7fffffff)]", ".error (.thrown .outOfMemory)", 0, "[]"),
     new PoolCase("RentCharacters", "[.scalar (.i32 3)]",
-        ".ok [.array ⟨.address ⟨1, 0⟩, 16, .character⟩]", 1, "[List.replicate 32 93]", ".character"),
+        ".ok [.array ⟨.address ⟨2, 0⟩, 16, .character⟩]", 1, "[List.replicate 32 93]", ".character"),
     new PoolCase("RentIntegers", "[.scalar (.i32 3)]",
-        ".ok [.array ⟨.address ⟨1, 0⟩, 16, .signed32⟩]", 1, "[List.replicate 64 93]", ".signed32")
+        ".ok [.array ⟨.address ⟨2, 0⟩, 16, .signed32⟩]", 1, "[List.replicate 64 93]", ".signed32")
 };
 var pending = new GeneratedQueue(verification, assembly);
 foreach (var group in cases.GroupBy(sample => sample.Method))

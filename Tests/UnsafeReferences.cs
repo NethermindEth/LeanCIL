@@ -127,7 +127,7 @@ Boundary("ByteOffset", "readonly_difference",
     "[.readOnlyReference (.address ⟨0, 5⟩), .readOnlyReference (.address ⟨0, 2⟩)]", backward);
 Boundary("ByteOffset", "difference_needs_no_authority",
     "[.reference (.address ⟨0, 5⟩), .reference (.address ⟨0, 2⟩)]",
-    ".ok ({ memory with views := [] }, [.scalar (.i64 (-3))])", "{ memory with views := [] }");
+    ".ok ({ memory.enterActivation with views := [] }, [.scalar (.i64 (-3))])", "{ memory with views := [] }");
 Boundary("ByteOffset", "end_pointer_difference",
     "[.reference (.address ⟨0, 32⟩), .reference (.address ⟨0, 0⟩)]",
     ".ok (memory.enterActivation, [.scalar (.i64 (-32))])");

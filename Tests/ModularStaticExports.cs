@@ -168,9 +168,11 @@ theorem correctness : PublishedTable.read.Holds Extracted.program 0 := by
   rintro input memory ⟨formed, published⟩
   have same : descriptor = PublishedTable.table := by decide +kernel
   have world : StaticWorldValid [descriptor] memory := by rw [same]; exact published
+  have enteredFormed := memory.enterActivation_setup.wellFormed formed
+  have enteredWorld := memory.enterActivation_setup.staticWorld _ formed world
   have transparent : descriptor.opaqueValue = false := by decide +kernel
   obtain ⟨result, reference, resolved, _, valid⟩ := staticReference_valid_result descriptor
-    [descriptor] memory formed world (by simp) (fun flagged => nomatch transparent.symm.trans flagged)
+    [descriptor] memory.enterActivation enteredFormed enteredWorld (by simp) (fun flagged => nomatch transparent.symm.trans flagged)
   have contents : descriptor.bytes = numberBytes (17#64).toNat 8 := by decide +kernel
   have loaded : read result reference 8 1 = .ok (numberBytes (17#64).toNat 8) := by
     obtain ⟨bytes, actual, fixed⟩ := valid.2.choose_spec.2.2.2.2.2
@@ -178,16 +180,16 @@ theorem correctness : PublishedTable.read.Holds Extracted.program 0 := by
     change read result reference 8 1 = .ok descriptor.bytes at actual
     simpa only [contents] using actual
   have load := load_word64_of_read loaded
-  have addressed : staticAddress Extracted.method0 0 memory =
+  have addressed : staticAddress Extracted.method0 0 memory.enterActivation =
       .ok (result, .reference (.address reference)) := by
     change (do
-      let (updated, address) ← staticReference descriptor memory
+      let (updated, address) ← staticReference descriptor memory.enterActivation
       pure (updated, CIL.Safety.Value.reference (.address address)) :
       ExecutionResult (CIL.Safety.Memory × CIL.Safety.Value)) = _
     rw [resolved]
     rfl
   let frame : Frame := { activation := memory.nextIdentity, locals := [], owned := [] }
-  have first : ∀ field, step Extracted.method0 (.ldsflda field) 0 [] frame [] memory =
+  have first : ∀ field, step Extracted.method0 (.ldsflda field) 0 [] frame [] memory.enterActivation =
       .ok (.next 1 [.reference (.address reference)] frame result) := by
     intro field
     rw [step_ldsflda_eq, addressed]
@@ -199,15 +201,15 @@ theorem correctness : PublishedTable.read.Holds Extracted.program 0 := by
     rfl
   have returned : step Extracted.method0 .ret 2 [] frame [.scalar (.i64 17)] result =
       .ok (.returned [.scalar (.i64 17)] result) := rfl
-  have preserved := staticReference_preserves_static_world _ _ _ _ _ formed world (by simp) resolved
+  have preserved := staticReference_preserves_static_world _ _ _ _ _ enteredFormed enteredWorld (by simp) resolved
   rw [same] at preserved
   apply WP.enter (body := Extracted.method0) (by rfl) (by rfl) (by rfl)
   apply WP.step (by rfl) (by rfl) (first _)
   apply WP.step (by rfl) (by rfl) second
   apply WP.returned (by rfl) (by rfl) returned (by rfl)
-  exact ⟨Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
-      (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next,
-    17, rfl, rfl, staticReference_preserves_wellFormed _ _ _ _ formed resolved, preserved⟩
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
+      (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next),
+    17, rfl, rfl, staticReference_preserves_wellFormed _ _ _ _ enteredFormed resolved, preserved⟩
 end LibraryProof
 """);
 // ReadAgain has Read's exact body, so one author proof certifies both exports of the shared table.
@@ -252,10 +254,12 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   have found : linked[0]? = some Extracted.method0 := links.found Extracted.program_method0
   have holds : PublishedTable.read.Holds linked 1 := imported
   apply WP.enter found (by rfl) (by rfl)
-  apply WP.call found (by rfl) (by cil_checked_step []) (holds input memory permitted)
+  have entered := memory.enterActivation_setup
+  apply WP.call found (by rfl) (by cil_checked_step [])
+    (holds input memory.enterActivation ⟨entered.wellFormed permitted.1, entered.staticWorld _ permitted.1 permitted.2⟩)
   rintro final values ⟨framed, output, rfl, post⟩
   apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
-  exact ⟨framed, output, rfl, post⟩
+  exact ⟨(Confined.enterActivation _ memory).trans framed, output, rfl, post⟩
 end ExampleProof
 """);
 string[] ExtractApp(string output) => [.. cli, "extract", app, "StaticFixture.Application::Entry()", output,

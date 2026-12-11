@@ -3,30 +3,39 @@ import CIL.Safety.SymbolicExecution
 import CIL.Safety.MethodContract
 
 namespace ExampleProof
-
-/-- The compiled generic specialization and its caller return every input unchanged,
-    preserving the entire caller memory. -/
-theorem correctness (memory : CIL.Safety.Memory) (x : CIL.W64) :
-    ∃ fuel, CIL.Safety.invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 x)]) := by
-  cil_checked_steps
-
-#print axioms correctness
-
 open CIL.Safety
 
-/-- Every word is returned unchanged, and caller storage is preserved. -/
+/-- One more frame entry extends a sequence of entries from the same caller memory. -/
+private theorem one_more_entry {initial final : Memory}
+    (h : ∃ n, final = Nat.repeat Memory.enterActivation n initial) :
+    ∃ n, final.enterActivation = Nat.repeat Memory.enterActivation n initial := by
+  obtain ⟨n, rfl⟩ := h
+  exact ⟨n + 1, rfl⟩
+
+/-- Each specialization returns its argument. Only frame entry can change the final memory. -/
 def identityContract : MethodContract CIL.W64 where
   args input := [.scalar (.i64 input)]
   pre _ _ := True
   footprint _ := []
-  post input initial final values := final = initial.enterActivation ∧ values = [.scalar (.i64 input)]
+  post input initial final values := values = [.scalar (.i64 input)] ∧
+    ∃ n, final = Nat.repeat Memory.enterActivation n initial
 
-/-- Every caller memory meets `identityContract`. -/
+/-- Every caller memory meets the identity contract across direct and nested calls. -/
 theorem holds : identityContract.Holds Extracted.program 0 := by
-  rintro value memory -
-  exact MethodContract.Holds.intro memory.enterActivation _ (correctness memory value) (Confined.enterActivation _ _)
-    ⟨rfl, rfl⟩
+  intro value memory _
+  dsimp only [identityContract, MethodContract.Returns]
+  refine ⟨32, (_, [.scalar (.i64 value)]), rfl, ?_, _, rfl, rfl, ?_⟩
+  · repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans
+  · repeat' first | exact ⟨0, rfl⟩ | apply one_more_entry
 
 #print axioms holds
+
+/-- The return value and the complete memory after the executed frame entries. -/
+theorem correctness (memory : Memory) (x : CIL.W64) :
+    ∃ fuel n, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
+      .ok (Nat.repeat Memory.enterActivation n memory, [.scalar (.i64 x)]) := by
+  obtain ⟨fuel, ⟨final, values⟩, ran, _, _, rfl, rfl, n, rfl⟩ := holds x memory trivial
+  exact ⟨fuel, n, ran⟩
+
+#print axioms correctness
 end ExampleProof

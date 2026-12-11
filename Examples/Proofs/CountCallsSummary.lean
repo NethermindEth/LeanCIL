@@ -70,14 +70,16 @@ theorem terminates_stepped (args : List CIL.Safety.Value) (value : W32)
     cil_loop_finish
   · cil_loop_advance
     unfold LoopTerminates LoopState.run
-    -- Decrement's own body runs to its result, leaving the caller's memory as it was.
-    refine WP.call (helperPost := fun result => result = (m, [.scalar (.i32 (x - 1))]))
+    -- Decrement enters one frame and preserves both caller locals.
+    refine WP.call (helperPost := fun result => result = (m.enterActivation, [.scalar (.i32 (x - 1))]))
       countCalls.found decrementSite.call (by cil_checked_step []) ?_ ?_
     · refine WP.exact_iff.mpr ?_
       dsimp only [Execution]
       cil_checked_steps []
     intro final values called
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj called
+    replace frame := frame.after_confined (Confined.enterActivation [] m)
+      (m.enterActivation_setup.wellFormed frame.wellFormed) (by simp) (by simp)
     change LoopTerminates Extracted.program countCalls args _ ⟨_, _, _, _⟩
     dsimp only [List.append_nil]
     cil_loop_recurse recurse (x - 1, count + 1)

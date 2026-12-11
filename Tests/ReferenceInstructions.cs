@@ -144,7 +144,7 @@ foreach (var (name, count, expected) in cases)
           nextIdentity := 1 }
         theorem reference_result :
             CIL.Safety.invoke Extracted.program 16 0 [{{arguments}}] inputMemory =
-              .ok (inputMemory, [.scalar (.i32 {{expected}})]) := rfl
+              .ok (inputMemory.enterActivation, [.scalar (.i32 {{expected}})]) := rfl
         #print axioms reference_result
         """);
     if (name == "ReferenceEqual")

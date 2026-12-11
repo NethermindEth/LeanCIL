@@ -136,11 +136,11 @@ theorem summary_here :
       exact List.getElem?_eq_getElem _
 #print axioms summary_here
 
-/-- `Entry` returns its argument plus two and leaves memory as it was, through the summary of
+/-- `Entry` returns its argument plus two and preserves caller storage, through the summary of
     `AddTwo` carried from its closure. -/
 theorem correctness (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 (x + 2))]) := by
+      .ok (Nat.repeat Memory.enterActivation 4 memory, [.scalar (.i64 (x + 2))]) := by
   have held : addTwoContract.Holds Extracted.program addTwo :=
     here_first ▸ summary_here.holds (.nil _)
   refine (WP.exact_iff (execution := Execution fun fuel =>
@@ -201,11 +201,12 @@ theorem summary_elsewhere :
         ⟨_, Extracted.method1_body_validated⟩⟩
 #print axioms summary_elsewhere
 
-/-- In the second program, `Entry` returns its argument plus two and leaves memory as it was,
+/-- In the second program, `Entry` returns its argument plus two and preserves caller storage,
     through the contract of `AddTwo` carried there from its closure. -/
 theorem correctness_elsewhere (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke elsewhereProgram fuel 1 [.scalar (.i64 x)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 (x + 2))]) := by
+      .ok (Nat.repeat Memory.enterActivation 4 memory,
+        [.scalar (.i64 (x + 2))]) := by
   have held : addTwoContract.Holds elsewhereProgram 3 := summary_elsewhere.holds (.nil _)
   refine (WP.exact_iff (execution := Execution fun fuel =>
     invoke elsewhereProgram fuel 1 [.scalar (.i64 x)] memory)).mp ?_
@@ -248,11 +249,12 @@ theorem collapsed_relocates : RelocatesInto closure.1 collapsedProgram collapse 
   | 0, _ | 1, _ | 2, _ => rfl
 #print axioms collapsed_relocates
 
-/-- In the third program, `Entry` returns its argument plus two and leaves memory as it was,
+/-- In the third program, `Entry` returns its argument plus two and preserves caller storage,
     through the contract of `AddTwo` carried there from its closure. -/
 theorem correctness_collapsed (memory : Safety.Memory) (x : W64) :
     ∃ fuel, invoke collapsedProgram fuel 1 [.scalar (.i64 x)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 (x + 2))]) := by
+      .ok (Nat.repeat Memory.enterActivation 4 memory,
+        [.scalar (.i64 (x + 2))]) := by
   have held : addTwoContract.Holds collapsedProgram 2 :=
     closure_holds.relocate (Program.closure_closed closure_found) collapsed_relocates
   refine (WP.exact_iff (execution := Execution fun fuel =>

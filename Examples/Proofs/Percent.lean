@@ -102,11 +102,11 @@ theorem independentOfResource :
           else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   refine ⟨package, initial, Extracted.boundPackage_eq, by cil_kernel_rfl, by cil_kernel_rfl, ?_⟩
   intro extra value
-  change invoke (entry.methods ++ extra) 66 0 [.scalar (.i32 value)] initial.enterActivation = _
+  change invoke (entry.methods ++ extra) 66 0 [.scalar (.i32 value)] initial = _
   have root := congrFun found extra
   rw [atComparison _ root value initial]
   change run (entry.methods ++ extra) (63 + 1) 0 2 [.scalar (.i32 value)] (callerFrame initial)
-    [.scalar (.i32 100), .scalar (.i32 value)] initial = _
+    [.scalar (.i32 100), .scalar (.i32 value)] initial.enterActivation = _
   rw [run_next root (by cil_kernel_rfl) (congrFun (congrFun comparison value) initial)]
   by_cases within : value ≤ 100
   · simpa only [within, ite_true] using congrFun (congrFun (congrFun returning extra) value) initial

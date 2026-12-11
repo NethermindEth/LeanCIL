@@ -79,10 +79,10 @@ theorem witness_ready : shuffle.pre witness witnessMemory :=
 #print axioms witness_ready
 
 /-- The wrong vector from a terminating compiled call refutes the contract at this input. -/
-theorem refuted_of_shuffle {program : CIL.Program} {fuel : Nat} {actual : BitVec 256}
+theorem refuted_of_shuffle {program : CIL.Program} {fuel : Nat} {final : Memory} {actual : BitVec 256}
     (different : actual ≠ halves 0 2)
     (ran : invoke program fuel 0 (shuffle.args witness) witnessMemory =
-      .ok (witnessMemory, [.scalar (.v256 actual)])) : shuffle.Refuted program 0 := by
+      .ok (final, [.scalar (.v256 actual)])) : shuffle.Refuted program 0 := by
   apply MethodContract.Refuted.of_return (c := shuffle) (input := witness) witness_ready ran
   rintro ⟨_, value, encoded, _, rfl⟩
   have expected : CIL.Vector.shuffleBytes256 witness.1.bits witness.2.bits = halves 0 2 := by

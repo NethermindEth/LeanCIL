@@ -28,11 +28,12 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   apply WP.call found Extracted.method0_instruction3
     (by cil_checked_step [leftForm, rightForm, sumForm, DerivedInterface.addPublic,
       DerivedInterface.addArguments])
-    (holds ⟨left, right, sum, region, leftValue, rightValue⟩ memory
-      ⟨formed, readLeft, readRight, writable, apart, within⟩)
+    (holds ⟨left, right, sum, region, leftValue, rightValue⟩ memory.enterActivation
+      ⟨memory.enterActivation_setup.wellFormed formed, (read_enterActivation _ _ _ _).trans readLeft,
+        (read_enterActivation _ _ _ _).trans readRight, writable, apart, within⟩)
   rintro final values ⟨framed, output, rfl, rfl, stored, kept⟩
   apply WP.returned found Extracted.method0_instruction4 (by cil_checked_step []) (by rfl)
-  exact ⟨framed, [], rfl, rfl, stored, kept⟩
+  exact ⟨(Confined.enterActivation _ memory).trans framed, [], rfl, rfl, stored, kept⟩
 #print axioms correctness
 
 end DerivedSumCaller

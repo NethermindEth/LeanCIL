@@ -85,7 +85,8 @@ theorem mix_holds : mixContract.Holds Extracted.program mix := by
   dsimp only [mixContract]
   have same : x + x + x + y = x * 3 + y := by bv_omega
   refine MethodContract.Holds.intro (c := mixContract) (input := (x, y))
-    m.enterActivation (x * 3 + y) ?_ (Confined.enterActivation _ m) rfl
+    m.enterActivation.enterActivation (x * 3 + y) ?_
+      ((Confined.enterActivation _ m).trans (Confined.enterActivation _ _)) rfl
   dsimp only [mixContract]
   rw [← same]
   cil_checked_steps

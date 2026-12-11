@@ -65,7 +65,7 @@ string Proof(string name, string bindings, string left, string right, string par
     File.WriteAllText(path, $$"""
     import Extracted
     import CIL.MethodIdentity
-    import CIL.Safety.Execution
+    import CIL.Safety.MethodContract
 
     open CIL
     namespace ExampleProof
@@ -77,9 +77,10 @@ string Proof(string name, string bindings, string left, string right, string par
           .ok (memory.enterActivation, [.scalar (.i64 (x - y))]) ∧
         Safety.invoke Extracted.program 4 {{right}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
           .ok (memory.enterActivation, [.scalar (.i64 (x ^^^ y))]) ∧
-        Safety.invoke Extracted.program 32 {{parent}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
-          .ok (memory.enterActivation.enterActivation.enterActivation, [.scalar (.i64 ((x ^^^ y) + (x - y)))]) := by
-      exact ⟨rfl, rfl, rfl⟩
+        ∃ final, Safety.invoke Extracted.program 32 {{parent}} [.scalar (.i64 x), .scalar (.i64 y)] memory =
+          .ok (final, [.scalar (.i64 ((x ^^^ y) + (x - y)))]) ∧ Safety.Confined [] memory final := by
+      refine ⟨rfl, rfl, _, rfl, ?_⟩
+      repeat' first | exact Safety.Confined.refl _ _ | apply (Safety.Confined.enterActivation [] _).trans
 
     #print axioms correctness
 

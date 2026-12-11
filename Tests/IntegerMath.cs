@@ -134,7 +134,7 @@ foreach (var method in runtime.GetMethods(BindingFlags.Public | BindingFlags.Sta
     var evaluation = $"CIL.evalIntegerMath .{operation} {width} {signed} [{string.Join(", ", loaded)}]";
     var invocation = $"CIL.Safety.invoke Extracted.program 8 0 [{inputsLean}] CIL.Safety.Memory.empty";
     var atCall = $"CIL.Safety.run Extracted.program {8 - argc} 0 {argc} [{inputsLean}] " +
-        $"⟨0, [], [], 0, []⟩ [{stack}] CIL.Safety.Memory.empty";
+        $"⟨0, [], [], 0, []⟩ [{stack}] CIL.Safety.Memory.empty.enterActivation";
     var usePrefix = $"  refine (wrapper_prefix {string.Join(" ", variables)}).trans ?_\n";
     // The helper keeps its call, which steps as the scalar intrinsic its model fact names.
     var fetched = $"Extracted.program_method0 Extracted.method0_instruction{argc}";
@@ -152,9 +152,9 @@ foreach (var method in runtime.GetMethods(BindingFlags.Public | BindingFlags.Sta
         "#print axioms wrapper_prefix\n" +
         $"theorem wrapper_success_full {binders} (r : CIL.W{resultWidth})\n" +
         $"    (evaluated : {evaluation} = .ok (.i{resultWidth} r)) :\n" +
-        $"    {invocation} = .ok (CIL.Safety.Memory.empty, [.scalar (.i{resultWidth} {Narrow(method.ReturnType, "r")})]) := by\n" + usePrefix +
+        $"    {invocation} = .ok (CIL.Safety.Memory.empty.enterActivation, [.scalar (.i{resultWidth} {Narrow(method.ReturnType, "r")})]) := by\n" + usePrefix +
         $"  refine (CIL.Safety.run_next {fetched}\n" +
-        $"    (show CIL.Safety.step _ _ _ _ _ _ _ = .ok (.next {argc + 1} [.scalar (.i{resultWidth} r)] ⟨0, [], [], 0, []⟩ CIL.Safety.Memory.empty) from ?_)).trans (by rfl)\n" +
+        $"    (show CIL.Safety.step _ _ _ _ _ _ _ = .ok (.next {argc + 1} [.scalar (.i{resultWidth} r)] ⟨0, [], [], 0, []⟩ CIL.Safety.Memory.empty.enterActivation) from ?_)).trans (by rfl)\n" +
         callStep +
         $"theorem wrapper_fault_full {binders} (fault : CIL.ArithmeticFault)\n" +
         $"    (evaluated : {evaluation} = .error fault) :\n" +

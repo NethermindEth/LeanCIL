@@ -18,9 +18,10 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   apply WP.step found (by rfl) (by cil_checked_step [destinationForm])
   apply WP.call found (by rfl)
     (by cil_checked_step [sourceForm, destinationForm, TypedImportInterface.copy])
-    (holds (source, destination, value) memory ⟨formed, readable, writable⟩)
+    (holds (source, destination, value) memory.enterActivation
+      ⟨memory.enterActivation_setup.wellFormed formed, (read_enterActivation _ _ _ _).trans readable, writable⟩)
   rintro final values ⟨framed, output, rfl, post⟩
   apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
-  exact ⟨framed, (), rfl, post⟩
+  exact ⟨(Confined.enterActivation _ memory).trans framed, (), rfl, post⟩
 #print axioms correctness
 end TypedCopyCaller

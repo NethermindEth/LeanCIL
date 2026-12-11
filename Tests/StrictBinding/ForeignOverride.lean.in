@@ -6,6 +6,9 @@ import CIL.Safety.MethodContract
 namespace ForeignOverride
 open CIL CIL.Extraction CIL.Safety
 
+/-- The memory after entering the wrapper and its three virtual calls. -/
+private abbrev returnedMemory := Nat.repeat Safety.Memory.enterActivation 4
+
 /-- Dropping the defining assembly of the override invalidates the translation's catalog pins. -/
 theorem foreignPinRequired :
     DispatchPinsValid [Extracted.assembly0] Extracted.methodEvidence = false := by decide +kernel
@@ -49,20 +52,21 @@ def contract : MethodContract Bool W32 where
   results value := [.scalar (.i32 value)]
   pre shape memory := memory = caller shape
   footprint _ := []
-  post shape initial final value := final = initial ∧ value = (if shape then 20 else 12)
+  post shape initial final value := final = returnedMemory initial ∧ value = (if shape then 20 else 12)
 
 /-- Both implementations preserve memory and return the expected number of sides. -/
 theorem holds (ran : ∀ shape, invoke Extracted.program 50 0 (contract.args shape) (caller shape) =
-    .ok (caller shape, contract.results (if shape then 20 else 12))) :
+    .ok (returnedMemory (caller shape), contract.results (if shape then 20 else 12))) :
     contract.Holds Extracted.program 0 := by
   rintro shape _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨50, ran shape⟩
-    (Confined.refl [] _) ⟨rfl, rfl⟩
+    (by repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans)
+    ⟨rfl, rfl⟩
 #print axioms holds
 
 /-- An override returning eight gives a concrete counterexample on the foreign receiver. -/
 theorem refuted (ran : invoke Extracted.program 50 0 (contract.args true) (caller true) =
-    .ok (caller true, [.scalar (.i32 22)])) : contract.Refuted Extracted.program 0 := by
+    .ok (returnedMemory (caller true), [.scalar (.i32 22)])) : contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := true) rfl ran
   rintro ⟨_, value, encoded, _, rfl⟩
   revert encoded

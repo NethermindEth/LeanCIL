@@ -6,6 +6,9 @@ import CIL.Safety.MethodContract
 namespace DispatchGate
 open CIL CIL.Extraction CIL.Safety
 
+/-- The memory after entering the wrapper and its three virtual calls. -/
+private abbrev returnedMemory := Nat.repeat Safety.Memory.enterActivation 4
+
 /-- The classes of the pinned assembly used as receiver types. -/
 private def named (name : String) :=
   TypeExpr.object Extracted.assembly0Scope ("Geometry." ++ name)
@@ -27,19 +30,20 @@ def contract : MethodContract Bool W32 where
   results value := [.scalar (.i32 value)]
   pre equilateral memory := memory = caller equilateral
   footprint _ := []
-  post _ initial final value := final = initial ∧ value = 12
+  post _ initial final value := final = returnedMemory initial ∧ value = 12
 
 /-- Both receiver types preserve caller memory across all three virtual calls. -/
 theorem holds (ran : ∀ shape, invoke Extracted.program 50 0 (contract.args shape) (caller shape) =
-    .ok (caller shape, contract.results 12)) : contract.Holds Extracted.program 0 := by
+    .ok (returnedMemory (caller shape), contract.results 12)) : contract.Holds Extracted.program 0 := by
   rintro shape _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨50, ran shape⟩
-    (Confined.refl [] _) ⟨rfl, rfl⟩
+    (by repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans)
+    ⟨rfl, rfl⟩
 #print axioms holds
 
 /-- Returning five faces for the cube produces an ordinary return of eleven. -/
 theorem refuted (ran : invoke Extracted.program 50 0 (contract.args true) (caller true) =
-    .ok (caller true, [.scalar (.i32 11)])) : contract.Refuted Extracted.program 0 := by
+    .ok (returnedMemory (caller true), [.scalar (.i32 11)])) : contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := true) rfl ran
   rintro ⟨_, value, encoded, _, rfl⟩
   revert encoded

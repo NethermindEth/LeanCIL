@@ -6,6 +6,9 @@ import CIL.Safety.MethodContract
 namespace BothCatalogs
 open CIL CIL.Extraction CIL.Safety
 
+/-- The memory after entering the caller and the foreign class test. -/
+private abbrev returnedMemory := Nat.repeat Safety.Memory.enterActivation 2
+
 /-- A caller-owned object in one of the selected assemblies. -/
 private def objectAt (scope name : String) (bases : List TypeExpr) : Allocation :=
   ⟨.object ⟨.object scope name, bases⟩, ⟨8, 8, []⟩, true, []⟩
@@ -49,19 +52,20 @@ def contract : MethodContract (Bool × ForeignInput) W32 where
   results value := [.scalar (.i32 value)]
   pre _ memory := memory = caller
   footprint _ := []
-  post input before after value := after = before ∧ value = total input
+  post input before after value := after = returnedMemory before ∧ value = total input
 
 /-- The eight combinations of local and foreign reference establish the full contract. -/
 theorem holds (ran : ∀ input, invoke Extracted.program 64 0 (contract.args input) caller =
-    .ok (caller, contract.results (total input))) : contract.Holds Extracted.program 0 := by
+    .ok (returnedMemory caller, contract.results (total input))) : contract.Holds Extracted.program 0 := by
   rintro input _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨64, ran input⟩
-    (Confined.refl [] _) ⟨rfl, rfl⟩
+    (by repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans)
+    ⟨rfl, rfl⟩
 #print axioms holds
 
 /-- A plain foreign base returning two contradicts the required zero at the original entry. -/
 theorem refuted (ran : invoke Extracted.program 64 0 (contract.args (false, .base)) caller =
-    .ok (caller, [.scalar (.i32 2)])) : contract.Refuted Extracted.program 0 := by
+    .ok (returnedMemory caller, [.scalar (.i32 2)])) : contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := (false, .base)) rfl ran
   rintro ⟨_, value, encoded, _, rfl⟩
   revert encoded
