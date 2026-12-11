@@ -1014,6 +1014,9 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
   | .ldstr text, _ => do
     let (memory, values) ← stringLiteralInstruction text stack m
     return .next (pc + 1) values frame memory
+  | .newString, _ => do
+    let (object, memory) ← newString m
+    return .next (pc + 1) (.object (.address object) :: stack) frame memory
   | .throw folded, _ => .error (match folded with
     | some exception => .thrown exception
     | none => throwFault m stack)

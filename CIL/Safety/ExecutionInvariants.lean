@@ -36,7 +36,8 @@ def FrameAction.frameAfter (action : FrameAction) (current : Frame) : Frame :=
 /-- The runtime type of the instance an instruction at `pc` of `body` creates: `newobj` an
     instance of its constructor's owner with the bases an `.object` link at `pc` states, and
     `newarr` of an element the body's layouts give a class reference shape the array type of that
-    class; no other instruction, and `newobj` under no `.object` link, creates an instance. -/
+    class, and `newString` a string; no other instruction, and `newobj` under no `.object` link,
+    creates an instance. -/
 def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option RuntimeType
   | .newobj constructor => match body.linkAt pc with
     | some (.object _ bases _) => some ⟨constructor.owner, bases⟩
@@ -44,6 +45,7 @@ def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option R
   | .newarr element => match body.elementShape element with
     | .reference element => some (referenceArrayType element)
     | _ => none
+  | .newString => some stringObjectType
   | _ => none
 
 /-- A step's memory and frame changes, with successful primitive operations as
@@ -481,6 +483,22 @@ theorem StepContract.newarr {body : CIL.Method} {site : Nat} {frame : Frame}
 
 #print axioms StepContract.newarr
 
+/-- `newString` pushes a fresh string instance onto the unchanged stack. -/
+theorem StepContract.newString {body : CIL.Method} {site : Nat} {frame : Frame}
+    {stack : List Value} {memory result : Memory} {object : Reference} {pc : Nat}
+    (success : CIL.Safety.newString memory = .ok (object, result)) :
+    StepContract body site .newString frame stack memory
+      (.next pc (.object (.address object) :: stack) frame result) := by
+  unfold CIL.Safety.newString at success
+  split at success
+  · cases success
+  · have effect := allocateObject_effect success
+    apply StepContract.of_effect (.objectAllocation effect (by simp only [objectSiteType]))
+    intro _ _ retained
+    exact ValuesValid.cons effect.object_valid retained
+
+#print axioms StepContract.newString
+
 /-- A successful pointer subtraction forms a valid result without changing its capability. -/
 theorem referenceSubtract_valid (memory : Memory) (reference result : ManagedReference)
     (offset : CIL.Value) (success : referenceSubtract memory reference offset = .ok result) :
@@ -671,6 +689,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     | solve | exact .stackAllocation (by assumption)
     | solve | exact .arrayAllocation (by assumption)
     | solve | exact .newarr (by assumption)
+    | solve | exact .newString (by assumption)
     | solve | exact .objectAllocation (by assumption) (by assumption) (by assumption)
     | solve |
         apply StepContract.viewed (by assumption)
