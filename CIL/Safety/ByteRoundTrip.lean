@@ -37,6 +37,20 @@ theorem numberBytes_byteNumber (bytes : List (BitVec 8)) :
     change (head.toNat + 256 * byteNumber tail) % 256 = head.toNat
     omega
 
+/-- Reducing a number modulo `256^width` keeps its `width`-byte encoding. -/
+theorem numberBytes_mod (number width : Nat) :
+    numberBytes (number % 256 ^ width) width = numberBytes number width := by
+  conv => rhs; rw [← numberBytes_byteNumber (numberBytes number width), numberBytes_length]
+  rw [byteNumber_numberBytes]
+
+/-- A number encoded in `width` bytes has the encoding of its `8 * width`-bit word. -/
+theorem numberBytes_bitVec_ofNat {bits width : Nat} (number : Nat) (sized : bits = 8 * width) :
+    numberBytes (BitVec.ofNat bits number).toNat width = numberBytes number width := by
+  subst sized
+  rw [BitVec.toNat_ofNat, Nat.pow_mul, show (2 : Nat) ^ 8 = 256 from rfl, numberBytes_mod]
+
 #print axioms byteNumber_lt
 #print axioms numberBytes_byteNumber
+#print axioms numberBytes_mod
+#print axioms numberBytes_bitVec_ofNat
 end CIL.Safety
