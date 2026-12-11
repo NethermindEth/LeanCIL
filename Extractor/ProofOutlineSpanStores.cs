@@ -65,9 +65,11 @@ internal static partial class ProofOutline
     {
         lean.Line($"  rintro {pattern} memory ⟨rest, span⟩");
         lean.Line($"  dsimp only [{name}Contract] at span");
-        lean.Line($"  obtain ⟨item, after, address, found, wrote, confined, filled⟩ := span.write_head {value}");
+        lean.Line($"  obtain ⟨item, after, address, found, wrote, confined, filled⟩ :=");
+        lean.Line($"    span.enterActivation.write_head {value}");
         lean.Line("  refine MethodContract.Holds.intro after ()");
-        lean.Line($"    ⟨CIL.executionBound Extracted.program {name}, ?_⟩ confined filled");
+        lean.Line($"    ⟨CIL.executionBound Extracted.program {name}, ?_⟩ ((Confined.enterActivation _ _).trans confined)");
+        lean.Line("    filled");
         // Frame entry below is proved by hand, so the goal names the contract's arguments outright.
         lean.Line($"  dsimp only [{name}Contract]");
         SpanStoreRun(lean, "  ", index, "span", "found", "wrote", "address", lemma);
@@ -120,7 +122,8 @@ internal static partial class ProofOutline
         lean.Noted("    ", "sorry", $"Precondition excludes an empty `{name}`");
         lean.Line($"  | succ {name}Rest =>");
         lean.Line($"    obtain ⟨{name}Item, {name}After, {name}Address, {name}Found, {name}Wrote, {name}Confined,");
-        lean.Line($"      {name}Filled⟩ := {name}Checked.write_head {value}");
+        lean.Line($"      {name}Filled⟩ := {name}Checked.enterActivation.write_head {value}");
+        lean.Line($"    have {name}Confined := (Confined.enterActivation _ initial).trans {name}Confined");
         lean.Line($"    refine ⟨CIL.executionBound Extracted.program 0, {name}After, [], ?_, rfl, ?postcondition⟩");
         SpanStoreRun(lean, "    ", 0, name + "Checked", name + "Found", name + "Wrote", name + "Address", lemma);
         lean.Noted("    ", "case postcondition => sorry",

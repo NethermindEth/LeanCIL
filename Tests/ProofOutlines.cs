@@ -449,7 +449,7 @@ if (Selected("Countdown"))
 
 // A reader returns the element its index selects; an index outside the array throws, which the precondition rules
 // out. Only a read through a helper leaves the memory as the caller's frame left it.
-(string Hole, string Filled)[] ArrayReadSpecification(string word, string memory) => [
+(string Hole, string Filled)[] ArrayReadSpecification(string word, bool callsHelper = false) => [
     ($"""
         def Precondition (values1 : ArrayView) (values1Elements : List {word}) (index : W32) (initial : Memory)
             : Prop := sorry
@@ -465,9 +465,9 @@ if (Selected("Countdown"))
         $"""
         def Postcondition (_ : ArrayView) (values1Elements : List {word}) (index : W32)
             (initial final : Memory) (result : {word}) : Prop :=
-          final = initial.enterActivation ∧ values1Elements[index.toNat]? = some result
+          final = initial.enterActivation{(callsHelper ? ".enterActivation" : "")} ∧ values1Elements[index.toNat]? = some result
         """),
-    ("      sorry -- Postcondition of `values1Elements[index.toNat]`", $"      simp [Postcondition{memory}]"),
+    ("      sorry -- Postcondition of `values1Elements[index.toNat]`", "      simp [Postcondition]"),
     ("    sorry -- Precondition excludes an index outside `values1`", "    exact values1Bound assumed")];
 
 // A span filled from the front, directly or through a helper, has one specification and loop head proof.
@@ -595,10 +595,10 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (gauge : Reference) (initial final : Memory) : Prop :=\n" +
             $"  ∃ settled : W32, Gauge.Limit.Holds final gauge settled ∧ settled.toInt = {smallerLevel}"),
         ("""
-          -- Postcondition of the returned value, with `held1` the stored fields, from `assumed` and
+          -- Postcondition of the returned value, with `held2` the stored fields, from `assumed` and
           -- `post1`, the helper's `post` of `output1`
           sorry
-        """, "  exact ⟨_, held1, post1⟩")]),
+        """, "  exact ⟨_, held2, post1⟩")]),
     // A caller over words alone composes the helper the same way, from the empty memory.
     ("HelperWords", [
         .. SaturateStub(21),
@@ -683,7 +683,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (gauge : Reference) (initial final : Memory) (result : W32) : Prop := sorry",
             "def Postcondition (gauge : Reference) (initial final : Memory) (result : W32) : Prop :=\n" +
             $"  result.toInt = {smallerLevel}"),
-        (helperHole, "  exact post1")]),
+        (helperHole, "  simpa only [Postcondition, gaugeLimitEntered.2] using post1")]),
     // Each side of the test goes on from the home the result was stored into.
     ("HelperLocalTest", [
         .. SaturateStub(76),
@@ -738,7 +738,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             $"  ∃ capped limit : W32, result = limit - capped ∧ capped.toInt = {smallerLevel} ∧\n" +
             "    limit.toInt = (Gauge.Limit.of initial gauge).toInt"),
         (helperPairHole, """
-              simp only [gaugeLimitEqual1, gaugeLimitEqual2] at post1 post2
+              simp only [gaugeLimitEqual3, gaugeLimitEqual2, gaugeLimitEqual1] at post1 post2
               exact ⟨_, _, rfl, post1, by simpa using post2⟩
             """)]),
     // The helper's `pre` excludes the side that throws, which its caller proves from its own precondition.
@@ -752,7 +752,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             sorry
         """, "    rfl"),
         ("    sorry -- `checkedContract.pre` at the call at OutlineHelpers.cs:101, from `assumed`",
-            "    exact assumed"),
+            "    rw [gaugeLimitEntered.2]\n    exact assumed"),
         ("def Precondition (gauge : Reference) (initial : Memory) : Prop := sorry",
             "def Precondition (gauge : Reference) (initial : Memory) : Prop :=\n" +
             "  (Gauge.Level.of initial gauge).toInt ≤ (Gauge.Limit.of initial gauge).toInt"),
@@ -828,7 +828,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
           have secondBefore := (secondBalance.across firstLive framed1 held1).2
           simp only [distinct, ite_false] at secondBefore
           simp only [Ne.symm distinct, ite_false, held1.2] at firstHeld
-          rw [secondBefore] at held2
+          rw [secondBefore, secondBalanceEntered.2] at held2
           exact ⟨firstHeld, held2⟩
         """.Trim())]),
     // Each side of the test on the balance steps to its own return and leaves its own postcondition.
@@ -842,7 +842,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "  if amount ≤ Account.Balance.of initial account then\n" +
             "    result = amount ∧\n" +
             "      Account.Balance.Holds final account (Account.Balance.of initial account - amount)\n" +
-            "  else result = 0 ∧ final = initial"),
+            "  else result = 0 ∧ final = initial.enterActivation"),
         ("-- Postcondition of the returned value where `branch1` holds, with `held1` the stored fields\n" +
             "    sorry",
             "simp only [Postcondition, branch1, ↓reduceIte, true_and]\n    exact held1"),
@@ -856,7 +856,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (node next : Reference) (initial final : Memory) (result : W64) : Prop := sorry",
             "def Postcondition (_ next : Reference) (initial _ : Memory) (result : W64) : Prop :=\n" +
             "  result = Node.Value.of initial next"),
-        (storedHole, "exact (nextValue.frame framed1 (apart_of_entries rfl)).2")]),
+        (storedHole, "exact (nextValue.frame framed1 (apart_of_entries rfl)).2.trans nextValueEntered.2")]),
     // Each path stores the total before it loads the span again, and the loop tactics step on with no frame lemma.
     ("SpanSum", [
         ("def Precondition (values1 : SpanView) (values1Elements : List W64) (initial : Memory)\n    : Prop := sorry",
@@ -1428,7 +1428,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (target1 source : Reference) (initial final : Memory) : Prop :=\n" +
             "  if Tagged.Tag.of initial target1 = .null then\n" +
             "    Tagged.Tag.Holds final target1 (Tagged.Tag.of initial source)\n" +
-            "  else final = initial"),
+            "  else final = initial.enterActivation"),
         ("-- Postcondition of the returned value where `branch1` holds, with `held1` the stored fields\n" +
             "    sorry",
             "simp only [Postcondition, branch1, ↓reduceIte]\n    exact held1"),
@@ -1440,7 +1440,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Precondition (_ : Reference) (_ : Memory) : Prop := True"),
         ("def Postcondition (item : Reference) (initial final : Memory) (result : Bool) : Prop := sorry",
             "def Postcondition (item : Reference) (initial final : Memory) (result : Bool) : Prop :=\n" +
-            "  result = (Tagged.Tag.of initial item != .null) ∧ final = initial"),
+            "  result = (Tagged.Tag.of initial item != .null) ∧ final = initial.enterActivation"),
         ("case result => sorry -- the Bool the returned word encodes",
             "case result => exact Tagged.Tag.of initial item != .null"),
         ("case encoded => sorry -- the returned word is that Bool's encoding",
@@ -1454,7 +1454,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "    : Prop := sorry",
             "def Postcondition (node : Reference) (initial final : Memory) (result : ManagedReference) : Prop :=\n" +
             "  result = Node.Next.of initial node ∧ Node.Next.Holds final node .null"),
-        (storedHole, "exact ⟨nodeNextHeld.symm, held1⟩")]),
+        (storedHole, "exact ⟨nodeNextHeld.symm.trans nodeNextEntered.2, held1⟩")]),
     // The element is named by the array and index it was loaded from, null or not.
     ("ArrayElement", [
         ("def Precondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
@@ -1465,7 +1465,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "    (index : W32) (initial final : Memory) (result : ManagedReference) : Prop := sorry",
             "def Postcondition (nodes : Reference) (_ : CIL.Extraction.TypeExpr) (_ : Nat) (index : W32)\n" +
             "    (initial final : Memory) (result : ManagedReference) : Prop :=\n" +
-            "  result = ReferenceArray.of initial nodes index.toNat ∧ final = initial"),
+            "  result = ReferenceArray.of initial nodes index.toNat ∧ final = initial.enterActivation"),
         ("sorry -- Postcondition of the returned value", "exact ⟨rfl, rfl⟩")]),
     ("ArrayLength", [
         ("def Precondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
@@ -1476,7 +1476,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "    (initial final : Memory) (result : W32) : Prop := sorry",
             "def Postcondition (_ : Reference) (_ : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
             "    (initial final : Memory) (result : W32) : Prop :=\n" +
-            "  result = BitVec.ofNat 32 nodesLength ∧ final = initial"),
+            "  result = BitVec.ofNat 32 nodesLength ∧ final = initial.enterActivation"),
         ("sorry -- Postcondition of the returned value",
             "exact ⟨BitVec.setWidth_ofNat_of_le (by decide) nodesLength, rfl⟩")]),
     // The statement leaves the covariance check of the stored shape as a premise, since a `Shape[]` may be an
@@ -1653,11 +1653,11 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("    sorry -- Precondition excludes an empty `target1`",
             "    simp [Precondition, target1Count] at assumed"),
         ("    case postcondition => sorry", "    case postcondition => exact target1Filled")]),
-    ("TypedReadUInt32", ArrayReadSpecification("W32", "")),
-    ("TypedReadUInt64", ArrayReadSpecification("W64", "")),
-    ("ArrayReadInt32", ArrayReadSpecification("W32", "")),
-    ("ArrayReadUInt64", ArrayReadSpecification("W64", "")),
-    ("ArrayRead", ArrayReadSpecification("W32", ", leaveFrame")),
+    ("TypedReadUInt32", ArrayReadSpecification("W32")),
+    ("TypedReadUInt64", ArrayReadSpecification("W64")),
+    ("ArrayReadInt32", ArrayReadSpecification("W32")),
+    ("ArrayReadUInt64", ArrayReadSpecification("W64")),
+    ("ArrayRead", ArrayReadSpecification("W32", callsHelper: true)),
     // An indexed loop over an array reads each element from the storage span's contents; the bound test reads
     // the array's length as a signed word, below 2^31 for a valid array.
     ("ArraySum", [
@@ -1876,7 +1876,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Precondition (samples : Reference) (initial : Memory) : Prop := sorry",
             "def Precondition (_ : Reference) (_ : Memory) : Prop := True"),
         ("def Postcondition (samples : Reference) (initial final : Memory) (result : W32) : Prop := sorry",
-            "def Postcondition (_ : Reference) (initial final : Memory) (_ : W32) : Prop := final = initial"),
+            "def Postcondition (_ : Reference) (initial final : Memory) (_ : W32) : Prop := final = initial.enterActivation"),
         ("sorry -- Postcondition of the returned value", "rfl")]),
     // The field holds the array argument's origin.
     ("SampleRefill", [
@@ -1897,8 +1897,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (samples : Reference) (initial final : Memory) (result : ArrayView)\n" +
             "    : Prop := sorry",
             "def Postcondition (samples : Reference) (initial final : Memory) (result : ArrayView) : Prop :=\n" +
-            "  result.reference = Samples.Values.of initial samples ∧ final = initial"),
-        ("sorry -- Postcondition of the returned value", "exact ⟨samplesValuesHeld.symm, rfl⟩")]),
+            "  result.reference = Samples.Values.of initial samples ∧ final = initial.enterActivation"),
+        ("sorry -- Postcondition of the returned value", "exact ⟨samplesValuesHeld.symm.trans samplesValuesEntered.2, rfl⟩")]),
     // The target's field holds what the source's held, whose length is read after the store.
     ("SampleShare", [
         ("def Precondition (source target1 : Reference) (initial : Memory) : Prop := sorry",
@@ -1908,13 +1908,13 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (source target1 : Reference) (initial final : Memory) (_ : W32) : Prop :=\n" +
             "  Samples.Values.Holds final target1 (Samples.Values.of initial source)"),
         ("sorry -- Postcondition of the returned value, with `held1` the stored fields",
-            "rw [Postcondition, sourceValuesHeld]\n  exact held1")]),
+            "rw [Postcondition, ← sourceValuesEntered.2, sourceValuesHeld]\n  exact held1")]),
     // A struct array's length leaves memory as it was.
     ("TilePairCount", [
         ("def Precondition (tiles : Reference) (initial : Memory) : Prop := sorry",
             "def Precondition (_ : Reference) (_ : Memory) : Prop := True"),
         ("def Postcondition (tiles : Reference) (initial final : Memory) (result : W32) : Prop := sorry",
-            "def Postcondition (_ : Reference) (initial final : Memory) (_ : W32) : Prop := final = initial"),
+            "def Postcondition (_ : Reference) (initial final : Memory) (_ : W32) : Prop := final = initial.enterActivation"),
         ("sorry -- Postcondition of the returned value", "rfl")]),
     // The field holds the vector array argument's origin.
     ("TileRelane", [
@@ -1931,8 +1931,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Precondition (_ : Reference) (_ : Memory) : Prop := True"),
         ("def Postcondition (tiles : Reference) (initial final : Memory) (result : ArrayView) : Prop := sorry",
             "def Postcondition (tiles : Reference) (initial final : Memory) (result : ArrayView) : Prop :=\n" +
-            "  result.reference = Tiles.Pairs.of initial tiles ∧ final = initial"),
-        ("sorry -- Postcondition of the returned value", "exact ⟨tilesPairsHeld.symm, rfl⟩")])
+            "  result.reference = Tiles.Pairs.of initial tiles ∧ final = initial.enterActivation"),
+        ("sorry -- Postcondition of the returned value", "exact ⟨tilesPairsHeld.symm.trans tilesPairsEntered.2, rfl⟩")])
 })
 {
     if (!catalog.Any(entry => entry.Name == name))

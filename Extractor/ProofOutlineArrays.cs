@@ -83,29 +83,32 @@ internal static partial class ProofOutline
         spec.Statement(lean);
         var (bound, item, element, loaded) = (array.Name + "Bound", array.Name + "Item", array.Name + "Found",
             array.Name + "Loaded");
+        lean.Line($"  have enteredValid : {array.Name}.validate initial.enterActivation = .ok () := {array.Name}Valid");
         lean.Line($"  by_cases {bound} : {index.Name}.toNat < {array.ElementsName}.length");
         lean.Line($"  · obtain ⟨{item}, {element}, {loaded}⟩ :=");
-        lean.Line($"      {array.Name}Contents.array_load {array.Name}Valid (by decide) {bound}");
+        lean.Line($"      {array.Name}Contents.enterActivation.array_load enteredValid (by decide) {bound}");
         if (helper is null)
         {
             lean.Line("    refine ⟨CIL.executionBound Extracted.program 0, ?final, ?results, ?run, ?postcondition⟩");
             lean.Line("    case run =>");
             lean.Line($"      cil_checked_steps [{access.Load!.LoadLemma}");
-            lean.Line($"        (index := .i32 {index.Name}) rfl {element} {loaded}, {array.Name}Valid]");
+            lean.Line($"        (index := .i32 {index.Name}) rfl {element} {loaded}, {array.Name}Valid, enteredValid]");
         }
         else
         {
-            lean.Line($"    cil_contract_steps [{array.Name}Valid, {helper.Name}_holds, {helper.Name}Contract, " +
+            lean.Line($"    have permitted : {helper.Name}Contract.pre ({array.Name}, {index.Name})");
+            lean.Line($"        initial.enterActivation := ⟨enteredValid, {array.Name}Type, {array.ElementsName},");
+            lean.Line($"      {array.Name}Contents.enterActivation, {bound}⟩");
+            lean.Line($"    cil_contract_steps [permitted, {array.Name}Valid, {helper.Name}_holds, {helper.Name}Contract, " +
                 "leaveFrame]");
             lean.Line("      with called1 output1 call1");
-            lean.Line($"    case precondition => exact ⟨{array.Name}Valid, {array.Name}Type, {array.ElementsName}, " +
-                $"{array.Name}Contents, {bound}⟩");
             lean.Line("    have post1 := call1.post");
             lean.Line($"    dsimp only [{helper.Name}Contract] at post1 ⊢");
             // The helper returns the address of the element the caller's contents name.
             lean.Line("    obtain ⟨rfl, found1⟩ := post1");
             lean.Line($"    cases {element}.symm.trans found1");
-            lean.Line($"    cil_contract_steps [{loaded}]");
+            lean.Line($"    have loadedAgain := Eq.trans (loadValue_enterActivation _ _ _ _) {loaded}");
+            lean.Line("    cil_contract_steps [loadedAgain]");
         }
         spec.Postcondition(lean, "    ", $"Postcondition of `{array.ElementsName}[{index.Name}.toNat]`");
         lean.Line($"  · -- `{array.Name}[{index.Name}]` throws outside the array, which the precondition must " +
@@ -138,7 +141,8 @@ internal static partial class ProofOutline
         lean.Doc($"`{helper.Method.Name}` meets its contract; callers use only the contract.");
         lean.Line($"theorem {name}_holds : {name}Contract.Holds Extracted.program {method} := by");
         lean.Line("  rintro ⟨values, index⟩ initial ⟨valid, typed, elements, contents, bound⟩");
-        lean.Line("  obtain ⟨item, found, _⟩ := contents.array_load valid (by decide) bound");
+        lean.Line("  have enteredValid : values.validate initial.enterActivation = .ok () := valid");
+        lean.Line("  obtain ⟨item, found, _⟩ := contents.enterActivation.array_load enteredValid (by decide) bound");
         lean.Wrapped("  refine MethodContract.Holds.intro", ["initial.enterActivation", "item", "?_",
             "(Confined.enterActivation _ _)"], "⟨rfl, found⟩");
         lean.Line("  cil_checked_steps [arrayAddress_of_element true (index := .i32 index) typed rfl found, " +
