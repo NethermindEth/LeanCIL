@@ -851,6 +851,49 @@ foreach (string? adjacentSidecar in new[] { "{ not a contract interface", null }
 }
 Console.WriteLine("PASS adjacent sidecars of uncalled libraries need no pins and stay out of the extraction");
 
+// A call into an undescribed assembly on a branch feature flow prunes has no link; it names an
+// opaque owner, and the method runs without reaching it.
+Reset();
+File.Delete(sidecar);
+using (ModuleDefinition module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(app))))
+{
+    TypeDefinition application = module.GetType("ImportFixture.Application");
+    MethodReference addOne = (MethodReference)application.Methods.Single(method => method.Name == "Entry")
+        .Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Call).Operand;
+    MethodAttributes attributes = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig;
+    MethodDefinition feature = new("DisabledFeature", attributes, module.TypeSystem.Boolean);
+    feature.Body.GetILProcessor().Emit(OpCodes.Ldc_I4_0);
+    feature.Body.GetILProcessor().Emit(OpCodes.Ret);
+    MethodDefinition disabled = new("Disabled", attributes, module.TypeSystem.UInt64);
+    disabled.Parameters.Add(new ParameterDefinition("value", ParameterAttributes.None, module.TypeSystem.UInt64));
+    ILProcessor body = disabled.Body.GetILProcessor();
+    Instruction skip = body.Create(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Call, feature);
+    body.Emit(OpCodes.Brfalse_S, skip);
+    body.Emit(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Call, addOne);
+    body.Emit(OpCodes.Ret);
+    body.Append(skip);
+    body.Emit(OpCodes.Ret);
+    application.Methods.Add(feature);
+    application.Methods.Add(disabled);
+    module.Write(app);
+}
+Run([.. cli, "extract", app, "ImportFixture.Application::Disabled(ulong)", output]);
+string disabledProof = Path.Combine(directory, "Disabled.lean");
+File.WriteAllText(disabledProof, """
+    import Extracted
+
+    namespace ExampleProof
+
+    theorem correctness (value : CIL.W64) (memory : CIL.Safety.Memory) :
+        (CIL.Safety.invoke Extracted.program 8 0 [.scalar (.i64 value)] memory).map Prod.snd =
+          .ok [.scalar (.i64 value)] := rfl
+    end ExampleProof
+    """);
+Run([.. cli, "verify", output, "--proof", disabledProof]);
+Console.WriteLine("PASS an unlinked call on a pruned branch names an opaque owner");
+
 Reset();
 Run(Command());
 foreach (JsonElement import in JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "identity.json"))).GetProperty("imports").EnumerateArray())
