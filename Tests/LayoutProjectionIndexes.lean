@@ -57,4 +57,16 @@ theorem nestedExpansion : projectionMetadataMatches
     [leaf "a", { leaf "parent" with fields := [⟨.aggregate 0, none⟩] }] [1, 2] := by
   decide +kernel
 #print axioms nestedExpansion
+/-- A published entry omits the interfaces its artifact layout implements. -/
+theorem interfacesOmitted : LayoutProjectionValid
+    [{ leaf "a" with interfaces := ["System.IComparable"] }] #[byteLayout]
+    [leaf "a"] #[byteLayout] [0] .scalar := by decide +kernel
+#print axioms interfacesOmitted
+
+/-- A published entry cannot claim an interface, even one its artifact layout implements. -/
+theorem interfacesClaimed : ¬ LayoutProjectionValid
+    [{ leaf "a" with interfaces := ["System.IComparable"] }] #[byteLayout]
+    [{ leaf "a" with interfaces := ["System.IComparable"] }] #[byteLayout] [0] .scalar := by
+  decide +kernel
+#print axioms interfacesClaimed
 end Tests.LayoutProjectionIndexes
