@@ -26,8 +26,10 @@ using var metadata = ModuleDefinition.ReadModule(assembly);
 var body = metadata.GetType("Examples.ExceptionClasses").Methods.Single(method => method.Name == "Checked")
     .Body.Instructions;
 var throwPc = body.IndexOf(body.Single(instruction => instruction.OpCode.Code == Code.Throw));
-string Run(uint value) =>
-    $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] CIL.Safety.Memory.empty";
+string Run(uint value, string memory = "CIL.Safety.Memory.empty") =>
+    $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] {memory}";
+// The message is a string literal, so the throwing path enters with the loader's literal bindings.
+const string Loaded = "CIL.Safety.LiteralImage.initialMemory (Extracted.methodEvidence.map (·.original))";
 var claims = new List<string>();
 foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
 {
@@ -38,7 +40,8 @@ foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
     }
     catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "ReaderException")
     {
-        claims.Add($"(match {Run(value)} with | .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) = true");
+        claims.Add($"(match {Loaded} with | .ok memory => (match {Run(value, "memory")} with " +
+            $"| .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) | .error _ => false) = true");
     }
 }
 foreach (var profile in new[] { "scalar", "x64-v3" })
@@ -46,7 +49,8 @@ foreach (var profile in new[] { "scalar", "x64-v3" })
     var output = Path.Combine(root, profile);
     Directory.CreateDirectory(output);
     var proof = Path.Combine(output, "Proof.lean");
-    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" +
+    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nimport CIL.Safety.LiteralImage\n" +
+        "namespace ExampleProof\n" +
         "/-- The checked value returns, and a value past a byte raises the declared class at its throw. -/\n" +
         "theorem correctness :\n  " + string.Join(" ∧\n  ", claims) +
         " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
