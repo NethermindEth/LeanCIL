@@ -673,6 +673,31 @@ The runtime model binds the open declaration and the exact external target of ea
 `CompareTo(object)`, which unboxes, and the `CompareTo` of `char`, `nint`, `nuint` and the
 floating-point types are rejected calls.
 
+## Nullable integers
+
+`Nullable<T>` over `bool`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` is
+an aggregate. CoreLib declares it sequential with `bool hasValue` then `T value`, so the value sits
+at the width of `T` and the struct is twice that width; the extractor checks the resolved
+definition's two fields, its layout kind and its missing packing and size before it states that
+layout. The field placement rests on that check and on the correspondence to CoreCLR assumed for
+every layout.
+
+`get_HasValue`, `get_Value`, `GetValueOrDefault()`, `GetValueOrDefault(T)` and the constructor run
+as `MemoryOp.nullable` ([CIL/Nullable.lean](../CIL/Nullable.lean)), after the .NET 11
+`src/libraries/System.Private.CoreLib/src/System/Nullable.cs`:
+
+- the reads take the receiver by reference, as the compiler passes it, with the checks of `ldind`;
+- `get_Value` throws `InvalidOperationException` when the `hasValue` byte is zero, and
+  `GetValueOrDefault(T)` returns its argument then;
+- `GetValueOrDefault()` returns the value field whatever `hasValue` holds;
+- `call .ctor(T)` writes `hasValue` and the value in one checked write and writes the padding
+  between them back as it read it, so it faults when that padding is uninitialized;
+- `newobj .ctor(T)` pushes the struct with zero padding, as a zeroed temporary would hold.
+
+`Tests/Nullables.cs` compares each member with .NET, including the exception from an empty
+`Value` and a nullable field of a struct. A native-integer element and a member without a model,
+such as `Equals` or `op_Implicit`, are rejected calls.
+
 ## Sequential struct layout
 
 Admitted layouts are reference-free and bounded by 65,536 bytes. Sequential fields include supported

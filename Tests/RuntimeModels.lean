@@ -181,7 +181,7 @@ example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .spanSingleReference 4 false, .spanSlice false, .spanReadOnly,
     .arraySpan element false .whole, .nullRef, .isNullRef, .throwIfNull,
     .zeroGuard .negative 32 true, .comparisonGuard .greaterThan 32 true,
-    .primitiveCompare 8 false].all
+    .primitiveCompare 8 false, .nullable .create 4 true].all
       CIL.MemoryOp.callReached := rfl
 example : [CIL.MemoryOp.copyBlock 1, .initBlock 1, .load128, .load256, .load512, .store128,
     .store256, .store512].any

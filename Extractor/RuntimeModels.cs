@@ -116,7 +116,7 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2";
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.Nullable`1";
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -146,6 +146,10 @@ internal static class RuntimeModels
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
+    /// <summary>A modelled <c>newobj</c>: a span or an integer <c>Nullable&lt;T&gt;</c> constructor.</summary>
+    internal static bool NewobjModel(MethodReference reference, string architecture) =>
+        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture);
+
     /// <summary>
     /// <c>CompareTo(T)</c> on a primitive integer <c>T</c>, called on a reference to the receiver.
     /// <c>CompareTo(object)</c> and the native integers are not modelled.
@@ -170,6 +174,7 @@ internal static class RuntimeModels
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (Nullables.Member(reference, false, profile.Architecture)) return true;
         if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
         {
             return true;

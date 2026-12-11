@@ -95,7 +95,7 @@ internal static class OutlineInstructions
             var r = (MethodReference)i.Operand;
             if (i.OpCode.Code == Code.Call && RuntimeModels.CallModel(r, profile))
                 return;
-            if (i.OpCode.Code == Code.Newobj && Spans.ConstructorOperation(r, profile.Architecture))
+            if (i.OpCode.Code == Code.Newobj && RuntimeModels.NewobjModel(r, profile.Architecture))
                 return;
             if (i.OpCode.Code == Code.Newobj) return;
             callSites.Target(i, methods);

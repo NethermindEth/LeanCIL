@@ -54,7 +54,7 @@ internal static class MetadataValidation
     internal static bool IsAggregate(TypeReference type, ModuleDefinition module) =>
         (type is not TypeSpecification && PinnedAssemblies.Declares(type, module) && type.IsValueType &&
             !EnumTypes.IsEnum(type) && !RuntimeModels.CoreIntegerDefinition(type)) ||
-        ValueTuples.Is(type) || GenericStructs.Is(type);
+        ValueTuples.Is(type) || Nullables.Is(type) || GenericStructs.Is(type);
 
     internal static int PrimitiveWidth(TypeReference type) => EnumTypes.Storage(type).FullName switch
     {
@@ -94,6 +94,7 @@ internal static class MetadataValidation
     internal sealed record InstanceField(string Name, TypeReference Type, FieldDefinition Definition);
 
     internal static InstanceField[] Fields(TypeReference owner) => ValueTuples.Is(owner) ? ValueTuples.Fields(owner) :
+        Nullables.Is(owner) ? Nullables.Fields(owner) :
         [.. (owner.Resolve() ?? throw new InvalidDataException("Unresolved aggregate")).Fields
             .Where(field => !field.IsStatic).Select(field => new InstanceField(field.Name, owner is GenericInstanceType generic
                 ? GenericStructs.Substitute(field.FieldType, generic) : field.FieldType, field))];
@@ -162,7 +163,7 @@ internal static class MetadataValidation
         /// <summary>A layout named in a generated Lean table must have a unique spelling in its module.</summary>
         internal void RequireEmittableName(TypeReference type)
         {
-            if (ValueTuples.Is(type)) return;
+            if (ValueTuples.Is(type) || Nullables.Is(type)) return;
             var definition = LayoutDefinition(type.GetElementType());
             if (Definitions(definition.Module)[definition.FullName].Skip(1).Any())
                 throw new InvalidDataException("Ambiguous layout identity: " + LayoutEvidence.Identity(type));
@@ -323,6 +324,11 @@ internal static class MetadataValidation
         LayoutWalk walk, ILookup<string, TypeDefinition> definitions)
     {
         if (ValueTuples.Is(reference)) return TupleLayout(reference, module, architecture);
+        if (Nullables.Is(reference))
+        {
+            RuntimeModels.ValidateTypeIdentity(reference, module, architecture);
+            return Nullables.Layout(reference);
+        }
         var type = LayoutDefinition(reference.GetElementType());
         if (reference is GenericInstanceType closed) GenericStructs.Validate(closed);
         if (reference.Scope != module || type.Module != module || !reference.IsValueType ||
@@ -923,7 +929,7 @@ internal static class MetadataValidation
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
-                            Spans.ConstructorOperation(reference, profile.Architecture))
+                            RuntimeModels.NewobjModel(reference, profile.Architecture))
                         {
                             callSites?.AddModel(instruction);
                             return;

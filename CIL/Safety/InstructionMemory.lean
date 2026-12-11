@@ -1266,6 +1266,57 @@ def primitiveCompareInstruction (width : Nat) (signed : Bool) (stack : List Valu
     return (memory, .scalar (.i32 result) :: rest)
   | _ => .error .invalidState
 
+/-- The value of a `Nullable<T>` behind `receiver`: the `width`-byte field after `hasValue` and
+    its padding, read with the checks of `ldind`. -/
+def nullableField (width : Nat) (signed : Bool) (memory : Memory) (receiver : ManagedReference) :
+    ExecutionResult CIL.Value := do
+  let field ← displaceReference memory receiver width 1
+  loadValue memory field width signed
+
+/-- The bytes of a constructed `Nullable<T>`: `hasValue` set, `padding`, then the value. -/
+def nullableBytes (width : Nat) (padding : List (BitVec 8)) (number : Nat) : List (BitVec 8) :=
+  1#8 :: padding ++ numberBytes number width
+
+/-- A `width`-byte `T` as the stack holds it once returned. -/
+def nullableNumber (width : Nat) (number : Int) : CIL.Value :=
+  if width = 8 then .i64 (BitVec.ofInt 64 number) else .i32 (BitVec.ofInt 32 number)
+
+/-- A member of a `Nullable<T>` whose `T` is `width` bytes wide; see `CIL.NullableOperation`.
+    Reads take the receiver by reference, as the compiler passes it. -/
+def nullableInstruction (operation : CIL.NullableOperation) (width : Nat) (signed : Bool)
+    (stack : List Value) (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  match operation, stack with
+  | .hasValue, .reference receiver :: rest
+  | .hasValue, .readOnlyReference receiver :: rest =>
+    return (memory, .scalar (← loadValue memory receiver 1) :: rest)
+  | .value, .reference receiver :: rest
+  | .value, .readOnlyReference receiver :: rest =>
+    let flag ← loadValue memory receiver 1
+    if flag = .i32 0 then .error (.thrown .invalidOperation) else
+      return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  | .valueOrDefault, .reference receiver :: rest
+  | .valueOrDefault, .readOnlyReference receiver :: rest =>
+    return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  | .valueOr, .scalar fallback :: .reference receiver :: rest
+  | .valueOr, .scalar fallback :: .readOnlyReference receiver :: rest =>
+    let some number := guardOperand (8 * width) signed fallback | .error .invalidState
+    let flag ← loadValue memory receiver 1
+    if flag = .i32 0 then return (memory, .scalar (nullableNumber width number) :: rest) else
+      return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  -- The constructor writes both fields; the padding between them is read and written back.
+  | .construct, .scalar argument :: .reference receiver :: rest =>
+    let some number := guardOperand (8 * width) false argument | .error .invalidState
+    let address ← referenceAt receiver
+    let head ← checkedAt receiver width (dereference memory receiver width ordinaryAccessAlignment)
+    let bytes := nullableBytes width (head.drop 1) number.toNat
+    return (← checkedAt receiver bytes.length (write memory address bytes ordinaryAccessAlignment),
+      rest)
+  | .create, .scalar argument :: rest =>
+    let some number := guardOperand (8 * width) false argument | .error .invalidState
+    let bytes := nullableBytes width (List.replicate (width - 1) 0) number.toNat
+    return (memory, .scalar (.aggregate bytes) :: rest)
+  | _, _ => .error .invalidState
+
 /-- CoreCLR's `CreateSpan<T>` throws unless the field data is aligned to `sizeof(T)`, so a typed
     span needs `width` to divide the allocation's guaranteed alignment. -/
 def staticSpanAligned (allocation : Allocation) (width : Nat) : Bool :=
@@ -1332,6 +1383,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .comparisonGuard guard width signed =>
     comparisonGuardInstruction guard width signed stack memory
   | .primitiveCompare width signed => primitiveCompareInstruction width signed stack memory
+  | .nullable operation width signed => nullableInstruction operation width signed stack memory
   | _ => otherMemoryInstruction operation stack memory
 
 /-- The external copy helper performs the same checked transfer as `cpblk`. -/

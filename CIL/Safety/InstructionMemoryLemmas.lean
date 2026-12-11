@@ -1118,6 +1118,20 @@ theorem primitiveCompareInstruction_contract (width : Nat) (signed : Bool)
     | split at executed
 #print axioms primitiveCompareInstruction_contract
 
+/-- A `Nullable<T>` member reads its receiver, or performs one checked write when it constructs
+    in place. -/
+theorem nullableInstruction_contract (operation : CIL.NullableOperation) (width : Nat)
+    (signed : Bool) (stack values : List Value) (memory result : Memory)
+    (executed : nullableInstruction operation width signed stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold nullableInstruction nullableField nullableNumber displaceReference at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | cases executed
+    | split at executed
+#print axioms nullableInstruction_contract
+
 set_option maxHeartbeats 800000 in
 /-- The remaining memory operations preserve their checked effects and stack validity. -/
 theorem otherMemoryInstruction_contract (operation : CIL.MemoryOp)
@@ -1499,6 +1513,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact zeroGuardInstruction_contract _ _ _ _ _ _ _ h
     · exact comparisonGuardInstruction_contract _ _ _ _ _ _ _ h
     · exact primitiveCompareInstruction_contract _ _ _ _ _ _ h
+    · exact nullableInstruction_contract _ _ _ _ _ _ _ h
     · exact otherMemoryInstruction_contract _ _ _ _ _ h
 
 /-- A successful nested struct read preserves memory and returns a valid field value. -/

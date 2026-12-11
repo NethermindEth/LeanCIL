@@ -165,7 +165,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         if (ValueTuples.Is(type) && Aggregate() is { } tuple) return tuple;
         if (type is GenericInstanceType generic)
         {
-            if (!preserveGeneric && GenericStructs.Is(type) && Aggregate() is { } aggregate) return aggregate;
+            if (!preserveGeneric && (GenericStructs.Is(type) || Nullables.Is(type)) && Aggregate() is { } aggregate)
+                return aggregate;
             var result = $"{Head(generic)} {Scope(generic.ElementType)} {ClassName(generic.ElementType)}";
             foreach (var argument in generic.GenericArguments) result = $".apply ({result}) ({Nested(argument)})";
             return result;
