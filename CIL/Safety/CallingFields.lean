@@ -31,6 +31,15 @@ theorem ArgumentView.word_eq (view : ArgumentView) (memory : Memory) (offset : N
 
 #print axioms ArgumentView.word_eq
 
+/-- Any eight-byte view's decoded byte number equals its `ArgumentView.word` at offset zero. -/
+theorem ArgumentView.ofNat_byteNumber_eq_word {view : ArgumentView}
+    (eight : view.width = 8) (memory : Memory) :
+    BitVec.ofNat 64 (byteNumber (view.bytes memory)) = view.word memory 0 := by
+  rw [ArgumentView.word_eq, List.drop_zero, List.take_of_length_le]
+  simp [ArgumentView.bytes, eight]
+
+#print axioms ArgumentView.ofNat_byteNumber_eq_word
+
 /-- Memory kept below a watermark keeps the bytes of an argument range allocated below it. -/
 theorem ArgumentView.bytes_below {watermark : Nat} {before after : Memory}
     (preserved : MemoryBelow watermark before after) (view : ArgumentView)
@@ -191,6 +200,22 @@ theorem ValidCall.store_word {memory : Memory} {inputs outputs : List ArgumentVi
     written, readback, call.after_write written⟩
 
 #print axioms ValidCall.store_word
+
+/-- A word write at the start of an output view initializes its first eight bytes without
+    adding a zero offset and preserves all argument access. -/
+theorem ValidCall.store_word_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (within : 8 ≤ output.width) (word : CIL.W64) :
+    ∃ after,
+      write memory output.reference (numberBytes word.toNat 8) 1 = .ok after ∧
+      read after output.reference 8 1 = .ok (numberBytes word.toNat 8) ∧
+      ValidCall after inputs outputs := by
+  have ready : access memory output.reference 8 1 true = .ok () := by
+    simpa using call.output_slice output member 0 8 (by decide) (by simpa using within)
+  obtain ⟨after, written, _, readback⟩ := store_word64 word ready
+  exact ⟨after, written, readback, call.after_write written⟩
+
+#print axioms ValidCall.store_word_zero
 
 /-- An in-range word field loads from the current input snapshot. Both address formation and
     the read are checked; no input/output separation is assumed. -/
@@ -556,6 +581,43 @@ theorem ValidCall.output_field_address {memory : Memory} {inputs outputs : List 
 
 #print axioms ValidCall.store_bytes
 #print axioms ValidCall.store_bytes_zero
+
+/-- Writing a `numberBytes` payload at an offset within an output view records a literal-width
+    readback without requiring `List.length` simplification. -/
+theorem ValidCall.store_numberBytes {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (offset number width : Nat) (nonempty : 0 < width) (within : offset + width ≤ output.width) :
+    ∃ after,
+      add memory output.reference 1 (BitVec.ofNat 64 offset) =
+        .ok { output.reference with offset := output.reference.offset + offset } ∧
+      write memory { output.reference with offset := output.reference.offset + offset }
+        (numberBytes number width) 1 = .ok after ∧
+      read after { output.reference with offset := output.reference.offset + offset }
+        width 1 = .ok (numberBytes number width) ∧
+      ValidCall after inputs outputs := by
+  have len : (numberBytes number width).length = width := numberBytes_length number width
+  obtain ⟨after, addressed, written, readback, retained⟩ :=
+    call.store_bytes output member offset (numberBytes number width)
+      (len.symm ▸ nonempty) (len.symm ▸ within)
+  exact ⟨after, addressed, written, by rwa [len] at readback, retained⟩
+
+/-- Writing a `numberBytes` payload at the start of an output view records a literal-width
+    readback without adding a zero offset or requiring `List.length` simplification. -/
+theorem ValidCall.store_numberBytes_zero {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (number width : Nat) (nonempty : 0 < width) (within : width ≤ output.width) :
+    ∃ after,
+      write memory output.reference (numberBytes number width) 1 = .ok after ∧
+      read after output.reference width 1 = .ok (numberBytes number width) ∧
+      ValidCall after inputs outputs := by
+  have len : (numberBytes number width).length = width := numberBytes_length number width
+  obtain ⟨after, written, readback, retained⟩ :=
+    call.store_bytes_zero output member (numberBytes number width)
+      (len.symm ▸ nonempty) (len.symm ▸ within)
+  exact ⟨after, written, by rwa [len] at readback, retained⟩
+
+#print axioms ValidCall.store_numberBytes
+#print axioms ValidCall.store_numberBytes_zero
 #print axioms ValidCall.input_element_add
 #print axioms ValidCall.output_element_add
 #print axioms ValidCall.output_field_address

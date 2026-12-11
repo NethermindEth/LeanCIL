@@ -356,9 +356,11 @@ When a composed call returns a `CallResult` in snapshot mode:
 - Caller operand loads — including 32-byte `.ldobj` aggregates and vector loads
   (`Vector128`/`Vector256.LoadUnsafe` with or without literal offset, `Unsafe.Read`,
   `Unsafe.ReadUnaligned`, `MemoryMarshal.Read`) — as well as caller `read` facts, `ldarg`
-  reference formation, and post-entry 8-byte output stores (`stind .i8`, `stfld`, primitive
-  `stobj`) are discharged and transported from caller `ValidCall` across `bind_entry` and hand
-  `WP.enter` / `enterFrame` boundaries without manual `ValidCall.after_enterFrame` restatements.
+  reference formation, post-entry 8-byte output stores (`stind .i8`, `stfld`, primitive
+  `stobj`), and `Math.BigMul` (`UInt64` and `Int64`, into caller outputs or `ldloca` `.word64`
+  local homes) are discharged and transported from caller `ValidCall` across `bind_entry` and hand
+  `WP.enter` / `enterFrame` boundaries without manual `ValidCall.after_enterFrame` or
+  `store_word64` restatements.
 - `ldsflda` of RVA static data steps automatically when `StaticWorldValid` and `WellFormed` are in
   scope, carrying snapshots across `MemoryBelow` and supplying `form` and `SpanView.validate` for
   subsequent `newobj ReadOnlySpan<byte>(void*, int)` and `MemoryMarshal.GetReference` steps.
@@ -367,9 +369,12 @@ When a composed call returns a `CallResult` in snapshot mode:
   `CallResult` inputs, accepts inline compound evidence terms in `[facts]`, normalizes `List.map`
   argument views in `ValidCall` and by-value aggregate wrappers on frame entry, derives
   single-output `ValidCall` automatically from `(Memory.WellFormed, access ... true = .ok ())`
-  (`ValidCall.of_writable`), unpacks `List.Pairwise`/`List.Nodup` distinctness, and automatically
-  discharges stored-word (`Memory.WellFormed` and sliced `access`), extra-input, writable-home
-  output, and consumer `Prop` structure or `Prop` `def` preconditions (such as `CallingConditions`).
+  (`ValidCall.of_writable`), carries output-only `ValidCall` (`ValidCall.outputs_only`) and
+  per-input reads across `Confined` calls even when unrelated earlier inputs are not apart from the
+  written output, unpacks `List.Pairwise`/`List.Nodup` distinctness and reduces
+  `MethodContract.footprint` for framed slice/vector rereads, and automatically discharges
+  stored-word (`Memory.WellFormed` and sliced `access`), extra-input, writable-home output, and
+  consumer `Prop` structure or `Prop` `def` preconditions (such as `CallingConditions`).
 
 #### Facts the walk does not carry
 
@@ -569,15 +574,19 @@ Prove a contract with these lemmas:
 - A proof that steps to its return with `cil_contract_steps` is left the footprint and `Returns`
   of the values returned, which `MethodContract.Holds.returns framed post` closes by name. The
   returned values name the output; `(output := ())` gives it for a method that returns nothing.
-  `cil_contract_returns` (optionally `cil_contract_returns framed`, defaulting to `frameConfined`)
+  `cil_contract_returns` (optionally `cil_contract_returns framed`, `cil_contract_returns using
+  [defs]`, or `cil_contract_returns framed using [defs]`, defaulting `framed` to `frameConfined`)
   applies `MethodContract.Holds.returns` (supplying `()` for `Unit` outputs) or pairs `framed` on
-  raw `WP` postconditions, unfolds `MethodContract.post`, and closes the postcondition
-  automatically when `frameReadback` / `frameReadback_*`, `True`, bounded `rfl`, or a conjunction
-  of those closes it.
-- `cil_contract_rfl` closes a contract postcondition equality (directly or against a matching
-  `frameReadback*`) using bounded structural comparison with reducible unfolding and ground
-  evaluation, failing fast with the first differing `actual` vs `expected` subterm instead of
-  unfolding `BitVec.append` or `numberBytes` on mismatches.
+  raw `WP` postconditions, unfolds `MethodContract.post` and consumer `Prop` postcondition
+  definitions, folds tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat`
+  sums, bridges `BitVec.ofNat 64 (byteNumber (view.bytes mem))` to `view.word mem 0`
+  (`ArgumentView.ofNat_byteNumber_eq_word`), and closes matching conjuncts from `frameReadback` /
+  `frameReadback_*`, `True`, bounded `rfl`, or the supplied `using [defs]` while leaving any
+  unclosed conjuncts (such as branching `if`/`else` clauses) as remaining goals.
+- `cil_contract_rfl` closes a contract postcondition equality (directly, on tiled `numberBytes`
+  readbacks, or against a matching `frameReadback*`) using bounded structural comparison with
+  reducible unfolding and ground evaluation, failing fast with the first differing `actual` vs
+  `expected` subterm instead of unfolding `BitVec.append`, shifts, or `numberBytes` on mismatches.
 - `holds.result input permitted` gives a caller the final memory, output and `CallResult` of a
   proved contract outside the stepping tactics.
 
@@ -776,6 +785,7 @@ buffers again:
 | Frame entry | `after_enterFrame` |
 | Memory that keeps old allocations' access (`AccessBelow`, or `MemoryBelow.accessBelow`) | `after_below` |
 | A call whose footprint the inputs lie `Apart` from | `after_confined` |
+| Dropping inputs to retain write-only authority across calls | `ValidCall.outputs_only` |
 
 `mono` drops buffers, and `input_bound` and `output_bound` give the identity bound those
 relations take. `after_write` preserves call validity, but not old input contents when the write
@@ -784,7 +794,9 @@ contents separately.
 
 For a word store through a named output, `cil_contract_steps` first uses supplied checked
 operation facts. If none establishes the store, it derives a successful write from the current
-`ValidCall` and the output bounds. This covers `stind.i8`, `stind.i`, primitive eight-byte `stobj` and `stfld` of a checked eight-byte value field. The continuation names:
+`ValidCall` and the output bounds. This covers `stind.i8`, `stind.i`, primitive eight-byte `stobj`,
+`stfld` of a checked eight-byte value field, and unsigned/signed `Math.BigMul` (`out UInt64` /
+`out Int64`, into either a caller output or a `ldloca` `.word64` local home). The continuation names:
 
 | Name | Holds |
 | --- | --- |
