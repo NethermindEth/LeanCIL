@@ -270,12 +270,12 @@ verification.VerifyContractVariant(assembly, "Examples", "IntegerMath::MinInt64(
       pre _ _ := True
       footprint _ := []
       post pair before after value :=
-        after = before ∧ value = BitVec.ofInt 64 (min pair.1.toInt pair.2.toInt)
+        after = before.enterActivation ∧ value = BitVec.ofInt 64 (min pair.1.toInt pair.2.toInt)
     """, """
     theorem correctness : signedMinimum.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      apply MethodContract.Holds.intro (c := signedMinimum) (input := (left, right)) memory
-        (BitVec.ofInt 64 (min left.toInt right.toInt)) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := signedMinimum) (input := (left, right)) memory.enterActivation
+        (BitVec.ofInt 64 (min left.toInt right.toInt)) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨8, rfl⟩
     """, """
     /-- WrongMin returns 1 when the signed minimum is -1. -/

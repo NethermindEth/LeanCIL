@@ -682,8 +682,8 @@ Compile("TargetProduction", """
     import Refutations
     open CIL.Safety
     theorem TargetProduction.holds : Refutations.returns.Holds (TargetProgram.program.drop 1) 0 :=
-      fun _ memory _ => MethodContract.Holds.intro (c := Refutations.returns) memory []
-        (Exists.intro 1 rfl) (Confined.refl _ memory) trivial
+      fun _ memory _ => MethodContract.Holds.intro (c := Refutations.returns) memory.enterActivation []
+        (Exists.intro 1 rfl) (Confined.enterActivation _ memory) trivial
     """);
 var targetProduction = verification.AuditOleans(fixtureSearch, ["TargetProduction"],
     [new StatementRequest(true).Apply(ProofTheorem("TargetProduction.holds"))]).theorems[0];

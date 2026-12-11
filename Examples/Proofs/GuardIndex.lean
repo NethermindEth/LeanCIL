@@ -33,9 +33,9 @@ theorem correctness (memory : Memory) (literal : Reference) (index length : CIL.
       simp [comparisonGuardOutcome, CIL.guardOperand, CIL.ComparisonGuard.throws, outside]
   by_cases outside : length.toNat ≤ index.toNat
   · simp only [outside, ite_true]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
   · simp only [outside, ite_false]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
 
 #print axioms correctness
 

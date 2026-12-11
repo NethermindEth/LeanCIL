@@ -29,9 +29,9 @@ theorem correctness (memory : Memory) (literal : Reference) (count : CIL.W32)
       simp [zeroGuardOutcome, CIL.guardOperand, CIL.ZeroGuard.throws, negative]
   by_cases negative : count.toInt < 0
   · simp only [negative, ite_true]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, negative]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, negative]
   · simp only [negative, ite_false]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, negative]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, negative]
 
 #print axioms correctness
 

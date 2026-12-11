@@ -99,16 +99,20 @@ verification.VerifyContractVariant(assembly, "Examples", legsSelector, Path.Comb
       pre input memory := formObject memory (.address input.2) = .ok (.object (.address input.2)) ∧
         runtimeTypeOf memory input.2 = .ok (animalClass input.1)
       footprint _ := []
-      post input before after value := before = after ∧ value = (if input.1 then 4 else 2)
+      post input before after value :=
+        after = before.enterActivation.enterActivation ∧ value = (if input.1 then 4 else 2)
     """, """
     /-- Dispatch selects the corresponding override for every formed dog or bird. -/
     theorem correctness : legs.Holds Extracted.program 0 := by
       rintro ⟨isDog, receiver⟩ memory ⟨formed, typed⟩
+      have framed := (Confined.enterActivation [] memory).trans (Confined.enterActivation _ _)
       cases isDog
-      · exact MethodContract.Holds.intro (c := legs) (input := (false, receiver)) memory 2
-          (ExampleProof.bird_legs memory receiver formed typed) (Confined.refl _ _) ⟨rfl, rfl⟩
-      · exact MethodContract.Holds.intro (c := legs) (input := (true, receiver)) memory 4
-          (ExampleProof.dog_legs memory receiver formed typed) (Confined.refl _ _) ⟨rfl, rfl⟩
+      · exact MethodContract.Holds.intro (c := legs) (input := (false, receiver))
+          memory.enterActivation.enterActivation 2
+          (ExampleProof.bird_legs memory receiver formed typed) framed ⟨rfl, rfl⟩
+      · exact MethodContract.Holds.intro (c := legs) (input := (true, receiver))
+          memory.enterActivation.enterActivation 4
+          (ExampleProof.dog_legs memory receiver formed typed) framed ⟨rfl, rfl⟩
     """, """
     /-- Allocation zero contains a live dog whose virtual override the caller must select. -/
     private def dogMemory : Memory := { Memory.empty with
@@ -120,7 +124,7 @@ verification.VerifyContractVariant(assembly, "Examples", legsSelector, Path.Comb
     theorem correctness : legs.Refuted Extracted.program 0 :=
       .of_return (input := (true, ⟨0, 0⟩)) (initial := dogMemory) ⟨rfl, rfl⟩
         (rfl : invoke Extracted.program 16 0 (legs.args (true, ⟨0, 0⟩)) dogMemory =
-          .ok (dogMemory, [.scalar (.i64 2)]))
+          .ok (dogMemory.enterActivation.enterActivation, [.scalar (.i64 2)]))
         (by rintro ⟨-, value, encoded, -, rfl⟩; revert encoded; decide)
     """, example: At("Examples/Proofs/AnimalLegs.lean"));
 Console.WriteLine("PASS virtual caller contract and certified two-legged Dog override");
@@ -143,7 +147,7 @@ using (var variant = ModuleDefinition.ReadModule(assembly))
 }
 verification.VerifyContractVariant(assembly, "Examples", lengthSelector, Path.Combine(root, "ArrayLength"),
     nullLengthAssembly, lengthSelector, nullLength, """
-    /-- Every live Node array returns its length in unchanged memory. Null raises NullReferenceException. -/
+    /-- Every live Node array returns its length and preserves caller storage. Null raises NullReferenceException. -/
     def arrayLength : OutcomeContract (Option (Reference × Nat)) W32 where
       args input := [.object (match input with | none => .null | some (nodes, _) => .address nodes)]
       results value := [.scalar (.i32 value)]
@@ -153,7 +157,7 @@ verification.VerifyContractVariant(assembly, "Examples", lengthSelector, Path.Co
             (.object "Examples, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null" "Examples.Node") size
       footprint _ := []
       post input before after value :=
-        before = after ∧ ∃ nodes size, input = some (nodes, size) ∧ value = BitVec.ofNat 32 size
+        after = before.enterActivation ∧ ∃ nodes size, input = some (nodes, size) ∧ value = BitVec.ofNat 32 size
       raises input _ := if input.isNone then some .nullReference else none
     """, """
     theorem correctness : arrayLength.HoldsCLR Extracted.program 0 := by
@@ -165,13 +169,14 @@ verification.VerifyContractVariant(assembly, "Examples", lengthSelector, Path.Co
       | some pair =>
         obtain ⟨nodes, size⟩ := pair
         obtain ⟨fuel, ran⟩ := ExampleProof.correctness memory nodes size live
-        exact ⟨fuel, memory, _, ran, Confined.refl _ _, _, rfl, rfl, nodes, size, rfl, by simp⟩
+        exact ⟨fuel, memory.enterActivation, _, ran, Confined.enterActivation _ _,
+          _, rfl, rfl, nodes, size, rfl, by simp⟩
     """, """
     /-- The modified body returns zero on null before it reaches ldlen. -/
     theorem correctness : arrayLength.RefutedCLR Extracted.program 0 :=
       .of_return (input := none) (initial := Memory.empty) trivial
         (rfl : invoke Extracted.program 16 0 [.object .null] Memory.empty =
-          .ok (Memory.empty, [.scalar (.i32 0)])) trivial
+          .ok (Memory.empty.enterActivation, [.scalar (.i32 0)])) trivial
     """, example: At("Examples/Proofs/ArrayLength.lean"),
     imports: "import CIL.Safety.ReferenceArrayElements\nimport CIL.Safety.RuntimeExceptions");
 Console.WriteLine("PASS array length contract and certified zero return for a null array");

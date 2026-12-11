@@ -160,7 +160,9 @@ call, leaves an unproved precondition as `case precondition`, and names the call
 memory, output and `CallResult`:
 
 ```lean excerpt Examples/Proofs/DepositBoth.lean
-cil_contract_steps [holds, depositContract, firstOwned]
+have firstEntry := firstOwned.frame (Confined.enterActivation [] memory) (by simp)
+have secondEntry := secondOwned.frame (Confined.enterActivation [] memory) (by simp)
+cil_contract_steps [holds, depositContract, firstEntry.1]
   with middle values firstCall
 obtain ⟨rfl, firstHeld⟩ := firstCall.post
 have firstFramed := firstCall.framed

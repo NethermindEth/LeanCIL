@@ -24,7 +24,8 @@ theorem correctness (memory : Memory) (nodes : Reference) (length : Nat)
     (live : ReferenceArray.Live memory nodes nodeType length) :
     ∃ fuel, invoke Extracted.program fuel count [.object (.address nodes)] memory =
       .ok (memory.enterActivation, [.scalar (.i32 ((BitVec.ofNat 64 length).setWidth 32))]) := by
-  cil_checked_steps
+  have entered := live.after_confined (Confined.enterActivation [] memory)
+  cil_checked_steps [entered.located]
 
 #print axioms correctness
 
