@@ -872,7 +872,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var bases = classOwner
             ? ObjectTypes.Bases(original.DeclaringType)
-                .Select(type => $"({ByteLiterals.Utf8(LayoutEvidence.Scope(type))}, {ClassName(type)})")
+                .Select(type => $"({ByteLiterals.Utf8(ObjectTypes.BaseScope(type))}, {ClassName(type)})")
             : [];
         return $"{{ assembly := some assembly{assembly}Identity, " +
             $"owner := {ByteLiterals.Utf8(LayoutEvidence.Identity(original.DeclaringType))}, bases := {List(bases)}, " +

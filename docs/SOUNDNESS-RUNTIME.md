@@ -344,9 +344,10 @@ named throws; only explicit outcome mappings establish a named exception.
 
 ## Class instances
 
-An admitted class is non-generic, derives from `System.Object` in `System.Runtime` directly or
-through admitted classes, has sequential or auto layout and no finalizer; an abstract class is
-admitted as a type but never constructed. A reference to it is `Value.object`: null, or offset 0
+An admitted class is non-generic, derives from `System.Object` or `System.Exception` in
+`System.Runtime` directly or through admitted classes, has sequential or auto layout and no
+finalizer; an abstract class is admitted as a type but never constructed. A reference to it is
+`Value.object`: null, or offset 0
 of a live allocation whose kind is `.object` with a runtime type (`formObject`). The runtime type
 records the instance's class and its bases, nearest first, up to but excluding `System.Object`
 (`RuntimeType.bases`); the class and its bases form its lineage (`RuntimeType.lineage`). Object
@@ -396,6 +397,21 @@ constructor has no effect on an instance. The model entry matches that exact met
 a constructor of another scope or signature has no model. No frame owns
 an instance, so leaving the method that created it never expires it: an instance lives as long
 as a reference can observe it, which is the reachability the collector maintains.
+
+A class may instead derive, directly or through admitted classes, from `System.Exception` in
+`System.Runtime`. Its lineage ends at CoreLib's `System.Exception`, whose 14 instance fields take
+the first slots, so the class's own fields follow them. Such a lineage resolves only through
+CoreLib rows: on the x64 profiles, the base call `call System.Exception::.ctor(string)` of a direct
+subclass's constructor is a bound construction
+([bound constructors](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns)). `bindCaller?` carries
+the System.Runtime facade and the rows of CoreLib's `Exception(string)` into that constructor's
+body, links the base `TypeRef` to CoreLib's `System.Exception` and the call `.direct` to that
+constructor's physical body. The kernel then derives the class's bases and field count from the
+carried rows (`MetadataEnv.classChain`), and the CoreLib bodies initialize the inherited slots.
+Any other method of such a class, a deeper subclass's constructor included, and a field access on
+it outside that constructor carry no such rows, so the extractor refuses them by name; a base call
+to another `System.Exception` constructor stays an unbound external call. `throw` of such an
+instance raises `.thrownClass`.
 
 Memory a caller passes may record any runtime type, so `Memory.WellFormed` alone does not stop
 one allocation from claiming two unrelated classes, and fields of two such classes may then

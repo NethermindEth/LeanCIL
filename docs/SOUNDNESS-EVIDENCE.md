@@ -609,6 +609,15 @@ getter declarations to `managedDeclarations`. Each appended row passes
 `ManagedPackage.rowValid` against the callable table, and a bound caller's body is checked
 against the source pins with CoreLib appended.
 
+The same package binds the base call `call System.Exception::.ctor(string)` in a constructor of a
+pinned class that derives directly from `System.Exception`. Its message needs no literal, since
+that constructor reads no resource. The constructor's body gains the facade slice and CoreLib's
+`Exception(string)` rows, which hold `System.Exception` with all of its fields and
+`System.Object`, and the call is linked `.direct` to that physical constructor, the first of the
+four CoreLib rows `ExceptionMessageCtor`, `ExceptionCtor`, `ObjectCtor` and `SetHResult`. The
+class's metadata then resolves its lineage through the carried rows, as
+[Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
+
 `Extracted.translation_valid.invoke target fuel args budget` starts from empty caller storage
 and reports binding, image loading and execution separately. The pinned .NET 11.0.0 Windows
 x64 CoreLib SHA-256 is `7b82f62a60e1673863813dd78af931a775be0630570a377cffa9e8cb9cb7abab`.

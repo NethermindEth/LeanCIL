@@ -41,6 +41,26 @@ internal static class MetadataValidation
             $"{reason}: {reference.FullName}\n  Caller: {caller.FullName} at IL_{instruction.Offset:x4}" +
             (detail is null ? "" : "\n  " + detail), inner));
 
+    // A pinned exception class is constructed as a local allocation and thrown as the object it is.
+    static bool ThrowsDeclaredClass(MethodReference constructor) =>
+        ObjectTypes.Is(constructor.DeclaringType) && ObjectTypes.InheritedSlots(constructor.DeclaringType) != 0;
+
+    /// <summary>
+    /// Rejects an instance method of a class over System.Exception, or a field access on one, in a method without a
+    /// bound base <c>Exception(string)</c> call: only that binding carries the CoreLib rows the class's lineage and
+    /// field slots resolve through.
+    /// </summary>
+    static void ExceptionLineageCarried(MethodDefinition method, Instruction? site)
+    {
+        var owner = site is null ? method.HasThis ? method.DeclaringType : null
+            : site.OpCode.Code is Code.Ldfld or Code.Stfld or Code.Ldflda && site.Operand is FieldReference field
+                ? field.DeclaringType : null;
+        if (owner is null || !ObjectTypes.Is(owner) || ObjectTypes.InheritedSlots(owner) == 0) return;
+        throw new InvalidDataException($"Unsupported member of a System.Exception class: {owner.FullName}\n  " +
+            "Only a constructor whose base call is System.Exception(string) carries the CoreLib rows the class's " +
+            "lineage resolves through" + (site is null ? "." : $"; {site} needs them."));
+    }
+
     // Names the method whose own metadata or body failed validation.
     static T InMethod<T>(MethodDefinition method, Func<T> validate)
     {
@@ -202,15 +222,16 @@ internal static class MetadataValidation
 
         internal InstanceField[] Fields(TypeReference owner) => FieldSnapshot(Canonical(owner)).Fields;
 
-        // Class slots include inherited fields in base-first order. A working module and its original
-        // can have identical names but different Cecil field objects.
+        // Class slots include inherited fields in base-first order, after the CoreLib fields of a System.Exception
+        // root. A working module and its original can have identical names but different Cecil field objects.
         (int Count, Dictionary<FieldDefinition, int> Slots) ClassFields(TypeReference owner)
         {
             if (classFields.TryGetValue(owner, out var cached)) return cached;
             var ordered = ObjectTypes.Fields(owner);
+            var inherited = ObjectTypes.InheritedSlots(owner);
             var slots = new Dictionary<FieldDefinition, int>(ordered.Length, ReferenceEqualityComparer.Instance);
-            for (var index = 0; index < ordered.Length; index++) slots.TryAdd(ordered[index], index);
-            return classFields[owner] = (ordered.Length, slots);
+            for (var index = 0; index < ordered.Length; index++) slots.TryAdd(ordered[index], inherited + index);
+            return classFields[owner] = (inherited + ordered.Length, slots);
         }
 
         internal int ClassFieldCount(TypeReference owner) => ClassFields(owner).Count;
@@ -930,7 +951,8 @@ internal static class MetadataValidation
                     {
                         if (throws!.Protected.Contains(instruction)) throw Throws.ProtectedRefusal(instruction);
                         // Fold recognition scans the whole body, but only reachable unsupported throws are rejected.
-                        if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw)
+                        if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw &&
+                            !ThrowsDeclaredClass(reference))
                             throw Call("Unsupported exception constructor", reference, method, instruction,
                                 "Folded throws require an allowlisted System.Runtime constructor with literal strings or null arguments.");
                         if (instruction.OpCode.Code != Code.Newobj && reference.Name == ".ctor" &&
@@ -995,9 +1017,16 @@ internal static class MetadataValidation
                 continue;
             var admission = new InstructionAdmission(method, profile, methodIndices, constrainedTargets,
                 layoutContext, imports, nativeOperands!, parameterHomes!, constructorSites);
+            var carriesException = constructorSites?.Any(site => site.OpCode.Code == Code.Call) == true;
+            if (!carriesException)
+                Check(method, null, () => ExceptionLineageCarried(method, null), named: true);
             foreach (var instruction in reachable!)
                 if (!skipped.Contains(instruction))
-                    Check(method, instruction, () => admission.Check(instruction), named: true);
+                    Check(method, instruction, () =>
+                    {
+                        if (!carriesException) ExceptionLineageCarried(method, instruction);
+                        admission.Check(instruction);
+                    }, named: true);
         }
         return methods;
     }
