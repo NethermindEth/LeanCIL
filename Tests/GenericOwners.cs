@@ -45,25 +45,24 @@ using (var pinned = new PinnedMetadata(Assembly.LoadFrom(ExtractorPath), assembl
         Console.WriteLine("PASS rejected foreign generic parameter owner");
     }
 
+    // An open span over a generic parameter keys an imported definition, but never crosses as a closed type.
     var spanType = module.GetType("Examples.SpanHelpers").Methods
         .Single(method => method.Name == "Count").Parameters[0].ParameterType;
-    foreach (var (typeName, methodName) in new[]
-    {
-        ("ContractMethodMetadata", "OpenType"), ("ContractType", "Read")
-    })
-    {
-        var reader = specialization.Assembly.GetType("Nethermind.LeanCIL." + typeName)!
+    MethodInfo Reader(string typeName, string methodName) =>
+        specialization.Assembly.GetType("Nethermind.LeanCIL." + typeName)!
             .GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
-        try
-        {
-            reader.Invoke(null, [spanType]);
-            throw new InvalidOperationException("Imported span signature was accepted by " + typeName);
-        }
-        catch (TargetInvocationException error) when (error.InnerException is InvalidDataException invalid &&
-            invalid.Message.Contains("Unsupported imported signature type", StringComparison.Ordinal))
-        {
-            Console.WriteLine("PASS imported span signature remains rejected by " + typeName);
-        }
+    if (Reader("ContractMethodMetadata", "OpenType").Invoke(null, [spanType]) is not string openKey ||
+        !openKey.StartsWith("generic:", StringComparison.Ordinal))
+        throw new InvalidOperationException("An open span signature was not keyed as a generic instance");
+    try
+    {
+        Reader("ContractType", "Read").Invoke(null, [spanType]);
+        throw new InvalidOperationException("Imported span signature was accepted by ContractType");
+    }
+    catch (TargetInvocationException error) when (error.InnerException is InvalidDataException invalid &&
+        invalid.Message.Contains("Unsupported imported signature type", StringComparison.Ordinal))
+    {
+        Console.WriteLine("PASS an open span signature is keyed as a generic instance and rejected as a closed type");
     }
 }
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.SymbolicExecution");
