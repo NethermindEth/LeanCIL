@@ -70,14 +70,17 @@ theorem terminates_stepped (args : List CIL.Safety.Value) (value : W32)
     cil_loop_finish
   · cil_loop_advance
     unfold LoopTerminates LoopState.run
-    -- Decrement's own body runs to its result, leaving the caller's memory as it was.
-    refine WP.call (helperPost := fun result => result = (m, [.scalar (.i32 (x - 1))]))
+    -- Decrement enters one frame and preserves both caller locals.
+    refine WP.call (helperPost := fun result => result = (m.enterActivation, [.scalar (.i32 (x - 1))]))
       countCalls.found decrementSite.call (by cil_checked_step []) ?_ ?_
     · refine WP.exact_iff.mpr ?_
       dsimp only [Execution]
       cil_checked_steps []
     intro final values called
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj called
+    replace frame := frame.after_confined (Confined.enterActivation [] m)
+      (m.enterActivation_setup.wellFormed frame.wellFormed)
+      (fun _ h => nomatch h) (fun _ h => nomatch h)
     change LoopTerminates Extracted.program countCalls args _ ⟨_, _, _, _⟩
     dsimp only [List.append_nil]
     cil_loop_recurse recurse (x - 1, count + 1)
@@ -106,7 +109,7 @@ theorem correctness_stepped : CIL.Safety.Ensures Extracted.program countCalls
     started⟩
 #print axioms correctness_stepped
 
-/-- `Decrement` returns its argument less one and changes no memory. -/
+/-- `Decrement` returns its argument less one and preserves caller storage. -/
 def decrementContract : MethodContract W32 W32 where
   args x := [.scalar (.i32 x)]
   results v := [.scalar (.i32 v)]
@@ -117,7 +120,7 @@ def decrementContract : MethodContract W32 W32 where
 /-- `Decrement` meets its contract. -/
 theorem decrement_holds : decrementContract.Holds Extracted.program decrement := by
   rintro x m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 #print axioms decrement_holds
 

@@ -22,9 +22,9 @@ local macro "memory_step_proof" : tactic => `(tactic| (
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction, spanEqualInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
     vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
-    observerCount, viewOperandCount, viewOperands,
-    spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any,
-    Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
+    observerCount, viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,
+    spanFieldOperand, spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take,
+    List.any, Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
     cil_guard, bind_ite, bind_assoc, pure_bind]
   all_goals (repeat' split) <;>
     (try simp only [*, Bool.false_eq_true, ite_false, ite_true, bind_assoc, pure_bind]) <;> rfl))
@@ -230,7 +230,8 @@ theorem memoryInstruction_marshalRead_of_valid {memory : Memory} {kind : CIL.Tra
   cases outcome : CIL.divRemBits true left right <;>
     simp only [modelStep_memory, step, staticInstruction, memoryInstruction, wideArithmeticInstruction, observerCount,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-      viewOperandCount, viewOperands, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
+      viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
       outcome, bind_assoc, pure_bind] <;>
     rfl
 
@@ -249,7 +250,8 @@ theorem memoryInstruction_marshalRead_of_valid {memory : Memory} {kind : CIL.Tra
   cases outcome : CIL.divRemBits true left right <;>
     simp only [modelStep_memory, step, staticInstruction, memoryInstruction, wideArithmeticInstruction, observerCount,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-      viewOperandCount, viewOperands, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
+      viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, Bool.or_false, Bool.false_eq_true, ite_false, cil_guard,
       outcome, bind_assoc, pure_bind] <;>
     rfl
 
@@ -1155,7 +1157,8 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       return .next (pc + 1) (value :: rest) frame memory := by
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, otherMemoryInstruction, observerCount,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-    viewOperandCount, viewOperands, spanView,
+    viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, spanView,
     Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_ite, bind_assoc, pure_bind]
   all_goals (repeat' split) <;> first
     | exact absurd trivial (by assumption)
@@ -1172,7 +1175,8 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
       return .next (pc + 1) (.readOnlyReference reference :: rest) frame memory := by
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, otherMemoryInstruction, observerCount,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
-    viewOperandCount, viewOperands, spanView,
+    viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, spanView,
     Bool.or_false, Bool.false_eq_true, ite_false, cil_guard, bind_ite, bind_assoc, pure_bind]
   all_goals (repeat' split) <;> first
     | exact absurd trivial (by assumption)
@@ -1252,14 +1256,16 @@ set_option hygiene false in
 local macro "home_step_proof" : tactic => `(tactic| (
   cases viewed : spanView frame memory (.spanHome slot) with
   | error fault =>
-    simp only [modelStep_memory, viewOperandCount, viewOperands, cil_guard, viewed,
+    simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, cil_guard, viewed,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
       CIL.Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true,
       Bind.bind, Except.bind]
     try simp only [spanView, Pure.pure, Except.pure]
   | ok result =>
     obtain ⟨view, rfl⟩ := spanView_home_view viewed
-    simp only [modelStep_memory, viewOperandCount, viewOperands, cil_guard, viewed,
+    simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, cil_guard, viewed,
       CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
       CIL.Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true,
       Bind.bind, Except.bind]

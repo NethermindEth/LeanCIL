@@ -23,7 +23,7 @@ def atBudget (budget : Option Nat) (m : Safety.Memory) : Safety.Memory := { m wi
 /-- Changing the deployment quota preserves the object reached by a loaded string. -/
 private theorem loadWithBudget (budget : Option Nat) (text : String) (m : Safety.Memory) (ref : Reference)
     (loaded : stringLiteralInstruction text [] m = .ok (m, [.object (.address ref)])) :
-    literalObject (atBudget budget m) text = .ok (.object (.address ref)) := by
+    literalObject (atBudget budget m).enterActivation text = .ok (.object (.address ref)) := by
   change literalObject m text = _
   cases read : literalObject m text with
   | error fault => simp [stringLiteralInstruction, read, bind, Except.bind] at loaded
@@ -35,10 +35,10 @@ private theorem loadWithBudget (budget : Option Nat) (text : String) (m : Safety
 private theorem startAtBranch (name message : String) (value : W32) (m : Safety.Memory) :
     invoke (program name message) 66 0 [.scalar (.i32 value)] m =
     run (program name message) 63 0 (if value ≤ 100 then 7 else 3) [.scalar (.i32 value)]
-      ⟨m.nextIdentity, [], [], 0, []⟩ [] m := by
+      ⟨m.nextIdentity, [], [], 0, []⟩ [] m.enterActivation := by
   have first : invoke (program name message) 66 0 [.scalar (.i32 value)] m =
       run (program name message) 64 0 2 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩
-        [.scalar (.i32 100), .scalar (.i32 value)] m := by percent_rfl
+        [.scalar (.i32 100), .scalar (.i32 value)] m.enterActivation := by percent_rfl
   rw [first]
   apply run_next (body := caller name message) (op := .ble_un 7) rfl (by percent_rfl)
   percent_rfl
@@ -46,7 +46,7 @@ private theorem startAtBranch (name message : String) (value : W32) (m : Safety.
 
 private theorem returned (name message : String) (value : W32) (m : Safety.Memory) :
     run (program name message) 63 0 7 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩
-      [] m = .ok (m, [.scalar (.i32 value)]) := by percent_rfl
+      [] m.enterActivation = .ok (m.enterActivation, [.scalar (.i32 value)]) := by percent_rfl
 #print axioms returned
 
 
@@ -73,7 +73,7 @@ theorem initializedPercentAtBudget (budget : Option Nat) (name message : String)
     ∃ first final, intern Safety.Memory.empty name = .ok (⟨0,0⟩, first) ∧
       intern first message = .ok (⟨if name = message then 0 else 1,0⟩, final) ∧
       ∀ value : W32, invoke (program name message) 66 0 [.scalar (.i32 value)] (atBudget budget final) =
-        if value ≤ 100 then .ok (atBudget budget final, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok ((atBudget budget final).enterActivation, [.scalar (.i32 value)])
         else if budget.getD 128 < 128 then .error ⟨0, 5, .allocationFailure 128 (budget.getD 128)⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   obtain ⟨first, final, installed, repeated, _, nameLoad, messageLoad⟩ :=
@@ -87,36 +87,36 @@ theorem initializedPercentAtBudget (budget : Option Nat) (name message : String)
   simp only [within, ite_false]
   let args : List Safety.Value := [.scalar (.i32 value)]
   let activation : Safety.Frame := ⟨final.nextIdentity, [], [], 0, []⟩
-  change run (program name message) 63 0 3 args activation [] (atBudget budget final) = _
+  change run (program name message) 63 0 3 args activation [] (atBudget budget final).enterActivation = _
   have load (pc : Nat) (stack : List Safety.Value) (text : String) (ref : Reference)
-      (ok : literalObject (atBudget budget final) text = .ok (.object (.address ref))) :
-      step (caller name message) (.ldstr text) pc args activation stack (atBudget budget final) =
-        .ok (.next (pc+1) (.object (.address ref) :: stack) activation (atBudget budget final)) := by
+      (ok : literalObject (atBudget budget final).enterActivation text = .ok (.object (.address ref))) :
+      step (caller name message) (.ldstr text) pc args activation stack (atBudget budget final).enterActivation =
+        .ok (.next (pc+1) (.object (.address ref) :: stack) activation (atBudget budget final).enterActivation) := by
     rw [step_ldstr_eq, ok]
     rfl
   rw [run_next (body := caller name message) (op := .ldstr name) rfl (by percent_rfl)
-    (load 3 [] name _ (loadWithBudget budget _ _ _ nameLoad))]
+    (load 3 [] name _ (loadWithBudget budget _ final _ nameLoad))]
   rw [run_next (body := caller name message) (op := .ldstr message) rfl (by percent_rfl)
-    (load 4 _ message _ (loadWithBudget budget _ _ _ messageLoad))]
+    (load 4 _ message _ (loadWithBudget budget _ final _ messageLoad))]
   by_cases short : budget.getD 128 < 128
   · rw [ite_eq_left short]
-    have firstArg := checkedLiteralArgument _ activation name _ (loadWithBudget budget _ _ _ nameLoad)
-    have secondArg := checkedLiteralArgument _ activation message _
-      (loadWithBudget budget _ _ _ messageLoad)
+    have firstArg := checkedLiteralArgument (atBudget budget final).enterActivation activation name _ (loadWithBudget budget _ final _ nameLoad)
+    have secondArg := checkedLiteralArgument (atBudget budget final).enterActivation activation message _
+      (loadWithBudget budget _ final _ messageLoad)
     apply run_fault (body := caller name message) (op := .newobj Source.member.method)
       (unprotected := by percent_rfl) rfl (by percent_rfl)
     let stack : List Safety.Value := [.object (.address ⟨if name = message then 0 else 1, 0⟩),
       .object (.address ⟨0, 0⟩)]
     have original : step (caller name message) (.newobj Source.member.method) 5 args activation
-        stack (atBudget budget final) = newobjStep
+        stack (atBudget budget final).enterActivation = newobjStep
           (some (.object 1 Core.RangeCtor.definition.objectBases 128)) Source.member.method
-          (caller name message) 5 activation stack (atBudget budget final) := by
+          (caller name message) 5 activation stack (atBudget budget final).enterActivation := by
       dsimp only [stack]
       percent_rfl
     rw [original]
     dsimp only [stack]
     have arity : Source.member.method.parameters.length = 2 := by cil_kernel_rfl
-    have insufficient : (atBudget budget final).heapBudget.getD 128 < 128 := short
+    have insufficient : (atBudget budget final).enterActivation.heapBudget.getD 128 < 128 := short
     simp [newobjStep, arity, constructObject, List.mapM_cons, List.mapM_nil, firstArg, secondArg,
       allocateObject, insufficient, bind, Except.bind, pure, Except.pure]
     rfl
@@ -163,7 +163,7 @@ theorem initializedPercent (name message : String)
     ∃ first final, intern Safety.Memory.empty name = .ok (⟨0,0⟩, first) ∧
       intern first message = .ok (⟨if name = message then 0 else 1,0⟩, final) ∧
       ∀ value : W32, invoke (program name message) 66 0 [.scalar (.i32 value)] (funded final) =
-        if value ≤ 100 then .ok (funded final, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok ((funded final).enterActivation, [.scalar (.i32 value)])
         else .error ⟨0,6,.thrown .argumentOutOfRange⟩ :=
   initializedPercentAtBudget (some 128) name message nameFits messageFits
 #print axioms initializedPercent
@@ -181,7 +181,7 @@ private theorem compiledAtBudget (budget : Option Nat) :
       intern Safety.Memory.empty name = .ok (⟨0,0⟩, first) ∧
       intern first message = .ok (⟨if name = message then 0 else 1,0⟩, final) ∧
       ∀ value : W32, invoke compiledProgram 66 0 [.scalar (.i32 value)] (atBudget budget final) =
-        if value ≤ 100 then .ok (atBudget budget final, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok ((atBudget budget final).enterActivation, [.scalar (.i32 value)])
         else if budget.getD 128 < 128 then .error ⟨0, 5, .allocationFailure 128 (budget.getD 128)⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   let texts := physicalLiterals.getD ("","")
@@ -203,7 +203,7 @@ theorem compiledPercent :
       intern Safety.Memory.empty name = .ok (⟨0,0⟩, first) ∧
       intern first message = .ok (⟨if name = message then 0 else 1,0⟩, final) ∧
       ∀ value : W32, invoke compiledProgram 66 0 [.scalar (.i32 value)] (funded final) =
-        if value ≤ 100 then .ok (funded final, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok ((funded final).enterActivation, [.scalar (.i32 value)])
         else .error ⟨0,6,.thrown .argumentOutOfRange⟩ := compiledAtBudget (some 128)
 #print axioms compiledPercent
 
@@ -216,7 +216,7 @@ theorem decodedPercent :
       intern first message = .ok (⟨if name = message then 0 else 1,0⟩, final) ∧
       ∀ (additional : Program) (value : W32),
         invoke ((entry :: constructors) ++ additional) 66 0 [.scalar (.i32 value)] (funded final) =
-        if value ≤ 100 then .ok (funded final, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok ((funded final).enterActivation, [.scalar (.i32 value)])
         else .error ⟨0,6,.thrown .argumentOutOfRange⟩ := by
   obtain ⟨entry, constructors, decoded, closure, same⟩ := decoderProgram
   obtain ⟨name, message, first, final, literals, loaded, interned, ran⟩ := compiledPercent
@@ -235,13 +235,13 @@ theorem decodedPercent :
 #print axioms decodedPercent
 
 
-/-- Before any loader action, the admitted branch preserves every caller memory. At the first
+/-- Before any loader action, the admitted branch preserves the contents of every caller allocation. At the first
 string load, the unprepared exceptional branch is inconclusive for CLR contracts. -/
 theorem unpreparedPercent :
     ∃ entry constructors, checkedCaller = some entry ∧ coreMethods = some constructors ∧
       (∀ (value : W32) (memory : Safety.Memory), value ≤ 100 →
         invoke (entry :: constructors) 66 0 [.scalar (.i32 value)] memory =
-          .ok (memory, [.scalar (.i32 value)])) ∧
+          .ok (memory.enterActivation, [.scalar (.i32 value)])) ∧
       (∀ (value : W32), 100 < value → ∃ reason,
         invoke (entry :: constructors) 66 0 [.scalar (.i32 value)] Safety.Memory.empty =
           .error ⟨0, 3, .unsupported reason⟩) := by
@@ -262,7 +262,7 @@ theorem imagePercent (heapBytes : Nat) :
     ∃ entry constructors initial, checkedCaller = some entry ∧ coreMethods = some constructors ∧
       initialMemory imageMethods heapBytes = .ok initial ∧
       ∀ value : W32, invoke (entry :: constructors) 66 0 [.scalar (.i32 value)] initial =
-        if value ≤ 100 then .ok (initial, [.scalar (.i32 value)])
+        if value ≤ 100 then .ok (initial.enterActivation, [.scalar (.i32 value)])
         else if heapBytes < 128 then .error ⟨0, 5, .allocationFailure 128 heapBytes⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   obtain ⟨entry, constructors, decoded, closure, same⟩ := decoderProgram

@@ -109,7 +109,7 @@ def callerLinks : List (Nat × CIL.Link) := [(2, .direct 1)]
 /-- The inserted nonzero initializer really writes the fresh private home during frame entry. -/
 theorem private_initializer_readback :
     (enterFrame (targetBody childCode []) [] initial).map
-      (fun result => read result.2 ⟨1, 0⟩ 8 1) = .ok (.ok (numberBytes 17 8)) := by rfl
+      (fun result => read result.2 ⟨2, 0⟩ 8 1) = .ok (.ok (numberBytes 17 8)) := by rfl
 #print axioms private_initializer_readback
 
 /-- A returned child value is stored before later dynamic allocation changes fresh identities. -/
@@ -177,14 +177,14 @@ theorem source_throws :
       .error ⟨0, 7, .thrown .invalidOperation⟩ := by rfl
 #print axioms source_throws
 
-/-- The source has consumed five fresh identities across both frames and dynamic storage. -/
-theorem source_allocation_count : sourceFinal.nextIdentity = 6 := rfl
+/-- The source has consumed seven fresh identities including both frame labels and dynamic storage. -/
+theorem source_allocation_count : sourceFinal.nextIdentity = 8 := rfl
 #print axioms source_allocation_count
 
-/-- Independent target execution consumes eleven identities, including six private dead homes. -/
+/-- Independent target execution consumes thirteen identities, including six private dead homes. -/
 theorem target_allocation_count :
     (invoke (targetProgram returningCode) fuel 0 [] initial).map
-      (fun result => result.1.nextIdentity) = .ok 12 := rfl
+      (fun result => result.1.nextIdentity) = .ok 14 := rfl
 #print axioms target_allocation_count
 
 /-- The checked public transfer proves actual target execution and its caller-memory postcondition.
@@ -194,7 +194,7 @@ theorem transferred_return : ∃ final,
       .ok (final, [.scalar (.i32 16)]) ∧ MemoryBelow 1 initial final :=
   (programs_related returningCode).invoke_confined initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    (values := [.i32 16]) source_returns source_confined
+    AllocationRenaming.caller_labels (values := [.i32 16]) source_returns source_confined
 #print axioms transferred_return
 
 /-- The checked public exception transfer covers a throw after nested and dynamic allocation. -/
@@ -202,7 +202,7 @@ theorem transferred_exception :
     Raises (targetProgram throwingCode) 0 [] initial .invalidOperation :=
   (programs_related throwingCode).raises initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    (by intro value member; cases member)
+    AllocationRenaming.caller_labels (by intro value member; cases member)
     ⟨fuel, _, source_throws, rfl⟩
 #print axioms transferred_exception
 
@@ -232,7 +232,7 @@ theorem transferred_contract : scalarContract.Holds (targetProgram returningCode
     change memory = initial at permitted
     subst memory
     exact ⟨initial_formed, (by intro binding member; cases member),
-      (by intro binding member; cases member)⟩
+      (by intro binding member; cases member), AllocationRenaming.caller_labels⟩
   · intro _ _ _ output _ _
     exact ⟨[.i32 output], rfl⟩
   · intro input before sourceFinal targetFinal output permitted related agree _ post
@@ -275,7 +275,7 @@ def inserted (kind : CIL.LocalKind) (initial : CIL.Value) : CIL.Method := {
 
 /-- The compact method's checked execution succeeds for arbitrary caller memory. -/
 theorem compact_returns (memory : Memory) :
-    invoke [compact] 3 0 [] memory = .ok (memory, [.scalar (.i32 7)]) := by rfl
+    invoke [compact] 3 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by rfl
 #print axioms compact_returns
 
 /-- A valid initializer supplies the existing ordinary-frame width requirements. -/
@@ -285,10 +285,13 @@ theorem inserted_ready (kind : CIL.LocalKind) (initial : CIL.Value)
   intro selected member
   have same : selected = kind := List.mem_singleton.mp member
   subst selected
-  refine ⟨localWidth_bounded kind, ?_⟩
-  intro width writable same
-  subst kind
-  exact fits.1
+  refine ⟨localWidth_bounded kind, ?_, ?_⟩
+  · intro width writable same
+    subst kind
+    exact fits.1
+  · intro size spans same
+    subst kind
+    exact fits.1
 #print axioms inserted_ready
 
 /-- The exact operand map permits any admitted initializer for the one deleted declaration. -/
@@ -326,11 +329,11 @@ theorem inserted_related (kind : CIL.LocalKind) (initial : CIL.Value)
 theorem inserted_preserves_caller (kind : CIL.LocalKind) (initial : CIL.Value)
     (fits : InitializerFits kind initial)
     (memory : Memory) (formed : memory.WellFormed) (statics : memory.StaticBindingsBounded)
-    (literals : memory.LiteralsBounded) :
+    (literals : memory.LiteralsBounded) (labels : memory.FrameLabelsBounded) :
     ∃ final, invoke [inserted kind initial] 3 0 [] memory =
       .ok (final, [.scalar (.i32 7)]) ∧ MemoryBelow memory.nextIdentity memory final := by
-  exact (inserted_related kind initial fits).invoke_confined formed statics literals
-    (values := [.i32 7]) (compact_returns memory) (.refl _ _)
+  exact (inserted_related kind initial fits).invoke_confined formed statics literals labels
+    (values := [.i32 7]) (compact_returns memory) memory.enterActivation_setup.below
 #print axioms inserted_preserves_caller
 
 end Tests.InitializedLocalControls

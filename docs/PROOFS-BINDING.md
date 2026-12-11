@@ -353,7 +353,7 @@ def decrementContract : MethodContract W32 W32 where
 
 theorem decrement_holds : decrementContract.Holds Extracted.program decrement := by
   rintro x m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 ```
 
@@ -364,7 +364,7 @@ instruction at its call site, a `call` over the method it names, and `decrement.
 (`from countBody [k]` selects one of several); expected bodies take the index as a parameter of their
 link table, so `links := [(pc, .direct decrement)]` survives renumbering. A statement about the callee alone runs it by that index,
 as in `invoke Extracted.program 8 decrement [.scalar (.i32 x)] memory`, which returns
-`.ok (memory, [.scalar (.i32 (x - 1))])`. [CountCalls](../Examples/Proofs/CountCalls.lean) proves
+`.ok (memory.enterActivation, [.scalar (.i32 (x - 1))])`. [CountCalls](../Examples/Proofs/CountCalls.lean) proves
 the contract above and the loop that calls the helper through it.
 `method_named "sig"` is the bare index as a term. A missing signature lists the methods with the
 same name, or every method; a duplicate lists each index; a parent that does not call the method
@@ -549,14 +549,14 @@ def storedDead : Method := {
 
 theorem stored_invocation (memory : Safety.Memory) (value : W32) :
     Safety.invoke [stored] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps
 
 theorem stored_dead_embeds : MethodEmbedsDeadLocals [storedDead] 0 stored := by cil_embed
 
 theorem stored_dead_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [storedDead] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   stored_dead_embeds.invoke (stored_invocation memory value)
 #print axioms stored_dead_returns
 ```
@@ -591,11 +591,12 @@ declarations.
 This entry route requires `OrdinaryFrame` on both sides: `opaqueVectorLocals` and
 `parameterHomes` are empty. Retained initializers stay exact, including initialized numeric helpers;
 their successful setup is derived from the actual source execution. Local widths must fit the native
-range; span element widths must be positive and less than `2^64`. These metadata conditions are
-explicit and checked; target frame-entry success is not assumed.
+range; span element widths must be positive and less than `2^64`, and every span field of a struct
+local must lie inside the struct. These metadata conditions are explicit and checked; target
+frame-entry success is not assumed.
 
-Starting from the same well-formed memory with bounded static bindings,
-`ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same fuel and
+Starting from the same well-formed memory with bounded static bindings, bounded string literals and
+frame labels already issued (`Memory.FrameLabelsBounded`), `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same fuel and
 exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
 the caller's allocations, bytes and authority agree exactly. They satisfy `SlotsAgreeBelow` too:
 a caller field holds the same reference in both wherever the source holds null or a caller
@@ -605,11 +606,16 @@ initial memory to the target's final memory. `ProgramRenaming.raises` transfers 
 and additionally requires valid initial arguments. These theorems use the proved complete
 dispatcher internally. The allocation relation extends through local setup, nested calls,
 constructors, static allocation and `localloc`; frame ownership and expiry remain checked.
+Each frame reserves its activation identity before allocating local or parameter homes. A span
+field can keep a stack buffer owned by its own frame or an older frame. Allocation renaming
+preserves both owners and their order, so assigning a callee's buffer to a caller's field fails
+even when the caller allocates the field after the buffer.
 
 `MethodContract.Holds.of_allocationRenaming` transfers the original complete contract, including its
 precondition and footprint. Supply proofs that the precondition establishes well-formed memory,
-bounded static bindings and bounded string literals (`Memory.LiteralsBounded`), that every output
-its postcondition admits encodes as scalars, and that its postcondition is preserved by
+bounded static bindings, bounded string literals (`Memory.LiteralsBounded`) and bounded frame labels
+(`Memory.FrameLabelsBounded`), that every output its postcondition admits encodes as scalars, and
+that its postcondition is preserved by
 `BytesBelow` and `SlotsAgreeBelow` on the initial caller prefix, given that the target's final
 memory has allocated past that prefix. The adapter derives confinement from the actual paired
 executions; it does not replace the contract with a weaker one.

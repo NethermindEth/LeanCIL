@@ -186,6 +186,7 @@ deriving instance ToExpr for Feature
 deriving instance ToExpr for ConvTarget
 deriving instance ToExpr for TokenOperand
 deriving instance ToExpr for Instruction
+deriving instance ToExpr for SpanField
 deriving instance ToExpr for LocalKind
 deriving instance ToExpr for StaticDescriptor
 deriving instance ToExpr for DeclaredSignature

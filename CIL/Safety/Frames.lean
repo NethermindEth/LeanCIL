@@ -1,4 +1,4 @@
-import CIL.Safety.InstructionMemory
+import CIL.Safety.SpanFields
 
 /-!
 # Activation frames
@@ -16,7 +16,7 @@ namespace CIL.Safety
     because they live in a root slot. -/
 def localWidth : CIL.LocalKind → Nat
   | .narrow kind => kind.width
-  | .aggregate size => size
+  | .aggregate size | .structWithSpans size _ => size
   | .byte => 1
   | .word32 => 4
   | .word64 => 8
@@ -72,6 +72,9 @@ inductive LocalSlot where
   | methodTable (signature : CIL.ManagedSignature) (value : Option CIL.MethodTable)
   /-- An object reference root; `none` until an unmodeled local is first stored. -/
   | object (value : Option ManagedReference)
+  /-- The home of a byref-like struct holding span fields. Its bytes are no value: only its
+      address is taken, and its span fields are read and assigned through field instructions. -/
+  | structWithSpans (size : Fin (2^64)) (spans : List CIL.SpanField) (reference : Reference)
   deriving DecidableEq, Repr
 
 /-- How an activation continues when a finally handler it entered reaches `endfinally`. -/
@@ -107,23 +110,25 @@ def localAlignment : CIL.LocalKind → Nat
   cases kind <;> simp [localAlignment]
 
 /-- Allocates a fresh, frame-owned, readable and writable home of `width` bytes for
-    `activation`; its bytes start uninitialized. -/
-def allocateHome (m : Memory) (activation width : Nat) (alignment : Nat := 1) :
-    ExecutionResult (Reference × Memory) := do
+    `activation`; its bytes start uninitialized, and byte access to `reserved` faults. -/
+def allocateHome (m : Memory) (activation width : Nat) (alignment : Nat := 1)
+    (reserved : List (Nat × Nat) := []) : ExecutionResult (Reference × Memory) := do
   let (id, memory) ← checkedAt .null width (allocate m {
     kind := .frame activation
-    layout := ⟨width, alignment, []⟩
+    layout := ⟨width, alignment, reserved⟩
     sentinels := [width] })
   let reference : Reference := ⟨id, 0⟩
   return (reference, { memory with
     views := ⟨id, 0, width, true, true⟩ :: memory.views })
 
 /-- The little-endian number a scalar stores as in a home of `kind`. Fails on a value of
-    the wrong kind, an out-of-range byte, or unspecified vector bits. -/
+    the wrong kind, an out-of-range byte, or unspecified vector bits. A struct with span fields
+    has no byte value: its bytes cannot carry the references its fields hold. -/
 def localNumber (kind : CIL.LocalKind) (value : CIL.Value) : ExecutionResult Nat :=
   if value.hasUnspecified then .error (.unsupported "Unspecified vector bytes") else
   match kind, value with
   | .narrow _, .i32 bits => .ok bits.toNat
+  | .structWithSpans .., _ => .error (.unsupported "Struct with span fields copied by value")
   | .aggregate size, .aggregate bytes =>
     if bytes.length = size then .ok (byteNumber bytes) else .error .invalidState
   | .byte, .i32 bits => if bits.toNat < 256 then .ok bits.toNat else .error .invalidState
@@ -141,7 +146,7 @@ def localResult (kind : CIL.LocalKind) (value : CIL.Value) : CIL.Value :=
   | _, value => value
 
 /-- The snapshot shape of an aggregate or vector local, whose bytes may be copied as a
-    snapshot; `none` for scalar and reference kinds. -/
+    snapshot; `none` for scalar and reference kinds and a struct with span fields. -/
 def localSnapshotShape : CIL.LocalKind → Option CIL.SnapshotShape
   | .aggregate size => some (.aggregate size)
   | .vector128 => some .vector128
@@ -202,10 +207,12 @@ def storeLocal (m : Memory) (slot : LocalSlot) (value : Value) :
     let memory ← checkedAt (.address reference) (localWidth kind)
       (write m reference (numberBytes number (localWidth kind)) 1)
     return (slot, memory)
+  | .structWithSpans .., _ => .error (.unsupported "Struct with span fields copied by value")
   | _, _ => .error .invalidState
 
 /-- Loads a local slot. A fully initialized byte home decodes as its kind; an aggregate or
-    vector home with uninitialized bytes loads as a snapshot instead. -/
+    vector home with uninitialized bytes loads as a snapshot instead. A struct holding span
+    fields has no value to load. -/
 def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
   match slot with
   | .methodPointer _ none | .methodTable _ none | .object none => .error .invalidState
@@ -246,15 +253,16 @@ def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
     | .vector128 => return .scalar (.v128 (BitVec.ofNat 128 number))
     | .vector256 => return .scalar (.v256 (BitVec.ofNat 256 number))
     | .vector512 => return .scalar (.v512 (BitVec.ofNat 512 number))
-    | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object =>
-      .error .invalidState
+    | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object
+    | .structWithSpans .. => .error .invalidState
+  | .structWithSpans .. => .error (.unsupported "Struct with span fields copied by value")
 
 /-- What taking the address of local `index`, held in `slot`, pushes: the address of its byte
-    home, or for a span local its home, which reads nothing until a call passes it. Root,
-    array, opaque vector, callable and object slots have no address the model forms. -/
+    or struct home, or for a span local its home, which reads nothing until a call passes it.
+    Root, array, opaque vector, callable and object slots have no address the model forms. -/
 def localAddress (m : Memory) (index : Nat) (slot : LocalSlot) : ExecutionResult Value :=
   match slot with
-  | .bytes _ reference => formValue m (.address reference)
+  | .bytes _ reference | .structWithSpans _ _ reference => formValue m (.address reference)
   | .span .. => .ok (.spanHome index)
   | .root _ | .readOnlyRoot _ => .error (.unsupported "Address of managed-reference local")
   | .array .. => .error (.unsupported "Address of array root local")
@@ -276,8 +284,8 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
       | .vector128 => .ok (.scalar (.v128 (BitVec.ofNat 128 (byteNumber bytes))))
       | .vector256 => .ok (.scalar (.v256 (BitVec.ofNat 256 (byteNumber bytes))))
       | .vector512 => .ok (.scalar (.v512 (BitVec.ofNat 512 (byteNumber bytes))))
-      | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object =>
-        .error .invalidState) := by
+      | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object
+      | .structWithSpans .. => .error .invalidState) := by
   simp only [loadLocal, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind,
     Pure.pure, Except.pure]
   cases kind <;> rfl
@@ -292,7 +300,8 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
   | .vector128 => .v128 (BitVec.ofNat 128 (byteNumber bytes))
   | .vector256 => .v256 (BitVec.ofNat 256 (byteNumber bytes))
   | .vector512 => .v512 (BitVec.ofNat 512 (byteNumber bytes))
-  | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object => .unmodeled
+  | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object
+  | .structWithSpans .. => .unmodeled
 
 /-- A scalar decoded from a byte-backed local carries no unspecified vector bytes. -/
 theorem localScalar_hasUnspecified {kind : CIL.LocalKind} {bytes : List (BitVec 8)}
@@ -320,7 +329,8 @@ theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : C
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
-    (notObject : kind ≠ .object) :
+    (notObject : kind ≠ .object)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans) :
     loadLocal m (.bytes kind reference) = .ok (.scalar (localScalar kind bytes)) := by
   rw [loadLocal_of_read loaded]
   cases kind with
@@ -330,6 +340,7 @@ theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : C
   | methodPointer signature => exact (notPointer signature rfl).elim
   | methodTable signature => exact (notTable signature rfl).elim
   | object => exact (notObject rfl).elim
+  | structWithSpans size spans => exact (notStruct size spans rfl).elim
   | _ => rfl
 
 #print axioms localScalar_hasUnspecified
@@ -367,6 +378,18 @@ def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m
   | .object => match initial with
     | .nullRef => .ok (.object (some .null), [], m)
     | .unmodeled => .ok (.object none, [], m)
+    | _ => .error .invalidState
+  | .structWithSpans size spans => do
+    let (reference, memory) ←
+      allocateHome m activation size (localAlignment kind) (spans.map SpanField.slot)
+    let slot := LocalSlot.structWithSpans size spans reference
+    match initial with
+    | .unmodeled =>
+      return (slot, [reference.allocation], initStructHome memory reference size spans false)
+    | .aggregate bytes =>
+      if bytes = List.replicate size 0 then
+        return (slot, [reference.allocation], initStructHome memory reference size spans true)
+      else .error .invalidState
     | _ => .error .invalidState
   | _ => do
     let (reference, memory) ← allocateHome m activation (localWidth kind) (localAlignment kind)
@@ -440,16 +463,29 @@ def makeParameterHomes (activation : Nat) (parameters : List (Nat × CIL.LocalKi
     let (homes, other, memory) ← makeParameterHomes activation rest args memory
     return ((index, slot) :: homes, owned ++ other, memory)
 
+/-- Issue a frame identity without creating byte storage. Clear unallocated cells and slots at
+    the new identity so unrelated memories agree on its contents after entry. -/
+def Memory.enterActivation (memory : Memory) : Memory :=
+  { memory with
+    nextIdentity := memory.nextIdentity + 1
+    cells := fun id offset =>
+      if id = memory.nextIdentity ∧ memory.allocations id = none then ⟨0, false⟩
+      else memory.cells id offset
+    slots := fun id offset =>
+      if id = memory.nextIdentity ∧ memory.allocations id = none then .null
+      else memory.slots id offset }
+
 /-- Sets up a callee activation under a fresh identity: its locals and parameter homes.
     Parameter homes are appended to the locals. -/
 def enterFrame (body : CIL.Method) (args : List Value) (m : Memory) :
     ExecutionResult (Frame × Memory) := do
   let activation := m.nextIdentity
   let (locals, owned, memory) ←
-    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m
+    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m.enterActivation
   let (parameters, parameterIds, memory) ←
     makeParameterHomes activation body.parameterHomes args memory
-  return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds, 0, []⟩, memory)
+  return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds,
+    0, []⟩, memory)
 
 /-- Ends an activation by expiring every allocation it owns. -/
 def leaveFrame (frame : Frame) (m : Memory) : Memory :=
@@ -460,7 +496,7 @@ theorem enterFrame_of_no_opaque (body : CIL.Method) (args : List Value) (m : Mem
     (noOpaque : body.opaqueVectorLocals = []) :
     enterFrame body args m = (do
       let activation := m.nextIdentity
-      let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m
+      let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m.enterActivation
       let (parameters, parameterIds, memory) ←
         makeParameterHomes activation body.parameterHomes args memory
       return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds, 0, []⟩,

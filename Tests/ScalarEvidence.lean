@@ -211,9 +211,9 @@ example : ¬ TranslationValid [] #[] [] objectPlatform [addEvidence] []
     [{ addMethod with declared := {} }] := by
   decide +kernel
 example : ¬ MethodEnvironmentValid [] #[]
-    { addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } } := by decide
+    { addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } } := by decide
 example : ¬ TranslationValid [] #[] [] objectPlatform [addEvidence] []
-    [{ addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } }] := by decide +kernel
+    [{ addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } }] := by decide +kernel
 
 /-- `addMethod` declaring `signature` instead of the `wordPair` its metadata implies. -/
 private def declaring (signature : DeclaredSignature) : Method :=
@@ -1430,7 +1430,7 @@ private def typedSizeAt (type emitted : TypeExpr) (bits : Nat) : Bool :=
   let environment : LayoutEnvironment := {
     rawLayouts := [{ identity := "Fixture::Packet", explicit := false, packing := 0,
                       declaredSize := 24, fields := [] }]
-    layouts := #[⟨⟨24, []⟩, 1⟩] }
+    layouts := #[⟨⟨24, []⟩, 1, []⟩] }
   decide (ScalarFlowValid (sizeRaw (i 65052 (.type type))) pushHoleFeatures sizeStates
     [.sizeof emitted, .pop, .ldarg 0, .ret]) && (environment.valueShape type).size? == some bits
 
@@ -1442,7 +1442,7 @@ private theorem sizeof_equal_layouts :
     let row : RawLayout := {
       identity := "Fixture::A", explicit := false, packing := 0, declaredSize := 0
       fields := [{ type := .signed32 }] }
-    let layout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4⟩
+    let layout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4, []⟩
     let rows := [row, { row with identity := "Fixture::B" }]
     let environment : LayoutEnvironment := { rawLayouts := rows, layouts := #[layout, layout] }
     let input := sizeRaw (i 65052 (.type a))

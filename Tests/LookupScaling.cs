@@ -1621,7 +1621,7 @@ void RunCosts()
             source.AppendLine(CultureInfo.InvariantCulture, $$"""
                 #heartbeat_mark "{{size}} {{position}} stepper start"
                 theorem {{name}}_invoke{{position}} (memory : Safety.Memory) :
-                    invoke {{name}} 5 {{caller}} [] memory = .ok (memory, [.scalar (.i32 {{position}})]) := by
+                    invoke {{name}} 5 {{caller}} [] memory = .ok (memory.enterActivation.enterActivation, [.scalar (.i32 {{position}})]) := by
                   cil_checked_steps
                 #heartbeat_mark "{{size}} {{position}} stepper end"
                 #print axioms {{name}}_invoke{{position}}

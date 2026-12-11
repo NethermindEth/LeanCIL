@@ -89,7 +89,10 @@ theorem rent_reuses (memory : Memory) (pool head : Reference) (wellFormed : memo
   have rented3 := ((rented0.after_confined freeFramed (apart_of_entries rfl)).after_confined
     nullFramed (apart_of_entries rfl)).after_confined countFramed
     (apart_of_entries rfl)
-  obtain ⟨marked, markWritten, markFramed, markHeld⟩ := rented3.store 1
+  have setterEntry := Confined.enterActivation [] counted
+  obtain ⟨marked, markWritten, setterWrite, markHeld⟩ :=
+    (rented3.after_confined setterEntry (by simp)).store 1
+  have markFramed := (Confined.enterActivation _ counted).trans setterWrite
   -- Leaving the frame expires only its home, which is younger than every caller object.
   have left := leaveFrame_preserves_memory_below (entry.frame memory home) marked
     memory.nextIdentity (by simpa [entry.frame] using enter.numeric1.fresh)
@@ -267,7 +270,11 @@ theorem rent_creates (memory : Memory) (pool : Reference) (wellFormed : memory.W
     RuntimeType.identity_mem_lineage _
   have ownerFresh := ReferenceField.fresh_holds_null (field := PooledItem.Owner)
     (size := itemSize) numbered itemType declared (by decide) (by decide)
-  obtain ⟨ownerStored, ownerFramed, ownerHeld⟩ := ownerFresh.1.store_formed poolLive3.formed
+  have ctorEntry := Confined.enterActivation [] (objectMemory numbered itemType itemSize)
+  obtain ⟨ownerStored, ctorWrite, ownerHeld⟩ :=
+    (ownerFresh.1.after_confined ctorEntry (by simp)).store_formed
+      (poolLive3.after_confined ctorEntry).formed
+  have ownerFramed := (Confined.enterActivation _ _).trans ctorWrite
   have idOwned := (WordField.fresh_owned (field := PooledItem.Id) (size := itemSize) numbered
     itemType declared (by decide) (by decide) (by decide)).after_confined ownerFramed
     (apart_of_entries rfl)
@@ -289,7 +296,10 @@ theorem rent_creates (memory : Memory) (pool : Reference) (wellFormed : memory.W
       simp only [List.mem_singleton] at member
       subst member
       exact Or.inl itemApart)
-  obtain ⟨marked, markWritten, markFramed, markHeld⟩ := rentedOwned.store 1
+  have setterEntry := Confined.enterActivation [] counted
+  obtain ⟨marked, markWritten, setterWrite, markHeld⟩ :=
+    (rentedOwned.after_confined setterEntry (by simp)).store 1
+  have markFramed := (Confined.enterActivation _ counted).trans setterWrite
   have itemHome : numbered.nextIdentity ≠ home.allocation :=
     Nat.ne_of_gt (by rw [numberedNext]; exact enter.numeric1.bounded)
   have itemKept : numbered.nextIdentity ∉ (entry.frame memory home).owned := by
@@ -373,6 +383,15 @@ abbrev exceptionType : RuntimeType :=
     fields. -/
 abbrev exceptionSize : Nat := 112
 
+/-- Entering nested constructors preserves every location owned by their caller. -/
+private theorem enteredCalls (footprint : List (Reference × Nat)) (memory : Memory) (count : Nat) :
+    Confined footprint memory (Nat.repeat Memory.enterActivation count memory) := by
+  induction count with
+  | zero => exact Confined.refl _ _
+  | succ count kept => exact kept.trans (Confined.enterActivation _ _)
+
+#print axioms enteredCalls
+
 /-- `System.String System.Exception::_message`, at model offset 8. -/
 abbrev exceptionMessage : ReferenceField := ⟨exceptionClass, 8⟩
 
@@ -433,11 +452,15 @@ theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
   -- `Exception()` writes `_xcode` and `_HResult`; `Exception(string)` writes `_message`.
   have codeOwned := WordField.fresh_owned (field := exceptionCode) (size := exceptionSize)
     entered exceptionType declared (by decide) (by decide) (by decide)
-  obtain ⟨coded, codeWritten, codeFramed, codeHeld⟩ := codeOwned.store 0xE0434352
+  obtain ⟨coded, codeWritten, codeWrite, codeHeld⟩ :=
+    (codeOwned.after_confined (enteredCalls [] _ 4) (by simp)).store 0xE0434352
+  have codeFramed := (enteredCalls _ _ 4).trans codeWrite
   have resultOwned := (WordField.fresh_owned (field := exceptionResult) (size := exceptionSize)
     entered exceptionType declared (by decide) (by decide) (by decide)).after_confined codeFramed
     (apart_of_entries rfl)
-  obtain ⟨resulted, resultWritten, resultFramed, resultHeld⟩ := resultOwned.store 0x80131500
+  obtain ⟨resulted, resultWritten, resultWrite, resultHeld⟩ :=
+    (resultOwned.after_confined (enteredCalls [] _ 1) (by simp)).store 0x80131500
+  have resultFramed := (enteredCalls _ _ 1).trans resultWrite
   have message3 := (message1.after_confined codeFramed).after_confined resultFramed
   have messageOwned := (((ReferenceField.fresh_holds_null (field := exceptionMessage)
     (size := exceptionSize) entered exceptionType declared (by decide) (by decide)).after_confined
@@ -445,9 +468,13 @@ theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
   obtain ⟨messageStored, messageFramed, messageHeld⟩ := messageOwned.store message3
   -- `SystemException(string)` and `InvalidOperationException(string)` each set `HResult`.
   have systemOwned := resultHeld.1.after_confined messageFramed (apart_of_entries rfl)
-  obtain ⟨system, systemWritten, systemFramed, systemHeld⟩ := systemOwned.store 0x80131501
+  obtain ⟨system, systemWritten, systemWrite, systemHeld⟩ :=
+    (systemOwned.after_confined (enteredCalls [] _ 1) (by simp)).store 0x80131501
+  have systemFramed := (enteredCalls _ _ 1).trans systemWrite
   have raisedOwned := systemHeld.1
-  obtain ⟨raised, raisedWritten, raisedFramed, raisedHeld⟩ := raisedOwned.store 0x80131509
+  obtain ⟨raised, raisedWritten, raisedWrite, raisedHeld⟩ :=
+    (raisedOwned.after_confined (enteredCalls [] _ 1) (by simp)).store 0x80131509
+  have raisedFramed := (enteredCalls _ _ 1).trans raisedWrite
   have exceptionCoded := codeHeld.1.live
   have exceptionResulted := resultHeld.1.live
   have exceptionNamed := messageHeld.1.live
@@ -469,9 +496,12 @@ theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
       .thrown .invalidOperation := by
     simp only [throwFault, typed]
     decide
+  dsimp only [Nat.repeat] at codeWritten resultWritten systemWritten raisedWritten
   cil_checked_steps [enter.setup, entry.frame, emptyLoad, liveFacts, capacityFacts, full,
     loadMessage, message0.formed, allocated, created, message1.formed, codeWritten,
-    resultWritten, messageStored, message3.formed, systemWritten, raisedWritten, thrown]
+    resultWritten, messageStored, message3.formed, systemWritten, raisedWritten, thrown,
+    codeOwned.located, resultOwned.located, systemOwned.located, raisedOwned.located,
+    messageOwned.located]
 
 #print axioms rent_exhausted_throws
 

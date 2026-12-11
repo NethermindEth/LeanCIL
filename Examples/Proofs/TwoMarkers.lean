@@ -31,27 +31,35 @@ bind_method twoMarkers twoMarkersBody := "System.Boolean Examples.Objects::TwoMa
 theorem correctness (memory : Memory) (formed : memory.WellFormed) :
     ∃ fuel final, invoke Extracted.program fuel twoMarkers [] memory =
       .ok (final, [.scalar (.i32 1)]) := by
+  let entered := memory.enterActivation
+  let firstReturned := (objectMemory entered marker 0).enterActivation
   have bounded : (0 : Nat) < nativeLimit := by decide
-  have first := allocateObject_ok formed marker (Nat.zero_le _) bounded
-  have firstFormed := (allocateObject_effect first).wellFormed formed
+  have first := allocateObject_ok
+    (memory.enterActivation_setup.wellFormed formed) marker (Nat.zero_le _) bounded
+  have firstFormed : firstReturned.WellFormed :=
+    (objectMemory entered marker 0).enterActivation_setup.wellFormed
+      ((allocateObject_effect first).wellFormed (memory.enterActivation_setup.wellFormed formed))
   have second := allocateObject_ok firstFormed marker (Nat.zero_le _) bounded
-  have firstCreated := objectMemory_formObject memory marker 0
+  have firstCreated := objectMemory_formObject entered marker 0
   have secondCreated :=
-    objectMemory_formObject (objectMemory memory marker 0) marker 0
+    objectMemory_formObject firstReturned marker 0
   -- The second construction leaves the first instance live.
-  have firstKept : formObject (objectMemory (objectMemory memory marker 0) marker 0)
-      (.address ⟨memory.nextIdentity, 0⟩) =
-        .ok (.object (.address ⟨memory.nextIdentity, 0⟩)) := by
+  have firstKept : formObject (objectMemory firstReturned marker 0)
+      (.address ⟨entered.nextIdentity, 0⟩) =
+        .ok (.object (.address ⟨entered.nextIdentity, 0⟩)) := by
     rw [formObject_of_allocation ((allocateObject_effect second).below.allocations
-      memory.nextIdentity (by simp [objectMemory]))]
+      entered.nextIdentity
+        (by simp [firstReturned, Memory.enterActivation, objectMemory] <;> omega))]
     exact firstCreated
   -- The second instance is a later allocation than the first.
-  have distinct : memory.nextIdentity ≠ (objectMemory memory marker 0).nextIdentity := by
-    simp [objectMemory]
+  have distinct : entered.nextIdentity ≠ firstReturned.nextIdentity := by
+    simp [firstReturned, Memory.enterActivation, objectMemory] <;> omega
   simp only [marker, markerType] at first second firstCreated secondCreated firstKept distinct
   rw [exists_comm]
-  refine ⟨objectMemory (objectMemory memory marker 0) marker 0, ?_⟩
+  refine ⟨(objectMemory firstReturned marker 0).enterActivation, ?_⟩
   simp only [marker, markerType]
+  dsimp only [firstReturned, entered, marker, markerType]
+    at first second firstCreated secondCreated firstKept distinct ⊢
   cil_checked_steps [first, second, firstCreated, secondCreated, firstKept, distinct]
 
 #print axioms correctness

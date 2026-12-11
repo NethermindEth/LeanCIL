@@ -45,9 +45,11 @@ theorem carry_stores (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory
     (formedCarry1 : form m1 carry = .ok carry)
     (sumWrite : write m sum (numberBytes (a + b + c).toNat 8) 1 = .ok m1)
     (carryWrite : write m1 carry (numberBytes (carryOut a b c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
+  have enteredSum := write_enterActivation sumWrite
+  have enteredCarry := write_enterActivation carryWrite
   cil_checked_steps [carryArgs, carryOut, formedSum, formedCarry,
-    formedCarry1, sumWrite, carryWrite]
+    formedCarry1, enteredSum, enteredCarry]
 
 #print axioms carry_stores
 
@@ -57,9 +59,11 @@ theorem borrow_stores (a b c : CIL.W64) (difference borrow : Reference) (m m1 m2
     (differenceWrite : write m difference (numberBytes (a - b - c).toNat 8) 1 = .ok m1)
     (borrowWrite : write m1 borrow (numberBytes (borrowOut a b c).toNat 8) 1 = .ok m2) :
     invoke borrowProgram (CIL.executionBound borrowProgram 0) 0 (carryArgs a b c difference borrow) m =
-      .ok (m2, []) := by
+      .ok (m2.enterActivation, []) := by
+  have enteredDiff := write_enterActivation differenceWrite
+  have enteredBorrow := write_enterActivation borrowWrite
   cil_checked_steps [carryArgs, borrowOut, formedDifference, formedBorrow,
-    formedBorrow1, differenceWrite, borrowWrite]
+    formedBorrow1, enteredDiff, enteredBorrow]
 
 #print axioms borrow_stores
 
@@ -68,8 +72,9 @@ theorem native_word_stores (word : CIL.W64) (target : Reference) (m m1 : Memory)
     (formed : form m target = .ok target)
     (written : write m target (numberBytes word.toNat 8) 1 = .ok m1) :
     invoke nativeWordProgram (CIL.executionBound nativeWordProgram 0) 0
-      [.scalar (.i64 word), .reference (.address target)] m = .ok (m1, []) := by
-  cil_checked_steps [formed, written]
+      [.scalar (.i64 word), .reference (.address target)] m = .ok (m1.enterActivation, []) := by
+  have enteredWrite := write_enterActivation written
+  cil_checked_steps [formed, enteredWrite]
 
 #print axioms native_word_stores
 
@@ -80,9 +85,11 @@ theorem carry_contract_steps (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 
     (sumWrite : write m sum (numberBytes (a + b + c).toNat 8) 1 = .ok m1)
     (carryWrite : write m1 carry (numberBytes (carryOut a b c).toNat 8) 1 = .ok m2) :
     ∃ fuel final values, invoke carryProgram fuel 0 (carryArgs a b c sum carry) m = .ok (final, values) ∧
-      final = m2 ∧ values = [] := by
+      final = m2.enterActivation ∧ values = [] := by
+  have enteredSum := write_enterActivation sumWrite
+  have enteredCarry := write_enterActivation carryWrite
   cil_contract_steps [carryArgs, carryOut, formedSum, formedCarry,
-    formedCarry1, sumWrite, carryWrite]
+    formedCarry1, enteredSum, enteredCarry]
   exact ⟨rfl, rfl⟩
 
 #print axioms carry_contract_steps
@@ -107,9 +114,11 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
     (formedCarry1 : form m1 carry = .ok carry)
     (sumWrite : write m sum (numberBytes (a + b + c).toNat 8) 1 = .ok m1)
     (carryWrite : write m1 carry (numberBytes (a + b + c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
+  have enteredSum := write_enterActivation sumWrite
+  have wrongCarry := write_enterActivation carryWrite
   cil_checked_steps [carryArgs, carryOut, formedSum, formedCarry,
-    formedCarry1, sumWrite, carryWrite]
+    formedCarry1, enteredSum, wrongCarry]
 
 -- The sum written to the carry's address.
 /-- ⊢ run carryProgram 13 0 (5 + 1) -/
@@ -117,7 +126,7 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
 example (a b c : CIL.W64) (sum carry : Reference) (m m1 : Memory)
     (formedSum : form m sum = .ok sum) (formedCarry : form m carry = .ok carry)
     (sumWrite : write m carry (numberBytes (a + b + c).toNat 8) 1 = .ok m1) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m1, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m1.enterActivation, []) := by
   cil_checked_steps [carryArgs, formedSum, formedCarry, sumWrite]
 
 -- The sum written from a memory the method never reaches.
@@ -126,7 +135,7 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 : Memory)
 example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
     (formedSum : form m sum = .ok sum) (formedCarry : form m carry = .ok carry)
     (sumWrite : write m1 sum (numberBytes (a + b + c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
   cil_checked_steps [carryArgs, formedSum, formedCarry, sumWrite]
 
 open Lean Elab Tactic in
@@ -149,13 +158,13 @@ theorem normalize_once (words : Nat → Nat) (memory : Memory)
     (_h0 : words 0 = 0) (_h1 : words 1 = 0) (_h2 : words 2 = 0) (_h3 : words 3 = 0)
     (_h4 : words 4 = 0) (_h5 : words 5 = 0) (_h6 : words 6 = 0) (_h7 : words 7 = 0)
     (_h8 : words 8 = 0) (_h9 : words 9 = 0) (_h10 : words 10 = 0) (_h11 : words 11 = 0) :
-    invoke twentySevenProgram 27 0 [] memory = .ok (memory, []) := by
+    invoke twentySevenProgram 27 0 [] memory = .ok (memory.enterActivation, []) := by
   fact_normalizations 12 in
     cil_checked_steps [_h0, _h1, _h2, _h3, _h4, _h5, _h6, _h7, _h8, _h9, _h10, _h11]
 
 theorem contract_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : words 0 = 0) :
     ∃ fuel final values, invoke twentySevenProgram fuel 0 [] memory = .ok (final, values) ∧
-      final = memory ∧ values = [] := by
+      final = memory.enterActivation ∧ values = [] := by
   fact_normalizations 1 in
     cil_contract_steps [_zero]
   exact ⟨rfl, rfl⟩
@@ -181,7 +190,7 @@ theorem raise_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : wo
 @[cil_code] def normalizationCallProgram : CIL.Program := [normalizationCaller, normalizationCallee]
 
 theorem call_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : words 0 = 0) :
-    invoke normalizationCallProgram 3 0 [] memory = .ok (memory, []) := by
+    invoke normalizationCallProgram 3 0 [] memory = .ok (memory.enterActivation.enterActivation, []) := by
   fact_normalizations 1 in
     cil_checked_steps [_zero]
 
@@ -202,8 +211,9 @@ theorem indexed_fields (memory : Memory) (left : Reference) (words : Fin 4 → C
       loadValueField (8 * index.val) 8 false (.reference (.address left) :: rest) memory =
         .ok (memory, .scalar (.i64 (words index)) :: rest)) :
     invoke fourLimbProgram 12 0 [.reference (.address left)] memory =
-      .ok (memory, [.scalar (.i64 (words 0))]) := by
-  cil_checked_steps [formed, limbs]
+      .ok (memory.enterActivation, [.scalar (.i64 (words 0))]) := by
+  have enteredLimbs := fun i rest => loadValueField_enterActivation (limbs i rest)
+  cil_checked_steps [formed, enteredLimbs]
 
 @[cil_code] def literalBranch : CIL.Method :=
   { environment := wordsEnvironment, code := [.ldarg 0, .ldfld word1, .brfalse 5, .ldc_i4 9, .ret, .ldc_i4 0, .ret],
@@ -217,8 +227,9 @@ theorem constructor_index_branch (memory : Memory) (left : Reference) (words : F
       .ok (memory, .scalar (.i64 (words ⟨1, bound⟩)) :: rest))
     (zero : words 1 = 0) :
     invoke literalBranchProgram 7 0 [.reference (.address left)] memory =
-      .ok (memory, [.scalar (.i32 0)]) := by
-  cil_checked_steps [formed, field, zero]
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
+  have enteredField := fun rest => loadValueField_enterActivation (field rest)
+  cil_checked_steps [formed, enteredField, zero]
 
 #print axioms normalize_once
 #print axioms contract_normalize_once

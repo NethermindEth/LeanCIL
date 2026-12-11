@@ -24,13 +24,18 @@ theorem correctness (memory : Memory) (item : Reference) (label : ManagedReferen
         .ok (final, [.object (Labelled.Label.of memory item)]) ∧
       Confined [Labelled.Label.entry item] memory final ∧
         Labelled.Label.Holds final item label := by
-  obtain ⟨stored, framed, held⟩ := owned.store_formed labelFormed
-  have returned : formObject (setSlot memory (Labelled.Label.address item) label)
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredLabel := (formObject_enterActivation memory label).trans labelFormed
+  obtain ⟨stored, framed, held⟩ := entered.1.store_formed enteredLabel
+  have loaded := entered.1.load
+  rw [entered.2] at loaded
+  have previous := loaded.trans ((formObject_enterActivation memory _).trans heldFormed)
+  have returned : formObject (setSlot memory.enterActivation (Labelled.Label.address item) label)
       (Labelled.Label.of memory item) = .ok (.object (Labelled.Label.of memory item)) := heldFormed
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨_, ?_, framed, held⟩
-  cil_checked_steps [owned.load.trans heldFormed, labelFormed, stored, returned]
+  refine ⟨_, ?_, (Confined.enterActivation _ _).trans framed, held⟩
+  cil_checked_steps [previous, labelFormed, enteredLabel, stored, returned]
 
 #print axioms correctness
 

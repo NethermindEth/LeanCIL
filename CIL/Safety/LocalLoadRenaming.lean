@@ -117,6 +117,7 @@ theorem Memory.Renamed.loadLocal {mapping : AllocationRenaming}
     cases contents with
     | none => exact .error (.unsupported "Uninitialized opaque vector local")
     | some contents => exact .ok rfl
+  | structWithSpans _ _ _ => exact .error (.unsupported "Struct with span fields copied by value")
   | span width writable contents =>
     cases contents with
     | none => exact .error .invalidState
@@ -175,7 +176,7 @@ theorem Memory.Renamed.localAddress {indices : LocalIndexMap} {mapping : Allocat
       (localAddress source index slot)
       (localAddress target (indices.index index) (mapping.localSlot slot)) := by
   cases slot with
-  | bytes kind reference =>
+  | bytes _ reference | structWithSpans _ _ reference =>
     exact (related.formValue (.address reference) bound).imp fun left right formed same => by
       simp only [CIL.Safety.formValue, Bind.bind, Except.bind, checkedAt, Except.mapError]
         at formed

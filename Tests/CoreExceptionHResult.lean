@@ -102,16 +102,19 @@ theorem correctness (before after : Safety.Memory) (object field : Reference) (w
     (located : objectFieldAddress before (.address object) resultField.owner offset = .ok field)
     (written : write before field (numberBytes word.toNat 4) ordinaryAccessAlignment = .ok after) :
     invoke program 6 0 [.object (.address object), .scalar (.i32 word)] before =
-      .ok (after, []) := by
+      .ok (after.enterActivation, []) := by
   have shape : setter.fieldShape resultField = .classSlot offset (.word 4 false) := by
     cil_kernel_rfl
   let frame : Safety.Frame := ⟨before.nextIdentity, [], [], 0, []⟩
+  have enteredWrite := write_enterActivation written
+  have enteredLocation : objectFieldAddress before.enterActivation (.address object)
+      resultField.owner offset = .ok field := located
   have store : step setter (.stfld resultField) 2
       [.object (.address object), .scalar (.i32 word)] frame
-      [.scalar (.i32 word), .object (.address object)] before = .ok (.next 3 [] frame after) := by
+      [.scalar (.i32 word), .object (.address object)] before.enterActivation = .ok (.next 3 [] frame after.enterActivation) := by
     rw [step_stfld_word_i32_4_eq _ _ _ _ _ _ _ _ shape]
-    simp [located, written, checkedAt, Except.mapError, bind, Except.bind, pure, Except.pure]
-  apply invoke_of_run (body := setter) (frame := frame) (entered := before) rfl
+    simp [enteredLocation, enteredWrite, checkedAt, Except.mapError, bind, Except.bind, pure, Except.pure]
+  apply invoke_of_run (body := setter) (frame := frame) (entered := before.enterActivation) rfl
   · simp [List.mapM_cons, List.mapM_nil, checkedValue, numericValue, live,
       bind, Except.bind, pure, Except.pure]
   · rfl
@@ -125,9 +128,9 @@ theorem linked (suffix : Program) (extra : Nat) (before after : Safety.Memory)
     (located : objectFieldAddress before (.address object) resultField.owner offset = .ok field)
     (written : write before field (numberBytes word.toNat 4) ordinaryAccessAlignment = .ok after) :
     invoke (program ++ suffix) (6 + extra) 0
-      [.object (.address object), .scalar (.i32 word)] before = .ok (after, []) := by
+      [.object (.address object), .scalar (.i32 word)] before = .ok (after.enterActivation, []) := by
   apply invoke_mono _ 6 extra _ _ _ _ (by trivial)
-  apply invoke_extend ⟨suffix, rfl⟩ _ _ _ _ (.ok (after, [])) (fun _ h => nomatch h)
+  apply invoke_extend ⟨suffix, rfl⟩ _ _ _ _ (.ok (after.enterActivation, [])) (fun _ h => nomatch h)
   exact correctness _ _ _ _ _ live located written
 #print axioms linked
 

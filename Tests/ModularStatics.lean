@@ -77,18 +77,21 @@ private theorem libBody_reads (memory : Safety.Memory) (formed : memory.WellForm
     WP (Execution (fun fuel => invoke [libBody] fuel 0 [] memory))
       (fun (result, values) => values = [.scalar (.i64 17)] ∧
         Confined [] memory result ∧ result.WellFormed ∧ StaticWorldValid [libField] result) := by
+  have entry := memory.enterActivation_setup
+  have enteredFormed := entry.wellFormed formed
+  have enteredWorld := entry.staticWorld _ formed world
   obtain ⟨result, reference, resolved, _, valid⟩ :=
-    staticReference_valid_result libField [libField] memory formed world (by simp)
+    staticReference_valid_result libField [libField] memory.enterActivation enteredFormed enteredWorld (by simp)
       (by simp [libField])
   have loaded : read result reference 8 1 = .ok (numberBytes (17#64).toNat 8) := by
     obtain ⟨bytes, readable, same⟩ := valid.2.choose_spec.2.2.2.2.2
     rw [same rfl] at readable
     simpa [libField, numberBytes] using readable
   have load := load_word64_of_read loaded
-  have addressed : staticAddress libBody 0 memory =
+  have addressed : staticAddress libBody 0 memory.enterActivation =
       .ok (result, .reference (.address reference)) := staticAddress_resolved rfl resolved
   let frame : Frame := { activation := memory.nextIdentity, locals := [], owned := [] }
-  have first : step libBody (.ldsflda (tableRef "Lib")) 0 [] frame [] memory =
+  have first : step libBody (.ldsflda (tableRef "Lib")) 0 [] frame [] memory.enterActivation =
       .ok (.next 1 [.reference (.address reference)] frame result) := by
     rw [step_ldsflda_eq, addressed]
   have second : step libBody (.ldind .i8) 1 [] frame [.reference (.address reference)] result =
@@ -104,10 +107,10 @@ private theorem libBody_reads (memory : Safety.Memory) (formed : memory.WellForm
   apply WP.step rfl rfl second
   apply WP.returned rfl rfl returned rfl
   exact ⟨rfl,
-    Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
-      (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next,
-    staticReference_preserves_wellFormed _ _ _ _ formed resolved,
-    staticReference_preserves_static_world _ _ _ _ _ formed world (by simp) resolved⟩
+    (Confined.enterActivation _ memory).trans (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
+      (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next),
+    staticReference_preserves_wellFormed _ _ _ _ enteredFormed resolved,
+    staticReference_preserves_static_world _ _ _ _ _ enteredFormed enteredWorld (by simp) resolved⟩
 
 #print axioms libBody_reads
 

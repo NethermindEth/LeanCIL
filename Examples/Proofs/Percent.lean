@@ -20,13 +20,13 @@ private theorem found :
 
 private theorem setupFrame :
     (fun (value : W32) (m : Safety.Memory) => enterFrame caller [.scalar (.i32 value)] m) =
-    (fun _ m => .ok (⟨m.nextIdentity, [], [], 0, []⟩, m)) := by cil_kernel_rfl
+    (fun _ m => .ok (⟨m.nextIdentity, [], [], 0, []⟩, m.enterActivation)) := by cil_kernel_rfl
 #print axioms setupFrame
 
 private theorem loadArgumentZero :
     (fun (value : W32) (m : Safety.Memory) => Safety.step caller (.ldarg 0) 0 [.scalar (.i32 value)]
-      ⟨m.nextIdentity, [], [], 0, []⟩ [] m) =
-    (fun value m => .ok (.next 1 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩ m)) := by
+      ⟨m.nextIdentity, [], [], 0, []⟩ [] m.enterActivation) =
+    (fun value m => .ok (.next 1 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩ m.enterActivation)) := by
   cil_kernel_rfl
 #print axioms loadArgumentZero
 
@@ -34,19 +34,19 @@ private theorem atComparison (program : Program) (lookup : program[0]? = some ca
     (value : W32) (m : Safety.Memory) :
     invoke program 66 0 [.scalar (.i32 value)] m =
     run program 64 0 2 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩
-      [.scalar (.i32 100), .scalar (.i32 value)] m := by
+      [.scalar (.i32 100), .scalar (.i32 value)] m.enterActivation := by
   let args : List Safety.Value := [.scalar (.i32 value)]
   let activation : Safety.Frame := ⟨m.nextIdentity, [], [], 0, []⟩
   have checked : args.mapM (checkedValue m) = .ok args := rfl
-  have setup : enterFrame caller args m = .ok (activation, m) := congrFun (congrFun setupFrame value) m
-  change invoke program 66 0 args m = run program 64 0 2 args activation _ m
-  have load : Safety.step caller (.ldarg 0) 0 args activation [] m =
-      .ok (.next 1 args activation m) := congrFun (congrFun loadArgumentZero value) m
-  have constant : Safety.step caller (.ldc_i4 100) 1 args activation args m =
-      .ok (.next 2 [.scalar (.i32 100), .scalar (.i32 value)] activation m) := by rfl
+  have setup : enterFrame caller args m = .ok (activation, m.enterActivation) := congrFun (congrFun setupFrame value) m
+  change invoke program 66 0 args m = run program 64 0 2 args activation _ m.enterActivation
+  have load : Safety.step caller (.ldarg 0) 0 args activation [] m.enterActivation =
+      .ok (.next 1 args activation m.enterActivation) := congrFun (congrFun loadArgumentZero value) m
+  have constant : Safety.step caller (.ldc_i4 100) 1 args activation args m.enterActivation =
+      .ok (.next 2 [.scalar (.i32 100), .scalar (.i32 value)] activation m.enterActivation) := by rfl
   have steps := (run_next (fuel := 65) lookup (by cil_kernel_rfl) load).trans
     (run_next lookup (by cil_kernel_rfl) constant)
-  cases outcome : run program 64 0 2 args activation [.scalar (.i32 100), .scalar (.i32 value)] m with
+  cases outcome : run program 64 0 2 args activation [.scalar (.i32 100), .scalar (.i32 value)] m.enterActivation with
   | ok pair =>
     obtain ⟨final, values⟩ := pair
     exact invoke_of_run lookup checked setup (steps.trans outcome)
@@ -59,26 +59,26 @@ private def callerFrame (memory : Safety.Memory) : Safety.Frame :=
 private theorem comparison :
     (fun (value : W32) (memory : Safety.Memory) =>
       Safety.step caller (.ble_un 7) 2 [.scalar (.i32 value)] (callerFrame memory)
-        [.scalar (.i32 100), .scalar (.i32 value)] memory) =
-    (fun value memory => .ok (.next (if value ≤ 100 then 7 else 3) [] (callerFrame memory) memory)) :=
+        [.scalar (.i32 100), .scalar (.i32 value)] memory.enterActivation) =
+    (fun value memory => .ok (.next (if value ≤ 100 then 7 else 3) [] (callerFrame memory) memory.enterActivation)) :=
   by cil_kernel_rfl
 #print axioms comparison
 
 private theorem returning :
     (fun (extra : Program) (v : W32) (memory : Safety.Memory) =>
-      run (entry.methods ++ extra) 63 0 7 [.scalar (.i32 v)] (callerFrame memory) [] memory) =
-    (fun _ v memory => .ok (memory, [.scalar (.i32 v)])) := by cil_kernel_rfl
+      run (entry.methods ++ extra) 63 0 7 [.scalar (.i32 v)] (callerFrame memory) [] memory.enterActivation) =
+    (fun _ v memory => .ok (memory.enterActivation, [.scalar (.i32 v)])) := by cil_kernel_rfl
 #print axioms returning
 
-/-- The public program returns an in-range value with exactly the caller's original memory. -/
+/-- The public program returns an in-range value after reserving the method's activation identity. -/
 theorem inRangeFromCallerMemory (value : W32) (within : value ≤ 100) (memory : Safety.Memory) :
     invoke Extracted.program 66 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   have root : Extracted.program[0]? = some caller := by cil_kernel_rfl
   rw [atComparison _ root value memory]
   have branch := congrFun (congrFun comparison value) memory
   rw [ite_eq_left within] at branch
-  change run Extracted.program (63 + 1) 0 2 _ (callerFrame memory) _ memory = _
+  change run Extracted.program (63 + 1) 0 2 _ (callerFrame memory) _ memory.enterActivation = _
   rw [run_next root (by cil_kernel_rfl) branch]
   have same : entry.methods = Extracted.program := by cil_kernel_rfl
   simpa only [List.append_nil, same] using congrFun (congrFun (congrFun returning []) value) memory
@@ -86,7 +86,7 @@ theorem inRangeFromCallerMemory (value : W32) (within : value ≤ 100) (memory :
 
 private theorem raising :
     (fun (extra : Program) (v : W32) =>
-      run (entry.methods ++ extra) 63 0 3 [.scalar (.i32 v)] (callerFrame initial) [] initial) =
+      run (entry.methods ++ extra) 63 0 3 [.scalar (.i32 v)] (callerFrame initial) [] initial.enterActivation) =
     (fun _ _ => .error ⟨0, 6, .thrown .argumentOutOfRange⟩) := by cil_kernel_rfl
 #print axioms raising
 
@@ -98,7 +98,7 @@ theorem independentOfResource :
         Extracted.platformDefinitions = true ∧
       (ProgramEntry.range body).initialMemory = .ok memory ∧ ∀ (extra : Program) (value : W32),
         invoke (body.methods ++ extra) 66 0 [.scalar (.i32 value)] memory =
-          if value ≤ 100 then .ok (memory, [.scalar (.i32 value)])
+          if value ≤ 100 then .ok (memory.enterActivation, [.scalar (.i32 value)])
           else .error ⟨0, 6, .thrown .argumentOutOfRange⟩ := by
   refine ⟨package, initial, Extracted.boundPackage_eq, by cil_kernel_rfl, by cil_kernel_rfl, ?_⟩
   intro extra value
@@ -106,7 +106,7 @@ theorem independentOfResource :
   have root := congrFun found extra
   rw [atComparison _ root value initial]
   change run (entry.methods ++ extra) (63 + 1) 0 2 [.scalar (.i32 value)] (callerFrame initial)
-    [.scalar (.i32 100), .scalar (.i32 value)] initial = _
+    [.scalar (.i32 100), .scalar (.i32 value)] initial.enterActivation = _
   rw [run_next root (by cil_kernel_rfl) (congrFun (congrFun comparison value) initial)]
   by_cases within : value ≤ 100
   · simpa only [within, ite_true] using congrFun (congrFun (congrFun returning extra) value) initial
@@ -128,7 +128,7 @@ theorem managedContract :
     ∃ image memory, Extracted.translation_valid.entry .net11WinX64 = some image ∧
       image.initialMemory = .ok memory ∧
       ∀ value : W32, Extracted.translation_valid.invoke .net11WinX64 66 [.scalar (.i32 value)] =
-        some (.ok (if value ≤ 100 then .ok (memory, [.scalar (.i32 value)])
+        some (.ok (if value ≤ 100 then .ok (memory.enterActivation, [.scalar (.i32 value)])
           else .error ⟨0, 6, .thrown .argumentOutOfRange⟩)) := by
   obtain ⟨body, memory, source, _, loaded, runs⟩ := independentOfResource
   have bound := certifiedEntry source
@@ -161,7 +161,7 @@ theorem correctness :
   by_cases within : value ≤ 100
   · simp only [OutcomeContract.atStartup, contract, within, ite_true]
     rw [ite_eq_left within] at actual
-    exact ⟨66, memory, _, actual, Confined.refl _ _, value, rfl, rfl⟩
+    exact ⟨66, memory.enterActivation, _, actual, Confined.enterActivation _ _, value, rfl, rfl⟩
   · simp only [OutcomeContract.atStartup, contract, within, ite_false]
     rw [ite_eq_right within] at actual
     exact RaisesCLR.of_invoke actual rfl

@@ -23,7 +23,7 @@ private def tallyEnvironment : CIL.LayoutEnvironment := {
   rawLayouts := [{
     identity := "Tally", explicit := false, packing := 0, declaredSize := 0
     fields := [⟨.unsigned32, none⟩, ⟨.unsigned32, none⟩] }]
-  layouts := #[⟨layout, 4⟩] }
+  layouts := #[⟨layout, 4, []⟩] }
 
 def tallyCount : CIL.Extraction.FieldRef :=
   { owner := tallyType, index := 0, name := name!"Count",
@@ -65,7 +65,7 @@ def addTwoContract : MethodContract W32 W32 where
 
 theorem addTwo_holds : addTwoContract.Holds program 1 := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory _ ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation _ ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps
 #print axioms addTwo_holds
 
@@ -304,7 +304,7 @@ private def mixedEnvironment : CIL.LayoutEnvironment := {
   rawLayouts := tallyEnvironment.rawLayouts ++ [{
     identity := "Mixed", explicit := false, packing := 0, declaredSize := 0
     fields := [⟨.unsigned8, none⟩, ⟨.signed16, none⟩, ⟨.unsigned32, none⟩, ⟨.aggregate 0, none⟩] }]
-  layouts := tallyEnvironment.layouts.push ⟨mixed, 4⟩ }
+  layouts := tallyEnvironment.layouts.push ⟨mixed, 4, []⟩ }
 
 def mixedFlag : CIL.Extraction.FieldRef :=
   { owner := .aggregate "Mixed" 1, index := 0, name := name!"Flag",
@@ -656,8 +656,9 @@ def stampContract : MethodContract (Reference × W32) Unit where
 theorem stamp_holds : stampContract.Holds stampsProgram 1 := by
   rintro ⟨slot, value⟩ memory writable
   dsimp only [stampContract] at writable
-  obtain ⟨after, wrote, formed, confined, filled⟩ := writable.write_one value
-  refine MethodContract.Holds.intro after () ?_ confined filled
+  have entered : Writable memory.enterActivation slot 4 0 1 := writable
+  obtain ⟨after, wrote, formed, confined, filled⟩ := entered.write_one value
+  refine MethodContract.Holds.intro after () ?_ ((Confined.enterActivation _ memory).trans confined) filled
   cil_checked_steps [step_stind_narrow_of_write .i4 wrote, formed]
 /-- info: 'Tests.LoopDiagnostics.stamp_holds' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1043,7 +1044,7 @@ example (memory : Memory) (value : W32) (wellFormed : memory.WellFormed) : True 
 set_option trace.CIL.step true in
 example : addTwoContract.Holds program 1 := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory _ ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation _ ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps
 
 -- A step taken by hand, outside any LeanCIL tactic, is traced at its tactic block.

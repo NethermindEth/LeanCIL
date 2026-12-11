@@ -27,19 +27,19 @@ def contract : MethodContract (Bool × Bool) ManagedReference where
   results value := [.object value]
   pre _ memory := memory = caller
   footprint _ := []
-  post input initial final value := final = initial ∧ value = reference input.1
+  post input initial final value := final = initial.enterActivation ∧ value = reference input.1
 
 /-- Execution of the selected implementation for every reference and branch of the fixture. -/
 theorem holds (ran : ∀ input, invoke Extracted.program 16 0 (contract.args input) caller =
-    .ok (caller, contract.results (reference input.1))) : contract.Holds Extracted.program 0 := by
+    .ok (caller.enterActivation, contract.results (reference input.1))) : contract.Holds Extracted.program 0 := by
   rintro input _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨16, ran input⟩
-    (Confined.refl [] _) ⟨rfl, rfl⟩
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
 #print axioms holds
 
 /-- Testing an exact Triangle for its subclass can return null on the nonthrowing branch. -/
 theorem refuted (ran : invoke Extracted.program 16 0 (contract.args (true, false)) caller =
-    .ok (caller, [.object .null])) : contract.Refuted Extracted.program 0 := by
+    .ok (caller.enterActivation, [.object .null])) : contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := (true, false)) rfl ran
   rintro ⟨_, result, encoded, _, rfl⟩
   cases encoded

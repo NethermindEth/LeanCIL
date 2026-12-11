@@ -47,7 +47,8 @@ partial class Program
             have positionHeld : WordReader.Position.Holds stored2 wordReader
                 (WordReader.Position.of initial wordReader + 1) :=
                   held1.after_confined framed2 (apart_of_entries rfl)
-              have remainingBefore := (wordReaderRemaining.frame framed1 (apart_of_entries rfl)).2
+              have remainingBefore :=
+                (wordReaderRemaining.frame framed1 (apart_of_entries rfl)).2.trans wordReaderRemainingEntered.2
               dsimp only [Precondition] at assumed
               have next : (WordReader.Position.of initial wordReader + 1).toNat =
                   (WordReader.Position.of initial wordReader).toNat + 1 := by

@@ -715,8 +715,8 @@ internal static partial class ProofOutline
         /// `run` and `postcondition` under `suffix` left open and the returned word found by the run.</summary>
         internal static void Returns(Writer lean, string indent, string suffix)
         {
-            lean.Line($"{indent}refine MethodContract.Holds.intro memory ?output{suffix} ?run{suffix} " +
-                "(Confined.refl _ memory)");
+            lean.Wrapped($"{indent}refine MethodContract.Holds.intro", ["memory.enterActivation",
+                $"?output{suffix}", $"?run{suffix}", "(Confined.enterActivation _ memory)"], "");
             lean.Line($"{indent}  ?postcondition{suffix}");
         }
 
@@ -769,13 +769,13 @@ internal static partial class ProofOutline
         lean.Quiet();
         lean.Doc($"`{stub.Method.Name}`, method {program} of the extraction, as `{caller}` calls it: replace the " +
             "`sorry` of `pre` with what the caller must guarantee, or `True`, and the `sorry` of `post` with what " +
-            "the caller learns of `result`. The helper stores nothing, so `post` keeps the memory.");
+            "the caller learns of `result`. The helper reserves its activation identity and leaves caller storage unchanged.");
         lean.Line($"def {stub.Name}Contract : MethodContract {inputType} {WordType(stub.Result)} where");
         lean.Line($"  args := fun {pattern} => [{arguments}]");
         lean.Line($"  results result := [.scalar ({ScalarConstructor(stub.Result)} result)]");
         lean.Line($"  pre := fun {pattern} memory => sorry");
         lean.Line("  footprint _ := []");
-        lean.Line($"  post := fun {pattern} initial final result => final = initial ∧ sorry");
+        lean.Line($"  post := fun {pattern} initial final result => final = initial.enterActivation ∧ sorry");
         lean.Line();
         lean.Doc($"`{stub.Method.Name}` meets its contract; the proof of `{caller}` uses only the contract.");
         lean.Line($"theorem {stub.Name}_holds : {stub.Name}Contract.Holds Extracted.program {program} := by");

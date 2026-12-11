@@ -12,7 +12,7 @@ def contract : MethodContract W64 W64 where
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post x initial final value := value = x ∧ final = initial
+  post x initial final value := value = x ∧ final = initial.enterActivation
 
 /-- The vector calls of the entry and the intrinsics the runtime table runs for them. -/
 def models : List ModelledCall :=
@@ -26,7 +26,7 @@ theorem checked :
   apply DecodedSummary.of_translation Reference.translation_valid ⟨0, by decide⟩
     Reference.program_method0 (listed := .of_sites [0] (by decide) (by decide) rfl)
   rintro x memory -
-  refine MethodContract.Holds.intro memory x ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms checked
 end SavedSummary

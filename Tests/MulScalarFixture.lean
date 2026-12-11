@@ -19,7 +19,7 @@ private def limbsEnvironment : LayoutEnvironment :=
       fields := List.replicate 4 { type := .unsigned64 } }
   let fields : List FieldLayout :=
     [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩, ⟨24, 8, false⟩]
-  { rawLayouts := [layout], layouts := #[⟨⟨32, fields⟩, 8⟩] }
+  { rawLayouts := [layout], layouts := #[⟨⟨32, fields⟩, 8, []⟩] }
 
 /-- A UInt64 member of the four-word fixture, selected by its metadata field index. -/
 private def limbField (index : Nat) (name : MetadataName) : Extraction.FieldRef :=

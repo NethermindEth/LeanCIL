@@ -10,6 +10,49 @@ on the image; frame labels retain an explicit scope correspondence.
 
 namespace CIL.Safety
 
+/-- The activation label of the frame allocation `identity`, or `none` for other storage. -/
+def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :=
+  match memory.allocations identity with
+  | some allocation => match allocation.kind with
+    | .frame activation => some activation
+    | _ => none
+  | none => none
+
+/-- Every frame allocation carries a label already issued. -/
+def Memory.FrameLabelsBounded (memory : Memory) : Prop :=
+  ∀ identity label, memory.frameLabel identity = some label → label < memory.nextIdentity
+
+/-- An allocation has a frame label exactly when it is a frame allocation with that label. -/
+theorem Memory.frameLabel_eq_some {memory : Memory} {identity label : Nat} :
+    memory.frameLabel identity = some label ↔
+      ∃ allocation, memory.allocations identity = some allocation ∧
+        allocation.kind = .frame label := by
+  unfold Memory.frameLabel
+  cases memory.allocations identity with
+  | none => simp
+  | some allocation => cases kind : allocation.kind <;> simp [kind]
+#print axioms Memory.frameLabel_eq_some
+
+/-- Memory holding no frame allocation bounds its frame labels vacuously. -/
+theorem Memory.FrameLabelsBounded.of_unlabeled {memory : Memory}
+    (unlabeled : ∀ identity allocation, memory.allocations identity = some allocation →
+      ∀ label, allocation.kind ≠ .frame label) : memory.FrameLabelsBounded := by
+  intro identity label found
+  obtain ⟨allocation, present, kind⟩ := Memory.frameLabel_eq_some.mp found
+  exact absurd kind (unlabeled identity allocation present label)
+#print axioms Memory.FrameLabelsBounded.of_unlabeled
+
+/-- Expiring an allocation keeps every frame label. -/
+@[simp] theorem Memory.frameLabel_expire (memory : Memory) (identity other : AllocationId) :
+    (expire memory identity).frameLabel other = memory.frameLabel other := by
+  unfold Memory.frameLabel expire
+  dsimp only
+  by_cases same : other = identity
+  · simp only [same, ite_true]
+    cases memory.allocations identity <;> rfl
+  · simp only [same, ite_false]
+#print axioms Memory.frameLabel_expire
+
 /-- Memory observations agree on the image of an allocation map. -/
 structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat → Prop)
     (source target : Memory) : Prop where
@@ -35,6 +78,12 @@ structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat �
   literalsIssued : ∀ binding ∈ source.literals, binding.2.allocation < mapping.sourceLimit
   pools : target.pools = source.pools.mapIds mapping.image
   poolsIssued : source.pools.Bounded mapping.sourceLimit
+  /-- Corresponding frame allocations carry labels that split mapped identities alike, so a
+      lifetime check comparing a label with an identity agrees. -/
+  frameLabels : ∀ identity, identity < mapping.sourceLimit → ∀ sourceLabel targetLabel,
+    source.frameLabel identity = some sourceLabel →
+    target.frameLabel (mapping.image identity) = some targetLabel →
+    mapping.LabelsOrdered sourceLabel targetLabel
 
 /-- Every string literal the caller binds names an identity already issued. -/
 def Memory.LiteralsBounded (memory : Memory) : Prop :=
@@ -42,10 +91,11 @@ def Memory.LiteralsBounded (memory : Memory) : Prop :=
 
 /-- Identical caller memory is related by the initial identity map. -/
 theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
-    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
+    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity)
+    (labels : memory.FrameLabelsBounded) :
     Memory.Renamed (.identity memory.nextIdentity) scopes memory memory := by
   refine ⟨rfl, rfl, ?_, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_, rfl, rfl, ?_, ?_, literals,
-    (PoolState.mapIds_id memory.pools).symm, pools⟩
+    (PoolState.mapIds_id memory.pools).symm, pools, ?_⟩
   · intro identity _
     change Option.Rel (Allocation.Related scopes) (memory.allocations identity)
       (memory.allocations identity)
@@ -58,6 +108,11 @@ theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
       simp [held, AllocationRenaming.managedReference, AllocationRenaming.reference,
         AllocationRenaming.identity]
   · simp [AllocationRenaming.reference, AllocationRenaming.identity]
+  · intro identity _ sourceLabel targetLabel sourceFound targetFound
+    change memory.frameLabel identity = some targetLabel at targetFound
+    rw [sourceFound] at targetFound
+    cases targetFound
+    exact AllocationRenaming.identity_labelsOrdered (labels identity sourceLabel sourceFound)
 #print axioms Memory.Renamed.refl
 
 /-- Renaming preserves whether an issued rental has already been returned. -/
@@ -162,7 +217,8 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
     Memory.Renamed mapping after source target := by
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
-    related.literals, related.literalsIssued, related.pools, related.poolsIssued⟩
+    related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+    related.frameLabels⟩
   intro identity bound
   have lift : ∀ left right, Option.Rel (Allocation.Related before) left right →
       Option.Rel (Allocation.Related after) left right := by

@@ -94,8 +94,8 @@ ProofTarget countTarget = new(At("Examples/Assembly/bin/Examples.dll"), "Example
     "System.UInt32 Examples.Loops::CountCalls(System.UInt32)");
 var weakened = Changed(Changed(Changed(countCalls, "  post x _ _ v := v = x - 1",
         "  post x _ _ v := x ≠ 0 → v.toNat < x.toNat"),
-    "refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl",
-    "refine MethodContract.Holds.intro m (x - 1) ?_ (Confined.refl _ m) measure_falls"), """
+    "refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl",
+    "refine MethodContract.Holds.intro m.enterActivation (x - 1) ?_ (Confined.enterActivation _ m) measure_falls"), """
         cil_loop_call (summary.holds (.nil _)) x at decrementSite
         -- The frame of the memory before the call is stale once `calledFrame` holds.
         clear frame

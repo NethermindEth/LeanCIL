@@ -7,7 +7,7 @@ import CIL.Safety.SymbolicExecution
 `Examples.Guards.Index(index, length)` calls
 `ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, length)` on `uint` and returns
 `index`. Proved: the guard compares the unsigned values, so an index at or above the length
-raises `ArgumentOutOfRangeException` and a smaller one is returned with memory unchanged, even
+raises `ArgumentOutOfRangeException` and a smaller one is returned with caller storage preserved, even
 when its bit pattern is negative as a signed integer.
 -/
 
@@ -25,7 +25,7 @@ theorem correctness (memory : Memory) (literal : Reference) (index length : CIL.
         memory =
       if length.toNat ≤ index.toNat then
         .error ⟨0, 3, .thrown .argumentOutOfRange⟩
-      else .ok (memory, [.scalar (.i32 index)]) := by
+      else .ok (memory.enterActivation, [.scalar (.i32 index)]) := by
   have outcome : comparisonGuardOutcome .greaterThanOrEqual 32 false (.i32 index)
       (.i32 length) = if length.toNat <= index.toNat then
         .error (.thrown .argumentOutOfRange) else .ok () := by
@@ -33,9 +33,9 @@ theorem correctness (memory : Memory) (literal : Reference) (index length : CIL.
       simp [comparisonGuardOutcome, CIL.guardOperand, CIL.ComparisonGuard.throws, outside]
   by_cases outside : length.toNat ≤ index.toNat
   · simp only [outside, ite_true]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
   · simp only [outside, ite_false]
-    cil_checked_steps [literalObject_of_lookup bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
 
 #print axioms correctness
 
@@ -45,7 +45,7 @@ theorem high_index_returned (memory : Memory) (literal : Reference)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0
         [.scalar (.i32 0x80000000#32), .scalar (.i32 0xFFFFFFFF#32)] memory =
-      .ok (memory, [.scalar (.i32 0x80000000#32)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 0x80000000#32)]) := by
   simpa using correctness memory literal 0x80000000#32 0xFFFFFFFF#32 bound formed
 
 #print axioms high_index_returned

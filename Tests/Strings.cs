@@ -77,19 +77,20 @@ verification.VerifyContractVariant(changedAssembly, "Examples", loadSelector, Pa
       pre expected memory := memory.literals.lookup (text 65536) = some expected ∧
         formObject memory (.address expected) = .ok (.object (.address expected))
       footprint _ := []
-      post expected before after found := after = before ∧ found = expected
+      post expected before after found := after = before.enterActivation ∧ found = expected
     """, """
     theorem correctness : originalLiteral.Holds Extracted.program 0 := by
       intro expected memory ready
       obtain ⟨bound, formed⟩ := ready
-      apply MethodContract.Holds.intro (c := originalLiteral) (input := expected) memory expected ?_
-        (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := originalLiteral) (input := expected) memory.enterActivation expected ?_
+        (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       change ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-        .ok (memory, [.object (.address expected)])
+        .ok (memory.enterActivation, [.object (.address expected)])
       cil_checked_steps [formed]
       have atSite : Extracted.method0.code[4]? = some (.ldstr (text 65536)) := by decide +kernel
       apply Eq.trans (run_next (body := Extracted.method0) rfl atSite (by
-        rw [step_ldstr_eq, literalObject_of_lookup bound, formed]
+        rw [step_ldstr_eq, literalObject_of_lookup (memory := memory.enterActivation) bound,
+          formObject_enterActivation, formed]
         rfl))
       cil_checked_steps [formed]
     """, """

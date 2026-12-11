@@ -38,9 +38,12 @@ def refillContract : MethodContract (Reference × Reference × Nat) where
 /-- `Refill` meets its contract: one `stfld` of the field's slot. -/
 theorem refill_holds : refillContract.Holds Extracted.program refill := by
   rintro ⟨samples, values, length⟩ memory ⟨owned, whole⟩
-  obtain ⟨stored, framed, held⟩ := owned.store_whole whole
-  refine MethodContract.Holds.intro _ [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [stored, whole.valid]
+  have entered := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  have enteredWhole := whole.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨stored, framed, held⟩ := entered.store_whole enteredWhole
+  refine MethodContract.Holds.intro _ [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [stored, enteredWhole.valid, whole.valid]
 
 #print axioms refill_holds
 
@@ -71,25 +74,31 @@ theorem count_holds (holds : refillContract.Holds Extracted.program refill) :
     countContract.Holds Extracted.program countAfterRefill := by
   rintro ⟨samples, other, values, current, length, currentLength⟩ memory
     ⟨readable, held, currentWhole, owned, valuesWhole⟩
-  cil_contract_steps [holds, refillContract, owned, valuesWhole, valuesWhole.valid]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredOwned := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  have currentEntered := currentWhole.after_confined (Confined.enterActivation [] memory)
+  have valuesEntered := valuesWhole.after_confined (Confined.enterActivation [] memory)
+  have permitted : refillContract.pre (other, values, length) memory.enterActivation :=
+    ⟨enteredOwned, valuesEntered⟩
+  cil_contract_steps [holds, refillContract, permitted, valuesEntered.valid, valuesWhole.valid]
     with final results refilling
   have framed := refilling.framed
   have post := refilling.post
   obtain ⟨rfl, refilled⟩ := post
-  obtain ⟨kept, now⟩ := readable.across owned.toReadable.live framed refilled
+  obtain ⟨kept, now⟩ := entered.1.across enteredOwned.toReadable.live framed refilled
   by_cases same : other = samples
   · simp only [same, ite_true] at now ⊢
     obtain ⟨formed, located, loaded⟩ :=
-      kept.facts now (valuesWhole.after_confined framed) (by decide)
-    cil_contract_steps [formed, located, loaded, (valuesWhole.after_confined framed).valid]
+      kept.facts now (valuesEntered.after_confined framed) (by decide)
+    cil_contract_steps [formed, located, loaded, (valuesEntered.after_confined framed).valid]
     subst same
-    refine MethodContract.Holds.returns framed ⟨?_, refilled⟩
+    refine MethodContract.Holds.returns ((Confined.enterActivation _ _).trans framed) ⟨?_, refilled⟩
     simp
-  · simp only [same, ite_false, held] at now ⊢
+  · simp only [same, ite_false, entered.2, held] at now ⊢
     obtain ⟨formed, located, loaded⟩ :=
-      kept.facts now (currentWhole.after_confined framed) (by decide)
-    cil_contract_steps [formed, located, loaded, (currentWhole.after_confined framed).valid]
-    refine MethodContract.Holds.returns framed ⟨?_, refilled⟩
+      kept.facts now (currentEntered.after_confined framed) (by decide)
+    cil_contract_steps [formed, located, loaded, (currentEntered.after_confined framed).valid]
+    refine MethodContract.Holds.returns ((Confined.enterActivation _ _).trans framed) ⟨?_, refilled⟩
     simp [same]
 
 #print axioms count_holds

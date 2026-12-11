@@ -47,7 +47,9 @@ def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
   | .local slot type => (do
       let layout ← layouts[type]?
       match ← method.localKinds[slot]? with
-      | .aggregate size => return size.val == layout.layout.size
+      | .aggregate size => return size.val == layout.layout.size && layout.spans.isEmpty
+      | .structWithSpans size spans =>
+        return size.val == layout.layout.size && spans == layout.spans
       | _ => return false).getD false
   | .parameter slot type => (do
       let layout ← layouts[type]?

@@ -49,15 +49,15 @@ void Prove(string name, string selector, string claim)
 }
 foreach (var name in new[] { "Word", "Half", "Vector", "Mutable" })
     Prove(name, $"UnsafeReferences::{name}(Examples.FourLimbs&)",
-        "CIL.Safety.invoke Extracted.program 4 0 [Tests.reference] memory = .ok (memory, [Tests.reference])");
+        "CIL.Safety.invoke Extracted.program 4 0 [Tests.reference] memory = .ok (memory.enterActivation, [Tests.reference])");
 Prove("Null", "UnsafeReferences::Word(Examples.FourLimbs&)",
-    "CIL.Safety.invoke Extracted.program 4 0 [.reference .null] memory = .ok (memory, [.reference .null])");
+    "CIL.Safety.invoke Extracted.program 4 0 [.reference .null] memory = .ok (memory.enterActivation, [.reference .null])");
 Prove("Pointer", "UnsafeReferences::Pointer(byte*)",
-    "CIL.Safety.invoke Extracted.program 4 0 [Tests.reference] memory = .ok (memory, [Tests.reference])");
+    "CIL.Safety.invoke Extracted.program 4 0 [Tests.reference] memory = .ok (memory.enterActivation, [Tests.reference])");
 Prove("Expired", "UnsafeReferences::Word(Examples.FourLimbs&)",
     "CIL.Safety.invoke Extracted.program 4 0 [Tests.reference] (CIL.Safety.expire memory 0) = .error ⟨0, 0, .memory .expiredLifetime (.address ⟨0, 0⟩) 0⟩");
 Prove("VectorUninitialized", "UnsafeReferences::ReadHalf(Examples.FourLimbs&)",
-    "CIL.Safety.invoke Extracted.program 8 0 [Tests.reference] memory = .ok (memory, [.scalar (.snapshot .vector128 (List.replicate 16 (37, false)))])");
+    "CIL.Safety.invoke Extracted.program 8 0 [Tests.reference] memory = .ok (memory.enterActivation, [.scalar (.snapshot .vector128 (List.replicate 16 (37, false)))])");
 Prove("VectorBounds", "UnsafeReferences::ReadHalf(Examples.FourLimbs&)", """
     CIL.Safety.invoke Extracted.program 8 0 [Tests.reference]
       { memory with
@@ -107,7 +107,7 @@ foreach (var name in new[]
         $".scalar (.{(name == "ByteOffset" ? "i64" : "i32")} {resultBits})";
     Prove(name, selector,
         $"CIL.Safety.invoke Extracted.program 8 0 [.reference (.address ⟨0, 5⟩), {argument}] memory = " +
-        $".ok (memory, [{resultValue}])");
+        $".ok (memory.enterActivation, [{resultValue}])");
 }
 void Boundary(string name, string theorem, string arguments, string result, string initial = "memory")
 {
@@ -122,15 +122,15 @@ void Boundary(string name, string theorem, string arguments, string result, stri
 
         """);
 }
-const string backward = ".ok (memory, [.scalar (.i64 (-3))])";
+const string backward = ".ok (memory.enterActivation, [.scalar (.i64 (-3))])";
 Boundary("ByteOffset", "readonly_difference",
     "[.readOnlyReference (.address ⟨0, 5⟩), .readOnlyReference (.address ⟨0, 2⟩)]", backward);
 Boundary("ByteOffset", "difference_needs_no_authority",
     "[.reference (.address ⟨0, 5⟩), .reference (.address ⟨0, 2⟩)]",
-    ".ok ({ memory with views := [] }, [.scalar (.i64 (-3))])", "{ memory with views := [] }");
+    ".ok ({ memory.enterActivation with views := [] }, [.scalar (.i64 (-3))])", "{ memory with views := [] }");
 Boundary("ByteOffset", "end_pointer_difference",
     "[.reference (.address ⟨0, 32⟩), .reference (.address ⟨0, 0⟩)]",
-    ".ok (memory, [.scalar (.i64 (-32))])");
+    ".ok (memory.enterActivation, [.scalar (.i64 (-32))])");
 Boundary("ByteOffset", "cross_allocation_unsupported",
     "[.reference (.address ⟨0, 5⟩), .reference (.address ⟨1, 2⟩)]",
     ".error ⟨0, 2, .unsupported \"Cross-allocation pointer arithmetic\"⟩",
@@ -140,21 +140,21 @@ Boundary("ByteOffset", "expired_difference",
     "[.reference (.address ⟨0, 5⟩), .reference (.address ⟨0, 2⟩)]",
     ".error ⟨0, 0, .memory .expiredLifetime (.address ⟨0, 5⟩) 0⟩", "CIL.Safety.expire memory 0");
 Boundary("AreSame", "null_equality", "[.reference .null, .reference .null]",
-    ".ok (memory, [.scalar (.i32 1)])");
+    ".ok (memory.enterActivation, [.scalar (.i32 1)])");
 Boundary("AddSigned", "negative_byte_offset", "[.reference (.address ⟨0, 5⟩), .scalar (.i64 (-3))]",
-    ".ok (memory, [.reference (.address ⟨0, 2⟩)])");
+    ".ok (memory.enterActivation, [.reference (.address ⟨0, 2⟩)])");
 Boundary("AddUnsigned", "end_byte_offset", "[.reference (.address ⟨0, 5⟩), .scalar (.i64 27)]",
-    ".ok (memory, [.reference (.address ⟨0, 32⟩)])");
+    ".ok (memory.enterActivation, [.reference (.address ⟨0, 32⟩)])");
 Boundary("AddUnsigned", "outside_byte_offset", "[.reference (.address ⟨0, 5⟩), .scalar (.i64 28)]",
     ".error ⟨0, 2, .memory .invalidReference (.address ⟨0, 5⟩) 0⟩");
 Boundary("Subtract", "negative_subtraction", "[.reference (.address ⟨0, 5⟩), .scalar (.i64 (-3))]",
-    ".ok (memory, [.reference (.address ⟨0, 8⟩)])");
+    ".ok (memory.enterActivation, [.reference (.address ⟨0, 8⟩)])");
 Boundary("SubtractUnsigned", "native_wrapping_subtraction",
     "[.reference (.address ⟨0, 5⟩), .scalar (.i64 18446744073709551615)]",
-    ".ok (memory, [.reference (.address ⟨0, 6⟩)])");
+    ".ok (memory.enterActivation, [.reference (.address ⟨0, 6⟩)])");
 Boundary("SubtractUnsigned", "readonly_subtraction",
     "[.readOnlyReference (.address ⟨0, 5⟩), .scalar (.i64 3)]",
-    ".ok (memory, [.readOnlyReference (.address ⟨0, 2⟩)])");
+    ".ok (memory.enterActivation, [.readOnlyReference (.address ⟨0, 2⟩)])");
 var words = new ulong[4];
 foreach (var (name, offsetType, scalar) in new[]
 {
@@ -172,15 +172,15 @@ foreach (var (name, offsetType, scalar) in new[]
     var expected = Unsafe.ByteOffset(ref words[0], ref result);
     Prove(name, $"UnsafeReferences::{name}(System.UInt64&,{offsetType})",
         $"CIL.Safety.invoke Extracted.program 8 0 [.reference (.address ⟨0, 24⟩), .scalar (.{scalar} 2)] " +
-        $"memory = .ok (memory, [.reference (.address ⟨0, {expected}⟩)])");
+        $"memory = .ok (memory.enterActivation, [.reference (.address ⟨0, {expected}⟩)])");
     Boundary(name, "negative_native_stride", $"[.reference (.address ⟨0, 8⟩), .scalar (.{scalar} (-1))]",
-        ".ok (memory, [.reference (.address ⟨0, 16⟩)])");
+        ".ok (memory.enterActivation, [.reference (.address ⟨0, 16⟩)])");
     Boundary(name, "outside_subtraction", $"[.reference (.address ⟨0, 8⟩), .scalar (.{scalar} 2)]",
         ".error ⟨0, 2, .memory .invalidReference (.address ⟨0, 8⟩) 0⟩");
 }
 Prove("SubtractAggregate", "UnsafeReferences::SubtractAggregate(Examples.FourLimbs&,System.IntPtr)",
     "CIL.Safety.invoke Extracted.program 8 0 [.reference (.address ⟨0, 32⟩), .scalar (.i64 1)] " +
-    "memory = .ok (memory, [.reference (.address ⟨0, 0⟩)])");
+    "memory = .ok (memory.enterActivation, [.reference (.address ⟨0, 0⟩)])");
 ref var wrapped = ref runtime.GetMethod("SubtractElementsUnsigned")!.CreateDelegate<WordOffsetUnsigned>()
     (ref words[1], nuint.MaxValue);
 if (Unsafe.ByteOffset(ref words[1], ref wrapped) != 8)
@@ -188,7 +188,7 @@ if (Unsafe.ByteOffset(ref words[1], ref wrapped) != 8)
 Prove("SubtractVector",
     "UnsafeReferences::SubtractVector(System.Runtime.Intrinsics.Vector128`1<System.UInt64>&,System.UIntPtr)",
     "CIL.Safety.invoke Extracted.program 8 0 [.reference (.address ⟨0, 16⟩), .scalar (.i64 1)] " +
-    "memory = .ok (memory, [.reference (.address ⟨0, 0⟩)])");
+    "memory = .ok (memory.enterActivation, [.reference (.address ⟨0, 0⟩)])");
 foreach (var (name, width) in new[]
 {
     ("AddPointer", 8), ("AddPointerAggregate", 32),
@@ -210,10 +210,10 @@ foreach (var (name, width) in new[]
     }
     Prove(name, $"UnsafeReferences::{name}(byte*,int)",
         $"CIL.Safety.invoke Extracted.program 8 0 [.reference (.address ⟨0, {origin}⟩), " +
-        $".scalar (.i32 1)] memory = .ok (memory, [.reference (.address ⟨0, {expected}⟩)])");
+        $".scalar (.i32 1)] memory = .ok (memory.enterActivation, [.reference (.address ⟨0, {expected}⟩)])");
     Boundary(name, "negative_element_offset",
         $"[.reference (.address ⟨0, {expected}⟩), .scalar (.i32 (-1))]",
-        $".ok (memory, [.reference (.address ⟨0, {origin}⟩)])");
+        $".ok (memory.enterActivation, [.reference (.address ⟨0, {origin}⟩)])");
     Boundary(name, "outside_element_offset", "[Tests.reference, .scalar (.i32 5)]",
         ".error ⟨0, 2, .memory .invalidReference (.address ⟨0, 0⟩) 0⟩");
     Boundary(name, "null_element_offset", "[.reference .null, .scalar (.i32 0)]",

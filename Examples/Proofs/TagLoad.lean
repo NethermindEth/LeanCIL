@@ -34,11 +34,14 @@ theorem correctness (memory : Memory) (tagged tags text : Reference) (length : N
         .ok (final, []) ∧
       Confined [Tagged.Tag.entry tagged] memory final ∧
       Tagged.Tag.Holds final tagged (.address text) := by
-  have loaded := readable.facts held live
-  obtain ⟨stored, framed, holds⟩ := owned.store live
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  have loaded := entered.1.facts (entered.2.trans held) enteredLive
+  have enteredOwned := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  obtain ⟨stored, framed, holds⟩ := enteredOwned.store enteredLive
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨_, ?_, framed, holds⟩
+  refine ⟨_, ?_, (Confined.enterActivation _ _).trans framed, holds⟩
   cil_checked_steps [loaded.1, loaded.2, stored]
 
 #print axioms correctness
@@ -52,8 +55,10 @@ theorem takes_null (memory : Memory) (tagged tags : Reference) (length : Nat)
         [.object (.address tagged), .object (.address tags), .scalar (.i32 index)] memory =
         .ok (final, []) ∧
       Tagged.Tag.Holds final tagged .null := by
-  have loaded := readable.facts_null held
-  obtain ⟨stored, -, holds⟩ := owned.store_formed (value := .null) rfl
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have loaded := entered.1.facts_null (entered.2.trans held)
+  have enteredOwned := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  obtain ⟨stored, -, holds⟩ := enteredOwned.store_formed (value := .null) rfl
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨_, ?_, holds⟩
@@ -68,7 +73,8 @@ theorem index_out_of_range (memory : Memory) (tagged tags : Reference) (length :
     ∃ fuel, invoke Extracted.program fuel take
         [.object (.address tagged), .object (.address tags), .scalar (.i32 index)] memory =
       .error ⟨take, 3, .thrown .indexOutOfRange⟩ := by
-  cil_checked_steps [live.slot_outside outside]
+  cil_checked_steps [
+    (live.after_confined (Confined.enterActivation [] memory)).slot_outside outside]
 
 #print axioms index_out_of_range
 

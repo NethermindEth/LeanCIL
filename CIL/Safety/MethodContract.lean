@@ -56,6 +56,16 @@ theorem Confined.refl (footprint : List (Reference × Nat)) (m : Memory) :
   ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl,
     fun _ _ _ _ => rfl⟩
 
+/-- Issuing a frame identity keeps every byte and permission below the caller's watermark. -/
+theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory : Memory) :
+    Confined footprint memory memory.enterActivation := by
+  have entry := memory.enterActivation_setup
+  exact ⟨entry.fresh.1.next, entry.below.allocations, fun id old offset _ =>
+    entry.below.cells id old offset, fun id old offset => entry.below.permissions id old offset true,
+    fun id old offset _ => entry.below.permissions id old offset false,
+    fun id old offset _ => entry.below.slots id old offset⟩
+#print axioms Confined.enterActivation
+
 theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last : Memory}
     (left : Confined footprint first middle) (right : Confined footprint middle last) :
     Confined footprint first last := by
@@ -1087,34 +1097,8 @@ open Lean Elab Tactic Meta in
 syntax "cil_well_formed_side" : tactic
 
 open Lean Elab Tactic Meta in
-/-- Enters a mixed allocating frame via `invoke_exists_of_mixed_entry`, introducing clean
-    unshadowed local names so subsequent `prepareStepFacts` and user proofs can refer to them. -/
-elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMainContext do
-  let target ← instantiateMVars (← getMainTarget)
-  if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isNone then
-    throwError "Not an invoke goal"
-  let idx := firstUnusedSuffix (← getLCtx)
-    #["frame", "entered", "entrySetup", "entryHomes", "entryBelow", "entryFormed"]
-  let frameId := mkIdent (suffixedName idx "frame")
-  let enteredId := mkIdent (suffixedName idx "entered")
-  let setupId := mkIdent (suffixedName idx "entrySetup")
-  let homesId := mkIdent (suffixedName idx "entryHomes")
-  let belowId := mkIdent (suffixedName idx "entryBelow")
-  let formedId := mkIdent (suffixedName idx "entryFormed")
-  evalTactic (← `(tactic|
-    cil_strict refine CIL.Safety.invoke_exists_of_mixed_entry
-      (by cil_lookup [$[$facts:term],*])
-      (by cil_checked_side [$[$facts:term],*])
-      (by cil_well_formed_side)
-      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
-      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
-        $[$facts:term],*]; try decide)
-      (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
-      (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
-      (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
-  -- Carry `StaticWorldValid` hypotheses (including fields of consumer `Prop` structures such as
-  -- `CallingConditions`) across the newly entered frame. `ValidCall` facts are carried via
-  -- `entryBelow` + `entryFormed` (and on demand via `ValidCall.after_enterFrame`).
+/-- Carry well-formedness and static field bindings from the caller through its entry equation. -/
+private def carryEntryFacts (setupId : Ident) (exposeFormed : Bool) : TacticM Unit :=
   withMainContext do
     let some setupDecl := (← getLCtx).findFromUserName? setupId.getId | return
     let setupType := (← instantiateMVars setupDecl.type).consumeMData
@@ -1150,10 +1134,14 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
           unless subType.isForall do
             recordCallerFact (← mkFreshUserName `entryWorld) subProof subType
     let callerWorlds ← callerWorldsRef.get
-    if callerWorlds.isEmpty then return
     let some (fnName, formedSrc) ← callerFormedSourceRef.get | return
     let callerFormed ← if fnName.isAnonymous then pure formedSrc
       else mkAppM fnName #[formedSrc]
+    if exposeFormed then
+      let proof ← mkAppOptM ``enterFrame_preserves_wellFormed
+        #[none, none, none, none, none, some callerFormed, some setupDecl.toExpr]
+      replaceMainGoal [(← addFact (← getMainGoal) (← mkFreshUserName `entryFormed)
+        (← inferType proof) proof).2]
     for (wName, descriptors, wProof) in callerWorlds do
       let saved ← saveState
       try
@@ -1165,6 +1153,121 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       catch _ => saved.restore
 
 open Lean Elab Tactic Meta in
+/-- Enters a mixed allocating frame via `invoke_exists_of_mixed_entry`, introducing clean
+    unshadowed local names so subsequent `prepareStepFacts` and user proofs can refer to them. -/
+elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  if (target.find? (·.isConstOf ``CIL.Safety.invoke)).isNone then
+    throwError "Not an invoke goal"
+  let idx := firstUnusedSuffix (← getLCtx)
+    #["frame", "entered", "entrySetup", "entryHomes", "entryBelow", "entryFormed"]
+  let frameId := mkIdent (suffixedName idx "frame")
+  let enteredId := mkIdent (suffixedName idx "entered")
+  let setupId := mkIdent (suffixedName idx "entrySetup")
+  let homesId := mkIdent (suffixedName idx "entryHomes")
+  let belowId := mkIdent (suffixedName idx "entryBelow")
+  let formedId := mkIdent (suffixedName idx "entryFormed")
+  evalTactic (← `(tactic|
+    cil_strict refine CIL.Safety.invoke_exists_of_mixed_entry
+      (by cil_lookup [$[$facts:term],*])
+      (by cil_checked_side [$[$facts:term],*])
+      (by cil_well_formed_side)
+      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
+      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
+        $[$facts:term],*]; try decide)
+      (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
+      (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
+      (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
+  carryEntryFacts setupId false
+
+/-- Entry supplies the preserved caller memory and entry lifts without copying an unfolded
+    method body into the continuation context. -/
+private theorem invoke_with_entry_facts {program : CIL.Program} {method : Nat} {body : CIL.Method}
+    {args : List Value} {frame : Frame} {memory entered : Memory}
+    {post : Memory → List Value → Prop} (found : program[method]? = some body)
+    (checked : args.mapM (checkedValue memory) = .ok args)
+    (setup : enterFrame body args memory = .ok (frame, entered))
+    (executed : Confined [] memory entered →
+      MemoryBelow memory.nextIdentity memory entered →
+      (memory.WellFormed → entered.WellFormed) →
+      (∀ descriptors, memory.WellFormed → StaticWorldValid descriptors memory →
+        StaticWorldValid descriptors entered) →
+      ∃ fuel result returned,
+        run program fuel method 0 args frame [] entered = .ok (result, returned) ∧
+          post result returned) :
+    ∃ fuel result returned,
+      invoke program fuel method args memory = .ok (result, returned) ∧ post result returned :=
+  invoke_exists_of_run found checked setup
+    (executed
+      (Confined.of_memoryBelow (enterFrame_preserves_caller_memory _ _ _ _ _ setup)
+        (enterFrame_fresh _ _ _ _ _ setup).1.next)
+      (enterFrame_preserves_caller_memory _ _ _ _ _ setup)
+      (fun formed => enterFrame_preserves_wellFormed _ _ _ _ _ formed setup)
+      (fun descriptors formed world =>
+        enterFrame_preserves_static_world descriptors _ _ _ _ _ formed world setup))
+#print axioms invoke_with_entry_facts
+
+open Lean Elab Tactic Meta in
+/-- Carry caller well-formedness and static field bindings through the lightweight entry lifts
+    introduced by `invoke_with_entry_facts`, then drop the temporary lift hypotheses. -/
+private def carryEntryLifts (belowId formedLiftId worldLiftId : Ident) : TacticM Unit :=
+  withMainContext do
+    let lctx ← getLCtx
+    let some belowDecl := lctx.findFromUserName? belowId.getId | return
+    let some formedLiftDecl := lctx.findFromUserName? formedLiftId.getId | return
+    let some worldLiftDecl := lctx.findFromUserName? worldLiftId.getId | return
+    let belowType := (← instantiateMVars belowDecl.type).consumeMData
+    let some #[_, callerMem, _] := argumentsOf? belowType ``MemoryBelow 3 | return
+    let env ← getEnv
+    let callerWorldsRef ← IO.mkRef (#[] : Array (Name × Expr × Expr))
+    let callerFormedSourceRef ← IO.mkRef (none : Option (Name × Expr))
+    let recordCallerFact (name : Name) (proof dt : Expr) : MetaM Unit := do
+      if let some #[descriptors, m] := argumentsOf? dt ``StaticWorldValid 2 then
+        if ← withNewMCtxDepth (isDefEq m callerMem) then
+          callerWorldsRef.modify (·.push (name, descriptors, proof))
+      if (← callerFormedSourceRef.get).isNone then
+        if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (.anonymous, proof))
+        else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (`CIL.Safety.ValidCall.wellFormed, proof))
+        else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
+          if ← withNewMCtxDepth (isDefEq m callerMem) then
+            callerFormedSourceRef.set (some (`CIL.Safety.EntryMemory.wellFormed, proof))
+    for decl? in lctx.decls.toArray do
+      let some decl := decl? | continue
+      if decl.isImplementationDetail || decl.fvarId == belowDecl.fvarId ||
+          decl.fvarId == formedLiftDecl.fvarId || decl.fvarId == worldLiftDecl.fvarId then continue
+      let dt := (← instantiateMVars decl.type).consumeMData
+      recordCallerFact decl.userName decl.toExpr dt
+      let entryTargets := #[``StaticWorldValid, ``Memory.WellFormed,
+        `CIL.Safety.ValidCall, `CIL.Safety.EntryMemory]
+      if propTypeMayHaveHead env dt entryTargets then
+        for (_, subProof, subType) in ← extractByHeadFromProof decl.toExpr dt entryTargets do
+          unless subType.isForall do
+            recordCallerFact (← mkFreshUserName `entryWorld) subProof subType
+    let callerWorlds ← callerWorldsRef.get
+    if let some (fnName, formedSrc) ← callerFormedSourceRef.get then
+      let callerFormed ← if fnName.isAnonymous then pure formedSrc
+        else mkAppM fnName #[formedSrc]
+      let formedPrf := mkApp formedLiftDecl.toExpr callerFormed
+      let formedTy ← instantiateMVars (← inferType formedPrf)
+      replaceMainGoal [(← addFact (← getMainGoal) (← mkFreshUserName `entryFormed)
+        formedTy formedPrf).2]
+      for (wName, descriptors, wProof) in callerWorlds do
+        let saved ← saveState
+        try
+          let proof := mkApp3 worldLiftDecl.toExpr descriptors callerFormed wProof
+          let proofType ← instantiateMVars (← inferType proof)
+          replaceMainGoal [(← addFact (← getMainGoal) wName proofType proof).2]
+        catch _ => saved.restore
+    let mut g ← getMainGoal
+    g ← g.tryClear worldLiftDecl.fvarId
+    g ← g.tryClear formedLiftDecl.fvarId
+    replaceMainGoal [g]
+
+open Lean Elab Tactic Meta in
 /-- Enters a method invocation frame when the goal is not already a `run` goal, trying
     non-allocating entry first and falling back to mixed allocating entry. -/
 elab "cil_contract_prepare_entry" "[" facts:term,* "]" : tactic => withMainContext do
@@ -1172,14 +1275,38 @@ elab "cil_contract_prepare_entry" "[" facts:term,* "]" : tactic => withMainConte
   if (target.find? (·.isConstOf ``CIL.Safety.run)).isSome &&
       (target.find? (·.isConstOf ``CIL.Safety.invoke)).isNone then
     return
+  let env ← getEnv
+  let mut needsEvidence := false
+  for declaration in ← getLCtx do
+    unless declaration.isImplementationDetail do
+      if propTypeMayHaveHead env declaration.type
+          #[`CIL.Safety.ValidCall, ``StaticWorldValid, ``Memory.WellFormed] then
+        needsEvidence := true
+        break
+  unless needsEvidence do
+    evalTactic (← `(tactic|
+      try (first
+        | (cil_strict refine CIL.Safety.invoke_exists_of_run
+             (by cil_lookup [$[$facts:term],*])
+             (by cil_checked_side [$[$facts:term],*])
+             (by cil_enter_setup [$[$facts:term],*]) ?_
+           try cil_normalize_frame)
+        | cil_contract_prepare_allocating [$[$facts:term],*])))
+    return
+  let confinedId := mkIdent (← mkFreshUserName `entryConfined)
+  let belowId := mkIdent (← mkFreshUserName `entryBelow)
+  let formedLiftId := mkIdent (← mkFreshUserName `entryFormedLift)
+  let worldLiftId := mkIdent (← mkFreshUserName `entryWorldLift)
   evalTactic (← `(tactic|
     try (first
-      | (cil_strict refine CIL.Safety.invoke_exists_of_run
+      | (cil_strict refine invoke_with_entry_facts
            (by cil_lookup [$[$facts:term],*])
            (by cil_checked_side [$[$facts:term],*])
-           (by cil_enter_setup [$[$facts:term],*]) ?_
+           (by cil_enter_setup [$[$facts:term],*])
+           (fun $confinedId $belowId $formedLiftId $worldLiftId => ?_)
          try cil_normalize_frame)
       | cil_contract_prepare_allocating [$[$facts:term],*])))
+  carryEntryLifts belowId formedLiftId worldLiftId
 
 open Lean Meta in
 /-- Extract the active `run` term at the head of a `WP` or existential execution goal in O(1),
@@ -7531,9 +7658,19 @@ private def reprepareAfterMixedEntry (initialNumIndices : Nat) (facts prepared :
   let mut sawHomes := false
   for decl in lctx do
     if decl.index ≥ initialNumIndices && !decl.isImplementationDetail then
-      if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
+      let type := (← instantiateMVars decl.type).consumeMData
+      if type.isAppOfArity ``WritableHomes 4 then
         sawHomes := true
         break
+      if type.isAppOfArity ``MemoryBelow 3 then
+        let env ← getEnv
+        for evidence in lctx do
+          let head := evidence.type.consumeMData.getAppFn
+          if head.isConstOf `CIL.Safety.ValidCall ||
+              (head.isConst && (findStructFieldByHead? env head.constName!
+                `CIL.Safety.ValidCall).isSome) then
+            sawHomes := true
+            break
   if sawHomes then prepareStepFacts facts else return prepared
 
 open Lean Elab Tactic Meta in
@@ -9071,6 +9208,62 @@ private def unfoldInvokeContractsIfNeeded : TacticM Unit := withMainContext do
     evalTactic (← `(tactic| cil_unfold_contracts))
 
 open Lean Elab Tactic Meta in
+/-- Derive lightweight argument `form` facts for an `invoke` goal's `checkedValue` side condition
+    without running full `prepareStepFacts` before frame entry. -/
+def prepareEntryCheckedFacts (facts : Array Term) : TacticM (Array Term) := withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  let some invApp := target.find? (·.isAppOfArity ``CIL.Safety.invoke 5) | return facts
+  let argsList := invApp.getArg! 3
+  let memory := invApp.getArg! 4
+  let (argItems, _) ← peelListPrefix argsList
+  let mut out := facts
+  let mut seenRefs : Array Expr := #[]
+  for arg in argItems do
+    let a := (← whnfR arg).consumeMData
+    let ref? : Option Expr ← do
+      if let some #[mr] := argumentsOf? a ``Value.reference 1 then
+        match argumentsOf? (← whnfR mr).consumeMData ``ManagedReference.address 1 with
+        | some #[r] => pure (some r)
+        | _ => pure none
+      else if let some #[mr] := argumentsOf? a ``Value.readOnlyReference 1 then
+        match argumentsOf? (← whnfR mr).consumeMData ``ManagedReference.address 1 with
+        | some #[r] => pure (some r)
+        | _ => pure none
+      else pure none
+    if let some r := ref? then
+      if !(seenRefs.any (· == r)) then
+        seenRefs := seenRefs.push r
+        if let some formPrf ← deriveFormFromContext memory r then
+          let nm ← mkFreshUserName `entryArgForm
+          let (_, g) ← (← (← getMainGoal).assert nm (← inferType formPrf) formPrf).intro1P
+          replaceMainGoal [g]
+          out := out.push (mkIdent nm)
+  return out
+
+open Lean Elab Tactic Meta in
+/-- Enter an `invoke` goal before running `prepareStepFacts` once at the post-entry memory,
+    falling back to pre-entry `prepareStepFacts` only when entry itself needs richer evidence. -/
+private def prepareContractWalk (facts : Array Term) : TacticM (Array Term) := do
+  let isInvoke ← withMainContext do
+    return activeInvokeGoal (← instantiateMVars (← getMainTarget))
+  if !isInvoke then
+    let prepared ← prepareStepFacts facts
+    withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+    return prepared
+  let saved ← saveState
+  let entryFacts ← prepareEntryCheckedFacts facts
+  withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$entryFacts:term],*]))
+  let stillInvoke ← withMainContext do
+    return activeInvokeGoal (← instantiateMVars (← getMainTarget))
+  if stillInvoke then
+    saved.restore
+    let initialNumIndices ← withMainContext do return (← getLCtx).numIndices
+    let prepared ← prepareStepFacts facts
+    withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
+    return ← reprepareAfterMixedEntry initialNumIndices facts prepared
+  prepareStepFacts facts
+
+open Lean Elab Tactic Meta in
 /-- Execute `cil_contract_steps` on the focused goal: prepare facts, take at least one step,
     then repeat depth-first across resulting subgoals, exposing `lastCall` and `walkBelow` on
     remaining goals. -/
@@ -9079,9 +9272,7 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
   unfoldInvokeContractsIfNeeded
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
-  let prepared ← prepareStepFacts facts
-  withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-  let prepared ← reprepareAfterMixedEntry initialNumIndices facts prepared
+  let prepared ← prepareContractWalk facts
   let stepOnce : TacticM Unit :=
     cilContractStepNormalized prepared (rewritePurePost := rewritePurePost)
   try
@@ -9129,9 +9320,7 @@ elab_rules : tactic
     unfoldInvokeContractsIfNeeded
     let (initialNumIndices, initialMem?) ← withMainContext do
       return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
-    let prepared ← prepareStepFacts facts.getElems
-    withMainContext <| evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-    let prepared ← reprepareAfterMixedEntry initialNumIndices facts.getElems prepared
+    let prepared ← prepareContractWalk facts.getElems
     let next ← `(tactic| cil_contract_step_normalized [$[$prepared:term],*])
     withNormalRun do
       for _ in [:count.getNat] do
@@ -9146,14 +9335,17 @@ elab_rules : tactic
     unfoldInvokeContractsIfNeeded
     let (initialNumIndices, initialMem?) ← withMainContext do
       return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
-    let prepared ← prepareStepFacts facts.getElems
     let (direct, finish) ← cilContractContinuation continuation
-    withMainContext <| evalTactic (← `(tactic| (first
-      | (cil_strict exact $direct)
-      | (
-        cil_contract_prepare [$[$prepared:term],*]))))
-    unless (← getGoals).isEmpty do
-      let prepared ← reprepareAfterMixedEntry initialNumIndices facts.getElems prepared
+    let closedDirect ← withMainContext do
+      let saved ← saveState
+      try
+        evalTactic (← `(tactic| cil_strict exact $direct))
+        return true
+      catch _ =>
+        saved.restore
+        return false
+    unless closedDirect do
+      let prepared ← prepareContractWalk facts.getElems
       withMainContext <| evalTactic (← `(tactic| (
         cil_normal_run
           repeat first

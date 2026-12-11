@@ -47,7 +47,7 @@ structure RawArguments where
   deriving DecidableEq, Repr
 
 /-- The frame slot kind for a storage type; small integers keep their narrowing and a
-    struct takes its computed size, which must be below 2^64. -/
+    struct takes its computed size, which must be below 2^64, with its span fields. -/
 def storageKind (layouts : Array ComputedLayout) : StorageType → Option LocalKind
   | .reference => some .reference
   | .array element => some (.array element)
@@ -75,10 +75,13 @@ def storageKind (layouts : Array ComputedLayout) : StorageType → Option LocalK
   | .field .unsigned16 | .field .character => some (.narrow .unsigned16)
   | .field .signed32 | .field .unsigned32 => some .word32
   | .field .signed64 | .field .unsigned64 | .field .nativeInt | .field .nativeUInt => some .word64
+  -- A span local has span storage; the field tag only describes a struct member.
+  | .field (.span ..) => none
   | .field (.aggregate index) => do
     let layout ← layouts[index]?
     if bounded : layout.layout.size < 2^64 then
-      return .aggregate ⟨layout.layout.size, bounded⟩
+      return if layout.spans.isEmpty then .aggregate ⟨layout.layout.size, bounded⟩
+        else .structWithSpans ⟨layout.layout.size, bounded⟩ layout.spans
     else none
 
 /-- A live store or address operation requires a home for its argument. -/

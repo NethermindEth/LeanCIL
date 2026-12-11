@@ -545,7 +545,8 @@ theorem rva512_getter_contract_default_maxRecDepth :
     (lookup512Contract [rva512Descriptor]).Holds [rva512SpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
 #print axioms rva512_getter_contract_default_maxRecDepth
@@ -626,7 +627,8 @@ theorem rva512_scalar_let_getter_contract_default_maxRecDepth :
       [rva512ScalarLetSpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
 #print axioms rva512_scalar_let_getter_contract_default_maxRecDepth
@@ -1362,7 +1364,8 @@ theorem rva512_getter_matches_named_table_without_decide :
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
   guard_hyp staticRead :ₐ read staticMemory staticRef 512 1 = .ok namedTable512
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, read_slice_bytes_zero staticFormed staticRead 1 (by decide) (by decide),
     staticRead, staticWorld⟩
 
@@ -3331,9 +3334,9 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
     (caller : Memory) (x y : CIL.W64)
     (hStep : ∀ fuel,
       run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller =
+        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
       run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller) :
+        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation) :
     WP (Execution (fun fuel => invoke [emptyFrameHelperMethod] fuel 0
       [.scalar (.i64 x), .scalar (.i64 y)] caller))
       (fun result => result.2 = [.scalar (.i64 (x + y))]) := by
@@ -3342,11 +3345,11 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
   -- Syntactic `rw` succeeds ONLY because `locals` is `[]`, not `List.map Prod.snd []`.
   rw [show (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation = .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) ↔
       (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation = .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) by
     exact Iff.rfl]
   have _ := hStep
@@ -4819,9 +4822,11 @@ private def wordTransformContract :
 theorem cil_contract_returns_using_bridges_word_and_consumer_defs :
     wordTransformContract.Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
 
 #print axioms cil_contract_returns_using_bridges_word_and_consumer_defs
@@ -4845,9 +4850,11 @@ theorem cil_contract_returns_using_leaves_branching_conjunct
           .ok (numberBytes (consumerMask ((wordView p.1).word before 0)).toNat 8) ∧
         (if flag then True else True))).Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
   cases flag <;> trivial
 
@@ -5265,7 +5272,7 @@ theorem avx512_ternaryLogic_arbitrary_immediate_steps
     WP (Execution (fun fuel => invoke [avx512TernaryLogic165Method] fuel 0
       [.scalar (.v256 a), .scalar (.v256 b), .scalar (.v256 c)] caller))
       (fun result =>
-        result.1 = caller ∧
+        result.1 = caller.enterActivation ∧
         result.2 = [.scalar (.v256 (CIL.Vector.ternaryLogic a b c 165))]) := by
   have found : ([avx512TernaryLogic165Method] : CIL.Program)[0]? =
     some avx512TernaryLogic165Method := rfl

@@ -43,7 +43,7 @@ theorem reads_four_words (memory : Memory) (left right output : Reference)
     WP (Execution (fun fuel => invoke [reader] fuel 0
       [.reference (.address left), .reference (.address right),
         .reference (.address output)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (
+      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (
         ((words left).word memory 0 + (words right).word memory 0) +
         ((words left).word memory 8 + (words right).word memory 8) +
         ((words left).word memory 16 + (words right).word memory 16) +
@@ -58,7 +58,7 @@ theorem overlapping_read (memory : Memory) (left right : Reference)
     (call : ValidCall memory [words left, words right] [words left]) :
     WP (Execution (fun fuel => invoke [reader] fuel 0
       [.reference (.address left), .reference (.address right), .reference (.address left)] memory))
-      (fun (final, _) => final = memory) :=
+      (fun (final, _) => final = memory.enterActivation) :=
   (reads_four_words memory left right left call).consequence (fun _ result => result.1)
 
 #print axioms overlapping_read
@@ -190,7 +190,7 @@ def arithmetic (subtract : Bool) : MethodContract (CIL.W64 × CIL.W64) CIL.W64 w
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post input initial final value := final = initial ∧
+  post input initial final value := final = initial.enterActivation ∧
     value = if subtract then input.1 - input.2 else input.1 + input.2
 
 /-- Each helper contract is proved against its instructions in the actual program. -/
@@ -199,7 +199,7 @@ theorem helper_checked (subtract : Bool) {program : CIL.Program} {callee : Nat}
     (arithmetic subtract).Holds program callee := by
   intro input memory _
   cases subtract <;> cil_contract_steps [found, helper, arithmetic]
-  all_goals exact ⟨Confined.refl [] memory, _, rfl, rfl, rfl⟩
+  all_goals exact ⟨Confined.enterActivation [] memory, _, rfl, rfl, rfl⟩
 
 #print axioms helper_checked
 
@@ -256,7 +256,7 @@ def viewResult (value : CIL.Value) : MethodContract Reference Unit where
   results _ := [.scalar value]
   pre input memory := ValidCall memory [words input] []
   footprint _ := []
-  post _ initial final _ := final = initial
+  post _ initial final _ := final = initial.enterActivation
 
 /-- The result helper keeps the argument's exact scalar or aggregate encoding. -/
 @[cil_code] def resultHelper : CIL.Method :=
@@ -278,7 +278,8 @@ theorem forwards_view_result (value : CIL.Value) (narrow : Option CIL.NarrowKind
     (numeric : numericValue value = true)
     (known : value.hasUnspecified = false)
     (unchanged : ReturnsUnchanged narrow [.scalar value]) :
-    ((viewResult value).withArgs (viewResult value).args).Holds
+    ((viewResult value).withArgs (viewResult value).args
+      (fun _ initial final _ => final = initial.enterActivation.enterActivation)).Holds
       [resultWrapper narrow, resultHelper] 0 := by
   have helperHolds : (viewResult value).Holds [resultWrapper narrow, resultHelper] 1 := by
     intro input memory call
@@ -290,12 +291,12 @@ theorem forwards_view_result (value : CIL.Value) (narrow : Option CIL.NarrowKind
     apply WP.enter (body := resultHelper) rfl
       (by simp [viewResult, checkedValue, formValue, checkedAt, numeric, formed,
         Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]) rfl
-    apply WP.step rfl rfl (step_load_unchanged rfl (valid memory) (.plain rfl))
+    apply WP.step rfl rfl (step_load_unchanged rfl (valid memory.enterActivation) (.plain rfl))
     apply WP.returned rfl rfl
       (step_return_unchanged (narrow := none) rfl rfl
         (by simpa [Value.hasUnspecified] using known)
         (by simp [valid] <;> rfl) trivial) (by simp [valid] <;> rfl)
-    exact ⟨Confined.refl [] memory, (), rfl, rfl⟩
+    exact ⟨Confined.enterActivation [] memory, (), rfl, rfl⟩
   exact helperHolds.forward (loads := [0, 1]) (narrow := narrow)
     rfl rfl ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       by cases narrow with | none => rfl | some kind => cases kind <;> rfl⟩ (fun _ => rfl)
@@ -304,12 +305,18 @@ theorem forwards_view_result (value : CIL.Value) (narrow : Option CIL.NarrowKind
     (fun _ _ _ => by simpa only [viewResult, List.any_cons, List.any_nil,
       Value.hasUnspecified, Bool.false_or, Bool.or_false] using known)
     (fun _ _ _ _ _ => unchanged)
+    (fun _ memory call => ⟨memory.enterActivation_setup.wellFormed call.wellFormed,
+      fun input member => by
+        obtain ⟨bytes, read⟩ := call.readable input member
+        exact ⟨bytes, (read_enterActivation _ _ _ _).trans read⟩, call.writable⟩)
+    (fun _ _ _ _ _ post => post)
 
 #print axioms forwards_view_result
 
 /-- A read-only word result uses the shared forwarding proof and preserves caller memory. -/
 theorem readonly_view_forward :
-    ((viewResult (.i64 7)).withArgs (viewResult (.i64 7)).args).Holds
+    ((viewResult (.i64 7)).withArgs (viewResult (.i64 7)).args
+      (fun _ initial final _ => final = initial.enterActivation.enterActivation)).Holds
       [resultWrapper none, resultHelper] 0 :=
   forwards_view_result (.i64 7) none rfl rfl trivial
 
@@ -317,7 +324,8 @@ theorem readonly_view_forward :
 
 /-- A reporting flag remains unchanged by the wrapper's narrowed return. -/
 theorem flag_view_forward :
-    ((viewResult (.i32 1)).withArgs (viewResult (.i32 1)).args).Holds
+    ((viewResult (.i32 1)).withArgs (viewResult (.i32 1)).args
+      (fun _ initial final _ => final = initial.enterActivation.enterActivation)).Holds
       [resultWrapper (some .unsigned8), resultHelper] 0 :=
   forwards_view_result (.i32 1) (some .unsigned8) rfl rfl ⟨1, rfl, rfl⟩
 
@@ -325,7 +333,8 @@ theorem flag_view_forward :
 
 /-- An aggregate result retains its complete byte list through the same forwarding rule. -/
 theorem aggregate_view_forward (bytes : List (BitVec 8)) :
-    ((viewResult (.aggregate bytes)).withArgs (viewResult (.aggregate bytes)).args).Holds
+    ((viewResult (.aggregate bytes)).withArgs (viewResult (.aggregate bytes)).args
+      (fun _ initial final _ => final = initial.enterActivation.enterActivation)).Holds
       [resultWrapper none, resultHelper] 0 :=
   forwards_view_result (.aggregate bytes) none rfl rfl trivial
 

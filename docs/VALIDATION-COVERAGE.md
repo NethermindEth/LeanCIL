@@ -485,6 +485,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   at entry, return, `stloc` and `stobj`, and shows that `ScalarFlowValid` refuses an address at a
   by-value span parameter for every certificate. The first runs in the `evidence` suite and the
   second in the `core` suite.
+- `Tests/SpanFields.lean` stores a view in a span field of a byref-like struct, replaces it, reads it through `ldflda` and `ldfld`, faults on an unassigned field, keeps a `stackalloc` buffer in a struct of the same frame and refuses, at the callee's `stfld`, a callee buffer stored in its caller's struct. `Tests/Blockers.cs` admits a struct built in place, checks its reserved span field in the extracted layout, and refuses each closed generic owner copied as a `newobj` temporary. The first runs in the `core` suite and the second in the `blockers` suite.
 - `Tests/ReadOnlyArrayReferences.cs` inserts `readonly.` prefixes into compiled fixtures,
   checks returned and locally stored references, and proves that caller stores fail despite
   writable backing memory. It rejects a raw body with the prefix removed, whose bytes body decoding

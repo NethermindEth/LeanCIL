@@ -16,7 +16,7 @@ theorem correctness (memory : CIL.Safety.Memory) (account : CIL.Safety.ManagedRe
     (located : CIL.Safety.objectFieldAddress memory account accountType 0 = .ok field)
     (loaded : CIL.Safety.loadValue memory (.address field) 8 = .ok (.i64 balance)) :
     ∃ fuel, CIL.Safety.invoke Extracted.program fuel 0 [.object account] memory =
-      .ok (memory, [.scalar (.i64 balance)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 balance)]) := by
   cil_checked_steps [formed, located, loaded, accountType]
 
 #print axioms correctness

@@ -12,7 +12,7 @@ namespace CIL.Safety
 
 /-- All references held in a local slot belong to the allocated identity prefix. -/
 def LocalSlot.Below (limit : Nat) : LocalSlot → Prop
-  | .bytes _ reference => reference.allocation < limit
+  | .bytes _ reference | .structWithSpans _ _ reference => reference.allocation < limit
   | .root reference | .object reference => ∀ address ∈ reference, address.Below limit
   | .readOnlyRoot address => address.Below limit
   | .opaque128 _ | .methodPointer .. | .methodTable .. => True
@@ -28,7 +28,7 @@ theorem LocalSlot.Below.mono {before after : Nat} (growth : before ≤ after) (s
     | null => trivial
     | address reference => exact Nat.lt_of_lt_of_le bound growth
   cases slot with
-  | bytes kind address => exact Nat.lt_of_lt_of_le bound growth
+  | bytes _ address | structWithSpans _ _ address => exact Nat.lt_of_lt_of_le bound growth
   | opaque128 _ | methodPointer _ _ | methodTable _ _ => trivial
   | root address | object address => exact fun value member => reference value (bound value member)
   | readOnlyRoot address => exact reference address bound
@@ -41,6 +41,8 @@ namespace AllocationRenaming
 /-- Retained slot metadata and scalar contents stay exact; backing identities are mapped. -/
 def localSlot (mapping : AllocationRenaming) : LocalSlot → LocalSlot
   | .bytes kind reference => .bytes kind (mapping.reference reference)
+  | .structWithSpans size spans reference =>
+    .structWithSpans size spans (mapping.reference reference)
   | .root reference => .root (reference.map mapping.managedReference)
   | .object reference => .object (reference.map mapping.managedReference)
   | .readOnlyRoot address => .readOnlyRoot (mapping.managedReference address)
@@ -57,6 +59,8 @@ theorem Extends.localSlot {earlier later : AllocationRenaming}
   cases slot with
   | bytes kind reference =>
     exact congrArg (LocalSlot.bytes kind) (extension.reference reference bound)
+  | structWithSpans size spans reference =>
+    exact congrArg (LocalSlot.structWithSpans size spans) (extension.reference reference bound)
   | opaque128 _ | methodPointer _ _ | methodTable _ _ => rfl
   | readOnlyRoot reference =>
     exact congrArg LocalSlot.readOnlyRoot (extension.managedReference reference bound)
@@ -91,7 +95,7 @@ theorem localSlot_below (mapping : AllocationRenaming) (slot : LocalSlot)
     (bound : slot.Below mapping.sourceLimit) :
     (mapping.localSlot slot).Below mapping.targetLimit := by
   cases slot with
-  | bytes kind reference => exact mapping.bounded _ bound
+  | bytes _ reference | structWithSpans _ _ reference => exact mapping.bounded _ bound
   | opaque128 _ | methodPointer _ _ | methodTable _ _ => trivial
   | readOnlyRoot reference => exact mapping.managedReference_below reference bound
   | root reference | object reference =>

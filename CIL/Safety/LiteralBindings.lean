@@ -31,6 +31,9 @@ theorem InstructionEffect.literals {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
+  | spanField success =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok success
+    rfl
 #print axioms InstructionEffect.literals
 
 /-- Resolving a static reference may allocate and bind a static, never a literal. -/

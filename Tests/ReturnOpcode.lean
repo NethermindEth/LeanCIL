@@ -110,7 +110,7 @@ private def pairLayouts : List Extraction.RawLayout := [
 
 /-- The layout environment an extraction records for `pairLayouts`. -/
 private def pairEnvironment : LayoutEnvironment :=
-  { rawLayouts := pairLayouts, layouts := #[⟨⟨8, [⟨0, 4, false⟩, ⟨4, 4, false⟩]⟩, 4⟩] }
+  { rawLayouts := pairLayouts, layouts := #[⟨⟨8, [⟨0, 4, false⟩, ⟨4, 4, false⟩]⟩, 4, []⟩] }
 
 private def mathDivRem (element : PrimitiveType) : Extraction.MethodRef :=
   let word := Extraction.TypeExpr.primitive element
@@ -159,7 +159,7 @@ private def sbyteRemainder : Method :=
       rawLayouts := [
         { identity := Extraction.integerPairIdentity "System.SByte", explicit := false, packing := 0, declaredSize := 0,
           fields := [{ type := .signed8 }, { type := .signed8 }] }]
-      layouts := #[⟨⟨2, [⟨0, 1, false⟩, ⟨1, 1, false⟩]⟩, 1⟩] }
+      layouts := #[⟨⟨2, [⟨0, 1, false⟩, ⟨1, 1, false⟩]⟩, 1, []⟩] }
     declared := {
       parameters := [.primitive .sbyte,
         .primitive .sbyte],

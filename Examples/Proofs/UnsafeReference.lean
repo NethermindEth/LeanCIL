@@ -23,7 +23,7 @@ theorem reinterpret_preserves (body : CIL.Method) (method : CIL.Extraction.Metho
 theorem correctness (memory : Memory) (reference : Reference)
     (formed : form memory reference = .ok reference) :
     invoke Extracted.program 4 0 [.reference (.address reference)] memory =
-      .ok (memory, [.reference (.address reference)]) := by
+      .ok (memory.enterActivation, [.reference (.address reference)]) := by
   cil_checked_steps [formed]
 
 #print axioms reinterpret_preserves

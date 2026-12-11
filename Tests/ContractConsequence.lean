@@ -179,7 +179,7 @@ theorem percent_exact : percentExact.Holds Extracted.program percent := by
   · have bound : v ≤ 100#64 := within
     simp only [percentExact, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ m, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentExact, within, ite_false]
     cil_raise_steps [bound]
@@ -223,7 +223,7 @@ theorem root_holds (percentHolds : percentBounded.Holds Extracted.program percen
     intro m1 out call
     dsimp only [percentBounded, percentExact]
     cil_contract_steps []
-    refine MethodContract.Holds.returns call.framed ?_
+    refine MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed) ?_
     have bound := call.post
     dsimp only [percentBounded] at bound ⊢
     bv_omega
@@ -292,14 +292,16 @@ def addPublic : MethodContract AddInput where
 theorem add_internal : addInternal.Holds Extracted.program addTo := by
   rintro ⟨a, b, res, region, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addInternal, addArgs] at readA readB writable
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
   have la := load_word64_of_read readA
   have lb := load_word64_of_read readB
   refine MethodContract.Holds.intro stored _
-    ?_ (Confined.write wrote (by simp [addInternal, numberBytes])) ⟨rfl, readback⟩
+    ?_ ((Confined.enterActivation _ m).trans
+      (Confined.write wrote (by simp [addInternal, numberBytes])))
+    ⟨rfl, readback⟩
   cil_checked_steps [addArgs, fa, fb, fr, la, lb, store]
 
 /-- The frame fact comes from the internal footprint, not from re-executing `AddTo`. -/
@@ -326,10 +328,13 @@ theorem sum_holds (addHolds : addPublic.Holds Extracted.program addTo) : sumCont
   have fr := access_reference_valid _ _ _ _ _ writable
   cil_contract_steps [fa, fb, fr]
   cil_contract_call addHolds ⟨a, b, res, region, x, y⟩ at addSite [fa, fb, fr]
+  try case precondition => exact ⟨m.enterActivation_setup.wellFormed formed,
+    ⟨(read_enterActivation _ _ _ _).trans readA, (read_enterActivation _ _ _ _).trans readB,
+      writable⟩, apart, within⟩
   intro m1 out call
   obtain ⟨rfl, readRes, readA1⟩ := call.post
   cil_contract_steps []
-  exact ⟨call.framed, _, rfl, rfl, readRes, readA1⟩
+  exact ⟨(Confined.enterActivation _ _).trans call.framed, _, rfl, rfl, readRes, readA1⟩
 
 theorem sum_correct : sumContract.Holds Extracted.program sum := sum_holds add_public
 
@@ -339,6 +344,17 @@ theorem sum_correct : sumContract.Holds Extracted.program sum := sum_holds add_p
 /-! Forwarders: each inherits its callee's contract without stepping either body, the
     argument order given by the indices the forwarder loads. -/
 
+/-- Entering a forwarder keeps the operand bytes and write permission in the public precondition. -/
+private theorem addPublic_entry (input : AddInput) (m : Memory) (pre : addPublic.pre input m) :
+    addPublic.pre input m.enterActivation := by
+  obtain ⟨formed, ⟨readA, readB, writable⟩, apart, within⟩ := pre
+  have setup := m.enterActivation_setup
+  exact ⟨setup.wellFormed formed,
+    ⟨(setup.below.read _ (formed.access_bound (read_access readA)) _ _).trans readA,
+     (setup.below.read _ (formed.access_bound (read_access readB)) _ _).trans readB, writable⟩,
+    apart, within⟩
+#print axioms addPublic_entry
+
 /-- `Sum` passes its arguments through in order, so it meets `addPublic` itself. -/
 theorem sum_forwards : sumContract.Holds Extracted.program sum :=
   add_public.forward (loads := [0, 1, 2]) (narrow := none) sum.found addTo.found
@@ -346,6 +362,7 @@ theorem sum_forwards : sumContract.Holds Extracted.program sum :=
     (fun _ _ _ => plainLoads_unchanged (by decide) _)
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    addPublic_entry (fun _ _ _ _ _ post => post)
 
 #print axioms sum_forwards
 
@@ -365,6 +382,7 @@ theorem swapped_forwards : (addPublic.withArgs swappedArgs).Holds Extracted.prog
         at member ⊢
       rcases member with same | same | same <;> simp [same]))
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    addPublic_entry (fun _ _ _ _ _ post => post)
 
 #print axioms swapped_forwards
 
@@ -398,7 +416,7 @@ def addFlagContract : MethodContract AddInput Bool where
 theorem add_flag_holds : addFlagContract.Holds Extracted.program addFlag := by
   rintro ⟨a, b, res, region, x, y⟩ memory ⟨readA, readB, writable⟩
   dsimp only [addFlagContract, addArgs] at *
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := memory.enterActivation) (x + y) writable
   have formedA := access_reference_valid _ _ _ _ _ (read_access readA)
   have formedB := access_reference_valid _ _ _ _ _ (read_access readB)
   have formedRes := access_reference_valid _ _ _ _ _ writable
@@ -406,7 +424,7 @@ theorem add_flag_holds : addFlagContract.Holds Extracted.program addFlag := by
   have loadB := load_word64_of_read readB
   have narrowed : CIL.NarrowKind.unsigned8.extend 1 = 1 := by decide
   cil_contract_steps [formedA, formedB, formedRes, loadA, loadB, store, narrowed]
-  exact ⟨Confined.write wrote (by simp [numberBytes]), true, rfl, rfl, readback⟩
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write wrote (by simp [numberBytes])), true, rfl, rfl, readback⟩
 
 #print axioms add_flag_holds
 
@@ -437,7 +455,7 @@ theorem discard_forwards : discardContract.Holds Extracted.program discard :=
     (fun input home => ⟨input.a, input.b, home, home, input.x, input.y⟩)
     discard.found addFlag.found
     ⟨rfl, rfl, rfl, rfl, rfl, nofun, fun _ _ => nofun, fun _ => nofun, fun _ => nofun,
-      fun _ => nofun, nofun, .inl rfl, rfl, rfl, rfl, rfl⟩
+      fun _ => nofun, nofun, fun _ _ => nofun, .inl rfl, rfl, rfl, rfl, rfl⟩
     (fun _ _ => rfl)
     (fun _ _ ⟨formed, readA, readB⟩ => ⟨formed, fun value member => by
       simp only [discardContract, List.mem_cons, List.not_mem_nil, or_false] at member
@@ -489,6 +507,7 @@ theorem add_from_forwards : (addPublic.withArgs fromArgs).Holds Extracted.progra
         at member ⊢
       rcases member with same | same | same <;> simp [same]))
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    addPublic_entry (fun _ _ _ _ _ post => post)
 
 #print axioms add_from_forwards
 
@@ -517,7 +536,7 @@ theorem copy_forwards : copyContract.Holds Extracted.program copyTo :=
     (fun input home => ⟨home, input.b, input.res, input.region, 0, input.y⟩)
     copyTo.found addFrom.found
     ⟨rfl, rfl, rfl, rfl, rfl, nofun, fun _ _ => nofun, fun _ => nofun, fun _ => nofun,
-      fun _ => nofun, nofun, .inr trivial, rfl, rfl, rfl, rfl⟩
+      fun _ => nofun, nofun, fun _ _ => nofun, .inr trivial, rfl, rfl, rfl, rfl⟩
     (fun _ _ => rfl)
     (fun _ _ ⟨formed, readB, writable, _⟩ => ⟨formed, fun value member => by
       simp only [copyContract, List.mem_cons, List.not_mem_nil, or_false] at member
@@ -560,7 +579,7 @@ def isZeroContract : MethodContract CIL.W64 Bool where
 theorem is_zero_holds : isZeroContract.Holds Extracted.program isZero := by
   intro v memory _
   cil_contract_steps [isZeroContract, CIL.NarrowKind.extend_ite_ofNat_one_zero]
-  refine ⟨Confined.refl _ memory, decide (v = 0), ?_, rfl⟩
+  refine ⟨Confined.enterActivation _ memory, decide (v = 0), ?_, rfl⟩
   simp [isZeroContract, CIL.NarrowKind.extend_ite_ofNat_one_zero]
 
 #print axioms is_zero_holds
@@ -574,6 +593,7 @@ theorem is_zero_forwards :
     (fun _ _ _ => plainLoads_unchanged (by decide) _)
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ zero _ => ⟨_, rfl, by cases zero <;> decide⟩)
+    (fun _ _ given => given) (fun _ _ _ _ _ post => post)
 
 #print axioms is_zero_forwards
 
@@ -593,6 +613,7 @@ theorem is_zero_ignoring_forwards :
       · exact .inl (List.mem_singleton_self _)
       · exact .inr ⟨rfl, rfl⟩)
     (fun _ _ _ => rfl) (fun _ _ _ zero _ => ⟨_, rfl, by cases zero <;> decide⟩)
+    (fun _ _ given => given) (fun _ _ _ _ _ post => post)
 
 #print axioms is_zero_ignoring_forwards
 
@@ -626,6 +647,7 @@ theorem is_zero_second_forwards :
       · exact .inr ⟨rfl, rfl⟩
       · exact .inl (List.mem_singleton_self _))
     (fun _ _ _ => rfl) (fun _ _ _ zero _ => ⟨_, rfl, by cases zero <;> decide⟩)
+    (fun _ _ given => given) (fun _ _ _ _ _ post => post)
 
 #print axioms is_zero_second_forwards
 
@@ -640,7 +662,7 @@ def isSetContract : MethodContract Bool Bool where
 /-- `IsSet` meets its contract by stepping its body. -/
 theorem is_set_holds : isSetContract.Holds Extracted.program isSet := by
   intro flag memory _
-  refine MethodContract.Holds.intro memory flag ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation flag ?_ (Confined.enterActivation _ memory) rfl
   dsimp only [isSetContract]
   cases flag <;> cil_checked_steps <;> rfl
 
@@ -658,6 +680,7 @@ theorem is_set_forwards :
       exact .narrow rfl (by cases flag <;> decide))
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ out _ => ⟨_, rfl, by cases out <;> decide⟩)
+    (fun _ _ given => given) (fun _ _ _ _ _ post => post)
 
 #print axioms is_set_forwards
 

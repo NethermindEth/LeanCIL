@@ -135,7 +135,7 @@ theorem word_input (program : Program) (memory : Safety.Memory) (value : W32)
 /-- Registration retains a checked theorem, not an unchecked interface adapter. -/
 @[cil_contract] theorem registered_seven : seven.Holds boundProgram 1 := by
   intro input memory _
-  refine MethodContract.Holds.intro memory 7 ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation 7 ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps [seven]
 #print axioms registered_seven
 
@@ -143,19 +143,19 @@ theorem word_input (program : Program) (memory : Safety.Memory) (value : W32)
     contract it proves, so the proof states neither. -/
 theorem supplied_fuel : seven.Holds boundProgram 1 := by
   intro input memory _
-  refine MethodContract.Holds.intro memory 7 ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation 7 ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps []
 #print axioms supplied_fuel
 
 /-- The supplied fuel is the execution bound; an author's own witness is left as written. -/
 example (memory : Safety.Memory) :
-    ∃ fuel, Safety.invoke boundProgram fuel 1 [] memory = .ok (memory, [.scalar (.i32 7)]) := by
+    ∃ fuel, Safety.invoke boundProgram fuel 1 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by
   cil_supply_fuel
   show Safety.invoke boundProgram (CIL.executionBound boundProgram 1) 1 [] memory = _
   cil_checked_steps []
 
 example (memory : Safety.Memory) :
-    ∃ fuel, Safety.invoke boundProgram fuel 1 [] memory = .ok (memory, [.scalar (.i32 7)]) := by
+    ∃ fuel, Safety.invoke boundProgram fuel 1 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by
   refine ⟨3, ?_⟩
   cil_supply_fuel
   show Safety.invoke boundProgram 3 1 [] memory = _
@@ -163,8 +163,8 @@ example (memory : Safety.Memory) :
 
 /-- A fuel too small for the method is not replaced: the proof fails as it did. -/
 example (memory : Safety.Memory) (rest : Safety.invoke boundProgram 1 1 [] memory =
-    .ok (memory, [.scalar (.i32 7)])) :
-    Safety.invoke boundProgram 1 1 [] memory = .ok (memory, [.scalar (.i32 7)]) := by
+    .ok (memory.enterActivation, [.scalar (.i32 7)])) :
+    Safety.invoke boundProgram 1 1 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by
   fail_if_success (cil_checked_steps []; done)
   exact rest
 
@@ -264,7 +264,7 @@ theorem explicit_precondition (program : Program) (memory : Safety.Memory) (left
   apply WP.enter found (by rfl) (by rfl)
   apply WP.step found (by rfl) (by cil_checked_step [])
   apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
-  exact ⟨Confined.refl _ memory, 7, rfl, rfl⟩
+  exact ⟨Confined.enterActivation _ memory, 7, rfl, rfl⟩
 #print axioms bound_seven
 
 /-- The registry instantiates program parameters and proves the required callee binding. -/

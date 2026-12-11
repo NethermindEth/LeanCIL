@@ -4213,38 +4213,50 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let target ← instantiateMVars (← getMainTarget)
     return ((← getLCtx).numIndices, goalExecMemory? target)
   let mut facts := facts
-  let mut basePrepared ← prepareSnapshotStepFacts facts
-  let mut prepared := basePrepared
   let finish ← continuation.mapM fun term => do
     return (← cilContractContinuation term).2
-  evalTactic (← `(tactic| cil_contract_prepare [$[$prepared:term],*]))
-  -- Re-prepare step facts when `cil_contract_prepare` entered a new allocating frame whose memory
-  -- was not already prepared before entry (for example via `invoke_exists_of_mixed_entry` or an
-  -- `enterFrame` hypothesis discovered from context rather than `[facts]`).
-  let enteredAllocatingFrame ← withMainContext do
-    let lctx ← getLCtx
-    if lctx.numIndices > initialNumIndices then
-      for decl in lctx do
-        if decl.index ≥ initialNumIndices && !decl.isImplementationDetail then
-          if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
-            return true
-    let afterPrepareMem? := goalExecMemory? (← instantiateMVars (← getMainTarget))
-    if let (some initMem, some afterMem) := (initialMem?, afterPrepareMem?) then
-      if initMem != afterMem then
-        let mut preparedAtAfter := false
-        for decl in lctx do
-          if decl.index ≥ initialNumIndices && !decl.isImplementationDetail &&
-              decl.userName.hasMacroScopes then
-            let base := decl.userName.eraseMacroScopes
-            if base == `argumentForm || base == `argumentRead || base == `argumentAccess then
-              if ((← instantiateMVars decl.type).find? (· == afterMem)).isSome then
-                preparedAtAfter := true; break
-        if !preparedAtAfter && (← snapshotEvidenceAt afterMem facts) then
-          return true
-    return false
-  if enteredAllocatingFrame then
-    basePrepared ← prepareSnapshotStepFacts facts
-    prepared := basePrepared
+  let isInvoke ← withMainContext do
+    return activeInvokeGoal (← instantiateMVars (← getMainTarget))
+  let mut basePrepared : Array Term ← do
+    if !isInvoke then
+      let p ← prepareSnapshotStepFacts facts
+      evalTactic (← `(tactic| cil_contract_prepare [$[$p:term],*]))
+      pure p
+    else
+      let saved ← saveState
+      let entryFacts ← prepareEntryCheckedFacts facts
+      evalTactic (← `(tactic| cil_contract_prepare [$[$entryFacts:term],*]))
+      let stillInvoke ← withMainContext do
+        return activeInvokeGoal (← instantiateMVars (← getMainTarget))
+      if stillInvoke then
+        saved.restore
+        let p ← prepareSnapshotStepFacts facts
+        evalTactic (← `(tactic| cil_contract_prepare [$[$p:term],*]))
+        let enteredAllocatingFrame ← withMainContext do
+          let lctx ← getLCtx
+          if lctx.numIndices > initialNumIndices then
+            for decl in lctx do
+              if decl.index ≥ initialNumIndices && !decl.isImplementationDetail then
+                if (← instantiateMVars decl.type).consumeMData.isAppOfArity ``WritableHomes 4 then
+                  return true
+          let afterPrepareMem? := goalExecMemory? (← instantiateMVars (← getMainTarget))
+          if let (some initMem, some afterMem) := (initialMem?, afterPrepareMem?) then
+            if initMem != afterMem then
+              let mut preparedAtAfter := false
+              for decl in lctx do
+                if decl.index ≥ initialNumIndices && !decl.isImplementationDetail &&
+                    decl.userName.hasMacroScopes then
+                  let base := decl.userName.eraseMacroScopes
+                  if base == `argumentForm || base == `argumentRead || base == `argumentAccess then
+                    if ((← instantiateMVars decl.type).find? (· == afterMem)).isSome then
+                      preparedAtAfter := true; break
+              if !preparedAtAfter && (← snapshotEvidenceAt afterMem facts) then
+                return true
+          return false
+        if enteredAllocatingFrame then prepareSnapshotStepFacts facts else pure p
+      else
+        prepareSnapshotStepFacts facts
+  let mut prepared := basePrepared
   let mut snapshot ← bindInitialSnapshot initial
   foldRunPc
   let mut lastRunMem? ← snapshotRunMemory

@@ -15,10 +15,12 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   rintro linked links imported ⟨source, destination, value⟩ memory ⟨formed, readable, writable⟩
   have found : linked[0]? = some Extracted.method0 := links.found Extracted.program_method0
   have holds : TypedImportInterface.copy.Holds linked 1 := imported
+  have entry := Confined.enterActivation [] memory
+  have activeFormed := memory.enterActivation_setup.wellFormed formed
   obtain ⟨middle, entered, made, middleWritable, -⟩ :=
-    make_fitting_local memory memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0))
-      formed nofun (fun _ _ => nofun) (fun _ => nofun) (fun _ => nofun) (fun _ => nofun)
-      nofun (Or.inr rfl)
+    make_fitting_local memory.enterActivation memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0))
+      activeFormed nofun (fun _ _ => nofun) (fun _ => nofun) (fun _ => nofun) (fun _ => nofun)
+      nofun (fun _ _ => nofun) (Or.inr rfl)
   let frame : Frame := ⟨memory.nextIdentity, [.bytes (.aggregate 8) middle], [middle.allocation],
     0, []⟩
   have setup : enterFrame Extracted.method0
@@ -31,9 +33,9 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
       Except.bind, Pure.pure, Except.pure, List.append_nil, frame]
   have owned := enterFrame_fresh _ _ _ _ _ setup
   have entryBelow : MemoryBelow memory.nextIdentity memory entered :=
-    makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made
+    entry.nil_memoryBelow.trans ((makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made).weaken entry.grows)
   have middleFresh : memory.nextIdentity ≤ middle.allocation := (owned.2 _ (by simp [frame])).1
-  have enteredFormed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ formed made
+  have enteredFormed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ activeFormed made
   have sourceOld := formed.access_bound (read_access readable)
   have destinationOld := formed.access_bound writable
   have sourceEntered : read entered source 8 1 = .ok (numberBytes value.toNat 8) :=

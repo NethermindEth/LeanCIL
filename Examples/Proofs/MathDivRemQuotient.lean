@@ -33,7 +33,7 @@ theorem correctness (left right : W32) :
   · obtain ⟨evaluated, exact, -⟩ := divRemBits_signed (by decide) nonzero representable
     refine ⟨left.sdiv right, ?_, exact⟩
     have returned : invoke Extracted.program 8 0 (inputs left right) Memory.empty =
-        .ok (Memory.empty, [.scalar (.i32 (left.sdiv right))]) := by
+        .ok (Memory.empty.enterActivation, [.scalar (.i32 (left.sdiv right))]) := by
       cil_checked_steps [inputs, mathDivRem32_eq, evaluated, item1_of_int_tuple]
     rw [returned]
     rfl

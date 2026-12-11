@@ -36,8 +36,8 @@ theorem unpack (data : Nat → BitVec 8) (start : Nat) :
   vector128_bytes_roundtrip _ (by simp [bytes])
 #print axioms unpack
 
-/-- After the destination reference is saved, the vector local owns allocation one. -/
-def saved : Frame := ⟨1, [.root (some (.address ⟨0, 0⟩)), .bytes .vector128 ⟨1, 0⟩], [1], 0, []⟩
+/-- After the destination reference is saved, the vector local owns allocation two. -/
+def saved : Frame := ⟨1, [.root (some (.address ⟨0, 0⟩)), .bytes .vector128 ⟨2, 0⟩], [2], 0, []⟩
 
 /-- Contents after a checked write into an already readable window. -/
 def put (m : Memory) (id offset : Nat) (block : List (BitVec 8)) : Memory :=
@@ -50,12 +50,12 @@ def put (m : Memory) (id offset : Nat) (block : List (BitVec 8)) : Memory :=
 
 /-- Frame entry initializes the private vector home to zero. -/
 def entered (data : Nat → BitVec 8) : Memory :=
-  let m := memory data
-  let fresh := ((allocateHome m 1 16 1).toOption.getD (⟨1, 0⟩, m)).2
-  put fresh 1 0 (numberBytes 0 16)
+  let m := (memory data).enterActivation
+  let fresh := ((allocateHome m 1 16 1).toOption.getD (⟨2, 0⟩, m)).2
+  put fresh 2 0 (numberBytes 0 16)
 
 /-- The private home holds the lower half before the first caller write. -/
-def savedLow (data : Nat → BitVec 8) := put (entered data) 1 0 (bytes data 0)
+def savedLow (data : Nat → BitVec 8) := put (entered data) 2 0 (bytes data 0)
 /-- The low half holds the original high half. -/
 def highWritten (data : Nat → BitVec 8) := put (savedLow data) 0 0 (bytes data 16)
 /-- The high half holds the saved low half. -/
@@ -71,9 +71,9 @@ private theorem lowWrite (data : Nat → BitVec 8) :
 
 /-- Retiring the frame preserves caller allocations, permissions and bytes outside the span. -/
 theorem framed (data : Nat → BitVec 8) :
-    Confined [(⟨0, 0⟩, 32)] (memory data) (expire (lowWritten data) 1) := by
+    Confined [(⟨0, 0⟩, 32)] (memory data) (expire (lowWritten data) 2) := by
   constructor
-  · change 1 ≤ 2
+  · change 1 ≤ 3
     decide
   all_goals
     intro id old
@@ -96,7 +96,7 @@ theorem framed (data : Nat → BitVec 8) :
 
 /-- Each output byte comes from the opposite half of the original input. -/
 theorem swapped (data : Nat → BitVec 8) (i : Nat) (bound : i < 32) :
-    ((expire (lowWritten data) 1).cells 0 i).bits = data ((i + 16) % 32) := by
+    ((expire (lowWritten data) 2).cells 0 i).bits = data ((i + 16) % 32) := by
   change ((lowWritten data).cells 0 i).bits = _
   by_cases low : i < 16
   · rw [write_outside _ _ _ _ _ _ _ (lowWrite data) (Or.inr (Or.inl low))]

@@ -23,10 +23,11 @@ structure Memory.RenamedBelow (watermark : Nat) (mapping : AllocationRenaming)
 
 /-- The original caller memory satisfies the exact-prefix relation. -/
 theorem Memory.RenamedBelow.refl (memory : Memory) (scopes : Nat → Nat → Prop)
-    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
+    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity)
+    (labels : memory.FrameLabelsBounded) :
     Memory.RenamedBelow memory.nextIdentity (.identity memory.nextIdentity) scopes memory memory :=
-  ⟨Memory.Renamed.refl memory scopes literals pools, Nat.le_refl _, Nat.le_refl _, fun _ _ => rfl,
-    fun _ _ => rfl⟩
+  ⟨Memory.Renamed.refl memory scopes literals pools labels, Nat.le_refl _, Nat.le_refl _,
+    fun _ _ => rfl, fun _ _ => rfl⟩
 #print axioms Memory.RenamedBelow.refl
 
 /-- The caller's metadata, bytes and authority agree exactly between related executions. -/
@@ -114,14 +115,18 @@ theorem Memory.RenamedBelow.allocate {watermark : Nat} {mapping : AllocationRena
       binding.2.allocation < mapping.sourceLimit)
     (sourceDescriptor targetDescriptor : Allocation)
     (descriptors : Allocation.Related scopes sourceDescriptor targetDescriptor)
-    (valid : sourceDescriptor.valid = true) :
+    (valid : sourceDescriptor.valid = true)
+    (labels : ∀ sourceLabel targetLabel, sourceDescriptor.kind = .frame sourceLabel →
+      targetDescriptor.kind = .frame targetLabel →
+        mapping.allocate.LabelsOrdered sourceLabel targetLabel :=
+      by intro _ _ kind; cases kind) :
     ∃ sourceAfter targetAfter,
       CIL.Safety.allocate source sourceDescriptor = .ok (source.nextIdentity, sourceAfter) ∧
       CIL.Safety.allocate target targetDescriptor = .ok (target.nextIdentity, targetAfter) ∧
       Memory.RenamedBelow watermark mapping.allocate scopes sourceAfter targetAfter := by
   obtain ⟨sourceAfter, targetAfter, sourceAllocated, targetAllocated, renamed⟩ :=
     related.toRenamed.allocate sourceFormed targetFormed staticBounds sourceDescriptor
-      targetDescriptor descriptors valid
+      targetDescriptor descriptors valid labels
   refine ⟨sourceAfter, targetAfter, sourceAllocated, targetAllocated, renamed,
     Nat.le_trans related.sourceBound mapping.allocate_extends.source,
     Nat.le_trans related.targetBound mapping.allocate_extends.target, ?_, ?_⟩

@@ -101,7 +101,7 @@ File.WriteAllText(escapeProof, """
     import CIL.Safety.FuelLemmas
     open CIL.Safety
     namespace ExampleProof
-    def fault : LocatedFault := ⟨0, 1, .memory .expiredLifetime (.address ⟨0, 0⟩) 0⟩
+    def fault : LocatedFault := ⟨0, 1, .memory .expiredLifetime (.address ⟨1, 0⟩) 0⟩
     theorem witness (x : CIL.W32) :
         invoke Extracted.program 2 0 [.scalar (.i32 x)] CIL.Safety.Memory.empty = .error fault := rfl
     theorem correctness (x : CIL.W32) (fuel : Nat) (result : Memory × List Value) :

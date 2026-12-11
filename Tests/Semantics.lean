@@ -662,7 +662,7 @@ def divRemMethod (profile : CIL.FeatureProfile) : CIL.Method :=
         identity := CIL.Extraction.integerPairIdentity "System.UInt64"
         explicit := false, auto := true, packing := 0, declaredSize := 0
         fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }]
-      layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] } }
+      layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩] } }
 
 set_option maxRecDepth 4096 in
 theorem divRem_checked_fault :

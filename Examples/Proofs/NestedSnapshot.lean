@@ -9,7 +9,7 @@ theorem correctness (bytes : List (BitVec 8)) (size : bytes.length = 32) :
     (invoke Extracted.program 3 0 [.scalar (.aggregate bytes)] Memory.empty).map Prod.snd =
       .ok [.scalar (.aggregate ((bytes.drop 8).take 16))] := by
   have ran : invoke Extracted.program 3 0 [.scalar (.aggregate bytes)] Memory.empty =
-      .ok (Memory.empty, [.scalar (.aggregate ((bytes.drop 8).take 16))]) := by
+      .ok (Memory.empty.enterActivation, [.scalar (.aggregate ((bytes.drop 8).take 16))]) := by
     cil_checked_steps [size]
   rw [ran]
   rfl

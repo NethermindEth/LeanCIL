@@ -95,7 +95,7 @@ def echoContract : MethodContract CIL.W64 CIL.W64 where
 /-- `Echo` meets its contract, stepped through the checked interpreter. -/
 theorem echo_holds : echoContract.Holds program echoMethod := by
   rintro v memory -
-  refine MethodContract.Holds.intro memory v ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation v ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps []
 
 /-- The precondition supplies the entry premises, so the proved contract is certified. -/
@@ -147,7 +147,7 @@ def echoAnywhere : MethodContract CIL.W64 CIL.W64 :=
 /-- `Echo` meets its contract from any memory. -/
 theorem echo_anywhere : echoAnywhere.Holds program echoMethod := by
   rintro v memory -
-  refine MethodContract.Holds.intro memory v ?_ (Confined.refl _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation v ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps []
 
 /-- Names the frame `Echo(v)` enters from `memory` and a fuel at which that frame's run
@@ -164,7 +164,7 @@ def EchoVisitsLive (memory : Memory) (v : CIL.W64) : Prop :=
 
 /-- `Relay` returns its argument, and every state of its call to `Echo` is live. -/
 def relayContract : MethodContract CIL.W64 CIL.W64 :=
-  { echoContract with post := fun v initial _ out => out = v ∧ EchoVisitsLive initial v }
+  { echoContract with post := fun v initial _ out => out = v ∧ EchoVisitsLive initial.enterActivation v }
 
 -- Hygiene would rename the `rfl` pattern into a binder instead of a substitution.
 set_option hygiene false in
@@ -177,7 +177,7 @@ macro "relay_finish" : tactic => `(tactic| (
   cases lookup
   cil_contract_steps []
   -- `Relay` owns no allocation, so its postcondition is stated of the memory `Echo` left.
-  exact MethodContract.Holds.returns call.framed
+  exact MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed)
     ⟨rfl, calleeFuel, frame, entered, final, setup, finished, visits⟩
   ))
 
@@ -189,12 +189,10 @@ theorem relaySite.call : relay.code[1]? = some (.call (Tests.callee 1)) := rfl
 theorem relay_holds : relayContract.Holds program relayMethod := by
   rintro v memory ⟨formed, world⟩
   dsimp only [relayContract, echoContract]
-  -- `Relay` has no locals, and `arg` and the call step leave memory unchanged, so the
-  -- callee runs from `memory`.
   cil_contract_steps []
   cil_contract_certified_call echo_anywhere v []
   case precondition => trivial
-  case wellFormed => exact formed
+  case wellFormed => exact memory.enterActivation_setup.wellFormed formed
   case staticWorld => exact world
   relay_finish
 
@@ -204,7 +202,8 @@ theorem relay_holds_of_certified : relayContract.Holds program relayMethod := by
   dsimp only [relayContract, echoContract]
   cil_contract_steps []
   cil_certified_call echo_certified v []
-  case precondition => exact ⟨formed, world⟩
+  case precondition => exact ⟨memory.enterActivation_setup.wellFormed formed,
+    world⟩
   relay_finish
 
 /-- The `at site` form of `cil_contract_certified_call` checks the call instruction. -/
@@ -214,7 +213,7 @@ theorem relay_holds_at_site : relayContract.Holds program relayMethod := by
   cil_contract_steps []
   cil_contract_certified_call echo_anywhere v at relaySite []
   · trivial
-  · exact formed
+  · exact memory.enterActivation_setup.wellFormed formed
   · exact world
   relay_finish
 
@@ -224,7 +223,8 @@ theorem relay_holds_of_certified_at_site : relayContract.Holds program relayMeth
   dsimp only [relayContract, echoContract]
   cil_contract_steps []
   cil_certified_call echo_certified v at relaySite []
-  · exact ⟨formed, world⟩
+  · exact ⟨memory.enterActivation_setup.wellFormed formed,
+    world⟩
   relay_finish
 
 #print axioms echo_anywhere

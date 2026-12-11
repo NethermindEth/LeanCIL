@@ -35,8 +35,10 @@ theorem allocate_staticBindings {source target : Memory} {descriptor : Allocatio
 
 /-- A local home adds storage without changing existing static references. -/
 theorem allocateHome_staticBindings {source target : Memory} {activation width alignment : Nat}
+    {reserved : List (Nat × Nat)}
     {reference : Reference}
-    (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
+    (allocated :
+      allocateHome source activation width alignment reserved = .ok (reference, target)) :
     target.staticBindings = source.staticBindings := by
   unfold allocateHome at allocated
   repeat' first
@@ -66,13 +68,18 @@ theorem InstructionEffect.staticBindingsBounded {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
+  | spanField success =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok success
+    rfl
 #print axioms InstructionEffect.staticBindingsBounded
 
 /-- Frame-local storage preserves existing registry bounds. -/
 theorem allocateHome_staticBindingsBounded {source target : Memory}
-    {activation width alignment : Nat} {reference : Reference}
+    {activation width alignment : Nat}
+    {reserved : List (Nat × Nat)} {reference : Reference}
     (bounded : source.StaticBindingsBounded)
-    (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
+    (allocated :
+      allocateHome source activation width alignment reserved = .ok (reference, target)) :
     target.StaticBindingsBounded :=
   bounded.preserve (allocateHome_staticBindings allocated)
     (allocateHome_fresh _ _ _ _ _ allocated).1.next

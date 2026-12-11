@@ -38,13 +38,13 @@ def contract : MethodContract Input W32 where
   results value := [.scalar (.i32 value)]
   pre _ memory := memory = before
   footprint _ := []
-  post input initial final value := final = initial ∧ value = expected input
+  post input initial final value := final = initial.enterActivation ∧ value = expected input
 
 /-- All four cases return at the original entry without a write. -/
 theorem correctness : contract.Holds Extracted.program 0 := by
   rintro input _ rfl
   have ran : invoke Extracted.program 16 0 (contract.args input) before =
-      .ok (before, contract.results (expected input)) := by cases input <;> rfl
-  exact MethodContract.Holds.intro (c := contract) _ _ ⟨16, ran⟩ (Confined.refl [] _) ⟨rfl, rfl⟩
+      .ok (before.enterActivation, contract.results (expected input)) := by cases input <;> rfl
+  exact MethodContract.Holds.intro (c := contract) _ _ ⟨16, ran⟩ (Confined.enterActivation [] _) ⟨rfl, rfl⟩
 #print axioms correctness
 end ForwardedClass

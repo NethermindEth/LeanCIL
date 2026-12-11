@@ -676,20 +676,19 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 ## Span fields in ref structs
 
-A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
-Each instantiation of a generic owner is therefore a separate blocker.
-For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
-The extractor rejects these layouts.
+A byref-like struct may declare `Span<T>` and `ReadOnlySpan<T>` fields, and its local is a `.structWithSpans` home.
+Each span field reserves 16 bytes of the home at the offset sequential layout gives it: the field's slot holds the view's backing reference and its last bytes hold the length.
+CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's.
+Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
+`stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame was entered before the struct home was allocated, so the buffer's frame is the home's own or one that outlives it.
+A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
+`ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
 
-The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
-Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
-`ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
-Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
-Assignment and copy compare frame storage labels, so they assume the field is reserved for the innermost frame, as the interpreter creates every frame-owned allocation.
-A suspended frame that owns no storage shares its label with its callee, so a field reserved for it would accept the callee's buffer and only the load would reject it ([#748](https://github.com/NethermindEth/LeanCIL/issues/748)).
-Ordinary byte operations cannot read or overwrite the home.
-Mapping CLI field tokens and struct locals to these homes remains open.
+The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; a generic owner's span elements must be primitive.
+A struct with span fields is used only through its address, since a span has no byte encoding.
+Its local is reached only through `ldloca`, and it is refused as a parameter or return value and as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`.
+`var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
+Allocation renaming keeps both runs' assignment checks equal; it needs the initial memory's frame labels to be issued (`Memory.FrameLabelsBounded`), see [allocation renaming](PROOFS-BINDING.md).
 
 ## Value tuples
 

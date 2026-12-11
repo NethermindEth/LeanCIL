@@ -488,7 +488,7 @@ internal static partial class ProofOutline
                         return Stop("a field load of an object the outline cannot name");
                     var signed = load.Signed;
                     Steps.Add(new Access(instance.Object, field, AccessKind.Load, signed, stores));
-                    var term = $"({field.Lean}.of {Memory(numericHomes ? fieldMemory : stores)} " +
+                    var term = $"({field.Lean}.of {Memory(fieldMemory)} " +
                         $"{instance.Object.Name})";
                     stack.Add(field.Width switch
                     {
@@ -565,7 +565,7 @@ internal static partial class ProofOutline
                     if (stored is null)
                         return Stop($"a store into `{field.Lean}` of a value the outline cannot name");
                     Steps.Add(stored);
-                    stores++;
+                    fieldMemory = ++stores;
                 }
                 else if (classField is { Store: false, Kind: ClassViews.FieldKind.Array } arrayLoad)
                 {
@@ -599,6 +599,7 @@ internal static partial class ProofOutline
                     Steps.Add(new ArrayUse(values.Array, stores));
                     Steps.Add(new Access(instance.Object, field, AccessKind.Store, false, stores++,
                         $"(.address {values.Array.Name})", Array: values.Array));
+                    fieldMemory = stores;
                 }
                 else if (LeanCIL.Arrays.Numeric(op, spec.Method, pc, methodIndex) is
                     { Store: false, Width: 4 or 8, Signed: false } elementLoad)
@@ -659,7 +660,7 @@ internal static partial class ProofOutline
                             terms[position] = term;
                         }
                         var input = terms.Length == 1 ? Operand(terms[0]) : $"({string.Join(", ", terms)})";
-                        Steps.Add(new StubCall(stub, input, stores, ++calls, location(pc)));
+                        Steps.Add(new StubCall(stub, input, stores++, ++calls, location(pc)));
                         stack.Add(new Word($"output{calls}", stub.Result));
                         continue;
                     }
@@ -781,7 +782,7 @@ internal static partial class ProofOutline
                         return Stop($"a second value stored into `{slot}`, which the statement names one store of");
                     Stored[slot] = stored.Value!;
                     Steps.Add(stored);
-                    stores++;
+                    fieldMemory = ++stores;
                 }
                 else if (op == Code.Nop) { }
                 else if (throws && !linear && op is Code.Throw)
@@ -877,14 +878,14 @@ internal static partial class ProofOutline
                 writes = new Access(owner, owner.Fields.First(field => field.Lean == store.Field.Lean),
                     AccessKind.Store, false, stores,
                     store.Value is null ? null : Substitute(store.Value, callee, arguments,
-                        Memory(numericHomes ? fieldMemory : stores), []),
+                        Memory(fieldMemory), []),
                     store.Target is null ? null : objects[store.Target], Called: true);
             }
-            Steps.Add(new CallStep(callee, stores, numericHomes ? fieldMemory : stores,
+            Steps.Add(new CallStep(callee, stores, fieldMemory,
                 [.. needs], [.. live.Distinct()], writes, ++calls, [.. found],
                 [.. objects.Select(pair => (pair.Key, pair.Value))]));
             if (writes is not null) fieldMemory = ++stores;
-            else if (callee.Walk.NumericHomes) stores++;
+            else stores++;
             return null;
         }
 
@@ -1249,7 +1250,7 @@ internal static partial class ProofOutline
         var footprint = "[" + string.Join(", ", callee.Plan.Entries) + "]";
         var store = callee.Store;
         var effects = new List<string>();
-        if (store is null && !callee.Walk.NumericHomes) effects.Add("final = initial");
+        if (store is null && !callee.Walk.NumericHomes) effects.Add("final = initial.enterActivation");
         else if (store is not null) effects.Add(store.Field.Kind == ClassViews.FieldKind.Reference
             ? $"{store.Field.Lean}.Holds final {store.Object.Name} (.address {store.Target!.Name})"
             : $"{store.Field.Lean}.Holds final {store.Object.Name} {store.Value}");
@@ -1262,8 +1263,8 @@ internal static partial class ProofOutline
         if (callee.Open)
         {
             pre = pre.Length == 0 ? "sorry" : pre + " ∧ sorry";
-            // Local homes are allocated in the memory, so only a helper without them leaves it as it was.
-            post = callee.Walk.NumericHomes ? "sorry" : "final = initial ∧ sorry";
+            // A helper without local homes consumes only its activation identity.
+            post = callee.Walk.NumericHomes ? "sorry" : "final = initial.enterActivation ∧ sorry";
         }
         if (callee.Walk.NumericHomes) ObjectEntry(lean, spec, callee.Name + "Entry", method);
         if (callee.Open)
@@ -1273,7 +1274,7 @@ internal static partial class ProofOutline
                 "the facts its body needs; replace the `sorry` of `pre` with what else the caller " +
                 "must guarantee, or `True`, and the `sorry` of `post` with what the caller learns of `result`. " +
                 (callee.Walk.NumericHomes ? "The helper stores nothing, and its locals take homes in the memory."
-                    : "The helper stores nothing, so `post` keeps the memory."));
+                    : "The helper reserves its activation identity and leaves caller storage unchanged."));
         }
         if (!callee.Open)
             lean.Doc($"`{spec.Method.Name}` as the outline reads its body: it needs the facts of `pre`, writes " +
@@ -1313,6 +1314,7 @@ internal static partial class ProofOutline
             proof = heldStore is null ? callee.Walk.Returned is null ? "True.intro" : resulting
                 : callee.Walk.Returned is null ? heldStore : $"⟨{heldStore}, {resulting}⟩";
         }
+        foreach (var target in targets) lean.Line($"  have {target.Held}Caller := {target.Held}");
         ObjectBody(lean, spec, callee.Walk, "simp", new Returning(callee.Name + "Contract",
             spec.Result is null, callee.Open ? "?_" : proof, callee.Open, !callee.Walk.NumericHomes),
             callee.Name + "Entry");
@@ -1321,7 +1323,7 @@ internal static partial class ProofOutline
             // Each field relation identifies the same object in `post` and the body proof.
             lean.Line("  intro " + string.Join(" ", targets.Select((_, position) => $"_ found{position + 1}")));
             for (var position = 0; position < targets.Length; position++)
-                lean.Line($"  cases {targets[position].Held}.symm.trans found{position + 1}");
+                lean.Line($"  cases {targets[position].Held}Caller.symm.trans found{position + 1}");
             lean.Line("  rfl");
         }
         lean.Line();
@@ -1337,6 +1339,8 @@ internal static partial class ProofOutline
         Returning? returns = null, string entry = "objectEntry")
     {
         var known = new Dictionary<(string Key, int Stores), string>();
+        var entryEqualities = new List<string>();
+        var entryFields = new Dictionary<string, ViewField>();
         foreach (var reached in walk.Objects)
         {
             known[(reached.Name + "Live", 0)] = reached.Name + "Live";
@@ -1357,9 +1361,85 @@ internal static partial class ProofOutline
         foreach (var array in walk.Arrays) known[(array.Whole, 0)] = array.Whole;
         foreach (var array in spec.Parameters.Where(array => array.Shape == ParameterShape.WordArray))
             known[(array.Name + "Valid", 0)] = array.Name + "Valid";
+        if (!walk.NumericHomes)
+        {
+            const string framed = "(Confined.enterActivation [] initial)";
+            var premises = walk.Plan().Premises;
+            foreach (var reached in walk.Objects)
+            {
+                var live = reached.Name + "Live";
+                lean.Line($"  have {live}Caller := {live}.formed");
+                entryEqualities.Add(live + "Caller");
+                lean.Wrapped($"  have {live} :=", [$"{live}.after_confined", framed], "");
+                foreach (var field in reached.Fields)
+                {
+                    var fact = ObjectWalk.Fact(reached, field);
+                    if (!premises.Any(premise => premise.Name == fact)) continue;
+                    lean.Wrapped($"  have {fact}Entered :=", [$"{fact}.frame", framed, "(by simp)"], "");
+                    lean.Line($"  have {fact} := {fact}Entered.1");
+                    entryEqualities.Add(fact + "Entered.2");
+                    entryFields.Add(fact + "Entered.2", field);
+                    var source = $"{field.Lean}.of initial {reached.Name} = ";
+                    foreach (var (held, _) in premises.Where(p => p.Statement.StartsWith(source, StringComparison.Ordinal)))
+                        lean.Wrapped($"  have {held} :=", [$"{fact}Entered.2.trans", held], "");
+                    if (premises.Any(p => p.Name == fact + "Forms"))
+                    {
+                        lean.Line($"  have {fact}CallerForms := {fact}Forms.formed");
+                        entryEqualities.Add(fact + "CallerForms");
+                        lean.Wrapped($"  have {fact}ValueForms :=", ["(formObject_enterActivation initial _).trans",
+                            fact + "CallerForms"], "");
+                        known[(fact + "Forms", 0)] = fact + "ValueForms";
+                        lean.Wrapped($"  have {fact}Forms :", [$"{field.Lean}.Forms", "initial.enterActivation",
+                            reached.Name], ":= by");
+                        lean.Line($"    simpa only [ReferenceField.Forms, {fact}Entered.2, formObject_enterActivation]");
+                        lean.Line($"      using {fact}Forms");
+                    }
+                }
+            }
+            foreach (var (name, statement) in premises.Where(p =>
+                p.Statement.StartsWith("storableIn initial ", StringComparison.Ordinal)))
+                lean.Wrapped($"  have {name} :",
+                    statement.Replace("storableIn initial ", "storableIn initial.enterActivation ",
+                        StringComparison.Ordinal).Terms(), $":= {name}");
+            foreach (var access in elements.Where(access => !fresh.Contains(access.Array))
+                .DistinctBy(access => access.Slot))
+            {
+                var slot = access.Slot!;
+                lean.Wrapped($"  have {slot}Entered :=", [$"{slot}.frame", framed, "(by simp)"], "");
+                var relation = owned.Contains(slot) ? "Holds" : "Reads";
+                lean.Line($"  have {slot}AtEntry : ReferenceArray.{relation} _ _ _ _ _ _ := {slot}Entered");
+                known[(slot + "At", 0)] = slot + "AtEntry";
+                lean.Line($"  have {slot} := {slot}Entered.1");
+                if (premises.Any(p => p.Name == slot + "Forms"))
+                {
+                    lean.Line($"  have {slot}CallerForms := {slot}Forms.formed");
+                    entryEqualities.Add(slot + "CallerForms");
+                    lean.Wrapped($"  have {slot}ValueForms :=", ["(formObject_enterActivation initial _).trans",
+                        slot + "CallerForms"], "");
+                    known[(slot + "Forms", 0)] = slot + "ValueForms";
+                    lean.Wrapped($"  have {slot}Forms :", ["ReferenceArray.Forms", "initial.enterActivation",
+                        access.Array, access.Index!], ":= by");
+                    lean.Line($"    simpa only [ReferenceArray.Forms, {slot}Entered.2, formObject_enterActivation]");
+                    lean.Line($"      using {slot}Forms");
+                }
+                entryEqualities.Add(slot + "Entered.2");
+            }
+            foreach (var array in spec.Arrays)
+            {
+                var key = (array.Name + "Live", 0);
+                if (known[key] == array.Name + "Live")
+                {
+                    lean.Wrapped($"  have {array.Name}Entered :=", [$"{known[key]}.after_confined", framed], "");
+                    known[key] = array.Name + "Entered";
+                }
+                entryEqualities.Add(known[key] + ".located");
+            }
+            foreach (var array in walk.Arrays)
+                known[(array.Whole, 0)] = $"({array.Whole}.after_confined {framed})";
+        }
         // Entry checks every argument in the caller's memory, a value array by its view; that an object or an
         // array of references forms there is read from its fact in the context.
-        var facts = spec.ValueArrays.Select(array => array.WholeName + ".valid")
+        var facts = entryEqualities.Concat(spec.ValueArrays.Select(array => array.WholeName + ".valid"))
             .Concat(spec.Parameters.Where(array => array.Shape == ParameterShape.WordArray)
                 .SelectMany(array => new[] { array.Name + "Valid", array.Name + "Type" }))
             .Concat(spec.Plan?.Premises.Where(fact => fact.Name.EndsWith("Reference", StringComparison.Ordinal))
@@ -1370,7 +1450,8 @@ internal static partial class ProofOutline
             .. spec.Arrays.Select(array => walk.ArrayFact(array.Name) + ".formed")];
         var frame = walk.NumericHomes ? new ObjectFrame(entry,
             "[" + string.Join(", ", walk.Plan().Entries) + "]", spec.Method.Body.Variables.Count, formed) : null;
-        new ObjectPath(lean, spec, walk.Owns, owned, widen, returns, "  ", known, [], facts, [], frame).Write(walk);
+        new ObjectPath(lean, spec, walk.Owns, owned, widen, returns, "  ", known, [], facts, [], frame, entryFields)
+            .Write(walk);
     }
 
     /// <summary>The existing entry binder and caller footprint used by a numeric object's execution path, and
@@ -1383,22 +1464,35 @@ internal static partial class ProofOutline
     sealed class ObjectPath(Writer lean, Specification spec, Func<Reached, ViewField, bool> owns,
         HashSet<string> ownedSlots, string widen, Returning? returns, string indent,
         Dictionary<(string Key, int Stores), string> known, List<object> stored, List<string> facts,
-        List<string> branches, ObjectFrame? frame = null)
+        List<string> branches, ObjectFrame? frame = null, Dictionary<string, ViewField>? entryFields = null)
     {
+        string ExecutionMemory(int stores) => stores == 0 && frame is null
+            ? "initial.enterActivation" : ObjectWalk.Memory(stores);
+
         int localReads;
-        readonly Dictionary<string, ViewField> fieldEqualities = [];
+        readonly Dictionary<string, ViewField> fieldEqualities = entryFields ?? [];
+
+        bool PureCall(int level) => stored[level - 1] is StubCall or CallStep { Writes: null };
 
         bool Private(int level) => stored[level - 1] is ObjectFrameEntry or LocalAccess or
-            CallStep { Writes: null };
+            StubCall or CallStep { Writes: null };
 
         string Live(Reached reached, int stores) => Carry(reached.Name + "Live", stores, (previous, level) =>
-            Private(level)
+            Private(level) && frame is not null
                 ? $"{previous}.after_below below{level} {reached.Name}Live.old frameFacts{level}.confined.grows"
                 : $"{previous}.after_confined framed{level}");
 
         string FieldFact(Reached reached, ViewField field, int stores) =>
             Carry(ObjectWalk.Fact(reached, field), stores, (previous, level) =>
             {
+                if (PureCall(level) && frame is null)
+                {
+                    var equality = ObjectWalk.Fact(reached, field) + "Equal" + level;
+                    lean.Wrapped($"{indent}have {equality} :=", [$"({previous}.frame", $"framed{level}", "(by simp)).2"], "");
+                    Add(equality);
+                    fieldEqualities.Add(equality, field);
+                    return $"{previous}.after_confined framed{level} (by simp)";
+                }
                 if (Private(level))
                 {
                     var readable = owns(reached, field) ? previous + ".toReadable" : previous;
@@ -1461,7 +1555,7 @@ internal static partial class ProofOutline
         /// none cross a call that writes.</summary>
         string FormedAt(string formed, int stores)
         {
-            if (stores == 0 || formed == "rfl") return formed;
+            if (formed == "rfl") return formed;
             var key = formed.EndsWith(".formed", StringComparison.Ordinal) ? formed[..^".formed".Length] : formed;
             known.TryAdd((key, 0), formed);
             // The allocation is the first write, so `initial`'s well-formedness dates what forms in it.
@@ -1650,9 +1744,12 @@ internal static partial class ProofOutline
             if (frame is not null && stores > 0)
                 return $"(show AllocationExtension initial stored{stores} from " +
                     $"⟨frameFacts{stores}.confined.grows, frameFacts{stores}.confined.allocations⟩)";
-            known.TryAdd(("arrayAllocations", 0), "(AllocationExtension.refl initial)");
+            known.TryAdd(("arrayAllocations", 0), frame is null
+                ? "(show AllocationExtension initial initial.enterActivation from " +
+                  "⟨(Confined.enterActivation [] initial).grows, (Confined.enterActivation [] initial).allocations⟩)"
+                : "(AllocationExtension.refl initial)");
             return Carry("arrayAllocations", stores, (previous, level) =>
-                $"{previous}.trans (show AllocationExtension {ObjectWalk.Memory(level - 1)} stored{level} " +
+                $"{previous}.trans (show AllocationExtension {ExecutionMemory(level - 1)} stored{level} " +
                 $"from ⟨framed{level}.grows, framed{level}.allocations⟩)");
         }
 
@@ -1660,7 +1757,7 @@ internal static partial class ProofOutline
         void WordLength(Parameter array, int stores)
         {
             var name = array.Name + "LengthStep" + stores;
-            var memory = ObjectWalk.Memory(stores);
+            var memory = ExecutionMemory(stores);
             lean.Line($"{indent}have {name} : ∀ body pc args frame rest,");
             lean.Line($"{indent}    step body .ldlen pc args frame (.array {array.Name} :: rest)");
             lean.Line($"{indent}      {memory} = .ok (.next (pc + 1)");
@@ -1682,12 +1779,13 @@ internal static partial class ProofOutline
                     ":= by");
                 lean.Noted(indent + "  ", "sorry", "the index in the current memory is within the supplied array");
             }
-            known.TryAdd((array.Name + "Contents", 0), array.Name + "Contents");
+            known.TryAdd((array.Name + "Contents", 0),
+                array.Name + (frame is null ? "Contents.enterActivation" : "Contents"));
             var contents = Carry(array.Name + "Contents", read.Stores, (previous, level) =>
             {
-                if (Private(level))
+                if (Private(level) && frame is not null)
                     return $"{previous}.after_below_valid {array.Name}Valid wellFormed below{level}";
-                if (stored[level - 1] is Access { Called: true } or
+                if (PureCall(level) || stored[level - 1] is Access { Called: true } or
                     Access { Field.Kind: ClassViews.FieldKind.Word } or Allocation)
                 {
                     var apart = stored[level - 1] is Access write
@@ -1698,8 +1796,8 @@ internal static partial class ProofOutline
                     return $"{previous}.after_confined_valid {array.Name}Valid wellFormed " +
                         $"{ArrayAllocations(level - 1)}.next framed{level} {apart}";
                 }
-                return $"(by rw [← wrote{level}]; exact {previous}.after_setSlot _ _ : " +
-                    $"SpanContents stored{level} {array.Name}.storage {array.Width} {array.ElementsName})";
+                return $"(show SpanContents stored{level} {array.Name}.storage {array.Width} {array.ElementsName} " +
+                    $"from wrote{level} ▸ {previous}.after_setSlot _ _)";
             });
             lean.Wrapped($"{indent}obtain ⟨{read.Name}Reference, {read.Name}Found, {read.Name}Loaded⟩ :=",
                 $"{contents}.array_load {WordValid(array, read.Stores)} (by decide) {read.Name}Bound".Terms(), "");
@@ -1713,19 +1811,21 @@ internal static partial class ProofOutline
         {
             var number = made.Stores + 1;
             var array = made.Array;
-            var created = $"(objectMemory initial (referenceArrayType {made.Element}) " +
+            var memory = ExecutionMemory(made.Stores);
+            var formed = frame is null ? "(initial.enterActivation_setup.wellFormed wellFormed)" : "wellFormed";
+            var created = $"(objectMemory {memory} (referenceArrayType {made.Element}) " +
                 $"(CIL.objectFieldSlot * {made.Length}))";
             string Fresh(string index) =>
-                $"ReferenceArray.fresh initial {made.Element} (length := {made.Length}) (index := {index}) " +
+                $"ReferenceArray.fresh {memory} {made.Element} (length := {made.Length}) (index := {index}) " +
                 "(by decide) (by decide)";
-            lean.Wrapped($"{indent}have {array}Allocated :=", ($"newReferenceArray_ok wellFormed {made.Element} " +
+            lean.Wrapped($"{indent}have {array}Allocated :=", ($"newReferenceArray_ok {formed} {made.Element} " +
                 $"(value := .i32 {made.Length}) (length := {made.Length}) (Or.inl rfl) (by decide) (by decide) " +
                 $"{array}Budget").Terms(), "");
             lean.Wrapped($"{indent}have {array}Created :=",
-                $"allocateObject_ok wellFormed (referenceArrayType {made.Element}) {array}Budget (by decide)".Terms(),
+                $"allocateObject_ok {formed} (referenceArrayType {made.Element}) {array}Budget (by decide)".Terms(),
                 "");
             lean.Wrapped($"{indent}have framed{number} :",
-                ($"Confined [] initial {created} := Confined.ofMemoryBelow " +
+                ($"Confined [] {memory} {created} := Confined.ofMemoryBelow " +
                 $"(allocateObject_effect {array}Created).below (Nat.le_refl _) (by simp [objectMemory])").Terms(), "");
             foreach (var (slot, index) in slots) lean.Wrapped($"{indent}have {slot} :=", Fresh(index).Terms(), "");
             var live = $"{array}Live{number}";
@@ -1733,7 +1833,7 @@ internal static partial class ProofOutline
             var facts = string.Join(" ", slots.Select(slot => slot.Slot).Append(live));
             lean.Wrapped($"{indent}generalize", $"{created} = stored{number}".Terms(),
                 $"at {array}Allocated framed{number} {facts}");
-            lean.Wrapped($"{indent}generalize {array}Identity :", ["(⟨initial.nextIdentity, 0⟩ : Reference)", "=",
+            lean.Wrapped($"{indent}generalize {array}Identity :", [$"(⟨{memory}.nextIdentity, 0⟩ : Reference)", "=",
                 array], $"at {array}Allocated {facts}");
             foreach (var (slot, _) in slots) known[(slot + "At", number)] = slot;
             known[(array + "Live", number)] = live;
@@ -1787,7 +1887,7 @@ internal static partial class ProofOutline
             lean.Wrapped($"{indent}obtain ⟨located{number}, checked{number}, written{number}, framed{number}, " +
                 $"held{number}⟩ :=", [obtained], "");
             lean.Wrapped($"{indent}generalize wrote{number} :",
-                [$"setSlot {ObjectWalk.Memory(level)}", $"(ReferenceArray.slot {access.Array} {access.Index})",
+                [$"setSlot {ExecutionMemory(level)}", $"(ReferenceArray.slot {access.Array} {access.Index})",
                     access.Value!, $"= stored{number}"], $"at written{number} framed{number} held{number}");
             if (access.Value != ".null" && access.Target is null) Add(formed);
             Add($"located{number}");
@@ -1829,7 +1929,7 @@ internal static partial class ProofOutline
                 if (given.Count != call.Callee.Plan.Premises.Count + (call.Callee.Walk.NumericHomes ? 1 : 0))
                     throw new InvalidOperationException($"`{call.Callee.Name}Contract.pre` states facts the call " +
                         "does not give");
-                Permit(call.Callee.Name, call.Number, call.Input!, ObjectWalk.Memory(call.Stores), call.Where!,
+                Permit(call.Callee.Name, call.Number, call.Input!, ExecutionMemory(call.Stores), call.Where!,
                     given);
             }
             Add($"{call.Callee.Name}_holds");
@@ -1837,9 +1937,8 @@ internal static partial class ProofOutline
             if (frame is null) Add("leaveFrame");
             else Add($"frameFacts{call.Stores}.wellFormed");
             var number = call.Number;
-            // The memory after the call is named for the specification: a store's, or the caller's own.
-            var after = call.Writes is { } written ? $"stored{written.Stores + 1}"
-                : call.Callee.Walk.NumericHomes ? $"stored{call.Stores + 1}" : $"called{number}";
+            // Each call returns a memory with a fresh activation identity.
+            var after = $"stored{call.Stores + 1}";
             WriteFacts($"{indent}cil_contract_steps", facts, "");
             lean.Line($"{indent}  with {after} output{number} call{number}");
             if (frame is null) facts.Clear();
@@ -1851,11 +1950,8 @@ internal static partial class ProofOutline
                 lean.Line($"{indent}have held{index} := call{number}.post");
                 if (frame is not null) lean.Line($"{indent}have invoked{number} := call{number}.invoked");
                 lean.Line($"{indent}dsimp only [{call.Callee.Name}Contract] at framed{index} held{index}");
-                if (frame is not null)
-                {
-                    CarryCallFrame(call, index);
-                    RewriteCallFields(call, $"held{index}");
-                }
+                if (frame is not null) CarryCallFrame(call, index);
+                RewriteCallFields(call, $"held{index}");
                 if (call.Callee.Walk.Returned is not null)
                 {
                     lean.Line($"{indent}obtain ⟨held{index}, returned{number}⟩ := held{index}");
@@ -1895,9 +1991,9 @@ internal static partial class ProofOutline
             }
             else if (call.Callee.Walk.Returned is not null)
                 lean.Line($"{indent}obtain ⟨post{number}, rfl⟩ := post{number}");
-            // An open contract without locals keeps the memory and states the rest of `post` of the result.
+            // An open contract without locals identifies the activation and describes the result.
             else if (call.Callee.Open) lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
-            lean.Line($"{indent}subst called{number}");
+            KeepCall(call, call.Stores, number, call.Callee.Name);
         }
 
         /// <summary>States a contract's `pre` at a call before the steps that reach it, from the `given` facts
@@ -1919,14 +2015,14 @@ internal static partial class ProofOutline
             var name = call.Stub.Name;
             var number = call.Number;
             // A body over words alone runs from the empty memory, which its statement names outright.
-            var memory = spec.Symbolic ? ObjectWalk.Memory(call.Stores) : "Memory.empty";
+            var memory = spec.Symbolic ? ExecutionMemory(call.Stores) : "Memory.empty";
             Permit(name, number, call.Input, memory, call.Where, []);
             Add($"{name}_holds");
             Add($"{name}Contract");
             if (frame is null) Add("leaveFrame");
             else Add($"frameFacts{call.Stores}.wellFormed");
             WriteFacts($"{indent}cil_contract_steps", facts, "");
-            lean.Line($"{indent}  with called{number} output{number} call{number}");
+            lean.Line($"{indent}  with stored{call.Stores + 1} output{number} call{number}");
             // A frame's entry and homes are stepped again from the start, so its facts stay.
             if (frame is null) facts.Clear();
             Add($"{name}Contract");
@@ -1934,7 +2030,25 @@ internal static partial class ProofOutline
             lean.Line($"{indent}dsimp only [{name}Contract] at post{number}");
             // The contract keeps the memory, so the path's facts and names stay those before the call.
             lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
-            lean.Line($"{indent}subst called{number}");
+            KeepCall(call, call.Stores, number, name);
+        }
+
+        void KeepCall(object call, int previous, int number, string contract)
+        {
+            var index = previous + 1;
+            lean.Line($"{indent}have framed{index} := call{number}.framed");
+            lean.Line($"{indent}dsimp only [{contract}Contract] at framed{index}");
+            if (frame is not null)
+            {
+                lean.Line($"{indent}obtain ⟨fuel{number}, invoked{number}⟩ := call{number}.invoked");
+                lean.Wrapped($"{indent}have callFormed{number} := invoke_preserves_wellFormed",
+                    ["_ _ _ _ _ _ _", $"frameFacts{previous}.wellFormed", $"invoked{number}"], "");
+                lean.Wrapped($"{indent}have frameFacts{index} := frameFacts{previous}.after_confined",
+                    [$"framed{index}", $"callFormed{number}", "(by simp)", "(by simp)"], "");
+                lean.Wrapped($"{indent}have below{index} := framed{index}.nil_memoryBelow.weaken",
+                    [$"frameFacts{previous}.confined.grows"], "");
+            }
+            stored.Add(call);
         }
 
         /// <summary>Rewrites a callee's returned values from actual entry memory to frozen field values.</summary>
@@ -1942,8 +2056,8 @@ internal static partial class ProofOutline
         {
             var terms = call.Callee.Walk.Returned + " " + call.Callee.Store?.Value;
             var equalities = fieldEqualities.Where(pair => terms.Contains(pair.Value.Lean + ".of ",
-                StringComparison.Ordinal)).Select(pair => pair.Key).ToList();
-            if (equalities.Count > 0) WriteFacts($"{indent}simp only", equalities, $"at {post}");
+                StringComparison.Ordinal)).Select(pair => pair.Key).Reverse();
+            foreach (var equality in equalities) lean.Line($"{indent}try rw [{equality}] at {post}");
         }
 
         /// <summary>A call preserves local homes when its footprint lies in the caller's older storage.</summary>
@@ -1990,15 +2104,15 @@ internal static partial class ProofOutline
             var stores = access.Stores + 1;
             if (access.Field.Kind == ClassViews.FieldKind.Array)
             {
-                lean.Line($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ := " +
-                    $"{fact}.store_whole {Whole(access.Array!, access.Stores)}");
-                lean.Wrapped($"{indent}generalize wrote{stores} :", [$"setSlot {ObjectWalk.Memory(access.Stores)}",
+                lean.Wrapped($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ :=",
+                    $"{fact}.store_whole {Whole(access.Array!, access.Stores)}".Terms(), "");
+                lean.Wrapped($"{indent}generalize wrote{stores} :", [$"setSlot {ExecutionMemory(access.Stores)}",
                     $"({access.Field.Lean}.address {access.Object.Name})", access.Value!, $"= stored{stores}"],
                     $"at written{stores} framed{stores} held{stores}");
                 if (access.Array!.Words is { } words)
                 {
                     lean.Wrapped($"{indent}have writtenArray{stores} :",
-                        ($"storeArraySlot {ObjectWalk.Memory(access.Stores)} ({access.Field.Lean}.address " +
+                        ($"storeArraySlot {ExecutionMemory(access.Stores)} ({access.Field.Lean}.address " +
                         $"{access.Object.Name}) {words.Name} {words.ArrayElement} = .ok stored{stores} := by")
                         .Terms(), "");
                     lean.Line($"{indent}  simpa only [← {words.Name}Type, ← {words.Name}Reference] " +
@@ -2014,7 +2128,13 @@ internal static partial class ProofOutline
                 lean.Line($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ := " + (target is null
                     ? $"{fact}.store_formed {(formed == "rfl" ? $"(value := {value}) rfl" : formed)}"
                     : $"{fact}.store {target}"));
-                lean.Wrapped($"{indent}generalize wrote{stores} :", [$"setSlot {ObjectWalk.Memory(access.Stores)}",
+                if (target is null && formed != "rfl" && facts.Any(f => f.EndsWith("Entered.2", StringComparison.Ordinal)))
+                {
+                    var equalities = facts.Where(f => f.EndsWith("Entered.2", StringComparison.Ordinal));
+                    foreach (var equality in equalities)
+                        lean.Line($"{indent}try rw [{equality}] at written{stores} framed{stores} held{stores}");
+                }
+                lean.Wrapped($"{indent}generalize wrote{stores} :", [$"setSlot {ExecutionMemory(access.Stores)}",
                     $"({access.Field.Lean}.address {access.Object.Name})", value, $"= stored{stores}"],
                     $"at written{stores} framed{stores} held{stores}");
                 // The store checks the stored reference is formed in the memory it writes.
@@ -2037,11 +2157,11 @@ internal static partial class ProofOutline
 
         void Return(ObjectWalk walk)
         {
-            var widened = Enumerable.Range(1, stored.Count).Where(index => !Private(index))
+            var widened = Enumerable.Range(1, stored.Count).Where(index => !Private(index) || frame is null && PureCall(index))
                 .Select(index => $"(framed{index}.widen (by {widen}))")
                 .ToArray();
-            var confined = widened.Length == 0 ? "Confined.refl _ _"
-                : widened.Skip(1).Aggregate(widened[0], (chain, next) => $"({chain}.trans {next})");
+            var confined = widened.Aggregate("(Confined.enterActivation _ initial)",
+                (chain, next) => $"({chain}.trans {next})");
             if (frame is not null)
             {
                 lean.Line($"{indent}have exited := frameFacts{stored.Count}.leave setup");
@@ -2072,11 +2192,11 @@ internal static partial class ProofOutline
                 if (indices.Length > 0)
                     confined = $"(Confined.forget_fresh (fresh := [{string.Join(", ", indices)}].map " +
                         $"(ReferenceArray.entry {made.Array})) {confined} " +
-                        $"(ReferenceArray.entries_young {made.Array}Identity _))";
+                        $"(fun entry member => Nat.le_trans (Nat.le_succ _) " +
+                        $"(ReferenceArray.entries_young {made.Array}Identity _ entry member)))";
             }
             // A chain that forgets fresh entries is too long for one line, so it wraps between its terms.
-            string[] Parts(string tail) => stored.OfType<Allocation>().Any()
-                ? (confined + tail).Terms() : [confined + tail];
+            string[] Parts(string tail) => (confined + tail).Terms();
             // A returned object must still form in the memory the last store left, as its carried fact says.
             if (walk.Objects.FirstOrDefault(reached => $"(.address {reached.Name})" == walk.Returned) is { } result)
                 _ = Live(result, stored.Count);

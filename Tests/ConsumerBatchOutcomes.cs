@@ -44,7 +44,7 @@ partial class Program
                 axiom hidden : False
                 axiom execution (x y : CIL.W64) (memory : CIL.Safety.Memory) :
                     CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-                      .ok (memory, [.scalar (.i64 (x + y))])
+                      .ok (memory.enterActivation, [.scalar (.i64 (x + y))])
                 end Client.Axiomatic
                 """);
             File.WriteAllText(axiomProof, File.ReadAllText(proof)
@@ -217,20 +217,20 @@ partial class Program
         import CIL.Safety.MethodContract
         open CIL.Safety
         namespace Client.Contract
-        /-- Every pair of words returns their wrapping sum and leaves memory unchanged. -/
+        /-- Every pair of words returns their wrapping sum and preserves caller storage. -/
         def add : MethodContract (CIL.W64 × CIL.W64) where
           args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
           pre _ _ := True
           footprint _ := []
           post input initial final values :=
-            final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
-        /-- Every pair of words returns their wrapping product and leaves memory unchanged. -/
+            final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
+        /-- Every pair of words returns their wrapping product and preserves caller storage. -/
         def product : MethodContract (CIL.W64 × CIL.W64) where
           args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
           pre _ _ := True
           footprint _ := []
           post input initial final values :=
-            final = initial ∧ values = [.scalar (.i64 (input.1 * input.2))]
+            final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 * input.2))]
         end Client.Contract
         """;
 
@@ -241,8 +241,8 @@ partial class Program
         /-- The extracted method meets the addition contract. -/
         theorem holds : Client.Contract.add.Holds Extracted.program 0 := by
           rintro ⟨left, right⟩ memory -
-          refine MethodContract.Holds.intro (c := Client.Contract.add) (input := (left, right)) memory
-            [.scalar (.i64 (left + right))] ?_ (Confined.refl _ memory) ⟨rfl, rfl⟩
+          refine MethodContract.Holds.intro (c := Client.Contract.add) (input := (left, right)) memory.enterActivation
+            [.scalar (.i64 (left + right))] ?_ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
           dsimp only [Client.Contract.add]
           cil_checked_steps []
         #print axioms holds

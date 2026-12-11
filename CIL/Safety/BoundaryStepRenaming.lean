@@ -3,6 +3,7 @@ import CIL.Safety.NativeMethodTableRenaming
 import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
 import CIL.Safety.PoolRenaming
+import CIL.Safety.SpanFieldRenaming
 
 /-! Argument loads, calls and returns preserve checked values and control flow. -/
 
@@ -319,8 +320,12 @@ theorem memory_stepRenamed (operation : CIL.MemoryOp) :
   apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindWithSuccess
   intro viewed otherViewed sourceViewed operandsRelated
   obtain ⟨rfl, viewedBounds⟩ := operandsRelated
-  apply (related.memoryInstructionResult operation formed viewed viewedBounds
-    (observable.bind_right sourceViewed).bind_left).bind
+  apply (related.spanFieldOperandsResult (indices := indices) formed
+    (spanFieldOperandCount operation) viewed viewedBounds).bindWithSuccess
+  intro fielded otherFielded sourceFielded fieldedRelated
+  obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
+  apply (related.memoryInstructionResult operation formed fielded fieldedBounds
+    ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left).bind
   intro left right ⟨memories, values⟩
   rw [values]
   exact .ok (.next memories frames)

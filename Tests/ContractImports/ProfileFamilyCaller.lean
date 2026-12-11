@@ -13,12 +13,12 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   have holds : FamilyContract.supported.Holds linked 1 := imported
   dsimp only [FamilyContract.supported, MethodContract.Returns]
   apply WP.enter found (by rfl) (by rfl)
-  apply WP.call found (by rfl) (by cil_checked_step []) (holds input memory formed)
+  apply WP.call found (by rfl) (by cil_checked_step []) (holds input memory.enterActivation formed)
   rintro final values ⟨framed, output, rfl, result⟩
   change values = [.scalar (.i32 1)] at result
   subst values
   apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
-  exact ⟨framed, _, rfl, rfl⟩
+  exact ⟨(Confined.enterActivation _ memory).trans framed, _, rfl, rfl⟩
 #print axioms correctness
 
 end ExampleProof

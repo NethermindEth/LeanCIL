@@ -15,7 +15,7 @@ theorem correctness (x y : W64) (nonzero : y ≠ 0) :
     rfl
   have ran : CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)]
       Memory.empty =
-        .ok (Memory.empty, [.scalar (.i64 (BitVec.ofNat 64 (x.toNat / y.toNat)))]) := by
+        .ok (Memory.empty.enterActivation, [.scalar (.i64 (BitVec.ofNat 64 (x.toNat / y.toNat)))]) := by
     cil_checked_steps [calculation]
   rw [ran]
   rfl

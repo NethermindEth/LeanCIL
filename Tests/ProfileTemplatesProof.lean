@@ -21,7 +21,7 @@ theorem helper_returns (program : Program) (index : Nat) (profile : FeatureProfi
     (found : program[index]? = some (Templates.method1 profile environment))
     (memory : Safety.Memory) (value : W32) :
     invoke program 10 index [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps
 #print axioms helper_returns
 
@@ -34,7 +34,8 @@ theorem choose_returns (program : Program) (index callee : Nat) (profile : Featu
     (helper : avx2 = true → program[callee]? = some (Templates.method1 profile environment))
     (memory : Safety.Memory) (left right : W32) :
     invoke program 30 index [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if avx2 then left else if sse42 then right else left))]) := by
+      .ok ((if avx2 then memory.enterActivation.enterActivation else memory.enterActivation),
+        [.scalar (.i32 (if avx2 then left else if sse42 then right else left))]) := by
   cases sse42 <;> cases avx2
   · cil_checked_steps [sse, avx]
   · cases covered rfl

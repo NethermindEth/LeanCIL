@@ -165,7 +165,7 @@ theorem divRemTupleLayout :
       identity, auto := true, explicit := false, declaredSize := 0,
       packing := 0, fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }
     let env := fun (raw : RawLayout) alignment =>
-      let computed := (⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, alignment⟩ : ComputedLayout)
+      let computed := (⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, alignment, []⟩ : ComputedLayout)
       ({ rawLayouts := [{ row with identity := "Fixture" }, raw],
          layouts := #[computed, computed] } : LayoutEnvironment)
     let refused := fun raw alignment =>

@@ -513,7 +513,9 @@ Select the fields by name; do not destructure a `CallResult` positionally.
 three names instead, and fails when it composes no call:
 
 ```lean excerpt Examples/Proofs/DepositBoth.lean
-cil_contract_steps [holds, depositContract, firstOwned]
+have firstEntry := firstOwned.frame (Confined.enterActivation [] memory) (by simp)
+have secondEntry := secondOwned.frame (Confined.enterActivation [] memory) (by simp)
+cil_contract_steps [holds, depositContract, firstEntry.1]
   with middle values firstCall
 obtain ⟨rfl, firstHeld⟩ := firstCall.post
 have firstFramed := firstCall.framed
@@ -1401,11 +1403,17 @@ theorem sum_forwards : sumContract.Holds Extracted.program sum :=
     (fun _ _ _ => plainLoads_unchanged (by decide) _)
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    (fun _ _ ⟨left, right, writable⟩ => ⟨(read_enterActivation _ _ _ _).trans left,
+      (read_enterActivation _ _ _ _).trans right, writable⟩) (fun _ _ _ _ _ post => post)
 ```
 
 `Forwards body calleeBody loads method callee narrow` fixes the body to `forwarderCode loads method`,
-a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes, so frame entry and exit leave memory
-unchanged and the callee's precondition, footprint and postcondition carry over verbatim. The loads
+a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes. The callee runs in `memory.enterActivation`, which advances
+`nextIdentity` and preserves caller storage. The `prepared` premise establishes the callee's
+precondition in this memory. The `returned` premise relates its postcondition to the forwarder's
+original memory. Use `contract.withArgs forwarded post` when the wrapper needs its own
+postcondition. For example, a wrapper and a leaf helper with no homes return
+`initial.enterActivation.enterActivation`. The footprint stays the same. The loads
 are data: each is an argument index, read as `Method.argumentAccess` says, which narrows `bool`,
 `char`, `byte`, `sbyte`, `short` and `ushort` parameters, and enums over them, to their declared
 width. The lemma has these
@@ -1425,8 +1433,8 @@ different contract.
 
 `MethodContract.Holds.forward_out` covers `ldarg*; ldloca 0; call k; ret`, which passes the address
 of a fresh numeric local as a last out argument and drops it. References, spans, arrays, method
-pointers and handler tables have no byte home; `ForwardsOut` excludes them with its `notSpan`,
-`notArray`, `notPointer` and `notTable` premises. `make_fitting_local` and `make_unknown_local`
+pointers, handler tables and structs with span fields have no byte home; `ForwardsOut` excludes
+them with its `notSpan`, `notArray`, `notPointer`, `notTable` and `notStruct` premises. `make_fitting_local` and `make_unknown_local`
 require the same exclusions. The local may hold any initializer that fits its kind; the extractor
 emits `.unmodeled` without `InitLocals` and the kind's zero with it.
 

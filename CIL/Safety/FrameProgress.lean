@@ -21,6 +21,9 @@ def InitializerFits (kind : CIL.LocalKind) (initial : CIL.Value) : Prop :=
   | .array element => initial = .unmodeled ∨
       (0 < element.width ∧ element.width < 2^64) ∧ initial = .nullRef
   | .span width _ => (0 < width ∧ width < 2^64) ∧ (initial = .unmodeled ∨ initial = .nullRef)
+  | .structWithSpans size spans =>
+    (∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val) ∧
+      (initial = .unmodeled ∨ initial = .aggregate (List.replicate size.val 0))
   | _ => initial = .unmodeled ∨ match kind, initial with
   | .aggregate size, .aggregate bytes => bytes.length = size.val
   | .reference, .nullRef => True
@@ -30,12 +33,22 @@ def InitializerFits (kind : CIL.LocalKind) (initial : CIL.Value) : Prop :=
   | .vector512, .v512 _ => True
   | _, _ => False
 
+/-- Span fields placed inside a struct reserve intervals of positive width inside its home. -/
+theorem spanSlots_fit {size : Nat} {spans : List CIL.SpanField}
+    (placed : ∀ span ∈ spans, span.offset + spanFieldSize ≤ size) :
+    ∀ slot ∈ spans.map CIL.SpanField.slot, 0 < slot.2 ∧ slot.1 + slot.2 ≤ size := by
+  intro slot member
+  obtain ⟨span, inside, rfl⟩ := List.mem_map.mp member
+  exact ⟨by simp [CIL.SpanField.slot, spanFieldSize], placed span inside⟩
+#print axioms spanSlots_fit
+
 theorem initializer_numeric_number {kind : CIL.LocalKind} {initial : CIL.Value}
     (fits : InitializerFits kind initial) (numeric : kind ≠ .reference)
     (notSpan : ∀ width writable, kind ≠ .span width writable)
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
     (known : initial ≠ .unmodeled) : ∃ number, localNumber kind initial = .ok number := by
   cases kind <;> cases initial <;>
     simp_all [InitializerFits, localNumber, CIL.Value.hasUnspecified]
@@ -63,6 +76,18 @@ theorem makeLocal_succeeds (m : Memory) (activation : Nat) (kind : CIL.LocalKind
   · obtain ⟨width, writable, rfl⟩ := span
     cases initial <;> simp_all [InitializerFits, makeLocal]
   have notSpan : ∀ width writable, kind ≠ .span width writable := by simpa using span
+  by_cases spanStruct : ∃ size spans, kind = .structWithSpans size spans
+  · obtain ⟨size, spans, rfl⟩ := spanStruct
+    obtain ⟨placed, start⟩ := fits
+    obtain ⟨reference, memory, home⟩ :=
+      allocateHome_reserved_succeeds (reserved := spans.map CIL.SpanField.slot) m activation
+        size wellFormed (localWidth_bounded (.structWithSpans size spans))
+        (localAlignment_pos (.structWithSpans size spans)) (spanSlots_fit placed)
+    rcases start with rfl | rfl <;>
+      exact ⟨_, _, _, by
+        simp only [makeLocal, home, ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure]
+        rfl⟩
+  have notStruct : ∀ size spans, kind ≠ .structWithSpans size spans := by simpa using spanStruct
   by_cases root : kind = .reference
   · subst kind
     cases initial <;> simp_all [InitializerFits, makeLocal]
@@ -76,7 +101,8 @@ theorem makeLocal_succeeds (m : Memory) (activation : Nat) (kind : CIL.LocalKind
     · refine ⟨.bytes kind reference, [reference.allocation], memory, ?_⟩
       cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
     · obtain ⟨number, value⟩ :=
-        initializer_numeric_number fits root notSpan notArray notPointer notTable object unknown
+        initializer_numeric_number fits root notSpan notArray notPointer notTable object
+          notStruct unknown
       obtain ⟨slot, result, stored⟩ := fresh_home_storeLocal_succeeds _ _ _ _ _ _ _ home value
       refine ⟨slot, [reference.allocation], result, ?_⟩
       cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
@@ -200,6 +226,8 @@ theorem initializeParameter_succeeds (m : Memory) (activation : Nat) (kind : CIL
       cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
     have notObject : kind ≠ .object := by
       cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
+    have notStruct : ∀ size spans, kind ≠ .structWithSpans size spans := by
+      cases kind <;> cases value <;> simp_all [localNumber, CIL.Value.hasUnspecified]
     obtain ⟨r, home, allocated⟩ := allocateHome_succeeds m activation (localWidth kind) hm
       (localWidth_bounded kind) (localAlignment_pos kind)
     obtain ⟨final, result, stored⟩ :=
@@ -320,13 +348,15 @@ theorem enterFrame_succeeds (body : CIL.Method) (args : List Value) (m : Memory)
     (wellFormed : m.WellFormed) (validArgs : ValuesValid m args)
     (fits : FrameSetupFits body args) :
     ∃ frame memory, enterFrame body args m = .ok (frame, memory) := by
+  have start := m.enterActivation_setup
+  have enteredFormed := start.wellFormed wellFormed
   obtain ⟨locals, owned, memory, prepared⟩ :=
-    makeSelectedLocals_succeeds m m.nextIdentity body.opaqueVectorLocals body.localKinds
-      body.locals wellFormed fits.1 fits.2.2
+    makeSelectedLocals_succeeds m.enterActivation m.nextIdentity body.opaqueVectorLocals body.localKinds
+      body.locals enteredFormed fits.1 fits.2.2
   have setup := makeSelectedLocals_setup _ _ _ _ _ _ _ _ prepared
-  have valid := setup.wellFormed wellFormed
+  have valid := setup.wellFormed enteredFormed
   obtain ⟨parameters, other, final, parametersMade⟩ := makeParameterHomes_succeeds memory
-    m.nextIdentity body.parameterHomes args valid (validArgs.preserve wellFormed setup.fresh.1)
+    m.nextIdentity body.parameterHomes args valid ((validArgs.preserve wellFormed start.fresh.1).preserve enteredFormed setup.fresh.1)
     fits.2.1
   exact ⟨⟨m.nextIdentity, locals ++ parameters.map Prod.snd, owned ++ other, 0, []⟩, final, by
     simp [enterFrame, prepared, parametersMade, Bind.bind, Except.bind, Pure.pure,

@@ -244,13 +244,13 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["And"], Path.
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧ value = (input.1 &&& input.2)
+      post input before after value := after = before.enterActivation ∧ value = (input.1 &&& input.2)
     """, """
     /-- The selected lane of the compiled AVX2 broadcast returns the intersection. -/
     theorem correctness : intersection.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
       apply MethodContract.Holds.intro (c := intersection) (input := (left, right))
-        memory (left &&& right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+        memory.enterActivation (left &&& right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       have widths := CIL.DeclaredSignature.binaryPrimitiveStorage Extracted.environment.rawLayouts
         Extracted.method0.declared .uint64 rfl
       exact ⟨256, invoke_broadcastBinary_word Extracted.profile .band 0 left right _ memory
@@ -308,21 +308,21 @@ foreach (var (name, lane, operation, shift, model) in new[]
           results word := [.scalar (.i64 word)]
           pre _ _ := True
           footprint _ := []
-          post input before after word := after = before ∧
+          post input before after word := after = before.enterActivation ∧
             word = if input.2.toNat >= 64 then 0 else input.1 {{shift}} input.2.toNat
         """, $$"""
         theorem correctness : shifted.Holds Extracted.program 0 := by
           rintro ⟨value, count⟩ memory -
           let word := if count.toNat >= 64 then 0 else value {{shift}} count.toNat
-          apply MethodContract.Holds.intro (c := shifted) (input := (value, count)) memory word ?_
-            (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := shifted) (input := (value, count)) memory.enterActivation word ?_
+            (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           exact ⟨256, invoke_broadcastShift Extracted.profile .{{operation}} {{lane}} value count word memory
             rfl rfl rfl Extracted.method0_model6 rfl (by decide) (checked_broadcast_{{model}} value count)⟩
         """, """
         /-- Truncation returns one for a count of 256. The contract requires zero. -/
         theorem correctness : shifted.Refuted Extracted.program 0 := by
           apply MethodContract.Refuted.of_return (c := shifted) (input := (1, 256))
-            (initial := Memory.empty) (fuel := 256) (final := Memory.empty)
+            (initial := Memory.empty) (fuel := 256) (final := Memory.empty.enterActivation)
             (values := [.scalar (.i64 1)]) trivial (by rfl)
           rintro ⟨_, word, encoded, _, rfl⟩
           revert encoded
@@ -359,31 +359,31 @@ foreach (var (name, width, zero, highBit) in new (string, int, object, object)[]
           results equal := [.scalar (.i32 (if equal then 1 else 0))]
           pre _ _ := True
           footprint _ := []
-          post pair before after equal := after = before ∧ equal = (pair.1 == pair.2)
+          post pair before after equal := after = before.enterActivation ∧ equal = (pair.1 == pair.2)
         """, $$"""
         set_option maxRecDepth 8192 in
         theorem correctness : equalVectors.Holds Extracted.program 0 := by
           rintro ⟨left, right⟩ memory -
-          apply MethodContract.Holds.intro (c := equalVectors) (input := (left, right)) memory
-            (left == right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := equalVectors) (input := (left, right)) memory.enterActivation
+            (left == right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           refine ⟨4, ?_⟩
           let args := equalVectors.args (left, right)
           let frame : Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
           let leftValue := Value.scalar (.v{{width}} left)
           let rightValue := Value.scalar (.v{{width}} right)
           let result := Value.scalar (.i32 (if left == right then 1 else 0))
-          apply invoke_of_run (frame := frame) (entered := memory) Extracted.program_method0 rfl rfl
+          apply invoke_of_run (frame := frame) (entered := memory.enterActivation) Extracted.program_method0 rfl rfl
           rw [run_next (fuel := 3) (op := .ldarg 0) (target := 1) (values := [leftValue])
-            (nextFrame := frame) (updated := memory) Extracted.program_method0 rfl rfl]
+            (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
           rw [run_next (fuel := 2) (op := .ldarg 1) (target := 2) (values := [rightValue, leftValue])
-            (nextFrame := frame) (updated := memory) Extracted.program_method0 rfl rfl]
-          have call := step_call_intrinsic Extracted.method0 2 args frame memory (stack := [rightValue, leftValue])
+            (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
+          have call := step_call_intrinsic Extracted.method0 2 args frame memory.enterActivation (stack := [rightValue, leftValue])
             (prefixes := {}) rfl Extracted.method0_model2 rfl
           rw [run_next (fuel := 1) (target := 3) (values := [result]) (nextFrame := frame)
-            (updated := memory) Extracted.program_method0 rfl (call.trans (by rfl))]
-          change Except.ok (memory, [Value.scalar (.i32
+            (updated := memory.enterActivation) Extracted.program_method0 rfl (call.trans (by rfl))]
+          change Except.ok (memory.enterActivation, [Value.scalar (.i32
             (CIL.NarrowKind.unsigned8.extend (if left == right then 1 else 0)))]) =
-            Except.ok (memory, [Value.scalar (.i32 (if left == right then 1 else 0))])
+            Except.ok (memory.enterActivation, [Value.scalar (.i32 (if left == right then 1 else 0))])
           rw [CIL.NarrowKind.extend_ite_one_zero]
         """, $$"""
         set_option maxRecDepth 8192 in
@@ -670,17 +670,22 @@ pending.Flush();
 
 static string ShuffleProof(int width, string contract) => $$"""
         set_option maxRecDepth 8192 in
-        /-- The compiled shuffle reads each valid span once and leaves caller memory unchanged. -/
+        /-- The compiled shuffle reads each valid span once and preserves caller storage. -/
         theorem correctness : {{contract}}.Holds Extracted.program 0 := by
           rintro ⟨s, c⟩ memory ⟨⟨sv, ss, sr⟩, cv, cs, cr⟩
-          apply MethodContract.Holds.intro (c := {{contract}}) (input := (s, c)) memory
-            (CIL.Vector.shuffleBytes{{width}} s.bits c.bits) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := {{contract}}) (input := (s, c)) memory.enterActivation
+            (CIL.Vector.shuffleBytes{{width}} s.bits c.bits) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           refine ⟨32, ?_⟩
           change invoke Extracted.program 32 0
             [.bufferSpan (byteSpan s.address s.length), .bufferSpan (byteSpan c.address c.length)] memory =
-              .ok (memory, [.scalar (.v{{width}} (CIL.Vector.shuffleBytes{{width}} s.bits c.bits))])
-          have first := read_span memory s.address s.length (.v{{width}} s.bits) sv ss sr []
-          have second := read_span memory c.address c.length (.v{{width}} c.bits) cv cs cr [.scalar (.v{{width}} s.bits)]
+              .ok (memory.enterActivation, [.scalar (.v{{width}} (CIL.Vector.shuffleBytes{{width}} s.bits c.bits))])
+          have entered (address : ManagedReference) (shape : CIL.SnapshotShape) :
+              loadSnapshot memory.enterActivation address shape = loadSnapshot memory address shape := by
+            simp only [loadSnapshot, readSnapshot_enterActivation]
+          have first := read_span memory.enterActivation s.address s.length (.v{{width}} s.bits)
+            sv ss ((entered _ _).trans sr) []
+          have second := read_span memory.enterActivation c.address c.length (.v{{width}} c.bits)
+            cv cs ((entered _ _).trans cr) [.scalar (.v{{width}} s.bits)]
           cil_checked_steps [sv, cv, first, second]
         """;
 
@@ -1205,12 +1210,12 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["AndNot"], Pa
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post pair before after value := after = before ∧ value = ((~~~pair.1) &&& pair.2)
+      post pair before after value := after = before.enterActivation ∧ value = ((~~~pair.1) &&& pair.2)
     """, """
     theorem correctness : andNot.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      apply MethodContract.Holds.intro (c := andNot) (input := (left, right)) memory
-        ((~~~left) &&& right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := andNot) (input := (left, right)) memory.enterActivation
+        ((~~~left) &&& right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       have widths := CIL.DeclaredSignature.binaryPrimitiveStorage Extracted.environment.rawLayouts
         Extracted.method0.declared .uint64 rfl
       exact ⟨256, invoke_broadcastBinary_word Extracted.profile .andNot 3 left right _ memory
@@ -1219,7 +1224,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["AndNot"], Pa
     /-- The reversed operands return one where the contract requires two. -/
     theorem correctness : andNot.Refuted Extracted.program 0 := by
       apply MethodContract.Refuted.of_return (c := andNot) (input := (1, 2))
-        (initial := Memory.empty) (fuel := 16) (final := Memory.empty)
+        (initial := Memory.empty) (fuel := 16) (final := Memory.empty.enterActivation)
         (values := [.scalar (.i64 1)]) trivial (by rfl)
       rintro ⟨_, value, encoded, _, rfl⟩
       revert encoded
@@ -1244,12 +1249,12 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["EqualWords12
     theorem correctness : equalWords.Holds Extracted.program 0 := by
       intro w memory _
       let equal := (((w.d ++ w.c) ++ (w.b ++ w.a)) == w.expected)
-      apply MethodContract.Holds.intro (c := equalWords) (input := w) memory equal ?_
-        (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := equalWords) (input := w) memory.enterActivation equal ?_
+        (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨32, ?_⟩
-      change Except.ok (memory, [Value.scalar (.i32
+      change Except.ok (memory.enterActivation, [Value.scalar (.i32
         (CIL.NarrowKind.unsigned8.extend (if equal then 1 else 0)))]) =
-        Except.ok (memory, [Value.scalar (.i32 (if equal then 1 else 0))])
+        Except.ok (memory.enterActivation, [Value.scalar (.i32 (if equal then 1 else 0))])
       rw [CIL.NarrowKind.extend_ite_one_zero]
     """, """
     /-- Moving the only set bit from lane zero to lane one changes the return to false. -/
@@ -1271,8 +1276,8 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["CreateWords"
     /-- The compiled method puts every word in its declared lane. -/
     theorem correctness : createWords.Holds Extracted.program 0 := by
       intro w memory _
-      apply MethodContract.Holds.intro (c := createWords) (input := w) memory (lanes w)
-        ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := createWords) (input := w) memory.enterActivation (lanes w)
+        ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨64, rfl⟩
     """, """
     private def input : Words := ⟨1, 0, 0, 0, 0, 0, 0, 0⟩
@@ -1300,24 +1305,24 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["ReverseLimbs
       results value := [.scalar (.v128 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧
+      post input before after value := after = before.enterActivation ∧
         value = pack128 (reverseBytes input.1) (reverseBytes input.2)
     """, """
     /-- REV64 reverses each input limb and preserves the caller's memory. -/
     theorem correctness : reversed.Holds Extracted.program 0 := by
       rintro ⟨low, high⟩ memory -
-      apply MethodContract.Holds.intro (c := reversed) (input := (low, high)) memory
-        (pack128 (reverseBytes low) (reverseBytes high)) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := reversed) (input := (low, high)) memory.enterActivation
+        (pack128 (reverseBytes low) (reverseBytes high)) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨64, ?_⟩
       change invoke Extracted.program 64 0 [.scalar (.i64 low), .scalar (.i64 high)] memory =
-        .ok (memory, [.scalar (.v128 (pack128 (reverseBytes low) (reverseBytes high)))])
+        .ok (memory.enterActivation, [.scalar (.v128 (pack128 (reverseBytes low) (reverseBytes high)))])
       rw [← map128_pack128]
       rfl
     """, """
     /-- Distinct limbs expose the swapped argument loads on a successful execution. -/
     theorem correctness : reversed.Refuted Extracted.program 0 := by
       have ran : invoke Extracted.program 64 0 [.scalar (.i64 1), .scalar (.i64 2)] Memory.empty =
-          .ok (Memory.empty, [.scalar (.v128 (pack128 (reverseBytes 2) (reverseBytes 1)))]) := rfl
+          .ok (Memory.empty.enterActivation, [.scalar (.v128 (pack128 (reverseBytes 2) (reverseBytes 1)))]) := rfl
       exact .of_return (input := (1, 2)) trivial ran
         (by rintro ⟨-, value, encoded, -, rfl⟩; revert encoded; decide)
     """, profile: "arm64-advsimd", imports: "import CIL.SIMD.PackedLanes");
@@ -1443,7 +1448,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- The saved vector fills the upper half and the return retires its private home. -/
     private theorem secondStore (data : Nat → BitVec 8) :
         run Extracted.program 6 0 13 (swap.args data) saved [] (highWritten data) =
-        .ok (expire (lowWritten data) 1, []) := by
+        .ok (expire (lowWritten data) 2, []) := by
       unfold lowWritten
       rw [← unpack data 0]
       with_unfolding_all rfl
@@ -1452,7 +1457,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- Every in-place swap exchanges both halves inside the caller footprint. -/
     theorem correctness : swap.Holds Extracted.program 0 := by
       rintro data _ rfl
-      refine ⟨19, (expire (lowWritten data) 1, []), ?_, framed data, (), rfl, swapped data⟩
+      refine ⟨19, (expire (lowWritten data) 2, []), ?_, framed data, (), rfl, swapped data⟩
       exact (firstLoad data 12).trans ((saveAndLoad data 8).trans ((firstStore data 6).trans (secondStore data)))
     """, """
     theorem correctness : swap.Refuted Extracted.program 0 := by
@@ -1687,18 +1692,18 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
       results value := [.scalar (.v128 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧
+      post input before after value := after = before.enterActivation ∧
         value = pack128 (product input.1.1 input.2.1) (product input.1.2 input.2.2)
     """, """
     set_option maxRecDepth 8192 in
     /-- The compiled SSE2 method multiplies the low halves for all four arguments. -/
     theorem correctness : evenProducts.Holds Extracted.program 0 := by
       rintro ⟨⟨a, b⟩, c, d⟩ memory -
-      apply MethodContract.Holds.intro (c := evenProducts) (input := ((a, b), (c, d))) memory
-        (pack128 (product a c) (product b d)) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := evenProducts) (input := ((a, b), (c, d))) memory.enterActivation
+        (pack128 (product a c) (product b d)) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨64, ?_⟩
       change invoke Extracted.program 64 0 _ memory =
-        .ok (memory, [.scalar (.v128 (pack128 (product a c) (product b d)))])
+        .ok (memory.enterActivation, [.scalar (.v128 (pack128 (product a c) (product b d)))])
       unfold product
       rw [← sseMultiplyEven32_pack128]
       rfl
@@ -1710,7 +1715,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
 
     /-- The observed high-half products violate the low-half postcondition. -/
     private theorem wrongProducts :
-        ¬ evenProducts.Returns witness Memory.empty Memory.empty [.scalar (.v128 (pack128 5 21))] := by
+        ¬ evenProducts.Returns witness Memory.empty Memory.empty.enterActivation [.scalar (.v128 (pack128 5 21))] := by
       rintro ⟨value, encoded, -, rfl⟩
       exact (by decide : ¬ ([CIL.Safety.Value.scalar (.v128 (pack128 5 21))] =
         [.scalar (.v128 (pack128 12 32))])) encoded
@@ -1720,11 +1725,11 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
     /-- Selecting the odd UInt32 elements instead returns the two high-half products. -/
     theorem correctness : evenProducts.Refuted Extracted.program 0 := by
       have ran : invoke Extracted.program 64 0 (evenProducts.args witness) Memory.empty =
-          .ok (Memory.empty, [.scalar (.v128 (pack128 5 21))]) := by
+          .ok (Memory.empty.enterActivation, [.scalar (.v128 (pack128 5 21))]) := by
         simp only [evenProducts, witness]
         cil_checked_steps [] <;> rfl
       exact MethodContract.Refuted.of_return (c := evenProducts) (input := witness)
-        (program := Extracted.program) (fuel := 64) (method := 0) (final := Memory.empty)
+        (program := Extracted.program) (fuel := 64) (method := 0) (final := Memory.empty.enterActivation)
         (values := [.scalar (.v128 (pack128 5 21))]) trivial ran (fun h => wrongProducts h.2)
     """, profile: "x64-sse42", imports: "import CIL.SIMD.PackedLanes");
 Console.WriteLine("PASS SSE2 even-lane product contract and certified odd-lane replacement");

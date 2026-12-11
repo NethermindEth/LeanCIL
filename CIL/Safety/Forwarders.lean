@@ -90,22 +90,23 @@ structure Forwards (body calleeBody : CIL.Method) (loads : List Nat)
   returnsValue : body.returnsValue = calleeBody.returnsValue
   returnNarrow : body.returnNarrow = narrow
 
-/-- `contract` with the arguments encoded by `args` instead: what a forwarder to a method
-    proving `contract` satisfies. -/
+/-- A forwarding contract with the supplied argument encoding and result postcondition. -/
 def MethodContract.withArgs {Input Output : Type} (contract : MethodContract Input Output)
-    (args : Input → List Value) : MethodContract Input Output :=
-  { contract with args := args }
+    (args : Input → List Value)
+    (post : Input → Memory → Memory → Output → Prop := contract.post) :
+    MethodContract Input Output :=
+  { contract with args, post }
 
-/-- A frame that allocates nothing: entry keeps memory and the frame owns no allocation. -/
+/-- A forwarder issues its activation identity and owns no byte storage. -/
 theorem Forwards.enterFrame {body calleeBody : CIL.Method}
     {loads : List Nat} {method : CIL.Extraction.MethodRef} {callee : Nat}
     {narrow : Option CIL.NarrowKind}
     (forwards : Forwards body calleeBody loads method callee narrow)
     (args : List Value) (memory : Memory) :
     CIL.Safety.enterFrame body args memory =
-      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory) := by
+      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory.enterActivation) := by
   have noLocals : makeSelectedLocals memory.nextIdentity body.opaqueVectorLocals [] []
-      memory = .ok ([], [], memory) := by
+      memory.enterActivation = .ok ([], [], memory.enterActivation) := by
     unfold makeSelectedLocals
     split
     · rfl
@@ -294,6 +295,12 @@ theorem run_forward_call {Input Output : Type} {contract : MethodContract Input 
 
 #print axioms run_forward_call
 
+/-- Issuing an activation identity leaves the allocation underlying each argument unchanged. -/
+theorem Value.Valid.enterActivation {memory : Memory} {value : Value} (valid : value.Valid memory) :
+    value.Valid memory.enterActivation := by
+  cases value <;> first | exact valid | (rename_i reference; cases reference <;> exact valid)
+#print axioms Value.Valid.enterActivation
+
 /-- A forwarder inherits its callee's contract: it meets `pre`, `footprint` and `post`
     unchanged, with arguments encoded by `forwarded`. The callee's arguments must be the
     forwarder's selected by `loads`, each kept as the forwarder reads it; each forwarder
@@ -304,7 +311,7 @@ theorem MethodContract.Holds.forward {Input Output : Type}
     {contract : MethodContract Input Output}
     {program : CIL.Program} {method callee : Nat} {body calleeBody : CIL.Method}
     {loads : List Nat} {called : CIL.Extraction.MethodRef} {narrow : Option CIL.NarrowKind}
-    {forwarded : Input → List Value}
+    {forwarded : Input → List Value} {post : Input → Memory → Memory → Output → Prop}
     (holds : contract.Holds program callee)
     (found : program[method]? = some body) (calleeFound : program[callee]? = some calleeBody)
     (forwards : Forwards body calleeBody loads called callee narrow)
@@ -317,8 +324,12 @@ theorem MethodContract.Holds.forward {Input Output : Type}
     (known : ∀ input initial, contract.pre input initial →
       (contract.args input).any Value.hasUnspecified = false)
     (unchanged : ∀ input initial final out, contract.post input initial final out →
-      ReturnsUnchanged narrow (contract.results out)) :
-    (contract.withArgs forwarded).Holds program method := by
+      ReturnsUnchanged narrow (contract.results out))
+    (prepared : ∀ input initial, contract.pre input initial →
+      contract.pre input initial.enterActivation)
+    (returned : ∀ input initial final out, contract.pre input initial →
+      contract.post input initial.enterActivation final out → post input initial final out) :
+    (contract.withArgs forwarded post).Holds program method := by
   intro input initial permitted
   obtain ⟨_, _, invoked, _, _⟩ := holds input initial permitted
   obtain ⟨_, _, _, _, _, calleeChecked, _, _⟩ := invoke_success_setup invoked
@@ -340,7 +351,8 @@ theorem MethodContract.Holds.forward {Input Output : Type}
   apply WP.adequate.mpr
   refine invoke_exists_of_run found (checkedValues_of_valid forwardedValid forwardedFree)
     (forwards.enterFrame _ _) ?_
-  refine run_load_arguments found forwardedValid forwardedFree loads 0 [] (contract.args input)
+  refine run_load_arguments found (fun value member => (forwardedValid value member).enterActivation)
+    forwardedFree loads 0 [] (contract.args input)
     (fun position load located => ?_) (selected input) (narrowed input initial permitted) ?_
   · have bound : position < loads.length := (List.getElem?_eq_some_iff.mp located).1
     rw [Nat.zero_add, fetched, forwarderCode,
@@ -348,12 +360,14 @@ theorem MethodContract.Holds.forward {Input Output : Type}
     rfl
   rw [Nat.zero_add, List.append_nil]
   -- The frame owns nothing, so leaving it keeps the callee's final memory.
-  exact run_forward_call (called := called) (prefixes := {}) holds found calleeFound
+  refine run_forward_call (called := called) (prefixes := {}) holds found calleeFound
     (by simp [fetched, forwarderCode]) rfl (by rw [forwards.arity, length])
     forwards.linked (by simp [fetched, forwarderCode]) forwards.returnsValue forwards.returnNarrow
-    (unchanged input initial) permitted
-    (known input initial permitted) (fun _ _ valid _ => valid)
-    (fun _ _ framed returns => ⟨framed, returns⟩)
+    (unchanged input initial.enterActivation) (prepared input initial permitted)
+    (known input initial permitted) (fun _ _ valid _ => valid) ?_
+  rintro final values framed ⟨out, encoded, post⟩
+  exact ⟨(Confined.enterActivation _ initial).trans framed, out, encoded,
+    returned input initial final out permitted post⟩
 
 #print axioms MethodContract.Holds.forward
 
@@ -384,6 +398,7 @@ structure ForwardsOut (body calleeBody : CIL.Method) (loads : List Nat)
   notPointer : ∀ signature, kind ≠ .methodPointer signature
   notTable : ∀ signature, kind ≠ .methodTable signature
   notObject : kind ≠ .object
+  notStruct : ∀ size spans, kind ≠ .structWithSpans size spans
   fits : InitializerFits kind initial
   opaqueVectorLocals : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
@@ -405,6 +420,7 @@ theorem make_fitting_local (memory : Memory) (activation : Nat) (kind : CIL.Loca
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
     (fits : InitializerFits kind initial) :
     ∃ reference result,
       makeLocal activation kind initial memory =
@@ -415,11 +431,11 @@ theorem make_fitting_local (memory : Memory) (activation : Nat) (kind : CIL.Loca
   · subst unknown
     obtain ⟨reference, result, made, writable⟩ :=
       make_unknown_local memory activation kind wellFormed numeric notSpan notArray
-        notPointer notTable notObject
+        notPointer notTable notObject notStruct
     exact ⟨reference, result, made, writable, Or.inl rfl⟩
   · obtain ⟨number, encoded⟩ :=
       initializer_numeric_number fits numeric notSpan notArray notPointer notTable notObject
-        unknown
+        notStruct unknown
     obtain ⟨reference, result, made, readback, writable, -⟩ :=
       make_numeric_local memory activation kind initial number wellFormed encoded
     exact ⟨reference, result, made, writable, Or.inr ⟨number, encoded, readback⟩⟩
@@ -440,14 +456,16 @@ theorem ForwardsOut.enterFrame {body calleeBody : CIL.Method}
       access result home (localWidth kind) 1 true = .ok () ∧
       LocalHolds kind initial result home ∧
       MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  have start := memory.enterActivation_setup
+  have formed := start.wellFormed wellFormed
   obtain ⟨home, result, made, writable, holds⟩ :=
-    make_fitting_local memory memory.nextIdentity kind initial wellFormed forwards.numeric
+    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
-      forwards.fits
+      forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
-  refine ⟨home, result, ?_, fresh.1, writable, holds,
-    makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
-    makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made⟩
+  refine ⟨home, result, ?_, Nat.le_trans start.fresh.1.next fresh.1, writable, holds,
+    start.below.trans ((makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made).weaken
+      start.fresh.1.next), makeLocal_preserves_wellFormed _ _ _ _ _ _ _ formed made⟩
   simp only [CIL.Safety.enterFrame, forwards.opaqueVectorLocals, makeSelectedLocals,
     List.isEmpty_nil, ite_true, forwards.localKinds, forwards.locals, makeLocals, made,
     forwards.parameterHomes, makeParameterHomes,
@@ -618,6 +636,7 @@ structure ForwardsOutReturn (body calleeBody : CIL.Method) (loads : List Nat)
   notPointer : ∀ signature, kind ≠ .methodPointer signature
   notTable : ∀ signature, kind ≠ .methodTable signature
   notObject : kind ≠ .object
+  notStruct : ∀ size spans, kind ≠ .structWithSpans size spans
   fits : InitializerFits kind initial
   opaqueVectorLocals : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
@@ -639,14 +658,16 @@ theorem ForwardsOutReturn.enterFrame {body calleeBody : CIL.Method}
       access result home (localWidth kind) 1 true = .ok () ∧
       LocalHolds kind initial result home ∧
       MemoryBelow memory.nextIdentity memory result ∧ result.WellFormed := by
+  have start := memory.enterActivation_setup
+  have formed := start.wellFormed wellFormed
   obtain ⟨home, result, made, writable, holds⟩ :=
-    make_fitting_local memory memory.nextIdentity kind initial wellFormed forwards.numeric
+    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
-      forwards.fits
+      forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
-  refine ⟨home, result, ?_, fresh.1, writable, holds,
-    makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
-    makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made⟩
+  refine ⟨home, result, ?_, Nat.le_trans start.fresh.1.next fresh.1, writable, holds,
+    start.below.trans ((makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made).weaken
+      start.fresh.1.next), makeLocal_preserves_wellFormed _ _ _ _ _ _ _ formed made⟩
   simp only [CIL.Safety.enterFrame, forwards.opaqueVectorLocals, makeSelectedLocals,
     List.isEmpty_nil, ite_true, forwards.localKinds, forwards.locals, makeLocals, made,
     forwards.parameterHomes, makeParameterHomes,
@@ -792,6 +813,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
       .ok (.next (loads.length + 1 + 1 + 1) [.scalar (localScalar kind bytes)] frame final) := by
     have loadedLocal := loadLocal_of_read_numeric readHome forwards.numeric forwards.notSpan
       forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
+      forwards.notStruct
     simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
       Bool.false_eq_true, ↓reduceIte, frame, List.getElem?_cons_zero, loadedLocal,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
@@ -810,6 +832,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
     | methodPointer signature => exact (forwards.notPointer signature rfl).elim
     | methodTable signature => exact (forwards.notTable signature rfl).elim
     | object => exact (forwards.notObject rfl).elim
+    | structWithSpans size spans => exact (forwards.notStruct size spans rfl).elim
     | _ => rfl
   have scalarChecked : ∀ m, [Value.scalar (localScalar kind bytes)].mapM (checkedValue m) =
       .ok [.scalar (localScalar kind bytes)] := by

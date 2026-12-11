@@ -187,13 +187,13 @@ proof.
 import Extracted
 import CIL.Safety.MethodContract
 open CIL.Safety
-/-- Production's contract: the wrapping sum, with caller memory unchanged. -/
+/-- Production's contract: the wrapping sum, preserving caller storage. -/
 def Witness.contract : MethodContract (CIL.W64 × CIL.W64) where
   args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
   pre _ _ := True
   footprint _ := []
   post input initial final values :=
-    final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
+    final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
 /-- The witness inputs make the extracted method return other than their wrapping sum. -/
 theorem Witness.refuted : Witness.contract.Refuted Extracted.program 0 :=
   .of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial

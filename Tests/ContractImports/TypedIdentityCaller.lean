@@ -11,10 +11,10 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   dsimp only [TypedImportInterface.identity, MethodContract.Returns]
   apply WP.enter found (by rfl) (by rfl)
   apply WP.step found (by rfl) (by cil_checked_step [])
-  apply WP.call found (by rfl) (by cil_checked_step []) (holds input memory formed)
+  apply WP.call found (by rfl) (by cil_checked_step []) (holds input memory.enterActivation (memory.enterActivation_setup.wellFormed formed))
   rintro final values ⟨framed, output, rfl, post⟩
   apply WP.returned found (by rfl) (by cil_checked_step []) (by rfl)
-  exact ⟨framed, output, rfl, post⟩
+  exact ⟨(Confined.enterActivation _ memory).trans framed, output, rfl, post⟩
 
 #print axioms correctness
 end TypedIdentityCaller

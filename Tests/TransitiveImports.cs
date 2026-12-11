@@ -96,7 +96,7 @@ theorem correctness : CIL.Safety.MethodContract.Holds ImportFixture.addOne Extra
   rintro value memory formed
   dsimp only [ImportFixture.addOne, MethodContract.Returns]
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps

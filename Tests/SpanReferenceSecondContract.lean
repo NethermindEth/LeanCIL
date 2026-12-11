@@ -31,7 +31,7 @@ def secondContract : MethodContract SecondInput (BitVec (8 * 8)) where
   pre input memory := memory.WellFormed ∧ input.view.validate memory = .ok () ∧
     Contents memory input.base 8 input.words ∧ input.words[1]? = some input.second
   footprint _ := []
-  post input before after value := after = before ∧ value = input.second
+  post input before after value := after = before.enterActivation ∧ value = input.second
 
 /-- The compiled `Second` satisfies the contract for every caller sequence and storage. -/
 theorem second_holds : secondContract.Holds Extracted.program 0 := by
@@ -45,9 +45,9 @@ theorem second_holds : secondContract.Holds Extracted.program 0 := by
   have formed := access_reference_valid _ _ _ _ _ (read_access (contents 0 first found))
   simp only [Reference.element_zero] at formed
   have offset := add_element wellFormed formed (read_access (contents 1 input.second selected))
-  have word := contents.load_word selected
+  have word := contents.enterActivation.load_word selected
   refine MethodContract.Holds.intro (c := secondContract) (input := input)
-    memory input.second ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+    memory.enterActivation input.second ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_supply_fuel
   dsimp only [secondContract]
   simp only [Safety.invoke_eq, Extracted.program_method0]

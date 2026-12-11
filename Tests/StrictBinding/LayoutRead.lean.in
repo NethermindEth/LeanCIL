@@ -24,30 +24,31 @@ def contract : MethodContract (Nat → BitVec 8) W32 where
   results value := [.scalar (.i32 value)]
   pre data memory := memory = caller data
   footprint _ := []
-  post data initial final value := final = initial ∧ value = wordAt FIELD_OFFSET data
+  post data initial final value := final = initial.enterActivation ∧ value = wordAt FIELD_OFFSET data
 
 /-- Direct execution suffices for every byte pattern in an original struct. -/
 theorem holds (ran : ∀ data, invoke Extracted.program 8 0 (contract.args data) (caller data) =
-    .ok (caller data, contract.results (wordAt FIELD_OFFSET data))) : contract.Holds Extracted.program 0 := by
+    .ok ((caller data).enterActivation, contract.results (wordAt FIELD_OFFSET data))) : contract.Holds Extracted.program 0 := by
   rintro data _ rfl
-  exact MethodContract.Holds.intro (c := contract) _ _ ⟨8, ran data⟩ (Confined.refl [] _) ⟨rfl, rfl⟩
+  exact MethodContract.Holds.intro (c := contract) _ _ ⟨8, ran data⟩
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
 #print axioms holds
 
 /-- The extracted field shape supplies the checked offset and width for every caller memory. -/
 theorem readAtOffset (shape : Extracted.method0.fieldShape Extracted.fieldRef0 =
     .value READ_OFFSET 4 false) (data : Nat → BitVec 8) :
     invoke Extracted.program 8 0 (contract.args data) (caller data) =
-      .ok (caller data, contract.results (wordAt READ_OFFSET data)) := by
+      .ok ((caller data).enterActivation, contract.results (wordAt READ_OFFSET data)) := by
   let frame : Frame := ⟨1, [], [], 0, []⟩
   let address : Reference := ⟨0, 0⟩
   let args : List Safety.Value := [.reference (.address address)]
   let memory := caller data
-  change invoke Extracted.program 8 0 args memory = .ok (memory, contract.results (wordAt READ_OFFSET data))
-  apply invoke_of_run (frame := frame) (entered := memory) Extracted.program_method0 rfl rfl
+  change invoke Extracted.program 8 0 args memory = .ok (memory.enterActivation, contract.results (wordAt READ_OFFSET data))
+  apply invoke_of_run (frame := frame) (entered := memory.enterActivation) Extracted.program_method0 rfl rfl
   rw [run_next (fuel := 7) (op := .ldarg 0) (target := 1) (values := args)
-    (nextFrame := frame) (updated := memory) Extracted.program_method0 rfl rfl]
-  have read : step Extracted.method0 (.ldfld Extracted.fieldRef0) 1 args frame args memory =
-      .ok (.next 2 [.scalar (.i32 (wordAt READ_OFFSET data))] frame memory) := by
+    (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
+  have read : step Extracted.method0 (.ldfld Extracted.fieldRef0) 1 args frame args memory.enterActivation =
+      .ok (.next 2 [.scalar (.i32 (wordAt READ_OFFSET data))] frame memory.enterActivation) := by
     rw [step_ldfld_value_reference_eq _ _ _ _ _ _ _ _ _ shape address []]
     dsimp only [memory, address, frame, wordAt, caller]
     rfl
@@ -60,7 +61,7 @@ def witness (offset : Nat) : BitVec 8 := if offset = FIELD_OFFSET then 128 else 
 
 /-- A read of zero on this input violates the same contract on a successful return. -/
 theorem refuted (ran : invoke Extracted.program 8 0 (contract.args witness) (caller witness) =
-    .ok (caller witness, [.scalar (.i32 0)])) : contract.Refuted Extracted.program 0 := by
+    .ok ((caller witness).enterActivation, [.scalar (.i32 0)])) : contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := witness) rfl ran
   rintro ⟨_, value, encoded, _, rfl⟩
   revert encoded

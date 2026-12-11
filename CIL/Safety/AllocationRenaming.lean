@@ -103,6 +103,47 @@ theorem allocate_fresh (mapping : AllocationRenaming) :
   simp [allocate]
 #print axioms allocate_fresh
 
+/-- The mapping pairs the issued activation labels and preserves the ordering of every issued
+    identity relative to them. -/
+structure LabelsOrdered (mapping : AllocationRenaming) (source target : Nat) : Prop where
+  issued : source < mapping.sourceLimit
+  mapped : mapping.image source = target
+  order : ∀ identity, identity < mapping.sourceLimit →
+    (source ≤ identity ↔ target ≤ mapping.image identity)
+
+/-- Frame labels retain their identity and order across later allocations. -/
+theorem LabelsOrdered.extend {earlier later : AllocationRenaming} {source target : Nat}
+    (labels : earlier.LabelsOrdered source target) (extension : earlier.Extends later) :
+    later.LabelsOrdered source target := by
+  refine ⟨Nat.lt_of_lt_of_le labels.issued extension.source,
+    (extension.image source labels.issued).trans labels.mapped, ?_⟩
+  intro identity bound
+  by_cases old : identity < earlier.sourceLimit
+  · rw [extension.image identity old]
+    exact labels.order identity old
+  · have lower := Nat.le_of_not_gt old
+    have targetBound := earlier.bounded _ labels.issued
+    rw [labels.mapped] at targetBound
+    exact iff_of_true (Nat.le_trans (Nat.le_of_lt labels.issued) lower)
+      (Nat.le_trans (Nat.le_of_lt targetBound) (extension.fresh _ lower bound))
+#print axioms LabelsOrdered.extend
+
+/-- Allocating both frame markers pairs the two activation identities. -/
+theorem labelsOrdered_limits (mapping : AllocationRenaming) :
+    mapping.allocate.LabelsOrdered mapping.sourceLimit mapping.targetLimit := by
+  refine ⟨Nat.lt_succ_self _, mapping.allocate_fresh, ?_⟩
+  intro identity bound
+  by_cases old : identity < mapping.sourceLimit
+  · simp [allocate, old, Nat.not_le_of_gt old, Nat.not_le_of_gt (mapping.bounded _ old)]
+  · simp [allocate, old, Nat.le_of_not_gt old]
+#print axioms labelsOrdered_limits
+
+/-- Caller frame labels retain their identities under the initial map. -/
+theorem identity_labelsOrdered {limit label : Nat} (issued : label < limit) :
+    (identity limit).LabelsOrdered label label :=
+  ⟨issued, rfl, fun _ _ => Iff.rfl⟩
+#print axioms identity_labelsOrdered
+
 /-- Previously allocated private target identities stay outside every extended source image. -/
 theorem Extends.private {earlier later : AllocationRenaming} (extension : earlier.Extends later)
     (privateIdentity : AllocationId) (allocated : privateIdentity < earlier.targetLimit)

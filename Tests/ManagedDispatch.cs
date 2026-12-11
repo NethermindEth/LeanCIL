@@ -78,7 +78,7 @@ foreach (var name in new[] { "Address", "LocalEscape", "Dispatch", "DispatchNorm
     else if (name == "LocalEscape")
     {
         claims.Add($"(match {RunCase(".scalar (.i32 42)")} with | .error fault => some fault.fault | " +
-            ".ok _ => none) = some (.memory .expiredLifetime (.address ⟨0, 0⟩) 0)");
+            ".ok _ => none) = some (.memory .expiredLifetime (.address ⟨1, 0⟩) 0)");
     }
     else if (name == "NullLength")
     {

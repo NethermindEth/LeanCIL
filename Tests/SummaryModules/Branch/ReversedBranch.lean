@@ -64,7 +64,7 @@ theorem composed (flag : Bool) (x y : W64) : (branchContract flag x y).Holds Ext
 /-- Both compiled branch arms return the selected word and preserve all caller memory. -/
 theorem invocation (memory : CIL.Safety.Memory) (flag : Bool) (x y : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 (arguments flag x y) memory =
-      .ok (memory, [.scalar (.i64 (if flag then y else x))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (if flag then y else x))]) := by
   let frame : Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
   let before : SegmentState := ⟨frame, [.scalar (.i32 (if flag then 1 else 0))], memory⟩
   obtain ⟨exit, ran, _, post⟩ := composed flag x y (arguments flag x y) before ⟨rfl, rfl, rfl⟩
@@ -77,7 +77,7 @@ theorem invocation (memory : CIL.Safety.Memory) (flag : Bool) (x y : W64) :
 
 /-- The original Choose contract requires 11 on this input. Every successful run returns 22. -/
 theorem rejects_original : ¬ ∃ fuel, invoke Extracted.program fuel 0 (arguments true 11 22)
-    Memory.empty = .ok (Memory.empty, [.scalar (.i64 11)]) := by
+    Memory.empty = .ok (Memory.empty.enterActivation, [.scalar (.i64 11)]) := by
   rintro ⟨fuel, original⟩
   obtain ⟨_, changed⟩ := invocation Memory.empty true 11 22
   cases invoke_ok_unique changed original

@@ -64,6 +64,12 @@ attribute [cil_guard] viewOperandCount
     viewOperands frame memory 0 stack = .ok stack := rfl
 #print axioms viewOperands_zero
 
+attribute [cil_guard] spanFieldOperandCount
+/-- With no span operands, no span field is read. -/
+@[cil_guard] theorem spanFieldOperands_zero (memory : Memory) (stack : List Value) :
+    spanFieldOperands memory 0 stack = .ok stack := rfl
+#print axioms spanFieldOperands_zero
+
 -- The guard inspects only the top `count` stack operands.
 @[cil_guard] theorem guard_operands_zero (stack : List Value) :
     unspecifiedOperands 0 stack = false := rfl

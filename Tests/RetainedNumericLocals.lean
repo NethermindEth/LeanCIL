@@ -58,14 +58,14 @@ theorem transfer {fuel : Nat} {memory final : Safety.Memory} {values : List Safe
 theorem expected_allocations :
     (Safety.invoke [expected, child] 10 0 [] empty).map
       (fun result => (result.1.nextIdentity, result.2)) =
-        .ok (3, [.scalar (.i64 7)]) := rfl
+        .ok (5, [.scalar (.i64 7)]) := rfl
 #print axioms expected_allocations
 
-/-- The independently specified actual body has the same three allocations and scalar result. -/
+/-- The independently specified actual body reserves the same two frame identities and three local homes. -/
 theorem actual_allocations :
     (Safety.invoke [actual, child] 10 0 [] empty).map
       (fun result => (result.1.nextIdentity, result.2)) =
-        .ok (3, [.scalar (.i64 7)]) := rfl
+        .ok (5, [.scalar (.i64 7)]) := rfl
 #print axioms actual_allocations
 
 /-- Removing the first unused numeric local requires renumbering the live local operand. -/
@@ -80,7 +80,7 @@ def removed : Method := {
 theorem removed_allocations :
     (Safety.invoke [removed, child] 10 0 [] empty).map
       (fun result => (result.1.nextIdentity, result.2)) =
-        .ok (2, [.scalar (.i64 7)]) := rfl
+        .ok (4, [.scalar (.i64 7)]) := rfl
 #print axioms removed_allocations
 
 /-- Ordinary embedding correctly rejects the numeric deletion instead of erasing its effects. -/

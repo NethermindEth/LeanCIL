@@ -124,7 +124,8 @@ private theorem storageKind_span {computed : Array ComputedLayout} {storage : St
   revert bound
   cases storage <;> (try cases ‹FieldType›) <;>
     simp [storageKind, spanSlot, spanStored, bind, Option.bind_eq_some_iff] <;>
-    (intros; subst_vars; rfl)
+    (intros; subst_vars; first | rfl | (split <;> first | rfl | (rename_i kind; split at kind <;>
+      cases kind)))
 #print axioms storageKind_span
 
 /-- Native dispatch storage is never span storage, and its types are never spans. -/

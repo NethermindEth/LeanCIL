@@ -130,8 +130,19 @@ public readonly ref struct State<T> where T : unmanaged
     public T First() => Digits[0];
 }
 
+public ref struct SpanHolder
+{
+    public System.ReadOnlySpan<int> Digits;
+}
+
 public static class SpanFields
 {
+    public static System.ReadOnlySpan<int> CopyField(ref SpanHolder holder)
+    {
+        ref System.ReadOnlySpan<int> digits = ref holder.Digits;
+        return digits;
+    }
+
     public static byte ReadAfterWrite(byte[] digits, byte replacement)
     {
         var state = new DigitState(digits, 1, digits.Length - 1, 0);
@@ -156,9 +167,8 @@ if (readAfterWrite([0, 1, 2], 57) != 57)
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
 var spanReport = Path.Combine(directory, "span-field-report.json");
-const string digitsField = "System.ReadOnlySpan`1<System.Byte> DigitState::Digits";
-const string byteStateField = "System.ReadOnlySpan`1<System.Byte> State`1<System.Byte>::Digits";
-const string intStateField = "System.ReadOnlySpan`1<System.Int32> State`1<System.Int32>::Digits";
+const string byteState = "State`1<System.Byte>";
+const string intState = "State`1<System.Int32>";
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
     entries = new[]
@@ -171,26 +181,39 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
-JsonElement SpanBlocker(string field) => spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Unsupported span field: " + field);
-var fieldInstructions = SpanBlocker(digitsField).GetProperty("sites").EnumerateArray()
-    .Where(site => site.TryGetProperty("instruction", out _))
-    .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
-    !fieldInstructions.Any(instruction => instruction.EndsWith("stfld " + digitsField, StringComparison.Ordinal)) ||
-    !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
+var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
+// A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
+JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 2 ||
+    spanEntries[0].GetProperty("status").GetString() != "admitted")
 {
-    throw new InvalidOperationException("The span field must be identified at its constructor and reader.");
+    throw new InvalidOperationException("A span field owner built in place must be admitted.");
 }
 
-// Each closed instantiation of a generic owner is its own blocker, named by its substituted field type.
-var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
-bool Reaches(int entry, string field) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
-    .Any(id => id.GetString() == SpanBlocker(field).GetProperty("id").GetString());
-var ownBlockers = Reaches(1, byteStateField) && Reaches(2, intStateField);
-if (!ownBlockers || Reaches(1, intStateField) || Reaches(2, byteStateField))
+// The admitted owner's home reserves the span field, which its layout row tags by element width.
+var spanExtraction = Path.Combine(directory, "span-field-extraction");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)",
+    spanExtraction]);
+var spanLean = File.ReadAllText(Path.Combine(spanExtraction, "Extracted.lean"));
+if (!spanLean.Contains("#[⟨layout0, 8, [⟨0, 1, false⟩]⟩]", StringComparison.Ordinal) ||
+    !spanLean.Contains("{ type := (.span 1 false), offset := none }", StringComparison.Ordinal))
 {
-    throw new InvalidOperationException("Each closed span field owner must be reported by the entry that reads it.");
+    throw new InvalidOperationException("The span field must be a reserved slot of its owner's home.");
+}
+
+// Returning the field through a ref local emits ldflda followed by ldobj of the same span type.
+var copyField = Path.Combine(directory, "span-field-copy");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
+Run(["dotnet", ExtractorPath, "check", copyField]);
+
+// Each closed instantiation of a generic owner is its own blocker.
+bool Reaches(int entry, string owner) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
+    .Any(id => id.GetString() == CopyBlocker(owner).GetProperty("id").GetString());
+var ownBlockers = Reaches(1, byteState) && Reaches(2, intState);
+if (!ownBlockers || Reaches(1, intState) || Reaches(2, byteState))
+{
+    throw new InvalidOperationException("Each closed span field owner must be reported by the entry that copies it.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

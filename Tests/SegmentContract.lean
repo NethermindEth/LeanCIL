@@ -155,22 +155,22 @@ def before (frame : Frame) (memory : Memory) : SegmentState :=
 /-- The call reaches its continuation with first minus second on the stack. -/
 theorem call_region (arguments : List Value) (frame : Frame) (memory : Memory) :
     (CIL.Safety.SegmentContract.continuing 1 ((before frame memory).exact arguments)
-      (fun actual _ after => (scalarState frame memory 5).exact arguments actual after)
+      (fun actual _ after => (scalarState frame memory.enterActivation 5).exact arguments actual after)
       (fun _ _ => [])).Holds [caller, callee] 0 0 := by
   intro actual state permitted
   rcases permitted.1 with rfl
   rcases permitted.2 with rfl
   have reached : ReachesRun [caller, callee] 0 0 1 1 actual
-      (before frame memory) (scalarState frame memory 5) := by
+      (before frame memory) (scalarState frame memory.enterActivation 5) := by
     refine ReachesRun.call (program := [caller, callee]) (method := 0) (pc := 0) (callee := 1)
       (body := caller) (child := callee) (op := .call (Tests.callee 2))
       (values := [.scalar (.i32 7), .scalar (.i32 2)]) (results := [.scalar (.i32 5)])
       (rest := []) (childFrame := { activation := memory.nextIdentity, locals := [], owned := [] })
-      (updated := memory) (entered := memory) (calleeFuel := 4) ?_ ?_ ?_ ?_ ?_ ?_
+      (updated := memory) (entered := memory.enterActivation) (calleeFuel := 4) ?_ ?_ ?_ ?_ ?_ ?_
     all_goals rfl
-  exact Exists.intro (.reaches 1 (scalarState frame memory 5))
+  exact Exists.intro (.reaches 1 (scalarState frame memory.enterActivation 5))
     (And.intro (Exists.intro 1 (And.intro (by decide) reached))
-      (And.intro (Confined.refl [] memory) (And.intro rfl (And.intro rfl rfl))))
+      (And.intro (Confined.enterActivation [] memory) (And.intro rfl (And.intro rfl rfl))))
 
 #print axioms call_region
 
@@ -178,12 +178,12 @@ theorem call_region (arguments : List Value) (frame : Frame) (memory : Memory) :
 theorem call_composition (arguments : List Value) (frame : Frame) (memory : Memory) :
     (CIL.Safety.SegmentContract.continuing 3 ((before frame memory).exact arguments)
       (fun actual _ final => Exists fun after =>
-        And ((scalarState frame memory 5).exact arguments actual after)
-          ((scalarState frame memory (5 + 1)).exact arguments actual final))
+        And ((scalarState frame memory.enterActivation 5).exact arguments actual after)
+          ((scalarState frame memory.enterActivation (5 + 1)).exact arguments actual final))
       (fun _ _ => [])).Holds [caller, callee] 0 0 := by
   exact (call_region arguments frame memory).then
     (scalar_region (program := [caller, callee]) (method := 0) (start := 1)
-      (by rfl) (by rfl) arguments frame memory 5)
+      (by rfl) (by rfl) arguments frame memory.enterActivation 5)
     (by intro actual state after _ satisfied; exact satisfied)
     (by intro actual state after _ _; exact And.intro (by simp) (by simp))
 

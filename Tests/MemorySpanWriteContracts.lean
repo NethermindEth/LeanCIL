@@ -6,6 +6,8 @@ import CIL.Safety.BufferContents
 namespace Tests.MemorySpanWriteContracts
 open CIL CIL.Safety
 
+attribute [local cil_guard] spanFieldOperands spanFieldOperand
+
 /-- A writable sequence, selected index and replacement element. -/
 structure WriteInput where
   base : Reference
@@ -33,40 +35,42 @@ theorem write_holds : writeContract.Holds Extracted.program 2 := by
   intro input memory permitted
   obtain ⟨valid, contents, bound, writable⟩ := permitted
   have formed := access_reference_valid _ _ _ _ _ writable
-  obtain ⟨final, written⟩ := write_succeeds
+  obtain ⟨final, written⟩ := write_succeeds (m := memory.enterActivation)
     (bytes := numberBytes input.replacement.toNat 4) (by simpa using writable)
-  have updated := contents.write_element written
-  have element : input.view.element memory input.index.toNat =
+  have updated := contents.enterActivation.write_element written
+  have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 4 input.index.toNat) := by
     unfold SpanView.element
-    rw [valid]
+    rw [SpanView.validate_enterActivation, valid]
     simpa [WriteInput.view, bound, Reference.element, Nat.mul_comm,
       Bind.bind, Except.bind] using formed
   have item (rest : List Safety.Value) :
       memoryInstruction (.spanItem 4) (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest)
-        memory = .ok (memory, .reference
+        memory.enterActivation = .ok (memory.enterActivation, .reference
           (.address (input.base.element 4 input.index.toNat)) :: rest) := by
     simp only [memoryInstruction, otherMemoryInstruction]
     simp only [WriteInput.view] at element ⊢
     simp [bound, element, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure, unspecifiedOperands, MemoryOp.argumentCount,
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
-  have entered : enterFrame Extracted.method2 (writeContract.args input) memory =
-      .ok (⟨memory.nextIdentity, [.span 4 true (some input.view)], [], 0, []⟩, memory) := by
+  have entered : enterFrame Extracted.method2
+      [.bufferSpan input.view, .scalar (.i32 input.index), .scalar (.i32 input.replacement)] memory =
+      .ok (⟨memory.nextIdentity, [.span 4 true (some input.view)], [], 0, []⟩, memory.enterActivation) := by
     have checked := valid
     dsimp only [WriteInput.view] at checked
     simp [enterFrame, Extracted.method2, writeContract, makeLocals,
       makeParameterHomes, makeLocal, storeLocal, Safety.Value.hasUnspecified, WriteInput.view,
       checked, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   refine MethodContract.Holds.intro final ()
-    ?_ (Confined.write written (by simp [writeContract])) updated
+    ?_ ((Confined.enterActivation _ memory).trans (Confined.write written (by simp [writeContract]))) updated
   cil_supply_fuel
   dsimp only [writeContract]
   simp only [Safety.invoke_eq, Extracted.program_method2]
-  simp [writeContract, checkedValue, numericValue, valid, checkedAt, Except.mapError,
-    Bind.bind, Except.bind, Pure.pure, Except.pure] at entered ⊢
-  rw [entered]
-  cil_checked_steps [WriteInput.view, loadLocal, valid, item, formed, written, referenceAt]
+  simp [checkedValue, numericValue, valid, entered, checkedAt, Except.mapError,
+    Bind.bind, Except.bind, Pure.pure, Except.pure, List.mapM_cons, List.mapM_nil]
+  have spanHome := loadLocal_span memory.enterActivation input.view 4 true valid rfl rfl
+  cil_checked_steps [WriteInput.view, spanHome, valid, element, bound, item, formed, written,
+    referenceAt]
 
 #print axioms write_holds
 /-- A logical sequence and the index and value selected by a caller. -/
@@ -88,25 +92,25 @@ def readContract : MethodContract ReadInput W32 where
     Contents memory input.base 4 input.values ∧
     input.values[input.index.toNat]? = some input.expected
   footprint _ := []
-  post input before after value := after = before ∧ value = input.expected
+  post input before after value := after = before.enterActivation ∧ value = input.expected
 
 theorem read_holds : readContract.Holds Extracted.program 1 := by
   intro input memory permitted
   obtain ⟨valid, contents, selected⟩ := permitted
   have bound : input.index.toNat < input.values.length :=
     List.getElem?_eq_some_iff.mp selected |>.1
-  have loaded := contents input.index.toNat input.expected selected
+  have loaded := contents.enterActivation input.index.toNat input.expected selected
   have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
-  have element : input.view.element memory input.index.toNat =
+  have element : input.view.element memory.enterActivation input.index.toNat =
       .ok (input.base.element 4 input.index.toNat) := by
     unfold SpanView.element
-    rw [valid]
+    rw [SpanView.validate_enterActivation, valid]
     simpa [ReadInput.view, bound, Reference.element, Nat.mul_comm,
       Bind.bind, Except.bind] using formed
-  have scalar := Contents.load contents (by decide : ScalarWidth 4) selected
+  have scalar := Contents.load contents.enterActivation (by decide : ScalarWidth 4) selected
   have item (rest : List Safety.Value) :
       memoryInstruction (.spanItem 4) (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest)
-        memory = .ok (memory, .readOnlyReference
+        memory.enterActivation = .ok (memory.enterActivation, .readOnlyReference
           (.address (input.base.element 4 input.index.toNat)) :: rest) := by
     simp only [memoryInstruction, otherMemoryInstruction]
     simp only [ReadInput.view] at element ⊢
@@ -115,14 +119,14 @@ theorem read_holds : readContract.Holds Extracted.program 1 := by
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
   have entered : enterFrame Extracted.method1
       [.bufferSpan input.view, .scalar (.i32 input.index)] memory =
-      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩, memory) := by
+      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩, memory.enterActivation) := by
     have checked := valid
     dsimp only [ReadInput.view] at checked
     simp [enterFrame, Extracted.method1, makeLocals, makeParameterHomes,
       makeLocal, storeLocal, Safety.Value.hasUnspecified, ReadInput.view, checked,
       checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   refine MethodContract.Holds.intro (c := readContract) (input := input)
-    memory input.expected ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+    memory.enterActivation input.expected ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_supply_fuel
   dsimp only [readContract]
   simp only [Safety.invoke_eq, Extracted.program_method1]
@@ -157,7 +161,7 @@ theorem slice_write_composes (program : Program)
   let args : List Safety.Value := [.bufferSpan source, .scalar (.i32 start),
     .scalar (.i32 length), .scalar (.i32 input.index), .scalar (.i32 input.replacement)]
   let frame : Frame := ⟨memory.nextIdentity, [.span 4 true (some source)], [], 0, []⟩
-  have entered : enterFrame Extracted.method0 args memory = .ok (frame, memory) := by
+  have entered : enterFrame Extracted.method0 args memory = .ok (frame, memory.enterActivation) := by
     simp [enterFrame, Extracted.method0, args, frame, makeLocals,
       makeParameterHomes, makeLocal, storeLocal, sourceWidth, sourceWritable, sourceValid,
       Safety.Value.hasUnspecified, checkedAt, Except.mapError, Bind.bind, Except.bind,
@@ -171,11 +175,12 @@ theorem slice_write_composes (program : Program)
   apply WP.exists_execution
   apply WP.call (by cil_lookup [caller]) (by cil_lookup [caller])
     (by cil_checked_step [caller, args, WriteInput.view, sourceValid, valid])
-    (writer input memory permitted)
+    (writer input memory.enterActivation ⟨permitted.1, permitted.2.1.enterActivation, permitted.2.2⟩)
   rintro updated values ⟨confined, result, rfl, contents⟩
   have validUpdated : input.view.validate updated = .ok () := by
     simpa only [SpanView.validate, WriteInput.view, liveAllocation,
-      confined.allocations _ backingAllocation] using valid
+      confined.allocations _ (Nat.lt_trans backingAllocation (Nat.lt_succ_self _))] using
+        (show input.view.validate memory.enterActivation = .ok () from valid)
   let readInput : ReadInput := ⟨input.base,
     input.values.set input.index.toNat input.replacement, input.index, input.replacement⟩
   have readView : readInput.view = input.view.asReadOnly := by
@@ -199,6 +204,6 @@ theorem slice_write_composes (program : Program)
     (by cil_checked_step [caller, args, SpanView.asReadOnly, readonlyValid]) reading
   rintro final values ⟨framed, output, rfl, rfl, rfl⟩
   cil_contract_steps [caller, args, readContract, readInput]
-  exact ⟨contents, rfl⟩
+  exact ⟨contents.enterActivation, rfl⟩
 #print axioms slice_write_composes
 end Tests.MemorySpanWriteContracts

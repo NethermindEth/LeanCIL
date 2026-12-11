@@ -35,7 +35,7 @@ theorem dog_legs (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok dog) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i64 4)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 4)]) := by
   cil_checked_steps [formed, typed, dog, scope]
 
 #print axioms dog_legs
@@ -45,7 +45,7 @@ theorem bird_legs (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok bird) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 2)]) := by
   cil_checked_steps [formed, typed, bird, scope]
 
 #print axioms bird_legs
@@ -64,10 +64,10 @@ theorem correctness (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal))) :
     (runtimeTypeOf memory animal = .ok dog → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i64 4)])) ∧
+        .ok (memory.enterActivation.enterActivation, [.scalar (.i64 4)])) ∧
     (runtimeTypeOf memory animal = .ok bird → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i64 2)])) :=
+        .ok (memory.enterActivation.enterActivation, [.scalar (.i64 2)])) :=
   ⟨dog_legs memory animal formed, bird_legs memory animal formed⟩
 
 #print axioms correctness

@@ -40,7 +40,9 @@ open CIL.Safety
 theorem raises_argument (memory : Memory) (reference : Reference) (kind : CIL.ExceptionType)
     (object : ExceptionObject memory reference kind) :
     Raises [raiseArgument] 0 [.object (.address reference)] memory kind := by
-  cil_raise_steps [object.forms, object.thrown []]
+  have entered : ExceptionObject memory.enterActivation reference kind :=
+    ⟨object.start, object.classOf⟩
+  cil_raise_steps [object.forms, entered.thrown []]
 
 #print axioms raises_argument
 
@@ -84,7 +86,7 @@ theorem percent_holds : percentContract.Holds Extracted.program percent := by
   · have bound : v ≤ 100#64 := within
     simp only [percentContract, within, ite_true]
     cil_contract_steps [bound]
-    exact ⟨Confined.refl _ m, _, rfl, rfl⟩
+    exact ⟨Confined.enterActivation _ m, _, rfl, rfl⟩
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentContract, within, ite_false]
     cil_raise_steps [bound]
@@ -117,7 +119,7 @@ theorem strict_holds (percentHolds : percentContract.Holds Extracted.program per
       dsimp only [percentContract]
       have truth : CIL.truth (.i64 v) = some true := by simp [CIL.truth]; exact zero
       cil_contract_steps [truth]
-      exact MethodContract.Holds.returns call.framed rfl
+      exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed) rfl
   · simp only [strictContract, strictRaises, within, ite_false]
     cil_raise_steps []
     cil_outcome_raise percentHolds v at percentSite []
@@ -145,7 +147,7 @@ theorem root_holds (strictHolds : strictContract.Holds Extracted.program strict)
     subst out
     dsimp only [strictContract]
     cil_contract_steps []
-    exact MethodContract.Holds.returns call.framed rfl
+    exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed) rfl
 
 theorem root_correct : rootContract.Holds Extracted.program root := root_holds (strict_holds percent_holds)
 
@@ -174,14 +176,14 @@ theorem root_formed (strictHolds : strictContract.Holds Extracted.program strict
     cil_contract_steps []
     cil_formed_outcome_call strictHolds v at strictSite []
     case precondition => trivial
-    case wellFormed => exact formed
+    case wellFormed => exact m.enterActivation_setup.wellFormed formed
     case raises => exact raised
     intro m1 out call kept
     have same := call.post
     subst out
     dsimp only [strictContract]
     cil_contract_steps []
-    exact MethodContract.Holds.returns call.framed ⟨kept.formed, rfl⟩
+    exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed) ⟨kept.formed, rfl⟩
 
 /-- The raising-after form: zero returns from `Percent` and then raises here. -/
 example (percentHolds : percentContract.Holds Extracted.program percent) (m : Memory) (formed : m.WellFormed) :
@@ -189,7 +191,7 @@ example (percentHolds : percentContract.Holds Extracted.program percent) (m : Me
   cil_raise_steps []
   cil_formed_outcome_call percentHolds 0 at percentSite []
   case precondition => trivial
-  case wellFormed => exact formed
+  case wellFormed => exact m.enterActivation_setup.wellFormed formed
   case raises => simp only [percentContract]; decide
   intro m1 out call _
   obtain rfl := call.post
@@ -220,7 +222,7 @@ theorem spin_exhausts (m : Memory) (frame : Frame) (fuel : Nat) :
 
 example (m : Memory) : ¬ Raises [spin] 0 [] m .baseException := by
   rintro ⟨fuel, fault, ran, thrown⟩
-  change run [spin] fuel 0 0 [] _ [] m = _ at ran
+  change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran
   rw [spin_exhausts] at ran
   cases ran
   simp at thrown

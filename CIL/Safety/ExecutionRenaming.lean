@@ -948,6 +948,7 @@ theorem invoke_rename_scalars (transport : StepTransport)
     (programs : ProgramRenaming sourceProgram targetProgram)
     {initial final : Memory} (formed : initial.WellFormed)
     (statics : initial.StaticBindingsBounded) (literals : initial.LiteralsBounded)
+    (labels : initial.FrameLabelsBounded)
     {fuel method : Nat} {arguments : List Value} {values : List CIL.Value}
     (success : invoke sourceProgram fuel method arguments initial =
       .ok (final, values.map Value.scalar)) :
@@ -959,7 +960,7 @@ theorem invoke_rename_scalars (transport : StepTransport)
   have targetFree := programs.targetFree
   obtain ⟨later, after, targetFinal, _, _, memory, targetSuccess⟩ :=
     invoke_rename_below transport programs
-      (Memory.RenamedBelow.refl initial Eq literals formed.pools)
+      (Memory.RenamedBelow.refl initial Eq literals formed.pools labels)
       formed formed statics success
   rw [AllocationRenaming.identity_values] at targetSuccess
   simp only [List.map_map, Function.comp_def, AllocationRenaming.value] at targetSuccess
@@ -971,7 +972,8 @@ theorem Raises.rename (transport : StepTransport)
     {sourceProgram targetProgram : CIL.Program}
     (programs : ProgramRenaming sourceProgram targetProgram)
     {initial : Memory} (formed : initial.WellFormed) (statics : initial.StaticBindingsBounded)
-    (literals : initial.LiteralsBounded) {method : Nat} {arguments : List Value}
+    (literals : initial.LiteralsBounded) (labels : initial.FrameLabelsBounded)
+    {method : Nat} {arguments : List Value}
     (argumentValues : ValuesValid initial arguments)
     {exception : ExceptionType}
     (raised : Raises sourceProgram method arguments initial exception) :
@@ -980,7 +982,8 @@ theorem Raises.rename (transport : StepTransport)
   have targetFree := programs.targetFree
   obtain ⟨fuel, fault, failed, thrown⟩ := raised
   have targetFailed := invoke_throw_rename transport programs
-    (Memory.Renamed.refl initial Eq literals formed.pools) formed formed statics argumentValues
+    (Memory.Renamed.refl initial Eq literals formed.pools labels) formed formed statics
+      argumentValues
       failed thrown
   rw [AllocationRenaming.identity_values] at targetFailed
   exact ⟨fuel, fault, targetFailed, thrown⟩

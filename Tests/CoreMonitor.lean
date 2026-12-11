@@ -105,14 +105,14 @@ private def program (rejection acquire : Method) := [wrapper,rejection,acquire]
 /-- An initially clear flag reaches the object overload with the original object and memory. -/
 theorem clearedFlag (rejection acquire : Method) (fuel : Nat) :
     invoke (program rejection acquire) (fuel + 4) 0 args (memory 0) =
-    Safety.run (program rejection acquire) fuel 0 5 args frame [gate] (memory 0) := by
+    Safety.run (program rejection acquire) fuel 0 5 args frame [gate] (memory 0).enterActivation := by
   with_unfolding_all rfl
 #print axioms clearedFlag
 
 /-- An initially set flag reaches the rejection helper before the wrapper writes any memory. -/
 theorem presetFlag (rejection acquire : Method) (fuel : Nat) :
     invoke (program rejection acquire) (fuel + 3) 0 args (memory 1) =
-    Safety.run (program rejection acquire) fuel 0 3 args frame [] (memory 1) := by
+    Safety.run (program rejection acquire) fuel 0 3 args frame [] (memory 1).enterActivation := by
   with_unfolding_all rfl
 #print axioms presetFlag
 
@@ -122,15 +122,15 @@ private def callEnter : Instruction := wrapper.code[5]?.getD .ret
     instruction six with the child's memory and return values. -/
 theorem acquireCall (rejection acquire : Method) (fuel : Nat) (entered : Safety.Memory)
     (childFrame : Safety.Frame)
-    (setup : enterFrame acquire [gate] (memory 0) = .ok (childFrame,entered)) :
-    Safety.run (program rejection acquire) (fuel + 1) 0 5 args frame [gate] (memory 0) =
+    (setup : enterFrame acquire [gate] (memory 0).enterActivation = .ok (childFrame,entered)) :
+    Safety.run (program rejection acquire) (fuel + 1) 0 5 args frame [gate] (memory 0).enterActivation =
       (do let (afterChild, values) ←
             Safety.run (program rejection acquire) fuel 2 0 [gate] childFrame [] entered
           Safety.run (program rejection acquire) fuel 0 6 args frame values afterChild) := by
   have lookup : (program rejection acquire)[0]? = some wrapper := rfl
   have fetched : wrapper.code[5]? = some callEnter := by cil_kernel_rfl
-  have called : step wrapper callEnter 5 args frame [gate] (memory 0) =
-      .ok (.call 2 [gate] [] (memory 0)) := by cil_kernel_rfl
+  have called : step wrapper callEnter 5 args frame [gate] (memory 0).enterActivation =
+      .ok (.call 2 [gate] [] (memory 0).enterActivation) := by cil_kernel_rfl
   have target : (program rejection acquire)[2]? = some acquire := rfl
   simp only [run_succ _ _ _ _ _ _ _ _ (unprotected_of_handlers_nil lookup (by cil_kernel_rfl) 5),
     lookup,
@@ -174,7 +174,7 @@ theorem writeReturnedFlag (reject acquire : Method) (fuel : Nat) (before after :
 /-- A callee fault prevents the caller's checked store. -/
 theorem acquireFault (rejection acquire : Method) (fuel : Nat) (entered : Safety.Memory)
     (childFrame : Safety.Frame) (fault : LocatedFault)
-    (setup : enterFrame acquire [gate] (memory 0) = .ok (childFrame,entered))
+    (setup : enterFrame acquire [gate] (memory 0).enterActivation = .ok (childFrame,entered))
     (child : Safety.run (program rejection acquire) fuel 2 0 [gate] childFrame [] entered =
       .error fault) :
     invoke (program rejection acquire) ((fuel + 1) + 4) 0 args (memory 0) = .error fault := by
@@ -186,7 +186,7 @@ theorem acquireFault (rejection acquire : Method) (fuel : Nat) (entered : Safety
     by the caller-authorized one-byte store. -/
 theorem acquired (rejection acquire : Method) (fuel : Nat) (entered before after : Safety.Memory)
     (childFrame : Safety.Frame)
-    (setup : enterFrame acquire [gate] (memory 0) = .ok (childFrame,entered))
+    (setup : enterFrame acquire [gate] (memory 0).enterActivation = .ok (childFrame,entered))
     (child : Safety.run (program rejection acquire) (fuel + 4) 2 0 [gate] childFrame [] entered =
       .ok (before, []))
     (live : checkedValue before flagRef = .ok flagRef)

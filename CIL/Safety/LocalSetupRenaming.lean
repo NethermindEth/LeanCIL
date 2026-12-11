@@ -20,8 +20,11 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceActivation targetActivation : Nat) (scope : scopes sourceActivation targetActivation)
+    (labels : mapping.LabelsOrdered sourceActivation targetActivation)
     (kind : CIL.LocalKind) (bounded : localWidth kind < nativeLimit)
-    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) :
+    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64))
+    (structFit : ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val) :
     ∃ later slot owned sourceAfter targetAfter,
       mapping.Extends later ∧
       makeLocal sourceActivation kind .unmodeled source = .ok (slot, owned, sourceAfter) ∧
@@ -37,7 +40,7 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
           .ok (⟨target.nextIdentity, 0⟩, targetAfter) ∧
         Memory.Renamed mapping.allocate scopes sourceAfter targetAfter :=
     related.allocateHome sourceFormed targetFormed staticBounds sourceActivation
-      targetActivation _ _ scope bounded (localAlignment_pos kind)
+      targetActivation _ _ scope labels bounded (localAlignment_pos kind)
   have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
     change source.nextIdentity < mapping.sourceLimit + 1
     rw [related.sourceLimit]
@@ -73,6 +76,25 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
     · simp [makeLocal, widthOK, AllocationRenaming.localSlot]
     · intro view member; cases member
     · intro identity member; cases member
+  | structWithSpans size spans =>
+    obtain ⟨sourceAfter, targetAfter, sourceHome, targetHome, homes⟩ :=
+      related.allocateHome sourceFormed targetFormed staticBounds sourceActivation
+        targetActivation size (localAlignment slotKind) scope labels bounded
+        (localAlignment_pos slotKind) (spans.map CIL.SpanField.slot)
+        (spanSlots_fit (structFit size spans rfl))
+    have created :=
+      homes.initStructHome (home := ⟨source.nextIdentity, 0⟩) freshBound size spans
+      false
+    simp only [AllocationRenaming.reference, freshImage] at created
+    refine ⟨mapping.allocate, .structWithSpans size spans ⟨source.nextIdentity, 0⟩,
+      [source.nextIdentity], _, _, mapping.allocate_extends, ?_, ?_, created, freshBound, ?_⟩
+    · simp only [makeLocal, sourceHome, slotKind, Bind.bind, Except.bind, Pure.pure,
+        Except.pure]
+    · simp only [makeLocal, targetHome, slotKind, Bind.bind, Except.bind, Pure.pure,
+        Except.pure, AllocationRenaming.localSlot, AllocationRenaming.reference, List.map_cons,
+        List.map_nil, freshImage]
+    · intro identity member
+      exact (List.mem_singleton.mp member).symm ▸ freshBound
   | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
     obtain ⟨sourceAfter, targetAfter, sourceHome, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.allocate, .bytes slotKind ⟨source.nextIdentity, 0⟩, [source.nextIdentity],
@@ -95,8 +117,11 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceActivation targetActivation : Nat) (scope : scopes sourceActivation targetActivation)
+    (labels : mapping.LabelsOrdered sourceActivation targetActivation)
     (kind : CIL.LocalKind) (initial : CIL.Value) (bounded : localWidth kind < nativeLimit)
     (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64))
+    (structFit : ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val)
     {slot : LocalSlot} {owned : List AllocationId} {sourceAfter : Memory}
     (made : makeLocal sourceActivation kind initial source = .ok (slot, owned, sourceAfter)) :
     ∃ later targetAfter, mapping.Extends later ∧
@@ -109,13 +134,13 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     obtain ⟨later, actualSlot, actualOwned, actualAfter, targetAfter, extension,
       sourceMade, targetMade, remains, slotBound, ownedBound⟩ :=
       related.makeLocalUnmodeled sourceFormed targetFormed staticBounds sourceActivation
-        targetActivation scope kind bounded spanWidth
+        targetActivation scope labels kind bounded spanWidth structFit
     rw [made] at sourceMade
     cases sourceMade
     exact ⟨later, targetAfter, extension, targetMade, remains, slotBound, ownedBound⟩
   have bytes (kind : CIL.LocalKind) (bounded : localWidth kind < nativeLimit) :=
     related.allocateHome sourceFormed targetFormed staticBounds sourceActivation
-      targetActivation (localWidth kind) (localAlignment kind) scope bounded
+      targetActivation (localWidth kind) (localAlignment kind) scope labels bounded
       (localAlignment_pos kind)
   have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
     rw [← related.sourceLimit]
@@ -151,6 +176,31 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     all_goals simp [CIL.Safety.makeLocal, widthOK, AllocationRenaming.localSlot,
       AllocationRenaming.managedReference, AllocationRenaming.spanView,
       LocalSlot.Below, ManagedReference.Below]
+  | structWithSpans size spans =>
+    obtain ⟨sourceHome, targetHome, sourceAllocated, targetAllocated, homes⟩ :=
+      related.allocateHome sourceFormed targetFormed staticBounds sourceActivation
+        targetActivation size (localAlignment (.structWithSpans size spans)) scope labels
+        bounded
+        (localAlignment_pos _) (spans.map CIL.SpanField.slot)
+        (spanSlots_fit (structFit size spans rfl))
+    simp only [CIL.Safety.makeLocal, sourceAllocated, Bind.bind, Except.bind] at made
+    split at made
+    · first | exact absurd rfl unmodeled | (rename_i unknown; exact absurd unknown unmodeled)
+    · split at made
+      · rename_i zeroed
+        simp only [Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at made
+        obtain ⟨rfl, rfl, rfl⟩ := made
+        have created := homes.initStructHome (home := ⟨source.nextIdentity, 0⟩) freshBound size
+          spans true
+        simp only [AllocationRenaming.reference, freshImage] at created
+        refine ⟨mapping.allocate, _, mapping.allocate_extends, ?_, created, freshBound, ?_⟩
+        · simp only [CIL.Safety.makeLocal, targetAllocated, zeroed, ite_true, Bind.bind,
+            Except.bind, Pure.pure, Except.pure, AllocationRenaming.localSlot,
+            AllocationRenaming.reference, List.map_cons, List.map_nil, freshImage]
+        · intro identity member
+          exact (List.mem_singleton.mp member).symm ▸ freshBound
+      · cases made
+    · cases made
   | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
     obtain ⟨sourceHome, targetHome, sourceAllocated, targetAllocated, homes⟩ := bytes _ bounded
     simp only [CIL.Safety.makeLocal, sourceAllocated, unmodeled, ite_false,
@@ -187,7 +237,9 @@ theorem Memory.Renamed.skipLocalUnmodeled {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
     (related : Memory.Renamed mapping scopes source target) (targetFormed : target.WellFormed)
     (activation : Nat) (kind : CIL.LocalKind) (bounded : localWidth kind < nativeLimit)
-    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) :
+    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64))
+    (structFit : ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val) :
     ∃ later slot owned targetAfter,
       mapping.Extends later ∧ makeLocal activation kind .unmodeled target =
         .ok (slot, owned, targetAfter) ∧
@@ -222,6 +274,31 @@ theorem Memory.Renamed.skipLocalUnmodeled {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable none, [], target, .refl mapping, ?_, related, ?_⟩
     · simp [makeLocal, spanWidth width writable rfl]
     · intro identity member; cases member
+  | structWithSpans size spans =>
+    obtain ⟨targetAfter, targetHome, homes⟩ :=
+      related.skipHome targetFormed activation size (localAlignment slotKind) bounded
+        (localAlignment_pos slotKind) (spans.map CIL.SpanField.slot)
+        (spanSlots_fit (structFit size spans rfl))
+    have privateHome : ∀ identity, identity < mapping.skipTarget.sourceLimit →
+        mapping.skipTarget.image identity ≠
+          (⟨target.nextIdentity, 0⟩ : Reference).allocation := by
+      intro identity bound
+      change mapping.image identity ≠ target.nextIdentity
+      rw [← related.targetLimit]
+      exact Nat.ne_of_lt (mapping.bounded identity bound)
+    refine ⟨mapping.skipTarget, .structWithSpans size spans ⟨target.nextIdentity, 0⟩,
+      [target.nextIdentity], _, mapping.skipTarget_extends, ?_,
+      homes.initPrivateStructHome _ privateHome size spans false, ?_⟩
+    · simp only [makeLocal, targetHome, slotKind, Bind.bind, Except.bind, Pure.pure,
+        Except.pure]
+    · intro identity member
+      have equal := List.mem_singleton.mp member
+      subst identity
+      constructor
+      · change target.nextIdentity < mapping.targetLimit + 1
+        rw [related.targetLimit]
+        exact Nat.lt_succ_self _
+      · exact privateHome
   | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
     obtain ⟨targetAfter, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.skipTarget, .bytes slotKind ⟨target.nextIdentity, 0⟩,
@@ -272,7 +349,9 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     (related : Memory.Renamed mapping scopes source target) (targetFormed : target.WellFormed)
     (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value)
     (fits : InitializerFits kind initial) (bounded : localWidth kind < nativeLimit)
-    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) :
+    (spanWidth : ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64))
+    (structFit : ∀ size spans, kind = .structWithSpans size spans →
+      ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val) :
     ∃ later slot owned targetAfter,
       mapping.Extends later ∧ makeLocal activation kind initial target =
         .ok (slot, owned, targetAfter) ∧
@@ -282,7 +361,7 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
           later.image sourceIdentity ≠ identity := by
   by_cases unknown : initial = .unmodeled
   · subst initial
-    exact related.skipLocalUnmodeled targetFormed activation kind bounded spanWidth
+    exact related.skipLocalUnmodeled targetFormed activation kind bounded spanWidth structFit
   have privateHome : ∀ identity, identity < mapping.skipTarget.sourceLimit →
       mapping.skipTarget.image identity ≠ target.nextIdentity := by
     intro identity bound
@@ -316,11 +395,32 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable (some ⟨.null, 0, width, writable⟩), [], target,
       .refl mapping, ?_, related, ?_⟩
     all_goals simp_all [makeLocal]
+  | structWithSpans size spans =>
+    obtain ⟨placed, start⟩ := fits
+    rcases start with rfl | rfl
+    · exact absurd rfl unknown
+    obtain ⟨targetAfter, targetHome, homes⟩ :=
+      related.skipHome targetFormed activation size (localAlignment (.structWithSpans size spans))
+        bounded (localAlignment_pos _) (spans.map CIL.SpanField.slot) (spanSlots_fit placed)
+    refine ⟨mapping.skipTarget, .structWithSpans size spans ⟨target.nextIdentity, 0⟩,
+      [target.nextIdentity], _, mapping.skipTarget_extends, ?_,
+      homes.initPrivateStructHome ⟨target.nextIdentity, 0⟩ privateHome size spans true, ?_⟩
+    · simp only [makeLocal, targetHome, retainedKind, ite_true, Bind.bind, Except.bind,
+        Pure.pure, Except.pure]
+    · intro identity member
+      have equal := List.mem_singleton.mp member
+      subst identity
+      constructor
+      · change target.nextIdentity < mapping.targetLimit + 1
+        rw [related.targetLimit]
+        exact Nat.lt_succ_self _
+      · exact privateHome
   | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
     obtain ⟨home, allocated, homes⟩ := related.skipHome targetFormed activation
       (localWidth retainedKind) (localAlignment retainedKind) bounded (localAlignment_pos _)
     obtain ⟨number, encoded⟩ := initializer_numeric_number fits (by simp)
-      (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by simp) unknown
+      (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by simp)
+      (by intros; simp) unknown
     obtain ⟨slot, after, stored⟩ := fresh_home_storeLocal_succeeds _ _ _ _ _ _ _ allocated encoded
     have remains := homes.storePrivateLocal _ privateHome _ _ _ encoded stored
     refine ⟨mapping.skipTarget, slot, [target.nextIdentity], after,

@@ -40,7 +40,11 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
       binding.2.allocation < mapping.sourceLimit)
     (sourceDescriptor targetDescriptor : Allocation)
     (descriptors : Allocation.Related scopes sourceDescriptor targetDescriptor)
-    (valid : sourceDescriptor.valid = true) :
+    (valid : sourceDescriptor.valid = true)
+    (labels : ∀ sourceLabel targetLabel, sourceDescriptor.kind = .frame sourceLabel →
+      targetDescriptor.kind = .frame targetLabel →
+        mapping.allocate.LabelsOrdered sourceLabel targetLabel :=
+      by intro _ _ kind; cases kind) :
     ∃ sourceAfter targetAfter,
       allocate source sourceDescriptor = .ok (source.nextIdentity, sourceAfter) ∧
       allocate target targetDescriptor = .ok (target.nextIdentity, targetAfter) ∧
@@ -68,7 +72,7 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
   · simp [CIL.Safety.allocate, ← descriptors.valid, valid, targetFormed.fresh, targetAfter]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, related.stackLimit, related.heapBudget, ?_, ?_,
     fun binding member => Nat.lt_succ_of_lt (related.literalsIssued binding member), ?_,
-    related.poolsIssued.mono (Nat.le_succ _)⟩
+    related.poolsIssued.mono (Nat.le_succ _), ?_⟩
   · simp only [AllocationRenaming.allocate, sourceAfter, related.sourceLimit]
   · simp only [AllocationRenaming.allocate, targetAfter, related.targetLimit]
   · intro identity bound
@@ -156,6 +160,33 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
     rw [related.pools]
     exact source.pools.mapIds_congr _ _ fun identity member =>
       (mapping.allocate_extends.image identity (related.poolsIssued identity member)).symm
+  · intro identity bound sourceLabel targetLabel sourceFound targetFound
+    change identity < mapping.sourceLimit + 1 at bound
+    obtain ⟨sourceAllocation, sourcePresent, sourceKind⟩ :=
+      Memory.frameLabel_eq_some.mp sourceFound
+    obtain ⟨targetAllocation, targetPresent, targetKind⟩ :=
+      Memory.frameLabel_eq_some.mp targetFound
+    by_cases old : identity < mapping.sourceLimit
+    · have sourceDifferent : identity ≠ source.nextIdentity := by
+        rw [← related.sourceLimit]
+        exact Nat.ne_of_lt old
+      have targetDifferent : mapping.image identity ≠ target.nextIdentity := by
+        rw [← related.targetLimit]
+        exact Nat.ne_of_lt (mapping.bounded identity old)
+      simp only [sourceAfter, sourceDifferent, ite_false] at sourcePresent
+      simp only [targetAfter, AllocationRenaming.allocate, old, ite_true, targetDifferent,
+        ite_false] at targetPresent
+      exact (related.frameLabels identity old sourceLabel targetLabel
+        (Memory.frameLabel_eq_some.mpr ⟨_, sourcePresent, sourceKind⟩)
+        (Memory.frameLabel_eq_some.mpr ⟨_, targetPresent, targetKind⟩)).extend
+          mapping.allocate_extends
+    · have fresh : identity = mapping.sourceLimit := by omega
+      subst identity
+      simp only [sourceAfter, related.sourceLimit, ite_true, Option.some.injEq] at sourcePresent
+      simp only [targetAfter, AllocationRenaming.allocate_fresh, related.targetLimit, ite_true,
+        Option.some.injEq] at targetPresent
+      subst sourcePresent targetPresent
+      exact labels sourceLabel targetLabel sourceKind targetKind
 #print axioms Memory.Renamed.allocate
 /-- A private target-only allocation leaves every source observation unchanged. -/
 theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
@@ -173,7 +204,7 @@ theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat �
     nextIdentity := target.nextIdentity + 1 }
   refine ⟨targetAfter, ?_, related.sourceLimit, ?_, ?_, ?_, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, ?_, related.literals,
-    related.literalsIssued, related.pools, related.poolsIssued⟩
+    related.literalsIssued, related.pools, related.poolsIssued, ?_⟩
   · simp [CIL.Safety.allocate, valid, formed.fresh, targetAfter]
   · simp only [AllocationRenaming.skipTarget, targetAfter, related.targetLimit]
   · intro identity bound
@@ -195,5 +226,14 @@ theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat �
     simp only [targetAfter, AllocationRenaming.skipTarget, different, ite_false]
     rw [related.slots identity bound offset]
     rfl
+  · intro identity bound sourceLabel targetLabel sourceFound targetFound
+    have different : mapping.image identity ≠ target.nextIdentity := by
+      rw [← related.targetLimit]
+      exact Nat.ne_of_lt (mapping.bounded identity bound)
+    have targetOld : target.frameLabel (mapping.image identity) = some targetLabel := by
+      simpa only [Memory.frameLabel, targetAfter, AllocationRenaming.skipTarget, different,
+        ite_false] using targetFound
+    exact (related.frameLabels identity bound sourceLabel targetLabel sourceFound
+      targetOld).extend mapping.skipTarget_extends
 #print axioms Memory.Renamed.skipTarget
 end CIL.Safety

@@ -22,11 +22,12 @@ theorem correctness (memory after : CIL.Safety.Memory) (account : CIL.Safety.Man
     (written : CIL.Safety.write memory limitField (CIL.Safety.numberBytes limit.toNat 4) 1 =
       .ok after) :
     (∃ fuel, CIL.Safety.invoke Extracted.program fuel 0 [.object account, .scalar (.i32 limit)]
-      memory = .ok (after, [])) ∧
-    CIL.Safety.read after balanceField 8 1 = .ok balance := by
+      memory = .ok (after.enterActivation, [])) ∧
+    CIL.Safety.read after.enterActivation balanceField 8 1 = .ok balance := by
   constructor
-  · cil_checked_steps [formed, limitLocated, written, accountType]
-  · exact CIL.Safety.objectField_write_preserves_earlier balanceLocated limitLocated
+  · cil_checked_steps [formed, limitLocated, CIL.Safety.write_enterActivation written, accountType]
+  · rw [CIL.Safety.read_enterActivation]
+    exact CIL.Safety.objectField_write_preserves_earlier balanceLocated limitLocated
       (by decide) (by decide) written balanceRead
 
 #print axioms correctness

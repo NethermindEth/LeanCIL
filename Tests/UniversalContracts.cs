@@ -70,7 +70,7 @@ static (string Contract, string Proof) Refutation(string name)
     {
         "Choose" => ("chooseContract", $"(true, {maximum}, 0)",
             $"[.scalar (.i32 1), .scalar (.i64 {maximum}), .scalar (.i64 0)]", "-, out, rfl, -, wrong", "trivial"),
-        "Identity64" => ("identityContract", maximum, $"[.scalar (.i64 {maximum})]", "-, out, rfl, -, wrong",
+        "Identity64" => ("identityContract", maximum, $"[.scalar (.i64 {maximum})]", "-, out, rfl, wrong, -",
             "trivial"),
         _ => ("structContract", maximum, $"[.scalar (.i64 {maximum})]", "-, out, rfl, wrong, -",
             "Memory.empty_wellFormed")

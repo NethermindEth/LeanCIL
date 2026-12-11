@@ -90,7 +90,7 @@ example : ¬ EnsuresOutcome [spin] 0 (fun args initial => args = [] ∧ initial 
     (fun _ _ => some .invalidOperation) := by
   intro holds
   obtain ⟨fuel, fault, ran, thrown⟩ := holds [] m ⟨rfl, rfl⟩
-  change run [spin] fuel 0 0 [] _ [] m = _ at ran
+  change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran
   rw [spin_exhausts] at ran
   cases ran
   simp at thrown
@@ -107,7 +107,7 @@ def returns : MethodContract Unit :=
 /-- Every budget exhausts `spin` from any memory. -/
 theorem spin_diverges : Diverges [spin] 0 [] m := fun fuel =>
   ⟨⟨0, 0, .fuelExhausted⟩,
-    by change run [spin] fuel 0 0 [] _ [] m = _; exact spin_exhausts _ m fuel, rfl⟩
+    by change run [spin] fuel 0 0 [] _ [] m.enterActivation = _; exact spin_exhausts _ m.enterActivation fuel, rfl⟩
 #print axioms spin_diverges
 
 /-- Divergence refutes the contract, and so its negation holds. -/

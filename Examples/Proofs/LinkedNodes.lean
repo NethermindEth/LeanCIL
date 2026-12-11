@@ -44,14 +44,16 @@ def secondValueContract : MethodContract Reference W64 where
   pre node memory := Node.Next.Readable memory node ∧
     ∃ next, Node.Next.of memory node = .address next ∧ Node.Value.Readable memory next
   footprint _ := []
-  post node initial final result := final = initial ∧
+  post node initial final result := final = initial.enterActivation ∧
     ∀ next, Node.Next.of initial node = .address next → result = Node.Value.of initial next
 
 /-- `Link` meets its contract: one `stfld` into the `Next` slot. -/
 theorem link_holds : linkContract.Holds Extracted.program link := by
   rintro ⟨node, next⟩ memory ⟨owned, nextLive⟩
-  obtain ⟨stored, framed, held⟩ := owned.store nextLive
-  refine MethodContract.Holds.intro _ [] ?_ framed ⟨rfl, held⟩
+  have entered := Confined.enterActivation [] memory
+  have old := (owned.frame entered (by simp)).1
+  obtain ⟨stored, framed, held⟩ := old.store (nextLive.after_confined entered)
+  refine MethodContract.Holds.intro _ [] ?_ ((Confined.enterActivation _ memory).trans framed) ⟨rfl, held⟩
   cil_checked_steps [stored]
 
 #print axioms link_holds
@@ -59,9 +61,11 @@ theorem link_holds : linkContract.Holds Extracted.program link := by
 /-- `SecondValue` meets its contract: two field loads, through the `Next` slot. -/
 theorem secondValue_holds : secondValueContract.Holds Extracted.program secondValue := by
   rintro node memory ⟨readable, next, held, valueReadable⟩
-  refine MethodContract.Holds.intro memory (Node.Value.of memory next) ?_ (Confined.refl _ _)
+  refine MethodContract.Holds.intro memory.enterActivation (Node.Value.of memory next) ?_ (Confined.enterActivation _ _)
     ⟨rfl, fun other otherHeld => by rw [held] at otherHeld; cases otherHeld; rfl⟩
-  cil_checked_steps [readable.facts held valueReadable.live]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have value := valueReadable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.facts (entered.2.trans held) value.1.live, value.2]
 
 #print axioms secondValue_holds
 
@@ -79,7 +83,8 @@ theorem secondValue_null_next_throws (memory : Memory) (node : Reference)
     (readable : Node.Next.Readable memory node) (held : Node.Next.of memory node = .null) :
     ∃ fuel, invoke Extracted.program fuel secondValue [.object (.address node)] memory =
       .error ⟨secondValue, 2, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_null held]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans held)]
 
 #print axioms secondValue_null_next_throws
 
@@ -123,15 +128,15 @@ theorem link_post_stable (input : Reference × Reference) (initial source target
 
 /-- `Link` meets its contract in any program that renames this one's private storage, such as one
     whose locals take more homes, from every initial memory a caller can hold: well-formed, with
-    bounded static bindings and string literals. -/
+    bounded static bindings, string literals and frame labels. -/
 theorem link_holds_renamed {target : CIL.Program}
     (programs : ProgramRenaming Extracted.program target) :
     linkContract.fromReadyMemory.Holds target link :=
   link_holds.fromReadyMemory.of_allocationRenaming programs
-    (fun _ _ ready => ⟨ready.1, ready.2.1, ready.2.2.1⟩)
+    (fun _ _ ready => ⟨ready.1, ready.2.1, ready.2.2.1, ready.2.2.2.1⟩)
     (fun _ _ _ _ _ post => ⟨[], post.1⟩)
     (fun input initial _ _ output ready bytes agree grows post =>
-      link_post_stable input initial _ _ output ready.2.2.2 bytes agree grows post)
+      link_post_stable input initial _ _ output ready.2.2.2.2 bytes agree grows post)
 
 #print axioms link_holds_renamed
 
@@ -151,19 +156,23 @@ theorem linkedValue_holds (linked : linkContract.Holds Extracted.program link)
     (second : secondValueContract.Holds Extracted.program secondValue) :
     linkedValueContract.Holds Extracted.program linkedValue := by
   rintro ⟨node, next⟩ memory ⟨owned, nextReadable⟩
-  have nextLive := nextReadable.live
-  cil_contract_steps [linked, linkContract, owned, nextLive]
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
+  have value := nextReadable.frame (Confined.enterActivation [] memory) (by simp)
+  have permitted : linkContract.pre (node, next) memory.enterActivation := ⟨entered.1, value.1.live⟩
+  cil_contract_steps [linked, linkContract, permitted]
     with middle values linkCall
   obtain ⟨rfl, held⟩ := linkCall.post
   have linkFramed := linkCall.framed
-  have kept := value_after_link nextReadable linkFramed
+  have kept := value_after_link value.1 linkFramed
   have linked : secondValueContract.pre node middle := ⟨held.1.toReadable, next, held.2, kept.1⟩
   cil_contract_steps [second, secondValueContract, linked]
     with final result secondCall
   obtain ⟨rfl, returned⟩ := secondCall.post
   exact MethodContract.Holds.returns
-    (linkFramed.trans (secondCall.framed.widen (by simp [secondValueContract])))
-    ⟨(returned next held.2).trans kept.2, held⟩
+    (((Confined.enterActivation _ memory).trans linkFramed).trans
+      (secondCall.framed.widen (by simp [secondValueContract])))
+    ⟨((returned next held.2).trans kept.2).trans value.2,
+      held.after_confined (Confined.enterActivation [] middle) (by simp)⟩
 
 #print axioms linkedValue_holds
 

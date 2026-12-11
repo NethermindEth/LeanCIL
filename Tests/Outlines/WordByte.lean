@@ -19,7 +19,8 @@ def get_BitsContract : MethodContract Reference W64 where
   results result := [.scalar (.i64 result)]
   pre := fun word memory => LiveObject memory word ∧ Word.Bits.Readable memory word
   footprint := fun _ => []
-  post := fun word initial final result => final = initial ∧ result = (Word.Bits.of initial word)
+  post := fun word initial final result =>
+    final = initial.enterActivation ∧ result = Word.Bits.of initial word
 
 /-- `get_Bits` meets its contract; callers use only the contract. -/
 theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
@@ -27,7 +28,7 @@ theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
   dsimp only [get_BitsContract] at *
   obtain ⟨wordLive, wordBits⟩ := permitted
   cil_contract_steps [leaveFrame]
-  exact MethodContract.Holds.returns (Confined.refl _ _) ⟨rfl, rfl⟩
+  exact MethodContract.Holds.returns (Confined.enterActivation _ _) ⟨rfl, rfl⟩
 
 #print axioms get_Bits_holds
 
@@ -58,16 +59,30 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
       Postcondition receiver index initial final result) := by
   rintro args initial ⟨rfl, wellFormed, receiverLive, receiverWord, receiverWordHeld,
       receiverWordTargetLive, receiverWordTargetBits, assumed⟩
-  cil_contract_steps [receiverWord.facts receiverWordHeld receiverWordTargetLive,
-      receiverWordTargetLive, receiverWordTargetLive.formed, receiverWordTargetBits, get_Bits_holds,
+  have receiverLiveCaller := receiverLive.formed
+  have receiverLive := receiverLive.after_confined (Confined.enterActivation [] initial)
+  have receiverWordEntered := receiverWord.frame (Confined.enterActivation [] initial) (by simp)
+  have receiverWord := receiverWordEntered.1
+  have receiverWordHeldEntered := receiverWordEntered.2.trans receiverWordHeld
+  have receiverWordTargetLiveCaller := receiverWordTargetLive.formed
+  have receiverWordTargetLive := receiverWordTargetLive.after_confined
+      (Confined.enterActivation [] initial)
+  have receiverWordTargetBitsEntered := receiverWordTargetBits.frame
+      (Confined.enterActivation [] initial) (by simp)
+  have receiverWordTargetBits := receiverWordTargetBitsEntered.1
+  cil_contract_steps [receiverLiveCaller, receiverWordEntered.2, receiverWordTargetLiveCaller,
+      receiverWordTargetBitsEntered.2, receiverWord.facts receiverWordHeldEntered
+        receiverWordTargetLive, receiverWordTargetLive, receiverWordTargetBits, get_Bits_holds,
       get_BitsContract, leaveFrame]
-    with called1 output1 call1
+    with stored1 output1 call1
   have post1 := call1.post
   dsimp only [get_BitsContract] at post1
   obtain ⟨post1, rfl⟩ := post1
-  subst called1
+  have framed1 := call1.framed
+  dsimp only [get_BitsContract] at framed1
   try cil_contract_steps [get_BitsContract, leaveFrame]
-  refine ⟨_, rfl, Confined.refl _ _, ?_⟩
+  refine ⟨_, rfl, ((Confined.enterActivation _ initial).trans (framed1.widen
+      (by simp [footprint]))), ?_⟩
   intro word held
   rw [receiverWordHeld] at held
   cases held
@@ -79,7 +94,7 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
     simp only [show 2 ^ 6 = 64 from rfl, Nat.mod_mod]
     rw [Nat.mod_mod_of_dvd _ (by decide : 64 ∣ 4294967296)]
     exact Nat.mul_mod_mul_left 8 index.toNat 8
-  simp only [shift]
+  simp only [shift, receiverWordTargetBitsEntered.2]
   generalize Word.Bits.of initial receiverWordTarget >>> (8 * (index.toNat % 8)) = shifted
   simp only [CIL.NarrowKind.extend]
   bv_decide

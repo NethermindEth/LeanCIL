@@ -88,7 +88,20 @@ internal static class MetadataValidation
         16 => 16, 32 => 32, _ => null
     };
 
-    internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets);
+    /// <summary>A <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> field of a byref-like struct.</summary>
+    internal sealed record SpanFieldInfo(int Offset, int Width, bool Writable)
+    {
+        internal string ToLean() => $"⟨{Offset}, {Width}, {LeanText.Bool(Writable)}⟩";
+    }
+
+    internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets)
+    {
+        internal IReadOnlyList<SpanFieldInfo> Spans { get; init; } = [];
+    }
+
+    // A span field holds a managed reference and a 32-bit length in 16 bytes at pointer alignment.
+    const int SpanFieldSize = 16;
+    const int SpanFieldAlignment = 8;
 
     // Type is the field's type as seen from the owner, after substituting a tuple's type arguments.
     internal sealed record InstanceField(string Name, TypeReference Type, FieldDefinition Definition);
@@ -247,7 +260,7 @@ internal static class MetadataValidation
 
         internal int Size(TypeReference reference) => AggregateLayout(reference).Size;
         internal int FieldSize(TypeReference type) => IsLayout(type)
-            ? Size(type) : VectorFieldWidth(type) ?? PrimitiveWidth(type);
+            ? Size(type) : VectorFieldWidth(type) ?? (Spans.Is(type) ? SpanFieldSize : PrimitiveWidth(type));
         internal int FieldOffset(TypeReference owner, FieldDefinition field) =>
             AggregateLayout(owner).Offsets[field.FullName];
     }
@@ -256,7 +269,12 @@ internal static class MetadataValidation
         AggregateLayout(reference, module, architecture).Size;
 
     internal static int FieldSize(TypeReference type, ModuleDefinition module, string architecture = "scalar") =>
-        IsAggregate(type, module) ? Layout(type, module, architecture) : VectorFieldWidth(type) ?? PrimitiveWidth(type);
+        IsAggregate(type, module) ? Layout(type, module, architecture)
+            : VectorFieldWidth(type) ?? (Spans.Is(type) ? SpanFieldSize : PrimitiveWidth(type));
+
+    /// <summary>Whether <paramref name="type"/> is a struct declaring span fields.</summary>
+    internal static bool HoldsSpans(TypeReference type, ModuleDefinition module, string architecture) =>
+        IsAggregate(type, module) && AggregateLayout(type, module, architecture).Spans.Count > 0;
 
     internal static int FieldOffset(TypeReference owner, FieldDefinition field, ModuleDefinition module, string architecture = "scalar") =>
         AggregateLayout(owner, module, architecture).Offsets[field.FullName];
@@ -360,6 +378,7 @@ internal static class MetadataValidation
         var end = 0;
         var alignment = 1;
         var byRefLike = IsByRefLike(reference);
+        var spans = new List<SpanFieldInfo>();
         foreach (var actual in Fields(reference))
         {
             var field = actual.Definition;
@@ -368,23 +387,19 @@ internal static class MetadataValidation
             if (!byRefLike && aggregate && IsByRefLike(fieldType))
                 throw new InvalidDataException("Byref-like field in a heap-storable struct: " + field.FullName);
             int? vectorWidth = VectorFieldWidth(fieldType);
-            if (fieldType is TypeSpecification && vectorWidth is null && !aggregate)
-            {
-                if (byRefLike && Spans.Is(fieldType))
-                {
-                    RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
-                    throw new InvalidDataException(
-                        $"Unsupported span field: {fieldType.FullName} {reference.FullName}::{field.Name}");
-                }
-
+            var span = byRefLike && Spans.Is(fieldType)
+                ? SpanField(fieldType, module, architecture, reference, field) : null;
+            if (fieldType is TypeSpecification && vectorWidth is null && !aggregate && span is null)
                 throw new InvalidDataException($"Unsupported field type: {fieldType.FullName}");
-            }
             var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
-            int width = nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
+            if (nested is { Spans.Count: > 0 })
+                throw new InvalidDataException("Unsupported nested struct with span fields: " + field.FullName);
+            int width = nested?.Size ?? vectorWidth ?? (span is null ? PrimitiveWidth(fieldType) : SpanFieldSize);
             if (vectorWidth == 32 && pack > 16 && architecture is not ("x64" or "arm64"))
                 throw new InvalidDataException($"Unsupported vector field packing: {field.FullName}");
             if (nested is null) RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
-            int naturalAlignment = vectorWidth == 32 && architecture == "arm64" ? 16 : width;
+            int naturalAlignment = span is not null ? SpanFieldAlignment
+                : vectorWidth == 32 && architecture == "arm64" ? 16 : width;
             int fieldAlignment = Math.Min(pack, nested?.Alignment ?? naturalAlignment);
             alignment = Math.Max(alignment, fieldAlignment);
             var offset = type.IsExplicitLayout ? field.Offset : (end + fieldAlignment - 1) / fieldAlignment * fieldAlignment;
@@ -393,6 +408,7 @@ internal static class MetadataValidation
                 (type.IsSequentialLayout && field.Offset >= 0) || fieldCounts[field.Name] != 1)
                 throw new InvalidDataException($"Invalid field layout: {field.FullName}");
             offsets.Add(field.FullName, offset);
+            if (span is not null) spans.Add(span with { Offset = offset });
             end = Math.Max(end, offset + width);
         }
 
@@ -402,9 +418,26 @@ internal static class MetadataValidation
         size = Math.Max(1, size);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
         walk.Active.Remove(signature);
-        var result = new AggregateInfo(size, alignment, offsets);
+        var result = new AggregateInfo(size, alignment, offsets) { Spans = spans };
         walk.Computed.Add(signature, result);
         return result;
+    }
+
+    // An explicit layout could overlap the span's reference with other fields, which CoreCLR refuses to load.
+    static SpanFieldInfo SpanField(TypeReference fieldType, ModuleDefinition module, string architecture,
+        TypeReference owner, FieldDefinition field)
+    {
+        RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
+        // A generic owner's layout row is checked against its open field types, which name primitive elements only.
+        var element = ((GenericInstanceType)fieldType).GenericArguments[0];
+        if (owner.Resolve().IsExplicitLayout || Spans.Width(fieldType, architecture) is not int width ||
+            owner is GenericInstanceType && element.MetadataType is not (MetadataType.Boolean or MetadataType.Char or
+                MetadataType.SByte or MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or
+                MetadataType.Int32 or MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64 or
+                MetadataType.IntPtr or MetadataType.UIntPtr))
+            throw new InvalidDataException(
+                $"Unsupported span field: {fieldType.FullName} {owner.FullName}::{field.Name}");
+        return new(0, width, Spans.Writable(fieldType));
     }
 
     // Equal-width primitive fields, where auto layout coincides with sequential placement.
@@ -488,9 +521,22 @@ internal static class MetadataValidation
         RuntimeModels.ValidateTypeIdentity(type, module, architecture);
     }
 
+    /// <summary>Refuses a struct holding span fields where it would be copied as a value.</summary>
+    internal static void ByValue(TypeReference type, ModuleDefinition module, string architecture)
+    {
+        if (HoldsSpans(type, module, architecture))
+            throw new InvalidDataException("Unsupported by-value struct with span fields: " + type.FullName +
+                "\n  Its span fields hold managed references, which have no byte encoding; pass it by reference.");
+    }
+
     // An imported local is sized storage whose address is passed on; copying it by value would
     // move external bytes through this assembly's evaluation stack.
-    static void ImportedLocal(MethodDefinition method, VariableDefinition local)
+    static void ImportedLocal(MethodDefinition method, VariableDefinition local) =>
+        AddressedLocal(method, local, "Imported aggregate locals are admitted only by address: ");
+
+    // A local whose value cannot be copied may only have its address taken.
+    static void AddressedLocal(MethodDefinition method, VariableDefinition local,
+        string refusal = "Structs with span fields are admitted only by address: ")
     {
         foreach (Instruction instruction in method.Body.Instructions)
             if (instruction.Operand == local ? instruction.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) :
@@ -500,8 +546,7 @@ internal static class MetadataValidation
                     Code.Ldloc_2 or Code.Stloc_2 => local.Index == 2, Code.Ldloc_3 or Code.Stloc_3 => local.Index == 3,
                     _ => false
                 })
-                throw new InvalidDataException("Imported aggregate locals are admitted only by address: " +
-                    local.VariableType.FullName);
+                throw new InvalidDataException(refusal + local.VariableType.FullName);
     }
 
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
@@ -693,6 +738,7 @@ internal static class MetadataValidation
                     throw new InvalidDataException($"Unsupported constructor signature: {method.FullName}");
                 Type(InitAccessors.Return(method.ReturnType), module, returns: true,
                     architecture: profile.Architecture, strings: true);
+                ByValue(InitAccessors.Return(method.ReturnType), module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
                 Check(method, null, () =>
@@ -702,12 +748,14 @@ internal static class MetadataValidation
                         SpanReferences.ValidateParameter(method, parameter, module, profile.Architecture);
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
+                    ByValue(type, module, profile.Architecture);
                 }, named: true);
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
                     if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
+                    if (HoldsSpans(local.VariableType, module, profile.Architecture)) AddressedLocal(method, local);
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.
             var constructorSites = ManagedConstructorPackage.Sites(method, profile);
