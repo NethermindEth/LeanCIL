@@ -165,6 +165,17 @@ The precondition is `upper < divisor`, so the quotient fits in 64 bits. Otherwis
 
 Byte `i` of the vector is AES state byte `i` (row `i % 4`, column `i / 4`), as when a block is loaded from memory. The S-box is computed as the GF(2^8) inverse followed by the FIPS-197 affine map, and [AES.lean](../CIL/SIMD/AES.lean) proves `armAes_round_eq_aesEncryptRound`: `MixColumns(AESE(state, 0)) ^ roundKey` equals AESENC for every state and key, so a hash round written either way computes the same value on both architectures. No built-in profile enables AES; declare `aes` or `armAes` in a custom profile ([runtime profiles](RUNTIME-PROFILES.md)). Decryption, key generation, `Pclmulqdq` and the VAES widths are not mapped.
 
+## ARM64 SHA3
+
+| Exact API | Arguments -> result | Required feature | Model |
+| --- | --- | --- | --- |
+| `Arm.Sha3.Xor` | `V128<ulong> value1, V128<ulong> value2, V128<ulong> value3` -> `V128<ulong>` | `armSha3` | EOR3: `value1 ^ value2 ^ value3` |
+| `Arm.Sha3.BitwiseClearXor` | `V128<ulong> xor, V128<ulong> value, V128<ulong> mask` -> `V128<ulong>` | `armSha3` | BCAX: `xor ^ (value & ~mask)` |
+| `Arm.Sha3.BitwiseRotateLeftBy1AndXor` | `V128<ulong> xor, V128<ulong> rol1` -> `V128<ulong>` | `armSha3` | RAX1: `xor ^ RotateLeft(rol1, 1)` in each 64-bit lane |
+| `Arm.Sha3.XorRotateRight` | `V128<ulong> left, V128<ulong> right, byte count` -> `V128<ulong>` | `armSha3` | XAR: `RotateRight(left ^ right, count)` in each 64-bit lane. Only counts 0 to 63 are admitted |
+
+Each model follows the instruction's pseudocode in the Arm Architecture Reference Manual, and [Sha3.lean](../CIL/SIMD/Sha3.lean) restates each on `pack128` lanes so a Keccak proof can rewrite into scalar XOR, AND-NOT and rotations. Only the `ulong` overloads of `Xor` and `BitwiseClearXor` are mapped; their other element types, and the SVE `SveSha3` class, are not. No built-in profile enables SHA3; declare `armSha3` in a custom profile ([runtime profiles](RUNTIME-PROFILES.md)). The intrinsics suite extracts a Keccak theta, rho and chi slice under such a profile and compares it with the portable steps; the [ARM64 SHA3 workflow](CI.md#other-workflows) compares the four instructions with the model on Apple silicon.
+
 ## ARM
 
 | Exact API | Arguments -> result | Required feature | Model |
@@ -173,11 +184,11 @@ Byte `i` of the vector is AES state byte `i` (row `i % 4`, column `i / 4`), as w
 | `AdvSimd.ReverseElement8` | `V128<ulong>` -> `V128<ulong>` | `AdvSimd` | REV64 on bytes: reverse the bytes of each 64-bit lane, as `BinaryPrimitives.ReverseEndianness` does, without moving the lanes |
 | `ArmBase.Arm64.MultiplyHigh` | `ulong, ulong` -> `ulong` | `ArmBase64` | High 64 bits of the unsigned 128-bit product |
 
-No other AdvSimd operations or `ReverseElement8` overloads, signed `MultiplyHigh` overload or ARM ISA family besides [AES](#aes) is mapped. The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd. Portable Vector128 operations can be used under an ARM profile when their signatures match the first table.
+No other AdvSimd operations or `ReverseElement8` overloads, signed `MultiplyHigh` overload or ARM ISA family besides [AES](#aes) and [SHA3](#arm64-sha3) is mapped. The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd. Portable Vector128 operations can be used under an ARM profile when their signatures match the first table.
 
 ## Feature getters, profiles and execution restrictions
 
-Recognised `IsSupported` getters are `X86Base.X64`, `Sse2`, `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, `Avx512F`, `Avx512F.VL`, `Avx512DQ`, `Avx512DQ.VL`, `Avx512Vbmi`, `Avx512Vbmi.VL`, `Bmi1`, `Bmi2.X64`, x86 `Aes`, `Aes.X64`, `AdvSimd`, `AdvSimd.Arm64`, `ArmBase.Arm64`, ARM64 `Aes` and `Aes.Arm64`. `AdvSimd.Arm64` answers with the `AdvSimd` capability, `Avx512Vbmi.VL` with the `Avx512Vbmi` capability and each 64-bit `Aes` class with its architecture's AES capability (`aes` or `armAes`), as .NET 11 reports each pair together ([runtime profiles](RUNTIME-PROFILES.md)). No built-in profile enables `Avx512Vbmi` or either AES capability; declare them in a [custom profile](RUNTIME-PROFILES.md#profile-selection). `Vector128.IsHardwareAccelerated` and `Vector256.IsHardwareAccelerated` are also recognised. The getter result comes from the chosen profile, not the host CPU. Other getters are rejected.
+Recognised `IsSupported` getters are `X86Base.X64`, `Sse2`, `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, `Avx512F`, `Avx512F.VL`, `Avx512DQ`, `Avx512DQ.VL`, `Avx512Vbmi`, `Avx512Vbmi.VL`, `Bmi1`, `Bmi2.X64`, x86 `Aes`, `Aes.X64`, `AdvSimd`, `AdvSimd.Arm64`, `ArmBase.Arm64`, ARM64 `Aes`, `Aes.Arm64`, `Sha3` and `Sha3.Arm64`. `AdvSimd.Arm64` answers with the `AdvSimd` capability, `Avx512Vbmi.VL` with the `Avx512Vbmi` capability, each 64-bit `Aes` class with its architecture's AES capability (`aes` or `armAes`) and `Sha3.Arm64` with `armSha3`, as .NET 11 reports each pair together ([runtime profiles](RUNTIME-PROFILES.md)). No built-in profile enables `Avx512Vbmi`, either AES capability or `armSha3`; declare them in a [custom profile](RUNTIME-PROFILES.md#profile-selection). `Vector128.IsHardwareAccelerated` and `Vector256.IsHardwareAccelerated` are also recognised. The getter result comes from the chosen profile, not the host CPU. Other getters are rejected.
 
 | Built-in profile | Enabled capabilities |
 | --- | --- |

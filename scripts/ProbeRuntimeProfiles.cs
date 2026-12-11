@@ -39,6 +39,8 @@ if (args is ["--child"])
         aesX64 = System.Runtime.Intrinsics.X86.Aes.X64.IsSupported,
         armAes = System.Runtime.Intrinsics.Arm.Aes.IsSupported,
         armAes64 = System.Runtime.Intrinsics.Arm.Aes.Arm64.IsSupported,
+        armSha3 = Sha3.IsSupported,
+        armSha364 = Sha3.Arm64.IsSupported,
         vector128Accelerated = Vector128.IsHardwareAccelerated,
         vector256Accelerated = Vector256.IsHardwareAccelerated
     }));
@@ -49,7 +51,8 @@ if (args is not [var output])
 
 string[] switches = ["EnableHWIntrinsic", "EnableSSE2", "EnableSSSE3", "EnableSSE41", "EnableSSE42",
     "EnableAVX", "EnableAVX2", "EnableBMI1", "EnableBMI2", "EnableAVX512", "EnableAVX512DQ", "EnableAVX512v2",
-    "EnableAVX512F_VL", "EnableAES", "EnableArm64AdvSimd", "EnableArm64Aes", "EnableArm64", "PreferredVectorBitWidth"];
+    "EnableAVX512F_VL", "EnableAES", "EnableArm64AdvSimd", "EnableArm64Aes", "EnableArm64Sha3", "EnableArm64",
+    "PreferredVectorBitWidth"];
 var configurations = new List<(string Name, string? Switch, string? Value)> { ("default", null, null) };
 configurations.AddRange(switches.Where(name => name != "PreferredVectorBitWidth").Select(name => (name + "=0", (string?)name, (string?)"0")));
 configurations.Add(("PreferredVectorBitWidth=128", "PreferredVectorBitWidth", "128"));

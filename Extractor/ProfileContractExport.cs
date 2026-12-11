@@ -81,7 +81,7 @@ partial class Program
             profile.Avx, profile.Avx2, profile.Avx512F, profile.Avx512FVL, profile.Bmi1,
             profile.Sse41, profile.Avx512DQ, profile.Avx512DQVL, profile.Bmi2, profile.ArmBase64,
             profile.Vector256Accelerated, profile.X86Base64, profile.Vector128Accelerated, profile.Avx512Vbmi,
-            profile.Aes, profile.ArmAes
+            profile.Aes, profile.ArmAes, profile.ArmSha3
         }.Select(value => AuditConstant(value ? "Bool.true" : "Bool.false"))).ToArray()
     };
 

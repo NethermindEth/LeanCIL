@@ -65,6 +65,8 @@ private def getters : List Getter := [
   .supported "X86.Aes/X64" .aes,
   .supported "Arm.Aes" .armAes,
   .supported "Arm.Aes/Arm64" .armAes,
+  .supported "Arm.Sha3" .armSha3,
+  .supported "Arm.Sha3/Arm64" .armSha3,
   .supported "X86.Bmi1" .bmi1,
   .supported "X86.Bmi2/X64" .bmi2,
   .supported "X86.X86Base/X64" .x86Base64,

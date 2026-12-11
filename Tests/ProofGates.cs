@@ -187,7 +187,8 @@ File.WriteAllText(Path.Combine(directory, "plain.json"), """
       "advSimd": false, "sse2": false, "ssse3": false, "sse42": false, "avx": false, "avx2": false,
       "avx512F": false, "avx512FVL": false, "bmi1": false, "sse41": false, "avx512DQ": false,
       "avx512DQVL": false, "bmi2": false, "armBase64": false, "vector256Accelerated": false,
-      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false }
+      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false,
+      "armSha3": false }
     """);
 // A recorded witness gives inputs whose wrong result differs from the wrapping sum.
 var template = Path.Combine(package, "Refutation.lean.in");

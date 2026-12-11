@@ -305,7 +305,8 @@ internal static class VerificationSelection
     {
         "CIL/SIMD/AES.lean", "CIL/SIMD/AVX.lean", "CIL/SIMD/AVX2.lean", "CIL/SIMD/AVX512.lean",
         "CIL/SIMD/AVX512DQ.lean", "CIL/SIMD/AdvSimd.lean", "CIL/SIMD/ArmBase.lean",
-        "CIL/SIMD/BMI1.lean", "CIL/SIMD/BMI2.lean", "CIL/SIMD/SSE.lean", "CIL/SIMD/X86Base.lean"
+        "CIL/SIMD/BMI1.lean", "CIL/SIMD/BMI2.lean", "CIL/SIMD/SSE.lean", "CIL/SIMD/Sha3.lean",
+        "CIL/SIMD/X86Base.lean"
     };
 
     static readonly string[] SimdIsaSuites =
