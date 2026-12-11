@@ -207,7 +207,7 @@ private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner :
   let field := descriptor.field
   guard (localStaticOwner methodOwner field.owner && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
-  if descriptor.scalar.isNone then
+  if descriptor.scalar.isNone && descriptor.array.isNone then
     guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)
   if descriptor.opaqueValue then
     guard (opcode == 126 && initializerYields [] descriptor)

@@ -85,7 +85,8 @@ internal static class LeanEmitter
     // An opaque value names no initializer; its zero bytes fix only the load width.
     static StaticSite OpaqueSite(int pc, FieldRef reference, StaticValues.Value value) =>
         new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
-            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field)));
+            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field),
+                StaticValues.ArrayElement(value.Field)?.Expression));
 
     static StaticSite SiteOf(Instruction i, int pc, FieldRef reference, MethodDefinition method,
         IReadOnlyDictionary<MethodDefinition, int> methodIndices, FeatureProfile profile)

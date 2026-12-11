@@ -8,8 +8,9 @@ as a constant. The extractor records the literal, call or construction with cons
 that produced the value. `StaticValuesValid` checks literal storage or reruns the initializer in the
 interpreter from empty memory and requires exactly the emitted bytes. An opaque value has no
 initializer and zero placeholder bytes: loads read it from the caller's memory, so a proof holds
-for every value it may take. See the static-value section of `docs/SOUNDNESS.md` for what stays
-trusted.
+for every value it may take. An opaque primitive array field is bound to one class slot whose
+reference the caller supplies, so the array's length and contents are caller preconditions.
+See the static-value section of `docs/SOUNDNESS.md` for what stays trusted.
 -/
 
 namespace CIL.Extraction
@@ -40,11 +41,18 @@ def staticStoredBytes (descriptor : StaticDescriptor) (value : Value) : Option (
     if descriptor.bytes.length == 8 then some (Safety.numberBytes word.toNat 8) else none
   | _, _ => none
 
-/-- Scalar storage has the width and extension of its field. An aggregate has no scalar flag. -/
+/-- Scalar storage has the width and extension of its field. An aggregate has no scalar flag. An
+    array descriptor is opaque, names its field's primitive element and spans one class slot. -/
 def staticStorageMatches (type : TypeExpr) (descriptor : StaticDescriptor) : Bool :=
-  match objectFieldShape type with
-  | some (width, signed) => descriptor.bytes.length == width && descriptor.scalar == some signed
-  | none => !(type matches .enum ..) && descriptor.scalar.isNone
+  match descriptor.array with
+  | some element =>
+    descriptor.opaqueValue && descriptor.scalar.isNone &&
+      descriptor.bytes.length == objectFieldSlot &&
+      (type matches .array (.primitive _)) && valueArrayFieldElement type == some element
+  | none =>
+    match objectFieldShape type with
+    | some (width, signed) => descriptor.bytes.length == width && descriptor.scalar == some signed
+    | none => !(type matches .enum ..) && descriptor.scalar.isNone
 
 /-- Run constructors through the ordinary checked aggregate-construction operation. -/
 def constructorYields (program : Program) (descriptor : StaticDescriptor)
@@ -66,10 +74,11 @@ def constructorYields (program : Program) (descriptor : StaticDescriptor)
   else return false
 
 /-- Initializers reproduce exactly the descriptor's bytes; RVA descriptors have none. An opaque
-    scalar has no initializer and only zero bytes, so no value can be pinned through it. -/
+    scalar or array has no initializer and only zero bytes, so no value can be pinned through it. -/
 private def initializerYieldsIn (stripped : Thunk Program) (descriptor : StaticDescriptor) : Bool :=
   if descriptor.opaqueValue then
-    descriptor.initializer.isNone && descriptor.scalar.isSome && descriptor.bytes.all (· == 0)
+    descriptor.initializer.isNone && (descriptor.scalar.isSome || descriptor.array.isSome) &&
+      descriptor.bytes.all (· == 0)
   else match descriptor.initializer with
   | none => true
   | some init =>
