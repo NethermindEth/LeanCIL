@@ -24,8 +24,10 @@ const string Selector = "ExceptionClasses::Checked(uint)";
 var queue = new GeneratedQueue(verification, assembly);
 var runtime = Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.ExceptionClasses")!;
 using var metadata = ModuleDefinition.ReadModule(assembly);
-string Run(uint value) =>
-    $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] CIL.Safety.Memory.empty";
+string Run(uint value, string memory = "CIL.Safety.Memory.empty") =>
+    $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] {memory}";
+// A literal message needs the loader's literal bindings, so the throwing path enters with them.
+const string Loaded = "CIL.Safety.LiteralImage.initialMemory (Extracted.methodEvidence.map (·.original))";
 foreach (var name in new[] { "Checked", "CheckedFormatted" })
 {
     var body = metadata.GetType("Examples.ExceptionClasses").Methods.Single(method => method.Name == name)
@@ -41,8 +43,8 @@ foreach (var name in new[] { "Checked", "CheckedFormatted" })
         }
         catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "ReaderException")
         {
-            claims.Add(
-                $"(match {Run(value)} with | .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) = true");
+            claims.Add($"(match {Loaded} with | .ok memory => (match {Run(value, "memory")} with " +
+                $"| .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) | .error _ => false) = true");
         }
     }
     foreach (var profile in new[] { "scalar", "x64-v3" })
@@ -50,7 +52,8 @@ foreach (var name in new[] { "Checked", "CheckedFormatted" })
         var output = Path.Combine(root, name, profile);
         Directory.CreateDirectory(output);
         var proof = Path.Combine(output, "Proof.lean");
-        File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" +
+        File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nimport CIL.Safety.LiteralImage\n" +
+            "namespace ExampleProof\n" +
             "/-- The checked value returns, and a value past a byte raises the declared class at its throw. -/\n" +
             "theorem correctness :\n  " + string.Join(" ∧\n  ", claims) +
             " := by\n  repeat' apply And.intro\n  all_goals cil_kernel_rfl\n" +
