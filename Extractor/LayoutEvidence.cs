@@ -259,7 +259,9 @@ internal sealed class LayoutEvidence
         if (type is GenericInstanceType instance)
             declaration += $"genericArguments := some {LayoutArguments(instance)}, ";
         var attributes = $"{declaration}{genericEvidence}{kind}{auto}{marker}{interfaces}";
-        var size = $"packing := {metadata.PackingSize}, declaredSize := {metadata.ClassSize}";
+        // Lean sizes an inline array from its metadata repeat count, independently of the extractor's layout.
+        var inline = InlineArrays.Length(metadata) is { } length ? $"inlineLength := some {length}, " : "";
+        var size = $"{inline}packing := {metadata.PackingSize}, declaredSize := {metadata.ClassSize}";
         var fieldList = string.Join(", ", fields);
         return $$"""{ identity := {{identity}}, {{attributes}}{{size}}, fields := [{{fieldList}}] }""";
     }

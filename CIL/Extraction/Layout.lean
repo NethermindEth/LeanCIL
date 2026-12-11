@@ -195,6 +195,8 @@ structure RawLayout where
   declaration : List TypeLevel := []
   /-- Closed type arguments for a constructed layout, including platform aggregates. -/
   genericArguments : Option LayoutArguments := none
+  /-- The repeat count of an `[InlineArray(n)]` struct, read from its metadata attribute. -/
+  inlineLength : Option Nat := none
   deriving DecidableEq, Repr
 
 /-- The declarations and closed arguments in program layout order. -/
@@ -369,6 +371,19 @@ def isModeledExternalLayout (raw : RawLayout) : Bool :=
     isModeledExternalLayoutIdentity raw.identity
   else false
 
+/-- CoreCLR repeats the one field of an `[InlineArray(n)]` struct `n` times, ignoring any
+    declared size; it rejects an explicit layout, a nonpositive count or other field counts. -/
+private def inlineArrayRejected (raw : RawLayout) : Bool :=
+  match raw.inlineLength with
+  | some length => raw.explicit || raw.declaredSize > 0 || length == 0 || raw.fields.length != 1
+  | none => false
+
+/-- The size of a struct whose fields end at `size` with alignment `alignment`. -/
+private def aggregateSize (raw : RawLayout) (size alignment : Nat) : Nat :=
+  match raw.inlineLength with
+  | some length => alignUp size alignment * length
+  | none => if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment
+
 /-- Recompute CoreCLR reference-free 64-bit layout from ordered metadata fields; `previous`
     finds the computed layout of each nested struct. -/
 def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
@@ -378,12 +393,12 @@ def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
   else if raw.declaredSize < -1 || raw.declaredSize > 65536 then none
   else if raw.explicit && raw.declaredSize ≤ 0 then none
   else if raw.auto && !autoSequential previous raw then none
+  else if inlineArrayRejected raw then none
   else
     let pack := if raw.packing ≤ 0 then 64 else raw.packing.toNat
     let (size, alignment, fields) ← layoutFields (placeField previous raw architecture pack)
       raw.fields 0 1 []
-    let finalSize := max 1
-      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
+    let finalSize := max 1 (aggregateSize raw size alignment)
     if finalSize > 65536 then none else
       return ⟨⟨finalSize, fields⟩, alignment⟩
 /-- Distribute optional sequencing over a field-validation branch. -/
@@ -426,6 +441,7 @@ theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw 
   else if raw.declaredSize < -1 || raw.declaredSize > 65536 then none
   else if raw.explicit && raw.declaredSize ≤ 0 then none
   else if raw.auto && !autoSequential previous raw then none
+  else if inlineArrayRejected raw then none
   else
     let pack := if raw.packing ≤ 0 then 64 else raw.packing.toNat
     let (size, alignment, fields) ← raw.fields.foldlM (init := (0, 1, ([] : List FieldLayout)))
@@ -440,8 +456,7 @@ theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw 
               (raw.explicit && offset + width > raw.declaredSize.toNat) then none else
             return (max size (offset + width), max alignment aligned,
               fields ++ [⟨offset, width, aggregate⟩])
-    let finalSize := max 1
-      (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
+    let finalSize := max 1 (aggregateSize raw size alignment)
     if finalSize > 65536 then none else
       return ⟨⟨finalSize, fields⟩, alignment⟩ := by
   simp only [computeLayout, layoutFields_eq_fold, List.reverse_nil, placeField_append]
