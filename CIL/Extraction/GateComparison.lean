@@ -200,7 +200,8 @@ private def isLocalLink (programLength : Nat) (method : Method) (pc : Nat) : Boo
 
 /-- Normalize a `LayoutEnvironment` to the metadata read by execution semantics: keep `layouts`
     (all computed offsets, sizes, alignments and aggregate flags) exact, and in `rawLayouts` keep
-    normalized identity, `byRefLike`, field types (without explicit-offset declarations), and
+    normalized identity, `byRefLike`, `spanFields`, field types (without explicit-offset
+    declarations), and
     runtime `ValueTuple` packing sign, ignoring layout kind (`explicit`/`auto`), `declaredSize`,
     `interfaces`, `generic`, `declaration` and `genericArguments`. -/
 def normLayoutEnvironment (localScopes : List String)
@@ -217,6 +218,7 @@ def normLayoutEnvironment (localScopes : List String)
       fields := raw.fields.map fun f => { f with offset := none }
       auto := false
       byRefLike := raw.byRefLike
+      spanFields := raw.spanFields
       interfaces := []
       generic := none
       declaration := []

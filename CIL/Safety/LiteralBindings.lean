@@ -21,7 +21,7 @@ theorem allocate_literals {source target : Memory} {descriptor : Allocation}
 /-- Ordinary memory effects never rebind a literal. -/
 theorem InstructionEffect.literals {source target : Memory}
     (effect : InstructionEffect source target) : target.literals = source.literals := by
-  cases effect with
+  induction effect with
   | unchanged => rfl
   | write success => exact write_literals success
   | snapshot success => exact writeSnapshot_literals success
@@ -31,6 +31,8 @@ theorem InstructionEffect.literals {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
+  | spanSlot => rfl
+  | trans _ _ first second => exact second.trans first
 #print axioms InstructionEffect.literals
 
 /-- Resolving a static reference may allocate and bind a static, never a literal. -/

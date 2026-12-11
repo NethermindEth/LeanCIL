@@ -30,6 +30,9 @@ inductive FieldType where
   | signed32 | unsigned32 | signed64 | unsigned64 | nativeInt | nativeUInt
   | vector128 (lane : VectorLane) | vector256 (lane : VectorLane)
   | aggregate (index : Nat)
+  /-- A `Span<T>` (`writable`) or `ReadOnlySpan<T>` field of a byref-like struct over elements of
+      `width` bytes. Its reference lives in a memory slot, never in the struct's bytes. -/
+  | span (width : Nat) (writable : Bool)
   deriving DecidableEq, Repr
 
 /-- The field storage of a primitive; `none` for `Single` and `Double`, which no struct field of
@@ -195,6 +198,9 @@ structure RawLayout where
   declaration : List TypeLevel := []
   /-- Closed type arguments for a constructed layout, including platform aggregates. -/
   genericArguments : Option LayoutArguments := none
+  /-- The struct holds a span field, directly or through a nested struct. Such a struct moves
+      only by address: its span references live in memory slots, which a byte copy would drop. -/
+  spanFields : Bool := false
   deriving DecidableEq, Repr
 
 /-- The declarations and closed arguments in program layout order. -/
@@ -217,6 +223,7 @@ private def fieldStorage (previous : Nat → Option ComputedLayout) (architectur
   | .signed64 | .unsigned64 | .nativeInt | .nativeUInt => some (8, 8, false)
   | .vector128 _ => some (16, 16, false)
   | .vector256 _ => some (32, if architecture == .arm64 then 16 else 32, false)
+  | .span _ _ => some (16, 8, false)
   | .aggregate index => do
     let child ← previous index
     return (child.layout.size, child.alignment, true)
@@ -723,11 +730,20 @@ def genericLayoutValid (table : LayoutTable) (layout : RawLayout) : Bool :=
         genericFieldType table (← substituteType generic.arguments type)) ==
           some (layout.fields.map RawField.type)
 
-/-- A heap-storable struct cannot contain a byref-like struct, even with no reference fields. -/
+/-- A heap-storable struct cannot contain a byref-like struct, even with no reference fields,
+    or a span field; and `spanFields` states exactly whether a struct holds a span field directly
+    or through a nested struct. A struct with span fields is sequential and packed at eight bytes
+    or more, so every span reference sits at an aligned slot. -/
 def byRefLikeFieldsValid (table : LayoutTable) (layout : RawLayout) : Bool :=
-  layout.byRefLike || layout.fields.all (fun field => match field.type with
+  (!layout.spanFields || (!layout.explicit && (layout.packing ≤ 0 || layout.packing ≥ 8))) &&
+  (layout.byRefLike || layout.fields.all (fun field => match field.type with
     | .aggregate index => (table.entry index).any (fun child => !child.byRefLike)
-    | _ => true)
+    | .span _ _ => false
+    | _ => true)) &&
+  layout.spanFields == layout.fields.any (fun field => match field.type with
+    | .span _ _ => true
+    | .aggregate index => (table.entry index).any (·.spanFields)
+    | _ => false)
 
 /-- Reject forward references and cycles by computing strictly in metadata-table order. -/
 def computeLayouts (raw : List RawLayout) (architecture : Architecture := .scalar) :

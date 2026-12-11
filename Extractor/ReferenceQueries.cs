@@ -33,6 +33,8 @@ internal static class ReferenceQueries
         {
             var layouts = new MetadataValidation.LayoutContext(reference.Module, architecture);
             _ = layouts.Size(element);
+            // A span field holds a byref, so the query answers true, which no model here supplies.
+            MetadataValidation.RequireMovable(element, reference.Module, architecture, "reference-content query");
         }
         else
         {

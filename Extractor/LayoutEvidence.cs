@@ -165,6 +165,8 @@ internal sealed class LayoutEvidence
             return $".aggregate {index}";
         }
         if (MetadataValidation.VectorFieldWidth(type) is int width) return $"(.vector{width * 8} {VectorLane(type)})";
+        if (MetadataValidation.SpanFieldWidth(type) is int element)
+            return $"(.span {element} {LeanText.Bool(Spans.Writable(type))})";
         return EnumTypes.Storage(type).FullName switch
         {
             "System.SByte" => ".signed8", "System.Byte" => ".unsigned8", "System.Boolean" => ".boolean",
@@ -250,6 +252,7 @@ internal sealed class LayoutEvidence
         var kind = $"explicit := {metadata.IsExplicitLayout.ToString().ToLowerInvariant()}, ";
         var auto = metadata.IsAutoLayout ? "auto := true, " : "";
         var marker = MetadataValidation.IsByRefLike(type) ? "byRefLike := true, " : "";
+        if (layouts.AggregateLayout(type).SpanFields) marker += "spanFields := true, ";
         // An imported entry repeats its published layout, which carries no interfaces.
         var interfaces = layouts.IsImported(type) ? "" : $"interfaces := [{string.Join(", ",
             metadata.Interfaces.Select(implementation => IdentityText.Quote(InterfaceIdentity(

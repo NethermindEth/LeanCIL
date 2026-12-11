@@ -660,6 +660,65 @@ theorem Memory.Equivalent.storeAggregateField {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.storeAggregateField
 
+/-- Equivalent memories hold the same span field view. -/
+theorem Memory.Equivalent.loadSpanSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
+    (width : Nat) (writable : Bool) :
+    CIL.Safety.loadSpanSlot m field width writable =
+      CIL.Safety.loadSpanSlot n field width writable := by
+  simp only [CIL.Safety.loadSpanSlot, same.access, same.add, same.loadValue, same.slots,
+    same.spanValidate]
+#print axioms Memory.Equivalent.loadSpanSlot
+
+/-- A span field store makes the same checks and changes in equivalent memories. -/
+theorem Memory.Equivalent.storeSpanSlot {m n : Memory} (same : m.Equivalent n)
+    (field : Reference) (view : SpanView) :
+    ResultEquivalent Memory.Equivalent (CIL.Safety.storeSpanSlot m field view)
+      (CIL.Safety.storeSpanSlot n field view) := by
+  unfold CIL.Safety.storeSpanSlot
+  simp only [same.access, same.add]
+  apply ResultEquivalent.bind_same
+  intro
+  apply ResultEquivalent.bind_same
+  intro length
+  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+  intro left right related
+  rw [related.spanValidate]
+  apply ResultEquivalent.bind_same
+  intro
+  exact .ok (related.setSlot field view.reference)
+#print axioms Memory.Equivalent.storeSpanSlot
+
+/-- Equivalent memories read the same span field. -/
+theorem Memory.Equivalent.loadSpanField {m n : Memory} (same : m.Equivalent n)
+    (offset width : Nat) (writable : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (loadSpanField offset width writable stack m)
+      (loadSpanField offset width writable stack n) := by
+  unfold CIL.Safety.loadSpanField
+  simp only [same.add, same.loadSpanSlot]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.loadSpanField
+
+/-- Equivalent memories stay equivalent when the same span field is written. -/
+theorem Memory.Equivalent.storeSpanField {m n : Memory} (same : m.Equivalent n)
+    (offset width : Nat) (writable : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (storeSpanField offset width writable stack m)
+      (storeSpanField offset width writable stack n) := by
+  unfold CIL.Safety.storeSpanField
+  simp only [same.add]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind (same.storeSpanSlot _ _)
+       intro left right related
+       exact .ok ⟨related, rfl⟩)
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.storeSpanField
+
 /-- Equivalent memories give the same typed load and equivalent scalar, snapshot and vector stores. -/
 theorem Memory.Equivalent.transferValues {m n : Memory} (same : m.Equivalent n)
     (kind : CIL.TransferKind) (store : Bool) (stack : List Value) :
