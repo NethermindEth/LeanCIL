@@ -12,6 +12,8 @@ private theorem one_more_entry {initial final : Memory}
   obtain ⟨n, rfl⟩ := h
   exact ⟨n + 1, rfl⟩
 
+#print axioms one_more_entry
+
 /-- Each specialization returns its argument. Only frame entry can change the final memory. -/
 def identityContract : MethodContract CIL.W64 where
   args input := [.scalar (.i64 input)]

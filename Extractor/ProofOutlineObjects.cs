@@ -2056,7 +2056,7 @@ internal static partial class ProofOutline
         {
             var terms = call.Callee.Walk.Returned + " " + call.Callee.Store?.Value;
             var equalities = fieldEqualities.Where(pair => terms.Contains(pair.Value.Lean + ".of ",
-                StringComparison.Ordinal)).Select(pair => pair.Key).ToList();
+                StringComparison.Ordinal)).Select(pair => pair.Key).Reverse();
             foreach (var equality in equalities) lean.Line($"{indent}try rw [{equality}] at {post}");
         }
 

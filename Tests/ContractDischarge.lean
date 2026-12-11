@@ -4822,9 +4822,11 @@ private def wordTransformContract :
 theorem cil_contract_returns_using_bridges_word_and_consumer_defs :
     wordTransformContract.Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
 
 #print axioms cil_contract_returns_using_bridges_word_and_consumer_defs
@@ -4848,9 +4850,11 @@ theorem cil_contract_returns_using_leaves_branching_conjunct
           .ok (numberBytes (consumerMask ((wordView p.1).word before 0)).toNat 8) ∧
         (if flag then True else True))).Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
   cases flag <;> trivial
 
@@ -5268,7 +5272,7 @@ theorem avx512_ternaryLogic_arbitrary_immediate_steps
     WP (Execution (fun fuel => invoke [avx512TernaryLogic165Method] fuel 0
       [.scalar (.v256 a), .scalar (.v256 b), .scalar (.v256 c)] caller))
       (fun result =>
-        result.1 = caller ∧
+        result.1 = caller.enterActivation ∧
         result.2 = [.scalar (.v256 (CIL.Vector.ternaryLogic a b c 165))]) := by
   have found : ([avx512TernaryLogic165Method] : CIL.Program)[0]? =
     some avx512TernaryLogic165Method := rfl
