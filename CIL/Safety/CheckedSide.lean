@@ -27,6 +27,23 @@ dsimproc_decl checkedScalarConstructor (Value.scalar _) := fun expression => do
 
 attribute [cil_guard_proc] checkedScalarConstructor
 
+open Lean Meta in
+/-- Expose a `CIL.Value` constructor inside `numericValue` before `numericValue` unfolds, so
+    by-value aggregate wrappers simplify directly to `true`. -/
+dsimproc_decl checkedNumericValue (numericValue _) := fun expression => do
+  let some value := lastArgument? expression | return .continue
+  let valueC := value.consumeMData
+  if let some head := valueC.getAppFn.constName? then
+    if head.getPrefix == ``CIL.Value then return .continue
+  let reduced ← whnfD valueC
+  if reduced == valueC then return .continue
+  let some name := reduced.getAppFn.constName? | return .continue
+  let some (.ctorInfo info) := (← getEnv).find? name | return .continue
+  unless info.induct == ``CIL.Value do return .continue
+  return .continue (some (mkApp expression.getAppFn reduced))
+
+attribute [cil_side_proc ↓] checkedNumericValue
+
 /-- A numeral Boolean parameter remains one after narrowing to any supported width. -/
 @[cil_side] theorem narrow_numeral_one (kind : CIL.NarrowKind) :
     kind.extend (1 : CIL.W32) = 1#32 := CIL.NarrowKind.extend_one kind

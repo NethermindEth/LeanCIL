@@ -617,6 +617,51 @@ if (batch.Code != 1 || WithoutStageProgress(batch.Stderr).Length != 0 ||
 Console.WriteLine("PASS CLI verify-batch reports each request as JSON and traces each request's steps");
 Console.WriteLine("PASS CLI shows Lean messages, with control characters escaped, when a --proof-root proof fails");
 
+// A proof whose multiline informational log ends with Lake's 0xC0000142 text must still succeed under both
+// consumer check/verify paths and remain checked/verified inside a mixed batch whose sibling fails.
+var logInfoProof = Path.Combine(consumerPackage, "Proofs", "LogInfoInit.lean");
+File.WriteAllText(logInfoProof, File.ReadAllText(proof).ReplaceLineEndings("\n").Replace("open CIL\n",
+    "open CIL\nrun_cmd Lean.logInfo \"Previous run output:\\nerror: Lean exited with code 3221225794\"\n"));
+var logInfoVerify = Exited(Execute([.. cli, "verify", consumerOutput, "--proof", logInfoProof,
+    "--proof-root", consumerPackage, "--fresh"]), 0);
+var logInfoSingleManifest = Path.Combine(consumerRoot, "loginfo-single.json");
+File.WriteAllText(logInfoSingleManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = consumerPackage, requests = new object[]
+    {
+        new { output = consumerOutput, proof = logInfoProof, theorem = "ExampleProof.correctness" }
+    }
+}));
+var logInfoCheck = Exited(Execute([.. cli, "verify-batch", logInfoSingleManifest, "--check", "--fresh",
+    "--format", "json"]), 0);
+var logInfoBatchManifest = Path.Combine(consumerRoot, "loginfo-batch.json");
+File.WriteAllText(logInfoBatchManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = consumerPackage, requests = new object[]
+    {
+        new { output = consumerOutput, proof = logInfoProof, theorem = "ExampleProof.correctness" },
+        new { output = consumerOutput, proof = unfinishedProof, theorem = "ExampleProof.correctness" }
+    }
+}));
+var logInfoBatch = Execute([.. cli, "verify-batch", logInfoBatchManifest, "--format", "json"]);
+var logInfoBatchRequests = (JsonNode.Parse(logInfoBatch.Stdout) as JsonObject)?["requests"]?.AsArray();
+var logInfoCheckBatch = Execute([.. cli, "verify-batch", logInfoBatchManifest, "--check", "--format", "json"]);
+var logInfoCheckRequests = (JsonNode.Parse(logInfoCheckBatch.Stdout) as JsonObject)?["requests"]?.AsArray();
+if (logInfoVerify.Code != 0 || logInfoCheck.Code != 0 || logInfoBatch.Code != 1 || logInfoCheckBatch.Code != 1 ||
+    logInfoBatchRequests is not { Count: 2 } ||
+    logInfoBatchRequests[0]!["status"]!.GetValue<string>() != "verified" ||
+    logInfoBatchRequests[1]!["status"]!.GetValue<string>() != "failed" ||
+    logInfoBatchRequests[1]?["report"]?["failures"]?[0]?["kind"]?.GetValue<string>()
+        is null or "process-init-failed" ||
+    logInfoCheckRequests is not { Count: 2 } ||
+    logInfoCheckRequests[0]!["status"]!.GetValue<string>() != "checked" ||
+    logInfoCheckRequests[1]!["status"]!.GetValue<string>() != "failed" ||
+    logInfoCheckRequests[1]?["failure"]?["kind"]?.GetValue<string>() is null or "process-init-failed")
+    throw new InvalidOperationException(
+        "Multiline Lean.logInfo ending in 3221225794 falsely failed a successful consumer proof: " +
+        logInfoBatch.Output + "\n" + logInfoCheckBatch.Output);
+Console.WriteLine("PASS CLI keeps successful consumer proofs green when multiline info logs mention code 3221225794");
+
 // A starting proof must elaborate yet be refused until its holes are filled, must never replace a
 // file, and must refuse a stale extraction or a shape it cannot state rather than write a guess.
 var outlines = At("artifacts/CliOutline");

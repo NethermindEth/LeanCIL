@@ -153,7 +153,7 @@ def callArgument (frame : Frame) (memory : Memory) (value : Value) : ExecutionRe
     default, so each new operation is classified. -/
 def viewOperandCount (operation : CIL.MemoryOp) : Nat :=
   match operation with
-  | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanFill .. | .arrayFill ..
+  | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
   | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
   | .arraySpan .. => operation.argumentCount

@@ -705,7 +705,11 @@ partial class Program
     // Git marks objects read-only on Windows. The session owns each copy and removes it after replay.
     static void CloneConsumerDependency(string source, string destination)
     {
-        try { Run(["git", "clone", "--no-hardlinks", "--no-checkout", source, destination]); }
+        try
+        {
+            Run(["git", "clone", "--no-hardlinks", "--no-checkout", source, destination],
+                beforeRetry: () => { if (Directory.Exists(destination)) DeleteTree(destination); });
+        }
         finally
         {
             string objects = Path.Combine(destination, ".git", "objects");

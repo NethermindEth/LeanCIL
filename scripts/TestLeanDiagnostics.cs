@@ -419,3 +419,99 @@ Require(open["obligations"]!.AsArray().Select(tag => tag!.GetValue<string>()).Se
     open["cil"] is null && open["unknown"]!["cil"]!.GetValue<string>().Contains("left these goals open"),
     "unsolved goals report only LeanCIL obligation tags, and say why nothing else is known", open.ToJsonString());
 Console.WriteLine("PASS verify --format json reads failure records and obligation tags, and explains each null");
+
+// Windows STATUS_DLL_INIT_FAILED (0xC0000142 / -1073741502 / 3221225794) classification and bounded retry.
+var initCheckout = FailureReports.Classify("Lean library build",
+    "Command failed (-1073741502): git checkout --no-overlay HEAD\n",
+    null, "ExampleProof.correctness", proof, output, package);
+var initAudit = FailureReports.Classify("kernel replay",
+    "Command failed (-1073741502): leancil-audit req.json res.json\n",
+    null, "ExampleProof.correctness", proof, output, package);
+var initTheoremAudit = FailureReports.Classify("theorem audit",
+    "Command failed (-1073741502): leancil-audit req.json res.json\n",
+    null, "ExampleProof.correctness", proof, output, package);
+var initExtract = FailureReports.Classify("extraction integrity",
+    "Command failed (-1073741502): dotnet leancil check out\n",
+    null, "ExampleProof.correctness", proof, output, package);
+var lakeInit = $"{failed} [1/2] Building LeanCILProof0 (0.1s)\nerror: Lean exited with code 3221225794\n" +
+    "Some required targets logged failures:\n- LeanCILProof0\nerror: build failed\n";
+var initLake = FailureReports.Classify("proof checking", "Command failed (1): lake build\n" + lakeInit,
+    null, "ExampleProof.correctness", proof, output, package);
+var initHidden = FailureReports.Classify("proof checking", "Command failed (1): lake build\n" + lakeInit,
+    ["LeanCILProof0"], "ExampleProof.correctness", proof, output, package);
+var forgedInit = FailureReports.Classify("proof checking",
+    "Command failed (1): lake build\nerror: LeanCILProof0.lean:4:2: error: Lean exited with code 3221225794\n" +
+    "error: LeanCILProof0.lean:5:2: unsolved goals\nh : code = -1073741502\n⊢ False\n",
+    null, "ExampleProof.correctness", proof, output, package);
+const string infoJob = "\u2139";
+var multilineInfo = $"{infoJob} [1/2] Built LeanCILProof0 (0.1s)\n" +
+    "info: LeanCILProof0.lean:2:0: Previous run output:\nerror: Lean exited with code 3221225794\n";
+var failedMultilineInfo = $"{failed} [1/1] Building LeanCILProof0 (0.1s)\n" +
+    "info: LeanCILProof0.lean:2:0: Previous run output:\nerror: Lean exited with code 3221225794\n" +
+    "error: LeanCILProof0.lean:5:2: unsolved goals\n⊢ False\n";
+var mixedNormalFail = multilineInfo +
+    $"{failed} [2/2] Building LeanCILProof1 (0.1s)\nerror: LeanCILProof1.lean:3:2: unsolved goals\n⊢ False\n";
+var mixedInitFail = multilineInfo +
+    $"{failed} [2/2] Building LeanCILProof1 (0.1s)\ntrace: .> lean.exe\nerror: Lean exited with code 3221225794\n";
+Require(initCheckout.kind == FailureReports.ProcessInitFailed &&
+    initAudit.kind == FailureReports.ProcessInitFailed &&
+    initTheoremAudit.kind == FailureReports.ProcessInitFailed &&
+    initExtract.kind == FailureReports.ProcessInitFailed &&
+    initLake.kind == FailureReports.ProcessInitFailed,
+    "0xC0000142 direct exits and Lake Lean init failures classify as process-init-failed");
+Require(initHidden.kind != FailureReports.ProcessInitFailed &&
+    forgedInit.kind == FailureReports.ElaborationError &&
+    ProcessInitFailures.LakeInitModules(multilineInfo).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(failedMultilineInfo).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(mixedNormalFail).Count == 0 &&
+    ProcessInitFailures.LakeInitModules(mixedInitFail).SequenceEqual(["LeanCILProof1"]),
+    "hidden modules, successful siblings, and located multiline logs never forge process-init-failed");
+var initJson = VerifyReports.Result("failed", initAudit, initAudit.theorem, initAudit.proof, output, package,
+    "kernel replay", null, null, [], false, false, false);
+Require(initJson["failures"]![0]!["kind"]!.GetValue<string>() == FailureReports.ProcessInitFailed,
+    "VerifyReports.Result carries process-init-failed kind", initJson.ToJsonString());
+
+// Bounded retry: succeeds on first attempt without delay, retries 0xC0000142 up to 2 times with beforeRetry.
+var immediateCalls = 0;
+var immediateDelays = new List<TimeSpan>();
+var immediateCleanups = 0;
+var immediate = Program.RunWithInitRetry(
+    () => { immediateCalls++; return (0, "ok", "ok", ""); },
+    (code, _) => ProcessInitFailures.IsExitCode(code),
+    immediateDelays.Add, () => immediateCleanups++);
+Require(immediate.Code == 0 && immediateCalls == 1 && immediateDelays.Count == 0 && immediateCleanups == 0,
+    "successful command runs once without delay or cleanup");
+
+var recoveredCalls = 0;
+var recoveredDelays = new List<TimeSpan>();
+var recoveredCleanups = 0;
+var recovered = Program.RunWithInitRetry(
+    () =>
+    {
+        recoveredCalls++;
+        return recoveredCalls < 3
+            ? (ProcessInitFailures.StatusDllInitFailed, "", "", "")
+            : (0, "cloned", "cloned", "");
+    },
+    (code, _) => ProcessInitFailures.IsExitCode(code),
+    recoveredDelays.Add, () => recoveredCleanups++);
+Require(recovered.Code == 0 && recoveredCalls == 3 && recoveredCleanups == 2 &&
+    recoveredDelays.SequenceEqual(Program.InitRetryDelays),
+    "transient 0xC0000142 retries twice with configured backoff and cleanup before succeeding");
+
+var persistentCalls = 0;
+var persistentCleanups = 0;
+var persistent = Program.RunWithInitRetry(
+    () => { persistentCalls++; return (1, lakeInit, "", lakeInit); },
+    (code, text) => code != 0 && ProcessInitFailures.IsLakeLeanInitFailure(text),
+    _ => { }, () => persistentCleanups++);
+Require(persistent.Code == 1 && persistentCalls == 3 && persistentCleanups == 2,
+    "persistent Lake 3221225794 stops after three attempts");
+
+var normalFailCalls = 0;
+var normalFail = Program.RunWithInitRetry(
+    () => { normalFailCalls++; return (1, "error: proof failed", "", ""); },
+    (code, text) => ProcessInitFailures.IsExitCode(code) || ProcessInitFailures.IsLakeLeanInitFailure(text),
+    _ => { });
+Require(normalFail.Code == 1 && normalFailCalls == 1, "ordinary exit code 1 is not retried");
+Console.WriteLine("PASS 0xC0000142 process-init failures classify distinctly and retry with bounded backoff");
