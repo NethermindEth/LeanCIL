@@ -97,13 +97,22 @@ internal static class CliDiagnostics
             next = "Install the missing tool and ensure it is on PATH. Verification requires .NET, Lean and Lake.";
 
         // A panic leaves a tactic running on a default value, so the report leads with it at any stage.
-        var internalError = !missingTool && LeanOutput.InternalErrors(error.Message,
-            raised.Data[LeanDiagnostics.HiddenModulesKey] as string[]).Count > 0;
+        var hidden = raised.Data[LeanDiagnostics.HiddenModulesKey] as string[];
+        var internalError = !missingTool && LeanOutput.InternalErrors(error.Message, hidden).Count > 0;
         if (internalError)
             next = "Report the internal error below as a LeanCIL issue with the proof or module that produced it. " +
                 "No result of this run is accepted.";
 
+        var processInitFailed = !missingTool && !internalError &&
+            FailureReports.IsProcessInitFailure(error.Message, hidden);
+        if (processInitFailed)
+            next = "This is a Windows environment or resource-pressure failure (desktop heap exhaustion, heavy load " +
+                "or a pending restart), not a proof failure. Close background processes or lower --parallel, then " +
+                "rerun.";
+
         var summary = internalError ? "Lean or a LeanCIL tactic reported an internal error."
+            : processInitFailed ? "A child process failed to initialize on Windows (0xC0000142, " +
+                "STATUS_DLL_INIT_FAILED)."
             : error is CliFailure && !missingTool ? stage switch
         {
             "proof checking" => "Lean could not prove the selected theorem.",
@@ -120,9 +129,7 @@ internal static class CliDiagnostics
         if (summary != error.Message)
         {
             // Each Lean error is printed once, located in the file the developer edits rather than a session copy.
-            var cause = error is CliFailure ? error.InnerException ?? error : error;
-            var hidden = cause.Data[LeanDiagnostics.HiddenModulesKey] as string[];
-            var copies = cause.Data[SourceCopies.Key] as SourceCopies;
+            var copies = raised.Data[SourceCopies.Key] as SourceCopies;
             var lean = LeanDiagnostics.Summarize(error.Message, hidden,
                 location => copies?.Locate(location, CliPaths.Display) ?? location,
                 module => copies?.ModuleOf(module) ?? module);

@@ -160,6 +160,7 @@ internal static class RuntimeModels
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;
         if (ArgumentGuards.CallModel(reference, profile.Architecture)) return true;
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
+        if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;
