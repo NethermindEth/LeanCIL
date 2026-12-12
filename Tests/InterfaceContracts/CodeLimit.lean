@@ -37,9 +37,11 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
     apply WP.returned found Extracted.method0_instruction4 (by cil_checked_step []) (by rfl)
     exact ⟨Confined.refl _ _, 0, rfl, rfl, by decide⟩
   · apply WP.step found Extracted.method0_instruction2 (by cil_checked_step [zero])
+    have taken : (flag != 0) = true := by simpa using zero
+    simp only [taken, ite_true]
     apply WP.step found Extracted.method0_instruction5 (by cil_checked_step [formed])
     apply WP.call found Extracted.method0_instruction6
-      (by cil_checked_step [formed, Contracts.maxCodeSize]) (size receiver memory live)
+      (by cil_checked_step [formed, Contracts.maxCodeSize]) (size receiver final live)
     rintro final values ⟨-, value, rfl, rfl, bounded⟩
     apply WP.returned found Extracted.method0_instruction7 (by cil_checked_step []) (by rfl)
     exact ⟨Confined.refl _ _, value, rfl, rfl, bounded⟩
