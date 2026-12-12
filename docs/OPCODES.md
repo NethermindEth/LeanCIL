@@ -463,7 +463,8 @@ conversions, the conversion from `Memory<byte>` to `ReadOnlyMemory<byte>` and th
 overloads of `MemoryExtensions.AsMemory` keep their call and execute the span operation with the
 same bounds: an invalid range raises `ArgumentOutOfRangeException`, and a null array gives the
 default memory only for a zero range. Memories over strings or a `MemoryManager<T>` are
-unsupported, and so are fields of memory type.
+unsupported, and so are fields of memory type and a body that stores, passes or returns a memory
+where a span is expected, or a span where a memory is.
 
 In-place construction of a span local or homed span parameter is a call on its home: `ldloca` or
 `ldarga` of a local or parameter of the constructed type, one local or argument load, `ldnull`

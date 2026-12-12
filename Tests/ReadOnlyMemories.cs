@@ -14,6 +14,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 
 // Each case runs on the CLR first; the extracted method must give the same result, view or exception.
 // Allocation 0 of the Lean memory stands for `data`, whose byte at offset i is i + 10.
@@ -27,6 +28,7 @@ var signatures = metadata.GetType("Examples.ReadOnlyMemories").Methods.ToDiction
 var runtime = Assembly.LoadFile(assembly).GetType("Examples.ReadOnlyMemories")!;
 byte[] data = [10, 11, 12, 13, 14, 15, 16, 17];
 ReadOnlyMemory<byte> whole = data;
+Memory<byte> writable = data;
 
 // A fault names the pc of the call that raises it; a case without one returns normally.
 (string Method, object?[] Arguments, int? FaultPc)[] cases =
@@ -39,6 +41,8 @@ ReadOnlyMemory<byte> whole = data;
     ("RangeLength", [whole, 2, 5], null),
     ("RangeLength", [whole, 4, 5], 3),
     ("RangeLength", [whole, -1, 2], 3),
+    ("RangeLength", [whole, 0, -1], 3),
+    ("SliceAt", [whole, -1, 0], 2),
     ("Empty", [whole], null),
     ("Empty", [default(ReadOnlyMemory<byte>)], null),
     ("Wrap", [data], null),
@@ -52,10 +56,29 @@ ReadOnlyMemory<byte> whole = data;
     ("AsMemoryLength", [data, 3], null),
     ("AsMemoryLength", [data, 9], 2),
     ("AsMemoryLength", [null, 0], null),
+    ("AsMemoryLength", [null, 1], 2),
     ("ReadOnly", [new Memory<byte>(data)], null),
     ("Write", [new Memory<byte>(data), 8, (byte)1], 5),
     ("DefaultLength", [], null),
     ("EmptyIsEmpty", [], null),
+    ("WritableSlice", [writable, 2, 5], null),
+    ("WritableSlice", [writable, 4, 5], 3),
+    ("WritableSliceFrom", [writable, 3], null),
+    ("WritableSliceFrom", [writable, 9], 2),
+    ("WritableLength", [writable], null),
+    ("WritableLength", [default(Memory<byte>)], null),
+    ("WritableIsEmpty", [writable], null),
+    ("WritableIsEmpty", [default(Memory<byte>)], null),
+    ("WritableEmpty", [], null),
+    ("WritableWrap", [data], null),
+    ("WritableWrap", [null], null),
+    ("WritableConstruct", [data, 1, 3], null),
+    ("WritableConstruct", [data, 6, 3], 3),
+    ("WritableConstructWhole", [data], null),
+    ("WritableConstructWhole", [null], null),
+    ("AsMemoryWhole", [data], null),
+    ("AsMemoryCounted", [data, 2, 5], null),
+    ("AsMemoryCounted", [data, 4, 5], 3),
 ];
 
 // The model operation of one retained call per method, by pc.
@@ -73,6 +96,53 @@ var models = new Dictionary<string, (int Pc, string Operation)>(StringComparer.O
     ["DefaultLength"] = (3, ".spanLength"),
     ["EmptyIsEmpty"] = (0, ".spanEmpty 1 false"),
 };
+
+// Lean stores a memory as its byte view, so the extractor refuses a body that moves a span into memory storage or a
+// memory into span storage.
+foreach (var (method, local) in new[]
+{
+    ("SpanIntoMemory", "System.ReadOnlyMemory`1<System.Byte>"),
+    ("MemoryIntoSpan", "System.ReadOnlySpan`1<System.Byte>")
+})
+{
+    var output = Path.Combine(root, "Rejected-" + method);
+    Directory.CreateDirectory(output);
+    var patched = Path.Combine(output, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var body = module.GetType("Examples.ReadOnlyMemories").Methods.Single(member => member.Name == method).Body;
+        var reset = body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Initobj);
+        if (reset.Previous.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) ||
+            ((TypeReference)reset.Operand).FullName != local)
+            throw new InvalidOperationException("Missing default store fixture: " + method);
+        var processor = body.GetILProcessor();
+        processor.Replace(reset.Previous, processor.Create(OpCodes.Ldarg_0));
+        processor.Replace(reset, processor.Create(OpCodes.Stloc_0));
+        module.Write(patched);
+    }
+    var result = Execute(["dotnet", ExtractorPath, "extract", patched, signatures[method], output]);
+    if (result.Code == 0 || !result.Output.Contains("Unsupported exchange of a memory and a span: IL_0001: stloc.0",
+            StringComparison.Ordinal))
+        throw new Exception("A store between memory and span storage was not rejected: " + method + "\n" +
+            result.Output);
+    Console.WriteLine("PASS store between memory and span storage rejected: " + method);
+}
+
+foreach (var (method, marker) in new[]
+{
+    ("TextLength", "Unsupported type: System.ReadOnlyMemory`1<System.Char>"),
+    ("ManagedLength", "Unsupported type: System.Buffers.MemoryManager`1<System.Byte>"),
+    ("FieldBytes", "Unsupported field type: System.ReadOnlyMemory`1<System.Byte>"),
+    ("HolderBytes", "Unsupported class instance field type: System.ReadOnlyMemory`1<System.Byte>"),
+    ("ElementLength", "Unsupported array shape or element type: System.ReadOnlyMemory`1<System.Byte>[]")
+})
+{
+    var result = Execute(["dotnet", ExtractorPath, "extract", assembly, signatures[method],
+        Path.Combine(root, "Rejected-" + method)]);
+    if (result.Code == 0 || !result.Output.Contains(marker, StringComparison.Ordinal))
+        throw new Exception("An unsupported memory was not rejected: " + method + "\n" + result.Output);
+    Console.WriteLine("PASS unsupported memory rejected: " + method);
+}
 
 var claims = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 foreach (var (method, arguments, faultPc) in cases)
@@ -122,18 +192,6 @@ foreach (var (method, statements) in claims)
     evidence.Add(proof, "PASS byte memory agrees with the CLR: " + method);
 }
 
-foreach (var (method, marker) in new[]
-{
-    ("TextLength", "Unsupported type: System.ReadOnlyMemory`1<System.Char>"),
-    ("ManagedLength", "Unsupported type: System.Buffers.MemoryManager`1<System.Byte>")
-})
-{
-    var result = Execute(["dotnet", ExtractorPath, "extract", assembly, signatures[method],
-        Path.Combine(root, "Rejected-" + method)]);
-    if (result.Code == 0 || !result.Output.Contains(marker, StringComparison.Ordinal))
-        throw new Exception("A memory without array backing was not rejected: " + method + "\n" + result.Output);
-    Console.WriteLine("PASS memory without array backing rejected: " + method);
-}
 evidence.Check(replay: false);
 
 partial class Program

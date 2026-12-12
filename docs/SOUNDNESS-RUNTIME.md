@@ -142,7 +142,10 @@ bounds and exceptions are those of `ReadOnlySpan<byte>(array, start, length)`. E
 form a memory only from an array, `Empty` or `default`. A memory entry argument is supplied as a
 view, which assumes the caller's memory is array-backed or default: the `Span` of a memory over a
 `MemoryManager<T>` runs arbitrary code, and no proof covers such a caller. String-backed memories
-are char-typed and are rejected, as are fields of memory type.
+are char-typed and are rejected, as are fields of memory type. A memory and a byte span of the
+same access are the same view in Lean, which therefore cannot tell them apart, while the CLR lays
+them out differently. The extractor refuses a body whose stack flow stores, passes or returns a
+memory where a span is expected, or a span where a memory is, so this separation is trusted to it.
 
 The bulk entries bind `Clear` and `Fill` on writable spans and both copy members on writable
 and readonly spans. The receiver is the view on the evaluation stack. The checked memory
@@ -349,6 +352,11 @@ A known i64 store into an i32/narrow home is a terminal invalid-state case and i
 conversion or successful successor. Unknown values and mismatched homes cannot use that rule.
 Null managed references are distinct from numeric zero. Access faults on null are not automatically
 named throws; only explicit outcome mappings establish a named exception.
+
+A `Memory<byte>` or `ReadOnlyMemory<byte>` entry argument is bound as the view its `Span`
+gives, which assumes the caller's memory is backed by an array or is default. Over a
+`MemoryManager<T>`, `Span` is a virtual call that may throw or return other storage, and the
+model does not describe that caller.
 
 ## Class instances
 

@@ -39,9 +39,60 @@ public static class ReadOnlyMemories
 
     public static bool EmptyIsEmpty() => ReadOnlyMemory<byte>.Empty.IsEmpty;
 
+    public static Memory<byte> WritableSlice(Memory<byte> memory, int start, int length) =>
+        memory.Slice(start, length);
+
+    public static Memory<byte> WritableSliceFrom(Memory<byte> memory, int start) => memory.Slice(start);
+
+    public static int WritableLength(Memory<byte> memory) => memory.Length;
+
+    public static bool WritableIsEmpty(Memory<byte> memory) => memory.IsEmpty;
+
+    public static Memory<byte> WritableEmpty() => Memory<byte>.Empty;
+
+    public static Memory<byte> WritableWrap(byte[] array) => array;
+
+    public static Memory<byte> WritableConstruct(byte[] array, int start, int length) =>
+        new Memory<byte>(array, start, length);
+
+    public static Memory<byte> WritableConstructWhole(byte[] array) => new Memory<byte>(array);
+
+    public static Memory<byte> AsMemoryWhole(byte[] array) => array.AsMemory();
+
+    public static Memory<byte> AsMemoryCounted(byte[] array, int start, int length) => array.AsMemory(start, length);
+
+    // With the default store replaced by a store of the argument, each moves a value between span and memory storage.
+    public static int SpanIntoMemory(ReadOnlySpan<byte> span)
+    {
+        ReadOnlyMemory<byte> memory = default;
+        return memory.Length;
+    }
+
+    public static int MemoryIntoSpan(ReadOnlyMemory<byte> memory)
+    {
+        ReadOnlySpan<byte> span = default;
+        return span.Length;
+    }
+
+    public struct MemoryField
+    {
+        public ReadOnlyMemory<byte> Bytes;
+    }
+
+    public sealed class MemoryHolder
+    {
+        public ReadOnlyMemory<byte> Bytes;
+    }
+
+    public static ReadOnlyMemory<byte> FieldBytes(MemoryField value) => value.Bytes;
+
+    public static ReadOnlyMemory<byte> HolderBytes(MemoryHolder holder) => holder.Bytes;
+
+    public static int ElementLength(ReadOnlyMemory<byte>[] memories) => memories[0].Length;
+
     // A string-backed memory has char elements, which no model admits.
     public static int TextLength(string text) => text.AsMemory().Length;
 
-    // A manager-backed memory comes from a virtual member, which no model admits.
+    // `MemoryManager<T>` is an unsupported type, so a manager-backed memory cannot be formed.
     public static int ManagedLength(MemoryManager<byte> manager) => manager.Memory.Length;
 }
