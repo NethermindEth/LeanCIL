@@ -1118,16 +1118,43 @@ theorem primitiveCompareInstruction_contract (width : Nat) (signed : Bool)
     | split at executed
 #print axioms primitiveCompareInstruction_contract
 
+/-- The value field of a `Nullable<T>` is a valid scalar. -/
+theorem nullableField_valid (width : Nat) (signed : Bool) (memory : Memory)
+    (receiver : ManagedReference) (value : CIL.Value)
+    (read : nullableField width signed memory receiver = .ok value) :
+    (Value.scalar value).Valid memory := by
+  unfold nullableField at read
+  simp only [Bind.bind, Except.bind] at read
+  split at read
+  · cases read
+  · exact loadValue_scalar_valid _ _ _ _ read
+#print axioms nullableField_valid
+
+/-- The fallback of `GetValueOrDefault(T)` is a valid scalar. -/
+theorem nullableNumber_valid (width : Nat) (number : Int) (memory : Memory) :
+    (Value.scalar (nullableNumber width number)).Valid memory := by
+  unfold nullableNumber
+  split <;> rfl
+#print axioms nullableNumber_valid
+
 /-- A `Nullable<T>` member reads its receiver, or performs one checked write when it constructs
     in place. -/
 theorem nullableInstruction_contract (operation : CIL.NullableOperation) (width : Nat)
     (signed : Bool) (stack values : List Value) (memory result : Memory)
     (executed : nullableInstruction operation width signed stack memory = .ok (result, values)) :
     InstructionContract memory result stack values := by
-  unfold nullableInstruction nullableField nullableNumber displaceReference at executed
+  unfold nullableInstruction at executed
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
   repeat' first
     | solve | cases executed; instruction_contract_close
+    | solve
+      | (cases executed
+         refine InstructionContract.of_effect (.unchanged _) ?_
+         intro retained
+         first
+           | exact ValuesValid.cons (nullableField_valid _ _ _ _ _ ‹_›) retained.tail
+           | exact ValuesValid.cons (nullableField_valid _ _ _ _ _ ‹_›) retained.tail.tail
+           | exact ValuesValid.cons (nullableNumber_valid _ _ _) retained.tail.tail)
     | cases executed
     | split at executed
 #print axioms nullableInstruction_contract
