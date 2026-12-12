@@ -625,8 +625,10 @@ partial class Program
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
         (GateStatement?, string?) Statement(GateRow row)
         {
-            if (options.CheckOnly || row.Variant == "production" || !requestIndex.TryGetValue(row, out var index))
-                return (null, null);
+            if (options.CheckOnly || !requestIndex.TryGetValue(row, out var index)) return (null, null);
+            if (row.Variant == "production")
+                return (null, Verified(index.Proof) is { } proved ? GateClaimProblem(proved.theorem,
+                    proved.statementIdentity?.holds, ReadIdentity(row.Output)) : null);
             var own = Verified(row.Expect == "rejected" ? index.Refutation : index.Proof);
             if (row.Statement == "independent")
                 return (new("independent", null, own is null ? null : StatementOf(own)), null);
@@ -1222,8 +1224,6 @@ partial class Program
         var expected = originReport?.statementIdentity;
         var identity = report.statementIdentity;
         const string requirement = "an expected rejection needs the refuted theorem to state";
-        const string predicates = "MethodContract.Holds, OutcomeContract.Holds, OutcomeContract.HoldsCLR " +
-            "or OutcomeContract.HoldsAtEntryCLR";
         var reason = originReport is null
             ? $"""{origin} did not verify (stage: {originStage}), so the statement of {theorem
                 } has nothing to match."""
@@ -1231,7 +1231,7 @@ partial class Program
             ? $"""{origin} has no statement to compare: {expected?.termError ?? "none reported"}"""
             : refutes && !StatesContract(expected.term.Value)
             ? $"""{origin} does not state a contract's Holds, so {theorem} has no refutation to state: {
-                requirement} {predicates}"""
+                requirement} {ContractPredicateNames}"""
             : identity?.matches is null ? $"""{theorem} was not compared with the statement of {origin}."""
             : identity.matches == true ? null
             : refutes && report.refutation is null
@@ -1247,6 +1247,45 @@ partial class Program
             : $"""{reason}{'\n'}  {origin}: {originText ?? "unavailable"}{'\n'}  {label}: {shown}""";
         return (new(status, originText, shown), error);
     }
+
+    static JsonElement ReadIdentity(string output)
+    {
+        using var identity = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
+        return identity.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Why `theorem`, production's verified theorem, is not a gate's claim about its method, or null when it is.
+    /// </summary>
+    /// <param name="theorem">The theorem's name, for the message.</param>
+    /// <param name="claim">The contract <c>Holds</c> the theorem audit read from the theorem's statement, if any.</param>
+    /// <param name="identity">The manifest of the extraction the theorem verified against.</param>
+    /// <remarks>
+    /// The statement must be a library contract's <c>Holds</c> of the extraction's program at the index of its entry
+    /// method, the method the gate names. Otherwise a theorem that verifies, such as a helper lemma or a contract of
+    /// a callee, would pass the gate while saying nothing about that method.
+    /// </remarks>
+    internal static string? GateClaimProblem(string theorem, AuditClaim? claim, JsonElement identity)
+    {
+        var entry = identity.GetProperty("entry").GetString();
+        var methods = identity.GetProperty("methods");
+        var subject = $"a gate's theorem states the Holds of a contract ({ContractPredicateNames}) of {
+            ExtractedProgram} at the index of {entry}";
+        if (claim is null) return $"{theorem} does not state a contract's Holds; {subject}.";
+        if (claim.program != ExtractedProgram)
+            return $"{theorem} states {claim.contract} of {
+                claim.program ?? "a program that is not a constant"}; {subject}.";
+        if (claim.method is not { } index || index < 0 || index >= methods.GetArrayLength())
+            return $"{theorem} states {claim.contract} of method {
+                claim.method?.ToString() ?? "that is not a numeral"}, which names none of the extraction's {
+                methods.GetArrayLength()} methods; {subject}.";
+        var signature = methods[index].GetProperty("signature").GetString();
+        return signature == entry ? null
+            : $"{theorem} states {claim.contract} of method {index}, {signature}; {subject}.";
+    }
+
+    const string ContractPredicateNames = "MethodContract.Holds, OutcomeContract.Holds, " +
+        "OutcomeContract.HoldsCLR or OutcomeContract.HoldsAtEntryCLR";
 
     /// <summary>
     /// The library contract predicates, by declaring module and name, that a `rejected` variant refutes.

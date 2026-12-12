@@ -61,13 +61,17 @@ reports a theorem stating a library contract's counterexample predicate as `refu
 one stating `Not` of a library contract's `Holds`, each read through the definitions at the
 statement's head as the kernel comparison unfolds them. A theorem that `matches` when `refuted`
 reports as `refutes` the subject of the counterexample predicate it was compared with.
+`term` also reports, as `holds`, the contract, program and method of a theorem stating a library
+contract's `Holds`, read through the same definitions.
 
 RESULT (JSON):
   { "modules": { N: olean path },
     "theorems":  [{ "name": N, "error": string?, "axioms": [N, ...], "statement": string?,
                     "refutes": { "contract": N, "program": N?, "method": n?, "line": n,
                                  "column": n }?,
-                    "term": T?, "termError": string?, "matches": bool?, "mismatch": string? }],
+                    "term": T?, "termError": string?,
+                    "holds": { "contract": N, "program": N?, "method": n? }?,
+                    "matches": bool?, "mismatch": string? }],
     "constants": [{ "name": N, "error": string?, "axioms": [N, ...] }],
     "interfaces": { "error": string? },
     "closures": [{ "name": N, "error": string?, "kind": string?, "canonical": string? }],
@@ -372,6 +376,18 @@ def refutation (env : Environment) (ownerOf : Name → Option Name) (thm : Name)
     ("line", toJson ranges.selectionRange.pos.line),
     ("column", toJson ranges.selectionRange.pos.column)]
 
+/-- When `type`, read through `unfoldAliases`, is a library contract's `Holds` applied to
+    arguments, that contract and the program and method it names, read as `refutation` reads
+    them; otherwise `none`. -/
+def holdsClaim (env : Environment) (ownerOf : Name → Option Name) (type : Expr) : Option Json := do
+  let claim := unfoldAliases env.find? aliasDepth type
+  let contract ← contractAt ownerOf (·.holds) claim
+  let arguments := claim.getAppArgs
+  let program := arguments[3]?.bind (programConstant? env aliasDepth ∘ stripMData)
+  let method := arguments[4]?.bind (methodIndex? env methodIndexDepth ∘ stripMData)
+  return Json.mkObj [("contract", toJson contract.holds.toString),
+    ("program", toJson (program.map toString)), ("method", toJson method)]
+
 /-- `holds`, a library contract's `Holds` applied to arguments, as that contract's counterexample
     predicate applied to the same arguments. -/
 def refutedAt (ownerOf : Name → Option Name) (holds : Expr) : Except String Expr :=
@@ -580,6 +596,8 @@ def theorem? (env : Environment) (req : Json)
       | some (.ok term) => [("term", term)]
       | some (.error error) => [("termError", toJson error)]
       | none => [("termError", toJson s!"Theorem has no declaring module: {thm}")]
+    if let some claim := holdsClaim env ownerOf type then
+      fields := fields ++ [("holds", claim)]
   if let .ok expected := req.getObjVal? "expected" then
     if let .obj members := expected then
       for (key, _) in members do

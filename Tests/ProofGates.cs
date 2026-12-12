@@ -19,6 +19,7 @@ using Mono.Cecil.Cil;
 
 CheckContractSpineScaling();
 CheckProcessInitDiagnostics();
+CheckGateClaims();
 if (args is ["--spine-only"]) return;
 
 // One fixture project builds every case of `First` from its FixtureCase property; `Second` is a prebuilt
@@ -147,6 +148,23 @@ File.WriteAllText(Path.Combine(package, "Raw.lean"), """
           memory = .ok (memory, [.scalar (.i64 (left + right))]) := by
       cil_checked_steps []
     #print axioms Raw.correctness
+
+    """);
+// WrongEntry.lean states a contract no input meets at index 1, which verifies but is not the entry method's.
+File.WriteAllText(Path.Combine(package, "WrongEntry.lean"), """
+    import Extracted
+    import CIL.Safety.MethodContract
+    open CIL.Safety
+    /-- No input meets the precondition, so the contract holds at any index. -/
+    def WrongEntry.contract : MethodContract (CIL.W64 × CIL.W64) where
+      args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
+      pre _ _ := False
+      footprint _ := []
+      post _ _ _ _ := True
+    /-- The contract at index 1, which is not the entry method's. -/
+    theorem WrongEntry.correctness : WrongEntry.contract.Holds Extracted.program 1 :=
+      fun _ _ impossible => False.elim impossible
+    #print axioms WrongEntry.correctness
 
     """);
 // Definitional.lean names production's `0` through a definition, which the kernel unfolds.
@@ -347,7 +365,11 @@ void Manifest(bool controls, params object[] extra)
                 {
                     new { name = "raw-rejected", build = Build("WrongXor"), expect = "rejected",
                         program = "different", refutation = Refute("WrongXor") }
-                } }
+                } },
+            new { name = "helper-first", build = new { project = "fixture" }, method = "Methods::First(ulong,ulong)",
+                profiles = scalar, proof = "Trivial.lean", theorem = "Trivial.holds" },
+            new { name = "wrong-entry", build = new { project = "fixture" }, method = "Methods::First(ulong,ulong)",
+                profiles = scalar, proof = "WrongEntry.lean", theorem = "WrongEntry.correctness" }
         } : []).ToArray()
     }));
 }
@@ -494,9 +516,9 @@ foreach (var variant in new[] { "production", "baseline", "reordered", "wrong-xo
         Row(controls, variant));
 var requested = JsonDocument.Parse(File.ReadAllText(Path.Combine(outputs, "requests.json"))).RootElement
     .GetProperty("requests").EnumerateArray().Select(request => request.GetProperty("output").GetString()).ToHashSet();
-void Failed(string variant, string message, Func<JsonElement, bool> leg)
+void Failed(string variant, string message, Func<JsonElement, bool> leg, string gate = "first")
 {
-    var row = Row(controls, variant);
+    var row = Row(controls, variant, gate: gate);
     Expect(Text(row, "status") == "failed" && leg(row), message, row);
 }
 Failed("refutation-fails", "A refutation that does not verify passed or was misreported", row =>
@@ -542,10 +564,19 @@ Failed("negated-refutation", "A negated contract counted as a refutation", row =
         "which a run the model does not cover can prove", StringComparison.Ordinal));
 // A statement of the run itself names no contract, so it has no counterexample predicate to refute.
 var raw = Row(controls, "raw-rejected", gate: "raw-first");
-Expect(Text(Row(controls, "production", gate: "raw-first"), "status") == "verified" &&
-    Text(raw, "status") == "failed" && Text(raw, "stage") == "statement identity" &&
+Expect(Text(raw, "status") == "failed" && Text(raw, "stage") == "statement identity" &&
     Text(raw, "error")!.Contains("does not state a contract's Holds", StringComparison.Ordinal),
     "A rejected variant of a gate that states no contract passed or was misreported", raw);
+// A theorem that verifies but states no contract's Holds of the entry method says nothing about the gate's method.
+foreach (var (gate, expected) in new[]
+{
+    ("raw-first", "does not state a contract's Holds"), ("helper-first", "does not state a contract's Holds"),
+    ("wrong-entry", "of method 1,")
+})
+    Failed("production", "A gate whose theorem is no Holds of its entry method passed or was misreported", row =>
+        Text(row, "stage") == "statement identity" &&
+        Text(row, "error")!.Contains(expected, StringComparison.Ordinal) &&
+        !File.Exists(Path.Combine(Text(row, "output")!, "verified.json")), gate);
 NoRejectedCertificates(controls);
 
 // A profile the gate does not list is a manifest error, before anything is built.
@@ -938,4 +969,29 @@ static void CheckProcessInitDiagnostics()
             throw new InvalidOperationException($"Missing 0xC0000142 diagnostic for {name}:\n{text}");
     }
     Console.WriteLine("PASS CLI diagnostics classify 0xC0000142 process-init failures distinctly");
+}
+
+// A gate's theorem must state a contract's Holds of the extracted program at the entry method the gate names.
+static void CheckGateClaims()
+{
+    var identity = JsonDocument.Parse("""
+        { "entry": "Entry()", "methods": [ { "signature": "Entry()" }, { "signature": "Callee()" } ] }
+        """).RootElement;
+    string? Problem(string? program, int? method) => IdentityExtractor::Program.GateClaimProblem("Gate.correctness",
+        new IdentityExtractor::Program.AuditClaim("CIL.Safety.MethodContract.Holds", program, method), identity);
+    if (Problem("Extracted.program", 0) is { } accepted)
+        throw new InvalidOperationException("A Holds of the entry method was refused: " + accepted);
+    foreach (var (problem, expected) in new[]
+    {
+        (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", null, identity),
+            "does not state a contract's Holds"),
+        (Problem("Extracted.program", 1), "of method 1, Callee()"),
+        (Problem("Extracted.program", 2), "names none of the extraction's 2 methods"),
+        (Problem("Extracted.program", null), "of method that is not a numeral"),
+        (Problem("Other.program", 0), "of Other.program"),
+        (Problem(null, 0), "of a program that is not a constant")
+    })
+        if (problem?.Contains(expected, StringComparison.Ordinal) != true)
+            throw new InvalidOperationException($"A gate claim was not refused with \"{expected}\": {problem}");
+    Console.WriteLine("PASS gate theorems state a contract's Holds of the entry method they name");
 }

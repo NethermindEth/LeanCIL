@@ -208,12 +208,16 @@ instead of `rfl`; raw `invoke ... = .ok (final, values)` includes `Memory`, whic
 `DecidableEq` instance, and elaborator `whnf` under `rfl` can exhaust memory or heartbeats where
 kernel reduction completes in seconds.
 
-Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds` or
-`OutcomeContract.HoldsCLR` of a contract, and a refutation states the matching `Refuted` with
-the same arguments: a definite counterexample, as in
-[Refute a contract](PROOFS-CONTRACTS.md#refute-a-contract). A gate whose production theorem states
-anything else has no refutation to compare, so each of its `rejected` variants fails at stage
-`statement identity`.
+Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds`,
+`OutcomeContract.HoldsCLR` or `OutcomeContract.HoldsAtEntryCLR` of a contract, of
+`Extracted.program`, at the index of the extraction's entry method, the method the gate names. The
+theorem audit reads that statement through definitions at its head, and the index through
+definitions of a numeral, as for a refutation. A production theorem that verifies but states
+anything else, such as a helper lemma or a contract of a callee, fails at stage
+`statement identity`, and its gate has no refutation to compare, so each of its `rejected`
+variants fails at that stage too. A refutation states the matching `Refuted` with the same
+arguments: a definite counterexample, as in
+[Refute a contract](PROOFS-CONTRACTS.md#refute-a-contract).
 
 A variant passes as follows:
 

@@ -457,6 +457,12 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     internal sealed record AuditRefutation(string contract, string? program, int? method, int line, int column);
 
     /// <summary>
+    /// The contract whose <c>Holds</c> a theorem states, and the program constant and method index it names when the
+    /// audit could read them.
+    /// </summary>
+    internal sealed record AuditClaim(string contract, string? program, int? method);
+
+    /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.
     /// </summary>
     internal sealed record ExtractedMethod(string signature, string assembly, string assemblySha256);
@@ -506,7 +512,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
-        JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null);
+        JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
+        AuditClaim? holds = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or
@@ -526,9 +533,11 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     /// <summary>
     /// The statement of a verified theorem as another audit decodes it (<c>term</c>, or <c>termError</c> saying why
-    /// there is none), and whether the kernel accepted the theorem at the statement it was compared with.
+    /// there is none), whether the kernel accepted the theorem at the statement it was compared with, and the
+    /// contract <c>Holds</c> it states, if any.
     /// </summary>
-    sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch);
+    sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch,
+        AuditClaim? holds = null);
 
     /// <summary>
     /// A theorem that verified but that the kernel did not accept at the statement its request expected, so it
@@ -538,7 +547,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         $"Verified statement does not match the requested contract: {mismatch}");
 
     static StatementIdentity Identity(AuditedTheorem audited) =>
-        new(audited.term, audited.termError, audited.matches, audited.mismatch);
+        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds);
     sealed record AuditConstantRequest(string name, object value, object? type = null, string[]? axioms = null);
     sealed record AuditedInterfaces(string? error);
     sealed record AuditedClosure(string name, string? error, string? kind, string? canonical);
