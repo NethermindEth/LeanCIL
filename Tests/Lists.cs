@@ -32,7 +32,9 @@ var cases = new ListCase[]
     new("Overwrite", [4, 2, 9], null),
     new("Overwrite", [-1, 0, 9], null),
     new("CountAfterClear", [3], 2),
-    new("NarrowElements", [300], 44)
+    new("NarrowElements", [300], 44),
+    new("MixedElements", [70000], 110464),
+    new("MixedElements", [-5], 65523)
 };
 foreach (var sample in cases)
     HostAgrees(runtime.GetMethod(sample.Method)!, sample);

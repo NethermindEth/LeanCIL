@@ -38,6 +38,17 @@ public static class Lists
         return list[0];
     }
 
+    public static int MixedElements(int value)
+    {
+        var longs = new List<long>();
+        longs.Add(value * 3L);
+        var chars = new List<char>();
+        chars.Add((char)value);
+        var flags = new List<bool>();
+        flags.Add(value > 0);
+        return (int)(longs[0] >> 1) + chars[0] + (flags[0] ? 1000 : 0);
+    }
+
     public static int ReferenceElements(string value)
     {
         var list = new List<string>();
