@@ -114,10 +114,10 @@ theorem Memory.Renamed.listInstruction {indices : LocalIndexMap} {mapping : Allo
             Memory.Renamed later scopes left.1 right.1 ∧
               right.2 = left.2.map (indices.value later))
           (do
-            let (object, memory) ← createList owner element source
+            let (object, memory) ← CIL.Safety.createList owner element source
             return (memory, Value.object (.address object) :: rest))
           (do
-            let (object, memory) ← createList owner element target
+            let (object, memory) ← CIL.Safety.createList owner element target
             return (memory,
               Value.object (.address object) :: rest.map (indices.value mapping))) := by
       intro rest restBounds
@@ -150,7 +150,7 @@ theorem Memory.Renamed.listInstruction {indices : LocalIndexMap} {mapping : Allo
       cases first <;> try exact .error _
       rename_i receiver
       simp only [CIL.Safety.listInstruction, List.map_cons, LocalIndexMap.value]
-      have receiverBound : receiver.Below mapping.sourceLimit := bounds _ (by simp)
+      have receiverBound : receiver.Below mapping.sourceLimit := bounds (.object receiver) (by simp)
       apply ResultRenamed.bindWithSuccess (related.listItems element receiver receiverBound)
       rintro ⟨identity, items⟩ ⟨otherIdentity, otherItems⟩ found same
       cases same
@@ -175,7 +175,8 @@ theorem Memory.Renamed.listInstruction {indices : LocalIndexMap} {mapping : Allo
         cases second <;> try exact .error _
         rename_i receiver
         simp only [CIL.Safety.listInstruction, List.map_cons, LocalIndexMap.value]
-        have receiverBound : receiver.Below mapping.sourceLimit := bounds _ (by simp)
+        have receiverBound : receiver.Below mapping.sourceLimit :=
+          bounds (.object receiver) (by simp)
         apply ResultRenamed.bindWithSuccess (related.listItems element receiver receiverBound)
         rintro ⟨identity, items⟩ ⟨otherIdentity, otherItems⟩ found same
         cases same
@@ -202,7 +203,8 @@ theorem Memory.Renamed.listInstruction {indices : LocalIndexMap} {mapping : Allo
         cases second <;> try exact .error _
         rename_i receiver
         simp only [CIL.Safety.listInstruction, List.map_cons, LocalIndexMap.value]
-        have receiverBound : receiver.Below mapping.sourceLimit := bounds _ (by simp)
+        have receiverBound : receiver.Below mapping.sourceLimit :=
+          bounds (.object receiver) (by simp)
         apply ResultRenamed.bindWithSuccess (related.listItems element receiver receiverBound)
         rintro ⟨identity, items⟩ ⟨otherIdentity, otherItems⟩ found same
         cases same
@@ -233,7 +235,8 @@ theorem Memory.Renamed.listInstruction {indices : LocalIndexMap} {mapping : Allo
           cases third <;> try exact .error _
           rename_i receiver
           simp only [CIL.Safety.listInstruction, List.map_cons, LocalIndexMap.value]
-          have receiverBound : receiver.Below mapping.sourceLimit := bounds _ (by simp)
+          have receiverBound : receiver.Below mapping.sourceLimit :=
+            bounds (.object receiver) (by simp)
           apply ResultRenamed.bindWithSuccess (related.listItems element receiver receiverBound)
           rintro ⟨identity, items⟩ ⟨otherIdentity, otherItems⟩ found same
           cases same

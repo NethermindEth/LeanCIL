@@ -63,6 +63,36 @@ theorem ObjectAllocationEffect.issued {memory result : Memory} {type : RuntimeTy
     exact (formed.allocations _ _ lookup).1
 #print axioms ObjectAllocationEffect.issued
 
+/-- A collection update keeps which objects form. -/
+theorem formObject_setCollection (memory : Memory) (id : AllocationId) (state : CollectionState)
+    (reference : ManagedReference) :
+    formObject (setCollection memory id state) reference = formObject memory reference := by
+  cases reference <;> first | rfl | simp only [formObject, liveAllocation, setCollection]
+#print axioms formObject_setCollection
+
+/-- A constructed list is a fresh object allocation whose contents start empty, and the
+    instance it returns forms in the resulting memory. -/
+theorem createList_effect {owner : CIL.Extraction.TypeExpr} {element : CIL.ArrayElement}
+    {memory result : Memory} {object : Reference}
+    (made : createList owner element memory = .ok (object, result)) :
+    ∃ allocated, ObjectAllocationEffect memory ⟨owner, []⟩ object allocated ∧
+      result = setCollection allocated object.allocation (.list element []) ∧
+      formObject (setCollection allocated object.allocation (.list element [])) (.address object) =
+        .ok (.object (.address object)) := by
+  unfold createList at made
+  cases allocation : allocateObject memory ⟨owner, []⟩ 0 with
+  | error fault =>
+    rw [allocation] at made
+    cases made
+  | ok pair =>
+    obtain ⟨_, allocated⟩ := pair
+    rw [allocation] at made
+    cases made
+    have effect := allocateObject_effect allocation
+    exact ⟨allocated, effect, rfl,
+      (formObject_setCollection _ _ _ _).trans effect.object_valid⟩
+#print axioms createList_effect
+
 /-- A list found through a receiver is held by the collection table under its identity. -/
 theorem listItems_held {memory : Memory} {element : CIL.ArrayElement}
     {receiver : ManagedReference} {identity : AllocationId} {items : List Nat}

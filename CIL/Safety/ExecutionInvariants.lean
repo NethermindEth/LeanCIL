@@ -696,31 +696,43 @@ theorem StepContract.list {body : CIL.Method} {site pc : Nat}
       objectSiteType body site operation = some ⟨owner, []⟩)
     (executed : listInstruction listOperation owner element stack memory = .ok (result, values)) :
     StepContract body site operation frame stack memory (.next pc values frame result) := by
-  unfold listInstruction createList at executed
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
-  repeat' first
-    | (cases executed; done)
-    | split at executed
-  all_goals cases executed
-  all_goals subst_vars
-  all_goals first
-    | (have effect := allocateObject_effect (by assumption)
-       refine StepContract.of_effect (.collectionAllocation effect (created _ rfl)) ?_
-       intro _ _ retained
-       first
-         | exact ValuesValid.cons effect.object_valid retained
-         | exact ValuesValid.cons effect.object_valid retained.tail)
-    | (refine StepContract.of_effect (.collection (listItems_held (by assumption))) ?_
-       intro _ _ retained
-       first
-         | exact retained.tail
-         | exact retained.tail.tail
-         | exact retained.tail.tail.tail)
-    | (refine StepContract.of_effect (.memory (.ordinary (.unchanged _))) ?_
-       intro _ _ retained
-       first
-         | exact ValuesValid.cons rfl retained.tail
-         | exact ValuesValid.cons (listValue_numeric _ _) retained.tail.tail)
+  cases listOperation with
+  | create capacity =>
+    have site := created capacity rfl
+    unfold listInstruction at executed
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+    repeat' first
+      | (cases executed; done)
+      | split at executed
+    all_goals cases executed
+    all_goals
+      obtain ⟨allocated, effect, same, valid⟩ := createList_effect (by assumption)
+      rw [same]
+      refine StepContract.of_effect (.collectionAllocation effect site) ?_
+      intro _ _ retained
+      first
+        | exact ValuesValid.cons valid retained
+        | exact ValuesValid.cons valid retained.tail
+  | count | add | get | set | clear =>
+    unfold listInstruction at executed
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+    repeat' first
+      | (cases executed; done)
+      | split at executed
+    all_goals cases executed
+    all_goals subst_vars
+    all_goals first
+      | (refine StepContract.of_effect (.collection (listItems_held (by assumption))) ?_
+         intro _ _ retained
+         first
+           | exact retained.tail
+           | exact retained.tail.tail
+           | exact retained.tail.tail.tail)
+      | (refine StepContract.of_effect (.memory (.ordinary (.unchanged _))) ?_
+         intro _ _ retained
+         first
+           | exact ValuesValid.cons rfl retained.tail
+           | exact ValuesValid.cons (listValue_numeric _ _) retained.tail.tail)
 
 #print axioms StepContract.list
 
@@ -775,9 +787,12 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     constructAggregate constructObject observedCall initializeSpanHome at h
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
-    | solve | exact modelStep_contract (objectSiteType_newobj (by assumption)) (by assumption)
-    | solve | exact modelStep_contract (objectSiteType_call (by assumption)) (by assumption)
-    | solve | exact modelStep_contract (objectSiteType_callvirt (by assumption)) (by assumption)
+    | solve |
+        refine modelStep_contract ?_ (by assumption)
+        first
+          | exact objectSiteType_newobj (by assumption)
+          | exact objectSiteType_call (by assumption)
+          | exact objectSiteType_callvirt (by assumption)
     | solve | apply calliStep_contract; assumption
     | solve | exact StepContract.resumes (leaveStep_resumes h)
     | solve | exact StepContract.resumes (endFinallyStep_resumes h)
