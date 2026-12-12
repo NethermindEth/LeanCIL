@@ -335,8 +335,17 @@ the interpreter from empty memory, and requires the array they return to hold ex
 or the field data to be the array's size and equal the bytes. Recognizing that slice of the
 constructor is trusted, as recognizing a scalar's initializer is, and the field data is the PE
 image's, as for other RVA fields. A load pushes a view of the field's immutable storage, so an
-element store through it faults rather than being modelled. The runtime array is a heap object
-the program could mutate elsewhere; the no-later-mutation assumption above covers its elements.
+element store through it faults rather than being modelled.
+
+The runtime array is a heap object, so `readonly` protects only the reference. The extractor
+checks, and Lean does not, that its elements stay those the constructor stored: the field must be
+private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
+reaches it; no method of the module takes its address; and outside the static constructor every
+load reaches `ldlen`, `ldelem` or a `ReadOnlySpan<T>` conversion or constructor in straight-line
+code, so no method of the module stores an element or lets the array escape. This covers other
+types' static constructors that run during initialization. Writes through a read-only span by
+`MemoryMarshal` or `Unsafe`, like reflection, are unmodeled writers the assumption above
+excludes.
 
 A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
 new thread and is not set by the static constructor, so the constructor's value says nothing about

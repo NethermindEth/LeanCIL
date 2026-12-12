@@ -642,17 +642,20 @@ aggregate fields whose value cannot be computed. Each such field is listed in
 
 #### Readonly primitive arrays
 
-A `static readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted
-when its static constructor stores `new T[n]` for a constant `n`, either filled only by
+A private (or, in a single-module assembly without `InternalsVisibleTo`, internal) `static
+readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted when its
+static constructor stores `new T[n]` for a constant `n`, either filled only by
 `RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
-elements, and does not otherwise load the field. Its static site has `array := some element`, no
-initializer, the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`,
-`dup` and element-store instructions, and the field data `InitializeArray` copies.
-`StaticValuesValid` reruns those instructions from empty memory and requires the resulting array,
-or the field data, to hold exactly the bytes. `ldsfld` pushes an array view of the field's
-immutable storage, allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored
-elements; `stelem` through it faults. `ldsflda` of an array field is rejected. The report names
-each such field with the assumption that its elements keep their initial values.
+elements, and does not otherwise load the field. No method of the module may take its address,
+and every other load must reach `ldlen`, `ldelem` or a `ReadOnlySpan<T>` conversion or
+constructor in straight-line code. Its static site has `array := some element`, no initializer,
+the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`, `dup` and
+element-store instructions, and the field data `InitializeArray` copies. `StaticValuesValid`
+reruns those instructions from empty memory and requires the resulting array, or the field data,
+to hold exactly the bytes. `ldsfld` pushes an array view of the field's immutable storage,
+allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored elements; `stelem`
+through it faults. `ldsflda` of an array field is rejected. The report names each such field with
+the assumption that its elements keep their initial values.
 
 A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
 

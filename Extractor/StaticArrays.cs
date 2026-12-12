@@ -18,9 +18,14 @@ internal static partial class StaticValues
     static Value ComputedArray(FieldDefinition field, Arrays.Element element, Context context,
         MethodDefinition constructor, IList<Instruction> code, int store)
     {
+        if (!Encapsulated(field))
+            throw Unsupported(field, "It is not private, so code outside its module can change its elements.");
         if (context.LoadedDuringInitialization(field, constructor) is { } reader)
             throw Unsupported(field,
                 $"It is loaded during initialization, in {reader.FullName}, which can change its elements.");
+        if (context.ArrayMutator(field, constructor) is { } user)
+            throw Unsupported(field, $"Its array is used other than by ldlen, ldelem or a ReadOnlySpan conversion, " +
+                $"in {user.FullName}, which can change its elements.");
         var allocation = store - 1;
         while (allocation >= 0 && code[allocation].OpCode.Code != Code.Newarr) allocation--;
         if (allocation < 1 || code[allocation].Operand is not TypeReference created ||
@@ -40,6 +45,12 @@ internal static partial class StaticValues
         return new(field, null, [], bytes, ArrayElement: element.Expression,
             ArrayInitializer: $"{{ code := [{string.Join(", ", steps)}]{dataTerm} }}");
     }
+
+    // Code outside the module could change the elements of an array it can load.
+    static bool Encapsulated(FieldDefinition field) => field.IsPrivate ||
+        (field.IsAssembly || field.IsFamilyAndAssembly) && field.Module.Assembly is { Modules.Count: 1 } assembly &&
+        !assembly.CustomAttributes.Any(attribute =>
+            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
 
     // Applies the fill starting at `index` to `bytes`, appends its Lean steps and returns the index after it.
     // InitializeArray is admitted only as the whole fill, which Lean copies over the allocated array.

@@ -510,13 +510,16 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   forged into a seed's placeholder, `ldsflda` of a seed, and missing assumptions, mutable fields,
   repeated stores and outside stores. It runs in the `evidence` suite.
 - `Tests/StaticArrays.cs` compares eight compiled loads of `static readonly` primitive arrays
-  (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a span
-  over one) with the runtime, and proves that an element store faults. It rejects missing
-  initialization assumptions, `[ThreadStatic]` loads and stores, mutable fields, a load of the
-  field during initialization, non-constant lengths, field data of the wrong size,
-  `InitializeArray` mixed with stores and element stores with extra operands. Independent Lean
-  checks reject a forged element type, byte count and element byte.
-  It runs in the `evidence` suite.
+  (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a
+  read-only span over one) with the runtime. It rejects missing initialization assumptions,
+  `[ThreadStatic]` loads and stores, `string`, struct, multidimensional and generic-type array
+  fields, mutable, public and `InternalsVisibleTo`-exposed fields, a load of the field during
+  initialization, an element store, a returned array and an address outside the constructor,
+  another type's static constructor writing an element, repeated and conditional stores,
+  non-constant lengths, a different element type, a length above the size limit, field data of
+  the wrong size, `InitializeArray` mixed with stores, element stores with extra operands, out of
+  bounds or of the wrong width. Independent Lean checks reject a forged element type, byte count
+  and element byte. It runs in the `evidence` suite.
 
 `Tests/CertificateFlowScaling.lean` and `Tests/CertificateBranchScaling.lean` provide fixed
 512-nop and 512-branch workloads, each followed by a return, for kernel checking and independent

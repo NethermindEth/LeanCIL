@@ -67,6 +67,87 @@ internal static partial class StaticValues
                 loads.Add(constructor, uses = FieldUses.Scan(Closure(constructor, module), Code.Ldsfld));
             return uses.First(field);
         }
+
+        // An encapsulated array field is reachable only from this module. Outside its static constructor its value
+        // may only be read, so a method that addresses it or passes its value elsewhere could change its elements.
+        internal MethodDefinition? ArrayMutator(FieldDefinition field, MethodDefinition constructor)
+        {
+            foreach (var method in module.GetTypes().SelectMany(type => type.Methods).Where(method => method.HasBody))
+            {
+                var code = method.Body.Instructions;
+                for (var index = 0; index < code.Count; index++)
+                    if (Names(code[index], field, Code.Ldsflda) || method != constructor &&
+                        Names(code[index], field, Code.Ldsfld) && !ReadOnlyUse(code, index + 1))
+                        return method;
+            }
+            return null;
+        }
+    }
+
+    static bool Names(Instruction instruction, FieldDefinition field, Code opcode) =>
+        instruction.OpCode.Code == opcode && instruction.Operand is FieldReference reference &&
+        reference.Name == field.Name && reference.DeclaringType.FullName == field.DeclaringType.FullName &&
+        reference.Resolve() == field;
+
+    // Follows a loaded array through straight-line code to the instruction that consumes it.
+    static bool ReadOnlyUse(IList<Instruction> code, int start)
+    {
+        var above = 0;
+        for (var index = start; index < code.Count; index++)
+        {
+            var instruction = code[index];
+            if (StackEffect(instruction) is not var (pops, pushes)) return false;
+            if (pops > above) return ReadOnlyConsumer(instruction);
+            if (instruction.OpCode.FlowControl is not (FlowControl.Next or FlowControl.Call or FlowControl.Meta))
+                return false;
+            above += pushes - pops;
+        }
+        return false;
+    }
+
+    // A ReadOnlySpan grants no write in safe code; MemoryMarshal and Unsafe writes, like reflection, stay excluded.
+    static bool ReadOnlyConsumer(Instruction instruction) => instruction.OpCode.Code switch
+    {
+        Code.Ldlen or Code.Ldelem_I1 or Code.Ldelem_U1 or Code.Ldelem_I2 or Code.Ldelem_U2 or Code.Ldelem_I4 or
+            Code.Ldelem_U4 or Code.Ldelem_I8 or Code.Ldelem_I or Code.Ldelem_Any => true,
+        Code.Call or Code.Newobj => instruction.Operand is MethodReference { Name: ".ctor" or "op_Implicit" } method &&
+            method.DeclaringType is GenericInstanceType { ElementType.FullName: "System.ReadOnlySpan`1" } owner &&
+            RuntimeModels.ExactScope(owner.ElementType, PlatformAssemblies.SystemRuntime) &&
+            method.Parameters.Count > 0 && method.Parameters[0].ParameterType is ArrayType,
+        _ => false
+    };
+
+    // Values an instruction pops and pushes; null for one whose effect its opcode and operand do not fix.
+    static (int Pops, int Pushes)? StackEffect(Instruction instruction)
+    {
+        var method = instruction.Operand as MethodReference;
+        int? pops = instruction.OpCode.StackBehaviourPop switch
+        {
+            StackBehaviour.Pop0 => 0,
+            StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
+            StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or
+                StackBehaviour.Popi_popi8 or StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or
+                StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
+            StackBehaviour.Popi_popi_popi or StackBehaviour.Popref_popi_popi or
+                StackBehaviour.Popref_popi_popi8 or StackBehaviour.Popref_popi_popr4 or
+                StackBehaviour.Popref_popi_popr8 or StackBehaviour.Popref_popi_popref => 3,
+            StackBehaviour.Varpop when method is not null && instruction.OpCode.Code is Code.Call or Code.Callvirt =>
+                method.Parameters.Count + (method.HasThis && !method.ExplicitThis ? 1 : 0),
+            StackBehaviour.Varpop when method is not null && instruction.OpCode.Code == Code.Newobj =>
+                method.Parameters.Count,
+            _ => null
+        };
+        int? pushes = instruction.OpCode.StackBehaviourPush switch
+        {
+            StackBehaviour.Push0 => 0,
+            StackBehaviour.Push1 or StackBehaviour.Pushi or StackBehaviour.Pushi8 or
+                StackBehaviour.Pushr4 or StackBehaviour.Pushr8 or StackBehaviour.Pushref => 1,
+            StackBehaviour.Push1_push1 => 2,
+            StackBehaviour.Varpush when method is not null =>
+                method.ReturnType.MetadataType == MetadataType.Void ? 0 : 1,
+            _ => null
+        };
+        return pops is { } popped && pushes is { } pushed ? (popped, pushed) : null;
     }
 
     sealed record Occurrence(MethodDefinition? Method, int Order, ExceptionDispatchInfo? Error = null);
