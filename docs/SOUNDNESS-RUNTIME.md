@@ -324,6 +324,10 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
 caller's binding.
+
+A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
+new thread and is not set by the static constructor, so the constructor's value says nothing about
+it.
 Profile-dependent initialization must match deployment. Reflection and other unmodeled writers are
 excluded. Reports expose these assumptions; they do not establish that initialization occurred.
 
