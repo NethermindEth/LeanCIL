@@ -515,6 +515,10 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var receiverClass = classOwner ? $"some ({ObjectType(method.DeclaringType)})" : "none";
         var objectFields = classOwner ? layouts.Metadata.ClassFieldCount(method.DeclaringType) : 0;
         var objectBases = classOwner ? ObjectTypes.BaseList(method.DeclaringType) : "[]";
+        var objectStructs = classOwner && method.IsConstructor && !method.IsStatic
+            ? List(ObjectTypes.StructFields(method.DeclaringType, layouts.Metadata).Select(entry =>
+                $"({entry.Index}, {Type(entry.Type)}, {layouts.Metadata.Size(entry.Type)})"))
+            : "[]";
         var (parameters, returnType) = SignatureTypes(method);
         var locals = Locals(method);
         var handlers = Handlers(method);
@@ -524,7 +528,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             ownerParameters := {{List(ownerConstraints)}},
             ownerArgumentCount := {{MethodSpecialization.OwnerArguments(method).Count}},
             receiverClass := {{receiverClass}}, objectFieldCount := {{objectFields}},
-            objectBases := {{objectBases}},
+            objectBases := {{objectBases}}, objectStructFields := {{objectStructs}},
             hasThis := {{Bool(method.HasThis)}},
             explicitThis := {{Bool(method.ExplicitThis)}}, callingConvention := {{(byte)method.CallingConvention}},
             attributes := {{(uint)method.Attributes}}, implementation := {{(uint)method.ImplAttributes}},

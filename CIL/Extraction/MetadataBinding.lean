@@ -256,6 +256,55 @@ def MetadataEnv.chainFieldCount (env : MetadataEnv) : List (Nat × Nat) → Exce
     let some own := index.instanceTotal.find? token | throw (.missingRow token)
     .ok (own + (← env.chainFieldCount rest))
 
+/-- The model index and resolved type of each instance field among `count` consecutive `Field`
+    rows from `row`, of a class at `position` whose bases hold `inherited` fields. -/
+def MetadataEnv.ownFields (env : MetadataEnv) (index : MetadataIndex) (position inherited : Nat) :
+    Nat → Nat → Except MetadataError (List (Nat × ResolvedType))
+  | 0, _ => .ok []
+  | count + 1, row => do
+    let token ← checkedTokenOf Table.field row .rowOverflow
+    let field ← index.field token
+    let rest ← env.ownFields index position inherited count (row + 1)
+    if field.flags / 0x10 % 2 == 1 then return rest
+    let some before := index.instanceBefore.find? token | throw (.unresolvedMember token)
+    return (inherited + before, ← env.resolveBlob position token field.signature) :: rest
+
+/-- The model index and resolved type of each instance field of a class chain given owner first
+    and bases nearest first, in model index order: farthest base first. -/
+def MetadataEnv.chainFields (env : MetadataEnv) :
+    List (Nat × Nat) → Except MetadataError (List (Nat × ResolvedType))
+  | [] => .ok []
+  | (position, token) :: rest => do
+    let index ← env.slice position token
+    let (start, stop) ← index.fieldRange token
+    let own ← env.ownFields index position (← env.chainFieldCount rest) (stop - start) start
+    return (← env.chainFields rest) ++ own
+
+/-- Whether a class field of resolved type `type` gets storage of its own: a struct of the scope
+    `scope`, not a runtime primitive, whose non-generic layout the frame's table declares. -/
+def Frame.ownsStorage (frame : Frame) (scope : List Nat) : ResolvedType → Bool
+  | .named named =>
+    named.kind == .valueType && !named.fixedStorage && named.scope == scope &&
+      (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
+        bytesOf row.spelling == named.scope ++ [58, 58] ++ named.name &&
+        declarationMatches row.levels named.parts
+  | _ => false
+
+/-- Whether the frame's table declares a non-generic layout in `scope`, without which no field
+    of a class of that scope gets storage of its own. -/
+def Frame.declaresLayoutIn (frame : Frame) (scope : List Nat) : Bool :=
+  (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
+    (bytesOf row.spelling).take (scope.length + 2) == scope ++ [58, 58]
+
+/-- Whether `listed` names, in index order, exactly those of a class's instance `fields` that get
+    storage of their own, each by a type the frame admits for it. -/
+def Frame.structFieldsMatch (frame : Frame) (scope : List Nat)
+    (fields : List (Nat × ResolvedType)) (listed : List (Nat × TypeExpr × Nat)) : Bool :=
+  let structs := fields.filter fun (_, type) => frame.ownsStorage scope type
+  structs.length == listed.length &&
+    (structs.zip listed).all fun ((index, type), (expected, expr, _)) =>
+      index == expected && frame.admits type expr
+
 /-- The model index of an instance field: counting the fields of the bases of a class first,
     then the instance fields of the owner before the field. -/
 def MetadataEnv.instanceIndex (env : MetadataEnv) (position field : Nat) (classOwner : Bool) :
@@ -1201,12 +1250,20 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     let bases ← chain.mapM fun (position, token) => typeDefNamed env position resolveFuel token
     if method.objectFieldCount != (← env.chainFieldCount chain) + own then
       throw (.methodMismatch method.token)
+    -- A constructor lists exactly the fields `newobj` gives storage of their own.
+    if isConstructorRow row.flags name then
+      let fields ← if frame.declaresLayoutIn owner.scope then
+        env.chainFields ((0, ownerToken) :: chain) else pure []
+      if !frame.structFieldsMatch owner.scope fields method.objectStructFields then
+        throw (.methodMismatch method.token)
+    else if !method.objectStructFields.isEmpty then throw (.methodMismatch method.token)
     let names ← bases.mapM fun base => do
       let some name := ClassName.ofParts? base.parts | throw (.methodMismatch method.token)
       pure (base.scope, name)
     .ok { assembly := owner.assembly, owner := ownerName, bases := names,
           signature := selected }
-  else if method.objectFieldCount != 0 then throw (.methodMismatch method.token)
+  else if method.objectFieldCount != 0 || !method.objectStructFields.isEmpty then
+    throw (.methodMismatch method.token)
   else .ok { assembly := owner.assembly, owner := ownerName, signature := selected }
 
 end CIL.Extraction

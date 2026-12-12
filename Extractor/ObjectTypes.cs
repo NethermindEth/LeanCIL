@@ -184,7 +184,15 @@ internal static class ObjectTypes
     /// </summary>
     internal static bool StructField(TypeReference type, MetadataValidation.LayoutContext layouts) =>
         type is not TypeSpecification and not GenericParameter && type.IsValueType && !EnumTypes.IsEnum(type) &&
-        layouts.IsLayout(type) && !layouts.IsImported(type) && !MetadataValidation.IsByRefLike(type);
+        layouts.IsLayout(type) && !layouts.IsImported(type) && !MetadataValidation.IsByRefLike(type) &&
+        Sized(type, layouts);
+
+    // A struct holding a reference, or otherwise outside the layout model, has no storage of its own.
+    static bool Sized(TypeReference type, MetadataValidation.LayoutContext layouts)
+    {
+        try { return layouts.Size(type) > 0; }
+        catch (InvalidDataException) { return false; }
+    }
 
     /// <summary>
     /// A concrete class allocation includes its base classes, one slot per inherited or declared instance field, and
@@ -197,12 +205,15 @@ internal static class ObjectTypes
         if (owner.IsAbstract)
             throw new InvalidDataException("Unsupported construction of an abstract class: " + owner.FullName +
                 "\n  newobj of an abstract class fails at run time; only its derived classes have instances.");
-        var fields = Fields(owner);
-        var structs = fields.Select((field, index) => (field.FieldType, index))
-            .Where(entry => StructField(entry.FieldType, layouts))
-            .Select(entry => (entry.index, layouts.Size(entry.FieldType))).ToArray();
-        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], FieldSlot * fields.Length, structs);
+        var structs = StructFields(owner, layouts).Select(entry => (entry.Index, layouts.Size(entry.Type))).ToArray();
+        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], FieldSlot * Fields(owner).Length, structs);
     }
+
+    /// <summary>The model index and type of each instance field of a class that has storage of its own.</summary>
+    internal static (int Index, TypeReference Type)[] StructFields(TypeReference owner,
+        MetadataValidation.LayoutContext layouts) =>
+        [.. Fields(owner).Select((field, index) => (index, field.FieldType))
+            .Where(entry => StructField(entry.FieldType, layouts))];
 
     /// <summary>
     /// A castclass or isinst of an admitted class other than System.Object, which an instance's recorded lineage

@@ -118,6 +118,9 @@ structure RawMethod where
   objectFieldCount : Nat := 0
   /-- The admitted base classes of a class declaring type, nearest first. -/
   objectBases : List TypeExpr := []
+  /-- For a class constructor, the model index, type and layout size of each instance field
+      holding a struct with storage of its own, in index order. -/
+  objectStructFields : List (Nat × TypeExpr × Nat) := []
   /-- Each reachable static access has a descriptor at its instruction index. -/
   staticFields : List (Nat × StaticFieldSite) := []
   /-- The exception clauses of the body in instruction indices, nested clauses first. -/
@@ -545,18 +548,13 @@ def calleeMatchesSite (site : CallSite) (token : Nat) (callee : SpecializedMetho
   callee.closed.parameters == site.parameterTypes &&
   site.declaringType.headScope.any callee.assembly.identity.spelledAs
 
-/-- The struct-typed field entries of an `.object` link name instance fields below `count` in
-    strictly increasing index order. -/
-def structFieldsWithin (count : Nat) : List (Nat × Nat) → Bool
-  | [] => true
-  | (index, _) :: rest => index < count && rest.all (index < ·.1) && structFieldsWithin count rest
-
 /-- What a live `newobj` of `constructor` may be linked to. Its raw instruction is `newobj` (115)
     of a managed site naming `constructor`, and the linked method is the one the site names. A
     value-type constructor, whose owner is no object or class-headed atom and whose receiver is
     no object, is linked `.aggregate`; a class constructor taking its instance as object receiver
-    is linked `.object` with the class's bases, one slot per instance field, and its struct-typed
-    fields in index order. An interface-headed owner is refused. A dead site passes. -/
+    is linked `.object` with the class's bases, one slot per instance field, and the index and
+    size of each struct-typed field its metadata binds. An interface-headed owner is refused.
+    A dead site passes. -/
 def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw : RawInstruction)
     (live : Bool) (link : Option Link) (constructor : MethodRef) : Bool :=
   if !live then true else
@@ -579,7 +577,7 @@ def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw :
           | some callee => calleeMatchesSite site token callee && isClass &&
             callee.closed.objectReceiver && bases == callee.closed.objectBases &&
             size == objectFieldOffset callee.closed.objectFieldCount &&
-            structFieldsWithin callee.closed.objectFieldCount fields
+            fields == callee.closed.objectStructFields.map fun (index, _, size) => (index, size)
           | none => false
         | _ => false
       | .external _ => false

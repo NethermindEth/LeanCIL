@@ -348,6 +348,8 @@ def normRawMethod (localScopes : List String) (staticIds : List Nat) (programLen
     receiverClass := raw.receiverClass.map fun _ => .void
     objectFieldCount := raw.objectFieldCount
     objectBases := raw.objectBases.map (normTypeExpr localScopes)
+    objectStructFields := raw.objectStructFields.map fun (index, type, size) =>
+      (index, normTypeExpr localScopes type, size)
     staticFields := raw.staticFields.map fun (pc, site) =>
       (pc, { site with descriptor := normStaticDescriptor localScopes staticIds site.descriptor })
     handlers := raw.handlers.map (normHandler localScopes) }

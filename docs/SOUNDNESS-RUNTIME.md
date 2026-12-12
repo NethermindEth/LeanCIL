@@ -542,13 +542,16 @@ Each access checks that the slot holds offset 0 of a live heap allocation whose 
 struct's (`fieldStorage`); anything else, such as a null slot, is an ill-typed state. Lean
 resolves the field's struct and its size from the method's checked layout environment
 (`LayoutEnvironment.classSlot`), and rechecks `ldflda` on a class owner only for a field typed as
-a struct. The `.object` link of a construction lists each struct-typed field by index with the
-struct's size; Lean checks that the indices are increasing and below the class's field count
-(`validateConstructionWith`), but not yet that they are exactly the class's struct-typed fields.
-A list the extractor got wrong leaves a field unallocated or the wrong size, which every access
-faults on, or allocates storage for a field of another type, which only a value-array field
-could then read. A caller-supplied instance's struct-typed field is assumed to hold the origin of
-an allocation of the struct's size whose bytes are the field's in the CLR instance.
+a struct. Which fields get storage is bound to metadata: a class constructor's definition lists
+each such field by model index and struct (`RawMethod.objectStructFields`), and Lean resolves the
+signature of every instance field of the class and its bases and requires the list to be exactly
+the fields holding a struct of the class's own assembly whose non-generic layout the extraction
+declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the constructor checks
+each listed size against the struct's computed layout, and the `.object` link of every
+construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
+A struct field of another assembly, or one without a declared layout, gets no storage, so any
+access to it faults. A caller-supplied instance's struct-typed field is assumed to hold the
+origin of an allocation of the struct's size whose bytes are the field's in the CLR instance.
 
 The extractor admits these fields in [ClassStructFields](../Examples/Assembly/ClassStructFields.cs).
 Generic structs, structs from imported layouts and inline arrays are not admitted as class fields.
