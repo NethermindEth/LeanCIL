@@ -128,21 +128,26 @@ internal static class ObjectTypes
         !Is(type);
 
     /// <summary>
-    /// The checked operation for <c>ldfld</c> or <c>stfld</c> of an integer, class-typed, class-array or
-    /// value-array field of a class instance, at the model offset of its slot. A class-typed field, admitted or
-    /// opaque, or a field holding an array of a class holds an object reference in its slot, never in bytes; a
-    /// value-array field holds the origin of a whole array of its element type there, a struct element taking its
-    /// width from the target architecture in <paramref name="layouts"/>.
+    /// The checked operation for <c>ldfld</c> or <c>stfld</c> of an integer, class-typed, class-array, value-array
+    /// or struct-typed field of a class instance, at the model offset of its slot, and for <c>ldflda</c> of a
+    /// struct-typed one. A class-typed field, admitted or opaque, or a field holding an array of a class holds an
+    /// object reference in its slot, never in bytes; a value-array field holds the origin of a whole array of its
+    /// element type there, a struct element taking its width from the target architecture in
+    /// <paramref name="layouts"/>; a struct-typed field holds the start of its own allocation of the struct's size.
     /// </summary>
     internal static ClassViews.FieldOperation FieldOperation(FieldReference field, FieldDefinition resolved,
         bool store, bool address, MetadataValidation.LayoutContext layouts)
     {
         var owner = field.DeclaringType;
         Validate(owner);
+        var type = resolved.FieldType;
+        if (StructField(type, layouts))
+            return new(store, GenericEvidence.ObjectType(owner), FieldSlot * layouts.ClassFieldIndex(owner, resolved),
+                ClassViews.FieldKind.Aggregate, layouts.Size(type), false, null);
         if (address)
             throw new InvalidDataException("Unsupported field address on a class instance: " + field.FullName +
-                "\n  Class field offsets are chosen by the model, so no address may observe them.");
-        var type = resolved.FieldType;
+                "\n  Only a struct-typed field has storage of its own; the model chooses the offsets of other " +
+                "class fields, so no address may observe them.");
         var holdsReference = !type.IsValueType && type is not PointerType and not FunctionPointerType;
         var valueArray = Arrays.Of(type, layouts.Architecture);
         if (holdsReference && !Is(type) && !Opaque(type) && !ReferenceArrays.Is(type) && valueArray is null)
@@ -174,16 +179,29 @@ internal static class ObjectTypes
         LeanText.ClassList(Bases(type).Select(GenericEvidence.ObjectType));
 
     /// <summary>
-    /// A concrete class allocation includes its base classes and one slot per inherited or declared instance field.
+    /// A field type that gets its own zeroed allocation in a class instance: a non-generic, reference-free struct
+    /// of this extraction's layouts that is not byref-like.
     /// </summary>
-    internal static (string[] Bases, int Size) AllocationOf(MethodDefinition constructor)
+    internal static bool StructField(TypeReference type, MetadataValidation.LayoutContext layouts) =>
+        type is not TypeSpecification and not GenericParameter && type.IsValueType && !EnumTypes.IsEnum(type) &&
+        layouts.IsLayout(type) && !layouts.IsImported(type) && !MetadataValidation.IsByRefLike(type);
+
+    /// <summary>
+    /// A concrete class allocation includes its base classes, one slot per inherited or declared instance field, and
+    /// the model index and struct size of each struct-typed field, which gets an allocation of its own.
+    /// </summary>
+    internal static (string[] Bases, int Size, (int Index, int Size)[] Structs) AllocationOf(
+        MethodDefinition constructor, MetadataValidation.LayoutContext layouts)
     {
         var owner = Validate(constructor.DeclaringType);
         if (owner.IsAbstract)
             throw new InvalidDataException("Unsupported construction of an abstract class: " + owner.FullName +
                 "\n  newobj of an abstract class fails at run time; only its derived classes have instances.");
-        var size = FieldSlot * Fields(owner).Length;
-        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], size);
+        var fields = Fields(owner);
+        var structs = fields.Select((field, index) => (field.FieldType, index))
+            .Where(entry => StructField(entry.FieldType, layouts))
+            .Select(entry => (entry.index, layouts.Size(entry.FieldType))).ToArray();
+        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], FieldSlot * fields.Length, structs);
     }
 
     /// <summary>

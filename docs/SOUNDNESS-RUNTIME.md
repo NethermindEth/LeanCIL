@@ -363,8 +363,9 @@ reference its raw operand names, and its step resolves the slot from the field's
 (`Method.fieldShape`); that the raw index counts the fields of the declaring class's bases first
 is metadata the extractor decodes. The model's layout needs no correspondence with CoreCLR's
 layout because code cannot observe it: the extractor refuses a method with `ldflda` on a class
-field at admission, a hand-written body holding one faults as `unsupported` when stepped, and
-object references have no integer form. Each access checks that the field's
+field at admission, except a [struct-typed field](#struct-typed-class-fields), whose address is
+the start of an allocation of its own; a hand-written body holding one faults as `unsupported`
+when stepped, and object references have no integer form. Each access checks that the field's
 declaring class is in the allocation's lineage, so a field of a base class is reached on every
 derived instance and a field of an unrelated class on none, and a null receiver throws
 `NullReferenceException`, as `ldfld` and `stfld` do; a null byref keeps its distinct
@@ -388,6 +389,8 @@ linked `.aggregate`, that the link's bases are those the constructor's raw metho
 class, inherited fields included. `newobj` of an abstract class is rejected by name, as the runtime rejects it. A derived
 constructor's chained call to its base's constructor is an ordinary instance `call` with the new
 instance as receiver ([DerivedObject](../Examples/Proofs/DerivedObject.lean)).
+The link also lists, by field index, the size of each struct-typed field, which `newobj` gives an
+allocation of its own ([struct-typed class fields](#struct-typed-class-fields)).
 Inside an admitted constructor, `call System.Object::.ctor()` with the exact `System.Runtime`
 scope stays a call with no link, and its runtime model only consumes the receiver: the runtime's
 constructor has no effect on an instance. The model entry matches that exact method reference, so
@@ -503,7 +506,7 @@ against a pinned catalog class that is no interface
 
 Interface, generic, explicit-layout and finalizable classes, classes deriving from a class that is
 not admitted, `newobj` of an abstract class, byrefs to class
-instances, field addresses on class instances, element addresses and typed element accesses
+instances, field addresses on class instances other than of struct-typed fields, element addresses and typed element accesses
 on arrays of class references, class fields of multi-dimensional array, generic parameter,
 modified or non-integer value types,
 interface calls, virtual calls whose hierarchy the table cannot close or resolve, type tests
@@ -520,6 +523,35 @@ Object identity, runtime type and field positions are allocation metadata, which
 never change, so distinct object references are distinct allocations and their fields never
 share a byte; [object framing](PROOFS-CONTRACTS.md#frame-class-instances) states this for
 proofs.
+
+## Struct-typed class fields
+
+A class field typed as a non-generic, reference-free struct that is not byref-like has storage of
+its own: `newobj` gives each such field, after the instance (`allocateStructFields`), a fresh live
+heap allocation exactly as long as the struct's checked layout, zeroed, with authority over all
+of it and its end as a sentinel, charged to any heap budget like the instance. The field's slot
+holds the origin of that allocation, as a [value-array field](#value-array-fields) holds its
+array's. `ldfld` copies the struct's bytes out of the allocation and `stfld` overwrites them, as
+for a struct field reached through a reference. `ldflda` gives a writable reference to offset 0
+of the allocation, so reading or writing through it, a span over it or `Unsafe.Add` from it are
+bounded by the field: past the struct's last byte faults on the field's own allocation rather
+than reaching the instance's next field. Since the address names the field's allocation and not
+the instance's, `Unsafe.ByteOffset` between fields never exposes the model's field offsets.
+
+Each access checks that the slot holds offset 0 of a live heap allocation whose size is the
+struct's (`fieldStorage`); anything else, such as a null slot, is an ill-typed state. Lean
+resolves the field's struct and its size from the method's checked layout environment
+(`LayoutEnvironment.classSlot`), and rechecks `ldflda` on a class owner only for a field typed as
+a struct. The `.object` link of a construction lists each struct-typed field by index with the
+struct's size; Lean checks that the indices are increasing and below the class's field count
+(`validateConstructionWith`), but not yet that they are exactly the class's struct-typed fields.
+A list the extractor got wrong leaves a field unallocated or the wrong size, which every access
+faults on, or allocates storage for a field of another type, which only a value-array field
+could then read. A caller-supplied instance's struct-typed field is assumed to hold the origin of
+an allocation of the struct's size whose bytes are the field's in the CLR instance.
+
+The extractor admits these fields in [ClassStructFields](../Examples/Assembly/ClassStructFields.cs).
+Generic structs, structs from imported layouts and inline arrays are not admitted as class fields.
 
 ## Arrays of class references
 

@@ -153,7 +153,7 @@ theorem allocation_over_budget :
 private def creator : CIL.Method :=
   { returnsValue := true, locals := [],
     code := [.newobj { CIL.Extraction.MethodRef.arity 0 with owner := account.identity }, .ret],
-    links := [(0, .object 1 [] 8)] }
+    links := [(0, .object 1 [] 8 [])] }
 private def constructor : CIL.Method :=
   { returnsValue := false, locals := [], code := [.ret] }
 
@@ -250,7 +250,7 @@ private def slot : Extraction.MethodRef := .arity 0
 @[cil_code] def creating : CIL.Method :=
   { returnsValue := true, locals := [],
     code := [.newobj { CIL.Extraction.MethodRef.arity 0 with owner := account.identity }, .ret],
-    links := [(0, .object 4 [] 8)] }
+    links := [(0, .object 4 [] 8 [])] }
 /-- A constructor or instance method that does nothing. -/
 @[cil_code] def doingNothing : CIL.Method :=
   { returnsValue := false, locals := [], code := [.ret] }

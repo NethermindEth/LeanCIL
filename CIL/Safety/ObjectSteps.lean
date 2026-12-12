@@ -75,8 +75,9 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
 
 /-- `newobj` checks its constructor's arguments for unspecified bits and then builds what the
     link at its pc states: a zeroed value-type temporary owned by the frame and passed by address,
-    or an instance of the constructor's class with the link's bases, passed as the receiver and
-    left under the rest of the stack. An unlinked constructor runs its runtime model. -/
+    or an instance of the constructor's class with the link's bases and struct field storage,
+    passed as the receiver and left under the rest of the stack. An unlinked constructor runs its
+    runtime model. -/
 @[cil_step] theorem step_newobj_eq (constructor : CIL.Extraction.MethodRef)
     (stack : List Value) :
     step body (.newobj constructor) pc args frame stack memory =
@@ -95,12 +96,13 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
               (stack.drop constructor.parameters.length)
               { frame with owned := temporary.allocation :: frame.owned } temporary
               (.aggregate size) stored
-        | some (.object callee bases size) =>
+        | some (.object callee bases size fields) =>
           if stack.length < constructor.parameters.length then .error .invalidState
           else do
             let arguments ←
               (stack.take constructor.parameters.length).reverse.mapM (callArgument frame memory)
             let (object, allocated) ← allocateObject memory ⟨constructor.owner, bases⟩ size
+            let allocated ← allocateStructFields object fields allocated
             return FrameAction.call callee (.object (.address object) :: arguments)
               (.object (.address object) :: stack.drop constructor.parameters.length) allocated
         | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj constructor)
@@ -110,6 +112,12 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
   rfl
 
 #print axioms step_newobj_eq
+
+/-- An instance with no struct-typed fields needs no field storage. -/
+@[simp, cil_step, cil_checked] theorem allocateStructFields_nil (object : Reference) :
+    allocateStructFields object [] memory = .ok memory := rfl
+
+#print axioms allocateStructFields_nil
 
 /-- The call a receiver-checked `callvirt` makes with checked `arguments`, receiver first: a null
     receiver throws `NullReferenceException`, and a receiver that is no object reference is
@@ -663,15 +671,32 @@ theorem step_stfld_array_eq (field : CIL.Extraction.FieldRef) (offset : Nat)
   dsimp only
   cases storeArraySlot memory address view element <;> rfl
 
-/-- `ldflda` of a class field faults: the model gives no address into an object. -/
+/-- `ldflda` of a class field that is not struct-typed faults: the model gives no address into
+    an object. -/
 theorem step_ldflda_class_eq (field : CIL.Extraction.FieldRef) (offset : Nat)
     (slot : CIL.ClassSlot) (shape : body.fieldShape field = .classSlot offset slot)
+    (unaddressed : (slot matches .aggregate _) = false)
     (reference : ManagedReference) (rest : List Value) :
     step body (.ldflda field) pc args frame (.object reference :: rest) memory =
       .error (.unsupported "Class field address") := by
+  cases slot with
+  | aggregate size => simp at unaddressed
+  | _ =>
+    simp only [step_ldflda_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+      fieldReference, shape]
+    rfl
+
+/-- `ldflda` of a struct-typed class field pushes the start of the field's own allocation. -/
+theorem step_ldflda_struct_class_eq (field : CIL.Extraction.FieldRef) (offset size : Nat)
+    (shape : body.fieldShape field = .classSlot offset (.aggregate size))
+    (reference : ManagedReference) (rest : List Value) :
+    step body (.ldflda field) pc args frame (.object reference :: rest) memory = do
+      let (memory, stack) ←
+        classStructAddress field.owner offset size (.object reference :: rest) memory
+      return .next (pc + 1) stack frame memory := by
   simp only [step_ldflda_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
     fieldReference, shape]
-  rfl
+  all_goals rfl
 
 /-- `ldfld` of a class field whose slot holds a 1-byte integer, as `step_ldfld_word_eq` states
     it. -/
@@ -976,8 +1001,9 @@ simproc [cil_step] reduceFieldStore (step _ (.stfld _) _ _ _ _ _) := fun express
   | none => equationStep generic
 
 open Lean Meta in
-/-- A struct field address steps at its checked offset, and a class field
-    address to its fault, as `fieldShapeIn` finds the shape. An address whose shape stays
+/-- A struct field address steps at its checked offset, a struct-typed class field address to
+    its own allocation, and any other class field address to its fault, as `fieldShapeIn` finds
+    the shape. An address whose shape stays
     unknown steps to `fieldReference`. -/
 simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expression => do
   let_expr CIL.Safety.step body operation pc args frame stack memory := expression
@@ -1010,8 +1036,16 @@ simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expr
   let_expr CIL.FieldShape.classSlot offset slot := shape | equationStep generic
   let_expr List.cons _ receiver rest := stack | equationStep generic
   let_expr Value.object reference := receiver | equationStep generic
-  equationStep (mkAppN (mkConst ``step_ldflda_class_eq)
-    (leading ++ #[offset, slot, proof, reference, rest]))
+  match (← whnfR slot).getAppFnArgs with
+  | (``CIL.ClassSlot.aggregate, #[size]) =>
+    equationStep (mkAppN (mkConst ``step_ldflda_struct_class_eq)
+      (leading ++ #[offset, size, proof, reference, rest]))
+  | (``CIL.ClassSlot.word, _) | (``CIL.ClassSlot.reference, _) | (``CIL.ClassSlot.array, _) =>
+    -- The slot's constructor is known, so the kernel reduces the `matches` premise to `false`.
+    let unaddressed ← mkEqRefl (mkConst ``Bool.false)
+    equationStep (mkAppN (mkConst ``step_ldflda_class_eq)
+      (leading ++ #[offset, slot, proof, unaddressed, reference, rest]))
+  | _ => equationStep generic
 
 #print axioms step_ceq_object_eq
 #print axioms step_beq_object_eq
@@ -1044,6 +1078,7 @@ simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expr
 #print axioms step_ldfld_array_eq
 #print axioms step_stfld_array_eq
 #print axioms step_ldflda_class_eq
+#print axioms step_ldflda_struct_class_eq
 #print axioms step_ldfld_word_1_eq
 #print axioms step_ldfld_word_2_eq
 #print axioms step_ldfld_word_4_eq

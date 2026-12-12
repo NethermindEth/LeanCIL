@@ -407,7 +407,7 @@ private def constructionFits (live : Bool) (link : Option CIL.Link) : Bool :=
 -- so a forged link cannot make the construction enter a callee body.
 example : callModelled body (.newobj, spanReference) ∧ constructionFits true none ∧
     constructionFits false none := by decide +kernel
-example : [CIL.Link.aggregate 0 8, .object 0 [] 8, .direct 0].all fun link =>
+example : [CIL.Link.aggregate 0 8, .object 0 [] 8 [], .direct 0].all fun link =>
     !constructionFits true (some link) && !constructionFits false (some link) := by decide +kernel
 
 -- `pop` stands for no model, so a model site does not emit it, and no call site of any opcode

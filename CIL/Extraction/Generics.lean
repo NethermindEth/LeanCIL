@@ -545,12 +545,18 @@ def calleeMatchesSite (site : CallSite) (token : Nat) (callee : SpecializedMetho
   callee.closed.parameters == site.parameterTypes &&
   site.declaringType.headScope.any callee.assembly.identity.spelledAs
 
+/-- The struct-typed field entries of an `.object` link name instance fields below `count` in
+    strictly increasing index order. -/
+def structFieldsWithin (count : Nat) : List (Nat × Nat) → Bool
+  | [] => true
+  | (index, _) :: rest => index < count && rest.all (index < ·.1) && structFieldsWithin count rest
+
 /-- What a live `newobj` of `constructor` may be linked to. Its raw instruction is `newobj` (115)
     of a managed site naming `constructor`, and the linked method is the one the site names. A
     value-type constructor, whose owner is no object or class-headed atom and whose receiver is
     no object, is linked `.aggregate`; a class constructor taking its instance as object receiver
-    is linked `.object` with the class's bases and one slot per instance field. An
-    interface-headed owner is refused. A dead site passes. -/
+    is linked `.object` with the class's bases, one slot per instance field, and its struct-typed
+    fields in index order. An interface-headed owner is refused. A dead site passes. -/
 def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw : RawInstruction)
     (live : Bool) (link : Option Link) (constructor : MethodRef) : Bool :=
   if !live then true else
@@ -569,10 +575,11 @@ def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw :
           | some callee => calleeMatchesSite site token callee && !isClass &&
             !callee.closed.objectReceiver
           | none => false
-        | .object index bases size => match methods index with
+        | .object index bases size fields => match methods index with
           | some callee => calleeMatchesSite site token callee && isClass &&
             callee.closed.objectReceiver && bases == callee.closed.objectBases &&
-            size == objectFieldOffset callee.closed.objectFieldCount
+            size == objectFieldOffset callee.closed.objectFieldCount &&
+            structFieldsWithin callee.closed.objectFieldCount fields
           | none => false
         | _ => false
       | .external _ => false

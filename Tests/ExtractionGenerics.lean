@@ -167,7 +167,7 @@ def newPair : RawInstruction := ⟨0, 115, .call pairConstruction⟩
 -- bases and one slot per field; a struct construction is linked `.aggregate` to its method. A
 -- dead site passes unlinked.
 theorem constructions_linked :
-    validateConstructionWith constructors newTally true (some (.object 0 [counter] 16))
+    validateConstructionWith constructors newTally true (some (.object 0 [counter] 16 []))
       construction.method ∧
     validateConstructionWith constructors newPair true (some (.aggregate 1 16))
       pairConstruction.method ∧
@@ -178,25 +178,25 @@ theorem constructions_linked :
 -- Forged links: another size, other bases, a constructor of the other kind, another method, no
 -- link, a constructor the site does not name, or a call opcode.
 theorem forged_constructions_rejected :
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 8))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 8 []))
       construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 24))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 24 []))
       construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [] 16 []))
       construction.method ∧
     ¬ validateConstructionWith constructors newTally true
-      (some (.object 0 [counter, tally] 16)) construction.method ∧
+      (some (.object 0 [counter, tally] 16 [])) construction.method ∧
     ¬ validateConstructionWith constructors newTally true (some (.aggregate 0 16))
       construction.method ∧
-    ¬ validateConstructionWith constructors newPair true (some (.object 1 [] 0))
+    ¬ validateConstructionWith constructors newPair true (some (.object 1 [] 0 []))
       pairConstruction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 1 [counter] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 1 [counter] 16 []))
       construction.method ∧
     ¬ validateConstructionWith constructors newTally true none construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 16 []))
       pairConstruction.method ∧
     ¬ validateConstructionWith constructors ⟨0, 40, .call construction⟩ true
-      (some (.object 0 [counter] 16)) construction.method := by
+      (some (.object 0 [counter] 16 [])) construction.method := by
   decide +kernel
 #print axioms forged_constructions_rejected
 
