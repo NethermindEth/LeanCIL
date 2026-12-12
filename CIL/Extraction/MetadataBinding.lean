@@ -490,14 +490,16 @@ def MetadataEnv.methodDefinition (env : MetadataEnv) (token : Nat) (owner : Name
     throw (.unresolvedMember token)
   .ok (some (position, definition))
 
-/-- Only a missing external TypeRef at the declaring position can name an opaque owner. -/
+/-- Only an external TypeRef at the declaring position with no platform definition, or one the
+    table states as an interface, can name an opaque owner. -/
 private def MetadataEnv.callOwner (env : MetadataEnv) (token : Nat) (linked : Bool) :
     Except MetadataError ResolvedType := do
   if !linked then return <- { env with publishedLayouts := #[] }.resolveToken 0 token
   if metadataTableOf token != Table.typeRef then throw (.unresolvedMember token)
   let (assembly, name, parts) <- typeRefQualified env 0 resolveFuel token
   if env.identities.contains assembly || env.pinned.contains assembly.name ||
-      (env.platform.kindOf assembly parts).isSome then throw (.unresolvedMember token)
+      !(env.platform.kindOf assembly parts).all (· == .interfaceType) then
+    throw (.unresolvedMember token)
   return .named { scope := assembly.spelling, name, parts, kind := .importedOwner, pinned := false,
                   assembly := some assembly }
 
@@ -860,7 +862,8 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
   match slot, call.target with
     | some binding, .external identity => do
       if binding.hasThis != binding.interfaceDispatch || binding.identity != identity ||
-          !importSignatureMatches binding call ||
+          !(if binding.interfaceDispatch then interfaceSignatureMatches call
+            else importSignatureMatches binding call) ||
           binding.parameterCount != call.parameterCount || binding.returnsValue != call.returnsValue then
         throw (.operandMismatch token)
       env.importMethodSite token frame identity binding.interfaceDispatch
