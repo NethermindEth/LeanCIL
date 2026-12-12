@@ -88,6 +88,7 @@ System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector256::E
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector256::get_IsHardwareAccelerated()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector256`1::op_Equality(System.Runtime.Intrinsics.Vector256`1<T>,System.Runtime.Intrinsics.Vector256`1<T>)
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector512::EqualsAll(System.Runtime.Intrinsics.Vector512`1<T>,System.Runtime.Intrinsics.Vector512`1<T>)
+System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector512::get_IsHardwareAccelerated()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Vector512`1::op_Equality(System.Runtime.Intrinsics.Vector512`1<T>,System.Runtime.Intrinsics.Vector512`1<T>)
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.Aes/X64::get_IsSupported()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.X86.Aes::get_IsSupported()

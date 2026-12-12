@@ -17,8 +17,9 @@ AVX-512 VBMI is its own group, which requires AVX-512 and lies outside x86-64-v4
 AES is its own group on each architecture, requiring only X86Base or ArmBase; no x86-64 level
 includes it.
 ARM64 enables ArmBase and AdvSimd together. Vector128 acceleration follows the
-baseline SIMD group; Vector256 acceleration requires AVX2 but may be disabled
-independently by the preferred vector width.
+baseline SIMD group; Vector256 acceleration requires AVX2 and Vector512 acceleration AVX-512,
+but either may be disabled independently by the preferred vector width, which the runtime lowers
+to 256 bits on some AVX-512 CPUs.
 Pinned runtime sources, measured x64/ARM64 versions, and profile selection:
 docs/RUNTIME-PROFILES.md
 https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/codeman.cpp
@@ -33,7 +34,7 @@ namespace CIL
 inductive Feature where
   | advSimd | sse2 | ssse3 | sse42 | avx | avx2 | avx512F | avx512FVL | bmi1
   | sse41 | avx512DQ | avx512DQVL | bmi2 | armBase64 | vector256Accelerated
-  | x86Base64 | vector128Accelerated | avx512Vbmi | aes | armAes
+  | x86Base64 | vector128Accelerated | avx512Vbmi | aes | armAes | vector512Accelerated
   deriving DecidableEq, Repr
 
 /-- The target instruction set; `scalar` is a profile with no ISA-specific capability. -/
@@ -67,6 +68,7 @@ structure FeatureProfile where
   avx512Vbmi : Bool := false
   aes : Bool := false
   armAes : Bool := false
+  vector512Accelerated : Bool := false
   deriving DecidableEq, Repr
 
 /-- The profile with every capability off, so only portable code paths run. -/
@@ -94,6 +96,7 @@ def FeatureProfile.evaluate (p : FeatureProfile) : Feature → Bool
   | .avx512Vbmi => p.avx512Vbmi
   | .aes => p.aes
   | .armAes => p.armAes
+  | .vector512Accelerated => p.vector512Accelerated
 
 -- One equation per `Feature`: a known feature test reduces to the profile field a caller's
 -- fact names, and a symbolic `evaluate id` stays folded so a fact about it still applies.
@@ -125,7 +128,8 @@ def FeatureProfile.Valid (p : FeatureProfile) : Prop :=
   p.avx2 = p.bmi1 ∧ p.avx2 = p.bmi2 ∧
   p.avx512F = p.avx512FVL ∧ p.avx512F = p.avx512DQ ∧ p.avx512F = p.avx512DQVL ∧
   p.advSimd = p.armBase64 ∧ p.vector128Accelerated = (p.sse2 || p.advSimd) ∧
-  (p.vector256Accelerated = true → p.avx2 = true)
+  (p.vector256Accelerated = true → p.avx2 = true) ∧
+  (p.vector512Accelerated = true → p.avx512F = true)
 
 instance (p : FeatureProfile) : Decidable p.Valid := inferInstanceAs (Decidable (_ ∧ _))
 
@@ -162,7 +166,8 @@ theorem FeatureProfile.valid_iff_prerequisites (p : FeatureProfile) : p.Valid �
     p.avx2 = p.bmi1 ∧ p.avx2 = p.bmi2 ∧
     p.avx512F = p.avx512FVL ∧ p.avx512F = p.avx512DQ ∧ p.avx512F = p.avx512DQVL ∧
     p.advSimd = p.armBase64 ∧ p.vector128Accelerated = (p.sse2 || p.advSimd) ∧
-    (p.vector256Accelerated = true → p.avx2 = true) := by
+    (p.vector256Accelerated = true → p.avx2 = true) ∧
+    (p.vector512Accelerated = true → p.avx512F = true) := by
   unfold FeatureProfile.Valid
   cases p
   simp only

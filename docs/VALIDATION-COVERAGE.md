@@ -72,6 +72,7 @@ modified output files.
 | `Avx512Vbmi.VL` | Agrees with `Avx512Vbmi`: both are false under the built-in profiles and true under a custom v4 profile declaring VBMI, where the unmodeled VBMI body blocks extraction. `Avx512Vbmi2.VL` stays unclassified, and observations that omit or split `avx512VbmiVL` are rejected. |
 | x86 `Aes` and `Aes.X64` | Read `aes`. |
 | ARM64 `Aes` and `Aes.Arm64` | Read `armAes`. |
+| `Vector512.IsHardwareAccelerated` | Reads `vector512Accelerated`: false under every built-in profile, scalar included, and true only under a custom v4 profile declaring it. Profiles that declare it without AVX-512 are rejected. |
 
 All four AES getters are false under the built-in profiles, and each architecture's pair is true
 only under a custom profile declaring its flag. `Pclmulqdq` stays unclassified, and observations
