@@ -377,7 +377,9 @@ The package must meet these requirements:
   `lake-manifest.json` (run `lake update`). `lakefile.toml` and `lakefile.lean` are both
   supported.
 - Its dependencies are resolved git packages pinned to full revisions, in the standard
-  `.lake/packages` directory.
+  `.lake/packages` directory. That directory may be a link to one shared by several packages
+  (for example `ln -s ../../.lake/packages .lake/packages`); each dependency must lie inside
+  the directory it links to.
 - Its CIL sources match the verifier's bundled framework, allowing LF/CRLF differences. A
   mismatch fails and names the revision to pin; [`leancil --version`](CLI.md#version) prints
   the `[[require]]` block that pins it.
