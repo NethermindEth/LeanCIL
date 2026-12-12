@@ -11,6 +11,7 @@ internal static partial class StaticValues
     {
         readonly Dictionary<MethodDefinition, ConstructorIndex> constructors = new();
         readonly Dictionary<MethodDefinition, FieldUses> addresses = new();
+        readonly Dictionary<MethodDefinition, FieldUses> loads = new();
         readonly Dictionary<MethodDefinition, MethodDefinition?> initializerStatics = new();
         readonly Dictionary<string, MethodSpecialization> specializations = new(StringComparer.Ordinal);
         FieldUses? stores;
@@ -56,6 +57,14 @@ internal static partial class StaticValues
         {
             if (!addresses.TryGetValue(constructor, out var uses))
                 addresses.Add(constructor, uses = FieldUses.Scan(Closure(constructor, module), Code.Ldsflda));
+            return uses.First(field);
+        }
+
+        // An initializer that loads an array field can write its elements after the recognized store.
+        internal MethodDefinition? LoadedDuringInitialization(FieldDefinition field, MethodDefinition constructor)
+        {
+            if (!loads.TryGetValue(constructor, out var uses))
+                loads.Add(constructor, uses = FieldUses.Scan(Closure(constructor, module), Code.Ldsfld));
             return uses.First(field);
         }
     }

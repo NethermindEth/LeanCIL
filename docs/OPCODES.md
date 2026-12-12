@@ -640,6 +640,17 @@ stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is re
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
 
+#### Readonly primitive arrays
+
+A `static readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted
+when its static constructor stores `new T[n]` for a constant `n`, optionally filled by
+`RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
+elements, and does not otherwise load the field. Its static site has `array := some element`, no
+initializer, and the bytes of every element. `ldsfld` pushes an array view of the field's
+immutable storage, allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored
+elements; `stelem` through it faults. `ldsflda` of an array field is rejected. The report names
+each such field with the assumption that its elements keep their initial values.
+
 ## Runtime calls and SIMD
 
 Hardware intrinsics keep their CIL `call`. The runtime model table selects the operation and

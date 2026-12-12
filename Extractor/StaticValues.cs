@@ -9,11 +9,14 @@ namespace Nethermind.LeanCIL;
 // Readonly fields have one unconditional store, from a literal, M(constants) or new T(constants).
 // Lean rechecks stored bytes; recognizing the constructor store remains trusted.
 // A scalar whose stored value cannot be computed is opaque: proofs read it from the caller's memory.
+// A primitive array field stores a new array, zeroed or filled from constants; its elements are its bytes.
 internal static partial class StaticValues
 {
     // Opaque values carry zero bytes that give only the width; no initializer is extracted.
+    // An array value names its element's Lean term and carries every element's bytes.
     internal sealed record Value(FieldDefinition Field, MethodDefinition? Initializer, string[] Arguments,
-        byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false);
+        byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false,
+        string? ArrayElement = null);
 
     // BitConverter.IsLittleEndian is a profile constant, never a module static value.
     internal static bool IsLoad(Instruction instruction) => instruction.OpCode.Code == Code.Ldsfld &&
@@ -27,9 +30,14 @@ internal static partial class StaticValues
             EnumTypes.Storage(field.FieldType).FullName is "System.SByte" or "System.Int16";
 
     static int Width(FieldDefinition field, string architecture) =>
+        ArrayElementOf(field) is { } element ? element.Width :
         MetadataValidation.IsAggregate(field.FieldType, field.Module)
             ? MetadataValidation.Layout(field.FieldType, field.Module, architecture)
             : MetadataValidation.PrimitiveWidth(field.FieldType);
+
+    /// <summary>The element of a field typed as a one-dimensional array of an integer, Boolean or Char.</summary>
+    internal static Arrays.Element? ArrayElementOf(FieldDefinition field) =>
+        field.FieldType is ArrayType { IsVector: true } array ? Arrays.Primitive(array.ElementType) : null;
 
     static string LeanWord(Word word) => word.Width == 8
         ? $".i64 {word.Bits.ToString(CultureInfo.InvariantCulture)}"
@@ -73,8 +81,9 @@ internal static partial class StaticValues
             field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
-            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly static readonly integer, enum or reference-free struct fields are loaded.");
-        RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly " +
+                "static readonly integer, enum, reference-free struct or primitive array fields are loaded.");
+        if (ArrayElementOf(field) is null) RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
         _ = Width(field, architecture);
         return field;
     }
@@ -101,6 +110,8 @@ internal static partial class StaticValues
             throw Unsupported(field, $"It is also stored outside its static constructor, in {writer.FullName}.");
         if (context.AddressTaken(field, constructor) is { } addressMethod)
             throw Unsupported(field, $"Its address is taken during initialization, in {addressMethod.FullName}.");
+        if (ArrayElementOf(field) is { } element)
+            return ComputedArray(field, element, context, constructor, code, store);
         try
         {
             return Computed(field, module, architecture, context, constructorIndex, code, store);

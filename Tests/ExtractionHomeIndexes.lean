@@ -68,7 +68,7 @@ def loaded : FieldRef :=
   { owner := .void, index := 0, type := .primitive .byte, name := name!"Value" }
 
 /-- A one-byte unsigned static field descriptor of `loaded`. -/
-def descriptor : StaticDescriptor := ⟨0, loaded, [0], none, some false, 1, false⟩
+def descriptor : StaticDescriptor := ⟨0, loaded, [0], none, some false, 1, false, none⟩
 
 /-- An emitted scalar load with caller-provided static metadata. -/
 def body (sites : List (Nat × StaticDescriptor)) : Method := {

@@ -324,6 +324,15 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
 caller's binding.
+
+A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
+when its static constructor stores a new array of constant length, zeroed or filled from field
+data by `RuntimeHelpers.InitializeArray` or by constant element stores, and does not otherwise
+load the field. The descriptor carries every element's bytes; recognizing the constructor's array
+is trusted, and `StaticValuesValid` checks only the element type against the field type and the
+byte count against the element width. A load pushes a view of the field's immutable storage, so
+an element store through it faults rather than being modelled. The runtime array is a heap object
+the program could mutate elsewhere; the no-later-mutation assumption above covers its elements.
 Profile-dependent initialization must match deployment. Reflection and other unmodeled writers are
 excluded. Reports expose these assumptions; they do not establish that initialization occurred.
 

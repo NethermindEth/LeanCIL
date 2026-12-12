@@ -49,30 +49,110 @@ theorem Memory.Renamed.staticInstructionResult {mapping : AllocationRenaming}
 
 #print axioms Memory.Renamed.staticInstructionResult
 
-/-- `ldsfld` allocates nothing, so it keeps the allocation map and renames its value with it. -/
+/-- An array field load extends the allocation map only when it allocates the field's storage,
+    and renames the view it pushes with it. -/
+theorem Memory.Renamed.staticArrayLoadResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
+    (descriptor : CIL.StaticDescriptor) (element : CIL.ArrayElement)
+    (observable : SuccessOrThrow (staticArrayLoad descriptor element source)) :
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later
+        (fun left right => Memory.Renamed later scopes left.1 right.1 ∧
+          right.2 = later.value left.2)
+        (staticArrayLoad descriptor element source)
+        (staticArrayLoad descriptor element target) := by
+  unfold CIL.Safety.staticArrayLoad at observable ⊢
+  have resolvable := observable.bind_left
+  have success : ∃ result, CIL.Safety.staticReference descriptor source = .ok result := by
+    cases resolved : CIL.Safety.staticReference descriptor source with
+    | error fault =>
+      cases fault <;> simp only [resolved, SuccessOrThrow] at resolvable
+      rename_i exception
+      exact False.elim (staticReference_not_thrown descriptor source exception resolved)
+    | ok result => exact ⟨result, rfl⟩
+  obtain ⟨⟨_, reference⟩, resolved⟩ := success
+  obtain ⟨later, targetAfter, extension, targetLoaded, memories⟩ :=
+    related.staticReference sourceFormed targetFormed staticBounds descriptor reference resolved
+  have resolution : ResultRenamed later
+      (fun left right => Memory.Renamed later scopes left.1 right.1 ∧
+        right.2 = later.reference left.2)
+      (CIL.Safety.staticReference descriptor source)
+      (CIL.Safety.staticReference descriptor target) := by
+    rw [resolved, targetLoaded]
+    exact .ok ⟨memories, rfl⟩
+  refine ⟨later, extension, ?_⟩
+  apply resolution.bindWithSuccess
+  intro sourceResult targetResult sourceLoaded paired
+  obtain ⟨sourceMemory, sourceReference⟩ := sourceResult
+  obtain ⟨targetMemory, targetReference⟩ := targetResult
+  obtain ⟨renamed, rfl⟩ := paired
+  have bound : sourceReference.allocation < later.sourceLimit := by
+    rw [renamed.sourceLimit]
+    exact (staticReference_preserves_wellFormed _ _ _ _ sourceFormed sourceLoaded).form_below
+      (staticReference_reference_valid _ _ _ _ sourceLoaded)
+  dsimp only
+  have valid := renamed.arrayValidate
+    ⟨.address sourceReference, descriptor.bytes.length / element.width, element⟩ bound
+  dsimp only [AllocationRenaming.arrayView, AllocationRenaming.managedReference] at valid
+  rw [valid]
+  apply ((ResultEquivalent.eq_refl _).checkedAt (.address sourceReference) 0).bind
+  intro checked other same
+  subst same
+  exact .ok ⟨renamed, rfl⟩
+
+#print axioms Memory.Renamed.staticArrayLoadResult
+
+/-- `ldsfld` extends the allocation map only when an array field's storage is allocated, and
+    renames the value it pushes with the extended map. -/
 theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
     (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
-    (body : CIL.Method) (pc : Nat) :
-    ResultRenamed mapping
-      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
-        right.2 = mapping.value left.2)
-      (staticLoad body pc source) (staticLoad body pc target) := by
-  unfold CIL.Safety.staticLoad
+    (body : CIL.Method) (pc : Nat) (observable : SuccessOrThrow (staticLoad body pc source)) :
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later
+        (fun left right => Memory.Renamed later scopes left.1 right.1 ∧
+          right.2 = later.value left.2)
+        (staticLoad body pc source) (staticLoad body pc target) := by
   cases found : body.staticAt pc with
-  | none => exact .error _
+  | none =>
+    refine ⟨mapping, .refl mapping, ?_⟩
+    unfold CIL.Safety.staticLoad
+    rw [found]
+    exact .error _
   | some descriptor =>
-    simp only
     cases flagged : descriptor.opaqueValue
     case false =>
-      simp only [Bool.false_eq_true, ite_false]
+      cases initialized : descriptor.initializer.isSome
+      case false =>
+        cases array : descriptor.array with
+        | none =>
+          refine ⟨mapping, .refl mapping, ?_⟩
+          unfold CIL.Safety.staticLoad
+          simp only [found, flagged, initialized, array, Bool.false_eq_true, ite_false]
+          exact .error _
+        | some element =>
+          rw [staticLoad_array found flagged initialized array] at observable
+          rw [staticLoad_array (memory := source) found flagged initialized array,
+            staticLoad_array (memory := target) found flagged initialized array]
+          exact related.staticArrayLoadResult sourceFormed targetFormed staticBounds descriptor
+            element observable
+      refine ⟨mapping, .refl mapping, ?_⟩
+      unfold CIL.Safety.staticLoad
+      simp only [found, flagged, initialized, Bool.false_eq_true, ite_false, ite_true]
       repeat first
         | exact .ok ⟨related, rfl⟩
         | exact .error _
         | (split <;> try simp only [Bind.bind, Except.bind])
-    simp only [ite_true]
+    refine ⟨mapping, .refl mapping, ?_⟩
+    unfold CIL.Safety.staticLoad
+    simp only [found, flagged, ite_true]
     cases cached : source.staticBindings.find?
         (fun binding => binding.1 == descriptor.identity)
     case none =>

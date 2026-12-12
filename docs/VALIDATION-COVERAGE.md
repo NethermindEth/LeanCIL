@@ -509,6 +509,13 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   `opaqueStaticValues`, and rejects a proof that reads a seed without a caller binding, a value
   forged into a seed's placeholder, `ldsflda` of a seed, and missing assumptions, mutable fields,
   repeated stores and outside stores. It runs in the `evidence` suite.
+- `Tests/StaticArrays.cs` compares eight compiled loads of `static readonly` primitive arrays
+  (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a span
+  over one) with the runtime, and proves that an element store faults. It rejects missing
+  initialization assumptions, mutable fields, a load of the
+  field during initialization, non-constant lengths, field data of the wrong size and element
+  stores with extra operands. Independent Lean checks reject a forged element type and byte count.
+  It runs in the `evidence` suite.
 
 `Tests/CertificateFlowScaling.lean` and `Tests/CertificateBranchScaling.lean` provide fixed
 512-nop and 512-branch workloads, each followed by a return, for kernel checking and independent

@@ -341,7 +341,7 @@ structure StaticDescriptor where
   identity : Nat
   field : Extraction.FieldRef
   bytes : List (BitVec 8)
-  /-- `some` for a value fixed by its static constructor, `none` for RVA data. -/
+  /-- `some` for a value fixed by its static constructor, `none` for RVA data or an array. -/
   initializer : Option StaticInitializer := none
   /-- Integer fields use their byte width and this signed-load flag; aggregates use `none`. -/
   scalar : Option Bool := none
@@ -351,6 +351,9 @@ structure StaticDescriptor where
   /-- A constructor-fixed value extraction cannot compute. Loads read the caller's static binding
       and fault without one; `bytes` gives only the width and its contents are never read. -/
   opaqueValue : Bool := false
+  /-- `some` for a field holding an array of `bytes.length / width` elements the static
+      constructor fixed: loads push a view of the read-only storage instead of a scalar. -/
+  array : Option ArrayElement := none
   deriving DecidableEq, Repr
 
 /-- How `this` reaches an instance method: an object reference for a class method, a managed
