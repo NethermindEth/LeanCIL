@@ -154,7 +154,7 @@ private theorem typeStorage_apply_span {layouts : List RawLayout} {scope : Strin
       simp only [spanStorage, bind] at spanned
       repeat' split at spanned
       all_goals first
-        | cases spanned
+        | (cases spanned <;> rfl)
         | obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp spanned
           simp only [pure, Option.some.injEq] at found
           subst found
