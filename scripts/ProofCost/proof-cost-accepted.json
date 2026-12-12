@@ -198,5 +198,13 @@
     "from": 484779,
     "to": 558111,
     "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 209787,
+    "to": 287273,
+    "reason": "Timing-dependent: nanosPerCell repeats its sweeps until 20 ms elapse, so its heartbeats follow the runner's speed."
   }
 ]
