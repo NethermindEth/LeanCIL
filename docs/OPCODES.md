@@ -456,6 +456,15 @@ model accepts a whole array, a start index, or a
 start and length. A null array produces an empty span only for a zero range; an invalid range
 raises `ArgumentOutOfRangeException`. Non-array `AsSpan` overloads are unsupported.
 
+`Memory<byte>` and `ReadOnlyMemory<byte>` locals, parameters and returns hold the byte view their
+`Span` gives, with the write capability of the memory type; other element types are unsupported.
+`Span`, `Length`, `IsEmpty`, both `Slice` overloads, `Empty`, the array constructors and
+conversions, the conversion from `Memory<byte>` to `ReadOnlyMemory<byte>` and the byte array
+overloads of `MemoryExtensions.AsMemory` keep their call and execute the span operation with the
+same bounds: an invalid range raises `ArgumentOutOfRangeException`, and a null array gives the
+default memory only for a zero range. Memories over strings or a `MemoryManager<T>` are
+unsupported, and so are fields of memory type.
+
 In-place construction of a span local or homed span parameter is a call on its home: `ldloca` or
 `ldarga` of a local or parameter of the constructed type, one local or argument load, `ldnull`
 or int32 constant per constructor parameter (at most three), and the exact constructor call,

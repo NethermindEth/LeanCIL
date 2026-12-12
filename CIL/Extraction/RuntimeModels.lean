@@ -19,6 +19,7 @@ import CIL.Extraction.StaticSpanModel
 import CIL.Extraction.SpanBulkModels
 import CIL.Extraction.SequenceEqualModels
 import CIL.Extraction.SpanConstructorModels
+import CIL.Extraction.MemoryModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
 
@@ -60,6 +61,9 @@ def modelFamilies : List (List ModelEntry) := [
   spanBulkEntries,
   sequenceEqualEntries,
   spanConstructorEntries,
+  memoryEntries,
+  memoryConstructorEntries,
+  asMemoryEntries,
 ]
 
 /-- The runtime methods with a model. -/
