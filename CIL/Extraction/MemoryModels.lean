@@ -108,11 +108,18 @@ private def memoryEntry (writable : Bool) (member : MemoryMember)
   { opcode := .call, owner := memoryHead writable, name := member.name, ownsName := true,
     overloads := (member :: others).map (·.overload writable) }
 
-/-- Both memory owners convert an array. Only a writable memory converts to a read-only one. -/
+/-- The conversions besides the array one: only a writable memory converts to a read-only one. -/
+private def arrayConversions : Bool → List MemoryMember
+  | true => [.readOnly]
+  | false => []
+
+/-- Both memory owners convert an array. Each entry is a plain `memoryEntry` application, so the
+    literal table keeps the cells `runtimeModels_entries` looks up. -/
 def memoryEntries : List ModelEntry := [true, false].flatMap fun writable =>
-  [memoryEntry writable .array (if writable then [.readOnly] else []),
-   memoryEntry writable (.slice false) [.slice true]] ++
-    [.span, .length, .isEmpty, .empty].map (memoryEntry writable · [])
+  [memoryEntry writable .array (arrayConversions writable),
+   memoryEntry writable (.slice false) [.slice true],
+   memoryEntry writable .span, memoryEntry writable .length,
+   memoryEntry writable .isEmpty, memoryEntry writable .empty]
 
 /-- Every resolved memory member executes a checked memory operation. -/
 theorem memoryEntries_yields {property : RuntimeModel → Prop}
@@ -127,9 +134,8 @@ theorem memoryEntries_yields {property : RuntimeModel → Prop}
     obtain ⟨operation, _, rfl⟩ := Option.map_eq_some_iff.mp resolved
     exact memory operation
   intro entry member
-  simp only [memoryEntries, List.mem_flatMap, List.mem_append, List.mem_cons,
-    List.not_mem_nil, or_false, List.mem_map] at member
-  obtain ⟨writable, _, (rfl | rfl) | ⟨_, _, rfl⟩⟩ := member <;> apply yields
+  simp only [memoryEntries, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at member
+  obtain ⟨writable, _, rfl | rfl | rfl | rfl | rfl | rfl⟩ := member <;> apply yields
 
 #print axioms memoryEntries_yields
 

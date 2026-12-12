@@ -149,6 +149,8 @@ private def proveEntryMembership : TacticM Unit := do
       (mkNatLit index) entry (← mkEqRefl value))
   setGoals []
 
+-- The walk visits every cell of the table, so its cost grows with the number of entries.
+set_option maxHeartbeats 400000 in
 /-- Every entry of the runtime table is one of `modelEntries`. -/
 theorem runtimeModels_entries : ∀ group ∈ runtimeModels.toList, ∀ entry ∈ group.2,
     entry ∈ modelEntries := by
