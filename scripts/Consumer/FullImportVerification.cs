@@ -180,8 +180,11 @@ partial class Program
         SortedDictionary<string, string> acceptedCaller = FullArtifactHashes(FullModuleArtifactPaths(callerRoots));
         SortedDictionary<string, string> originalModules = FullModulePaths(originalLeanPath);
         CheckFullResolution(callerSession, originalLeanPath, originalModules);
-        JsonElement[] bindings = ExtractionIdentity.Read(output).Imports.OrderBy(BindingSlot).ToArray();
+        ExtractionIdentity identity = ExtractionIdentity.Read(output);
+        JsonElement[] bindings = identity.Imports.OrderBy(BindingSlot).ToArray();
         if (bindings.Length == 0) throw new InvalidDataException(NoFullImports);
+        if (identity.InterfaceContracts.Length != 0)
+            throw new InvalidDataException("Full verification cannot discharge an assumed interface contract.");
         for (int index = 0; index < bindings.Length; index++)
             if (BindingSlot(bindings[index]) != index)
                 throw new InvalidDataException("Full verification requires contiguous unique import slots.");

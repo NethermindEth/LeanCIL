@@ -21,9 +21,10 @@ partial class Program
         GateRefutation? refutation = null, string? statement = null);
     sealed record ProofGateEntry(string name, string method, string[] profiles, string proof, string theorem,
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
-        string[]? initializedTypes = null, string[]? typeArguments = null);
+        string[]? initializedTypes = null, string[]? typeArguments = null, string[]? interfaceContracts = null,
+        string[]? interfaceSources = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
-        string[]? typeArguments = null);
+        string[]? typeArguments = null, string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -95,7 +96,7 @@ partial class Program
         internal required string? Assembly, ExpectedProgram, ProgramOf, RefutationProof, RefutationTheorem, Statement;
         internal required GateBuildPlan? Build;
         internal required GateGenerated[] Generated;
-        internal required string[]? InitializedTypes, TypeArguments;
+        internal required string[]? InitializedTypes, TypeArguments, InterfaceContracts, InterfaceSources;
         internal required string Method, ExtractionProfile;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
@@ -809,7 +810,9 @@ partial class Program
             gate = gate with
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
-                typeArguments = gate.typeArguments ?? defaults.typeArguments
+                typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
+                interfaceSources = gate.interfaceSources ?? defaults.interfaceSources
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -906,6 +909,10 @@ partial class Program
                     ExpectedProgram = program, ProgramOf = programOf, RefutationProof = refutationProof,
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
+                    InterfaceContracts = gate.interfaceContracts,
+                    // A source path is relative to the manifest, like an assembly.
+                    InterfaceSources = gate.interfaceSources?.Select(source => source.IndexOf('=') is var at and > 0
+                        ? source[..(at + 1)] + Path.GetFullPath(source[(at + 1)..], directory) : source).ToArray(),
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -1050,7 +1057,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments);
+                row.TypeArguments, row.InterfaceContracts, row.InterfaceSources);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.

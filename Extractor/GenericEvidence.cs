@@ -599,7 +599,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 lean.AppendLine(line);
                 carried?.AppendLine(line);
             }
-        var hasImports = imports?.Bindings.Count > 0;
+        var hasImports = imports?.SlotCount > 0;
         var bodyImports = hasImports ? $""" method{number}BodyImports""" : "";
         if (hasImports)
             lean.AppendLine($"""
@@ -850,7 +850,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var identified = assemblies.Reverse().Aggregate("Extraction.AllIdentified.nil",
             (rest, index) => $"(Extraction.AllIdentified.cons assembly{index}_identified {rest})");
 
-        var bodyImports = imports?.Bindings.Count > 0 ? $""", imports := method{number}BodyImports""" : "";
+        var bodyImports = imports?.SlotCount > 0 ? $""", imports := method{number}BodyImports""" : "";
         var staticTokens = statics.Count == 0 ? "" : $", statics := {List(statics)}";
         var platform = $"""platformDefinitions{instantiation}{staticTokens}{bodyImports}""";
         var definition = string.Join(" ",

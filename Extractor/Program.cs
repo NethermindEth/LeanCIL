@@ -13,7 +13,9 @@ internal static partial class Program
         "Usage: leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--reference Lib.dll]... [--import Lib.leancil.contracts]... " +
-        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...";
+        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
+        "[--assume-interface-contract 'Type::Member(parameter-types)=Module.contract']... " +
+        "[--assume-interface-source Module=path.lean]...";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
@@ -203,6 +205,7 @@ internal static partial class Program
             string? expectedAssembly = null;
             string? assemblyOverride = null;
             ImportOptions importOptions = new();
+            InterfaceAssumptions interfaceAssumptions = new();
             List<string> entryTypeArguments = [];
             List<string> referencePaths = [];
             var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
@@ -214,6 +217,12 @@ internal static partial class Program
                     string option = args[index];
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
                     importOptions.Add(option, args[index]);
+                }
+                else if (InterfaceAssumptions.Names(args[index]))
+                {
+                    string option = args[index];
+                    if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
+                    interfaceAssumptions.Add(option, args[index]);
                 }
                 else if (args[index] == "--type-argument")
                 {
@@ -279,7 +288,7 @@ internal static partial class Program
                     throw new InvalidDataException("Initialization assumptions differ from the recorded extraction.");
                 initializedTypes.UnionWith(names);
             }
-            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 3)
+            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 4)
                 throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
             var assemblyPath = recordedCheck
                 ? assemblyOverride ?? Path.GetFullPath(recorded!.Value.GetProperty("assemblyPath").GetString()!, output)
@@ -360,7 +369,21 @@ internal static partial class Program
                 }
             // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
             importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
-            using ImportResolution imports = new(importSources);
+            if (recorded is { } recordedAssumptions &&
+                recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
+            {
+                if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count > 0)
+                    throw new ArgumentException("check replays the recorded assumed interface contracts; do not pass them again.");
+                foreach (JsonElement contract in assumed.GetProperty("contracts").EnumerateArray())
+                    interfaceAssumptions.Add(InterfaceAssumptions.ContractOption,
+                        contract.GetProperty("member").GetString() + "=" + contract.GetProperty("contractConstant").GetString());
+                foreach (JsonElement contractSource in assumed.GetProperty("sources").EnumerateArray())
+                    interfaceAssumptions.Add(InterfaceAssumptions.SourceOption, contractSource.GetProperty("module").GetString() +
+                        "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
+            }
+            interfaceAssumptions.Validate();
+            using ImportResolution imports = new(importSources) { Interfaces = interfaceAssumptions };
+            using var interfaceScope = interfaceAssumptions.Activate();
             using var enumMetadata = EnumTypes.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();
@@ -420,12 +443,12 @@ internal static partial class Program
 
                     """;
             SortedDictionary<string, string> importModules = imports.InterfaceModules();
-            if (imports.Bindings.Count > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
+            if (imports.SlotCount > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
             string manifest = JsonSerializer.Serialize(new
             {
-                schema = 3,
+                schema = 4,
                 imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
                 {
                     ImplementationPath = Path.GetRelativePath(output, binding.ImplementationPath).Replace('\\', '/'),
@@ -436,6 +459,22 @@ internal static partial class Program
                     SidecarPath = Path.GetRelativePath(output, node.SidecarPath).Replace('\\', '/'),
                     ImplementationPath = Path.GetRelativePath(output, node.ImplementationPath).Replace('\\', '/')
                 }, ContractInterface.Json)),
+                interfaceContracts = imports.InterfaceBindings.Select((binding, index) => new
+                {
+                    slot = imports.Bindings.Count + index, identity = binding.Identity, member = binding.Member,
+                    contractConstant = binding.ContractConstant, contractKind = "method",
+                    parameterCount = binding.ParameterCount, returnsValue = binding.ReturnsValue
+                }),
+                interfaceAssumptions = new
+                {
+                    contracts = interfaceAssumptions.Contracts.Select(pair =>
+                        new { member = pair.Key, contractConstant = pair.Value }),
+                    sources = interfaceAssumptions.Sources.Select(pair => new
+                    {
+                        module = pair.Key, path = Path.GetRelativePath(output, pair.Value).Replace('\\', '/'),
+                        sha256 = Hash(File.ReadAllBytes(pair.Value))
+                    })
+                },
                 importModules = importModuleHashes,
                 assemblyPath = recorded?.GetProperty("assemblyPath").GetString()
                     ?? Path.GetRelativePath(output, Path.GetFullPath(assemblyPath)).Replace('\\', '/'),
@@ -518,6 +557,9 @@ internal static partial class Program
                     "initialization completed successfully before invocation.");
             foreach (var name in staticValues)
                 report.WriteLine($"  Caller assumption: {name} keeps the value its static constructor stored.");
+            foreach (var binding in imports.InterfaceBindings)
+                report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
+                    $"{binding.ContractConstant}; no implementation, certification or deployment check discharges it.");
             foreach (var name in opaqueStaticValues)
                 report.WriteLine($"  Unknown static value: {name} is not computed; " +
                     "loads read the caller's static binding.");

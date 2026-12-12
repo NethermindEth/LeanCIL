@@ -55,17 +55,33 @@ internal static class MethodSelector
         return parts.Select(NormalizeType).ToArray();
     }
 
-    internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
+    static (string Type, string Method, string? Return, string[] Parameters) Parse(string selector)
     {
         var syntax = Regex.Match(selector.Trim(),
             @"\A(?:(?<return>.+)\s+)?(?<type>[^\s:]+)\s*::\s*(?<method>[^\s():]+)\s*\((?<parameters>.*)\)\z");
         if (!syntax.Success)
             throw Rejections.Tag(Rejection.Selector, new ArgumentException("Malformed method selector. Use [return-type ]Type::Method(parameter-types)"));
+        return (syntax.Groups["type"].Value, syntax.Groups["method"].Value,
+            syntax.Groups["return"].Success ? NormalizeType(syntax.Groups["return"].Value) : null,
+            Parameters(syntax.Groups["parameters"].Value));
+    }
 
-        var declaringType = syntax.Groups["type"].Value;
-        var methodName = syntax.Groups["method"].Value;
-        var returnType = syntax.Groups["return"].Success ? NormalizeType(syntax.Groups["return"].Value) : null;
-        var parameters = Parameters(syntax.Groups["parameters"].Value);
+    /// <summary>Validates the selector syntax without resolving it.</summary>
+    internal static void Validate(string selector) => Parse(selector);
+
+    /// <summary>Whether a method reference is the one a selector names by its declaring type's full name.</summary>
+    internal static bool Matches(MethodReference reference, string selector)
+    {
+        var (declaringType, methodName, returnType, parameters) = Parse(selector);
+        return reference.DeclaringType.FullName == declaringType && reference.Name == methodName &&
+            (returnType is null || NormalizeType(reference.ReturnType.FullName) == returnType) &&
+            reference.Parameters.Select(parameter => NormalizeType(parameter.ParameterType.FullName))
+                .SequenceEqual(parameters);
+    }
+
+    internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
+    {
+        var (declaringType, methodName, returnType, parameters) = Parse(selector);
 
         // Resolve before checking supported metadata: unsupported candidates must not
         // disappear from an ambiguous selection. Matching does not grant runtime support.

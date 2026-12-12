@@ -408,7 +408,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .. identity is null ? Array.Empty<string>() : ["--assembly", identity]];
 
     sealed record GeneratedExtraction(string Assembly, string Entry, string Output, string Profile = "scalar",
-        string[]? InitializedTypes = null, string[]? TypeArguments = null);
+        string[]? InitializedTypes = null, string[]? TypeArguments = null, string[]? InterfaceContracts = null,
+        string[]? InterfaceSources = null);
 
     // Share immutable assembly bytes and signature validation, retaining fresh modules per request
     // and the extractor's final check that every assembly, symbol and profile input is unchanged.
@@ -422,7 +423,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             {
                 assembly = request.Assembly, identity, entry = request.Entry, output = request.Output,
                 profile = request.Profile, initializedTypes = request.InitializedTypes,
-                typeArguments = request.TypeArguments
+                typeArguments = request.TypeArguments, interfaceContracts = request.InterfaceContracts,
+                interfaceSources = request.InterfaceSources
             })));
             Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]);
         }
@@ -726,6 +728,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .SequenceEqual(Encoding.UTF8.GetBytes(Root.GetRawText()));
 
         internal JsonElement[] Imports => Root.TryGetProperty("imports", out JsonElement imports) ? [.. imports.EnumerateArray()] : [];
+        internal JsonElement[] InterfaceContracts => Root.TryGetProperty("interfaceContracts", out JsonElement contracts)
+            ? [.. contracts.EnumerateArray()] : [];
         internal JsonElement[] Graph => Root.TryGetProperty("importGraph", out JsonElement graph) ? [.. graph.EnumerateArray()] : [];
 
         internal static string Resolve(string output, string recorded) => Path.GetFullPath(recorded, output);
@@ -859,9 +863,11 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         string[] interfaces = modules.Where(module => module != "ExtractedImports").ToArray();
         JsonElement[] imports = extraction.Imports;
-        if (interfaces.Length == 0 && imports.Length == 0) return;
+        JsonElement[] assumed = extraction.InterfaceContracts;
+        if (interfaces.Length == 0 && imports.Length + assumed.Length == 0) return;
         if (interfaces.Length == 0) throw new InvalidDataException("Contract imports without a published interface module");
-        string[] constants = imports.Select(import => import.GetProperty("contractConstant").GetString()!).Distinct(StringComparer.Ordinal).ToArray();
+        string[] constants = imports.Concat(assumed).Select(import => import.GetProperty("contractConstant").GetString()!)
+            .Distinct(StringComparer.Ordinal).ToArray();
         AuditedOleans audited = AuditOleans(leanPath, interfaces, [], interfaces: interfaces, closures: constants,
             replayTargets: replayTargets);
         foreach (string module in interfaces) RequireAuditedModule(audited, module, artifact(module));
@@ -876,6 +882,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);
+        }
+        // An assumed contract has no published digest; only its kind is pinned.
+        foreach (JsonElement contract in assumed)
+        {
+            string constant = contract.GetProperty("contractConstant").GetString()!;
+            AuditedClosure closure = closures[constant];
+            if (closure.error is not null) throw new InvalidDataException(closure.error);
+            if (closure.kind != "method")
+                throw new InvalidDataException("Assumed interface contract is not a method contract: " + constant);
         }
         if (checkedClosures is not null)
             foreach (var (name, closure) in closures) checkedClosures.Add(name, closure);
@@ -959,8 +974,14 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         : [];
 
     static bool HasContractImports(ExtractionIdentity extraction) =>
-        extraction.Sources.ContainsKey("ExtractedImports") == (extraction.Imports.Length > 0) ? extraction.Imports.Length > 0
+        extraction.Sources.ContainsKey("ExtractedImports") == (ImportSlots(extraction.Root).Length > 0)
+            ? ImportSlots(extraction.Root).Length > 0
             : throw new InvalidDataException("Contract import slots and the generated import premise disagree");
+
+    // Published imports, then assumed interface contracts, in the slot order of `Extracted.ImportsHold`.
+    static JsonElement[] ImportSlots(JsonElement extraction) =>
+        [.. extraction.TryGetProperty("imports", out JsonElement imports) ? imports.EnumerateArray() : [],
+            .. extraction.TryGetProperty("interfaceContracts", out JsonElement assumed) ? assumed.EnumerateArray() : []];
 
     // With imports, only a claim conditional on exactly the generated import premise is certified.
     static AuditRequest ProofTheorem(string theorem, ExtractionIdentity extraction) => !HasContractImports(extraction) ? ProofTheorem(theorem)
@@ -973,7 +994,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         if (!HasContractImports(extraction)) return [];
         int methods = extraction.Root.GetProperty("methods").GetArrayLength();
-        object[] slots = [.. extraction.Imports.Select(import => (object)new { app = new object[] {
+        object[] slots = [.. ImportSlots(extraction.Root).Select(import => (object)new { app = new object[] {
             AuditConstant("CIL.Safety." + (import.GetProperty("contractKind").GetString() == "method" ? "MethodContract" : "OutcomeContract") + ".Holds"),
             "_", "_", AuditConstant(import.GetProperty("contractConstant").GetString()!), new { bvar = 0 },
             new { nat = methods + import.GetProperty("slot").GetInt32() } } })];
@@ -984,9 +1005,21 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     static string[] ContractImportAssumptions(JsonElement extraction) =>
-        extraction.TryGetProperty("imports", out JsonElement imports) ? imports.EnumerateArray().Select(import =>
+        ImportSlots(extraction).Select(import =>
             "_root_.CIL.Safety." + (import.GetProperty("contractKind").GetString() == "method" ? "MethodContract" : "OutcomeContract") +
             ".Holds _root_." + import.GetProperty("contractConstant").GetString() + " linked " +
-            (extraction.GetProperty("methods").GetArrayLength() + import.GetProperty("slot").GetInt32())).ToArray() : [];
+            (extraction.GetProperty("methods").GetArrayLength() + import.GetProperty("slot").GetInt32())).ToArray();
+
+    sealed record AssumedInterfaceContract(int slot, string identity, string member, string contractConstant,
+        string acceptedVia, string deploymentObligation);
+
+    static AssumedInterfaceContract[] InterfaceContractAssumptions(JsonElement extraction) =>
+        extraction.TryGetProperty("interfaceContracts", out JsonElement contracts) ? contracts.EnumerateArray().Select(contract =>
+            new AssumedInterfaceContract(contract.GetProperty("slot").GetInt32(), contract.GetProperty("identity").GetString()!,
+                contract.GetProperty("member").GetString()!, contract.GetProperty("contractConstant").GetString()!,
+                "assumed-interface-contract",
+                "Assumed, not proved: every implementation the runtime can select for this interface member must satisfy " +
+                "the contract. No implementation, certification or deployment check discharges it, and an unsatisfiable " +
+                "contract makes the caller proof vacuous.")).ToArray() : [];
 
 }
