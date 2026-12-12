@@ -514,7 +514,7 @@ internal static class MetadataValidation
             return;
         }
         if (strings && ObjectTypes.IsString(type)) return;
-        if (ArrayPools.Reference(type))
+        if (ArrayPools.Reference(type) || Lists.Reference(type))
         {
             return;
         }
@@ -796,7 +796,8 @@ internal static class MetadataValidation
                 {
                     throw Call("Rejected assumed call", reference, method, instruction, error.Message, error);
                 }
-                if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
+                if (ArrayPools.CallModel(reference, instruction.OpCode.Code) ||
+                    Lists.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;
                 }
@@ -982,6 +983,7 @@ internal static class MetadataValidation
                                   followed by at most three simple argument pushes and no branch target.
                                 """);
                         if (ArrayPools.CallModel(reference, instruction.OpCode.Code) ||
+                            Lists.CallModel(reference, instruction.OpCode.Code) ||
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&

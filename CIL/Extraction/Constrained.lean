@@ -2,6 +2,7 @@ import CIL.Extraction.Dispatch
 import CIL.Extraction.FeatureEffects
 import CIL.Extraction.Prefixes
 import CIL.Extraction.ArrayPoolModels
+import CIL.Extraction.ListModels
 
 /-! Checked constrained-call instruction windows and direct-call lowering. -/
 
@@ -65,7 +66,7 @@ def constrainedSiteWindow (resolve : TypeExpr → CallSite → Option Constraine
     | _, some (.callvirt method) => site.hasThis && method == site.method && match link with
       | some (.direct _) => true
       | some (.virtual targets) => virtualValid site targets method.argumentCount
-      | none => arrayPoolEntries.any fun entry => entry.opcode == .callvirt &&
+      | none => (arrayPoolEntries ++ listEntries).any fun entry => entry.opcode == .callvirt &&
           entry.owner == method.owner.genericHead && entry.name == method.name &&
           (entry.select? method).isSome && entry.bindsSite site
       | _ => false

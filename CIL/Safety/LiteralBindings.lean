@@ -99,6 +99,12 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
     exact (storeLocal_literals stored).trans
       (allocateHome_setup _ _ _ _ _ .word32 allocated).literals
   | resume => rfl
+  | collection _ => rfl
+  | collectionAllocation effect _ =>
+    cases effect with
+    | fresh _ allocation =>
+      have literals := allocate_literals allocation
+      exact literals
 #print axioms StepEffect.literals
 
 /-- Expiring a frame changes liveness, never the literal bindings. -/

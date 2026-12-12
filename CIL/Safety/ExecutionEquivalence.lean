@@ -165,7 +165,7 @@ theorem Memory.Equivalent.allocateArray {m n : Memory} (same : m.Equivalent n)
          ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
            equivalent.nextIdentity, equivalent.staticBindings,
                equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
-               equivalent.pools⟩
+               equivalent.pools, equivalent.collections⟩
        exact initialized.prependView _)
     | unfold checkedAt
     | split
@@ -176,7 +176,7 @@ theorem Memory.Equivalent.withHeapBudget {m n : Memory} (same : m.Equivalent n)
     (budget : Option Nat) :
     Memory.Equivalent { m with heapBudget := budget } { n with heapBudget := budget } :=
   ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
-    same.stackLimit, rfl, same.slots, same.literals, same.pools⟩
+    same.stackLimit, rfl, same.slots, same.literals, same.pools, same.collections⟩
 #print axioms Memory.Equivalent.withHeapBudget
 
 /-- Object allocation charges equal budgets and grants the same fresh zeroed storage. -/
@@ -205,7 +205,7 @@ theorem Memory.Equivalent.allocateObject {m n : Memory} (same : m.Equivalent n)
          ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
            equivalent.nextIdentity, equivalent.staticBindings,
                equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
-               equivalent.pools⟩
+               equivalent.pools, equivalent.collections⟩
        exact (initialized.prependView _).withHeapBudget _)
     | unfold checkedAt
     | split
@@ -438,7 +438,7 @@ theorem Memory.Equivalent.rentedMemory {left right allocatedLeft allocatedRight 
       (rentedMemory right allocatedRight view identity choice remaining cells) := by
   refine ⟨allocated.allocations, ?_, allocated.permissions, allocated.nextIdentity,
     allocated.staticBindings, allocated.stackLimit, allocated.heapBudget, allocated.slots,
-    allocated.literals, ?_⟩
+    allocated.literals, ?_, allocated.collections⟩
   · simp only [CIL.Safety.rentedMemory, allocated.cells]
   · simp only [CIL.Safety.rentedMemory, same.pools]
 
@@ -449,7 +449,7 @@ theorem Memory.Equivalent.returnedMemory {left right : Memory} (same : left.Equi
     (lease : PoolLease) (clear : Bool) :
     (returnedMemory left lease clear).Equivalent (returnedMemory right lease clear) := by
   refine ⟨same.allocations, ?_, ?_, same.nextIdentity, same.staticBindings, same.stackLimit,
-    same.heapBudget, same.slots, same.literals, ?_⟩
+    same.heapBudget, same.slots, same.literals, ?_, same.collections⟩
   · simp only [CIL.Safety.returnedMemory, same.cells]
   · intro writing reference
     by_cases returned : reference.allocation = lease.identity
@@ -522,6 +522,56 @@ theorem Memory.Equivalent.arrayPoolInstruction {left right : Memory}
 
 #print axioms Memory.Equivalent.arrayPoolInstruction
 
+/-- Equivalent memories stay equivalent when one instance's contents are replaced in both. -/
+theorem Memory.Equivalent.setCollection {m n : Memory} (same : m.Equivalent n)
+    (id : AllocationId) (state : CollectionState) :
+    (CIL.Safety.setCollection m id state).Equivalent (CIL.Safety.setCollection n id state) :=
+  ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
+    same.stackLimit, same.heapBudget, same.slots, same.literals, same.pools,
+    by simp only [CIL.Safety.setCollection, same.collections]⟩
+
+#print axioms Memory.Equivalent.setCollection
+
+/-- A list receiver reads only allocation metadata and the collection table. -/
+theorem Memory.Equivalent.listItems {left right : Memory} (same : left.Equivalent right)
+    (element : CIL.ArrayElement) (receiver : ManagedReference) :
+    listItems left element receiver = listItems right element receiver := by
+  simp only [CIL.Safety.listItems, same.formObject, same.collections]
+
+#print axioms Memory.Equivalent.listItems
+
+/-- List construction allocates the same instance and starts the same contents. -/
+theorem Memory.Equivalent.createList {left right : Memory} (same : left.Equivalent right)
+    (owner : CIL.Extraction.TypeExpr) (element : CIL.ArrayElement) :
+    ResultEquivalent MemoryLastEquivalent (createList owner element left)
+      (createList owner element right) := by
+  unfold CIL.Safety.createList
+  apply ResultEquivalent.bind (same.allocateObject _ _)
+  rintro ⟨object, memory⟩ ⟨otherObject, otherMemory⟩ ⟨rfl, memories⟩
+  exact .ok ⟨rfl, memories.setCollection _ _⟩
+
+#print axioms Memory.Equivalent.createList
+
+/-- List stack operations retain the same values and equivalent memory. -/
+theorem Memory.Equivalent.listInstruction {left right : Memory}
+    (same : left.Equivalent right) (operation : CIL.ListOperation)
+    (owner : CIL.Extraction.TypeExpr) (element : CIL.ArrayElement) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (listInstruction operation owner element stack left)
+      (listInstruction operation owner element stack right) := by
+  unfold CIL.Safety.listInstruction
+  simp only [same.listItems]
+  repeat' first
+    | exact .error _
+    | (apply ResultEquivalent.bind (same.createList _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨rfl, memories⟩
+       exact .ok ⟨memories, rfl⟩)
+    | exact .ok ⟨same, rfl⟩
+    | exact .ok ⟨same.setCollection _ _, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+
+#print axioms Memory.Equivalent.listInstruction
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -536,6 +586,9 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     same.referenceSubtract, same.formValue, same.viewOperands]
   all_goals repeat' first
     | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.listInstruction _ _ _ _)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
        exact .ok (.next memories _ _ _))
     | exact .error _

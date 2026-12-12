@@ -64,7 +64,8 @@ internal static class OutlineInstructions
             return;
         var throws = Throws.Analyze(m);
         if (i.OpCode.Code == Code.Constrained) return;
-        if (i.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, i.OpCode.Code))
+        if (i.Operand is MethodReference poolMethod &&
+            (ArrayPools.CallModel(poolMethod, i.OpCode.Code) || Lists.CallModel(poolMethod, i.OpCode.Code)))
         {
             return;
         }

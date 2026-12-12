@@ -32,6 +32,14 @@ theorem Memory.WellFormed.future_permission {memory : Memory} (formed : memory.W
   simp [viewContains, different]
 #print axioms Memory.WellFormed.future_permission
 
+/-- A well-formed memory holds no collection contents at its next identity. -/
+theorem Memory.WellFormed.noCollection {memory : Memory} (formed : memory.WellFormed) :
+    memory.collections memory.nextIdentity = none := by
+  cases held : memory.collections memory.nextIdentity with
+  | none => rfl
+  | some state => exact absurd (formed.collections _ state held) (Nat.lt_irrefl _)
+#print axioms Memory.WellFormed.noCollection
+
 /-- Paired fresh allocations extend the identity map and preserve all related observations. -/
 theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
     {source target : Memory} (related : Memory.Renamed mapping scopes source target)
@@ -68,7 +76,7 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
   · simp [CIL.Safety.allocate, ← descriptors.valid, valid, targetFormed.fresh, targetAfter]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, related.stackLimit, related.heapBudget, ?_, ?_,
     fun binding member => Nat.lt_succ_of_lt (related.literalsIssued binding member), ?_,
-    related.poolsIssued.mono (Nat.le_succ _)⟩
+    related.poolsIssued.mono (Nat.le_succ _), ?_⟩
   · simp only [AllocationRenaming.allocate, sourceAfter, related.sourceLimit]
   · simp only [AllocationRenaming.allocate, targetAfter, related.targetLimit]
   · intro identity bound
@@ -156,6 +164,19 @@ theorem Memory.Renamed.allocate {mapping : AllocationRenaming} {scopes : Nat →
     rw [related.pools]
     exact source.pools.mapIds_congr _ _ fun identity member =>
       (mapping.allocate_extends.image identity (related.poolsIssued identity member)).symm
+  · intro identity bound
+    change identity < mapping.sourceLimit + 1 at bound
+    by_cases old : identity < mapping.sourceLimit
+    · change target.collections (mapping.allocate.image identity) = source.collections identity
+      rw [mapping.allocate_extends.image identity old]
+      exact related.collections identity old
+    · have fresh : identity = mapping.sourceLimit := by omega
+      subst identity
+      change target.collections (mapping.allocate.image mapping.sourceLimit) =
+        source.collections mapping.sourceLimit
+      rw [related.sourceLimit, freshImage]
+      exact (Memory.WellFormed.noCollection targetFormed).trans
+        (Memory.WellFormed.noCollection sourceFormed).symm
 #print axioms Memory.Renamed.allocate
 /-- A private target-only allocation leaves every source observation unchanged. -/
 theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
@@ -173,7 +194,8 @@ theorem Memory.Renamed.skipTarget {mapping : AllocationRenaming} {scopes : Nat �
     nextIdentity := target.nextIdentity + 1 }
   refine ⟨targetAfter, ?_, related.sourceLimit, ?_, ?_, ?_, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, ?_, related.literals,
-    related.literalsIssued, related.pools, related.poolsIssued⟩
+    related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections⟩
   · simp [CIL.Safety.allocate, valid, formed.fresh, targetAfter]
   · simp only [AllocationRenaming.skipTarget, targetAfter, related.targetLimit]
   · intro identity bound

@@ -142,7 +142,8 @@ theorem write_preserves_wellFormed (m result : Memory) (r : Reference)
     simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   · cases h
   · cases h
-    refine { allocations := hm.allocations, views := ?_, slots := hm.slots, pools := hm.pools }
+    refine { allocations := hm.allocations, views := ?_, slots := hm.slots, pools := hm.pools,
+             collections := hm.collections }
     intro view hv
     have included :
         view ∈ ⟨r.allocation, r.offset, bytes.length, true, false⟩ :: m.views := by
@@ -166,6 +167,7 @@ theorem setSlot_preserves_wellFormed {m : Memory} {field : Reference} {value : M
   allocations := hm.allocations
   views := hm.views
   pools := hm.pools
+  collections := hm.collections
   slots id offset reference held := by
     simp only [setSlot] at held
     split at held
@@ -202,6 +204,7 @@ theorem expire_preserves_wellFormed (m : Memory) (id : AllocationId)
     · exact ⟨a, by simp [expire, he, ha], bounds⟩
   case slots => exact hm.slots
   case pools => exact hm.pools
+  case collections => exact hm.collections
 
 theorem allocate_preserves_wellFormed (m result : Memory) (a : Allocation)
     (id : AllocationId) (hm : m.WellFormed) (h : allocate m a = .ok (id, result)) :
@@ -239,6 +242,8 @@ theorem allocate_preserves_wellFormed (m result : Memory) (a : Allocation)
         · simp only [he, ite_false] at held
           exact Nat.lt_succ_of_lt (hm.slots other offset reference held)
       case pools => exact hm.pools.mono (Nat.le_succ _)
+      case collections =>
+        exact fun id state held => Nat.lt_succ_of_lt (hm.collections id state held)
 
 /-- Allocation leaves the references held by existing allocations unchanged. -/
 theorem allocate_preserves_slots (m result : Memory) (a : Allocation) (id : AllocationId)

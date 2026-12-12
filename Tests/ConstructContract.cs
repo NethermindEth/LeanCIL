@@ -172,6 +172,7 @@ theorem storage_formed : storage.WellFormed where
     · simp [storage, zero] at found
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   views view member := by
     simp only [storage, List.mem_singleton] at member
     subst member
