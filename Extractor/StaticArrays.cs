@@ -20,6 +20,9 @@ internal static partial class StaticValues
     {
         if (!Encapsulated(field))
             throw Unsupported(field, "It is not private, so code outside its module can change its elements.");
+        if (UnsafeAccessor(field.Module) is { } accessor)
+            throw Unsupported(field, $"Its module declares an [UnsafeAccessor] method, {accessor.FullName}, " +
+                "which can reach private fields without loading them.");
         if (context.LoadedDuringInitialization(field, constructor) is { } reader)
             throw Unsupported(field,
                 $"It is loaded during initialization, in {reader.FullName}, which can change its elements.");
@@ -51,6 +54,12 @@ internal static partial class StaticValues
         (field.IsAssembly || field.IsFamilyAndAssembly) && field.Module.Assembly is { Modules.Count: 1 } assembly &&
         !assembly.CustomAttributes.Any(attribute =>
             attribute.AttributeType.FullName == "System.Runtime.CompilerServices.InternalsVisibleToAttribute");
+
+    // Over-rejects: the accessor's target is not resolved.
+    static MethodDefinition? UnsafeAccessor(ModuleDefinition module) =>
+        module.GetTypes().SelectMany(type => type.Methods).FirstOrDefault(method => method.CustomAttributes.Any(
+            attribute => attribute.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.UnsafeAccessorAttribute"));
 
     // Applies the fill starting at `index` to `bytes`, appends its Lean steps and returns the index after it.
     // InitializeArray is admitted only as the whole fill, which Lean copies over the allocated array.

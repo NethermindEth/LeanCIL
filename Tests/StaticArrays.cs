@@ -91,6 +91,9 @@ foreach (var (name, fieldName, method, marker) in new[]
     ("internals-visible", "Table", "ReadTable(int)", "It is not private"),
     ("element store", "Table", "ReadTable(int)", used),
     ("escape", "Table", "ReadTable(int)", used),
+    ("index operand", "Table", "ReadTable(int)", used),
+    ("span length operand", "Table", "ReadTable(int)", used),
+    ("unsafe accessor", "Table", "ReadTable(int)", "Its module declares an [UnsafeAccessor] method"),
     ("address", "Table", "ReadTable(int)", used),
     ("other initializer", "Table", "ReadTable(int)", used),
     ("twice", "Table", "ReadTable(int)", "The static constructor stores it 2 times"),
@@ -171,6 +174,55 @@ foreach (var (name, fieldName, method, marker) in new[]
                 var getter = Added("Get", field.FieldType).Body.GetILProcessor();
                 getter.Emit(OpCodes.Ldsfld, field);
                 getter.Emit(OpCodes.Ret);
+                break;
+            case "index operand" or "span length operand":
+                // The array consumed by a permitted instruction, but not in its array operand.
+                var misuse = Added("Misuse", module.TypeSystem.Void).Body.GetILProcessor();
+                if (name == "index operand")
+                {
+                    misuse.Emit(OpCodes.Ldnull);
+                    misuse.Emit(OpCodes.Ldsfld, field);
+                    misuse.Emit(OpCodes.Ldelem_U1);
+                }
+                else
+                {
+                    var span = (GenericInstanceType)type.Methods.Single(method => method.Name == "FirstOf").Body
+                        .Instructions.Select(instruction => instruction.Operand).OfType<MethodReference>()
+                        .Single(method => method.Name == "op_Implicit").DeclaringType;
+                    var constructor = new MethodReference(".ctor", module.TypeSystem.Void, span) { HasThis = true };
+                    constructor.Parameters.Add(new ParameterDefinition(new ArrayType(module.TypeSystem.Byte)));
+                    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+                    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+                    misuse.Emit(OpCodes.Ldnull);
+                    misuse.Emit(OpCodes.Ldc_I4_0);
+                    misuse.Emit(OpCodes.Ldsfld, field);
+                    misuse.Emit(OpCodes.Newobj, constructor);
+                }
+                misuse.Emit(OpCodes.Pop);
+                misuse.Emit(OpCodes.Ret);
+                break;
+            case "unsafe accessor":
+                // `[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "Table")] static extern ref byte[] F(...)`
+                // reaches the private field from code the scan does not see.
+                var accessor = Added("TableAccessor", new ByReferenceType(field.FieldType));
+                accessor.ImplAttributes |= Mono.Cecil.MethodImplAttributes.InternalCall;
+                accessor.Body = null;
+                accessor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+                var kind = typeof(System.Runtime.CompilerServices.UnsafeAccessorKind);
+                accessor.CustomAttributes.Add(new CustomAttribute(module.ImportReference(
+                    typeof(System.Runtime.CompilerServices.UnsafeAccessorAttribute).GetConstructor([kind])))
+                {
+                    ConstructorArguments =
+                    {
+                        new CustomAttributeArgument(module.ImportReference(kind),
+                            (int)System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField)
+                    },
+                    Properties =
+                    {
+                        new Mono.Cecil.CustomAttributeNamedArgument("Name",
+                            new CustomAttributeArgument(module.TypeSystem.String, field.Name))
+                    }
+                });
                 break;
             case "address":
                 var reader = type.Methods.Single(method => method.Name == "ReadTable").Body;

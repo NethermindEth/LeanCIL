@@ -514,9 +514,9 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   read-only span over one) with the runtime. It rejects missing initialization assumptions,
   `[ThreadStatic]` loads and stores, `string`, struct, multidimensional and generic-type array
   fields, mutable, public and `InternalsVisibleTo`-exposed fields, a load of the field during
-  initialization, an element store, a returned array and an address outside the constructor,
-  another type's static constructor writing an element, repeated and conditional stores,
-  non-constant lengths, a different element type, a length above the size limit, field data of
+  initialization, an element store, a returned array, an address and the array as an index or span
+  length outside the constructor, an `[UnsafeAccessor]` method in the module, another type's
+  static constructor writing an element, repeated and conditional stores, non-constant lengths, a different element type, a length above the size limit, field data of
   the wrong size, `InitializeArray` mixed with stores, element stores with extra operands, out of
   bounds or of the wrong width. Independent Lean checks reject a forged element type, byte count
   and element byte. It runs in the `evidence` suite.

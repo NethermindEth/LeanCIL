@@ -340,9 +340,11 @@ element store through it faults rather than being modelled.
 The runtime array is a heap object, so `readonly` protects only the reference. The extractor
 checks, and Lean does not, that its elements stay those the constructor stored: the field must be
 private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
-reaches it; no method of the module takes its address; and outside the static constructor every
-load reaches `ldlen`, `ldelem` or a `ReadOnlySpan<T>` conversion or constructor in straight-line
-code, so no method of the module stores an element or lets the array escape. This covers other
+reaches it; the module declares no `[UnsafeAccessor]` method, which could reach it without a
+field instruction; no method of the module takes its address; and outside the static constructor
+every load reaches, in straight-line code, the array operand of `ldlen` or `ldelem` or the array
+parameter of a `ReadOnlySpan<T>` conversion or constructor, so no method of the module stores an
+element or lets the array escape. This covers other
 types' static constructors that run during initialization. Writes through a read-only span by
 `MemoryMarshal` or `Unsafe`, like reflection, are unmodeled writers the assumption above
 excludes.

@@ -97,7 +97,7 @@ internal static partial class StaticValues
         {
             var instruction = code[index];
             if (StackEffect(instruction) is not var (pops, pushes)) return false;
-            if (pops > above) return ReadOnlyConsumer(instruction);
+            if (pops > above) return ReadOnlyConsumer(instruction, above);
             if (instruction.OpCode.FlowControl is not (FlowControl.Next or FlowControl.Call or FlowControl.Meta))
                 return false;
             above += pushes - pops;
@@ -105,15 +105,21 @@ internal static partial class StaticValues
         return false;
     }
 
-    // A ReadOnlySpan grants no write in safe code; MemoryMarshal and Unsafe writes, like reflection, stay excluded.
-    static bool ReadOnlyConsumer(Instruction instruction) => instruction.OpCode.Code switch
+    // The array must fill the consumer's array operand, with `above` values over it: the bottom operand of ldlen
+    // and ldelem, and the first parameter of a ReadOnlySpan constructor or conversion. A ReadOnlySpan grants no
+    // write in safe code; MemoryMarshal and Unsafe writes, like reflection, stay excluded.
+    static bool ReadOnlyConsumer(Instruction instruction, int above) => instruction.OpCode.Code switch
     {
-        Code.Ldlen or Code.Ldelem_I1 or Code.Ldelem_U1 or Code.Ldelem_I2 or Code.Ldelem_U2 or Code.Ldelem_I4 or
-            Code.Ldelem_U4 or Code.Ldelem_I8 or Code.Ldelem_I or Code.Ldelem_Any => true,
-        Code.Call or Code.Newobj => instruction.Operand is MethodReference { Name: ".ctor" or "op_Implicit" } method &&
+        Code.Ldlen => above == 0,
+        Code.Ldelem_I1 or Code.Ldelem_U1 or Code.Ldelem_I2 or Code.Ldelem_U2 or Code.Ldelem_I4 or
+            Code.Ldelem_U4 or Code.Ldelem_I8 or Code.Ldelem_I or Code.Ldelem_Any => above == 1,
+        Code.Call or Code.Newobj => instruction.Operand is MethodReference method &&
+            (instruction.OpCode.Code == Code.Newobj ? method.Name == ".ctor"
+                : method.Name == ".ctor" ? method.HasThis : method.Name == "op_Implicit" && !method.HasThis) &&
             method.DeclaringType is GenericInstanceType { ElementType.FullName: "System.ReadOnlySpan`1" } owner &&
             RuntimeModels.ExactScope(owner.ElementType, PlatformAssemblies.SystemRuntime) &&
-            method.Parameters.Count > 0 && method.Parameters[0].ParameterType is ArrayType,
+            method.Parameters.Count > 0 && method.Parameters[0].ParameterType is ArrayType &&
+            above == method.Parameters.Count - 1,
         _ => false
     };
 

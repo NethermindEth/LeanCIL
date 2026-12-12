@@ -646,9 +646,10 @@ A private (or, in a single-module assembly without `InternalsVisibleTo`, interna
 readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted when its
 static constructor stores `new T[n]` for a constant `n`, either filled only by
 `RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
-elements, and does not otherwise load the field. No method of the module may take its address,
-and every other load must reach `ldlen`, `ldelem` or a `ReadOnlySpan<T>` conversion or
-constructor in straight-line code. Its static site has `array := some element`, no initializer,
+elements, and does not otherwise load the field. Its module may declare no `[UnsafeAccessor]`
+method and no method that takes its address, and every other load must reach, in straight-line
+code, the array operand of `ldlen` or `ldelem` or the array parameter of a `ReadOnlySpan<T>`
+conversion or constructor. Its static site has `array := some element`, no initializer,
 the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`, `dup` and
 element-store instructions, and the field data `InitializeArray` copies. `StaticValuesValid`
 reruns those instructions from empty memory and requires the resulting array, or the field data,
