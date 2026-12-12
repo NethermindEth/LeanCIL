@@ -38,5 +38,29 @@
     "from": 2068975,
     "to": 2400198,
     "reason": "The rejected spellings now include Vector512.get_IsSupported, decided against a longer getter table."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 209787,
+    "to": 280915,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
   }
 ]
