@@ -114,6 +114,7 @@ import Tests.ResolutionFacts
 import Tests.RetainedNumericLocals
 import Tests.ReturnMetadataBinding
 import Tests.ReturnOpcode
+import Tests.RunCut
 import Tests.RuntimeExceptions
 import Tests.RuntimeModels
 import Tests.ScalarEvidence
