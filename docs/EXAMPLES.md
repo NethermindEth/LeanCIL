@@ -151,6 +151,9 @@ changed in the example therefore rejects a refutation of the contract it replace
   raises `ArgumentNullException` exactly for null. Replacing the compiled guard with
   `ThrowIfNegativeOrZero` raises `ArgumentOutOfRangeException` at zero. The refutation certificate
   binds that counterexample to the changed entry and its assembly.
+- `InlineArrays` writes, copies and indexes `[InlineArray]` structs of bytes and words.
+  The extraction evidence checks that each compiled method returns the result .NET returns on
+  fixed inputs.
 
 Concrete example proofs establish their displayed inputs. Only explicitly universally quantified
 theorems claim arbitrary-input correctness. `CheckedAdd64`, `Choose` and `GenericIdentity` quantify
