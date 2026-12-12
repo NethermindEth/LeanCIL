@@ -333,6 +333,10 @@ is trusted, and `StaticValuesValid` checks only the element type against the fie
 byte count against the element width. A load pushes a view of the field's immutable storage, so
 an element store through it faults rather than being modelled. The runtime array is a heap object
 the program could mutate elsewhere; the no-later-mutation assumption above covers its elements.
+
+A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
+new thread and is not set by the static constructor, so the constructor's value says nothing about
+it.
 Profile-dependent initialization must match deployment. Reflection and other unmodeled writers are
 excluded. Reports expose these assumptions; they do not establish that initialization occurred.
 

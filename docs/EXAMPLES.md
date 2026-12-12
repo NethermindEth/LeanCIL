@@ -102,7 +102,8 @@ changed in the example therefore rejects a refutation of the contract it replace
   static constructor, proves their limbs and stores them through an out parameter; `MaxValue`,
   writes and stores outside the static constructor are rejected.
 - `StaticArrays` reads elements and lengths of `static readonly` `byte[]`, `ulong[]`, `short[]` and
-  `int[]` tables filled from field data, constant stores or zeros; an element store faults.
+  `int[]` tables filled from field data, constant stores or zeros; an element store faults and its
+  `[ThreadStatic]` fields are rejected.
 - `SeededHash` mixes a value with two `static readonly ulong` seeds drawn from
   `RandomNumberGenerator`; `OpaqueSeeds.lean` proves the hash for every seed pair and that a fixed
   seed is not the contract.

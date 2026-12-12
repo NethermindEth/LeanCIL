@@ -651,6 +651,8 @@ immutable storage, allocated on first use, so `ldlen`, `ldelem` and spans over i
 elements; `stelem` through it faults. `ldsflda` of an array field is rejected. The report names
 each such field with the assumption that its elements keep their initial values.
 
+A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
+
 ## Runtime calls and SIMD
 
 Hardware intrinsics keep their CIL `call`. The runtime model table selects the operation and

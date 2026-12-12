@@ -512,7 +512,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
 - `Tests/StaticArrays.cs` compares eight compiled loads of `static readonly` primitive arrays
   (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a span
   over one) with the runtime, and proves that an element store faults. It rejects missing
-  initialization assumptions, mutable fields, a load of the
+  initialization assumptions, `[ThreadStatic]` loads and stores, mutable fields, a load of the
   field during initialization, non-constant lengths, field data of the wrong size and element
   stores with extra operands. Independent Lean checks reject a forged element type and byte count.
   It runs in the `evidence` suite.

@@ -79,7 +79,10 @@ void Reject(string name, string dll, string method, string marker, bool assume =
 }
 
 Reject("unassumed", assembly, "ReadTable(int)", "Unsupported static initialisation", assume: false);
-foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable" })
+Reject("thread-static read", assembly, "ReadPerThread()", "A [ThreadStatic] field holds a per-thread value");
+Reject("thread-static array", assembly, "Buffer()", "A [ThreadStatic] field holds a per-thread value");
+Reject("thread-static write", assembly, "WritePerThread(int)", "Static fields are written only by their static");
+foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable", "thread-static" })
 {
     var dll = Path.Combine(root, name + ".dll");
     using (var module = ModuleDefinition.ReadModule(assembly))
@@ -109,8 +112,13 @@ foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable" }
                     il.InsertBefore(store, Instruction.Create(added));
                 il.InsertBefore(store, Instruction.Create(OpCodes.Stelem_I1));
                 break;
-            default:
+            case "mutable":
                 field.IsInitOnly = false;
+                break;
+            default:
+                // A readonly field's constructor value is not its value on another thread.
+                field.CustomAttributes.Add(new CustomAttribute(
+                    module.ImportReference(typeof(ThreadStaticAttribute).GetConstructor(Type.EmptyTypes))));
                 break;
         }
         module.Write(dll);
@@ -121,7 +129,8 @@ foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable" }
         "length" => "Its value is not a new array of constant length",
         "size" => "is not filled by InitializeArray from data of its size",
         "operands" => "Its array element store has non-constant operands",
-        _ => "Unsupported static field load"
+        "mutable" => "Unsupported static field load",
+        _ => "A [ThreadStatic] field holds a per-thread value"
     });
 }
 

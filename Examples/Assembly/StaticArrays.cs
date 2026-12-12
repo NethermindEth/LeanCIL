@@ -10,6 +10,8 @@ public static class StaticArrays
     public static readonly ulong[] Words = [0x0123456789ABCDEF, 0xFEDCBA9876543210, 1];
     public static readonly short[] Signed = [-1, 2];
     public static readonly int[] Sparse = [0, 0, 0, 7];
+    [ThreadStatic] private static int perThread;
+    [ThreadStatic] private static byte[]? perThreadBuffer;
 
     public static byte ReadTable(int index) => Table[index];
     public static int TableLength() => Table.Length;
@@ -22,4 +24,8 @@ public static class StaticArrays
 
     // A write into a constant table faults: its storage is read-only in the model.
     public static void WriteTable() => Table[0] = 0;
+
+    public static int ReadPerThread() => perThread;
+    public static void WritePerThread(int value) => perThread = value;
+    public static byte[] Buffer() => perThreadBuffer ??= new byte[65];
 }
