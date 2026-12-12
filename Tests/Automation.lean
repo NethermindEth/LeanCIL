@@ -2267,4 +2267,59 @@ theorem spanFromReference_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
   constructor <;> cil_checked_step [valid]
 #print axioms spanFromReference_steps
 
+/-- `ReadUInt64LittleEndian` on a byte span steps to its ordered load from a `loadValue` fact,
+    with no `memoryInstruction` fact for the call. -/
+theorem binaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 8, 1, false⟩]
+      memory = .ok (.next 1 [.scalar (.i64 bits)] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_call_steps
+
+/-- `TryReadUInt64LittleEndian` on a covering byte span stores the load and pushes `1`. -/
+theorem tryBinaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory after : CIL.Safety.Memory) (source target : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false true)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits))
+    (stored : CIL.Safety.storeTransfer memory (.address target) (.scalar 8 false) (.i64 bits) =
+      .ok after) :
+    CIL.Safety.step body (.call reader) 0 [] frame
+      [.reference (.address target), .bufferSpan ⟨.address source, 8, 1, false⟩] memory =
+      .ok (.next 1 [.scalar (.i32 1)] frame after) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, stored, CIL.Safety.endianValue]
+#print axioms tryBinaryRead_call_steps
+
+/-- A method returning `ReadUInt64LittleEndian(span)` steps to its return under
+    `cil_contract_steps`, given only the span's validity and its loaded word. -/
+theorem binaryRead_contract_steps (program : CIL.Program) (index : Nat) (body : CIL.Method)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (code : body.code = [.call reader, .ret]) (returns : body.returnsValue = true)
+    (wide : body.returnNarrow = none) (found : program[index]? = some body)
+    (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    ∃ fuel result returned, CIL.Safety.run program fuel index 0 [] frame
+      [.bufferSpan ⟨.address source, 8, 1, false⟩] memory = .ok (result, returned) ∧
+      returned = [.scalar (.i64 bits)] := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_contract_steps [unlinked, model, code, returns, wide, found, valid, transfer,
+    CIL.Safety.endianValue]
+  all_goals rfl
+#print axioms binaryRead_contract_steps
+
 end Tests.Automation
