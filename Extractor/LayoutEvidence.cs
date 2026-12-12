@@ -272,8 +272,10 @@ internal sealed class LayoutEvidence
         {
             var instruction = method.Body.Instructions[pc];
             if (!reachable.Contains(instruction)) continue;
+            // A modelled constructor, such as Nullable<T>'s, has no construction link to state a size.
             if (instruction.OpCode.Code == Code.Newobj && instruction.Operand is MethodReference constructor &&
-                MetadataValidation.IsAggregate(constructor.DeclaringType, method.Module))
+                MetadataValidation.IsAggregate(constructor.DeclaringType, method.Module) &&
+                !RuntimeModels.NewobjModel(constructor, Architecture))
                 uses.Add($".size {pc} {Index(constructor is MethodDefinition closedConstructor
                     ? MethodSpecialization.DeclaringType(closedConstructor) : constructor.DeclaringType)}");
         }
