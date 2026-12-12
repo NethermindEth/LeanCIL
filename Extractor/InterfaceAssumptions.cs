@@ -119,8 +119,8 @@ internal sealed class InterfaceAssumptions
     /// the extraction that declares a member with an assumed contract.
     /// </summary>
     /// <remarks>
-    /// The assembly is not read, so its type is not checked to be an interface; the contract covers every body the
-    /// runtime can select for the member, whatever its declaring type.
+    /// The assembly is not read: the platform table states the type as an interface as part of the assumption, and the
+    /// contract covers every body the runtime can select for the member, whatever its declaring type.
     /// </remarks>
     internal bool Receives(TypeReference type) =>
         Declares(type) && !type.IsValueType && type.Scope is AssemblyNameReference scope &&

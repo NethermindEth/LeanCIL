@@ -272,9 +272,10 @@ leancil extract App.dll 'App.Rules::CodeLimit(Spec.IReleaseSpec)' extracted scal
 The admitted shape is narrow:
 
 - The declaring type's assembly is neither selected, pinned with `--reference`, nor a platform
-  assembly. The extractor does not read that assembly, so it cannot check that the type is an
-  interface; the contract covers every body the runtime can select for the member, whatever its
-  declaring type.
+  assembly. The extractor does not read that assembly: the platform table states the type as a
+  nongeneric interface, and Lean admits a parameter of it only at that kind. The statement is
+  part of the assumption; the strict audit checks it when the assembly's image is supplied. The
+  contract covers every body the runtime can select for the member, whatever its declaring type.
 - The member is a nongeneric instance member of a nongeneric type, with the default calling
   convention, called by an unprefixed `callvirt`. A `constrained.` call keeps the
   constrained-call resolution it has without the options.

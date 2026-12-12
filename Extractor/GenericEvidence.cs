@@ -1003,8 +1003,16 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             throw new InvalidDataException("System.Object does not resolve for the platform definitions.");
         var definitions = new PlatformDefinitions<AssemblyName>(coreLibrary, ReferencedAssembly);
         foreach (var group in slices.TypeReferences.GroupBy(reference => reference.Module))
-            definitions.Add(group.Key, Pinned.Metadata(group.Key).Reader, group.Select(reference => reference.Handle),
-                Pinned.IsPlatform);
+        {
+            var reader = Pinned.Metadata(group.Key).Reader;
+            definitions.Add(group.Key, reader, group.Select(reference => reference.Handle), Pinned.IsPlatform);
+            // A type whose members are called through assumed contracts is stated as an interface, which is part of
+            // that assumption: its assembly is never read.
+            foreach (var handle in group.Select(reference => reference.Handle))
+                if (group.Key.LookupToken(MetadataTokens.GetToken(handle)) is TypeReference type &&
+                    InterfaceAssumptions.Opaque(type))
+                    definitions.AddAssumedInterface(type);
+        }
         foreach (var type in statedTypes) definitions.Add(type, Pinned.IsPlatform);
         return definitions;
     }

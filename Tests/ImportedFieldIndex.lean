@@ -9,12 +9,12 @@ and `Y`, both `int`, by member references. No carried field list gives the posit
 so metadata binding refuses each as an instance field, at any index and whether the operand names
 `Ext.Point` as a struct or as a class. A method `M(ref Ext.Point)` whose body loads, addresses or
 stores `Y` through its token fails every evidence check, with the emitted access at the offset of
-`X`. `M(Ext.Point)` admits its parameter as an opaque reference of an assembly no slice carries,
-and fails on the `Y` token, so it is no valid translation with the access at the slot of `X`. A
+`X`. `M(Ext.Point)` fails earlier, on its own signature, since no carried slice defines the class
+its parameter names, and is no valid translation with the access at the slot of `X`. A
 parameterless `M()` that reaches `Y` of the class through `ldnull` names `Ext.Point` only in
-the operand and fails on the `Y` token too. An operand that flags `Y` static fails on its token
-for the struct and for both class methods, since no carried row gives a static of `Ext.Point`
-either. The platform pair binds `Item1`
+the operand and fails on the `Y` token. An operand that flags `Y` static fails on its token for
+the struct and for the parameterless class method, since no carried row gives a static of
+`Ext.Point` either, and on the signature for `M(Ext.Point)`. The platform pair binds `Item1`
 and `Item2` at indices 0 and 1 for primitive arguments of equal storage width. Its signature
 must mark the head as a value type, and its TypeRef must name the exact runtime assembly.
 -/
@@ -178,6 +178,14 @@ private def refusedAtY (owner : TypeExpr) (opcode index : Nat) (parameterless :=
     token == (slice (owner == pointClass) opcode).2.2
   | _ => false
 
+/-- Whether decoding the body fails on the signature of `M`, whose parameter names a class no
+    carried slice defines, before any field operand is bound. -/
+private def refusedAtSignature (opcode index : Nat) (flagged := false) : Bool :=
+  match checkBody (body pointClass opcode index flagged) (raw pointClass opcode index flagged) []
+  with
+  | .error (.metadata (.methodMismatch token)) => token == (raw pointClass opcode index).token
+  | _ => false
+
 /-- Whether decoding the body with `Y` flagged static fails on its token, which names a static
     of a type no slice carries. -/
 private def flaggedRefused (owner : TypeExpr) (opcode : Nat) (parameterless := false) : Bool :=
@@ -248,10 +256,10 @@ theorem struct_access_of_y_at_offset_of_x_rejected :
   decide +kernel
 #print axioms struct_access_of_y_at_offset_of_x_rejected
 
-/-- Each class access to `Y` at the slot of index 0, which `X` shares, through the opaque
-    parameter fails on its `Y` token and is no valid translation. -/
+/-- Each class access to `Y` at the slot of index 0, which `X` shares, fails on the signature of
+    its method and is no valid translation. -/
 theorem class_access_of_y_at_slot_of_x_rejected :
-    ([ldfld, ldflda, stfld].all fun opcode => refusedAtY pointClass opcode 0) = true ∧
+    ([ldfld, ldflda, stfld].all fun opcode => refusedAtSignature opcode 0) = true ∧
     ¬ TranslationValid [] #[] [] classPlatform [evidence pointClass ldfld 0] []
       [classMethod ldfld 0] ∧
     ¬ TranslationValid [] #[] [] classPlatform [evidence pointClass ldflda 0] []
@@ -269,11 +277,11 @@ theorem class_access_of_y_without_signature_rejected :
 #print axioms class_access_of_y_without_signature_rejected
 
 /-- An operand flagging `Y` static fails each instance field instruction on its token for the
-    struct and for both class methods, since no carried row gives a static of `Ext.Point`; none
-    is a valid translation. -/
+    struct and for the parameterless class method, since no carried row gives a static of
+    `Ext.Point`, and on its method's signature for `M(Ext.Point)`; none is a valid translation. -/
 theorem static_flagged_access_of_y_rejected :
     ([ldfld, ldflda, stfld].all fun opcode =>
-      flaggedRefused point opcode && flaggedRefused pointClass opcode &&
+      flaggedRefused point opcode && refusedAtSignature opcode 0 true &&
         flaggedRefused pointClass opcode true) = true ∧
     ¬ TranslationValid rawLayouts layouts [] structPlatform [evidence point ldfld 0 true] []
       [structMethod ldfld 0] ∧
