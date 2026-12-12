@@ -151,15 +151,14 @@ private theorem typeStorage_apply_span {layouts : List RawLayout} {scope : Strin
     cases storage <;> simp only [spanStored] <;> (repeat' split) <;> simp
   | some span =>
     have shape : spanStored span = true := by
-      revert spanned
-      simp only [spanStorage, bind]
-      split
-      · simp
-      · rw [Option.bind_eq_some_iff]
-        rintro ⟨_, -, found⟩
-        simp only [pure, Option.some.injEq] at found
-        subst found
-        rfl
+      simp only [spanStorage, bind] at spanned
+      repeat' split at spanned
+      all_goals first
+        | cases spanned
+        | obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp spanned
+          simp only [pure, Option.some.injEq] at found
+          subst found
+          rfl
     simp only [typeStorage, typeStorageAt, spanned] at stored
     simp only [Option.isSome_some]
     cases element
