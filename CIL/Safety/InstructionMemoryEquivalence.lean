@@ -193,7 +193,7 @@ theorem Memory.Equivalent.setSlot {m n : Memory} (same : m.Equivalent n) (field 
     (CIL.Safety.setSlot m field value).Equivalent (CIL.Safety.setSlot n field value) :=
   ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
     same.stackLimit, same.heapBudget, by simp only [CIL.Safety.setSlot, same.slots], same.literals,
-    same.pools⟩
+    same.pools, same.collections⟩
 #print axioms Memory.Equivalent.setSlot
 
 /-- A field reference load reads the slot, authority and metadata equivalent memories share. -/

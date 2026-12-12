@@ -21,6 +21,7 @@ import CIL.Extraction.SequenceEqualModels
 import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
+import CIL.Extraction.ListModels
 
 /-!
 # Runtime model resolution
@@ -37,6 +38,7 @@ def modelFamilies : List (List ModelEntry) := [
   [objectConstructorEntry],
   runtimeTypeEntries,
   arrayPoolEntries,
+  listEntries,
   vectorEntries,
   vectorHelperEntries,
   hardwareEntries,

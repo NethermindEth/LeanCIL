@@ -163,6 +163,11 @@ theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Me
     exact consistent.kept ((allocateHome_objectsKept allocated).trans
       (storeLocal_objectsKept stored))
   | resume => exact consistent
+  | collection _ => exact consistent.kept (setCollection_objectsKept _ _ _)
+  | collectionAllocation effect created =>
+    unfold SiteConsistent at site
+    rw [created] at site
+    exact (effect.classesConsistent site consistent).kept (setCollection_objectsKept _ _ _)
 
 #print axioms StepEffect.classesConsistent
 

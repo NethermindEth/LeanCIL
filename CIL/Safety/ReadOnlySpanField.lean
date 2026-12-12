@@ -59,7 +59,8 @@ theorem reserve_wellFormed {before after : Memory} {frame owner : Frame} {field 
       allocations := fresh.allocations
       views := ?_
       slots := fresh.slots
-      pools := fresh.pools }, rfl⟩
+      pools := fresh.pools
+      collections := fresh.collections }, rfl⟩
     intro grant member
     rcases List.mem_cons.mp member with rfl | earlier
     · have lookup := allocation_lookup before _ identity memory allocated
@@ -191,6 +192,7 @@ theorem store_wellFormed {field : ReadOnlySpanField} {before after : Memory} {vi
     allocations := saved.allocations
     slots := saved.slots
     pools := saved.pools
+    collections := saved.collections
     views := ?_ }
   intro grant member
   change grant ∈ writeViews (setSlot before address view.reference) address lengthBytes at member

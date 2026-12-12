@@ -35,6 +35,9 @@ structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat �
   literalsIssued : ∀ binding ∈ source.literals, binding.2.allocation < mapping.sourceLimit
   pools : target.pools = source.pools.mapIds mapping.image
   poolsIssued : source.pools.Bounded mapping.sourceLimit
+  /-- Collection contents hold no references, so an instance keeps them under its image. -/
+  collections : ∀ identity, identity < mapping.sourceLimit →
+    target.collections (mapping.image identity) = source.collections identity
 
 /-- Every string literal the caller binds names an identity already issued. -/
 def Memory.LiteralsBounded (memory : Memory) : Prop :=
@@ -45,7 +48,7 @@ theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
     (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
     Memory.Renamed (.identity memory.nextIdentity) scopes memory memory := by
   refine ⟨rfl, rfl, ?_, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_, rfl, rfl, ?_, ?_, literals,
-    (PoolState.mapIds_id memory.pools).symm, pools⟩
+    (PoolState.mapIds_id memory.pools).symm, pools, fun _ _ => rfl⟩
   · intro identity _
     change Option.Rel (Allocation.Related scopes) (memory.allocations identity)
       (memory.allocations identity)
@@ -162,7 +165,8 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
     Memory.Renamed mapping after source target := by
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
-    related.literals, related.literalsIssued, related.pools, related.poolsIssued⟩
+    related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+    related.collections⟩
   intro identity bound
   have lift : ∀ left right, Option.Rel (Allocation.Related before) left right →
       Option.Rel (Allocation.Related after) left right := by

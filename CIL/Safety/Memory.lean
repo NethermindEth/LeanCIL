@@ -1,16 +1,17 @@
 import CIL.TypeExpr
 import CIL.Safety.CellIndex
 import CIL.Safety.PoolTypes
+import CIL.Safety.CollectionTypes
 
 /-!
 # Allocation-aware memory
 
 The storage model of the checked interpreter (`CIL/Safety/Execution.lean`). Memory is a set
-of allocations, each with a kind, a layout and a liveness flag, plus byte cells and the
-views that grant read or write authority. A reference is an allocation identity and an
-offset; it must first *form* (live allocation, in-bounds or sentinel offset) and then pass
-an *access* check (bounds, alignment, authority, no GC slots) before bytes move. Every
-failure is a `Fault`, never undefined behaviour.
+of allocations, each with a kind, a layout and a liveness flag, plus byte cells, the views
+that grant read or write authority, and the contents of modelled collection instances. A
+reference is an allocation identity and an offset; it must first *form* (live allocation,
+in-bounds or sentinel offset) and then pass an *access* check (bounds, alignment, authority, no
+GC slots) before bytes move. Every failure is a `Fault`, never undefined behaviour.
 
 This layer is independent of application types and of the extracted program. Its checked
 operations are not yet a production certificate.
@@ -113,6 +114,8 @@ structure Memory where
   literals : List (String × Reference) := []
   /-- Pool outcomes are explicit runtime inputs; an empty supply grants no rentals. -/
   pools : PoolState := {}
+  /-- The contents of each modelled collection instance, by its allocation identity. -/
+  collections : AllocationId → Option CollectionState := fun _ => none
 
 /-- Caller memory with no allocations, views or static bindings. It describes a caller that
     passes only scalars, so it grants no storage a method could read or write. -/
@@ -161,6 +164,8 @@ structure Memory.WellFormed (m : Memory) : Prop where
     view.start + view.length ≤ a.layout.size
   /-- Pool metadata cannot acquire meaning when an unrelated future allocation is issued. -/
   pools : m.pools.Bounded m.nextIdentity
+  /-- Only issued identities hold collection contents, so a fresh instance starts without any. -/
+  collections : ∀ id state, m.collections id = some state → id < m.nextIdentity
 
 /-- Memory with no allocations or views is well formed. -/
 theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
@@ -168,6 +173,7 @@ theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
   views _ member := nomatch member
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
 #print axioms Memory.empty_wellFormed
 
 /-- The allocation `id`, failing if it is missing or has expired. -/
@@ -286,6 +292,11 @@ def setSlot (m : Memory) (field : Reference) (value : ManagedReference) : Memory
   { m with slots := fun id offset =>
       if id = field.allocation then if offset = field.offset then value else m.slots id offset
       else m.slots id offset }
+
+/-- `m` with the collection instance `id` holding `state`; bytes, authority and allocations are
+    unchanged. The runtime collection models check the instance before calling it. -/
+def setCollection (m : Memory) (id : AllocationId) (state : CollectionState) : Memory :=
+  { m with collections := fun other => if other = id then some state else m.collections other }
 
 /-- A checked byte write with constant-time lookup in its retained snapshot. -/
 def writeIndexed (memory : Memory) (reference : Reference) (bytes : List (BitVec 8))

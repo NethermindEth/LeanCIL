@@ -6,7 +6,8 @@ import CIL.Instructions
 A runtime model is the meaning the checked interpreter gives a call to a runtime library method
 whose body is not extracted: an intrinsic, a checked memory helper, a hardware feature test, a
 constant, a reference comparison or subtraction, an unaligned typed transfer, `Unsafe.SkipInit`,
-the `System.Object` constructor or a span constructor run in place on a span local.
+the `System.Object` constructor, a span constructor run in place on a span local, a shared array
+pool or a `List<T>` member.
 `CIL.Safety.runModel` executes a model, and `MemoryOp.callReached` names the memory operations
 no opcode emits.
 -/
@@ -28,6 +29,19 @@ inductive ReferenceRelation where
 inductive ArrayPoolOperation where
   | shared | rent | release
   deriving DecidableEq, Repr
+
+/-- The members of `List<T>` a runtime model stands for: the constructor, with or without an
+    initial capacity, then `Count`, `Add`, the indexer's getter and setter, and `Clear`. -/
+inductive ListOperation where
+  | create (capacity : Bool) | count | add | get | set | clear
+  deriving DecidableEq, Repr
+
+/-- Every popped operand of a list operation, the receiver included. -/
+def ListOperation.argumentCount : ListOperation → Nat
+  | .create capacity => if capacity then 1 else 0
+  | .count | .clear => 1
+  | .add | .get => 2
+  | .set => 3
 
 /-- What a call to a modelled runtime method does. -/
 inductive RuntimeModel where
@@ -58,6 +72,9 @@ inductive RuntimeModel where
   | spanInPlace (constructor : SpanConstructor)
   /-- An exact shared-array-pool operation on a supported reference-free element type. -/
   | arrayPool (operation : ArrayPoolOperation) (element : ArrayElement)
+  /-- A `List<T>` member of the closed class `owner` over reference-free scalar `element`s, whose
+      contents live in the memory's collection table. -/
+  | list (operation : ListOperation) (owner : Extraction.TypeExpr) (element : ArrayElement)
   deriving DecidableEq, Repr
 
 /-- Operands a model observes; the checked interpreter rejects the call when any of them has
@@ -73,6 +90,7 @@ def RuntimeModel.observerCount : RuntimeModel → Nat
   | .arrayPool .shared _ => 0
   | .arrayPool .rent _ => 2
   | .arrayPool .release _ => 3
+  | .list operation _ _ => operation.argumentCount
 
 /-- Whether `profile` may run `model`: an intrinsic must be available in it, and every other
     model runs under any profile. -/

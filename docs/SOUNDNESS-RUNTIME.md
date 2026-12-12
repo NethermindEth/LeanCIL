@@ -477,6 +477,8 @@ receiver throws `System.NullReferenceException` in the caller (ECMA-335 III.3.19
 
 An unlinked `callvirt` can select the exact external `ArrayPool<T>.Rent` or `Return` model for a supported primitive element type.
 The receiver must match the runtime's shared-pool binding. See [array pool assumptions and ownership](ARRAYPOOL.md).
+An unlinked `callvirt` of `List<T>.Count`, `Add`, the indexer or `Clear`, and an unlinked
+`newobj` of its parameterless or capacity constructor, select their [list models](#lists).
 
 A virtual link maps each admitted class derived from the slot's class to the body for its
 instances. Lean checks the slot reference, the signature and virtual attributes of its
@@ -520,6 +522,36 @@ Object identity, runtime type and field positions are allocation metadata, which
 never change, so distinct object references are distinct allocations and their fields never
 share a byte; [object framing](PROOFS-CONTRACTS.md#frame-class-instances) states this for
 proofs.
+
+## Lists
+
+`System.Collections.Generic.List<T>` from `System.Collections` has runtime models when `T` is an
+integer, Boolean or Char primitive. Its members are not extracted from the runtime's bodies.
+Lean runs them over the memory's collection table (`Memory.collections`), keyed by allocation
+identity:
+
+- `new List<T>()` and `new List<T>(capacity)` allocate an object of the closed class with no field
+  bytes and record empty contents. A negative capacity throws `ArgumentOutOfRangeException`, and a
+  capacity above the array length limit throws `OutOfMemoryException`. The capacity is otherwise
+  not observable.
+- `Count` returns the number of elements. `Add` appends one, and throws `OutOfMemoryException`
+  once the list holds the array length limit. `Clear` empties the contents.
+- The indexer reads or replaces the element at an index. An index that is negative, or at least
+  `Count`, throws `ArgumentOutOfRangeException`, as .NET 11's indexer does.
+- A null receiver throws `NullReferenceException`, as the virtual call does.
+
+Elements are kept as numbers in the element's width, truncating an `int32` argument as `stelem`
+does. The indexer extends a read element to the stack width as `ldelem` does. Allocation and
+renaming lemmas carry the table with the allocation it describes, so a proof about an instance
+is independent of the identity it was allocated at.
+
+Limits:
+
+- The contents are not charged to `Memory.heapBudget`; only the instance allocation is.
+- The model keeps no capacity and no version, so it does not detect a list changed during
+  enumeration. Enumeration, `foreach`, other members, interface calls and reference, floating-point,
+  enum and struct elements are rejected at extraction.
+- A list is not an array: `CollectionsMarshal.AsSpan` and other views of its storage are rejected.
 
 ## Arrays of class references
 
