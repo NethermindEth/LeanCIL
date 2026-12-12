@@ -980,6 +980,48 @@ private theorem Memory.Renamed.comparisonGuardInstructionResult {mapping : Alloc
     | cases observable
     | split
 #print axioms Memory.Renamed.comparisonGuardInstructionResult
+
+/-- Renaming keeps scalars and the bytes behind a reference, so a primitive comparison returns
+    alike. -/
+private theorem Memory.Renamed.primitiveCompareResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (bound : receiver.Below mapping.sourceLimit)
+    (other : CIL.Value) :
+    ResultRenamed mapping Eq (primitiveCompareValue width signed source receiver other)
+      (primitiveCompareValue width signed target (mapping.managedReference receiver) other) := by
+  unfold CIL.Safety.primitiveCompareValue
+  apply (related.loadValue receiver bound _ _).bind
+  intro first second same
+  subst second
+  split
+  · exact .ok rfl
+  · exact .error _
+#print axioms Memory.Renamed.primitiveCompareResult
+
+/-- A primitive comparison pops a renamed receiver and pushes the same scalar. -/
+private theorem Memory.Renamed.primitiveCompareInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (primitiveCompareInstruction width signed stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (primitiveCompareInstruction width signed stack source)
+      (primitiveCompareInstruction width signed (stack.map (indices.value mapping)) target) := by
+  unfold primitiveCompareInstruction at observable ⊢
+  split at observable
+  all_goals try simp only [List.map_cons, LocalIndexMap.value]
+  all_goals try solve | repeat first | contradiction | cases observable | split at observable
+  all_goals simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+  all_goals repeat' rcases bounds with ⟨_, bounds⟩
+  all_goals
+    apply (related.primitiveCompareResult _ _ _ (by assumption) _).bind
+    intro first second same
+    subst second
+    exact .ok ⟨related, rfl⟩
+#print axioms Memory.Renamed.primitiveCompareInstructionResult
 /-- Copying or initializing bytes commutes with allocation renaming, including the overlap
     check on two bounded references. -/
 theorem Memory.Renamed.blockBytesResult {mapping : AllocationRenaming}
@@ -1420,6 +1462,7 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
       | with_reducible exact related.throwIfNullInstructionResult _ observable
       | with_reducible exact related.zeroGuardInstructionResult _ _ _ _ observable
       | with_reducible exact related.comparisonGuardInstructionResult _ _ _ _ observable
+      | with_reducible exact related.primitiveCompareInstructionResult _ _ _ bounds observable
       | with_reducible exact related.otherMemoryInstructionResult _ formed _ bounds observable
 
 #print axioms Memory.Renamed.memoryInstructionResult

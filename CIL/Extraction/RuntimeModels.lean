@@ -7,6 +7,7 @@ import CIL.Extraction.VectorHelpers
 import CIL.Extraction.PlatformModels
 import CIL.Extraction.ReferenceContentModels
 import CIL.Extraction.GuardModels
+import CIL.Extraction.CompareModels
 import CIL.Extraction.MarshalModels
 import CIL.Extraction.BinaryModels
 import CIL.Extraction.BitModels
@@ -48,6 +49,7 @@ def modelFamilies : List (List ModelEntry) := [
   platformEntries,
   referenceContentEntries,
   guardEntries,
+  compareEntries,
   marshalEntries,
   unsafeReinterpretEntries,
   unsafeReferenceEntries,

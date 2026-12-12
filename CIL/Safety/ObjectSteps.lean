@@ -16,8 +16,9 @@ method, which calls with a live receiver and throws `NullReferenceException` on 
 (`receiverCall`), and `callvirt` of a virtual method, which enters the body its dispatch table
 lists for the receiver's runtime class (`virtualCall`, decided by a `runtimeTypeOf` fact),
 and the argument guards, which raise their named exception or pop their operands
-(`zeroGuardOutcome`, `comparisonGuardOutcome`). Each states the dispatcher arm of
-`CIL/Safety/Execution.lean` for object operands, so stepping never unfolds the dispatcher. The
+(`zeroGuardOutcome`, `comparisonGuardOutcome`), and `CompareTo` on a primitive integer, which
+reads its receiver through a reference (`primitiveCompareValue`). Each states the dispatcher arm
+of `CIL/Safety/Execution.lean` for object operands, so stepping never unfolds the dispatcher. The
 observations themselves unfold through `cil_checked` down to `formObject`, which a caller's
 facts or `formObject_null` decide; field accesses leave `objectFieldAddress` and the byte
 access for a caller's facts, one equation per field width.
@@ -425,11 +426,43 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
   all_goals try rfl
   dsimp only; cases guard.throws number bound <;> rfl
 
+/-- `CompareTo` on a primitive integer with a 32-bit argument pushes the result of
+    `primitiveCompareValue` and leaves memory unchanged. -/
+@[cil_step high] theorem step_primitiveCompare_i32_eq (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (other : CIL.W32) (rest : List Value) :
+    modelStep (some (.memory (.primitiveCompare width signed))) body pc frame
+        (.scalar (.i32 other) :: .reference receiver :: rest) memory = do
+      let result ← primitiveCompareValue width signed memory receiver (.i32 other)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
+  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
+    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
+    Bool.false_eq_true, ite_false]
+  cases primitiveCompareValue width signed memory receiver (.i32 other) <;> rfl
+
+/-- `CompareTo` on a 64-bit primitive integer pushes the result of `primitiveCompareValue` and
+    leaves memory unchanged. -/
+@[cil_step high] theorem step_primitiveCompare_i64_eq (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (other : CIL.W64) (rest : List Value) :
+    modelStep (some (.memory (.primitiveCompare width signed))) body pc frame
+        (.scalar (.i64 other) :: .reference receiver :: rest) memory = do
+      let result ← primitiveCompareValue width signed memory receiver (.i64 other)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
+  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
+    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
+    Bool.false_eq_true, ite_false]
+  cases primitiveCompareValue width signed memory receiver (.i64 other) <;> rfl
+
 #print axioms step_throwIfNull_eq
 #print axioms step_zeroGuard_i32_eq
 #print axioms step_zeroGuard_i64_eq
 #print axioms step_comparisonGuard_i32_eq
 #print axioms step_comparisonGuard_i64_eq
+#print axioms step_primitiveCompare_i32_eq
+#print axioms step_primitiveCompare_i64_eq
 
 /-- `ldlen` of an array of class references pushes its length as a native integer. -/
 @[cil_step high] theorem step_ldlen_object_eq (array : ManagedReference) (rest : List Value) :

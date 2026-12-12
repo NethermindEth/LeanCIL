@@ -777,6 +777,8 @@ opcode emits a literal, and inside a folded `throw` the load emits nothing.
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer
 width and signedness. The scalar certificate requires an object reference for the null guard.
+A primitive `CompareTo(T)` keeps its call the same way; its owner determines width and
+signedness, and the scalar certificate requires a managed reference for the receiver.
 
 ## Exception documentation lint
 
