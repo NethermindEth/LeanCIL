@@ -166,10 +166,18 @@ inductive TypeExpr where
   | ownerParameter (index : Nat)
   deriving DecidableEq, Repr
 
-/-- The exact runtime value-type constructor of a mutable or read-only span. -/
+/-- The exact runtime value-type constructor of a mutable or read-only span, or of a memory,
+    which the model stores as the view its `Span` gives. -/
 def TypeExpr.isSpanHead : TypeExpr → Bool
   | .constructor scope name =>
-    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1")
+    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1" ||
+      name == "System.Memory`1" || name == "System.ReadOnlyMemory`1")
+  | _ => false
+
+/-- The exact runtime value-type constructor of `Memory<T>` or `ReadOnlyMemory<T>`. -/
+def TypeExpr.isMemoryHead : TypeExpr → Bool
+  | .constructor scope name =>
+    scope == runtimeScope && (name == "System.Memory`1" || name == "System.ReadOnlyMemory`1")
   | _ => false
 
 /-- A runtime span application retains its type when the element is specialized. -/

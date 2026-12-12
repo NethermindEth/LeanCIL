@@ -21,6 +21,7 @@ import CIL.Extraction.StaticSpanModel
 import CIL.Extraction.SpanBulkModels
 import CIL.Extraction.SequenceEqualModels
 import CIL.Extraction.SpanConstructorModels
+import CIL.Extraction.MemoryModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
 import CIL.Extraction.ListModels
@@ -66,6 +67,9 @@ def modelFamilies : List (List ModelEntry) := [
   spanBulkEntries,
   sequenceEqualEntries,
   spanConstructorEntries,
+  memoryEntries,
+  memoryConstructorEntries,
+  asMemoryEntries,
 ]
 
 /-- The runtime methods with a model. -/
@@ -131,6 +135,10 @@ private def proveEntryMembership : TacticM Unit := do
   let cells ← literalCells (mkConst ``modelEntries)
   let key (entry : Expr) := unsafe evalExpr Nat (mkConst ``Nat)
     (mkApp (mkConst ``ModelEntry.key) entry)
+  -- `model_table%` refuses two entries in one slot, so the slot names the cell without the
+  -- unfolding `isDefEq` would spend on every same-named entry of another family.
+  let sameSlot (cell entry : Expr) := unsafe evalExpr Bool (mkConst ``Bool)
+    (mkApp2 (mkConst ``ModelEntry.sameSlot) cell entry)
   let mut positions : Std.HashMap Expr Nat := {}
   let mut byName : Std.HashMap Nat (List Nat) := {}
   for index in [:cells.size] do
@@ -143,7 +151,7 @@ private def proveEntryMembership : TacticM Unit := do
     let entry := target.appArg!.consumeMData
     let found ← match positions.get? entry with
       | some index => pure (some index)
-      | none => (byName.getD (← key entry) []).findM? (fun i => isDefEq cells[i]! entry)
+      | none => (byName.getD (← key entry) []).findM? (fun i => sameSlot cells[i]! entry)
     let some index := found | throwError "unregistered model entry: {entry}"
     let type := mkConst ``ModelEntry
     let value := mkApp2 (mkConst ``Option.some [0]) type entry

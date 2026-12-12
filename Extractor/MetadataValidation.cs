@@ -1041,6 +1041,7 @@ internal static class MetadataValidation
             foreach (var instruction in reachable!)
                 if (!skipped.Contains(instruction))
                     Check(method, instruction, () => admission.Check(instruction), named: true);
+            Check(method, null, () => MemoryFlow.Validate(method), named: true);
         }
         return methods;
     }

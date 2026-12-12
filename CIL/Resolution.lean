@@ -92,14 +92,10 @@ theorem storage_narrow_of_wide {storage : Option StorageType}
 /-- Span metadata is never stored as a field. -/
 theorem spanStorage_ne_field (type : TypeExpr) (width : Nat) (field : FieldType) :
     spanStorage type width ≠ some (.field field) := by
-  unfold spanStorage
-  split
-  · intro stored
-    revert stored
-    split
-    · simp
-    · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
-  · simp
+  intro stored
+  unfold spanStorage at stored
+  repeat' split at stored
+  all_goals simp_all [Option.bind_eq_bind, Option.bind_eq_some_iff]
 
 #print axioms spanStorage_ne_field
 

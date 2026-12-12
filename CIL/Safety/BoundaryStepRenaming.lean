@@ -735,6 +735,9 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact spanBulkEntries_yields memory_stepRenamed entry member
   · exact sequenceEqualEntries_yields memory_stepRenamed entry member
   · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact memoryEntries_yields memory_stepRenamed entry member
+  · exact memoryConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact asMemoryEntries_yields memory_stepRenamed entry member
 
 #print axioms runtimeModel_stepRenamed
 

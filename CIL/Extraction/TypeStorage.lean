@@ -114,13 +114,15 @@ def spanElementWidth (type : TypeExpr) (aggregateWidth : Nat := 0) : Option Nat 
   if let .aggregate .. := type then some aggregateWidth else
   ((arrayElementType type).map ArrayElement.width).orElse (fun _ => integerVectorWidth type)
 
-/-- Exact span metadata, including element width and write capability. -/
+/-- Exact span metadata, including element width and write capability. A memory is admitted
+    only over bytes, and is stored as the byte view its `Span` gives. -/
 def spanStorage (type : TypeExpr) (aggregateWidth : Nat := 0) : Option StorageType :=
   match type with
   | .apply head@(.constructor _ name) elementType => do
-    if !head.isSpanHead then none else
+    if !head.isSpanHead || (head.isMemoryHead && !(elementType matches .primitive .byte)) then
+      none else
     let width ← spanElementWidth elementType aggregateWidth
-    return .span width (name == "System.Span`1")
+    return .span width (name == "System.Span`1" || name == "System.Memory`1")
   | _ => none
 
 /-- Whether a local has a supported span metadata shape; layouts are validated separately. -/
