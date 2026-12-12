@@ -27,7 +27,9 @@ The .NET 11.0.0 runtime sources pin this policy:
 - [codeman.cpp, v11.0.0](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/codeman.cpp)
   stops startup on an invalid x64 CPU, enables X86Base whenever `EnableHWIntrinsic` is set, enables
   ArmBase and AdvSimd together on ARM64 under `EnableHWIntrinsic`, and enables AVX512v2 on x64
-  under its own `EnableAVX512v2` switch after AVX512.
+  under its own `EnableAVX512v2` switch after AVX512. It reports Vector512 acceleration only
+  with AVX512 and a preferred vector width of at least 512 bits, which defaults to 256 bits on
+  Skylake-SP, Cascade Lake, Cooper Lake and Cannon Lake.
   [clrconfigvalues.h, v11.0.0](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/inc/clrconfigvalues.h)
   defines no `EnableSSE42` switch, so a .NET 11 x64 process reports SSE2, SSSE3, SSE4.1 and SSE4.2
   all on, or all off under `DOTNET_EnableHWIntrinsic=0`, never SSE2 alone.
@@ -69,6 +71,7 @@ supported deployment boundary.
 | ArmBase.Arm64, AdvSimd, AdvSimd.Arm64 | Equal; ARM64 only |
 | Vector128 acceleration | Equal to SSE2 or AdvSimd |
 | Vector256 acceleration | Requires AVX2; may be disabled independently |
+| Vector512 acceleration | Requires AVX-512 and Vector256 acceleration; may be disabled independently; off in every built-in |
 
 On the measured x64 runtime, EnableAVX, EnableAVX2 and EnableAVX512 disable whole groups and
 their dependents, and EnableSSE2, EnableSSSE3, EnableSSE41 and EnableSSE42 have no effect. EnableAVX512v2=0 disables VBMI and VBMI.VL
@@ -94,8 +97,8 @@ sets `x86Base64` without all of `sse2`, `ssse3`, `sse41` and `sse42`, and the ex
 message names the missing sets.
 
 The built-in list does not name every valid configuration. Use
-custom JSON for SSE4.2+AVX without AVX2 and for v3/v4 with
-`vector256Accelerated: false`. The validators accept these observed states;
+custom JSON for SSE4.2+AVX without AVX2, for v3/v4 with
+`vector256Accelerated: false` and for v4 with `vector512Accelerated: true`. The validators accept these observed states;
 their absence from the built-in list is not a deployment restriction.
 
 The `evidence` suite runs the same built-in, mutated and recorded-observation
@@ -138,12 +141,22 @@ a custom profile with `aes: true` (x64) or `armAes: true` (ARM64); a proof of a 
 reads AES transfers to it through `Program.ProfileAgreement`. `Pclmulqdq`, which shares the x86
 AES group, is unclassified.
 
+Evidence field `vector512Accelerated` is `Vector512.IsHardwareAccelerated` and is a profile field.
+Every built-in profile, including x64-v4, sets it to false: .NET 11 lowers the default preferred
+vector width to 256 bits on some x86-64-v4 CPUs, and `DOTNET_PreferredVectorBitWidth=256` does so
+anywhere, so a constant true would be refuted by v4 deployments. Proofs of a method that reads it
+under x64-v4 therefore cover only deployments where .NET reports no Vector512 acceleration. For
+AVX-512 hardware the runtime does not throttle, such as Zen 4 and later, use a custom v4 profile
+with `vector512Accelerated: true`; a proof of a method that never reads it transfers to it through
+`Program.ProfileAgreement`. The checked-in observations do not yet record this field, and
+validation reads its absence as false.
+
 Custom profiles must obey the same constraints and supply every capability field, including
-`avx512Vbmi`, `aes` and `armAes`, each with the value the deployment reports. Set
-AVX2/BMI1/BMI2 together; set all four modeled AVX-512 flags together; set `avx512Vbmi` only with
-them; set `aes` only on x64 and `armAes` only on ARM64; set `x86Base64`, `sse2`, `ssse3`,
+`avx512Vbmi`, `aes`, `armAes` and `vector512Accelerated`, each with the value the deployment
+reports. Set AVX2/BMI1/BMI2 together; set all four modeled AVX-512 flags together; set `avx512Vbmi` and
+`vector512Accelerated` only with them, the latter also with `vector256Accelerated`; set `aes` only on x64 and `armAes` only on ARM64; set `x86Base64`, `sse2`, `ssse3`,
 `sse41` and `sse42` together. ARM64 profiles must set ArmBase/AdvSimd/Vector128 together and cannot enable Vector256
-acceleration. A reduced-width x64 profile may set `vector256Accelerated: false` with the full
+or Vector512 acceleration. A reduced-width x64 profile may set `vector256Accelerated: false` with the full
 AVX2 group enabled.
 
 Changing a profile can select different CIL branches. Regenerate extraction, reprove

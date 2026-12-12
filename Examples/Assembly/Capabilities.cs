@@ -27,6 +27,9 @@ public static class Capabilities
     // Each getter folds to the selected profile's flag.
     public static uint Flags() => (X86Base.X64.IsSupported ? 1u : 0u) | (Vector128.IsHardwareAccelerated ? 2u : 0u);
 
+    public static uint VectorWidths() =>
+        (Vector256.IsHardwareAccelerated ? 1u : 0u) | (Vector512.IsHardwareAccelerated ? 2u : 0u);
+
     // AdvSimd.Arm64 folds with AdvSimd, so the two flags always agree.
     public static uint ArmFlags() => (AdvSimd.Arm64.IsSupported ? 1u : 0u) | (AdvSimd.IsSupported ? 2u : 0u);
 

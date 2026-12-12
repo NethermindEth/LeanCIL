@@ -39,6 +39,8 @@ theorem targetOwner :
 theorem supported :
     platformGetterModel (getter "Vector256" "get_IsHardwareAccelerated") =
       some (.feature .vector256Accelerated) ∧
+    platformGetterModel (getter "Vector512" "get_IsHardwareAccelerated") =
+      some (.feature .vector512Accelerated) ∧
     platformGetterModel (getter "X86.Sse41" "get_IsSupported") = some (.feature .sse41) ∧
     platformGetterModel (getter "Arm.ArmBase/Arm64" "get_IsSupported") =
       some (.feature .armBase64) ∧
@@ -56,6 +58,7 @@ theorem supported :
 /-- A syntactically similar identity cannot change the exact admitted feature class or member. -/
 theorem wrong_names :
     platformGetterModel (getter "Vector256" "get_IsSupported") = none ∧
+    platformGetterModel (getter "Vector512" "get_IsSupported") = none ∧
     platformGetterModel (getter "X86.Sse41X" "get_IsSupported") = none ∧
     platformGetterModel (getter "X86.Sse41" "get_IsSupportedX") = none ∧
     platformGetterModel (getter "X86.Ssé41" "get_IsSupported") = none := by decide +kernel
@@ -153,7 +156,7 @@ theorem getter_decoding :
       "X86.Avx512DQ", "X86.Avx512DQ/VL", "X86.Avx512Vbmi", "X86.Avx512Vbmi/VL", "X86.Aes",
       "X86.Aes/X64", "Arm.Aes", "Arm.Aes/Arm64", "X86.Bmi1", "X86.Bmi2/X64", "X86.X86Base/X64"].all
       (fun owner => Tests.ModelOperands.checks (getter owner "get_IsSupported"))) = true ∧
-    (["Vector128", "Vector256"].all (fun owner =>
+    (["Vector128", "Vector256", "Vector512"].all (fun owner =>
       Tests.ModelOperands.checks (getter owner "get_IsHardwareAccelerated"))) = true ∧
     ([sizeGetter .intPtr, sizeGetter .uintPtr, processWidth].all
         Tests.ModelOperands.checks) = true := by

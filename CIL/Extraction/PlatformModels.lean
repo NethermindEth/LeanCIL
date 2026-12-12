@@ -70,6 +70,7 @@ private def getters : List Getter := [
   .supported "X86.X86Base/X64" .x86Base64,
   .accelerated "Vector128" .vector128Accelerated,
   .accelerated "Vector256" .vector256Accelerated,
+  .accelerated "Vector512" .vector512Accelerated,
   .size .intPtr, .size .uintPtr, .processWidth]
 
 /-- All hardware and platform getter slots of the runtime catalog. -/

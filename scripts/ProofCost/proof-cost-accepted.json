@@ -246,5 +246,45 @@
     "from": 209787,
     "to": 287273,
     "reason": "Timing-dependent: nanosPerCell repeats its sweeps until 20 ms elapse, so its heartbeats follow the runner's speed."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.supported",
+    "measure": "heartbeats",
+    "from": 7201861,
+    "to": 7657499,
+    "reason": "The getter table gains the Vector512 acceleration row, which the kernel decides along with the others."
+  },
+  {
+    "group": "Tests.FeatureGetter",
+    "name": "Tests.FeatureGetter.wrong_names",
+    "measure": "heartbeats",
+    "from": 2068975,
+    "to": 2400198,
+    "reason": "The rejected spellings now include Vector512.get_IsSupported, decided against a longer getter table."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 209787,
+    "to": 280915,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
   }
 ]
