@@ -55,6 +55,7 @@ The fact list holds proved facts the steps depend on: hypotheses, lemmas or appl
 | One fetched instruction's `step` equation | `cil_checked_step [facts]` | |
 | `WP`, or an existential successful execution | `cil_contract_steps [facts]` | Applies callee contracts; see [contract stepping](PROOFS-CONTRACTS.md#step-a-caller-through-its-callees) |
 | The same, stopping early | `cil_contract_steps n [facts]`, or `[facts] until continuation` | Takes at most `n` steps and stops without an error when one fails |
+| Paths that rejoin | `cil_contract_steps [facts] until cut`, with `cut : RunCut ...` | Stops each path at the cut's pc and leaves the cut's invariant; see [cuts](#cut-a-method-where-paths-rejoin) |
 | One contract step | `cil_contract_step [facts]` | `cil_contract_step_normalized [facts]` is the same step over facts already prepared during a walk |
 | A `Raises` goal | `cil_raise_steps [facts]` | See [exceptional outcomes](PROOFS-CONTRACTS.md#name-exceptional-outcomes) |
 | Numeric local stores and loads over symbolic memory | `cil_checked_steps (snapshots := snapshots) [facts]`, `cil_contract_steps (snapshots := snapshots) [facts]` | See [snapshot walks](PROOFS-CONTRACTS.md#walk-local-stores-and-loads-with-snapshots) |
@@ -406,6 +407,21 @@ exhaustion, is rejected. `cil_contract_steps` accepts this form directly. `Metho
 and method metadata, since equal instruction lists alone do not justify relocating absolute
 branches. `MethodContract.Holds.of_embeds` transports the complete contract through
 `CIL.MethodEmbeds`, including its footprint and precondition.
+
+### Cut a method where paths rejoin
+
+A body whose branches rejoin has one path per combination of arms.
+[`RunCut`](../CIL/Safety/RunCut.lean) states once what the run from one pc achieves from every
+stack and memory an invariant admits, with the method's postcondition. Prove it by stepping from
+that pc under the invariant. Then `cil_contract_steps [facts] until cut`, also in the snapshot
+form, stops each path at the cut's pc and leaves the invariant at that path's state as the only
+goal. A path whose state the invariant does not admit is left with an obligation it cannot
+prove, and the cut applies nowhere but its own pc.
+
+Over a frame with numeric locals, state the invariant with a `LoopFrame` and the locals' values.
+At each path's arrival, `cil_confined` proves the caller confinement from the stores, writes
+and calls the walk left in context, and `LocalSnapshots.weaken` or `LoopFrame.weaken` forget
+the locals the path remembers that the cut does not name.
 
 ### Place code and compose segments
 
