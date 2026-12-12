@@ -63,25 +63,31 @@ theorem select_returns {program : CIL.Program} {method : Nat}
 
 #print axioms select_returns
 
-/-- The arm that pushes `2` stops at `onlyThree` owing `[2] = [3]`, which nothing proves; the
-    arm that pushes `3` meets it. -/
+/-- From the fall-through arm, which pushes `2`, a walk to `onlyThree` stops owing `[2] = [3]`,
+    which nothing proves; the same arm returns through `join`. -/
 theorem broken_invariant_left_open {program : CIL.Program} {method : Nat}
     (found : program[method]? = some selectBody) (flag : CIL.W32) (memory : Memory)
     (frame : Frame) :
     ∃ fuel result returned,
-      run program fuel method 0 [.scalar (.i32 flag)] frame [] memory = .ok (result, returned) ∧
+      run program fuel method 2 [.scalar (.i32 flag)] frame [] memory = .ok (result, returned) ∧
         selected frame memory result returned := by
-  cil_contract_steps [found]
-  split
-  · fail_if_success
-      cil_contract_steps [found] until (onlyThree found flag memory frame)
-      exact ⟨rfl, rfl⟩
-    cil_contract_steps [found] until (join found flag memory frame)
-    exact ⟨rfl, Or.inl rfl⟩
-  · cil_contract_steps [found] until (onlyThree found flag memory frame)
+  fail_if_success
+    cil_contract_steps [found] until (onlyThree found flag memory frame)
     exact ⟨rfl, rfl⟩
+  cil_contract_steps [found] until (join found flag memory frame)
+  exact ⟨rfl, Or.inl rfl⟩
 
 #print axioms broken_invariant_left_open
+
+/-- The arm that pushes `3` meets `onlyThree`. -/
+example {program : CIL.Program} {method : Nat}
+    (found : program[method]? = some selectBody) (flag : CIL.W32) (memory : Memory)
+    (frame : Frame) :
+    ∃ fuel result returned,
+      run program fuel method 4 [.scalar (.i32 flag)] frame [] memory = .ok (result, returned) ∧
+        selected frame memory result returned := by
+  cil_contract_steps [found] until (onlyThree found flag memory frame)
+  exact ⟨rfl, rfl⟩
 
 /-- Forgetting a remembered local keeps the rest. -/
 example (memory : Memory) (slots : List LocalSlot) (known : Nat → Option CIL.Value)
