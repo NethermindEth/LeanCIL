@@ -129,6 +129,10 @@ private def proveEntryMembership : TacticM Unit := do
   let cells ← literalCells (mkConst ``modelEntries)
   let key (entry : Expr) := unsafe evalExpr Nat (mkConst ``Nat)
     (mkApp (mkConst ``ModelEntry.key) entry)
+  -- `model_table%` refuses two entries in one slot, so the slot names the cell without the
+  -- unfolding `isDefEq` would spend on every same-named entry of another family.
+  let sameSlot (cell entry : Expr) := unsafe evalExpr Bool (mkConst ``Bool)
+    (mkApp2 (mkConst ``ModelEntry.sameSlot) cell entry)
   let mut positions : Std.HashMap Expr Nat := {}
   let mut byName : Std.HashMap Nat (List Nat) := {}
   for index in [:cells.size] do
@@ -141,7 +145,7 @@ private def proveEntryMembership : TacticM Unit := do
     let entry := target.appArg!.consumeMData
     let found ← match positions.get? entry with
       | some index => pure (some index)
-      | none => (byName.getD (← key entry) []).findM? (fun i => isDefEq cells[i]! entry)
+      | none => (byName.getD (← key entry) []).findM? (fun i => sameSlot cells[i]! entry)
     let some index := found | throwError "unregistered model entry: {entry}"
     let type := mkConst ``ModelEntry
     let value := mkApp2 (mkConst ``Option.some [0]) type entry
@@ -149,8 +153,6 @@ private def proveEntryMembership : TacticM Unit := do
       (mkNatLit index) entry (← mkEqRefl value))
   setGoals []
 
--- The walk visits every cell of the table, so its cost grows with the number of entries.
-set_option maxHeartbeats 400000 in
 /-- Every entry of the runtime table is one of `modelEntries`. -/
 theorem runtimeModels_entries : ∀ group ∈ runtimeModels.toList, ∀ entry ∈ group.2,
     entry ∈ modelEntries := by
