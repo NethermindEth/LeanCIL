@@ -239,6 +239,7 @@ theorem asMemoryEntries_yields {property : RuntimeModel → Prop}
   subst entry
   obtain ⟨row, selected, resolved⟩ := Option.bind_eq_some_iff.mp found
   obtain ⟨range, _, rfl⟩ := List.mem_map.mp (ModelEntry.select?_mem selected)
+  change Option.map RuntimeModel.memory (extensionOperation range reader) = some model at resolved
   obtain ⟨op, _, rfl⟩ := Option.map_eq_some_iff.mp resolved
   exact memory op
 
