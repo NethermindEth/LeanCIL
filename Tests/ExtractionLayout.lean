@@ -55,14 +55,15 @@ example : LayoutsValid [inlineBytes, inlineWords]
 -- A size from the wrong repeat count or the wrong element width does not validate.
 example : ¬ LayoutsValid [inlineBytes] #[⟨⟨19, [⟨0, 1, false⟩]⟩, 1⟩] := by decide
 example : ¬ LayoutsValid [inlineWords] #[⟨⟨16, [⟨0, 8, false⟩]⟩, 8⟩] := by decide
-example : ¬ LayoutsValid [{ inlineWords with fields := [⟨.unsigned32, none⟩] }]
-  #[⟨⟨32, [⟨0, 4, false⟩]⟩, 4⟩] := by decide
+def inlineHalfWords : RawLayout := { inlineWords with fields := [⟨.unsigned32, none⟩] }
+example : ¬ LayoutsValid [inlineHalfWords] #[⟨⟨32, [⟨0, 4, false⟩]⟩, 4⟩] := by decide
 -- CoreCLR rejects a zero count, a second field, an explicit layout and a declared size.
 example : computeLayouts [{ inlineBytes with inlineLength := some 0 }] = none := by decide
 example : computeLayouts [{ inlineBytes with fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] }] =
   none := by decide
-example : computeLayouts [{ inlineBytes with explicit := true, declaredSize := 20,
-  fields := [⟨.unsigned8, some 0⟩] }] = none := by decide
+def inlineExplicit : RawLayout :=
+  { inlineBytes with explicit := true, declaredSize := 20, fields := [⟨.unsigned8, some 0⟩] }
+example : computeLayouts [inlineExplicit] = none := by decide
 example : computeLayouts [{ inlineBytes with declaredSize := 20 }] = none := by decide
 
 /-- The second field of Leaf holds an unsigned word at byte four. -/
