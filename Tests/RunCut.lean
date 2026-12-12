@@ -73,13 +73,13 @@ theorem broken_invariant_left_open {program : CIL.Program} {method : Nat}
         selected frame memory result returned := by
   cil_contract_steps [found]
   split
-  · cil_contract_steps [found] until (onlyThree found flag memory frame)
-    exact ⟨rfl, rfl⟩
   · fail_if_success
       cil_contract_steps [found] until (onlyThree found flag memory frame)
       exact ⟨rfl, rfl⟩
     cil_contract_steps [found] until (join found flag memory frame)
     exact ⟨rfl, Or.inl rfl⟩
+  · cil_contract_steps [found] until (onlyThree found flag memory frame)
+    exact ⟨rfl, rfl⟩
 
 #print axioms broken_invariant_left_open
 
