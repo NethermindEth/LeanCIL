@@ -147,6 +147,25 @@ internal static class RuntimeModels
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
     /// <summary>
+    /// <c>CompareTo(T)</c> on a primitive integer <c>T</c>, called on a reference to the receiver.
+    /// <c>CompareTo(object)</c> and the native integers are not modelled.
+    /// </summary>
+    internal static bool PrimitiveCompare(MethodReference reference, string architecture)
+    {
+        if (reference is not { Name: "CompareTo", HasThis: true, ExplicitThis: false, Parameters.Count: 1 } ||
+            reference is GenericInstanceMethod ||
+            reference.CallingConvention != MethodCallingConvention.Default ||
+            !ExactScope(reference.DeclaringType, PlatformAssemblies.SystemRuntime)) return false;
+        var owner = reference.DeclaringType.FullName;
+        if (!Array.Exists(MathIntegers, integer => integer.Type == owner && integer.Type is not
+                ("System.IntPtr" or "System.UIntPtr")) ||
+            reference.ReturnType.FullName != "System.Int32" ||
+            reference.Parameters[0].ParameterType.FullName != owner) return false;
+        ValidateSignature(reference, architecture);
+        return true;
+    }
+
+    /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
@@ -159,6 +178,7 @@ internal static class RuntimeModels
         if (FeatureProfile.Getter(reference) is not null) return true;
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;
         if (ArgumentGuards.CallModel(reference, profile.Architecture)) return true;
+        if (PrimitiveCompare(reference, profile.Architecture)) return true;
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
         if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;

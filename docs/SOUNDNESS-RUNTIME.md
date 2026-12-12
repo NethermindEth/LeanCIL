@@ -659,6 +659,22 @@ instantiations, among them `char`, floating-point and `decimal`, the `void*` ove
 rejected calls. `ThrowIfNull` on a value array or any other operand that is not a class instance or
 null is rejected by name, since the model tests only object references.
 
+## Primitive comparison
+
+`CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and `ulong` runs as a
+checked operation ([CIL/PrimitiveCompare.lean](../CIL/PrimitiveCompare.lean)). The receiver is a
+reference to the value, as the compiler passes it, and is read with the checks of `ldind`; the
+argument is read as `guardOperand` reads a guard's. The result is `compareToResult`, after the .NET
+11 sources in `src/libraries/System.Private.CoreLib/src/System/`: `Byte.cs`, `SByte.cs`,
+`Int16.cs` and `UInt16.cs` return `m_value - value`, which always fits an `int`, and `Int32.cs`,
+`UInt32.cs`, `Int64.cs` and `UInt64.cs` return -1, 0 or 1. Memory is unchanged.
+`Tests/PrimitiveCompare.cs` compares every modelled type with .NET on boundary values, including a
+call that passes the addresses of its arguments as `in` parameters.
+
+The runtime model binds the open declaration and the exact external target of each owner.
+`CompareTo(object)`, which unboxes, and the `CompareTo` of `char`, `nint`, `nuint` and the
+floating-point types are rejected calls.
+
 ## Sequential struct layout
 
 Admitted layouts are reference-free and bounded by 65,536 bytes. Sequential fields include supported

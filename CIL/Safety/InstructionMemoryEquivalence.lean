@@ -408,6 +408,20 @@ private theorem Memory.Equivalent.comparisonGuardInstruction {m n : Memory}
   repeat first | exact .error _ | exact .ok ⟨same, rfl⟩ | split
 #print axioms Memory.Equivalent.comparisonGuardInstruction
 
+/-- A primitive comparison reads its receiver alike from equivalent memories. -/
+private theorem Memory.Equivalent.primitiveCompareInstruction {m n : Memory}
+    (same : m.Equivalent n) (width : Nat) (signed : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (primitiveCompareInstruction width signed stack m)
+      (primitiveCompareInstruction width signed stack n) := by
+  unfold CIL.Safety.primitiveCompareInstruction CIL.Safety.primitiveCompareValue
+  split <;> try simp only [same.loadValue]
+  all_goals repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.primitiveCompareInstruction
+
 /-- Observations depend only on allocation metadata and preserve equivalent memories. -/
 theorem Memory.Equivalent.viewObservationInstruction {m n : Memory} (same : m.Equivalent n)
     (observation : CIL.ViewObservation) (stack : List Value) :
@@ -590,6 +604,7 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.throwIfNullInstruction _
     · exact same.zeroGuardInstruction _ _ _ _
     · exact same.comparisonGuardInstruction _ _ _ _
+    · exact same.primitiveCompareInstruction _ _ _
     · exact same.otherMemoryInstruction _ _
 
 /-- Equivalent memories return the same value from a checked value field. -/

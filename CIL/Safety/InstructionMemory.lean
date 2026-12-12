@@ -1249,6 +1249,26 @@ def comparisonGuardInstruction (guard : ComparisonGuard) (width : Nat) (signed :
     | _, _ => .error .invalidState
   | _ => .error .invalidState
 
+/-- `CompareTo` on the `width`-bit integer behind `receiver` with the argument `other`, as
+    `compareToResult` states it. The receiver is read with the checks of `ldind`. -/
+def primitiveCompareValue (width : Nat) (signed : Bool) (memory : Memory)
+    (receiver : ManagedReference) (other : CIL.Value) : ExecutionResult CIL.W32 := do
+  let value ← loadValue memory receiver (width / 8) signed
+  match guardOperand width signed value, guardOperand width signed other with
+  | some number, some bound => return BitVec.ofInt 32 (compareToResult width number bound)
+  | _, _ => .error .invalidState
+
+/-- `CompareTo` on a primitive integer pops its argument and the receiver reference and pushes
+    the `int` result. Memory is unchanged. -/
+def primitiveCompareInstruction (width : Nat) (signed : Bool) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  match stack with
+  | .scalar other :: .reference receiver :: rest
+  | .scalar other :: .readOnlyReference receiver :: rest =>
+    let result ← primitiveCompareValue width signed memory receiver other
+    return (memory, .scalar (.i32 result) :: rest)
+  | _ => .error .invalidState
+
 /-- CoreCLR's `CreateSpan<T>` throws unless the field data is aligned to `sizeof(T)`, so a typed
     span needs `width` to divide the allocation's guaranteed alignment. -/
 def staticSpanAligned (allocation : Allocation) (width : Nat) : Bool :=
@@ -1314,6 +1334,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .zeroGuard guard width signed => zeroGuardInstruction guard width signed stack memory
   | .comparisonGuard guard width signed =>
     comparisonGuardInstruction guard width signed stack memory
+  | .primitiveCompare width signed => primitiveCompareInstruction width signed stack memory
   | _ => otherMemoryInstruction operation stack memory
 
 /-- The external copy helper performs the same checked transfer as `cpblk`. -/

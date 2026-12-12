@@ -1131,6 +1131,19 @@ theorem comparisonGuardInstruction_contract (guard : ComparisonGuard) (width : N
   exact InstructionContract.of_effect (.unchanged _) (fun retained => retained.tail.tail.tail)
 #print axioms comparisonGuardInstruction_contract
 
+/-- A primitive comparison leaves memory unchanged and replaces its operands with a scalar. -/
+theorem primitiveCompareInstruction_contract (width : Nat) (signed : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : primitiveCompareInstruction width signed stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold primitiveCompareInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | cases executed
+    | split at executed
+#print axioms primitiveCompareInstruction_contract
+
 set_option maxHeartbeats 800000 in
 /-- The remaining memory operations preserve their checked effects and stack validity. -/
 theorem otherMemoryInstruction_contract (operation : CIL.MemoryOp)
@@ -1511,6 +1524,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact throwIfNullInstruction_contract _ _ _ _ h
     · exact zeroGuardInstruction_contract _ _ _ _ _ _ _ h
     · exact comparisonGuardInstruction_contract _ _ _ _ _ _ _ h
+    · exact primitiveCompareInstruction_contract _ _ _ _ _ _ h
     · exact otherMemoryInstruction_contract _ _ _ _ _ h
 
 /-- A successful nested struct read preserves memory and returns a valid field value. -/
