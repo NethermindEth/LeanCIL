@@ -57,6 +57,16 @@ Run([.. cli, "check", output]);
 Reject([.. cli, "check", output, .. Assumed(enabled, size)], "check replays the recorded assumed interface contracts");
 Console.WriteLine("PASS interface members bind assumed contract slots and replay under check");
 
+// The assumption is pinned to the module that states it: a weakened contract no longer replays.
+string edited = Path.Combine(directory, "edited");
+string editedSource = Path.Combine(directory, "Contracts.lean");
+File.Copy(source, editedSource);
+Run(Extract(method, edited, "--assume-interface-contract", enabled, "--assume-interface-contract", size,
+    "--assume-interface-source", "InterfaceFixture.Contracts=" + editedSource));
+File.WriteAllText(editedSource, File.ReadAllText(source).Replace("0 ≤ size.toInt", "True", StringComparison.Ordinal));
+Reject([.. cli, "check", edited], "Stale or mismatched contract interface source: InterfaceFixture.Contracts");
+Console.WriteLine("PASS an edited assumed contract module is rejected on replay");
+
 string verified = Run([.. cli, "verify", output, "--proof", proof,
     "--theorem", "InterfaceFixture.CodeLimit.correctness", "--fresh"]);
 if (!verified.Contains("Conditional verification: assumes _root_.CIL.Safety.MethodContract.Holds " +
