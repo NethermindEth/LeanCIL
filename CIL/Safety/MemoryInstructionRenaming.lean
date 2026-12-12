@@ -1390,6 +1390,21 @@ private theorem Memory.Renamed.vectorUnsafeInstructionResult {mapping : Allocati
        exact .ok ⟨memoryRelated, rfl⟩)
 #print axioms Memory.Renamed.vectorUnsafeInstructionResult
 
+/-- The value field of a `Nullable<T>` reads alike behind a renamed receiver. -/
+private theorem Memory.Renamed.nullableFieldResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (bound : receiver.Below mapping.sourceLimit) :
+    ResultRenamed mapping Eq (nullableField width signed source receiver)
+      (nullableField width signed target (mapping.managedReference receiver)) := by
+  unfold CIL.Safety.nullableField
+  apply (related.displaceReference _ bound _ _).bindWithSuccess
+  intro first second sourceStep same
+  have movedBound := displaceReference_below bound sourceStep
+  subst second
+  exact related.loadValue _ movedBound _ _
+#print axioms Memory.Renamed.nullableFieldResult
+
 /-- A `Nullable<T>` member reads and writes the same bytes behind a renamed receiver. -/
 private theorem Memory.Renamed.nullableInstructionResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -1402,7 +1417,7 @@ private theorem Memory.Renamed.nullableInstructionResult {mapping : AllocationRe
         right.2 = left.2.map (indices.value mapping))
       (nullableInstruction operation width signed stack source)
       (nullableInstruction operation width signed (stack.map (indices.value mapping)) target) := by
-  unfold nullableInstruction nullableField at observable ⊢
+  unfold nullableInstruction at observable ⊢
   split at observable
   all_goals try simp only [List.map_cons, LocalIndexMap.value]
   all_goals try solve | repeat first | contradiction | cases observable | split at observable
@@ -1412,10 +1427,10 @@ private theorem Memory.Renamed.nullableInstructionResult {mapping : AllocationRe
   all_goals repeat first
     | exact .ok ⟨related, rfl⟩
     | exact .error _
-    | (apply (related.displaceReference _ (by assumption) _ _).bindWithSuccess
-       intro first second sourceStep same
-       have movedBound := displaceReference_below (by assumption) sourceStep
-       subst second)
+    | (apply (related.nullableFieldResult _ _ _ (by assumption)).bind
+       intro first second same
+       subst second
+       exact .ok ⟨related, rfl⟩)
     | (apply (related.loadValue _ (by assumption) _ _).bind
        intro first second same
        subst second)
