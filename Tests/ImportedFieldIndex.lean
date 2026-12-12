@@ -248,16 +248,6 @@ theorem struct_access_of_y_at_offset_of_x_rejected :
   decide +kernel
 #print axioms struct_access_of_y_at_offset_of_x_rejected
 
--- PROBE (temporary, removed before merge): what each class-parameter body decodes to.
-#eval [ldfld, ldflda, stfld].map fun opcode =>
-  match checkBody (body pointClass opcode 0) (raw pointClass opcode 0) [] with
-  | .ok _ => "ok"
-  | .error error => reprStr error
-#eval [ldfld, ldflda, stfld].map fun opcode =>
-  match checkBody (body pointClass opcode 0 true) (raw pointClass opcode 0 true) [] with
-  | .ok _ => "ok"
-  | .error error => reprStr error
-
 /-- Each class access to `Y` at the slot of index 0, which `X` shares, through the opaque
     parameter fails on its `Y` token and is no valid translation. -/
 theorem class_access_of_y_at_slot_of_x_rejected :

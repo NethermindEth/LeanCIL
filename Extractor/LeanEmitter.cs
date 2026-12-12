@@ -275,9 +275,9 @@ internal static class LeanEmitter
             managed || package is not null ? "sourceAssemblies" : "assemblies", packagePins: package is not null);
         var importNames = importBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
-        genericEvidence.ExternalIdentities.Emit(lean, inputs);
         var interfaceNames = interfaceBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
+        genericEvidence.ExternalIdentities.Emit(lean, inputs);
         var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot)
             .Concat(interfaceBindings.Zip(interfaceNames, ImportResolution.LeanInterfaceSlot)));
         lean.AppendLine($"""def imports : List ImportSlot := [{slots}]""");
@@ -506,7 +506,7 @@ internal static class LeanEmitter
             " signatures : List String := methodEvidence.map Extraction.MethodEvidence.signature");
         lean.AppendLine("theorem signatures_length : signatures.length = program.length := " +
             (package is null ? "rfl" : "by cil_kernel_rfl"));
-        var signatures = string.Join(", ", importNames);
+        var signatures = string.Join(", ", importNames.Concat(interfaceNames));
         lean.AppendLine($"def importSignatures : List String := [{signatures}]");
         lean.AppendLine("theorem importSignatures_length : importSignatures.length = imports.length := rfl");
         lean.AppendLine("theorem statics_validated : Extraction.StaticValuesValid program := " + Decide);
