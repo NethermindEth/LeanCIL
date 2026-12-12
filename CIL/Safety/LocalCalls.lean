@@ -43,6 +43,39 @@ theorem LocalSnapshots.after_helper_write {before after : Memory}
 
 #print axioms LocalSnapshots.after_helper_write
 
+/-- Singleton-footprint helper write preserving all other snapshots via `WritableHomes.distinct`,
+    avoiding per-call membership-elimination lambdas during stepping. -/
+theorem LocalSnapshots.after_singleton_helper_write {entered before after : Memory}
+    {boundary width : Nat} {kinds slots} {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (homes : WritableHomes entered boundary kinds slots)
+    (index : Nat) (kind : CIL.LocalKind) (home : Reference)
+    (confined : Confined [(home, width)] before after)
+    (stored : CIL.Value) (number : Nat)
+    (slot : slots[index]? = some (.bytes kind home))
+    (fits : localNumber kind stored = .ok number)
+    (loaded : read after home (localWidth kind) 1 = .ok (numberBytes number (localWidth kind))) :
+    LocalSnapshots after slots (rememberLocal known index (localResult kind stored)) :=
+  snapshots.after_helper_write formed confined index kind home stored number slot fits loaded
+    (fun other _ otherKind otherHome diff _ otherSlot entry member => by
+      have eqEntry := List.mem_singleton.mp member
+      subst eqEntry
+      exact Or.inl (homes.distinct other index otherKind kind otherHome home diff otherSlot slot))
+
+#print axioms LocalSnapshots.after_singleton_helper_write
+
+/-- A read of a number's `width`-byte encoding is a read of its `8 * width`-bit word, so a
+    callee's readback stated over any natural number fits a word or vector home. -/
+theorem read_numberBytes_bitVec_ofNat {memory : Memory} {reference : Reference}
+    {size alignment bits width number : Nat} (sized : bits = 8 * width)
+    (loaded : read memory reference size alignment = .ok (numberBytes number width)) :
+    read memory reference size alignment =
+      .ok (numberBytes (BitVec.ofNat bits number).toNat width) := by
+  rw [numberBytes_bitVec_ofNat number sized]
+  exact loaded
+
+#print axioms read_numberBytes_bitVec_ofNat
+
 /-- Forget snapshots for the slot indices listed in `written`, leaving every other slot intact.
     Uses `List.contains` so non-membership at a literal index reduces by `rfl`. -/
 def forgetLocals (written : List Nat) (known : Nat → Option CIL.Value) (index : Nat) :
@@ -158,6 +191,27 @@ theorem LocalSnapshots.after_helper_write_aggregate {before after : Memory}
     simpa [localWidth, ← hLen, numberBytes_byteNumber] using loaded
   exact LocalSnapshots.after_helper_write snapshots formed confined index (.aggregate width)
     home (.aggregate bytes) (byteNumber bytes) slot fits loadedNum apart
+
+/-- Singleton-footprint aggregate helper write preserving all other snapshots via
+    `WritableHomes.distinct`, avoiding per-call membership-elimination lambdas. -/
+theorem LocalSnapshots.after_singleton_helper_write_aggregate {entered before after : Memory}
+    {boundary fpWidth : Nat} {kinds slots} {known : Nat → Option CIL.Value}
+    (snapshots : LocalSnapshots before slots known) (formed : before.WellFormed)
+    (homes : WritableHomes entered boundary kinds slots)
+    (index : Nat) (width : Fin (2 ^ 64)) (home : Reference)
+    (confined : Confined [(home, fpWidth)] before after)
+    (bytes : List (BitVec 8))
+    (slot : slots[index]? = some (.bytes (.aggregate width) home))
+    (loaded : read after home width.val 1 = .ok bytes) :
+    LocalSnapshots after slots (rememberLocal known index (.aggregate bytes)) :=
+  snapshots.after_helper_write_aggregate formed confined index width home bytes slot loaded
+    (fun other _ otherKind otherHome diff _ otherSlot entry member => by
+      have eqEntry := List.mem_singleton.mp member
+      subst eqEntry
+      exact Or.inl (homes.distinct other index otherKind (.aggregate width) otherHome home
+        diff otherSlot slot))
+
+#print axioms LocalSnapshots.after_singleton_helper_write_aggregate
 
 /-- A confined call preserves every local snapshot whose slot index is not listed in `written`,
     provided every non-`written` home is apart from every entry of `footprint`. -/

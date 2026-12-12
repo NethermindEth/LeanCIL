@@ -258,6 +258,14 @@ dsimproc [cil_step] reduceMethodLinkAt (CIL.Method.linkAt _ _) := fun read => do
   return .done link
 
 open Lean Meta in
+/-- Session-local cache mapping closed `(environment, opcode, method)` queries within a module to
+    their reduced `Option CIL.RuntimeModel` result. Because `reduceRuntimeModel` is a `dsimproc`,
+    the kernel verifies definitional equality for every cached result. -/
+private initialize runtimeModelCache :
+    IO.Ref (Name × Std.HashMap (Expr × Expr × Expr) Expr) ←
+  IO.mkRef (.anonymous, {})
+
+open Lean Meta in
 /-- The runtime model of a call of a closed method in a method literal or under an environment
     that is not a named body's, by evaluating the table; a named body's call is left for its
     `cil_runtime_models` fact. An environment that is a variable decides every entry whose
@@ -267,12 +275,32 @@ dsimproc [cil_step] reduceRuntimeModel (CIL.Extraction.runtimeModel _ _ _) := fu
   if let some body := environment.app1? ``CIL.Method.environment then
     unless (← instantiateMVars body).isAppOf ``CIL.Method.mk do return .continue
   if opcode.hasFVar || opcode.hasMVar || method.hasFVar || method.hasMVar then return .continue
+  let envKey ← if environment.isAppOf ``CIL.Method.environment then
+      whnfR environment
+    else pure environment
+  let cacheable := !envKey.hasFVar && !envKey.hasMVar
+  let key := (envKey, opcode, method)
+  if cacheable then
+    let modName := (← getEnv).header.mainModule
+    let (cachedMod, map) ← runtimeModelCache.get
+    if cachedMod == modName then
+      if let some hit := map[key]? then
+        return .done hit
   let resolved ← withDefault <| whnf read
-  match_expr resolved with
-  | Option.none _ => return .done resolved
-  | Option.some _ model =>
-    return .done (← mkAppM ``Option.some #[← withDefault <| reduce model])
-  | _ => return .continue
+  let out? : Option Expr ← match_expr resolved with
+    | Option.none _ => pure (some resolved)
+    | Option.some _ model =>
+      pure (some (← mkAppM ``Option.some #[← withDefault <| reduce model]))
+    | _ => pure none
+  let some out := out? | return .continue
+  if cacheable then
+    let modName := (← getEnv).header.mainModule
+    runtimeModelCache.modify fun (cachedMod, map) =>
+      if cachedMod == modName then
+        (cachedMod, map.insert key out)
+      else
+        (modName, ({} : Std.HashMap _ _).insert key out)
+  return .done out
 
 open Lean Meta in
 /-- Known return signatures simplify by checked storage lemmas without traversing method code. -/
