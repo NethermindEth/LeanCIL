@@ -326,12 +326,16 @@ scalar descriptor with an empty initializer and zero placeholder bytes. Loads re
 caller's binding.
 
 A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
-when its static constructor stores a new array of constant length, zeroed or filled from field
-data by `RuntimeHelpers.InitializeArray` or by constant element stores, and does not otherwise
-load the field. The descriptor carries every element's bytes; recognizing the constructor's array
-is trusted, and `StaticValuesValid` checks only the element type against the field type and the
-byte count against the element width. A load pushes a view of the field's immutable storage, so
-an element store through it faults rather than being modelled. The runtime array is a heap object
+when its static constructor stores a new array of constant length, zeroed, filled only from field
+data by `RuntimeHelpers.InitializeArray` or filled by constant element stores, and does not
+otherwise load the field. The descriptor carries every element's bytes and the constructor's
+allocation and element-store instructions, with the field data `InitializeArray` copies.
+`StaticValuesValid` checks the element type against the field type, reruns those instructions in
+the interpreter from empty memory, and requires the array they return to hold exactly the bytes,
+or the field data to be the array's size and equal the bytes. Recognizing that slice of the
+constructor is trusted, as recognizing a scalar's initializer is, and the field data is the PE
+image's, as for other RVA fields. A load pushes a view of the field's immutable storage, so an
+element store through it faults rather than being modelled. The runtime array is a heap object
 the program could mutate elsewhere; the no-later-mutation assumption above covers its elements.
 
 A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a

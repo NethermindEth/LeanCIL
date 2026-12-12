@@ -513,8 +513,9 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a span
   over one) with the runtime, and proves that an element store faults. It rejects missing
   initialization assumptions, `[ThreadStatic]` loads and stores, mutable fields, a load of the
-  field during initialization, non-constant lengths, field data of the wrong size and element
-  stores with extra operands. Independent Lean checks reject a forged element type and byte count.
+  field during initialization, non-constant lengths, field data of the wrong size,
+  `InitializeArray` mixed with stores and element stores with extra operands. Independent Lean
+  checks reject a forged element type, byte count and element byte.
   It runs in the `evidence` suite.
 
 `Tests/CertificateFlowScaling.lean` and `Tests/CertificateBranchScaling.lean` provide fixed

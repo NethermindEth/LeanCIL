@@ -21,8 +21,9 @@ internal sealed record InitializedStaticValue(bool? Signed, int? Initializer, Va
 internal sealed record StaticDataBlock(int Alignment) : StaticSiteDetail;
 
 /// <summary>A load of an array field whose elements, of the Lean element term <paramref name="Element"/>, are the
-/// site's bytes.</summary>
-internal sealed record StaticArrayValue(string Element) : StaticSiteDetail;
+/// site's bytes, which Lean rebuilds by rerunning the <c>StaticArrayInitializer</c> term
+/// <paramref name="Initializer"/>.</summary>
+internal sealed record StaticArrayValue(string Element, string Initializer) : StaticSiteDetail;
 
 /// <summary>
 /// An instruction of a method that reads or addresses a static field: <paramref name="Field"/> is the field as the
@@ -54,7 +55,7 @@ internal sealed record StaticSite(int Pc, StaticIdentityRecord Identity, FieldRe
                 detail = $"alignment := {block.Alignment}";
                 break;
             case StaticArrayValue array:
-                detail = $"array := some {array.Element}";
+                detail = $"array := some {array.Element}, arrayInitializer := some {array.Initializer}";
                 break;
             case OpaqueStaticValue opaque:
                 detail = $"scalar := {Scalar(opaque.Signed)}, opaqueValue := true";

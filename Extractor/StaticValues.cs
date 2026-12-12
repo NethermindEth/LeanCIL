@@ -9,14 +9,15 @@ namespace Nethermind.LeanCIL;
 // Readonly fields have one unconditional store, from a literal, M(constants) or new T(constants).
 // Lean rechecks stored bytes; recognizing the constructor store remains trusted.
 // A scalar whose stored value cannot be computed is opaque: proofs read it from the caller's memory.
-// A primitive array field stores a new array, zeroed or filled from constants; its elements are its bytes.
+// A primitive array field stores a new array, zeroed or filled from constants; Lean reruns the fill.
 internal static partial class StaticValues
 {
     // Opaque values carry zero bytes that give only the width; no initializer is extracted.
-    // An array value names its element's Lean term and carries every element's bytes.
+    // An array value names its element's Lean term, carries every element's bytes and the Lean term of the
+    // initializer that Lean reruns to rebuild them.
     internal sealed record Value(FieldDefinition Field, MethodDefinition? Initializer, string[] Arguments,
         byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false,
-        string? ArrayElement = null);
+        string? ArrayElement = null, string? ArrayInitializer = null);
 
     // BitConverter.IsLittleEndian is a profile constant, never a module static value.
     internal static bool IsLoad(Instruction instruction) => instruction.OpCode.Code == Code.Ldsfld &&

@@ -82,7 +82,7 @@ Reject("unassumed", assembly, "ReadTable(int)", "Unsupported static initialisati
 Reject("thread-static read", assembly, "ReadPerThread()", "A [ThreadStatic] field holds a per-thread value");
 Reject("thread-static array", assembly, "Buffer()", "A [ThreadStatic] field holds a per-thread value");
 Reject("thread-static write", assembly, "WritePerThread(int)", "Static fields are written only by their static");
-foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable", "thread-static" })
+foreach (var name in new[] { "loaded", "length", "size", "operands", "mixed", "mutable", "thread-static" })
 {
     var dll = Path.Combine(root, name + ".dll");
     using (var module = ModuleDefinition.ReadModule(assembly))
@@ -107,9 +107,10 @@ foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable", 
             case "size":
                 il.Replace(length, Instruction.Create(OpCodes.Ldc_I4_S, (sbyte)11));
                 break;
-            case "operands":
-                foreach (var added in new[] { OpCodes.Dup, OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_5, OpCodes.Ldc_I4_0 })
+            case "operands" or "mixed":
+                foreach (var added in new[] { OpCodes.Dup, OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_5 })
                     il.InsertBefore(store, Instruction.Create(added));
+                if (name == "operands") il.InsertBefore(store, Instruction.Create(OpCodes.Ldc_I4_0));
                 il.InsertBefore(store, Instruction.Create(OpCodes.Stelem_I1));
                 break;
             case "mutable":
@@ -129,17 +130,21 @@ foreach (var name in new[] { "loaded", "length", "size", "operands", "mutable", 
         "length" => "Its value is not a new array of constant length",
         "size" => "is not filled by InitializeArray from data of its size",
         "operands" => "Its array element store has non-constant operands",
+        "mixed" => "Its array is filled by InitializeArray together with other fills",
         "mutable" => "Unsupported static field load",
         _ => "A [ThreadStatic] field holds a per-thread value"
     });
 }
 
-// The emitted element and byte count are rechecked against the field's type by Lean.
+// The emitted element and byte count are rechecked against the field's type, and every element against the
+// rerun constructor code, by Lean.
 var original = File.ReadAllText(Path.Combine(root, "ReadSigned", "Extracted.lean"));
 foreach (var (name, before, after) in new[]
 {
     ("element", "array := some .signed16", "array := some .unsigned16"),
-    ("length", "(BitVec.ofNat 8 2), (BitVec.ofNat 8 0)], array", "(BitVec.ofNat 8 2)], array")
+    ("length", "(BitVec.ofNat 8 2), (BitVec.ofNat 8 0)], array", "(BitVec.ofNat 8 2)], array"),
+    ("element value", "(BitVec.ofNat 8 2), (BitVec.ofNat 8 0)], array",
+        "(BitVec.ofNat 8 3), (BitVec.ofNat 8 0)], array")
 })
 {
     if (!original.Contains(before, StringComparison.Ordinal)) throw new Exception("Missing tamper target: " + name);
