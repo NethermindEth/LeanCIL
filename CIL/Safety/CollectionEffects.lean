@@ -59,7 +59,8 @@ theorem ObjectAllocationEffect.issued {memory result : Memory} {type : RuntimeTy
     (formed : result.WellFormed) : object.allocation < result.nextIdentity := by
   cases effect with
   | fresh _ allocation =>
-    exact (formed.allocations _ _ (allocation_lookup _ _ _ _ allocation)).1
+    have lookup := allocation_lookup _ _ _ _ allocation
+    exact (formed.allocations _ _ lookup).1
 #print axioms ObjectAllocationEffect.issued
 
 /-- A list found through a receiver is held by the collection table under its identity. -/
