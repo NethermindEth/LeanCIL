@@ -9,7 +9,6 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 // A caller proved from contracts it assumes of an interface in an assembly outside the extraction.
 string fixture = At("Tests/InterfaceContracts");
