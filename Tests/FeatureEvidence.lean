@@ -63,6 +63,9 @@ example : ¬ { v3 with vector512Accelerated := true }.Valid := by decide
 example : ¬ ({ architecture := .arm64, vector512Accelerated := true } : FeatureProfile).Valid := by decide
 example : { v3 with avx512F := true, avx512FVL := true, avx512DQ := true, avx512DQVL := true,
     vector512Accelerated := true }.Valid := by decide
+-- One preferred vector width gates both, so Vector512 acceleration needs Vector256 acceleration.
+example : ¬ { v3 with avx512F := true, avx512FVL := true, avx512DQ := true, avx512DQVL := true,
+    vector256Accelerated := false, vector512Accelerated := true }.Valid := by decide
 
 private def raw (code : List RawInstruction) (locals : List TypeExpr := [])
     (returnType : TypeExpr := intType) : RawMethod := {

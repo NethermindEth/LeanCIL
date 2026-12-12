@@ -70,7 +70,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
             Avx2 != Bmi1 || Avx2 != Bmi2 ||
             Avx512F != Avx512FVL || Avx512F != Avx512DQ || Avx512F != Avx512DQVL ||
             AdvSimd != ArmBase64 || Vector128Accelerated != (Sse2 || AdvSimd) ||
-            (Vector256Accelerated && !Avx2) || (Vector512Accelerated && !Avx512F))
+            (Vector256Accelerated && !Avx2) ||
+            (Vector512Accelerated && (!Avx512F || !Vector256Accelerated)))
             throw new InvalidDataException($"Invalid execution profile: {Name}: " +
                 "capabilities split a .NET 11 CoreCLR runtime group; see docs/RUNTIME-PROFILES.md");
     }

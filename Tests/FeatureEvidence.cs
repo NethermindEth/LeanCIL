@@ -101,6 +101,11 @@ foreach (var (name, flag, value, accepted) in new[]
     catch (TargetInvocationException exception) when (!accepted && exception.InnerException is InvalidDataException) { }
 }
 Console.WriteLine("PASS runtime profile groups, unknown profiles and reduced vector width");
+// One preferred vector width gates both, so Vector512 acceleration without Vector256 is rejected.
+var wideOnly = JsonSerializer.SerializeToNode(SelectProfile("x64-v4"), jsonOptions)!;
+wideOnly["vector256Accelerated"] = false;
+wideOnly["vector512Accelerated"] = true;
+sharedCases.Add((wideOnly.ToJsonString(), false));
 // No .NET 11 x64 process reports SSE2 without SSSE3, SSE4.1 and SSE4.2, so that set is rejected with the gap.
 var belowBaseline = JsonSerializer.SerializeToNode(SelectProfile("x64-sse42"), jsonOptions)!;
 foreach (var flag in new[] { "ssse3", "sse41", "sse42" }) belowBaseline[flag] = false;

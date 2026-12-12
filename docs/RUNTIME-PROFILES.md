@@ -71,7 +71,7 @@ supported deployment boundary.
 | ArmBase.Arm64, AdvSimd, AdvSimd.Arm64 | Equal; ARM64 only |
 | Vector128 acceleration | Equal to SSE2 or AdvSimd |
 | Vector256 acceleration | Requires AVX2; may be disabled independently |
-| Vector512 acceleration | Requires AVX-512; may be disabled independently; off in every built-in |
+| Vector512 acceleration | Requires AVX-512 and Vector256 acceleration; may be disabled independently; off in every built-in |
 
 On the measured x64 runtime, EnableAVX, EnableAVX2 and EnableAVX512 disable whole groups and
 their dependents, and EnableSSE2, EnableSSSE3, EnableSSE41 and EnableSSE42 have no effect. EnableAVX512v2=0 disables VBMI and VBMI.VL
@@ -154,7 +154,7 @@ validation reads its absence as false.
 Custom profiles must obey the same constraints and supply every capability field, including
 `avx512Vbmi`, `aes`, `armAes` and `vector512Accelerated`, each with the value the deployment
 reports. Set AVX2/BMI1/BMI2 together; set all four modeled AVX-512 flags together; set `avx512Vbmi` and
-`vector512Accelerated` only with them; set `aes` only on x64 and `armAes` only on ARM64; set `x86Base64`, `sse2`, `ssse3`,
+`vector512Accelerated` only with them, the latter also with `vector256Accelerated`; set `aes` only on x64 and `armAes` only on ARM64; set `x86Base64`, `sse2`, `ssse3`,
 `sse41` and `sse42` together. ARM64 profiles must set ArmBase/AdvSimd/Vector128 together and cannot enable Vector256
 or Vector512 acceleration. A reduced-width x64 profile may set `vector256Accelerated: false` with the full
 AVX2 group enabled.

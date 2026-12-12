@@ -129,7 +129,8 @@ def FeatureProfile.Valid (p : FeatureProfile) : Prop :=
   p.avx512F = p.avx512FVL ∧ p.avx512F = p.avx512DQ ∧ p.avx512F = p.avx512DQVL ∧
   p.advSimd = p.armBase64 ∧ p.vector128Accelerated = (p.sse2 || p.advSimd) ∧
   (p.vector256Accelerated = true → p.avx2 = true) ∧
-  (p.vector512Accelerated = true → p.avx512F = true)
+  -- One preferred vector width gates both, so 512-bit acceleration implies 256-bit.
+  (p.vector512Accelerated = true → p.avx512F = true ∧ p.vector256Accelerated = true)
 
 instance (p : FeatureProfile) : Decidable p.Valid := inferInstanceAs (Decidable (_ ∧ _))
 
@@ -167,7 +168,7 @@ theorem FeatureProfile.valid_iff_prerequisites (p : FeatureProfile) : p.Valid �
     p.avx512F = p.avx512FVL ∧ p.avx512F = p.avx512DQ ∧ p.avx512F = p.avx512DQVL ∧
     p.advSimd = p.armBase64 ∧ p.vector128Accelerated = (p.sse2 || p.advSimd) ∧
     (p.vector256Accelerated = true → p.avx2 = true) ∧
-    (p.vector512Accelerated = true → p.avx512F = true) := by
+    (p.vector512Accelerated = true → p.avx512F = true ∧ p.vector256Accelerated = true) := by
   unfold FeatureProfile.Valid
   cases p
   simp only
