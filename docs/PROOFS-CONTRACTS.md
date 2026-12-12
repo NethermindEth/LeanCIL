@@ -1062,6 +1062,10 @@ equation for its `ldstr` site. The same proof then applies when the assembly cha
 ([GuardCount](../Examples/Proofs/GuardCount.lean),
 [GuardIndex](../Examples/Proofs/GuardIndex.lean)).
 
+`CompareTo` on a primitive integer steps through `primitiveCompareValue`
+(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`). Unfold it with the `loadValue`
+fact for the receiver's reference, `CIL.guardOperand` and `CIL.compareToResult`.
+
 A method that constructs an instance steps its `newobj` with `allocateObject_ok`, given
 well-formed memory and either ordinary heap availability or an explicit budget covering the instance. Use
 `allocateObject_insufficient` for the `allocationFailure` fault when the budget does not cover

@@ -1,4 +1,6 @@
 import CIL.ArgumentGuards
+import CIL.PrimitiveCompare
+import CIL.Nullable
 import CIL.ArrayTypes
 import CIL.Memory
 import CIL.TypeExpr
@@ -152,6 +154,11 @@ inductive MemoryOp where
   /-- An `ArgumentOutOfRangeException` guard comparing a `width`-bit integer with a bound. The
       parameter name is an opaque string nothing reads. -/
   | comparisonGuard (guard : ComparisonGuard) (width : Nat) (signed : Bool)
+  /-- `CompareTo` on a `width`-bit primitive integer, whose receiver is a reference to the value
+      and whose argument is the value it is compared with. -/
+  | primitiveCompare (width : Nat) (signed : Bool)
+  /-- A member of `Nullable<T>` for a `width`-byte integer or Boolean `T`. -/
+  | nullable (operation : NullableOperation) (width : Nat) (signed : Bool)
   deriving DecidableEq, Repr
 
 /-- Bytes the model reserves for each class instance field, in declaration order. The layout is
@@ -178,8 +185,9 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .vectorUnsafe _ _ store offset => (if store then 2 else 1) + (if offset then 1 else 0)
   | .bigMul64 _ | .divRemOut _ | .copyBlock _ | .initBlock _ => 3
   | .spanSlice explicitLength => if explicitLength then 3 else 2
-  | .spanFromReference .. | .byteOffset => 2
+  | .spanFromReference .. | .byteOffset | .primitiveCompare .. => 2
   | .spanSingleReference .. => 1
+  | .nullable operation _ _ => operation.argumentCount
   | .arraySpan _ _ range => range.argumentCount
   | .spanReinterpret .. | .spanReadOnly => 1
   | .store128 | .store256 | .store512 | .add .. | .spanCreate | .spanItem _ => 2

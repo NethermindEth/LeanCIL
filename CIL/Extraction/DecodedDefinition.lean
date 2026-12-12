@@ -125,6 +125,7 @@ local instance : ToExpr String where
   toTypeExpr := mkConst ``String
 
 deriving instance ToExpr for ComparisonGuard
+deriving instance ToExpr for NullableOperation
 deriving instance ToExpr for ZeroGuard
 deriving instance ToExpr for EnumStorage
 deriving instance ToExpr for ArrayElement

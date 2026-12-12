@@ -685,6 +685,8 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact platformEntries_yields feature_stepRenamed constant_stepRenamed entry member
   · exact referenceContentEntries_yields constant_stepRenamed entry member
   · exact guardEntries_yields memory_stepRenamed entry member
+  · exact compareEntries_yields memory_stepRenamed entry member
+  · exact nullableEntries_yields memory_stepRenamed entry member
   · exact marshalEntries_yields memory_stepRenamed entry member
   · exact unsafeReinterpretEntries_yields memory_stepRenamed entry member
   · exact unsafeReferenceEntries_yields memory_stepRenamed entry member

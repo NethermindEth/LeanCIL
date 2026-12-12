@@ -22,5 +22,21 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "Timing-dependent: checkHashCost doubles its iterations until 25 ms elapse, so its heartbeats follow the runner's speed."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "Timing-dependent: checkHashCost doubles its iterations until 25 ms elapse, so its heartbeats follow the runner's speed."
   }
 ]

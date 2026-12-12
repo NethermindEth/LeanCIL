@@ -116,7 +116,7 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2";
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.Nullable`1";
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -146,11 +146,35 @@ internal static class RuntimeModels
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
+    /// <summary>A modelled <c>newobj</c>: a span or an integer <c>Nullable&lt;T&gt;</c> constructor.</summary>
+    internal static bool NewobjModel(MethodReference reference, string architecture) =>
+        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture);
+
+    /// <summary>
+    /// <c>CompareTo(T)</c> on a primitive integer <c>T</c>, called on a reference to the receiver.
+    /// <c>CompareTo(object)</c> and the native integers are not modelled.
+    /// </summary>
+    internal static bool PrimitiveCompare(MethodReference reference, string architecture)
+    {
+        if (reference is not { Name: "CompareTo", HasThis: true, ExplicitThis: false, Parameters.Count: 1 } ||
+            reference is GenericInstanceMethod ||
+            reference.CallingConvention != MethodCallingConvention.Default ||
+            !ExactScope(reference.DeclaringType, PlatformAssemblies.SystemRuntime)) return false;
+        var owner = reference.DeclaringType.FullName;
+        if (!Array.Exists(MathIntegers, integer => integer.Type == owner && integer.Type is not
+                ("System.IntPtr" or "System.UIntPtr")) ||
+            reference.ReturnType.FullName != "System.Int32" ||
+            reference.Parameters[0].ParameterType.FullName != owner) return false;
+        ValidateSignature(reference, architecture);
+        return true;
+    }
+
     /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (Nullables.Member(reference, false, profile.Architecture)) return true;
         if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
         {
             return true;
@@ -159,6 +183,7 @@ internal static class RuntimeModels
         if (FeatureProfile.Getter(reference) is not null) return true;
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;
         if (ArgumentGuards.CallModel(reference, profile.Architecture)) return true;
+        if (PrimitiveCompare(reference, profile.Architecture)) return true;
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
         if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;
