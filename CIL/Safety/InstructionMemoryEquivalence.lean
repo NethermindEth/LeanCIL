@@ -422,6 +422,23 @@ private theorem Memory.Equivalent.primitiveCompareInstruction {m n : Memory}
     | split
 #print axioms Memory.Equivalent.primitiveCompareInstruction
 
+/-- A `Nullable<T>` member reads and writes alike in equivalent memories. -/
+private theorem Memory.Equivalent.nullableInstruction {m n : Memory} (same : m.Equivalent n)
+    (operation : CIL.NullableOperation) (width : Nat) (signed : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (nullableInstruction operation width signed stack m)
+      (nullableInstruction operation width signed stack n) := by
+  unfold CIL.Safety.nullableInstruction CIL.Safety.nullableField CIL.Safety.displaceReference
+  split <;> try simp only [same.add, same.loadValue, same.dereference]
+  all_goals repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+       intro left right related
+       exact .ok ⟨related, rfl⟩)
+    | split
+#print axioms Memory.Equivalent.nullableInstruction
+
 /-- Observations depend only on allocation metadata and preserve equivalent memories. -/
 theorem Memory.Equivalent.viewObservationInstruction {m n : Memory} (same : m.Equivalent n)
     (observation : CIL.ViewObservation) (stack : List Value) :
@@ -605,6 +622,7 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.zeroGuardInstruction _ _ _ _
     · exact same.comparisonGuardInstruction _ _ _ _
     · exact same.primitiveCompareInstruction _ _ _
+    · exact same.nullableInstruction _ _ _ _
     · exact same.otherMemoryInstruction _ _
 
 /-- Equivalent memories return the same value from a checked value field. -/

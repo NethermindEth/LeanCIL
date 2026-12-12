@@ -157,6 +157,9 @@ changed in the example therefore rejects a refutation of the contract it replace
 - `InlineArrays` writes, copies and indexes `[InlineArray]` structs of bytes and words.
   The extraction evidence checks that each compiled method returns the result .NET returns on
   fixed inputs.
+- `Nullables` constructs, tests and reads `Nullable<T>` locals and a nullable struct field.
+  The extraction evidence checks that each compiled method returns the result .NET returns, or
+  throws its exception, on fixed inputs.
 
 Concrete example proofs establish their displayed inputs. Only explicitly universally quantified
 theorems claim arbitrary-input correctness. `CheckedAdd64`, `Choose` and `GenericIdentity` quantify
