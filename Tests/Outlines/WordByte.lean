@@ -28,10 +28,7 @@ theorem get_Bits_holds : get_BitsContract.Holds Extracted.program 1 := by
   dsimp only [get_BitsContract] at *
   obtain ⟨wordLive, wordBits⟩ := permitted
   have wordLiveCaller := wordLive.formed
-  have wordLive := wordLive.after_confined (Confined.enterActivation [] initial)
-  have wordBitsEntered := wordBits.frame (Confined.enterActivation [] initial) (by simp)
-  have wordBits := wordBitsEntered.1
-  cil_contract_steps [wordLiveCaller, wordBitsEntered.2, leaveFrame]
+  cil_contract_steps [wordLiveCaller, leaveFrame]
   exact MethodContract.Holds.returns ((Confined.enterActivation _ initial)) ⟨rfl, rfl⟩
 
 #print axioms get_Bits_holds

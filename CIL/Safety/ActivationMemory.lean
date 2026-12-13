@@ -161,6 +161,56 @@ theorem arrayElement_enterActivation (memory : Memory) (view : ArrayView) (index
       arrayElement memory view index width := rfl
 #print axioms arrayElement_enterActivation
 
+/-- Loading an array reference from a caller's field yields the same view and fault after entry. -/
+theorem loadArraySlot_enterActivation (memory : Memory) (field : Reference)
+    (element : CIL.ArrayElement) :
+    loadArraySlot memory.enterActivation field element = loadArraySlot memory field element := by
+  unfold loadArraySlot
+  rw [access_enterActivation]
+  cases ready : access memory field objectFieldSlot ordinaryAccessAlignment false with
+  | error => rfl
+  | ok _ =>
+    obtain ⟨_, present, _, _⟩ := access_within_allocation _ _ _ _ _ ready
+    simp only [checkedAt, Except.mapError, bind, Except.bind]
+    have slots : memory.enterActivation.slots field.allocation field.offset =
+        memory.slots field.allocation field.offset := by simp [Memory.enterActivation, present]
+    rw [slots]
+    cases memory.slots field.allocation field.offset with
+    | null => simp [arrayOfSlot, ArrayView.validate_enterActivation]
+    | address held =>
+      simp only [arrayOfSlot, ArrayView.validate_enterActivation]
+      rfl
+#print axioms loadArraySlot_enterActivation
+
+/-- Loading a reference from a caller's field yields the same object and fault after entry. -/
+theorem loadSlot_enterActivation (memory : Memory) (field : Reference) :
+    loadSlot memory.enterActivation field = loadSlot memory field := by
+  unfold loadSlot
+  rw [access_enterActivation]
+  cases ready : access memory field objectFieldSlot ordinaryAccessAlignment false with
+  | error => rfl
+  | ok _ =>
+    obtain ⟨_, present, _, _⟩ := access_within_allocation _ _ _ _ _ ready
+    simp only [checkedAt, Except.mapError, bind, Except.bind]
+    have slots : memory.enterActivation.slots field.allocation field.offset =
+        memory.slots field.allocation field.offset := by simp [Memory.enterActivation, present]
+    rw [slots, formObject_enterActivation]
+#print axioms loadSlot_enterActivation
+
+/-- A reference array keeps its origin, element class and length after entry. -/
+theorem referenceArrayOf_enterActivation (memory : Memory) (array : ManagedReference) :
+    referenceArrayOf memory.enterActivation array = referenceArrayOf memory array := by
+  cases array <;> rfl
+#print axioms referenceArrayOf_enterActivation
+
+/-- Each element slot of a reference array keeps its address and bound check after entry. -/
+theorem referenceArraySlot_enterActivation (memory : Memory) (array : ManagedReference)
+    (index : Nat) :
+    referenceArraySlot memory.enterActivation array index =
+      referenceArraySlot memory array index := by
+  simp only [referenceArraySlot, referenceArrayOf_enterActivation]
+#print axioms referenceArraySlot_enterActivation
+
 /-- Entering a frame preserves the runtime type of each live object. -/
 theorem runtimeTypeOf_enterActivation (memory : Memory) (reference : Reference) :
     runtimeTypeOf memory.enterActivation reference = runtimeTypeOf memory reference := rfl

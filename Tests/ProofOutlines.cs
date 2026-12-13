@@ -1984,8 +1984,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "    : Prop := sorry",
             "def Postcondition (samples : Reference) (initial final : Memory) (result : ArrayView) : Prop :=\n" +
             "  result.reference = Samples.Values.of initial samples ∧ final = initial.enterActivation"),
-        ("sorry -- Postcondition of the returned value",
-            "exact ⟨samplesValuesHeld.symm.trans samplesValuesEntered.2, rfl⟩")]),
+        ("sorry -- Postcondition of the returned value", "exact ⟨samplesValuesHeld.symm, rfl⟩")]),
     // The target's field holds what the source's held, whose length is read after the store.
     ("SampleShare", [
         ("def Precondition (source target1 : Reference) (initial : Memory) : Prop := sorry",
@@ -2019,7 +2018,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("def Postcondition (tiles : Reference) (initial final : Memory) (result : ArrayView) : Prop := sorry",
             "def Postcondition (tiles : Reference) (initial final : Memory) (result : ArrayView) : Prop :=\n" +
             "  result.reference = Tiles.Pairs.of initial tiles ∧ final = initial.enterActivation"),
-        ("sorry -- Postcondition of the returned value", "exact ⟨tilesPairsHeld.symm.trans tilesPairsEntered.2, rfl⟩")])
+        ("sorry -- Postcondition of the returned value", "exact ⟨tilesPairsHeld.symm, rfl⟩")])
 })
 {
     if (!catalog.Any(entry => entry.Name == name))

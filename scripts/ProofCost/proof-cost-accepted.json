@@ -376,30 +376,6 @@
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   },
   {
-    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
-    "name": "(module)",
-    "measure": "heartbeats",
-    "from": 1602512,
-    "to": 1875644,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
-    "name": "(module)",
-    "measure": "oleanBytes",
-    "from": 134336,
-    "to": 153944,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
-    "name": "ExampleProof.correctness",
-    "measure": "heartbeats",
-    "from": 1538530,
-    "to": 1810095,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
     "group": "ProofOutlines/core/Outlines/CopyTag/Extraction/Proof",
     "name": "(module)",
     "measure": "heartbeats",
@@ -480,30 +456,6 @@
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   },
   {
-    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
-    "name": "(module)",
-    "measure": "heartbeats",
-    "from": 1862695,
-    "to": 2499596,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
-    "name": "(module)",
-    "measure": "oleanBytes",
-    "from": 138992,
-    "to": 153376,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
-    "name": "ExampleProof.correctness",
-    "measure": "heartbeats",
-    "from": 1814013,
-    "to": 2449501,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
     "group": "ProofOutlines/core/Outlines/SpanFill/Extraction/Proof",
     "name": "(module)",
     "measure": "oleanBytes",
@@ -540,7 +492,7 @@
     "name": "(module)",
     "measure": "heartbeats",
     "from": 5259979,
-    "to": 5871359,
+    "to": 5751771,
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   },
   {
@@ -548,7 +500,7 @@
     "name": "(module)",
     "measure": "oleanBytes",
     "from": 301280,
-    "to": 328464,
+    "to": 323016,
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   },
   {
@@ -556,15 +508,7 @@
     "name": "ExampleProof.correctness",
     "measure": "heartbeats",
     "from": 3955464,
-    "to": 4416443,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "ProofOutlines/core/Outlines/WordByte/Extraction/Proof",
-    "name": "ExampleProof.get_Bits_holds",
-    "measure": "heartbeats",
-    "from": 1132415,
-    "to": 1279970,
+    "to": 4418418,
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   }
 ]

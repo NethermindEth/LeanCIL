@@ -1369,7 +1369,24 @@ internal static partial class ProofOutline
         foreach (var array in walk.Arrays) known[(array.Whole, 0)] = array.Whole;
         foreach (var array in spec.Parameters.Where(array => array.Shape == ParameterShape.WordArray))
             known[(array.Name + "Valid", 0)] = array.Name + "Valid";
-        if (!walk.NumericHomes)
+        // Entry leaves the caller's storage as it was, so a body that only reads steps with the caller's facts and
+        // needs only that each argument forms there; a write needs every fact restated at the entered memory.
+        var readsOnly = walk.Flattened.All(step => step is Access { Kind: AccessKind.Load } or ArrayUse or WordRead
+            or ElementAccess { Kind: not ElementKind.Store });
+        if (!walk.NumericHomes && readsOnly)
+        {
+            foreach (var live in walk.Objects.Select(reached => reached.Name + "Live"))
+            {
+                lean.Line($"  have {live}Caller := {live}.formed");
+                entryEqualities.Add(live + "Caller");
+            }
+            foreach (var array in spec.Arrays)
+            {
+                lean.Line($"  have {array.Name}Caller := {known[(array.Name + "Live", 0)]}.formed");
+                entryEqualities.Add(array.Name + "Caller");
+            }
+        }
+        else if (!walk.NumericHomes)
         {
             const string framed = "(Confined.enterActivation [] initial)";
             var premises = walk.Plan().Premises;
