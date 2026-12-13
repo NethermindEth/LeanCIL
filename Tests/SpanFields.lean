@@ -13,7 +13,8 @@ the caller's field fails at the store, while the callee may keep it in a struct 
 Checks on the model functions pin that a load faults once the buffer or the home expires, and that
 an assignment needs write authority, a writable receiver and a view of the field's type.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
-faults, and gate comparison keeps every span marker. -/
+faults, and gate comparison keeps every span marker. A struct with span fields has no byte value,
+so its unaligned transfers and casts have no model and its `newobj` link fails the layout check. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -438,5 +439,96 @@ theorem callee_buffer_rejected_by_caller_home {caller later entered : Safety.Mem
   simp [spanFieldLifetime, validated, address, live, calleeOwned, owned,
     Nat.not_le.mpr older, Bind.bind, Except.bind]
 #print axioms callee_buffer_rejected_by_caller_home
+
+/-- `struct Raw { ulong A, B, C; }`: 24 reference-free bytes, the size of a `Holder`. -/
+private def raw : RawLayout := {
+  identity := "Tests::Raw", explicit := false, packing := 0, declaredSize := 0,
+  fields := [{ type := .unsigned64 }, { type := .unsigned64 }, { type := .unsigned64 }] }
+
+/-- `environment` with `Raw` as layout 2. -/
+private def withRaw : LayoutEnvironment := {
+  rawLayouts := environment.rawLayouts ++ [raw],
+  layouts := environment.layouts.push ⟨⟨24, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩]⟩, 8, []⟩ }
+
+/-- The extractor's layout table for `Holder`, `Pair` and `Raw` is the one `computeLayouts`
+    derives. -/
+example : LayoutsValid withRaw.rawLayouts withRaw.layouts .scalar := by decide
+
+/-- `Tests::Raw` as a type argument. -/
+private def rawType : TypeExpr := .aggregate "Tests::Raw" 2
+
+/-- `Unsafe.ReadUnaligned<T>(ref byte)`. -/
+private def readUnaligned (element : TypeExpr) : MethodRef := {
+  owner := unsafeOwner, name := name!"ReadUnaligned", hasThis := false, genericArity := 1,
+  returnType := element, parameters := [.byref (.primitive .byte)], methodArguments := [element] }
+
+/-- `Unsafe.WriteUnaligned<T>(ref byte, T)`. -/
+private def writeUnaligned (element : TypeExpr) : MethodRef := {
+  owner := unsafeOwner, name := name!"WriteUnaligned", hasThis := false, genericArity := 1,
+  returnType := .void, parameters := [.byref (.primitive .byte), element],
+  methodArguments := [element] }
+
+/-- `Unsafe.BitCast<TFrom, TTo>(TFrom)`. -/
+private def bitCast (source target : TypeExpr) : MethodRef := {
+  owner := unsafeOwner, name := name!"BitCast", hasThis := false, genericArity := 2,
+  returnType := target, parameters := [source], methodArguments := [source, target] }
+
+/-- A `Holder` read from or written to ordinary bytes, or cast to or from them, would carry a
+    span reference as plain bytes, so none of these calls has a model; `Raw` keeps its
+    transfers and casts. -/
+theorem holder_snapshots_refused :
+    runtimeModel withRaw .call (readUnaligned holderType) = none ∧
+    runtimeModel withRaw .call (writeUnaligned holderType) = none ∧
+    runtimeModel withRaw .call (bitCast holderType rawType) = none ∧
+    runtimeModel withRaw .call (bitCast rawType holderType) = none ∧
+    runtimeModel withRaw .call (readUnaligned rawType) =
+      some (.typedTransfer (.snapshot (.aggregate 24)) false) ∧
+    runtimeModel withRaw .call (bitCast rawType rawType) =
+      some (.memory (.bitcastValue (.aggregate 24) (.aggregate 24))) := by
+  decide
+#print axioms holder_snapshots_refused
+
+/-- One live, writable 24-byte caller allocation of initialized bytes `1, 2, ..., 24`. -/
+private def rawBytes : Safety.Memory := { Memory.empty with
+  allocations := fun identity => if identity == 0 then
+    some ⟨.callerStack, ⟨24, 1, []⟩, true, [24]⟩ else none
+  nextIdentity := 1
+  stackLimit := 64
+  cells := fun identity offset =>
+    if identity == 0 then ⟨BitVec.ofNat 8 (offset + 1), true⟩ else ⟨0, false⟩
+  views := [⟨0, 0, 24, true, true⟩] }
+
+/-- `return Unsafe.BitCast<Holder, Raw>(Unsafe.ReadUnaligned<Holder>(ref bytes))`. -/
+private def forgingCode : List Instruction :=
+  [.ldarg 0, .call (readUnaligned holderType) {}, .call (bitCast holderType rawType) {}, .ret]
+
+/-- Reading a `Holder` out of ordinary bytes stops at the unmodelled call. -/
+theorem forged_holder_faults :
+    (invoke [{ code := forgingCode, environment := withRaw, locals := [], localKinds := [],
+               returnsValue := true }] 16 0 [.reference (.address ⟨0, 0⟩)] rawBytes).map
+      Prod.snd = .error ⟨0, 1, unlinkedCall⟩ := by
+  decide +kernel
+#print axioms forged_holder_faults
+
+/-- `Holder(int)` and `Raw(int)`. -/
+private def constructor (owner : TypeExpr) : MethodRef := {
+  owner, name := name!".ctor", hasThis := true, genericArity := 0, returnType := .void,
+  parameters := [.primitive .int32] }
+
+/-- `return new T(5)`, whose `newobj` links constructor 1 and a 24-byte temporary. -/
+private def constructs (owner : TypeExpr) : Method := {
+  code := [.ldc_i4 5, .newobj (constructor owner), .ret], environment := withRaw,
+  links := [(1, .aggregate 1 24)], locals := [], localKinds := [], returnsValue := true }
+
+/-- A `newobj` temporary is an ordinary byte home that the constructor may fill through
+    `Unsafe.As` and that is returned by value, so the layout check refuses the link for
+    `Holder` and keeps it for the reference-free `Raw` of the same size. -/
+theorem rejects_constructed_holder :
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts (constructs holderType) (.size 1 0) =
+      false ∧
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts (constructs rawType) (.size 1 2) =
+      true := by
+  decide
+#print axioms rejects_constructed_holder
 
 end Tests.SpanFields

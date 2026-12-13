@@ -27,7 +27,7 @@ var source = Path.Combine(directory, "Assembly");
 Directory.CreateDirectory(source);
 File.WriteAllText(Path.Combine(source, "Fixture.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
-<Optimize>true</Optimize></PropertyGroup></Project>
+<Optimize>true</Optimize><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup></Project>
 """);
 var fixture = """
 using System.Runtime.CompilerServices;
@@ -135,6 +135,12 @@ public ref struct SpanHolder
     public System.ReadOnlySpan<int> Digits;
 }
 
+public struct Raw16
+{
+    public long Low;
+    public long High;
+}
+
 public static class SpanFields
 {
     public static System.ReadOnlySpan<int> CopyField(ref SpanHolder holder)
@@ -155,6 +161,15 @@ public static class SpanFields
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
 
     public static bool HolderReferences() => RuntimeHelpers.IsReferenceOrContainsReferences<SpanHolder>();
+
+    public static Raw16 Forge(byte[] bytes) =>
+        Unsafe.BitCast<SpanHolder, Raw16>(Unsafe.ReadUnaligned<SpanHolder>(ref bytes[0]));
+
+    public static void Disguise(byte[] bytes, Raw16 raw) =>
+        Unsafe.WriteUnaligned(ref bytes[0], Unsafe.BitCast<Raw16, SpanHolder>(raw));
+
+    public static unsafe Raw16 ReadAt(nint address) =>
+        Unsafe.BitCast<SpanHolder, Raw16>(Unsafe.Read<SpanHolder>((void*)address));
 }
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
@@ -183,7 +198,10 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
         new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
         new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
-        new { signature = "SpanFields::HolderReferences()", profile = "scalar" }
+        new { signature = "SpanFields::HolderReferences()", profile = "scalar" },
+        new { signature = "SpanFields::Forge(System.Byte[])", profile = "scalar" },
+        new { signature = "SpanFields::Disguise(System.Byte[],Raw16)", profile = "scalar" },
+        new { signature = "SpanFields::ReadAt(System.IntPtr)", profile = "scalar" }
     }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
@@ -193,6 +211,9 @@ var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
 // A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
 JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
     blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
+// The `newobj` site is refused on its own, since its temporary is an ordinary byte home.
+JsonElement ByValueBlocker(string owner) => spanBlockers.Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported by-value struct with span fields: " + owner);
 // The query has no model for a span field owner, so the entry that asks it is blocked.
 var holderQuery = spanBlockers.FirstOrDefault(blocker =>
     blocker.GetProperty("construct").GetString() == "Unsupported reference-content query type: SpanHolder");
@@ -201,7 +222,7 @@ if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetPrope
 {
     throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 6 ||
     spanEntries[0].GetProperty("status").GetString() != "admitted")
 {
     throw new InvalidOperationException("A span field owner built in place must be admitted.");
@@ -223,13 +244,39 @@ var copyField = Path.Combine(directory, "span-field-copy");
 Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
 Run(["dotnet", ExtractorPath, "check", copyField]);
 
-// Each closed instantiation of a generic owner is its own blocker.
-bool Reaches(int entry, string owner) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
-    .Any(id => id.GetString() == CopyBlocker(owner).GetProperty("id").GetString());
-var ownBlockers = Reaches(1, byteState) && Reaches(2, intState);
-if (!ownBlockers || Reaches(1, intState) || Reaches(2, byteState))
+// Each closed instantiation of a generic owner is its own blocker, at its local and at its `newobj`.
+bool Reaches(int entry, JsonElement blocker) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
+    .Any(id => id.GetString() == blocker.GetProperty("id").GetString());
+bool RefusedAtNewobj(string owner) => ByValueBlocker(owner).GetProperty("sites").EnumerateArray()
+    .All(site => site.GetProperty("instruction").GetString()!.Contains(": newobj ", StringComparison.Ordinal));
+foreach (var blocker in new Func<string, JsonElement>[] { CopyBlocker, ByValueBlocker })
 {
-    throw new InvalidOperationException("Each closed span field owner must be reported by the entry that copies it.");
+    if (!Reaches(1, blocker(byteState)) || !Reaches(2, blocker(intState)) ||
+        Reaches(1, blocker(intState)) || Reaches(2, blocker(byteState)))
+    {
+        throw new InvalidOperationException("Each closed span field owner must be reported by the entry that copies it.");
+    }
+}
+if (!RefusedAtNewobj(byteState) || !RefusedAtNewobj(intState))
+{
+    throw new InvalidOperationException("A span field owner's newobj temporary must be refused at the newobj.");
+}
+
+// A span field owner read from or written to bytes, or cast to or from them, would carry its span references as bytes.
+var snapshotCalls = ByValueBlocker("SpanHolder").GetProperty("sites").EnumerateArray()
+    .Select(site => site.GetProperty("instruction").GetString()!).ToArray();
+foreach (var transfer in new[]
+{
+    "Unsafe::ReadUnaligned<SpanHolder>", "Unsafe::WriteUnaligned<SpanHolder>", "Unsafe::Read<SpanHolder>",
+    "Unsafe::BitCast<SpanHolder,Raw16>", "Unsafe::BitCast<Raw16,SpanHolder>"
+})
+{
+    if (!snapshotCalls.Any(site => site.Contains(transfer, StringComparison.Ordinal)))
+        throw new InvalidOperationException("A byte transfer or cast of a span field owner must be refused: " + transfer);
+}
+if (!spanEntries.Skip(4).All(entry => entry.GetProperty("status").GetString() == "blocked"))
+{
+    throw new InvalidOperationException("An entry moving a span field owner as bytes must be blocked.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

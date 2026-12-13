@@ -692,7 +692,8 @@ The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; a generic owner's span elements must be primitive.
 A struct with span fields is used only through its address, since a span has no byte encoding.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
-Its local is reached only through `ldloca`, and it is refused as a parameter or return value and as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`.
+Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.
+The checker refuses the `newobj` and the transfers too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, and `transferKind?` gives such a struct no snapshot, so a transfer or cast of one decodes to the call hole.
 `var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
 Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 

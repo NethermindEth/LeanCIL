@@ -723,9 +723,9 @@ translations into reference, memory or vector operations; they do not make those
 supported as a whole.
 
 Managed byte-reference and pointer `Unsafe.ReadUnaligned<T>` and `WriteUnaligned<T>` support
-admitted integer, aggregate and integer-vector storage. The calls run typed load and store models
-with byte alignment, keeping bounds, lifetime, access authority and snapshot initialization
-masks. Readonly source references are accepted; writes require writable references and byte
+admitted integer storage, aggregates without span fields and integer-vector storage. The calls
+run typed load and store models with byte alignment, keeping bounds, lifetime, access authority
+and snapshot initialization masks. Readonly source references are accepted; writes require writable references and byte
 authority. Pointer overloads require allocation-relative references, not numeric addresses.
 `Unsafe.Read<T>(void*)` and `Write<T>(void*, T)` reuse those checked transfers after an alignment
 check. Primitive integers require their storage width; aggregates require their computed layout
@@ -742,7 +742,8 @@ decoder emits the call hole for an `As` site whose arguments lack that storage.
 Both `AsRef` overloads keep their call. Each checks its own external target and open declaration
 and accepts field or vector storage for its element.
 
-`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates and
+`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates (a struct
+with [span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) has no byte value) and
 `Vector128`/`Vector256`/`Vector512` values with `byte`, `int`, `uint`, `long` or `ulong`
 elements, including struct/struct and vector/vector pairs of equal size under any profile.
 The Byte-to-Boolean overload accepts 0 and 1 and rejects other representations. Snapshots keep their

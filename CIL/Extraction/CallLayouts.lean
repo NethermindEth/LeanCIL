@@ -58,4 +58,11 @@ def CallLayouts.alignment? (reader : CallLayouts) (type : TypeExpr) : Option Nat
 
 #print axioms CallLayouts.prepare_eq
 
+/-- Whether `type` names a checked struct whose layout reserves span fields. Such a struct holds
+    managed references, so its bytes are no value that a snapshot can copy or reinterpret. -/
+def CallLayouts.holdsSpans (reader : CallLayouts) (type : TypeExpr) : Bool :=
+  match reader.storage type with
+  | some (.field (.aggregate index)) => (layoutAt? reader.layouts index).any (!·.spans.isEmpty)
+  | _ => false
+
 end CIL.Extraction
