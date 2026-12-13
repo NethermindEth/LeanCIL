@@ -720,7 +720,7 @@ foreach (var mutation in new[]
             "by-value" => new RequiredModifierType(modified.ModifierType, reference.ElementType),
             "nested" => new ByReferenceType(new RequiredModifierType(modified.ModifierType, reference.ElementType)),
             "versioned-scope" => new RequiredModifierType(Forged(new AssemblyNameReference(runtime.Name,
-                new Version(9, 0, 0, 0)) { PublicKeyToken = runtime.PublicKeyToken }), reference),
+                new Version(12, 0, 0, 0)) { PublicKeyToken = runtime.PublicKeyToken }), reference),
             _ => new RequiredModifierType(Forged(new AssemblyNameReference("Forged", runtime.Version)), reference)
         };
         selector = method.FullName;
