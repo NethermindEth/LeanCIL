@@ -655,7 +655,8 @@ private def elabAllocatingEntry (name : Ident)
                 catch _ => pure false
               saved.restore
               if accepted then transported := transported.push candidate
-        let mut made : Array Term := if unallocated.isEmpty then #[] else #[← `(formValue_null)]
+        let mut made : Array Term := #[]
+        unless unallocated.isEmpty do made := made.push (← `(formValue_null))
         for home in unallocated do
           made := made.push (← `(makeParameterHomes_cons_unallocated $(quote home.paramIndex)
             (kind := $(home.kind)) (args := $args) rfl rfl
