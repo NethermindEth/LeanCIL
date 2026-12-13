@@ -15,7 +15,6 @@ extern alias IdentityExtractor;
 
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Mono.Cecil;
 using Mono.Cecil.Cil;

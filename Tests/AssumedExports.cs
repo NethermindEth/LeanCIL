@@ -179,7 +179,7 @@ void RequireAssumedReport(string output, string? text, bool direct = true)
         !import.GetProperty("deploymentObligation").GetString()!.Contains("No proof covers",
             StringComparison.Ordinal) ||
         text is not null && (!text.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
-            !text.Contains("Imported contract accepted via assumption", StringComparison.Ordinal) ||
+            !text.Contains("Imported contract accepted via assumed-contract", StringComparison.Ordinal) ||
             !text.Contains("Assumed without proof: " + addOne, StringComparison.Ordinal) ||
             !text.Contains(Assumption, StringComparison.Ordinal)))
         throw new InvalidOperationException("The report did not name the assumed import: " + report + "\n" + text);
