@@ -17,12 +17,14 @@ internal static class InitializationNames
     /// <summary>A resolved name: the full identity of the declaring assembly and the type's name there.</summary>
     internal sealed record Target(string Identity, string TypeName);
 
-    /// <summary>The assembly that declares the named type, and its type name there.</summary>
+    /// <summary>The assembly that declares the named type, and its type name there. A pinned reference's type may
+    /// also be qualified by the reference's full identity, which tells apart two pins with one simple name.</summary>
     /// <exception cref="InvalidDataException">No pinned assembly, or more than one, declares the name.</exception>
     internal static Target Resolve(string name, IEnumerable<Home> homes)
     {
         Target[] matches = [.. homes.SelectMany(home => home.Types
-            .Where(type => Of(type, home.SimpleName, home.Selected) == name)
+            .Where(type => Of(type, home.SimpleName, home.Selected) == name ||
+                !home.Selected && type + Separator + home.Identity == name)
             .Select(type => (home, type)))
             .Select(match =>
             {
@@ -38,7 +40,8 @@ internal static class InitializationNames
             0 => throw new InvalidDataException("Initialization assumption must name a type with a static constructor " +
                 $"in this assembly, or in a pinned reference as `Namespace.Type, Assembly`: {name}"),
             _ => throw new InvalidDataException(
-                $"Initialization assumption names a type of more than one pinned assembly: {name}")
+                $"Initialization assumption names a type of more than one pinned assembly: {name}\n" +
+                "  Qualify it with the full identity of the declaring assembly.")
         };
     }
 }
