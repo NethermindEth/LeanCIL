@@ -140,6 +140,30 @@ theorem null_root_then_home (memory : Memory) (value : CIL.W32) (wellFormed : me
   exact ⟨home, entered, enter.setup⟩
 #print axioms null_root_then_home
 
+/-- A byref parameter after an allocating local and ahead of a numeric home: its argument is
+    stored in the memory after the local's home, where the caller's `formed` fact is transported. -/
+def afterLocal : CIL.Method := {
+  code := [.ret], locals := [.i64 7], returnsValue := false
+  localKinds := [.word64], parameterHomes := [(0, .reference), (1, .word32)] }
+
+bind_entry afterLocalEntry (memory : Memory) (r : Reference) (wellFormed : memory.WellFormed)
+    (formed : form memory r = .ok r) := afterLocal
+  with [.reference (.address r), .scalar (.i32 9)] from memory allocating wellFormed
+  simplifying [formed]
+
+/-- The frame holds the local's home, the formed root and the numeric home, in that order. -/
+theorem formed_root_after_local (memory : Memory) (r : Reference)
+    (wellFormed : memory.WellFormed) (formed : form memory r = .ok r) :
+    ∃ first second entered,
+      enterFrame afterLocal [.reference (.address r), .scalar (.i32 9)] memory =
+        .ok (afterLocalEntry.frame memory r first second, entered) ∧
+      (afterLocalEntry.frame memory r first second).locals =
+        [.bytes .word64 first, .root (some (.address r)), .bytes .word32 second] := by
+  obtain ⟨first, second, entered, enter⟩ :=
+    afterLocalEntry.checked memory r wellFormed formed
+  exact ⟨first, second, entered, enter.setup, rfl⟩
+#print axioms formed_root_after_local
+
 end Tests.ReferenceParameterHome
 
 namespace Tests.TypedHomeFacts
@@ -293,6 +317,35 @@ theorem unknown_storage (memory : Memory) (wellFormed : memory.WellFormed) :
   exact ⟨home, entered, setup.setup, setup.storage0.writable⟩
 
 #print axioms unknown_storage
+
+/-- A span parameter whose home precedes a numeric one, as in `(ReadOnlySpan<byte>, ulong)`:
+    the span is stored in the memory after the local's home, before the numeric home exists. -/
+def spanFirst : CIL.Method := {
+  code := [.ret], locals := [.i64 7], returnsValue := false
+  localKinds := [.word64], parameterHomes := [(0, .span 4 false), (1, .word64)] }
+
+bind_entry spanFirstEntry (memory : Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (valid : view.validate memory = .ok ()) (width : view.width = 4)
+    (readOnly : view.writable = false) := spanFirst
+  with [.bufferSpan view, .scalar (.i64 9)] from memory allocating wellFormed
+  simplifying [valid, width, readOnly]
+
+/-- The frame orders the local, the span and the numeric parameter home as `enterFrame` does,
+    and the numeric home holds its argument. -/
+theorem span_first_homes (memory : Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (valid : view.validate memory = .ok ()) (width : view.width = 4)
+    (readOnly : view.writable = false) :
+    ∃ first second entered,
+      enterFrame spanFirst [.bufferSpan view, .scalar (.i64 9)] memory =
+        .ok (spanFirstEntry.frame memory view first second, entered) ∧
+      (spanFirstEntry.frame memory view first second).locals =
+        [.bytes .word64 first, .span 4 false (some view), .bytes .word64 second] ∧
+      read entered second 8 1 = .ok (numberBytes 9 8) ∧ entered.WellFormed := by
+  obtain ⟨first, second, entered, enter⟩ :=
+    spanFirstEntry.checked memory view wellFormed valid width readOnly
+  exact ⟨first, second, entered, enter.setup, rfl, enter.numeric2.loaded,
+    enter.entryMemory.wellFormed⟩
+#print axioms span_first_homes
 
 end Tests.AllocatingEntry
 
