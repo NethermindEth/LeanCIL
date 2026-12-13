@@ -455,6 +455,11 @@ private def byteSlice : MethodRef := {
   owner := byteSpan, name := name!"Slice", hasThis := true, genericArity := 0,
   returnType := byteSpan, parameters := [.primitive .int32] }
 
+/-- `Span<byte>.Slice(int)`. -/
+private def writableSlice : MethodRef := {
+  owner := writableSpan, name := name!"Slice", hasThis := true, genericArity := 0,
+  returnType := writableSpan, parameters := [.primitive .int32] }
+
 /-- `Span<byte>.get_Length`. -/
 private def writableLength : MethodRef := {
   owner := writableSpan, name := name!"get_Length", hasThis := true, genericArity := 0,
@@ -515,13 +520,16 @@ private def wordLocalAsByteSpan : Method := {
   environment, locals := [.nullRef], localKinds := [.span 4 false], returnsValue := true }
 
 /-- `Slice` faults when its receiver, a struct home's span field or a span local, holds a view of
-    another element width than the call's span type, since the slice would advance by the wrong
-    width; the same receivers of the call's own type slice by one byte. -/
+    another element width or access than the call's span type, since the slice would advance by
+    the wrong width or grant writes; the same receivers of the call's own type slice by one byte. -/
 theorem retyped_slice_receiver_faults :
     (invoke [holderAsByteSpan] 16 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩] memory).map
       Prod.snd = .error ⟨0, 5, .invalidState⟩ ∧
     (invoke [wordLocalAsByteSpan] 16 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩] memory).map
       Prod.snd = .error ⟨0, 4, .invalidState⟩ ∧
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldc_i4 1,
+      .call writableSlice {}, .ret]] 16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 5, .invalidState⟩ ∧
     (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldc_i4 1, .call byteSlice {},
       .ret]] 16 0 [view 3] memory).map Prod.snd = .ok [view 2 1] ∧
     (invoke [{ wordLocalAsByteSpan with localKinds := [.span 1 false] }] 16 0 [view 3]

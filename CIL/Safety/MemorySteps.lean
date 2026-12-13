@@ -1350,12 +1350,16 @@ local macro "home_slice_proof" homeView:ident bufferView:ident : tactic => `(tac
   | error fault => rfl
   | ok result =>
     obtain ⟨view, rfl⟩ := spanView_home_view viewed
-    simp only [spanView_home_slot viewed, $bufferView:ident]
-    by_cases sameWidth : view.width = width <;> by_cases sameAccess : view.writable = writable <;>
-      simp only [sameWidth, sameAccess, beq_self_eq_true, Bool.and_self, Bool.and_true,
-        Bool.true_and, Bool.and_false, Bool.false_and, beq_iff_eq, ite_true, ite_false,
-        Bool.false_eq_true, Bool.and_eq_true, false_and, and_false, Bind.bind, Except.bind,
-        Pure.pure, Except.pure] <;> rfl))
+    simp only [spanView_home_slot viewed, $bufferView:ident, Bind.bind, Except.bind, Pure.pure,
+      Except.pure]
+    split
+    · rename_i typed
+      simp only [Bool.and_eq_true, beq_iff_eq] at typed
+      simp only [typed.1, typed.2, ite_true]
+    · rename_i typed
+      simp only [Bool.and_eq_true, beq_iff_eq] at typed
+      repeat' split
+      all_goals first | rfl | exact absurd ⟨‹_›, ‹_›⟩ typed))
 
 /-- A slice from a start through a home of the call's span type steps on the view its slot
     holds; a home of another span type and any other slot fault. -/
