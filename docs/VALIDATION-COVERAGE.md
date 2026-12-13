@@ -775,9 +775,9 @@ The outline suites check `new-proof` outlines:
 - Filled outlines verify for a helper's result kept in an integer local by a caller over an
   object or over words alone, tested after it or not, for a helper over words that keeps its own
   locals and one that tests them, for a helper that tests a field of the object it is passed, for
-  an element copied after a stub call and between a field store and a helper call, and for a
-  callee loading a field stored before a helper call. A `post` the object helper's body does not
-  meet is rejected.
+  an element copied after a stub and a helper call and between a field store and a helper call,
+  and for a callee loading a field stored before a stub and a helper call. A `post` the object
+  helper's body does not meet is rejected.
 - An object helper called from a frame of locals, one that throws beyond a field and one that
   throws from a frame of its own verify filled. A `pre` that admits the object helper's throw
   fails saying the path must be ruled out.

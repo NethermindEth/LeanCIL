@@ -75,8 +75,9 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("DepositFrom", "Objects::DepositFrom(Examples.Account,Examples.Account,System.UInt32)", "objects"),
     ("Withdraw", "Objects::Withdraw(Examples.Account,System.UInt64)", "objects"),
     ("LinkedValue", "Objects::LinkedValue(Examples.Node,Examples.Node)", "objects"),
-    // A helper that stores nothing between the store and the call that loads the stored field.
-    ("LinkedValueAfterHelper", "Objects::LinkedValueAfterHelper(Examples.Node,Examples.Node,System.UInt64)", "objects"),
+    // A stub and a helper, each storing nothing, between the store and the call that loads the stored field.
+    ("LinkedValueAfterHelpers",
+        "Objects::LinkedValueAfterHelpers(Examples.Node,Examples.Node,System.UInt64,System.UInt64)", "objects"),
     ("IsIdle", "ItemPool::IsIdle(Examples.PooledItem)", "objects"),
     // A field tested against a small constant, in a signed, an equality and an unsigned branch.
     ("BelowFive", "Gauge::BelowFive()", "objects"),
@@ -144,9 +145,9 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("ElementShift", "NodeArrays::Shift(Examples.Node[],Examples.Node)", "objects"),
     ("ElementInstall", "NodeArrays::Install(Examples.Node[],System.Int32,Examples.Node,System.UInt64)", "objects"),
     ("ElementStamp", "TagArrays::Stamp(System.String[],Examples.Tagged,System.UInt64)", "objects"),
-    // Element facts and a copied element's formation carried across helpers that store nothing, first or between
-    // stores.
-    ("ElementAfterStub", "NodeArrays::CopyAfterTest(Examples.Node[],System.UInt64,System.UInt64)", "objects"),
+    // Element facts and a copied element's formation carried across a stub and a helper that store nothing, first
+    // or between stores.
+    ("ElementAfterHelpers", "NodeArrays::CopyAfterHelpers(Examples.Node[],System.UInt64,System.UInt64)", "objects"),
     ("ElementStampAfterHelper", "TagArrays::StampAfterHelper(System.String[],Examples.Tagged,System.UInt64)",
         "objects"),
     // A fresh array charged to the heap budget, filled and read back, forgotten by the footprint.
@@ -196,7 +197,7 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
 {
     "Countdown", "WordByte", "FillWords", "CountUntil", "CountCalls", "SpanAllZero", "SpanSum",
     "Choose", "SizeOfBranch", "SizeOfEqual", "Narrow", "CheckedAdd", "PacketValue",
-    "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelper", "ElementAfterStub",
+    "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelpers", "ElementAfterHelpers",
     "ElementStampAfterHelper",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArraySum", "SampleCount", "TileRelane", "PairLength"
@@ -573,6 +574,13 @@ const string storedHole = "sorry -- Postcondition of the returned value, with `h
     .. lines.Select(line =>
         ($"    sorry -- `saturateContract.pre` at the call at OutlineHelpers.cs:{line}, from `assumed`",
             "    trivial"))];
+// The stub of `NodeArrays.Larger` needs and states nothing, and its caller proves `pre` at the call.
+(string Hole, string Filled)[] LargerStub(int line) => [
+    ("  pre := fun (value, limit) memory => sorry", "  pre := fun (value, limit) memory => True"),
+    ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ True"),
+    ("      -- `permitted`, its `pre`\n      sorry\n  ·", "      -- `permitted`, its `pre`\n      trivial\n  ·"),
+    ("      -- `permitted`, its `pre`\n      sorry\n\n", "      -- `permitted`, its `pre`\n      trivial\n\n"),
+    ($"    sorry -- `largerContract.pre` at the call at Objects.cs:{line}, from `assumed`", "    trivial")];
 const string smallerLevel = "min (Gauge.Level.of initial gauge).toInt (Gauge.Limit.of initial gauge).toInt";
 // Two helper results, the first read back from its local: the return learns of each only its `post`.
 const string helperPairHole = """
@@ -891,16 +899,18 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (_ next : Reference) (initial _ : Memory) (result : W64) : Prop :=\n" +
             "  result = Node.Value.of initial next"),
         (storedHole, "exact (nextValue.frame framed1 (apart_of_entries rfl)).2.trans nextValueEntered.2")]),
-    // The store's fact about the field reaches the later call through the helper's field equation.
-    ("LinkedValueAfterHelper", [
-        ("def Precondition (node next : Reference) (value : W64) (initial : Memory) : Prop := sorry",
-            "def Precondition (_ _ : Reference) (_ : W64) (_ : Memory) : Prop := True"),
-        ("def Postcondition (node next : Reference) (value : W64) (initial final : Memory) (result : W64)\n" +
-            "    : Prop := sorry",
-            "def Postcondition (_ next : Reference) (_ : W64) (initial _ : Memory) (result : W64) : Prop :=\n" +
+    // The store's fact about the field reaches the later call through each call's field equation.
+    ("LinkedValueAfterHelpers", [
+        .. LargerStub(406),
+        ("def Precondition (node next : Reference) (value limit : W64) (initial : Memory) : Prop := sorry",
+            "def Precondition (_ _ : Reference) (_ _ : W64) (_ : Memory) : Prop := True"),
+        ("def Postcondition (node next : Reference) (value limit : W64) (initial final : Memory)\n" +
+            "    (result : W64) : Prop := sorry",
+            "def Postcondition (_ next : Reference) (_ _ : W64) (initial _ : Memory) (result : W64) : Prop :=\n" +
             "  result = Node.Value.of initial next"),
-        (storedHole, "exact nextValueEqual2.trans ((nextValue.frame framed1 (apart_of_entries rfl)).2.trans\n" +
-            "    nextValueEntered.2)")]),
+        ("  -- `post2`, the helper's `post` of `output2`\n  sorry",
+            "  -- `post2`, the helper's `post` of `output2`\n  exact nextValueEqual3.trans (nextValueEqual2.trans\n" +
+            "    ((nextValue.frame framed1 (apart_of_entries rfl)).2.trans nextValueEntered.2))")]),
     // Each path stores the total before it loads the span again, and the loop tactics step on with no frame lemma.
     ("SpanSum", [
         ("def Precondition (values1 : SpanView) (values1Elements : List W64) (initial : Memory)\n    : Prop := sorry",
@@ -1608,12 +1618,9 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("sorry -- Postcondition of the returned value, with `held1`, `held2` the stored fields",
             "exact ⟨held1.after_confined framed2 (ReferenceArray.apart_single (show\n" +
             "      tagged.allocation ≠ tags.allocation from tagsLive1.field_ne held1.1.located rfl)), held2⟩")]),
-    // The stub keeps its caller's element facts, and the copied element forms after it.
-    ("ElementAfterStub", [
-        ("  pre := fun (value, limit) memory => sorry", "  pre := fun (value, limit) memory => True"),
-        ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ True"),
-        ("      -- `permitted`, its `pre`\n      sorry\n  ·", "      -- `permitted`, its `pre`\n      trivial\n  ·"),
-        ("      -- `permitted`, its `pre`\n      sorry\n\n", "      -- `permitted`, its `pre`\n      trivial\n\n"),
+    // The stub and the helper keep their caller's element facts, and the copied element forms after them.
+    ("ElementAfterHelpers", [
+        .. LargerStub(155),
         ("def Precondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
             "    (value limit : W64) (initial : Memory) : Prop := sorry",
             "def Precondition (_ : Reference) (_ : CIL.Extraction.TypeExpr) (_ : Nat) (_ _ : W64) (_ : Memory) :\n" +
@@ -1623,9 +1630,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
             "    (_ _ : W64) (initial final : Memory) : Prop :=\n" +
             "  ReferenceArray.Holds final nodes nodesElement nodesLength 1 (ReferenceArray.of initial nodes 0)"),
-        ("    sorry -- `largerContract.pre` at the call at Objects.cs:153, from `assumed`", "    trivial"),
         ("  -- `post1`, the helper's `post` of `output1`\n  sorry",
-            "  -- `post1`, the helper's `post` of `output1`\n  exact held2")]),
+            "  -- `post1`, the helper's `post` of `output1`\n  exact held3")]),
     // The field store's fact crosses the helper with no footprint, then the element store apart from it.
     ("ElementStampAfterHelper", [
         ("def Precondition (tags : Reference) (tagsElement : CIL.Extraction.TypeExpr) (tagsLength : Nat)\n" +

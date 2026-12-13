@@ -145,12 +145,15 @@ public static class NodeArrays
     /// <summary>Twice a word, wrapping at 64 bits: a helper that only computes.</summary>
     internal static ulong Doubled(ulong value) => unchecked(value + value);
 
-    static ulong Larger(ulong value, ulong limit) => value < limit ? limit : value;
+    /// <summary>The larger of two words: a helper that tests its arguments.</summary>
+    internal static ulong Larger(ulong value, ulong limit) => value < limit ? limit : value;
 
-    /// <summary>Copies the first element to the second after a helper that tests its word arguments.</summary>
-    public static void CopyAfterTest(Node?[] nodes, ulong value, ulong limit)
+    /// <summary>Copies the first element to the second after a helper that tests its word arguments and one
+    /// that only computes.</summary>
+    public static void CopyAfterHelpers(Node?[] nodes, ulong value, ulong limit)
     {
         _ = Larger(value, limit);
+        _ = Doubled(value);
         nodes[1] = nodes[0];
     }
 }
@@ -395,11 +398,12 @@ public static class Objects
         return SecondValue(node);
     }
 
-    /// <summary>As <see cref="LinkedValue"/>, with a helper that only computes called between the two calls.
-    /// </summary>
-    public static ulong LinkedValueAfterHelper(Node node, Node next, ulong value)
+    /// <summary>As <see cref="LinkedValue"/>, with a helper that tests its words and one that only computes
+    /// called between the two calls.</summary>
+    public static ulong LinkedValueAfterHelpers(Node node, Node next, ulong value, ulong limit)
     {
         Link(node, next);
+        _ = NodeArrays.Larger(value, limit);
         _ = NodeArrays.Doubled(value);
         return SecondValue(node);
     }
