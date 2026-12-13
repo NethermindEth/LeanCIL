@@ -784,26 +784,6 @@ foreach (var (selector, index) in new[] { (inSelector, 0), (plainSelector, 1) })
 }
 Console.WriteLine("PASS in-modifier rejection: modifier-only twins");
 
-// A `ref readonly` return carries the same modifier, which is admitted only on parameters.
-var readOnlyReturn = Path.Combine(root, "in-return.dll");
-string returnSelector;
-using (var module = ModuleDefinition.ReadModule(assembly))
-{
-    var method = module.GetType("Examples.InWord").Methods
-        .Single(method => method.Name.EndsWith(".Sum", StringComparison.Ordinal));
-    var modifier = ((RequiredModifierType)method.Parameters[0].ParameterType).ModifierType;
-    method.ReturnType = new RequiredModifierType(modifier, new ByReferenceType(method.ReturnType));
-    returnSelector = method.FullName;
-    module.Write(readOnlyReturn);
-}
-var returnResult = Execute(["dotnet", ExtractorPath, "extract", readOnlyReturn, returnSelector,
-    Path.Combine(root, "Reject-in-return")]);
-const string returnRejection = "Custom modifiers are unsupported in method returns, except " +
-    "modreq(System.Runtime.CompilerServices.IsExternalInit) directly on System.Void: System.UInt64& modreq(";
-if (returnResult.Code == 0 || !returnResult.Output.Contains(returnRejection, StringComparison.Ordinal))
-    throw new Exception("Incorrect in-modifier return rejection\n" + returnResult.Output);
-Console.WriteLine("PASS in-modifier rejection: ref readonly return");
-
 static partial class ConstrainedLayoutPattern
 {
     const string Price = """(?<price>\.aggregate \("[^"]+" \+\+ "Examples\.TriplePrice"\) \d+)""";
