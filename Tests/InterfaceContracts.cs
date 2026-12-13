@@ -18,11 +18,11 @@ Directory.CreateDirectory(directory);
 Run(["dotnet", "build", Path.Combine(fixture, "App/App.csproj"), "-c", "Release"]);
 string app = Path.Combine(fixture, "App/bin/InterfaceFixture.App.dll");
 string source = Path.Combine(fixture, "Contracts.lean");
-string proof = Path.Combine(fixture, "CodeLimit.lean");
+string proof = Path.Combine(fixture, "SizeLimit.lean");
 string output = Path.Combine(directory, "extraction");
 string[] cli = ["dotnet", ExtractorPath];
-const string enabled = "InterfaceFixture.IReleaseSpec::get_IsEip155Enabled()=InterfaceFixture.Contracts.eip155";
-const string size = "InterfaceFixture.IReleaseSpec::get_MaxCodeSize()=InterfaceFixture.Contracts.maxCodeSize";
+const string enabled = "InterfaceFixture.ILimits::get_IsEnabled()=InterfaceFixture.Contracts.enabled";
+const string size = "InterfaceFixture.ILimits::get_MaxSize()=InterfaceFixture.Contracts.maxSize";
 string[] Assumed(params string[] contracts) =>
     [.. contracts.SelectMany(contract => new[] { "--assume-interface-contract", contract }),
         "--assume-interface-source", "InterfaceFixture.Contracts=" + source];
@@ -36,10 +36,10 @@ void Reject(string[] command, string diagnostic)
         throw new InvalidOperationException("Expected " + diagnostic + ": " + result.Output);
 }
 
-const string method = "CodeLimit(InterfaceFixture.IReleaseSpec)";
+const string method = "SizeLimit(InterfaceFixture.ILimits)";
 string extracted = Run(Extract(method, output, Assumed(enabled, size)));
 if (!extracted.Contains("Assumed interface contract: every implementation of", StringComparison.Ordinal) ||
-    !extracted.Contains("satisfies InterfaceFixture.Contracts.maxCodeSize; no implementation",
+    !extracted.Contains("satisfies InterfaceFixture.Contracts.maxSize; no implementation",
         StringComparison.Ordinal))
     throw new InvalidOperationException("Extraction did not report its assumed interface contracts: " + extracted);
 JsonElement identity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "identity.json")));
@@ -49,8 +49,8 @@ if (identity.GetProperty("schema").GetInt32() != 4 || identity.GetProperty("impo
     slots.Any(slot => slot.GetProperty("contractKind").GetString() != "method"))
     throw new InvalidOperationException("Unexpected interface contract slots: " + identity);
 string premise = File.ReadAllText(Path.Combine(output, "ExtractedImports.lean"));
-if (!premise.Contains("_root_.InterfaceFixture.Contracts.eip155 linked 1", StringComparison.Ordinal) ||
-    !premise.Contains("_root_.InterfaceFixture.Contracts.maxCodeSize linked 2", StringComparison.Ordinal))
+if (!premise.Contains("_root_.InterfaceFixture.Contracts.enabled linked 1", StringComparison.Ordinal) ||
+    !premise.Contains("_root_.InterfaceFixture.Contracts.maxSize linked 2", StringComparison.Ordinal))
     throw new InvalidOperationException("The import premise does not name each assumed slot: " + premise);
 Run([.. cli, "check", output]);
 Reject([.. cli, "check", output, .. Assumed(enabled, size)], "check replays the recorded assumed interface contracts");
@@ -67,9 +67,9 @@ Reject([.. cli, "check", edited], "Stale or mismatched contract interface source
 Console.WriteLine("PASS an edited assumed contract module is rejected on replay");
 
 string verified = Run([.. cli, "verify", output, "--proof", proof,
-    "--theorem", "InterfaceFixture.CodeLimit.correctness", "--fresh"]);
+    "--theorem", "InterfaceFixture.SizeLimit.correctness", "--fresh"]);
 if (!verified.Contains("Conditional verification: assumes _root_.CIL.Safety.MethodContract.Holds " +
-        "_root_.InterfaceFixture.Contracts.eip155 linked 1", StringComparison.Ordinal) ||
+        "_root_.InterfaceFixture.Contracts.enabled linked 1", StringComparison.Ordinal) ||
     !verified.Contains("Assumed interface contract: every implementation of", StringComparison.Ordinal))
     throw new InvalidOperationException("Verification did not disclose its assumed interface contracts: " + verified);
 JsonElement report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
@@ -80,19 +80,19 @@ if (report.GetProperty("contractImports").GetArrayLength() != 2 || assumed.Lengt
 Console.WriteLine("PASS caller proof certified conditionally on the assumed interface contracts");
 
 string rejected = Path.Combine(directory, "rejected");
-Reject(Extract("Unstated(InterfaceFixture.IReleaseSpec)", rejected, Assumed(enabled)),
-    "No assumed interface contract names System.Int64 InterfaceFixture.IReleaseSpec::Unstated()");
-Reject(Extract(method, rejected), "Unsupported type: InterfaceFixture.IReleaseSpec");
+Reject(Extract("Unstated(InterfaceFixture.ILimits)", rejected, Assumed(enabled)),
+    "No assumed interface contract names System.Int64 InterfaceFixture.ILimits::Unstated()");
+Reject(Extract(method, rejected), "Unsupported type: InterfaceFixture.ILimits");
 Reject(Extract(method, rejected, "--assume-interface-contract", enabled),
     "--assume-interface-contract and --assume-interface-source must be supplied together.");
 Reject(Extract(method, rejected, Assumed(enabled, enabled)), "Duplicate assumed interface contract");
 Reject(Extract(method, rejected, [.. Assumed(enabled, size), "--reference",
         Path.Combine(fixture, "App/bin/InterfaceFixture.Spec.dll")]),
-    "Unsupported class instance type: InterfaceFixture.IReleaseSpec");
+    "Unsupported class instance type: InterfaceFixture.ILimits");
 Console.WriteLine("PASS members without a contract, unpaired options and pinned interfaces are rejected");
 
 // A value-type receiver keeps the constrained-call path: the contract neither admits nor changes it.
-string constrained = "FixedLimit(InterfaceFixture.FixedSpec&)";
+string constrained = "FixedLimit(InterfaceFixture.FixedLimits&)";
 (int Code, string Output, string Stdout, string Stderr) plain = Execute(Extract(constrained, rejected));
 (int Code, string Output, string Stdout, string Stderr) withContract =
     Execute(Extract(constrained, rejected, Assumed(enabled, size)));

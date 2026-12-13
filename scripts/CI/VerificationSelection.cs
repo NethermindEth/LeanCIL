@@ -204,8 +204,8 @@ internal static class VerificationSelection
             .Select(name => $"Tests/{name}.lean"));
         inputs["imports"].UnionWith(["Tests/ContractClosure.lean", "Tests/ContractImports/Lib.leancil.contracts", "Tests/ContractImports/ImportFixture.lean", "Tests/ContractImports/Caller.lean",
             "Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs", "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
-        inputs["interfaces"].UnionWith(["Tests/InterfaceContracts/Contracts.lean", "Tests/InterfaceContracts/CodeLimit.lean",
-            "Tests/InterfaceContracts/Spec/Spec.csproj", "Tests/InterfaceContracts/Spec/ReleaseSpec.cs",
+        inputs["interfaces"].UnionWith(["Tests/InterfaceContracts/Contracts.lean", "Tests/InterfaceContracts/SizeLimit.lean",
+            "Tests/InterfaceContracts/Spec/Spec.csproj", "Tests/InterfaceContracts/Spec/Limits.cs",
             "Tests/InterfaceContracts/App/App.csproj", "Tests/InterfaceContracts/App/Rules.cs"]);
         inputs["closures"].UnionWith(["Tests/ProgramClosures/Proof.lean",
             "Tests/ProgramClosures/Assembly/ProgramClosures.csproj", "Tests/ProgramClosures/Assembly/Closure.cs"]);

@@ -1,8 +1,8 @@
 import CIL.Safety.MethodContract
 
-/-! The contracts a caller of `InterfaceFixture.IReleaseSpec` assumes of every implementation of
-    its two getters. Each getter reads its receiver and changes no memory; every call may return
-    any value its contract allows, so two calls need not agree. -/
+/-! The contracts a caller of `InterfaceFixture.ILimits` assumes of every implementation of
+    its two getters. Each getter reads its receiver and changes no memory. Each slot is one linked
+    method, so two calls on the same receiver and memory return the same value. -/
 
 namespace InterfaceFixture.Contracts
 open CIL.Safety
@@ -11,16 +11,16 @@ open CIL.Safety
 def Live (receiver : Reference) (memory : Memory) : Prop :=
   formObject memory (.address receiver) = .ok (.object (.address receiver))
 
-/-- `IsEip155Enabled`: any 32-bit flag, nonzero for true, with memory unchanged. -/
-def eip155 : MethodContract Reference CIL.W32 where
+/-- `IsEnabled`: any 32-bit flag, nonzero for true, with memory unchanged. -/
+def enabled : MethodContract Reference CIL.W32 where
   args receiver := [.object (.address receiver)]
   results flag := [.scalar (.i32 flag)]
   pre receiver memory := Live receiver memory
   footprint _ := []
   post _ initial final _ := final = initial
 
-/-- `MaxCodeSize`: a non-negative 32-bit size, with memory unchanged. -/
-def maxCodeSize : MethodContract Reference CIL.W32 where
+/-- `MaxSize`: a non-negative 32-bit size, with memory unchanged. -/
+def maxSize : MethodContract Reference CIL.W32 where
   args receiver := [.object (.address receiver)]
   results size := [.scalar (.i32 size)]
   pre receiver memory := Live receiver memory

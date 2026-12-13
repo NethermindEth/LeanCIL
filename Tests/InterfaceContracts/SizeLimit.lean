@@ -1,14 +1,14 @@
 import ExtractedImports
 
-/-! The proof of `Rules.CodeLimit(spec) => spec.IsEip155Enabled ? spec.MaxCodeSize : 0` from the
-    contracts the caller assumes of every `IReleaseSpec` implementation. The getters' bodies are
+/-! The proof of `Rules.SizeLimit(limits) => limits.IsEnabled ? limits.MaxSize : 0` from the
+    contracts the caller assumes of every `ILimits` implementation. The getters' bodies are
     never seen: each `callvirt` checks its receiver for null and then runs the slot whose assumed
     contract `Extracted.ImportsHold` names. -/
 
-namespace InterfaceFixture.CodeLimit
+namespace InterfaceFixture.SizeLimit
 open CIL.Safety
 
-/-- `CodeLimit` returns a non-negative limit and changes no memory. -/
+/-- `SizeLimit` returns a non-negative limit and changes no memory. -/
 def limit : MethodContract Reference CIL.W32 where
   args receiver := [.object (.address receiver)]
   results value := [.scalar (.i32 value)]
@@ -21,14 +21,14 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
     (fun linked => limit.Holds linked 0) := by
   intro linked links imported receiver memory live
   obtain ⟨enabled, size⟩ :
-      Contracts.eip155.Holds linked 1 ∧ Contracts.maxCodeSize.Holds linked 2 := imported
+      Contracts.enabled.Holds linked 1 ∧ Contracts.maxSize.Holds linked 2 := imported
   have found : linked[0]? = some Extracted.method0 := links.found Extracted.program_method0
   have formed : formObject memory (.address receiver) = .ok (.object (.address receiver)) := live
   dsimp only [limit, MethodContract.Returns]
   apply WP.enter found (by cil_checked_side [formed]) (by rfl)
   apply WP.step found Extracted.method0_instruction0 (by cil_checked_step [formed])
   apply WP.call found Extracted.method0_instruction1
-    (by cil_checked_step [formed, Contracts.eip155]) (enabled receiver memory live)
+    (by cil_checked_step [formed, Contracts.enabled]) (enabled receiver memory live)
   rintro final values ⟨-, flag, rfl, rfl⟩
   by_cases zero : flag = 0
   · subst zero
@@ -41,7 +41,7 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
     simp only [taken, ite_true]
     apply WP.step found Extracted.method0_instruction5 (by cil_checked_step [formed])
     apply WP.call found Extracted.method0_instruction6
-      (by cil_checked_step [formed, Contracts.maxCodeSize]) (size receiver final live)
+      (by cil_checked_step [formed, Contracts.maxSize]) (size receiver final live)
     rintro final values ⟨-, value, rfl, rfl, bounded⟩
     apply WP.returned found Extracted.method0_instruction7 (by cil_checked_step []) (by rfl)
     exact ⟨Confined.refl _ _, value, rfl, rfl, bounded⟩
@@ -55,4 +55,4 @@ theorem null_throws (memory : Memory) :
   cil_checked_steps
 #print axioms null_throws
 
-end InterfaceFixture.CodeLimit
+end InterfaceFixture.SizeLimit
