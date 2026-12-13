@@ -171,7 +171,7 @@ theorem lowLanes_concretizations {args concrete : List Value} {lanes : List W64}
           case v128Low64 low =>
             subst lowValue
             obtain ⟨vector, rfl, lane⟩ := head
-            have lane' : Vector.lane64 vector 0 = _ := lane
+            have lane' : Vector.lane64 vector 0 = low := lane
             exact ⟨vector :: bits, rfl, by simp only [List.map_cons, lane']⟩
 
 theorem partialLowLanes_concretizations {args concrete : List Value} {lanes : List W64}
@@ -197,8 +197,8 @@ theorem partialXor_concretizations {args concrete : List Value} {result : Value}
       simp only [lowered, Option.some.injEq, reduceCtorEq] at evaluated
     subst evaluated
     rcases bits with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩ <;>
-      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, and_true,
-        and_false] at lanesEq
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, eq_self_iff_true,
+        and_true, and_false] at lanesEq
     obtain ⟨rfl, rfl⟩ := lanesEq
     exact ⟨.v128 (x ^^^ y), rfl, x ^^^ y, rfl, Vector.lane64_xor_zero x y⟩
 
@@ -216,8 +216,8 @@ theorem partialEor3_concretizations {args concrete : List Value} {result : Value
       simp only [lowered, Option.some.injEq, reduceCtorEq] at evaluated
     subst evaluated
     rcases bits with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;>
-      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, and_true,
-        and_false] at lanesEq
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, eq_self_iff_true,
+        and_true, and_false] at lanesEq
     obtain ⟨rfl, rfl, rfl⟩ := lanesEq
     exact ⟨.v128 (Vector.armSha3Xor x y z), rfl, _, rfl, Vector.lane64_armSha3Xor_zero x y z⟩
 
@@ -235,8 +235,8 @@ theorem partialBcax_concretizations {args concrete : List Value} {result : Value
       simp only [lowered, Option.some.injEq, reduceCtorEq] at evaluated
     subst evaluated
     rcases bits with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;>
-      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, and_true,
-        and_false] at lanesEq
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, eq_self_iff_true,
+        and_true, and_false] at lanesEq
     obtain ⟨rfl, rfl, rfl⟩ := lanesEq
     exact ⟨.v128 (Vector.armSha3BitwiseClearXor x y z), rfl, _, rfl,
       Vector.lane64_armSha3BitwiseClearXor_zero x y z⟩
@@ -255,8 +255,8 @@ theorem partialRax1_concretizations {args concrete : List Value} {result : Value
       simp only [lowered, Option.some.injEq, reduceCtorEq] at evaluated
     subst evaluated
     rcases bits with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩ <;>
-      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, and_true,
-        and_false] at lanesEq
+      simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, eq_self_iff_true,
+        and_true, and_false] at lanesEq
     obtain ⟨rfl, rfl⟩ := lanesEq
     exact ⟨.v128 (Vector.armSha3RotateLeftBy1AndXor x y), rfl, _, rfl,
       Vector.lane64_armSha3RotateLeftBy1AndXor_zero x y⟩
@@ -288,8 +288,8 @@ theorem partialXar_concretizations {args concrete : List Value} {result : Value}
         simp only [lowered, immediateCount, reduceCtorEq] at evaluated
       rw [← sameCount] at immediateCount
       rcases bits with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩ <;>
-        simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, and_true,
-          and_false] at lanesEq pair
+        simp only [List.map_cons, List.map_nil, List.cons.injEq, reduceCtorEq, eq_self_iff_true,
+          and_true, and_false] at lanesEq pair
       obtain ⟨rfl, rfl⟩ := lanesEq
       obtain ⟨rfl, rfl⟩ := pair
       by_cases fits : amount.toNat < 64
@@ -300,7 +300,9 @@ theorem partialXar_concretizations {args concrete : List Value} {result : Value}
         have plain : evalIntrinsic (.armSha3 .xorRotateRight) [.v128 x, .v128 y, third] =
             evalSha3 .xorRotateRight [.v128 x, .v128 y, third] := rfl
         rw [plain]
-        simp only [evalSha3, immediateCount, fits, ↓reduceIte, Bind.bind, Option.bind]
+        first
+          | simp only [evalSha3, immediateCount, fits, ↓reduceIte, Bind.bind, Option.bind]
+          | simp [evalSha3, immediateCount, fits]
       · simp only [fits, ↓reduceIte, reduceCtorEq] at evaluated
 
 /-- The lanewise operations on an unspecified upper lane agree with every concretization. -/
@@ -323,7 +325,7 @@ theorem evalIntrinsic_of_partialLanes {op : Intrinsic} {args : List Value} {resu
     evalIntrinsic op args = some result := by
   have shape : op = .vector (.bxor 128) ∨ ∃ sha3, op = .armSha3 sha3 := by
     unfold evalPartialLanes at evaluated
-    split at evaluated <;> first
+    split at evaluated <;> (try subst_vars) <;> first
       | exact .inl rfl
       | exact .inr ⟨_, rfl⟩
       | simp only [reduceCtorEq] at evaluated
