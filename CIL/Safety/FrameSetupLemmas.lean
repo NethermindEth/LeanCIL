@@ -224,6 +224,7 @@ theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- A byte write leaves the stack allocation quota unchanged. -/
 theorem write_stackLimit {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
     {alignment : Nat} (h : write m r bytes alignment = .ok result) :
     result.stackLimit = m.stackLimit := by
@@ -233,6 +234,7 @@ theorem write_stackLimit {m result : Memory} {r : Reference} {bytes : List (BitV
   · cases h
   · cases h; rfl
 
+/-- A snapshot write leaves the stack allocation quota unchanged. -/
 theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     {bytes : List (BitVec 8 × Bool)} {alignment : Nat}
     (h : writeSnapshot m r bytes alignment = .ok result) :
@@ -245,6 +247,7 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     have kept := write_stackLimit hw
     exact kept
 
+/-- Storing a local leaves the stack allocation quota unchanged. -/
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.stackLimit = m.stackLimit := by
@@ -257,6 +260,7 @@ theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {valu
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- An allocation leaves the stack allocation quota unchanged. -/
 theorem allocate_stackLimit {source target : Memory} {descriptor : Allocation}
     {identity : AllocationId} (allocated : allocate source descriptor = .ok (identity, target)) :
     target.stackLimit = source.stackLimit := by
@@ -264,6 +268,7 @@ theorem allocate_stackLimit {source target : Memory} {descriptor : Allocation}
   repeat' first | cases allocated | split at allocated
   rfl
 
+/-- Allocating a frame home leaves the stack allocation quota unchanged. -/
 theorem allocateHome_stackLimit {source target : Memory} {activation width alignment : Nat}
     {reference : Reference}
     (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
@@ -355,6 +360,11 @@ theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value 
 #print axioms write_heapBudget
 #print axioms writeSnapshot_heapBudget
 #print axioms storeLocal_heapBudget
+#print axioms write_stackLimit
+#print axioms writeSnapshot_stackLimit
+#print axioms storeLocal_stackLimit
+#print axioms allocate_stackLimit
+#print axioms allocateHome_stackLimit
 
 /-- A snapshot write creates no class instance. -/
 theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}

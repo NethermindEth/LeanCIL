@@ -12,6 +12,7 @@ the limit of the call's final memory from `CallResult.stackLimit`.
 
 namespace CIL.Safety
 
+/-- Storing a value through a managed reference leaves the stack limit unchanged. -/
 theorem storeValue_stackLimit {memory result : Memory} {reference : ManagedReference}
     {value : CIL.Value} (h : storeValue memory reference value = .ok result) :
     result.stackLimit = memory.stackLimit := by
@@ -23,6 +24,7 @@ theorem storeValue_stackLimit {memory result : Memory} {reference : ManagedRefer
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- Storing a reference field leaves the stack limit unchanged. -/
 theorem storeSlot_stackLimit {memory result : Memory} {field : Reference}
     {value : ManagedReference} (h : storeSlot memory field value = .ok result) :
     result.stackLimit = memory.stackLimit := by
@@ -33,6 +35,7 @@ theorem storeSlot_stackLimit {memory result : Memory} {field : Reference}
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- Storing an array field leaves the stack limit unchanged. -/
 theorem storeArraySlot_stackLimit {memory result : Memory} {field : Reference}
     {view : ArrayView} {element : CIL.ArrayElement}
     (h : storeArraySlot memory field view element = .ok result) :
@@ -44,6 +47,7 @@ theorem storeArraySlot_stackLimit {memory result : Memory} {field : Reference}
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- Resolving a static field, including its first allocation, leaves the stack limit unchanged. -/
 theorem staticReference_stackLimit {descriptor : CIL.StaticDescriptor} {m result : Memory}
     {reference : Reference} (h : staticReference descriptor m = .ok (result, reference)) :
     result.stackLimit = m.stackLimit := by
@@ -59,6 +63,7 @@ theorem staticReference_stackLimit {descriptor : CIL.StaticDescriptor} {m result
   have kept := allocate_stackLimit (checkedAt_ok allocation)
   exact kept
 
+/-- Leaving a frame, which expires its allocations, leaves the stack limit unchanged. -/
 theorem leaveFrame_stackLimit (frame : Frame) (m : Memory) :
     (leaveFrame frame m).stackLimit = m.stackLimit := by
   unfold leaveFrame
@@ -67,6 +72,7 @@ theorem leaveFrame_stackLimit (frame : Frame) (m : Memory) :
   | nil => rfl
   | cons id ids ih => exact ih (expire m id)
 
+/-- An ordinary instruction's memory effect leaves the stack limit unchanged. -/
 theorem InstructionEffect.stackLimit {m result : Memory} (effect : InstructionEffect m result) :
     result.stackLimit = m.stackLimit := by
   cases effect with
@@ -76,12 +82,14 @@ theorem InstructionEffect.stackLimit {m result : Memory} (effect : InstructionEf
   | slot h => exact storeSlot_stackLimit h
   | arraySlot h => exact storeArraySlot_stackLimit h
 
+/-- A static-memory instruction's effect leaves the stack limit unchanged. -/
 theorem StaticInstructionEffect.stackLimit {body : CIL.Method} {m result : Memory}
     (effect : StaticInstructionEffect body m result) : result.stackLimit = m.stackLimit := by
   cases effect with
   | ordinary effect => exact effect.stackLimit
   | reference _ h => exact staticReference_stackLimit h
 
+/-- An array allocation leaves the stack limit unchanged. -/
 theorem ArrayAllocationEffect.stackLimit {memory result : Memory} {view : ArrayView}
     (effect : ArrayAllocationEffect memory view result) : result.stackLimit = memory.stackLimit := by
   cases effect with
@@ -89,6 +97,7 @@ theorem ArrayAllocationEffect.stackLimit {memory result : Memory} {view : ArrayV
     have kept := allocate_stackLimit allocation
     exact kept
 
+/-- An object allocation leaves the stack limit unchanged. -/
 theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : RuntimeType}
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.stackLimit = memory.stackLimit := by
@@ -97,12 +106,14 @@ theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : Runti
     have kept := allocate_stackLimit allocation
     exact kept
 
+/-- An array pool rent or release leaves the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :
     after.stackLimit = before.stackLimit := by
   cases effect with
   | unchanged | release => rfl
   | rent allocation _ _ _ _ => exact allocation.stackLimit
 
+/-- A `localloc` charges the frame's `stackBytes`, so it leaves the stack limit unchanged. -/
 theorem StackAllocationEffect.stackLimit {memory : Memory} {frame final : Frame}
     {reference : ManagedReference} {result : Memory}
     (effect : StackAllocationEffect memory frame reference final result) :
@@ -114,6 +125,7 @@ theorem StackAllocationEffect.stackLimit {memory : Memory} {frame final : Frame}
     · exact allocateHome_stackLimit allocated
     · exact (write_stackLimit written).trans (allocateHome_stackLimit allocated)
 
+/-- Every checked step effect leaves the stack limit unchanged. -/
 theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
     {frame final : Frame} {m result : Memory}
     (effect : StepEffect body site operation frame m final result) :
@@ -131,12 +143,14 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
     exact (storeLocal_stackLimit stored).trans (allocateHome_stackLimit allocated)
   | resume => rfl
 
+/-- A successful step leaves the stack limit unchanged. -/
 theorem step_preserves_stackLimit (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
     (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
     (action : FrameAction) (h : step body operation pc args frame stack m = .ok action) :
     action.memory.stackLimit = m.stackLimit :=
   (step_effect _ _ _ _ _ _ _ _ h).stackLimit
 
+/-- Entering a frame leaves the stack limit unchanged. -/
 theorem enterFrame_stackLimit {body : CIL.Method} {args : List Value} {m result : Memory}
     {frame : Frame} (h : enterFrame body args m = .ok (frame, result)) :
     result.stackLimit = m.stackLimit :=
@@ -171,6 +185,20 @@ theorem CallResult.stackLimit {Input Output : Type} {c : MethodContract Input Ou
   let ⟨_, invoked⟩ := call.invoked
   invoke_preserves_stackLimit _ _ _ _ _ _ _ invoked
 
+#print axioms storeValue_stackLimit
+#print axioms storeSlot_stackLimit
+#print axioms storeArraySlot_stackLimit
+#print axioms staticReference_stackLimit
+#print axioms leaveFrame_stackLimit
+#print axioms InstructionEffect.stackLimit
+#print axioms StaticInstructionEffect.stackLimit
+#print axioms ArrayAllocationEffect.stackLimit
+#print axioms ObjectAllocationEffect.stackLimit
+#print axioms PoolEffect.stackLimit
+#print axioms StackAllocationEffect.stackLimit
+#print axioms StepEffect.stackLimit
+#print axioms step_preserves_stackLimit
+#print axioms enterFrame_stackLimit
 #print axioms run_preserves_stackLimit
 #print axioms invoke_preserves_stackLimit
 #print axioms CallResult.stackLimit

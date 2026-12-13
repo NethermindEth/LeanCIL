@@ -622,6 +622,11 @@ instances](SOUNDNESS-RUNTIME.md#class-instances)). `call_frame_invariants` and
 `construct_frame_invariants` return the structure, and a formed continuation takes it whole. The
 two preservation names are abbreviations, so a function proves either directly.
 
+No step, frame entry or frame exit writes `Memory.stackLimit`, so a `localloc` after a call keeps
+the room facts it had before it: `CallResult.stackLimit` gives the limit of the callee's final
+memory, and `run_preserves_stackLimit` and `invoke_preserves_stackLimit` give it for a run or an
+invocation ([StackLimitPreservation](../CIL/Safety/StackLimitPreservation.lean)).
+
 For a helper specified by an arbitrary `WP` postcondition, use `WP.call_framed` with its checked
 call instruction and the caller's well-formed memory. Its continuation receives the helper
 postcondition, `FrameInvariants` and `AllocationExtension`; select `next` and `lookup` from the
@@ -1579,7 +1584,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 | --- | --- | --- |
 | `OutcomeTrace` | Every execution, through catch and finally handlers, ending in a result or a fault state | [OutcomeTrace](../CIL/Safety/OutcomeTrace.lean) |
 | `RunTrace` | Successful execution of a `HandlerFree` program through next, return, call and construction cases | [ExecutionTrace](../CIL/Safety/ExecutionTrace.lean) |
-| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings and conditional validity | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
+| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, conditional validity and the unchanged `stackLimit` | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
 | `InstructionContract` | Memory effects and conditional output-value validity from one instruction analysis | [InstructionMemoryLemmas](../CIL/Safety/InstructionMemoryLemmas.lean) |
 | `StaticInstructionContract` | Corresponding contract for static-memory instructions | [StaticMemoryLemmas](../CIL/Safety/StaticMemoryLemmas.lean) |
 | `StepContract` | Memory/frame effects and conditional live-value validity for a checked action | [ExecutionInvariants](../CIL/Safety/ExecutionInvariants.lean) |
