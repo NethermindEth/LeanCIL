@@ -1388,7 +1388,8 @@ internal static partial class ProofOutline
                     entryEqualities.Add(fact + "Entered.2");
                     entryFields.Add(fact + "Entered.2", field);
                     var source = $"{field.Lean}.of initial {reached.Name} = ";
-                    foreach (var (held, _) in premises.Where(p => p.Statement.StartsWith(source, StringComparison.Ordinal)))
+                    foreach (var (held, _) in premises.Where(p =>
+                        p.Statement.StartsWith(source, StringComparison.Ordinal)))
                         lean.Wrapped($"  have {held} :=", [$"{fact}Entered.2.trans", held], "");
                     if (premises.Any(p => p.Name == fact + "Forms"))
                     {
@@ -1399,7 +1400,8 @@ internal static partial class ProofOutline
                         known[(fact + "Forms", 0)] = fact + "ValueForms";
                         lean.Wrapped($"  have {fact}Forms :", [$"{field.Lean}.Forms", "initial.enterActivation",
                             reached.Name], ":= by");
-                        lean.Line($"    simpa only [ReferenceField.Forms, {fact}Entered.2, formObject_enterActivation]");
+                        lean.Line(
+                            $"    simpa only [ReferenceField.Forms, {fact}Entered.2, formObject_enterActivation]");
                         lean.Line($"      using {fact}Forms");
                     }
                 }
@@ -1498,7 +1500,8 @@ internal static partial class ProofOutline
                 if (PureCall(level) && frame is null)
                 {
                     var equality = ObjectWalk.Fact(reached, field) + "Equal" + level;
-                    lean.Wrapped($"{indent}have {equality} :=", [$"({previous}.frame", $"framed{level}", "(by simp)).2"], "");
+                    lean.Wrapped($"{indent}have {equality} :=",
+                        [$"({previous}.frame", $"framed{level}", "(by simp)).2"], "");
                     Add(equality);
                     fieldEqualities.Add(equality, field);
                     return $"{previous}.after_confined framed{level} (by simp)";
@@ -2173,7 +2176,8 @@ internal static partial class ProofOutline
                 lean.Line($"{indent}obtain ⟨written{stores}, framed{stores}, held{stores}⟩ := " + (target is null
                     ? $"{fact}.store_formed {(formed == "rfl" ? $"(value := {value}) rfl" : formed)}"
                     : $"{fact}.store {target}"));
-                if (target is null && formed != "rfl" && facts.Any(f => f.EndsWith("Entered.2", StringComparison.Ordinal)))
+                if (target is null && formed != "rfl" &&
+                    facts.Any(f => f.EndsWith("Entered.2", StringComparison.Ordinal)))
                 {
                     var equalities = facts.Where(f => f.EndsWith("Entered.2", StringComparison.Ordinal));
                     foreach (var equality in equalities)
@@ -2202,7 +2206,8 @@ internal static partial class ProofOutline
 
         void Return(ObjectWalk walk)
         {
-            var widened = Enumerable.Range(1, stored.Count).Where(index => !Private(index) || frame is null && PureCall(index))
+            var widened = Enumerable.Range(1, stored.Count)
+                .Where(index => !Private(index) || frame is null && PureCall(index))
                 .Select(index => $"(framed{index}.widen (by {widen}))")
                 .ToArray();
             var confined = widened.Aggregate("(Confined.enterActivation _ initial)",

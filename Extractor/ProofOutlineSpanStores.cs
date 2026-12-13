@@ -68,7 +68,8 @@ internal static partial class ProofOutline
         lean.Line($"  obtain ⟨item, after, address, found, wrote, confined, filled⟩ :=");
         lean.Line($"    span.enterActivation.write_head {value}");
         lean.Line("  refine MethodContract.Holds.intro after ()");
-        lean.Line($"    ⟨CIL.executionBound Extracted.program {name}, ?_⟩ ((Confined.enterActivation _ _).trans confined)");
+        lean.Line(
+            $"    ⟨CIL.executionBound Extracted.program {name}, ?_⟩ ((Confined.enterActivation _ _).trans confined)");
         lean.Line("    filled");
         // Frame entry below is proved by hand, so the goal names the contract's arguments outright.
         lean.Line($"  dsimp only [{name}Contract]");

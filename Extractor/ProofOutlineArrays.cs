@@ -99,7 +99,8 @@ internal static partial class ProofOutline
             lean.Line($"    have permitted : {helper.Name}Contract.pre ({array.Name}, {index.Name})");
             lean.Line($"        initial.enterActivation := ⟨enteredValid, {array.Name}Type, {array.ElementsName},");
             lean.Line($"      {array.Name}Contents.enterActivation, {bound}⟩");
-            lean.Line($"    cil_contract_steps [permitted, {array.Name}Valid, {helper.Name}_holds, {helper.Name}Contract, " +
+            lean.Line(
+                $"    cil_contract_steps [permitted, {array.Name}Valid, {helper.Name}_holds, {helper.Name}Contract, " +
                 "leaveFrame]");
             lean.Line("      with called1 output1 call1");
             lean.Line("    have post1 := call1.post");
@@ -136,7 +137,8 @@ internal static partial class ProofOutline
         lean.Line("        index.toNat < elements.length");
         lean.Line("  footprint := fun _ => []");
         lean.Line("  post := fun (values, index) initial final result =>");
-        lean.Line($"    final = initial.enterActivation ∧ arrayElement initial values index.toNat {width} = .ok result");
+        lean.Line(
+            $"    final = initial.enterActivation ∧ arrayElement initial values index.toNat {width} = .ok result");
         lean.Line();
         lean.Doc($"`{helper.Method.Name}` meets its contract; callers use only the contract.");
         lean.Line($"theorem {name}_holds : {name}Contract.Holds Extracted.program {method} := by");

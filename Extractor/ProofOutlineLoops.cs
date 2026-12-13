@@ -514,7 +514,8 @@ internal static partial class ProofOutline
                 lean.Line($"  rintro {pattern} memory writable");
                 lean.Line($"  dsimp only [{name}Contract] at writable");
                 lean.Line($"  obtain ⟨after, wrote, formed, confined, filled⟩ := writable.enterActivation.write_one {value}");
-                lean.Line("  refine MethodContract.Holds.intro after () ?_ ((Confined.enterActivation _ _).trans confined)");
+                lean.Line(
+                    "  refine MethodContract.Holds.intro after () ?_ ((Confined.enterActivation _ _).trans confined)");
                 lean.Line("    filled");
                 lean.Line($"  cil_checked_steps [{body.Lemma} wrote, formed]");
             }

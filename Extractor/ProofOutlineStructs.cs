@@ -238,7 +238,8 @@ internal static partial class ProofOutline
         }
         const string entered = "initial.enterActivation";
         lean.Line("  have enteredFormed := initial.enterActivation_setup.wellFormed wellFormed");
-        lean.Wrapped("  have enteredReceiver :", [$"form {entered}", receiver, $"= .ok {receiver}"], $":= {receiverForm}");
+        lean.Wrapped("  have enteredReceiver :", [$"form {entered}", receiver, $"= .ok {receiver}"],
+            $":= {receiverForm}");
         foreach (var field in walk.Fields)
         {
             if (field.Initial is not null) lean.Line($"  have {field.Read} := {field.Read}.enterActivation");
