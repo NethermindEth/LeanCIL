@@ -436,6 +436,8 @@ internal static partial class Program
                 .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
             var staticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: false);
             var opaqueStaticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: true);
+            var staticArrays = StaticValues.DisplayNames(loadedValues.Where(value => value.ArrayElement is not null),
+                module, opaqueOnly: false);
             if (initializedTypes.Count > 0)
                 source += $"""
 
@@ -594,7 +596,10 @@ internal static partial class Program
                 report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
                     "initialization completed successfully before invocation.");
             foreach (var name in staticValues)
-                report.WriteLine($"  Caller assumption: {name} keeps the value its static constructor stored.");
+                report.WriteLine(staticArrays.Contains(name)
+                    ? $"  Caller assumption: {name} keeps the array its static constructor stored, " +
+                        "with unchanged elements."
+                    : $"  Caller assumption: {name} keeps the value its static constructor stored.");
             foreach (var binding in imports.InterfaceBindings)
                 report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
                     $"{binding.ContractConstant}; no implementation, certification or deployment check discharges it.");

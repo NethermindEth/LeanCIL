@@ -204,20 +204,23 @@ private def pinnedStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :
   | .aggregate identity _ => ownedBy scope identity
   | _ => false
 
-/-- Loads and addresses bind immutable storage. A store does not decode, so its position stays
-    a hole and a method with a reachable store is refused. -/
+/-- Loads and addresses bind immutable storage; an array field is only loaded. A store does not
+    decode, so its position stays a hole and a method with a reachable store is refused. -/
 private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner : String)
     (descriptor : StaticDescriptor) (opcode : Nat) : Option Instruction := do
   let field := descriptor.field
   guard (pinnedStaticOwner methodOwner field.owner && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
-  if descriptor.scalar.isNone then
-    guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)
-  if descriptor.opaqueValue then
+  if descriptor.array.isSome then
     guard (opcode == 126 && initializerYields [] descriptor)
   else
-    let init ← descriptor.initializer
-    guard (init.literal.isNone || initializerYields [] descriptor)
+    if descriptor.scalar.isNone then
+      guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)
+    if descriptor.opaqueValue then
+      guard (opcode == 126 && initializerYields [] descriptor)
+    else
+      let init ← descriptor.initializer
+      guard (init.literal.isNone || initializerYields [] descriptor)
   guard (opcode == 126 || opcode == 127)
   Instruction.staticField? opcode field
 

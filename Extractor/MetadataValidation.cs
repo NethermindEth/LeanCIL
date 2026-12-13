@@ -955,6 +955,9 @@ internal static class MetadataValidation
                     if (value.Opaque && instruction.OpCode.Code == Code.Ldsflda)
                         throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +
                             "Its value is not computed by extraction, so only ldsfld of it is supported.");
+                    if (value.ArrayElement is not null && instruction.OpCode.Code == Code.Ldsflda)
+                        throw new InvalidDataException($"Unsupported static field address: {loaded.FullName}\n  " +
+                            "It holds an array, so only ldsfld of it is supported.");
                 }
                 catch (InvalidDataException error) when (Rejections.Of(error) is null)
                 {

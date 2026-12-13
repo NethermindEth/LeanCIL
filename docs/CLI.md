@@ -158,7 +158,8 @@ constructor fixes (see [static readonly values](OPCODES.md#static-readonly-value
 field is recorded in `staticValues` and reported as a caller assumption that it keeps the value
 its static constructor stored. A field whose value extraction cannot compute is also listed in
 `opaqueStaticValues` and reported as `Unknown static value`; its loads read the caller's static
-binding.
+binding. A primitive array field is reported as keeping the array its static constructor stored,
+with unchanged elements.
 
 The generated Lean source and identity manifest retain the assumptions; `check` reuses them and
 rejects conflicting explicit assumptions. Verification binds the manifest hash, prints the

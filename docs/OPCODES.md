@@ -672,6 +672,26 @@ stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is re
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
 
+#### Readonly primitive arrays
+
+A private (or, in a single-module assembly without `InternalsVisibleTo`, internal) `static
+readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted when its
+static constructor stores `new T[n]` for a constant `n`, either filled only by
+`RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
+elements, and does not otherwise load the field. Its module may declare no `[UnsafeAccessor]`
+method and no method that takes its address, and every other load must reach, in straight-line
+code, the array operand of `ldlen` or `ldelem` or the array parameter of a `ReadOnlySpan<T>`
+conversion or constructor. Its static site has `array := some element`, no initializer,
+the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`, `dup` and
+element-store instructions, and the field data `InitializeArray` copies. `StaticValuesValid`
+reruns those instructions from empty memory and requires the resulting array, or the field data,
+to hold exactly the bytes. `ldsfld` pushes an array view of the field's immutable storage,
+allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored elements; `stelem`
+through it faults. `ldsflda` of an array field is rejected. The report names each such field with
+the assumption that its elements keep their initial values.
+
+A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
+
 ## Runtime calls and SIMD
 
 Hardware intrinsics keep their CIL `call`. The runtime model table selects the operation and
