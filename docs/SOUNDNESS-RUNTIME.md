@@ -685,6 +685,7 @@ CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field 
 Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
 `stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame's label is at most the label of the frame that owns the struct home, so the buffer's frame is the home's own or one that outlives it.
 A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
+The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed caller memory carries a label below `nextIdentity`, the activation the callee receives. From memory holding a home labelled with that activation, the store succeeds and the field outlives its buffer.
 `ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
 `storeSpanField_load` proves that loading a field after a successful assignment returns the assigned view, length included.
 

@@ -392,6 +392,34 @@ theorem gate_keeps_span_fields :
   decide +kernel
 #print axioms gate_keeps_span_fields
 
+/-- A callee stores its own `stackalloc` buffer into the caller's home labelled `label`, built in
+    memory whose counter is still 1, the activation the callee then receives. -/
+private def calleeStoresIntoCaller (label : Nat) :
+    ExecutionResult (Checked Unit × Safety.Memory) := do
+  let empty : Method := { code := [.ret], locals := [], returnsValue := false }
+  let (.structWithSpans _ _ field, _, home) ← makeLocal label holderKind .unmodeled
+    { Memory.empty with stackLimit := 16 } | .error .invalidState
+  let (callee, entered) ← enterFrame empty [] home
+  let (buffer, _, allocated) ← allocateStack entered callee 1 true
+  return ((storeSpanField allocated field ⟨buffer, 1, 1, false⟩).map (fun _ => ()), home)
+
+/-- A caller home labelled 1 at counter 1 accepts the callee's buffer, which expires when the
+    callee returns; a home labelled 0 rejects it. -/
+theorem callee_store_follows_home_label :
+    (calleeStoresIntoCaller 1).map Prod.fst = .ok (.ok ()) ∧
+      (calleeStoresIntoCaller 0).map Prod.fst = .ok (.error .expiredLifetime) :=
+  ⟨rfl, rfl⟩
+#print axioms callee_store_follows_home_label
+
+/-- The caller memory that accepts the dangling store is not well formed: its home carries a
+    label the counter has not passed. -/
+theorem unissued_caller_home_unformed {memory : Safety.Memory}
+    (built : (calleeStoresIntoCaller 1).map Prod.snd = .ok memory) : ¬ memory.WellFormed := by
+  intro formed
+  cases built
+  exact absurd (formed.frameLabels 0 1 rfl) (by decide)
+#print axioms unissued_caller_home_unformed
+
 /-- A callee's frame buffer is newer than every frame home of a well-formed caller, so the
     store that would leave a caller's span field dangling after the callee returns faults. -/
 theorem callee_buffer_rejected_by_caller_home {caller later entered : Safety.Memory}
