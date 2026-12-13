@@ -30,16 +30,17 @@ def memory (data : Nat → BitVec 8) : Memory := { Memory.empty with
 def args (p : Placement) : List Value :=
   [.bufferSpan ⟨.address ⟨0, 24⟩, 32, 1, false⟩, .bufferSpan ⟨.address ⟨0, dest p⟩, 32, 1, true⟩]
 
+/-- Frame entry gives the activation identity 1 and the vector home identity 2. -/
 def saved (p : Placement) : Frame :=
-  ⟨1, [.root (some (.address ⟨0, dest p⟩)), .bytes .vector128 ⟨1, 0⟩], [1], 0, []⟩
+  ⟨1, [.root (some (.address ⟨0, dest p⟩)), .bytes .vector128 ⟨2, 0⟩], [2], 0, []⟩
 
 def entered (data : Nat → BitVec 8) : Memory :=
-  let m := memory data
-  let fresh := ((allocateHome m 1 16 1).toOption.getD (⟨1, 0⟩, m)).2
-  put fresh 1 0 (numberBytes 0 16)
+  let m := (memory data).enterActivation
+  let fresh := ((allocateHome m 1 16 1).toOption.getD (⟨2, 0⟩, m)).2
+  put fresh 2 0 (numberBytes 0 16)
 
 /-- Both vector loads read the original source bytes before either destination store. -/
-def savedLow (data : Nat → BitVec 8) := put (entered data) 1 0 (bytes data 24)
+def savedLow (data : Nat → BitVec 8) := put (entered data) 2 0 (bytes data 24)
 def highWritten (p : Placement) (data : Nat → BitVec 8) := put (savedLow data) 0 (dest p) (bytes data 40)
 def lowWritten (p : Placement) (data : Nat → BitVec 8) := put (highWritten p data) 0 (dest p + 16) (bytes data 24)
 
@@ -68,13 +69,13 @@ private theorem firstStore (p : Placement) (data : Nat → BitVec 8) (fuel : Nat
 
 private theorem secondStore (p : Placement) (data : Nat → BitVec 8) :
     run Extracted.program 6 0 13 (args p) (saved p) [] (highWritten p data) =
-    .ok (expire (lowWritten p data) 1, []) := by
+    .ok (expire (lowWritten p data) 2, []) := by
   unfold lowWritten
   rw [← unpack data 24]
   cases p <;> with_unfolding_all rfl
 
 theorem ran (p : Placement) (data : Nat → BitVec 8) :
-    invoke Extracted.program 19 0 (args p) (memory data) = .ok (expire (lowWritten p data) 1, []) :=
+    invoke Extracted.program 19 0 (args p) (memory data) = .ok (expire (lowWritten p data) 2, []) :=
   (firstLoad p data 12).trans ((saveAndLoad p data 8).trans ((firstStore p data 6).trans (secondStore p data)))
 #print axioms ran
 
@@ -96,9 +97,9 @@ private theorem writeLow (p : Placement) (data : Nat → BitVec 8) :
   cases p <;> with_unfolding_all rfl
 
 private theorem confined (p : Placement) (data : Nat → BitVec 8) :
-    Confined [(⟨0, dest p⟩, 32)] (memory data) (expire (lowWritten p data) 1) := by
+    Confined [(⟨0, dest p⟩, 32)] (memory data) (expire (lowWritten p data) 2) := by
   constructor
-  · change 1 ≤ 2
+  · change 1 ≤ 3
     decide
   all_goals
     intro id old
@@ -119,7 +120,7 @@ private theorem confined (p : Placement) (data : Nat → BitVec 8) :
     with_unfolding_all rfl
 
 private theorem outputs (p : Placement) (data : Nat → BitVec 8) (i : Nat) (bound : i < 32) :
-    ((expire (lowWritten p data) 1).cells 0 (dest p + i)).bits = data (24 + (i + 16) % 32) := by
+    ((expire (lowWritten p data) 2).cells 0 (dest p + i)).bits = data (24 + (i + 16) % 32) := by
   change ((lowWritten p data).cells 0 (dest p + i)).bits = _
   by_cases low : i < 16
   · rw [write_outside _ _ _ _ _ _ _ (writeLow p data) (Or.inr (Or.inl (by dsimp; omega)))]
@@ -134,6 +135,6 @@ private theorem outputs (p : Placement) (data : Nat → BitVec 8) (i : Nat) (bou
 
 theorem correctness : contract.Holds Extracted.program 0 := by
   rintro ⟨p, data⟩ _ rfl
-  exact ⟨19, (expire (lowWritten p data) 1, []), ran p data, confined p data, (), rfl, outputs p data⟩
+  exact ⟨19, (expire (lowWritten p data) 2, []), ran p data, confined p data, (), rfl, outputs p data⟩
 #print axioms correctness
 end HalfSwapOverlap
