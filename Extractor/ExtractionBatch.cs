@@ -7,7 +7,7 @@ internal static partial class Program
 {
     sealed record ExtractionRequest(string Assembly, string? Identity, string Entry, string Output, string Profile,
         string[]? InitializedTypes, string[]? TypeArguments = null, string[]? Imports = null,
-        string[]? References = null);
+        string[]? References = null, string[]? InterfaceContracts = null, string[]? InterfaceSources = null);
 
     // Only immutable assembly and PDB bytes cross requests. Validation rewrites Cecil instruction operands,
     // and symbols attach readers to modules, so every request owns fresh modules and symbol readers.
@@ -122,7 +122,11 @@ internal static partial class Program
                 .. (request.InitializedTypes ?? []).SelectMany(type => new[] { "--assume-initialized", type }),
                 .. (request.TypeArguments ?? []).SelectMany(type => new[] { "--type-argument", type }),
                 .. request.Imports ?? [],
-                .. (request.References ?? []).SelectMany(path => new[] { "--reference", path })], batch);
+                .. (request.References ?? []).SelectMany(path => new[] { "--reference", path }),
+                .. (request.InterfaceContracts ?? []).SelectMany(contract =>
+                    new[] { InterfaceAssumptions.ContractOption, contract }),
+                .. (request.InterfaceSources ?? []).SelectMany(source =>
+                    new[] { InterfaceAssumptions.SourceOption, source })], batch);
             if (result != 0) return result;
         }
         batch.RequireUnchanged();

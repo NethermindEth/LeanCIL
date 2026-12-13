@@ -412,7 +412,8 @@ partial class Program
                     assemblySha256 = Sha(requests[i].Assembly), inputs = before[i], imports = PublishedImports(current),
                     contractImports = ContractImportAssumptions(current),
                     contractDependencies = DeploymentDependencies(current),
-                    assumedContracts = AssumedContractsOrNull(current)
+                    assumedContracts = AssumedContractsOrNull(current),
+                    interfaceContracts = InterfaceContractAssumptions(current)
                 };
                 outcomes[i].Detail = null;
                 if (last[locations[i]] == i)
@@ -1338,6 +1339,7 @@ partial class Program
                     staticValues: StaticValueAssumptions(extraction),
                     opaqueStaticValues: OpaqueStaticValues(extraction),
                     contractImports: ContractImportAssumptions(extraction),
+                    interfaceContracts: InterfaceContractAssumptions(extraction),
                     imports: fullResult?.Imports ?? PublishedImports(extraction),
                     contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction),
                     compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,

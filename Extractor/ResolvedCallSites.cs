@@ -57,8 +57,8 @@ internal sealed class ResolvedCallSites
     {
         var code = site.OpCode.Code;
         if (imports?.Slot(site) is not null)
-            return code is Code.Call or Code.Callvirt && site.Previous?.OpCode.Code != Code.Constrained &&
-                !TailCalls.IsCall(site);
+            return code == Code.Call && site.Previous?.OpCode.Code != Code.Constrained && !TailCalls.IsCall(site) ||
+                code == Code.Callvirt && site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix;
         return code switch
         {
             Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained => direct.ContainsKey(site),

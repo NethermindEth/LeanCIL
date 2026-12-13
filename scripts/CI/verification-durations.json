@@ -1,6 +1,6 @@
 {
   "workflowRun": "46134120005",
-  "source": "Complete automatic suite, library and proof-cost timings from run 46134120005 (setupSeconds is the median across its 8 Verify jobs). The arraypool suite was measured locally on 2026-11-30 with a prepared certified library. Manual suites retain their last measured durations for local estimation.",
+  "source": "Complete automatic suite, library and proof-cost timings from run 46134120005 (setupSeconds is the median across its 8 Verify jobs). The arraypool suite was measured locally on 2026-11-30 with a prepared certified library. Manual suites retain their last measured durations for local estimation. The interfaces suite is estimated from the imports fixture until a run measures it.",
   "setupSeconds": 45,
   "librarySeconds": 666,
   "seconds": {
@@ -50,6 +50,7 @@
     "generics": 352,
     "identity": 166,
     "imports": 372,
+    "interfaces": 90,
     "instance": 73,
     "integer": 66,
     "intrinsics": 737,

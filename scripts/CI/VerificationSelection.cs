@@ -207,6 +207,9 @@ internal static class VerificationSelection
         // The gates fixture copies the import fixture's projects by directory.
         inputs["gates"].UnionWith(["Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs",
             "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
+        inputs["interfaces"].UnionWith(["Tests/InterfaceContracts/Contracts.lean", "Tests/InterfaceContracts/CodeLimit.lean",
+            "Tests/InterfaceContracts/Spec/Spec.csproj", "Tests/InterfaceContracts/Spec/ReleaseSpec.cs",
+            "Tests/InterfaceContracts/App/App.csproj", "Tests/InterfaceContracts/App/Rules.cs"]);
         inputs["closures"].UnionWith(["Tests/ProgramClosures/Proof.lean",
             "Tests/ProgramClosures/Assembly/ProgramClosures.csproj", "Tests/ProgramClosures/Assembly/Closure.cs"]);
         inputs["unsafe"].UnionWith(["Tests/SkipInitialization.cs", "Tests/NullReferences.cs"]);

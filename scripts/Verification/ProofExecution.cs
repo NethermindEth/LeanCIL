@@ -582,7 +582,8 @@ partial class Program
         StatementIdentity? statementIdentity = null, VerifiedRefutation? refutation = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        AssumedContract[]? assumedContracts = null);
+        AssumedContract[]? assumedContracts = null,
+        AssumedInterfaceContract[]? interfaceContracts = null);
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)
@@ -1192,6 +1193,7 @@ partial class Program
                 staticValues: StaticValueAssumptions(extraction.Root),
                 opaqueStaticValues: OpaqueStaticValues(extraction.Root),
                 contractImports: ContractImportAssumptions(extraction.Root),
+                interfaceContracts: InterfaceContractAssumptions(extraction.Root),
                 imports: fullResult?.Imports ?? PublishedImports(extraction.Root),
                 contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction.Root),
                 compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,

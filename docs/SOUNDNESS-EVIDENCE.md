@@ -674,6 +674,16 @@ rechecks reachable proof bundles and composes them with the caller. Those source
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).
 
+An assumed interface contract binds a slot with no implementation, pin or certification: the
+slot is flagged `interfaceDispatch`, and only a `callvirt` of an instance member with the slot's
+exact identity, signature and receiver arity may use it, after the call's receiver null check
+(`validateInterfaceCallWith`, `BodyImports.checked_call_has_link`); any other slot admits only a
+`call`. The declaring assembly is never read, so neither its interface kind nor any
+implementation is checked. The audit rebuilds the premise with these slots after the published
+ones and requires each contract to be a `MethodContract`; its closure has no recorded digest.
+Reports list the assumption under `interfaceContracts`, and contract export and forced full
+verification reject an extraction that has one.
+
 Initialization premises are bound by assembly, type and profile, checked against extraction and
 propagated through dependencies into reports. They identify assumptions; they are not evidence
 that a CLR initializer ran. Constructor-derived exported field values and forced-full

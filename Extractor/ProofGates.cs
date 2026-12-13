@@ -24,12 +24,12 @@ partial class Program
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
-        string[]? references = null);
+        string[]? references = null, string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
-        string[]? references = null);
+        string[]? references = null, string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -127,7 +127,7 @@ partial class Program
         internal required string? Assembly, ExpectedProgram, ProgramOf, RefutationProof, RefutationTheorem, Statement;
         internal required GateBuildPlan? Build;
         internal required GateGenerated[] Generated;
-        internal required string[]? InitializedTypes, TypeArguments;
+        internal required string[]? InitializedTypes, TypeArguments, InterfaceContracts, InterfaceSources;
         internal required string Method, ExtractionProfile;
         /// <summary>The gate's contract imports as `extract` arguments, with paths resolved.</summary>
         internal required string[] Imports;
@@ -869,7 +869,9 @@ partial class Program
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
                 importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256,
                 assumptions = gate.assumptions ?? defaults.assumptions,
-                references = gate.references ?? defaults.references
+                references = gate.references ?? defaults.references,
+                interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
+                interfaceSources = gate.interfaceSources ?? defaults.interfaceSources
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -975,6 +977,10 @@ partial class Program
                     ImportFiles = [.. imports.Paths, .. imports.Implementations.Values,
                         .. Nethermind.LeanCIL.AssumedContracts.Files(imports.AssumedContracts), .. references],
                     References = references,
+                    InterfaceContracts = gate.interfaceContracts,
+                    // A source path is relative to the manifest, like an assembly.
+                    InterfaceSources = gate.interfaceSources?.Select(source => source.IndexOf('=') is var at and > 0
+                        ? source[..(at + 1)] + Path.GetFullPath(source[(at + 1)..], directory) : source).ToArray(),
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -1144,7 +1150,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments, row.Imports, row.References);
+                row.TypeArguments, row.Imports, row.References, row.InterfaceContracts, row.InterfaceSources);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
@@ -1279,6 +1285,8 @@ partial class Program
         string? proofRoot = null)
     {
         var assumed = report?.assumedContracts;
+        // An assumed interface contract is never proved by another row, so it keeps the row from composing.
+        var assumesInterfaces = report?.interfaceContracts is { Length: > 0 };
         if (index is not { } requested)
         {
             var unchanged = row.Expect == "unchanged" && !row.Failed;
@@ -1295,15 +1303,15 @@ partial class Program
         var passed = proof.status != "failed" && refutation?.status is null or "verified";
         var mismatch = passed && statement.Error is not null;
         var expect = checkOnly ? "checked" : row.Expect;
-        var status = !passed || mismatch ? "failed" : expect == "verified" && assumed is { Length: > 0 }
-            ? VerifiedAssuming : expect;
+        var status = !passed || mismatch ? "failed"
+            : expect == "verified" && (assumed is { Length: > 0 } || assumesInterfaces) ? VerifiedAssuming : expect;
         return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
             mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
                 refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
-            status == VerifiedAssuming ? LocalAssumptions(proof.output, assumed!) : null,
+            status == VerifiedAssuming && !assumesInterfaces ? LocalAssumptions(proof.output, assumed!) : null,
             status is "verified" or VerifiedAssuming && row.Variant == "production" && report is not null
                 ? ProvedContract(proof.output, report) : null);
     }
