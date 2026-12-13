@@ -1734,9 +1734,22 @@ internal static partial class ProofOutline
             stored.Add(local);
         }
 
-        /// <summary>An array view remains valid across confined writes, calls and allocation.</summary>
-        string WordValid(Parameter array, int stores) => Carry(array.Name + "Valid", stores, (_, level) =>
-            $"{array.Name}.validate_preserved {array.Name}Valid wellFormed {ArrayAllocations(level)}");
+        /// <summary>An array view remains valid across frame entry, confined writes, calls and allocation.</summary>
+        string WordValid(Parameter array, int stores) => stores == 0 && frame is null ? EnteredValid(array)
+            : Carry(array.Name + "Valid", stores, (_, level) =>
+                $"{array.Name}.validate_preserved {array.Name}Valid wellFormed {ArrayAllocations(level)}");
+
+        /// <summary>The caller's validation of an array restated over the entered memory, which steps rewrite
+        /// with; validation reads only allocations, which entry keeps.</summary>
+        string EnteredValid(Parameter array)
+        {
+            var name = array.Name + "ValidEntered";
+            if (known.ContainsKey((name, 0))) return name;
+            lean.Wrapped($"{indent}have {name} :", [$"{array.Name}.validate", "initial.enterActivation", "=",
+                ".ok ()"], $":= {array.Name}Valid");
+            known[(name, 0)] = name;
+            return name;
+        }
 
         /// <summary>Every caller allocation remains present after the writes on this path.</summary>
         string ArrayAllocations(int stores)
