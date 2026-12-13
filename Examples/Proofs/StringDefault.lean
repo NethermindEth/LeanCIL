@@ -39,7 +39,8 @@ theorem correctness (memory : Memory) (label : ManagedReference) (literal : Refe
     (bound : memory.literals.lookup "none" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object label] memory =
-      .ok (memory.enterActivation, [.object (if label = .null then .address literal else label)]) := by
+      .ok (memory.enterActivation,
+        [.object (if label = .null then .address literal else label)]) := by
   cases label with
   | null => simpa using null_is_none memory literal bound formed
   | address reference =>

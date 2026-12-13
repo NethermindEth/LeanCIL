@@ -17,7 +17,8 @@ namespace ExampleProof
 theorem correctness (memory : CIL.Safety.Memory) (literal : Reference)
     (bound : memory.literals.lookup "x" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
-    ∃ fuel, invoke Extracted.program fuel 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    ∃ fuel, invoke Extracted.program fuel 0 [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   have entered : memory.enterActivation.literals.lookup _ = some literal := bound
   cil_checked_steps [literalObject_of_lookup entered, formed]
 

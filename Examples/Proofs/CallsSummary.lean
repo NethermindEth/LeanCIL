@@ -74,7 +74,8 @@ def mutateContract : MethodContract (Reference × W64) Unit where
 /-- `Increment` meets its contract. -/
 theorem increment_holds : incrementContract.Holds Extracted.program increment := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory.enterActivation (x + 1) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation (x + 1) ?_
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms increment_holds
 

@@ -23,7 +23,8 @@ def chooseContract : MethodContract (Bool × W64 × W64) where
   pre _ _ := True
   footprint _ := []
   post input initial final values :=
-    final = initial.enterActivation ∧ values = [.scalar (.i64 (if input.1 then input.2.1 else input.2.2))]
+    final = initial.enterActivation ∧
+      values = [.scalar (.i64 (if input.1 then input.2.1 else input.2.2))]
 
 /-- Every caller memory and both flags meet `chooseContract`. -/
 theorem holds : chooseContract.Holds Extracted.program 0 := by

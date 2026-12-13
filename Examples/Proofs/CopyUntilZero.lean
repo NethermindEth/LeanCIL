@@ -33,7 +33,8 @@ def stampContract : MethodContract (Reference × W32) Unit where
 theorem stamp_holds : stampContract.Holds Extracted.program stamp := by
   rintro ⟨slot, value⟩ memory writable
   obtain ⟨after, wrote, formed, confined, filled⟩ := writable.enterActivation.write_one value
-  refine MethodContract.Holds.intro after () ?_ ((Confined.enterActivation _ memory).trans confined) filled
+  refine MethodContract.Holds.intro after () ?_
+    ((Confined.enterActivation _ memory).trans confined) filled
   cil_checked_steps [step_stind_narrow_of_write .i4 wrote, formed]
 
 /-- The words copied: those before the first zero, or all of them. -/

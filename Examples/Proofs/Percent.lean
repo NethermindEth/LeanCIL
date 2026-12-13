@@ -26,7 +26,8 @@ private theorem setupFrame :
 private theorem loadArgumentZero :
     (fun (value : W32) (m : Safety.Memory) => Safety.step caller (.ldarg 0) 0 [.scalar (.i32 value)]
       ⟨m.nextIdentity, [], [], 0, []⟩ [] m.enterActivation) =
-    (fun value m => .ok (.next 1 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩ m.enterActivation)) := by
+    (fun value m =>
+      .ok (.next 1 [.scalar (.i32 value)] ⟨m.nextIdentity, [], [], 0, []⟩ m.enterActivation)) := by
   cil_kernel_rfl
 #print axioms loadArgumentZero
 
@@ -38,15 +39,19 @@ private theorem atComparison (program : Program) (lookup : program[0]? = some ca
   let args : List Safety.Value := [.scalar (.i32 value)]
   let activation : Safety.Frame := ⟨m.nextIdentity, [], [], 0, []⟩
   have checked : args.mapM (checkedValue m) = .ok args := rfl
-  have setup : enterFrame caller args m = .ok (activation, m.enterActivation) := congrFun (congrFun setupFrame value) m
+  have setup : enterFrame caller args m = .ok (activation, m.enterActivation) :=
+    congrFun (congrFun setupFrame value) m
   change invoke program 66 0 args m = run program 64 0 2 args activation _ m.enterActivation
   have load : Safety.step caller (.ldarg 0) 0 args activation [] m.enterActivation =
-      .ok (.next 1 args activation m.enterActivation) := congrFun (congrFun loadArgumentZero value) m
+      .ok (.next 1 args activation m.enterActivation) :=
+    congrFun (congrFun loadArgumentZero value) m
   have constant : Safety.step caller (.ldc_i4 100) 1 args activation args m.enterActivation =
-      .ok (.next 2 [.scalar (.i32 100), .scalar (.i32 value)] activation m.enterActivation) := by rfl
+      .ok (.next 2 [.scalar (.i32 100), .scalar (.i32 value)] activation
+        m.enterActivation) := by rfl
   have steps := (run_next (fuel := 65) lookup (by cil_kernel_rfl) load).trans
     (run_next lookup (by cil_kernel_rfl) constant)
-  cases outcome : run program 64 0 2 args activation [.scalar (.i32 100), .scalar (.i32 value)] m.enterActivation with
+  cases outcome : run program 64 0 2 args activation [.scalar (.i32 100),
+      .scalar (.i32 value)] m.enterActivation with
   | ok pair =>
     obtain ⟨final, values⟩ := pair
     exact invoke_of_run lookup checked setup (steps.trans outcome)
@@ -60,17 +65,20 @@ private theorem comparison :
     (fun (value : W32) (memory : Safety.Memory) =>
       Safety.step caller (.ble_un 7) 2 [.scalar (.i32 value)] (callerFrame memory)
         [.scalar (.i32 100), .scalar (.i32 value)] memory.enterActivation) =
-    (fun value memory => .ok (.next (if value ≤ 100 then 7 else 3) [] (callerFrame memory) memory.enterActivation)) :=
+    (fun value memory =>
+      .ok (.next (if value ≤ 100 then 7 else 3) [] (callerFrame memory) memory.enterActivation)) :=
   by cil_kernel_rfl
 #print axioms comparison
 
 private theorem returning :
     (fun (extra : Program) (v : W32) (memory : Safety.Memory) =>
-      run (entry.methods ++ extra) 63 0 7 [.scalar (.i32 v)] (callerFrame memory) [] memory.enterActivation) =
+      run (entry.methods ++ extra) 63 0 7 [.scalar (.i32 v)] (callerFrame memory) []
+        memory.enterActivation) =
     (fun _ v memory => .ok (memory.enterActivation, [.scalar (.i32 v)])) := by cil_kernel_rfl
 #print axioms returning
 
-/-- The public program returns an in-range value after reserving the method's activation identity. -/
+/-- The public program returns an in-range value after reserving the method's activation
+    identity. -/
 theorem inRangeFromCallerMemory (value : W32) (within : value ≤ 100) (memory : Safety.Memory) :
     invoke Extracted.program 66 0 [.scalar (.i32 value)] memory =
       .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
@@ -86,7 +94,8 @@ theorem inRangeFromCallerMemory (value : W32) (within : value ≤ 100) (memory :
 
 private theorem raising :
     (fun (extra : Program) (v : W32) =>
-      run (entry.methods ++ extra) 63 0 3 [.scalar (.i32 v)] (callerFrame initial) [] initial.enterActivation) =
+      run (entry.methods ++ extra) 63 0 3 [.scalar (.i32 v)] (callerFrame initial) []
+        initial.enterActivation) =
     (fun _ _ => .error ⟨0, 6, .thrown .argumentOutOfRange⟩) := by cil_kernel_rfl
 #print axioms raising
 

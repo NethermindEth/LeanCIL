@@ -35,7 +35,8 @@ theorem correctness_stepped (memory : Safety.Memory) (x : W64) :
 /-- The specialization meets its contract. -/
 theorem identity_holds : identityContract.Holds Extracted.program identity := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms identity_holds
 

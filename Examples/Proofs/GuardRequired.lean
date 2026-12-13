@@ -32,7 +32,8 @@ theorem keeps_label (memory : Memory) (label literal : Reference)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address label)] memory =
       .ok (memory.enterActivation, [.object (.address label)]) := by
-  cil_checked_steps [labelFormed, literalObject_of_lookup (memory := memory.enterActivation) bound, formed]
+  cil_checked_steps [labelFormed, literalObject_of_lookup (memory := memory.enterActivation) bound,
+    formed]
 
 #print axioms keeps_label
 

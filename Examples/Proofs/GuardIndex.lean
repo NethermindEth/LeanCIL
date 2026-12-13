@@ -7,7 +7,8 @@ import CIL.Safety.SymbolicExecution
 `Examples.Guards.Index(index, length)` calls
 `ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, length)` on `uint` and returns
 `index`. Proved: the guard compares the unsigned values, so an index at or above the length
-raises `ArgumentOutOfRangeException` and a smaller one is returned with caller storage preserved, even
+raises `ArgumentOutOfRangeException` and a smaller one is returned with caller storage
+preserved, even
 when its bit pattern is negative as a signed integer.
 -/
 
@@ -33,9 +34,11 @@ theorem correctness (memory : Memory) (literal : Reference) (index length : CIL.
       simp [comparisonGuardOutcome, CIL.guardOperand, CIL.ComparisonGuard.throws, outside]
   by_cases outside : length.toNat ≤ index.toNat
   · simp only [outside, ite_true]
-    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed,
+      outcome, outside]
   · simp only [outside, ite_false]
-    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed, outcome, outside]
+    cil_checked_steps [literalObject_of_lookup (memory := memory.enterActivation) bound, formed,
+      outcome, outside]
 
 #print axioms correctness
 

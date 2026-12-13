@@ -38,7 +38,8 @@ def lowContract : MethodContract W64 W64 where
 /-- `UnsafeLow` meets its contract. -/
 theorem low_holds : lowContract.Holds Extracted.program low := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms low_holds
 

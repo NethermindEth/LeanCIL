@@ -71,7 +71,8 @@ theorem terminates_stepped (args : List CIL.Safety.Value) (value : W32)
   · cil_loop_advance
     unfold LoopTerminates LoopState.run
     -- Decrement enters one frame and preserves both caller locals.
-    refine WP.call (helperPost := fun result => result = (m.enterActivation, [.scalar (.i32 (x - 1))]))
+    refine WP.call
+      (helperPost := fun result => result = (m.enterActivation, [.scalar (.i32 (x - 1))]))
       countCalls.found decrementSite.call (by cil_checked_step []) ?_ ?_
     · refine WP.exact_iff.mpr ?_
       dsimp only [Execution]

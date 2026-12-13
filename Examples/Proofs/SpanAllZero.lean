@@ -34,7 +34,8 @@ theorem correctness (memory : Memory) (view : SpanView) (values : List CIL.W32)
     (entry.checked memory view valid contents.elementWidth readOnly) (header memory)
     (fun state => state.values.all (· == 0) = values.all (· == 0)) (·.values.length)
     ⟨view, values, valid, readOnly, contents.enterActivation⟩
-    (by cil_loop_steps [loadLocal_span memory.enterActivation view 4 false valid contents.elementWidth readOnly]) rfl ?_
+    (by cil_loop_steps [loadLocal_span memory.enterActivation view 4 false valid
+          contents.elementWidth readOnly]) rfl ?_
   rintro ⟨view, remaining, span⟩ invariant
   cases remaining with
   | nil => exact .inl (by cil_loop_finish [invariant.symm])

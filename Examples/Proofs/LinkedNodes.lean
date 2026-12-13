@@ -53,7 +53,8 @@ theorem link_holds : linkContract.Holds Extracted.program link := by
   have entered := Confined.enterActivation [] memory
   have old := (owned.frame entered (by simp)).1
   obtain ⟨stored, framed, held⟩ := old.store (nextLive.after_confined entered)
-  refine MethodContract.Holds.intro _ [] ?_ ((Confined.enterActivation _ memory).trans framed) ⟨rfl, held⟩
+  refine MethodContract.Holds.intro _ [] ?_
+    ((Confined.enterActivation _ memory).trans framed) ⟨rfl, held⟩
   cil_checked_steps [stored]
 
 #print axioms link_holds
@@ -61,7 +62,8 @@ theorem link_holds : linkContract.Holds Extracted.program link := by
 /-- `SecondValue` meets its contract: two field loads, through the `Next` slot. -/
 theorem secondValue_holds : secondValueContract.Holds Extracted.program secondValue := by
   rintro node memory ⟨readable, next, held, valueReadable⟩
-  refine MethodContract.Holds.intro memory.enterActivation (Node.Value.of memory next) ?_ (Confined.enterActivation _ _)
+  refine MethodContract.Holds.intro memory.enterActivation (Node.Value.of memory next) ?_
+    (Confined.enterActivation _ _)
     ⟨rfl, fun other otherHeld => by rw [held] at otherHeld; cases otherHeld; rfl⟩
   have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
   have value := valueReadable.frame (Confined.enterActivation [] memory) (by simp)
