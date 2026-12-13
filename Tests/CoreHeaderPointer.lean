@@ -115,9 +115,9 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
     have args : Safety.step method (.ldarg 0) 0 [.reference input] frame [] before.enterActivation =
         .ok (.next 1 [.reference input] frame before.enterActivation) := by
       rw [step_ldarg_value_eq _ _ _ _ _ _ _ access]
-      change (do let v ← checkedValue before (.reference input)
+      change (do let v ← checkedValue before.enterActivation (.reference input)
                  pure (FrameAction.next 1 [v] frame before.enterActivation)) = _
-      rw [live]
+      rw [checkedValue_enterActivation, live]
       rfl
     rw [run_next lookup arg args]
     rw [run_next (op := .ldc_i4 4) (target := 2)
@@ -138,7 +138,7 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
       have specified : unspecifiedOperands 1 [.reference output] = false := rfl
       simp [specified, returnFrom, List.mapM_cons, List.mapM_nil, valid, bind, Except.bind,
         pure, Except.pure]
-    · change (List.mapM (checkedValue before) [.reference output]) = _
+    · change (List.mapM (checkedValue before.enterActivation) [.reference output]) = _
       simp [List.mapM_cons, List.mapM_nil, valid, bind, Except.bind, pure, Except.pure]
 #print axioms headerDisplacement
 end Tests.CoreHeaderPointer
