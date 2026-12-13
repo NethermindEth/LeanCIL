@@ -70,7 +70,8 @@ theorem bodies_related (code : List CIL.Instruction) (links : List (Nat × CIL.L
     | rfl
     | (intro kind member
        simp only [sourceBody, targetBody, List.mem_cons, List.not_mem_nil, or_false] at member
-       rcases member with rfl | rfl | rfl | rfl | rfl <;> simp [localWidth, nativeLimit])
+       rcases member with rfl | rfl | rfl | rfl | rfl <;>
+         refine ⟨localWidth_bounded _, ?_, ?_⟩ <;> intro _ _ equal <;> cases equal)
 #print axioms bodies_related
 
 /-- Changing a retained initializer cannot satisfy the declaration correspondence. -/

@@ -141,7 +141,8 @@ theorem entry_ready : UnmodeledFrame sourceBody ∧ UnmodeledFrame targetBody :=
     | rfl
     | (intro kind member
        simp only [sourceBody, targetBody, List.mem_cons, List.not_mem_nil, or_false] at member
-       rcases member with rfl | rfl | rfl <;> simp [localWidth, nativeLimit])
+       rcases member with rfl | rfl | rfl <;>
+         refine ⟨localWidth_bounded _, ?_, ?_⟩ <;> intro _ _ equal <;> cases equal)
 #print axioms entry_ready
 
 /-- The actual frame allocator establishes non-trailing local and ownership correspondence. -/
