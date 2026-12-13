@@ -366,17 +366,54 @@ theorem vector64_halves :
 #print axioms vector64_halves
 example : Safety.checkedIntrinsic (.vector (.equalsAll 128)) [.v128Low64 7, .v128 7] =
     .error (.unsupported "Intrinsic observes unspecified vector bits") := rfl
-/-- Whole-vector bitwise operations cannot turn unspecified lanes into concrete results. -/
+/-- Whole-vector bitwise operations other than `^` cannot turn unspecified lanes into concrete
+    results; `^` keeps the upper lane unspecified, even when it XORs a vector with itself. -/
 theorem unspecified_bitwise :
     Safety.checkedIntrinsic (.vector (.band 128)) [.v128Low64 7, .v128 0] =
       .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
     Safety.checkedIntrinsic (.vector (.bor 128)) [.v128 0, .v128Low64 7] =
       .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
     Safety.checkedIntrinsic (.vector (.bxor 128)) [.v128Low64 7, .v128Low64 7] =
+      .ok (.v128Low64 0) ∧
+    Safety.checkedIntrinsic (.vector (.bxor 256)) [.v128Low64 7, .v128Low64 7] =
       .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
     Safety.checkedIntrinsic (.vector (.bnot 128)) [.v128Low64 7] =
-      .error (.unsupported "Intrinsic observes unspecified vector bits") := ⟨rfl, rfl, rfl, rfl⟩
+      .error (.unsupported "Intrinsic observes unspecified vector bits") :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
 #print axioms unspecified_bitwise
+
+/-- `^` and the SHA3 instructions on an unspecified upper lane compute the low lane from the
+    defined low lanes, high lane of a whole operand ignored, and keep the upper lane unspecified,
+    so reading, comparing or storing it still faults. -/
+theorem unspecified_lanewise :
+    Safety.checkedIntrinsic (.vector (.bxor 128)) [.v128Low64 6, .v128 (Vector.pack128 3 9)] =
+      .ok (.v128Low64 5) ∧
+    Safety.checkedIntrinsic (.armSha3 .xor3)
+      [.v128Low64 1, .v128 (Vector.pack128 2 9), .v128Low64 4] = .ok (.v128Low64 7) ∧
+    Safety.checkedIntrinsic (.armSha3 .bitwiseClearXor)
+      [.v128Low64 1, .v128Low64 6, .v128 (Vector.pack128 2 9)] = .ok (.v128Low64 5) ∧
+    Safety.checkedIntrinsic (.armSha3 .rotateLeftBy1AndXor)
+      [.v128 (Vector.pack128 1 9), .v128Low64 (1 <<< 63)] = .ok (.v128Low64 0) ∧
+    Safety.checkedIntrinsic (.armSha3 .xorRotateRight)
+      [.v128Low64 3, .v128 (Vector.pack128 1 9), .i32 1] = .ok (.v128Low64 1) ∧
+    Safety.checkedIntrinsic (.armSha3 .xorRotateRight) [.v128Low64 3, .v128 0, .i32 64] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    Safety.checkedIntrinsic (.armSha3 .xor3) [.v128Low64 1, .v128Low64 2] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    Safety.checkedIntrinsic (.vector (.extract64 128)) [.v128Low64 5, .i32 1] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    Safety.checkedIntrinsic (.advSimd .zipHigh64) [.v128Low64 5, .v128 0] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+#print axioms unspecified_lanewise
+
+/-- Fully specified operands keep the whole-vector results. -/
+theorem specified_lanewise :
+    evalIntrinsic (.vector (.bxor 128)) [.v128 (Vector.pack128 6 1), .v128 (Vector.pack128 3 1)] =
+      some (.v128 (Vector.pack128 5 0)) ∧
+    evalIntrinsic (.armSha3 .xor3) [.v128 1, .v128 2, .v128 4] = some (.v128 7) := by
+  decide +kernel
+#print axioms specified_lanewise
 example : Safety.bitcastValue .vector128 .vector128 (.v128Low64 7) =
     .error (.unsupported "Bitcast observes unspecified vector bits") := rfl
 example (memory : Safety.Memory) : Safety.storeLocal memory (.opaque128 none) (.scalar (.v128Low64 7)) =

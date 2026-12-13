@@ -960,6 +960,32 @@ RejectHardware("Sha3Round-arm64", "Sha3Round", "Arm.Sha3::BitwiseClearXor(", "sh
 Run(["dotnet", "run", "--file", At("Tests/Sha3Hardware.cs")], cwd: Root);
 Console.WriteLine("PASS host SHA3 instructions checked against the Lean SHA3 model");
 
+// The ARM64 SHA3 Keccak-f[1600] kernel widens scalar lanes with ToVector128Unsafe, so its single-state
+// path relies on ^ and the SHA3 instructions carrying the unspecified upper lane through.
+var keccakSelector = metadata.GetType("Examples.KeccakArmSha3").Methods
+    .Single(method => method.Name == "KeccakF1600").FullName;
+var keccakOutput = Path.Combine(root, "KeccakArmSha3-arm64");
+Directory.CreateDirectory(keccakOutput);
+var keccakProof = Path.Combine(keccakOutput, "Proof.lean");
+File.WriteAllText(keccakProof, """
+import Extracted
+namespace ExampleProof
+#print axioms Extracted.translation_valid
+end ExampleProof
+""");
+pending.Add(new(keccakSelector, keccakProof, keccakOutput, Profile: sha3Profile),
+    () => Console.WriteLine("PASS ARM64 SHA3 Keccak-f[1600] kernel extracts and validates"));
+pending.Flush();
+var keccakRejectedOutput = Path.Combine(root, "KeccakArmSha3-arm64-advsimd");
+Directory.CreateDirectory(keccakRejectedOutput);
+File.Delete(Path.Combine(keccakRejectedOutput, "Extracted.lean"));
+var keccakRejected = Execute(
+    Extract("extract", assembly, "Examples", keccakSelector, keccakRejectedOutput, "arm64-advsimd"));
+if (keccakRejected.Code == 0 || File.Exists(Path.Combine(keccakRejectedOutput, "Extracted.lean")) ||
+    !keccakRejected.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
+    throw new InvalidOperationException($"Keccak kernel admitted without SHA3: {keccakRejected.Output}");
+Console.WriteLine("PASS Keccak kernel rejected under arm64-advsimd");
+
 // The x64-v4 sign window extraction must return VPERMT2Q's documented result, which an AVX-512 host must
 // also produce. The windows a 256-bit arithmetic shift loads come first, then indices with random high bits.
 const int WindowCases = 12;
