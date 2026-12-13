@@ -47,7 +47,8 @@ theorem Memory.Renamed.memoryModelStep {indices : LocalIndexMap} {mapping : Allo
   · rename_i guard
     simp only [guard, Bool.false_eq_true, ite_false,
       staticInstruction_body sourceBody targetBody] at observable ⊢
-    apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindExtending
+    apply (frames.viewOperands related sourceFormed (viewOperandCount operation) stack
+      bounds).bindExtending
     intro viewed otherViewed sourceViewed operandsRelated
     obtain ⟨rfl, viewedBounds⟩ := operandsRelated
     obtain ⟨later, extension, operations⟩ := related.staticInstructionResult sourceFormed
@@ -388,6 +389,12 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
          rcases second with ⟨targetAfter, targetValues⟩
          rcases result with ⟨memories, rfl⟩
          exact .ok (.next memories frames))
+      | (apply (related.spanFieldAddressResult _ _ _ stack bounds).bind
+         intro first second result
+         rcases first with ⟨sourceAfter, values⟩
+         rcases second with ⟨targetAfter, targetValues⟩
+         rcases result with ⟨memories, rfl⟩
+         exact .ok (.next memories frames))
 #print axioms Memory.Renamed.stepFieldAddress
 
 /-- Stack allocation faults are resource or memory failures, never named CLR exceptions. -/
@@ -514,7 +521,7 @@ theorem Memory.Renamed.constructObject {indices : LocalIndexMap} {mapping : Allo
   · simp only [short, ite_true]
     exact ⟨mapping, .refl mapping, .error _⟩
   · simp only [short, ite_false] at observable ⊢
-    have checks := frames.callArguments related (stack.take argc).reverse (by
+    have checks := frames.callArguments related sourceFormed (stack.take argc).reverse (by
       intro value member
       exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))
     cases checked :

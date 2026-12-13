@@ -81,6 +81,71 @@ theorem Memory.Equivalent.formObject {m n : Memory} (same : m.Equivalent n)
     CIL.Safety.formObject m r = CIL.Safety.formObject n r := by
   cases r <;> simp only [CIL.Safety.formObject, liveAllocation, same.allocations]
 
+theorem Memory.Equivalent.loadValue {m n : Memory} (same : m.Equivalent n)
+    (reference : ManagedReference) (width : Nat) (signed : Bool) :
+    loadValue m reference width signed = loadValue n reference width signed := by
+  simp only [CIL.Safety.loadValue, same.dereference, same.loadSnapshot]
+
+/-- Equivalent memories hold the same field references and stay equivalent after one changes. -/
+theorem Memory.Equivalent.setSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
+    (value : ManagedReference) :
+    (CIL.Safety.setSlot m field value).Equivalent (CIL.Safety.setSlot n field value) :=
+  ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
+    same.stackLimit, same.heapBudget, by simp only [CIL.Safety.setSlot, same.slots], same.literals,
+    same.pools⟩
+#print axioms Memory.Equivalent.setSlot
+
+/-- Equivalent memories hold the same span field view. -/
+theorem Memory.Equivalent.loadSpanSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
+    (width : Nat) (writable : Bool) :
+    CIL.Safety.loadSpanSlot m field width writable =
+      CIL.Safety.loadSpanSlot n field width writable := by
+  simp only [CIL.Safety.loadSpanSlot, same.access, same.add, same.loadValue, same.slots,
+    same.spanValidate]
+#print axioms Memory.Equivalent.loadSpanSlot
+
+/-- A span field store makes the same checks and changes in equivalent memories. -/
+theorem Memory.Equivalent.storeSpanSlot {m n : Memory} (same : m.Equivalent n)
+    (field : Reference) (view : SpanView) :
+    ResultEquivalent Memory.Equivalent (CIL.Safety.storeSpanSlot m field view)
+      (CIL.Safety.storeSpanSlot n field view) := by
+  unfold CIL.Safety.storeSpanSlot
+  simp only [same.access, same.add]
+  apply ResultEquivalent.bind_same
+  intro
+  apply ResultEquivalent.bind_same
+  intro length
+  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+  intro left right related
+  rw [related.spanValidate]
+  apply ResultEquivalent.bind_same
+  intro
+  exact .ok (related.setSlot field view.reference)
+#print axioms Memory.Equivalent.storeSpanSlot
+
+/-- A span holder load reads the same field view in equivalent memories. -/
+theorem Memory.Equivalent.loadHolder {m n : Memory} (same : m.Equivalent n) (home : Reference)
+    (shape : CIL.SpanHolder) (bytes : List (BitVec 8)) :
+    CIL.Safety.loadHolder m home shape bytes = CIL.Safety.loadHolder n home shape bytes := by
+  simp only [CIL.Safety.loadHolder, same.add, same.loadSpanSlot]
+#print axioms Memory.Equivalent.loadHolder
+
+/-- A span holder store makes the same checks and changes in equivalent memories. -/
+theorem Memory.Equivalent.storeHolder {m n : Memory} (same : m.Equivalent n) (home : Reference)
+    (shape : CIL.SpanHolder) (bytes : List (BitVec 8)) (view : SpanView) :
+    ResultEquivalent Memory.Equivalent (CIL.Safety.storeHolder m home shape bytes view)
+      (CIL.Safety.storeHolder n home shape bytes view) := by
+  unfold CIL.Safety.storeHolder checkedAt
+  split
+  · exact .error _
+  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+  intro left right related
+  simp only [related.add]
+  apply ResultEquivalent.bind_same
+  intro field
+  exact related.storeSpanSlot field view
+#print axioms Memory.Equivalent.storeHolder
+
 theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
     (slot : LocalSlot) :
     CIL.Safety.loadLocal m slot = CIL.Safety.loadLocal n slot := by
@@ -89,7 +154,8 @@ theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
   | object value => cases value <;> simp only [CIL.Safety.loadLocal, same.formObject]
   | root value => cases value <;> simp only [CIL.Safety.loadLocal, same.formValue]
   | readOnlyRoot value => simp only [CIL.Safety.loadLocal, same.formValue]
-  | bytes kind reference => simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot]
+  | bytes kind reference =>
+    simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot, same.loadHolder]
   | opaque128 value => cases value <;> rfl
   | span width writable value =>
     cases value <;> simp only [CIL.Safety.loadLocal, same.spanValidate]
@@ -136,7 +202,8 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     | reference _ => exact .error _
     | span _ _ => exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
-    | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _ => exact .error _
+    | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
+    | holder .. | spanField .. => exact .error _
   | root root | readOnlyRoot root =>
     cases value with
     | reference reference | readOnlyReference reference =>
@@ -147,7 +214,8 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
       exact .ok ⟨rfl, same⟩
     | scalar scalar => cases scalar <;> exact .error _
     | span reference length => exact .error _
-    | typeHandle _ | runtimeType _ | bufferSpan _ | array _ | methodPointer _ | methodTable _ | object _ | spanHome _ =>
+    | typeHandle _ | runtimeType _ | bufferSpan _ | array _ | methodPointer _ | methodTable _
+    | object _ | spanHome _ | holder .. | spanField .. =>
       exact .error _
   | bytes kind reference =>
     cases value with
@@ -170,8 +238,20 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
            exact .ok ⟨rfl, related⟩)
     | reference reference => exact .error _
     | span reference length => exact .error _
+    | holder bytes view =>
+      cases kind
+      case holder shape =>
+        simp only [CIL.Safety.storeLocal, Value.hasUnspecified, Bool.false_and,
+          Bool.false_eq_true, ↓reduceIte]
+        apply ResultEquivalent.bind (same.storeHolder reference shape bytes view)
+        intro left right related
+        exact .ok ⟨rfl, related⟩
+      all_goals simp only [CIL.Safety.storeLocal, Value.hasUnspecified, Bool.false_and,
+        Bool.false_eq_true, ↓reduceIte]
+      all_goals exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
-    | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _ => exact .error _
+    | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
+    | spanField .. => exact .error _
   | span width writable stored =>
     cases value
     case scalar scalar => cases scalar <;> exact .error _

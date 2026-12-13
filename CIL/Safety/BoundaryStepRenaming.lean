@@ -23,6 +23,7 @@ theorem Memory.Renamed.calliStep {indices : LocalIndexMap} {mapping : Allocation
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (formed : source.WellFormed)
     (signature : CIL.ManagedSignature) (tail : Bool) (link : Option CIL.Link) (stack : List Value)
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (observable : SuccessOrThrow (calliStep signature tail link sourceFrame stack source)) :
@@ -43,7 +44,7 @@ theorem Memory.Renamed.calliStep {indices : LocalIndexMap} {mapping : Allocation
     | exact .ok (.tailCall related)
     | (simp only [Bool.false_eq_true, Bool.true_eq, ite_false, ite_true] at observable ⊢)
     | contradiction
-    | (apply (frames.callArguments related _ (by
+    | (apply (frames.callArguments related formed _ (by
         intro value member
         exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))).bind
        intro first second same
@@ -213,7 +214,8 @@ private theorem Memory.Renamed.stepTypeTest {indices : LocalIndexMap}
       | .scalar _ :: _, _ | .methodPointer _ :: _, _ | .methodTable _ :: _, _
       | .reference _ :: _, _ | .readOnlyReference _ :: _, _ | .span .. :: _, _
       | .typeHandle _ :: _, _ | .runtimeType _ :: _, _
-      | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ =>
+      | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _
+      | .holder .. :: _, _ | .spanField .. :: _, _ =>
         dsimp only [pureArity, CIL.Safety.instruction]
         simp only [indices.unspecifiedOperands mapping]
         split <;> exact .error _)
@@ -316,7 +318,8 @@ theorem memory_stepRenamed (operation : CIL.MemoryOp) :
   · simp only [observed, ite_true]
     exact .error _
   simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
-  apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindWithSuccess
+  apply (frames.viewOperands related formed (viewOperandCount operation) stack
+    bounds).bindWithSuccess
   intro viewed otherViewed sourceViewed operandsRelated
   obtain ⟨rfl, viewedBounds⟩ := operandsRelated
   apply (related.memoryInstructionResult operation formed viewed viewedBounds
@@ -745,7 +748,7 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
       · simp only [short, ite_true]
         exact .error _
       · simp only [short, ite_false]
-        have checks := frames.callArguments related (stack.take argc).reverse (by
+        have checks := frames.callArguments related formed (stack.take argc).reverse (by
           intro value member
           exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))
         cases checked :
@@ -772,7 +775,8 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
           | .object .null :: _ => exact .error _
           | .scalar _ :: _ | .methodPointer _ :: _ | .methodTable _ :: _ | .reference _ :: _
           | .readOnlyReference _ :: _ | .span .. :: _ | .bufferSpan _ :: _ | .array _ :: _
-          | .typeHandle _ :: _ | .runtimeType _ :: _ | .spanHome _ :: _ =>
+          | .typeHandle _ :: _ | .runtimeType _ :: _ | .spanHome _ :: _ | .holder .. :: _
+          | .spanField .. :: _ =>
             exact .error _
     case virtual targets =>
       try dsimp only
@@ -780,7 +784,7 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
       · simp only [short, ite_true]
         exact .error _
       · simp only [short, ite_false]
-        have checks := frames.callArguments related (stack.take argc).reverse (by
+        have checks := frames.callArguments related formed (stack.take argc).reverse (by
           intro value member
           exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))
         cases checked :
@@ -813,7 +817,8 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
           | .scalar _ :: _, _ | .methodPointer _ :: _, _ | .methodTable _ :: _, _
           | .reference _ :: _, _ | .readOnlyReference _ :: _, _ | .span .. :: _, _
           | .typeHandle _ :: _, _ | .runtimeType _ :: _, _
-          | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ =>
+          | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _
+          | .holder .. :: _, _ | .spanField .. :: _, _ =>
             exact .error _
 #print axioms Memory.Renamed.stepCallvirt
 
@@ -867,7 +872,7 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
     · simp only [tail, ite_true]
       split
       · exact .error _
-      · apply (frames.callArguments related _ (by
+      · apply (frames.callArguments related formed _ (by
           intro value member
           exact bounds value (List.mem_reverse.mp member))).bind
         intro first second same
@@ -878,7 +883,7 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
       · simp only [short, ite_true]
         exact .error _
       · simp only [short, ite_false]
-        apply (frames.callArguments related _ (by
+        apply (frames.callArguments related formed _ (by
           intro value member
           exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))).bind
         intro first second same
@@ -1011,7 +1016,7 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
       exact .error (.unsupported "Instruction observes unspecified vector bits")
     · simp only [guarded, Bool.false_eq_true, ite_false] at observable ⊢
       rw [metadata.linkAt pc]
-      exact related.calliStep frames signature tail _ stack bounds observable
+      exact related.calliStep frames formed signature tail _ stack bounds observable
   by_cases casting : ∃ type, operation = .castclass type
   · rcases casting with ⟨type, rfl⟩
     exact related.stepTypeTest frames sourceBody targetBody _ type true (.inl ⟨rfl, rfl⟩) pc
@@ -1052,15 +1057,15 @@ theorem Memory.Renamed.stepBoundary {indices : LocalIndexMap} {mapping : Allocat
          | (apply (related.checkedStack _ (by assumption)).bind
             intro first second same
             subst second)
-         | (apply (frames.callArguments related _ (by assumption)).bind
+         | (apply (frames.callArguments related formed _ (by assumption)).bind
             intro first second same
             subst second)
-         | (apply (frames.callArguments related _ (by
+         | (apply (frames.callArguments related formed _ (by
               intro value member
               exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))).bind
             intro first second same
             subst second)
-         | (apply (frames.callArguments related _ (by
+         | (apply (frames.callArguments related formed _ (by
               intro value member
               exact bounds value (List.mem_reverse.mp member))).bind
             intro first second same

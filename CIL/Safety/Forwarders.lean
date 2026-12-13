@@ -618,6 +618,7 @@ structure ForwardsOutReturn (body calleeBody : CIL.Method) (loads : List Nat)
   notPointer : ∀ signature, kind ≠ .methodPointer signature
   notTable : ∀ signature, kind ≠ .methodTable signature
   notObject : kind ≠ .object
+  notHolder : ∀ shape, kind ≠ .holder shape
   fits : InitializerFits kind initial
   opaqueVectorLocals : body.opaqueVectorLocals = []
   parameterHomes : body.parameterHomes = []
@@ -792,6 +793,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
       .ok (.next (loads.length + 1 + 1 + 1) [.scalar (localScalar kind bytes)] frame final) := by
     have loadedLocal := loadLocal_of_read_numeric readHome forwards.numeric forwards.notSpan
       forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
+      forwards.notHolder
     simp only [step, observerCount, unspecifiedOperands, List.take_zero, List.any_nil,
       Bool.false_eq_true, ↓reduceIte, frame, List.getElem?_cons_zero, loadedLocal,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
@@ -810,6 +812,7 @@ theorem MethodContract.Holds.forward_out_return {Outer Inner Output : Type}
     | methodPointer signature => exact (forwards.notPointer signature rfl).elim
     | methodTable signature => exact (forwards.notTable signature rfl).elim
     | object => exact (forwards.notObject rfl).elim
+    | holder shape => exact (forwards.notHolder shape rfl).elim
     | _ => rfl
   have scalarChecked : ∀ m, [Value.scalar (localScalar kind bytes)].mapM (checkedValue m) =
       .ok [.scalar (localScalar kind bytes)] := by

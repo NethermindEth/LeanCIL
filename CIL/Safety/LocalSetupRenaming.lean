@@ -73,7 +73,8 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
     · simp [makeLocal, widthOK, AllocationRenaming.localSlot]
     · intro view member; cases member
     · intro identity member; cases member
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨sourceAfter, targetAfter, sourceHome, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.allocate, .bytes slotKind ⟨source.nextIdentity, 0⟩, [source.nextIdentity],
       sourceAfter, targetAfter, mapping.allocate_extends, ?_, ?_, homes, freshBound, ?_⟩
@@ -151,7 +152,8 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     all_goals simp [CIL.Safety.makeLocal, widthOK, AllocationRenaming.localSlot,
       AllocationRenaming.managedReference, AllocationRenaming.spanView,
       LocalSlot.Below, ManagedReference.Below]
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨sourceHome, targetHome, sourceAllocated, targetAllocated, homes⟩ := bytes _ bounded
     simp only [CIL.Safety.makeLocal, sourceAllocated, unmodeled, ite_false,
       Bind.bind, Except.bind] at made
@@ -222,7 +224,8 @@ theorem Memory.Renamed.skipLocalUnmodeled {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable none, [], target, .refl mapping, ?_, related, ?_⟩
     · simp [makeLocal, spanWidth width writable rfl]
     · intro identity member; cases member
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨targetAfter, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.skipTarget, .bytes slotKind ⟨target.nextIdentity, 0⟩,
       [target.nextIdentity], targetAfter, mapping.skipTarget_extends, ?_, homes, ?_⟩
@@ -316,7 +319,8 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable (some ⟨.null, 0, width, writable⟩), [], target,
       .refl mapping, ?_, related, ?_⟩
     all_goals simp_all [makeLocal]
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨home, allocated, homes⟩ := related.skipHome targetFormed activation
       (localWidth retainedKind) (localAlignment retainedKind) bounded (localAlignment_pos _)
     obtain ⟨number, encoded⟩ := initializer_numeric_number fits (by simp)

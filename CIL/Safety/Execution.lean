@@ -122,8 +122,11 @@ def checkedValue (m : Memory) : Value → ExecutionResult Value
     let _ ← formValue m r
     return .span r length
   | .scalar value => if numericValue value then .ok (.scalar value) else .error .invalidState
+  | .holder bytes view => do
+    let _ ← checkedAt view.reference 0 (view.validate m)
+    return .holder bytes view
   -- A home names a slot of one frame, so no value that crosses a frame boundary is one.
-  | .spanHome _ => .error .invalidState
+  | .spanHome _ | .spanField .. => .error .invalidState
 
 /-- What a call passes for `value`: for a span home, the view its slot of `frame` holds when the
     call runs; every other value unchanged. A home whose slot holds no view faults. -/
@@ -131,6 +134,9 @@ def spanView (frame : Frame) (memory : Memory) : Value → ExecutionResult Value
   | .spanHome index => match frame.locals[index]? with
     | some (.span width writable view) => loadLocal memory (.span width writable view)
     | _ => .error .invalidState
+  | .spanField field width writable => do
+    return .bufferSpan (← loadSpanSlot memory field width writable)
+  | .holder bytes view => pure (.holder bytes view)
   | .typeHandle type => pure (.typeHandle type)
   | .runtimeType type => pure (.runtimeType type)
   | .scalar value => pure (.scalar value)
@@ -579,15 +585,29 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .span offset width writable => storeSpanField offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
+/-- `ldflda` of a span field at byte `offset` through a reference to its struct: the field's
+    address, which a call reads as the view the field then holds. A read-only receiver gives the
+    same address, since nothing writes the field through it. -/
+def spanFieldAddress (offset width : Nat) (writable : Bool) (stack : List Value) (m : Memory) :
+    ExecutionResult (Memory × List Value) :=
+  match stack with
+  | .reference (.address r) :: rest | .readOnlyReference (.address r) :: rest => do
+    let field ← checkedAt (.address r) 0 (add m r 1 (BitVec.ofNat 64 offset))
+    return (m, .spanField field width writable :: rest)
+  | .reference .null :: _ | .readOnlyReference .null :: _ =>
+    .error (.memory .nullDereference .null 0)
+  | _ => .error (.unsupported "Not a memory instruction")
+
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
-    offset, read-only through a read-only reference. A class field's address is never formed; the
-    extractor refuses one at admission, so only a hand-written body steps one. -/
+    offset, read-only through a read-only reference, or a span field's address. A class field's
+    address is never formed; the extractor refuses one at admission, so only a hand-written body
+    steps one. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
-  | .span .. => .error (.unsupported "Span field address")
+  | .span offset width writable => spanFieldAddress offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `localloc` of the byte count alone on the stack: fresh storage owned by `frame`, zeroed when
@@ -628,19 +648,25 @@ def initializeSpanHome (pc : Nat) (frame : Frame) (stack : List Value) (memory :
     return .next (pc + 1) rest { frame with locals := frame.locals.set index slot } memory
   | _ => .error (.unsupported "Initialization width")
 
-/-- `newobj` of a value type: a zeroed temporary of `size` bytes owned by `frame`, passed by
-    address to `callee` ahead of the `argc` arguments on the stack; the driver pushes the
-    temporary's value once the constructor returns. -/
-def constructAggregate (callee argc : Nat) (size : Fin (2^64)) (frame : Frame)
+/-- The zero value of a value-type temporary of `kind`: zero bytes, and for a span holder the
+    empty view in its span field. -/
+def zeroTemporary : CIL.LocalKind → Value
+  | .holder shape =>
+    .holder (List.replicate shape.size.val 0) ⟨.null, 0, shape.width, shape.writable⟩
+  | kind => .scalar (.aggregate (List.replicate (localWidth kind) 0))
+
+/-- `newobj` of a value type: a zeroed temporary of `kind` owned by `frame`, passed by address
+    to `callee` ahead of the `argc` arguments on the stack; the driver pushes the temporary's
+    value once the constructor returns. -/
+def constructAggregate (callee argc : Nat) (kind : CIL.LocalKind) (frame : Frame)
     (stack : List Value) (m : Memory) : ExecutionResult FrameAction := do
-  if size = 0 || stack.length < argc then .error .invalidState else
+  if localWidth kind = 0 || stack.length < argc then .error .invalidState else
     let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)
-    let (temporary, memory) ← allocateHome m frame.activation size
-    let (_, memory) ← storeLocal memory (.bytes (.aggregate size) temporary)
-      (.scalar (.aggregate (List.replicate size 0)))
+    let (temporary, memory) ← allocateHome m frame.activation (localWidth kind)
+    let (_, memory) ← storeLocal memory (.bytes kind temporary) (zeroTemporary kind)
     let frame := { frame with owned := temporary.allocation :: frame.owned }
     return .construct callee (.reference (.address temporary) :: arguments)
-      (stack.drop argc) frame temporary (.aggregate size) memory
+      (stack.drop argc) frame temporary kind memory
 
 /-- `newobj` of a class: a fresh zeroed instance of `type` with `size` bytes of fields, passed
     to `constructor` as its receiver ahead of the `argc` arguments on the stack, and left on the
@@ -660,7 +686,8 @@ def newobjStep (link : Option CIL.Link) (method : CIL.Extraction.MethodRef)
   let argc := method.parameters.length
   let owner := method.owner
   match link with
-  | some (.aggregate callee size) => constructAggregate callee argc size frame stack m
+  | some (.aggregate callee size) => constructAggregate callee argc (.aggregate size) frame stack m
+  | some (.holder callee shape) => constructAggregate callee argc (.holder shape) frame stack m
   | some (.object constructor bases size) =>
     constructObject constructor argc ⟨owner, bases⟩ size frame stack m
   | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj method) body pc

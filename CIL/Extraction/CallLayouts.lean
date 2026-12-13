@@ -26,6 +26,7 @@ def CallLayouts.storage (environment : CallLayouts) : TypeExpr → Option Storag
 def CallLayouts.valueShape (environment : CallLayouts) : TypeExpr → ValueShape :=
   valueShapeAt environment.layouts environment.storage
     (fun index => (environment.rawLayouts[index]?).any (·.spanFields))
+    (spanHolderAt environment.rawLayouts environment.layouts)
 
 /-- Indexed storage reads give the same result as reads from the declared metadata list. -/
 theorem CallLayouts.storage_eq (environment : CallLayouts) :

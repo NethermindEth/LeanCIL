@@ -928,6 +928,74 @@ theorem Memory.Renamed.storeSpanSlot {mapping : AllocationRenaming}
   exact .ok (writtenRelated.setSlot field bound view.reference)
 #print axioms Memory.Renamed.storeSpanSlot
 
+/-- Loading the mapped span holder keeps its bytes and yields the mapped view, or the same
+    fault. -/
+theorem Memory.Renamed.loadHolder {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (home : Reference) (bound : home.allocation < mapping.sourceLimit) (shape : CIL.SpanHolder)
+    (bytes : List (BitVec 8)) :
+    ResultRenamed mapping (fun left right => right = mapping.value left)
+      (CIL.Safety.loadHolder source home shape bytes)
+      (CIL.Safety.loadHolder target (mapping.reference home) shape bytes) := by
+  unfold CIL.Safety.loadHolder
+  apply (related.checkedAdd home bound 1 _ (.address home) 0).bindWithSuccess
+  intro field mappedField added same
+  subst same
+  have fieldBound : field.allocation < mapping.sourceLimit := by
+    rw [add_preserves_provenance _ _ _ _ _ (checkedAt_ok added)]
+    exact bound
+  apply (related.loadSpanSlot formed field fieldBound shape.width shape.writable).bind
+  intro view mappedView same
+  subst same
+  exact .ok rfl
+#print axioms Memory.Renamed.loadHolder
+
+/-- Storing a span holder into the mapped home with the mapped view relates the memories, or
+    faults alike. -/
+theorem Memory.Renamed.storeHolder {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (home : Reference)
+    (bound : home.allocation < mapping.sourceLimit) (shape : CIL.SpanHolder)
+    (bytes : List (BitVec 8)) (view : SpanView)
+    (viewBound : view.reference.Below mapping.sourceLimit) :
+    ResultRenamed mapping (Memory.Renamed mapping scopes)
+      (CIL.Safety.storeHolder source home shape bytes view)
+      (CIL.Safety.storeHolder target (mapping.reference home) shape bytes
+        (mapping.spanView view)) := by
+  have sameWidth : (mapping.spanView view).width = view.width := rfl
+  have sameWritable : (mapping.spanView view).writable = view.writable := rfl
+  unfold CIL.Safety.storeHolder
+  rw [sameWidth, sameWritable]
+  by_cases mismatch : (bytes.length != shape.size.val || view.width != shape.width ||
+    (shape.writable && !view.writable)) = true
+  all_goals simp only [mismatch, ite_true, ite_false]
+  · exact .error .invalidState
+  apply (related.checkedWrite home bound bytes 1 (.address home) shape.size.val).bind
+  intro written mappedWritten writtenRelated
+  apply (writtenRelated.checkedAdd home bound 1 _ (.address home) 0).bindWithSuccess
+  intro field mappedField added same
+  subst same
+  have fieldBound : field.allocation < mapping.sourceLimit := by
+    rw [add_preserves_provenance _ _ _ _ _ (checkedAt_ok added)]
+    exact bound
+  unfold CIL.Safety.storeSpanSlot
+  apply (writtenRelated.checkedAccess field fieldBound _ _ _ (.address field)
+    objectFieldSlot).bind
+  intro _ _ _
+  apply (writtenRelated.checkedAdd field fieldBound 1 _ (.address field) 0).bindWithSuccess
+  intro length mappedLength lengthAdded same
+  subst same
+  have lengthBound : length.allocation < mapping.sourceLimit := by
+    rw [add_preserves_provenance _ _ _ _ _ (checkedAt_ok lengthAdded)]
+    exact fieldBound
+  apply (writtenRelated.checkedWrite length lengthBound _ _ (.address length) 4).bind
+  intro lengthWritten mappedLengthWritten lengthRelated
+  apply (lengthRelated.checkedSpanValidate view viewBound 0).bind
+  intro _ _ _
+  exact .ok (lengthRelated.setSlot field fieldBound view.reference)
+#print axioms Memory.Renamed.storeHolder
+
 /-- Span field loads read the mapped field and leave the related memories as they were. -/
 theorem Memory.Renamed.loadSpanFieldResult {indices : LocalIndexMap}
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -1009,6 +1077,37 @@ theorem Memory.Renamed.storeSpanFieldResult {indices : LocalIndexMap}
     intro written mappedWritten writtenRelated
     exact .ok ⟨writtenRelated, rfl⟩
 #print axioms Memory.Renamed.storeSpanFieldResult
+
+/-- A span field's address is taken at the mapped field and pushed renamed. -/
+theorem Memory.Renamed.spanFieldAddressResult {indices : LocalIndexMap}
+    {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (offset width : Nat) (writable : Bool) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (spanFieldAddress offset width writable stack source)
+      (spanFieldAddress offset width writable (stack.map (indices.value mapping)) target) := by
+  unfold CIL.Safety.spanFieldAddress
+  rcases stack with _ | ⟨head, rest⟩
+  · exact .error _
+  have headBound := bounds _ (List.mem_cons_self ..)
+  cases head
+  all_goals try exact .error _
+  all_goals
+    rename_i reference
+    cases reference
+  all_goals try exact .error _
+  all_goals
+    rename_i receiver
+    have receiverBound : receiver.allocation < mapping.sourceLimit := headBound
+    simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference]
+    apply (related.checkedAdd receiver receiverBound 1 _ (.address receiver) 0).bindWithSuccess
+    intro field mappedField added same
+    subst same
+    exact .ok ⟨related, rfl⟩
+#print axioms Memory.Renamed.spanFieldAddressResult
 
 
 /-- Looking up a renamed literal table gives the renamed binding. -/

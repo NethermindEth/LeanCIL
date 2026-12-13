@@ -23,8 +23,9 @@ def Value.Below (limit : Nat) : Value → Prop
   | .typeHandle _ | .runtimeType _ | .scalar _ | .methodPointer _ | .methodTable _ | .spanHome _ => True
   | .reference address | .readOnlyReference address | .span address _ | .object address =>
     address.Below limit
-  | .bufferSpan view => view.reference.Below limit
+  | .bufferSpan view | .holder _ view => view.reference.Below limit
   | .array view => view.reference.Below limit
+  | .spanField field .. => field.allocation < limit
 
 namespace AllocationRenaming
 
@@ -50,6 +51,8 @@ def value (mapping : AllocationRenaming) : Value → Value
   | .bufferSpan view => .bufferSpan (mapping.spanView view)
   | .array view => .array (mapping.arrayView view)
   | .spanHome slot => .spanHome slot
+  | .holder bytes view => .holder bytes (mapping.spanView view)
+  | .spanField field width writable => .spanField (mapping.reference field) width writable
 
 /-- A bounded managed reference stays fixed when the allocation map extends. -/
 theorem Extends.managedReference {earlier later : AllocationRenaming}
@@ -70,6 +73,7 @@ theorem Extends.value {earlier later : AllocationRenaming} (extension : earlier.
   all_goals first
     | rfl
     | rw [extension.managedReference _ bound]
+    | rw [extension.reference _ bound]
 #print axioms Extends.value
 
 /-- The mapped reference lies below the target allocation watermark. -/
@@ -89,8 +93,9 @@ theorem value_below (mapping : AllocationRenaming) (value : Value)
   | typeHandle _ | runtimeType _ | scalar _ | methodPointer _ | methodTable _ | spanHome _ => trivial
   | reference reference | readOnlyReference reference | span reference _ | object reference =>
     exact mapping.managedReference_below reference bound
-  | bufferSpan view => exact mapping.managedReference_below view.reference bound
+  | bufferSpan view | holder _ view => exact mapping.managedReference_below view.reference bound
   | array view => exact mapping.managedReference_below view.reference bound
+  | spanField field _ _ => exact mapping.bounded field.allocation bound
 #print axioms value_below
 
 /-- A scalar result is exactly invariant under every allocation renaming. -/
@@ -110,7 +115,10 @@ theorem ManagedReference.Below.mono {earlier later : Nat} (ordered : earlier ≤
 /-- Prefix bounds remain true when subsequent execution allocates more identities. -/
 theorem Value.Below.mono {earlier later : Nat} (ordered : earlier ≤ later) (value : Value)
     (bounded : value.Below earlier) : value.Below later := by
-  cases value <;> first | trivial | exact ManagedReference.Below.mono ordered _ bounded
+  cases value <;> first
+    | trivial
+    | exact ManagedReference.Below.mono ordered _ bounded
+    | exact Nat.lt_of_lt_of_le bounded ordered
 #print axioms Value.Below.mono
 /-- Extending the allocation map leaves all already bounded evaluation-stack values unchanged. -/
 theorem AllocationRenaming.Extends.values {earlier later : AllocationRenaming}
@@ -126,6 +134,8 @@ theorem AllocationRenaming.Extends.values {earlier later : AllocationRenaming}
     and every other value is renamed as `mapping.value` renames it. -/
 def LocalIndexMap.value (indices : LocalIndexMap) (mapping : AllocationRenaming) : Value → Value
   | .spanHome slot => .spanHome (indices.index slot)
+  | .spanField field width writable => .spanField (mapping.reference field) width writable
+  | .holder bytes view => .holder bytes (mapping.spanView view)
   | .typeHandle type => .typeHandle type
   | .runtimeType type => .runtimeType type
   | .methodPointer pointer => .methodPointer pointer

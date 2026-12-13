@@ -318,7 +318,8 @@ theorem RunTrace.rename (transport : StepTransport)
         fun left right scope => childScopes left right (Or.inl scope)
       have temporaryLater : temporary.allocation < later.sourceLimit :=
         Nat.lt_of_lt_of_le temporaryBound middleExtension.source
-      have loads := returnedMemory.loadLocal (.bytes kind temporary) temporaryLater
+      have loads := returnedMemory.loadLocal returnedSourceReady (.bytes kind temporary)
+        temporaryLater
       rw [loaded] at loads
       obtain ⟨targetValue, targetLoaded, valueEqual⟩ := loads.success
       subst targetValue
@@ -814,7 +815,8 @@ theorem run_throw_rename (transport : StepTransport)
                   fun left right scope => childScopes left right (Or.inl scope)
                 have temporaryLater : temporary.allocation < later.sourceLimit :=
                   Nat.lt_of_lt_of_le temporaryBound middleExtension.source
-                have loads := returnedMemory.loadLocal (.bytes kind temporary) temporaryLater
+                have loads := returnedMemory.loadLocal returnedSourceReady
+                  (.bytes kind temporary) temporaryLater
                 rw [targetFinished]
                 simp only [List.isEmpty_nil, Bool.not_true,
                   Bool.false_eq_true, ite_false]

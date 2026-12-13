@@ -14,6 +14,8 @@ private def initialLocal : LocalKind → Value
   | .vector256 => .v256 0
   | .vector512 => .v512 0
   | .aggregate size => .aggregate (List.replicate size.val 0)
+  -- A holder's span field is a memory slot, which no initializer states; it starts unread.
+  | .holder _ => .unmodeled
 
 /-- The value a local of `kind` starts with: its zero when the body initializes locals. -/
 def _root_.CIL.LocalKind.initialValue (initLocals : Bool) (kind : LocalKind) : Value :=

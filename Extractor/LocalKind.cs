@@ -47,6 +47,16 @@ internal abstract record LocalKind
         internal override InitialValue Initial() => new(InitialKind.Aggregate, Size);
     }
 
+    /// <summary>A struct holding one span field directly, which moves with that field's view.</summary>
+    internal sealed record Holder(int Size, MetadataValidation.SpanHolder Field) : LocalKind
+    {
+        internal override string ToLean() =>
+            $".holder ⟨{Size}, {Field.Offset}, {Field.Width}, {LeanText.Bool(Field.Writable)}⟩";
+
+        // The span field is a memory slot, which no initializer states.
+        internal override InitialValue Initial() => InitialValue.Unmodeled;
+    }
+
     internal sealed record Narrow(Narrowing Narrowing) : LocalKind
     {
         internal override string ToLean() => $".narrow .{Narrowing.LeanName()}";

@@ -66,8 +66,12 @@ internal static class LeanEmitter
         if (Arrays.Of(type, architecture) is { } element) return new LocalKind.Array(element);
         if (Spans.Width(type, architecture) is { } width) return new LocalKind.Span(width, Spans.Writable(type));
         if (MetadataValidation.IsAggregate(type, module) || layouts?.IsImported(type) == true)
-            return new LocalKind.Aggregate(
-                layouts?.Size(type) ?? MetadataValidation.Layout(type, module, architecture));
+        {
+            var layout = layouts?.AggregateLayout(type)
+                ?? MetadataValidation.AggregateLayout(type, module, architecture);
+            return layout is { SpanFields: true, Holder: { } holder }
+                ? new LocalKind.Holder(layout.Size, holder) : new LocalKind.Aggregate(layout.Size);
+        }
         if (Narrow(type) is { } narrow) return new LocalKind.Narrow(narrow);
         return EnumTypes.Storage(type).FullName switch
         {

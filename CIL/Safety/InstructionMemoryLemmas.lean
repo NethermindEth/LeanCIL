@@ -45,7 +45,7 @@ def Value.Valid (m : Memory) : Value → Prop
   | .typeHandle _ | .runtimeType _ | .methodPointer _ | .methodTable _ | .object .null => True
   | .object (.address r) => formObject m (.address r) = .ok (.object (.address r))
   | .scalar value => numericValue value = true
-  | .bufferSpan view => view.validate m = .ok ()
+  | .bufferSpan view | .holder _ view => view.validate m = .ok ()
   | .array view => view.validate m = .ok ()
   | .readOnlyReference .null => True
   | .readOnlyReference (.address r) => form m r = .ok r
@@ -53,6 +53,8 @@ def Value.Valid (m : Memory) : Value → Prop
   | .reference (.address r) | .span (.address r) _ => form m r = .ok r
   -- A home names a frame slot and addresses no memory; a call checks the view it reads.
   | .spanHome _ => True
+  -- A span field's address is formed where it is taken; a call checks the view it reads.
+  | .spanField field .. => form m field = .ok field
 
 /-- Every value in the list is valid in `m`. -/
 def ValuesValid (m : Memory) (values : List Value) : Prop :=
@@ -336,7 +338,7 @@ theorem checkedValue_valid (m : Memory) (value result : Value)
     (h : checkedValue m value = .ok result) : result = value ∧ result.Valid m := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => cases h; exact ⟨rfl, trivial⟩
-  | spanHome _ => cases h
+  | spanHome _ | spanField .. => cases h
   | object r =>
     exact ⟨formObject_returns_input h, formObject_result_valid h⟩
   | scalar value =>
@@ -348,7 +350,7 @@ theorem checkedValue_valid (m : Memory) (value result : Value)
     · cases h
   | reference r =>
     exact ⟨formValue_returns_input _ _ _ h, formValue_result_valid _ _ _ h⟩
-  | bufferSpan view | array view =>
+  | bufferSpan view | array view | holder _ view =>
     cases formed : view.validate m <;>
       simp only [checkedValue, formed, checkedAt, Except.mapError, Bind.bind, Except.bind,
         Pure.pure, Except.pure] at h
@@ -380,13 +382,13 @@ theorem checkedValue_of_valid (m : Memory) (value : Value) (valid : value.Valid 
     (free : value.isHome = false) : checkedValue m value = .ok value := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => rfl
-  | spanHome _ => cases free
+  | spanHome _ | spanField .. => cases free
   | object r =>
     cases r with
     | null => rfl
     | address r => exact valid
   | scalar value => simp only [Value.Valid] at valid; simp [checkedValue, valid]
-  | bufferSpan view | array view =>
+  | bufferSpan view | array view | holder _ view =>
     simp only [Value.Valid] at valid
     simp [checkedValue, valid, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure]
@@ -412,8 +414,9 @@ theorem ValuesValid.preserve {m result : Memory} {values : List Value}
     cases r with
     | null => exact True.intro
     | address r => exact formObject_preserved hv hm ext
-  | bufferSpan view => exact view.validate_preserved hv hm ext
+  | bufferSpan view | holder _ view => exact view.validate_preserved hv hm ext
   | array view => exact view.validate_preserved hv hm ext
+  | spanField field _ _ => exact ext.preserves_reference hm field field hv
   | readOnlyReference r =>
     cases r with
     | null => exact True.intro
@@ -481,7 +484,7 @@ theorem checkedValues_of_valid_or_home {memory : Memory} :
     have restValid : ValuesValid memory rest :=
       fun other member => valid other (List.mem_cons_of_mem _ member)
     cases value with
-    | spanHome _ =>
+    | spanHome _ | spanField .. =>
       exact .inr (by simp [List.mapM_cons, checkedValue, Bind.bind, Except.bind])
     | _ =>
       have head := checkedValue_of_valid memory _ (valid _ (List.mem_cons_self ..)) rfl
@@ -544,7 +547,20 @@ theorem loadArraySlot_not_spanHome {memory : Memory} {field : Reference}
 
 #print axioms loadArraySlot_not_spanHome
 
-/-- A loaded local is a scalar, reference, view or callable, never a home. -/
+/-- A loaded span holder is a holder value, never a home. -/
+theorem loadHolder_not_spanHome {memory : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {result : Value}
+    (loaded : loadHolder memory home shape bytes = .ok result) :
+    result.isHome = false := by
+  unfold loadHolder at loaded
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+  repeat' first
+    | (cases loaded <;> rfl)
+    | split at loaded
+
+#print axioms loadHolder_not_spanHome
+
+/-- A loaded local is a scalar, reference, view, callable or holder, never a home. -/
 theorem loadLocal_not_spanHome {memory : Memory} {slot : LocalSlot} {result : Value}
     (loaded : loadLocal memory slot = .ok result) : result.isHome = false := by
   unfold loadLocal at loaded
@@ -554,6 +570,7 @@ theorem loadLocal_not_spanHome {memory : Memory} {slot : LocalSlot} {result : Va
       | (cases loaded <;> rfl)
       | exact formValue_not_spanHome loaded
       | exact formObject_not_spanHome loaded
+      | exact loadHolder_not_spanHome loaded
       | split at loaded
 
 #print axioms loadLocal_not_spanHome
@@ -567,6 +584,12 @@ theorem spanView_not_spanHome {frame : Frame} {memory : Memory} {value result : 
     split at viewed
     · exact loadLocal_not_spanHome viewed
     · cases viewed
+  | spanField field width writable =>
+    simp only [spanView, Bind.bind, Except.bind, Pure.pure, Except.pure] at viewed
+    split at viewed
+    · cases viewed
+    · cases viewed
+      rfl
   | _ =>
     simp only [spanView, Pure.pure, Except.pure, Except.ok.injEq] at viewed
     subst viewed
@@ -898,6 +921,7 @@ macro "instruction_contract_close" : tactic => `(tactic| (
             | apply formValue_readOnly_valid; assumption
             | apply loadSlot_valid; assumption
             | apply loadArraySlot_valid; assumption
+            | apply loadHolder_valid; assumption
             | split <;> first
                 | apply formValue_result_valid; assumption
                 | apply formValue_readOnly_valid; assumption
@@ -1551,6 +1575,19 @@ theorem structFieldAddress_contract (offset : Nat) (stack values : List Value) (
     | split at h
 #print axioms structFieldAddress_contract
 
+/-- A span field's address preserves memory and is a reference formed where it was taken. -/
+theorem spanFieldAddress_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (m result : Memory)
+    (h : spanFieldAddress offset width writable stack m = .ok (result, values)) :
+    InstructionContract m result stack values := by
+  unfold spanFieldAddress at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  repeat' first
+    | solve | cases h; instruction_contract_close
+    | cases h
+    | split at h
+#print axioms spanFieldAddress_contract
+
 /-- Scalar, aggregate and vector transfers preserve memory authority and the validity of stack values. -/
 theorem transferValues_contract (kind : CIL.TransferKind) (store : Bool) (stack values : List Value)
     (m result : Memory) (h : transferValues kind store stack m = .ok (result, values)) :
@@ -1624,6 +1661,57 @@ theorem storeSpanSlot_effect {memory result : Memory} {field : Reference} {view 
     | cases stored
     | split at stored
 #print axioms storeSpanSlot_effect
+
+/-- A span holder load yields a holder whose view is validated in the memory it reads. -/
+theorem loadHolder_valid {memory : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {result : Value}
+    (loaded : loadHolder memory home shape bytes = .ok result) : result.Valid memory := by
+  unfold loadHolder at loaded
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+  repeat' first
+    | solve | cases loaded; exact loadSpanSlot_valid (by assumption)
+    | cases loaded
+    | split at loaded
+#print axioms loadHolder_valid
+
+/-- A span holder store writes the holder's bytes at `home`, then the view's length beside a
+    field inside the same allocation, then sets that field's slot to a reference the view
+    validates. -/
+theorem storeHolder_cases {memory result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder memory home shape bytes view = .ok result) :
+    ∃ written lengthWritten field length,
+      write memory home bytes 1 = .ok written ∧
+      write written length (numberBytes view.length 4) ordinaryAccessAlignment =
+        .ok lengthWritten ∧
+      view.validate lengthWritten = .ok () ∧ field.allocation = home.allocation ∧
+      length.allocation = field.allocation ∧
+      result = setSlot lengthWritten field view.reference := by
+  unfold storeHolder storeSpanSlot at stored
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at stored
+  repeat' first
+    | solve
+      | cases stored
+        exact ⟨_, _, _, _, checkedAt_ok (by assumption), checkedAt_ok (by assumption),
+          checkedAt_ok (by assumption),
+          add_preserves_provenance _ _ _ _ _ (checkedAt_ok (by assumption)),
+          add_preserves_provenance _ _ _ _ _ (checkedAt_ok (by assumption)), rfl⟩
+    | cases stored
+    | split at stored
+#print axioms storeHolder_cases
+
+/-- A span holder store writes its bytes, then stores its view as a span field store does. -/
+theorem storeHolder_effect {memory result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder memory home shape bytes view = .ok result) :
+    InstructionEffect memory result := by
+  unfold storeHolder at stored
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at stored
+  repeat' first
+    | solve | exact .trans (.write (checkedAt_ok (by assumption))) (storeSpanSlot_effect stored)
+    | cases stored
+    | split at stored
+#print axioms storeHolder_effect
 
 /-- Reading a span field leaves memory unchanged and pushes a validated view. -/
 theorem loadSpanField_contract (offset width : Nat) (writable : Bool) (stack values : List Value)

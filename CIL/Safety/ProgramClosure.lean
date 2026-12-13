@@ -33,6 +33,7 @@ theorem Link.relocate_of_fixes {f : Nat → Nat} {link : Link}
   | address method => rfl
   | direct method => simp_all [Link.relocate, Link.callees]
   | aggregate constructor size => simp_all [Link.relocate, Link.callees]
+  | holder constructor shape => simp_all [Link.relocate, Link.callees]
   | object constructor bases size => simp_all [Link.relocate, Link.callees]
   | virtual targets =>
     simp only [Link.callees, List.mem_map] at fixes

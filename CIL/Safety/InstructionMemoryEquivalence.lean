@@ -11,11 +11,6 @@ A proof may therefore swap memory for an equivalent one before stepping an instr
 
 namespace CIL.Safety
 
-theorem Memory.Equivalent.loadValue {m n : Memory} (same : m.Equivalent n)
-    (reference : ManagedReference) (width : Nat) (signed : Bool) :
-    loadValue m reference width signed = loadValue n reference width signed := by
-  simp only [CIL.Safety.loadValue, same.dereference, same.loadSnapshot]
-
 theorem Memory.Equivalent.storeValue {m n : Memory} (same : m.Equivalent n)
     (reference : ManagedReference) (value : CIL.Value) :
     ResultEquivalent Memory.Equivalent (storeValue m reference value)
@@ -186,15 +181,6 @@ theorem Memory.Equivalent.storableIn {m n : Memory} (same : m.Equivalent n)
     CIL.Safety.storableIn m element value = CIL.Safety.storableIn n element value := by
   cases value <;> simp only [CIL.Safety.storableIn, liveAllocation, same.allocations]
 #print axioms Memory.Equivalent.storableIn
-
-/-- Equivalent memories hold the same field references and stay equivalent after one changes. -/
-theorem Memory.Equivalent.setSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
-    (value : ManagedReference) :
-    (CIL.Safety.setSlot m field value).Equivalent (CIL.Safety.setSlot n field value) :=
-  ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
-    same.stackLimit, same.heapBudget, by simp only [CIL.Safety.setSlot, same.slots], same.literals,
-    same.pools⟩
-#print axioms Memory.Equivalent.setSlot
 
 /-- A field reference load reads the slot, authority and metadata equivalent memories share. -/
 theorem Memory.Equivalent.loadSlot {m n : Memory} (same : m.Equivalent n) (field : Reference) :
@@ -660,34 +646,6 @@ theorem Memory.Equivalent.storeAggregateField {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.storeAggregateField
 
-/-- Equivalent memories hold the same span field view. -/
-theorem Memory.Equivalent.loadSpanSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
-    (width : Nat) (writable : Bool) :
-    CIL.Safety.loadSpanSlot m field width writable =
-      CIL.Safety.loadSpanSlot n field width writable := by
-  simp only [CIL.Safety.loadSpanSlot, same.access, same.add, same.loadValue, same.slots,
-    same.spanValidate]
-#print axioms Memory.Equivalent.loadSpanSlot
-
-/-- A span field store makes the same checks and changes in equivalent memories. -/
-theorem Memory.Equivalent.storeSpanSlot {m n : Memory} (same : m.Equivalent n)
-    (field : Reference) (view : SpanView) :
-    ResultEquivalent Memory.Equivalent (CIL.Safety.storeSpanSlot m field view)
-      (CIL.Safety.storeSpanSlot n field view) := by
-  unfold CIL.Safety.storeSpanSlot
-  simp only [same.access, same.add]
-  apply ResultEquivalent.bind_same
-  intro
-  apply ResultEquivalent.bind_same
-  intro length
-  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
-  intro left right related
-  rw [related.spanValidate]
-  apply ResultEquivalent.bind_same
-  intro
-  exact .ok (related.setSlot field view.reference)
-#print axioms Memory.Equivalent.storeSpanSlot
-
 /-- Equivalent memories read the same span field. -/
 theorem Memory.Equivalent.loadSpanField {m n : Memory} (same : m.Equivalent n)
     (offset width : Nat) (writable : Bool) (stack : List Value) :
@@ -825,7 +783,7 @@ theorem Memory.Equivalent.transferObject {m n : Memory} (same : m.Equivalent n)
     ResultEquivalent MemoryFirstEquivalent (transferObject shape store stack m)
       (transferObject shape store stack n) := by
   unfold CIL.Safety.transferObject
-  split <;> try simp only [same.read]
+  split <;> try simp only [same.read, same.loadHolder]
   all_goals repeat first
     | exact same.memoryInstruction _ _
     | exact same.observedTransfer _ _ _

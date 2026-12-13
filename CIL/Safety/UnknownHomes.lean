@@ -373,7 +373,8 @@ theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.
     · refine ⟨.span width writable (some ⟨.null, 0, width, writable⟩), [], memory, ?_,
         Or.inr (by intro _ _ h; cases h), MemoryBelow.refl _ _, wellFormed⟩
       simp [makeLocal, pos, bound]
-  | narrow _ | aggregate _ | byte | word32 | word64 | vector128 | vector256 | vector512 =>
+  | narrow _ | aggregate _ | byte | word32 | word64 | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨slot, owned, result, made⟩ := makeLocal_succeeds memory activation _ initial
       wellFormed fits
     have formed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made

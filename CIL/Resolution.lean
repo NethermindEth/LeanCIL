@@ -774,6 +774,8 @@ inductive ValueShape where
   /-- A span. The address a load reads it through is the view an `in` argument passed; a local's
       home names a slot instead, which the load refuses. -/
   | span
+  /-- A struct holding one span field directly, which moves with its bytes and the field's view. -/
+  | holder (shape : SpanHolder)
   /-- A type outside the checked layouts and primitives; an access faults with `reason`. -/
   | unsupported (reason : String)
   deriving DecidableEq, Repr
@@ -816,14 +818,18 @@ private def nativeLayoutAt? (rows : Array α) (index : Nat) : Option α := rows[
     none. -/
 def valueShapeAt (layouts : Array Extraction.ComputedLayout)
     (storage : Extraction.TypeExpr → Option Extraction.StorageType)
-    (spanFields : Nat → Bool) (type : Extraction.TypeExpr) : ValueShape :=
+    (spanFields : Nat → Bool) (holder : Nat → Option SpanHolder) (type : Extraction.TypeExpr) :
+    ValueShape :=
   if Extraction.spanLocal type then .span else
   match Extraction.integerVectorWidth type with
   | some width => .vector width
   | none => match storage type with
     | some (.field (.aggregate index)) => match layoutAt? layouts index with
       | some layout =>
-        if spanFields index then .unsupported spanFieldsTransfer else .aggregate layout.layout.size
+        if spanFields index then match holder index with
+          | some shape => .holder shape
+          | none => .unsupported spanFieldsTransfer
+        else .aggregate layout.layout.size
       | none => .unsupported "Value type outside the checked layouts"
     | some (.field kind) => match Extraction.primitiveFieldWidth kind with
       | some width => .primitive width (Extraction.signedField kind)
@@ -837,7 +843,8 @@ def valueShapeAt (layouts : Array Extraction.ComputedLayout)
 def LayoutEnvironment.valueShape (environment : LayoutEnvironment)
     (type : Extraction.TypeExpr) : ValueShape :=
   valueShapeAt environment.layouts (Extraction.typeStorage environment.rawLayouts)
-    (fun index => (environment.rawLayouts[index]?).any (·.spanFields)) type
+    (fun index => (environment.rawLayouts[index]?).any (·.spanFields))
+    (Extraction.spanHolderAt environment.rawLayouts environment.layouts) type
 
 /-- The bytes a value of the shape occupies; `none` for a span and an unsupported type. -/
 def ValueShape.size? : ValueShape → Option Nat

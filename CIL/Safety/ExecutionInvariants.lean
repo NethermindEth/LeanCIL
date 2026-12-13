@@ -137,6 +137,7 @@ theorem loadLocal_result_valid (m : Memory) (slot : LocalSlot) (value : Value)
       | solve | apply formValue_readOnly_valid; assumption
       | solve | exact formObject_result_valid (by assumption)
       | solve | exact checkedAt_ok (by assumption)
+      | solve | exact loadHolder_valid h
       | cases h
       | split at h
 
@@ -254,6 +255,11 @@ theorem callArgument_hasUnspecified {frame : Frame} {m : Memory} {value result :
          · simp only [loadLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at viewed
            repeat' (first | (cases viewed; rfl) | contradiction | split at viewed)
          · cases viewed)
+      | (simp only [Bind.bind, Except.bind] at viewed
+         split at viewed
+         · cases viewed
+         · cases viewed
+           rfl)
 
 #print axioms callArgument_hasUnspecified
 
@@ -286,6 +292,12 @@ theorem spanView_valid {frame : Frame} {m : Memory} {value result : Value}
     split at h
     · exact loadLocal_result_valid _ _ _ h
     · cases h
+  | spanField field width writable =>
+    simp only [spanView, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    split at h
+    · cases h
+    · cases h
+      exact loadSpanSlot_valid (by assumption)
   | _ => cases h; exact valid
 
 #print axioms spanView_valid
@@ -587,7 +599,7 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · cases executed
-  · cases executed
+  · exact spanFieldAddress_contract _ _ _ _ _ _ _ executed
   · cases executed
 #print axioms fieldReference_contract
 

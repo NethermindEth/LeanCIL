@@ -684,20 +684,36 @@ offset, beside the bytes, and its `int32` length in the four bytes after the slo
 `ldfld` reaches the field through a reference to the struct, a read-only one included, and
 revalidates the stored view against current memory, so a view over expired storage faults instead
 of escaping its lifetime. `stfld` needs a writable reference and a valid view of the field's
-element width, writable when the field is a `Span<T>`. `ldflda` of a span field is unsupported,
-so a method reads the span by copying the field to a local first; the admission report names the
-field at each `ldflda`, such as the receiver of an indexer call on the field.
+element width, writable when the field is a `Span<T>`. `ldflda` of a span field pushes the
+field's address (`Value.spanField`), not a view: a call reads it as the view the field holds when
+the call runs, through the same revalidating load, so it observes stores made since the address
+was taken. A field address names one struct's storage, so it never crosses a frame by value and
+no instruction other than a call reads it.
 
 A struct records whether it holds a span field directly or through a nested struct
 (`RawLayout.spanFields`), and the layout check refuses a misstatement, a span field in a struct
-that is not byref-like, explicit layout and packing below eight bytes. Such a struct moves only
-by address, because a byte copy would drop the references its slots keep: its value shape and
-the shape of a nested field of its type are unsupported, which refuses `ldobj`, `stobj`,
-`initobj`, `cpobj`, `sizeof` and nested `ldfld`/`stfld`/`ldflda`; the layout uses refuse a
-construction that pushes one, a parameter homed by value and a local the method loads or stores
-whole; `Unsafe.As` and `Unsafe.AsRef` refuse it, and `IsReferenceOrContainsReferences` is not
-answered `false` for it. The model's byte offsets inside such a struct are internal: no admitted
-operation reads its slot bytes as data.
+that is not byref-like, explicit layout and packing below eight bytes. A byte copy alone would
+drop the references its slots keep, so such a struct moves whole only as a span holder: a struct
+holding exactly one span field directly and no struct field that holds one
+(`spanHolderAt`). A holder value (`Value.holder`) carries all of the struct's bytes and the view
+its span field holds, so the pair travels together: `ldloc` reads the bytes and loads the field's
+view from its slot, revalidating it, and `stloc` writes the bytes and then stores the view
+through the same checks as `stfld`, so a view that does not fit its storage, of another element
+width, or read-only for a `Span<T>` field faults rather than entering the slot. `ldobj` through
+a reference reads a holder the same way, and a construction under a `.holder` link builds a
+zeroed holder whose field holds the empty view. A holder local's kind and a holder construction's
+link state the holder's size, field offset, element width and writability, and the layout uses
+refuse any shape `spanHolderAt` does not compute for the type. The bytes of the span field itself
+carry no reference: only the view names elements, so a moved holder reaches exactly the elements
+its source did, under the bounds and lifetime checks every span access makes.
+
+Any other struct holding a span field moves only by address: its value shape and the shape of a
+nested field of its type are unsupported, which refuses `ldobj`, `stobj`, `initobj`, `cpobj`,
+`sizeof` and nested `ldfld`/`stfld`/`ldflda`; the layout uses refuse a construction that pushes
+one and a local the method loads or stores whole. No struct holding a span field is homed as a
+parameter by value or stored with `stobj`; `Unsafe.As` and `Unsafe.AsRef` refuse it, and
+`IsReferenceOrContainsReferences` is not answered `false` for it. The model's byte offsets inside
+such a struct are internal: no admitted operation reads its slot bytes as data.
 
 The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
 Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
