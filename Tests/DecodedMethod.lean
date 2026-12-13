@@ -1059,20 +1059,25 @@ cil_evaluated failedCopy : Extraction.RawMethod := failedRaw
 /-- A direct call of an instance method of the interpolated string handler. -/
 private def handlerSite (name : MetadataName) (parameters : List TypeExpr) (result : TypeExpr) :
     RawOperand :=
-  let method : MethodRef := { owner := interpolationHandler, name, hasThis := true,
-    genericArity := 0, returnType := result, parameters }
-  .call { method, declared := method.signature 0x20, target := .external "handler",
-    typeArguments := [], parameterCount := parameters.length, returnsValue := result != .void }
+  let method : MethodRef :=
+    { owner := interpolationHandler, name, hasThis := true, genericArity := 0,
+      returnType := result, parameters }
+  .call
+    { method, declared := method.signature 0x20, target := .external "handler",
+      typeArguments := [], parameterCount := parameters.length,
+      returnsValue := result != .void }
 
 /-- The handler's `AppendFormatted<int>(int)`. -/
 private def formattedSite : RawOperand :=
   let int := TypeExpr.primitive .int32
-  .call { method := { owner := interpolationHandler, name := name!"AppendFormatted",
-      hasThis := true, genericArity := 1, returnType := .void, parameters := [int],
-      methodArguments := [int] },
-    declared := { convention := 0x30, returnType := .void, parameters := [.parameter 0] },
-    target := .external "handler", typeArguments := [int], parameterCount := 1,
-    returnsValue := false }
+  let method : MethodRef :=
+    { owner := interpolationHandler, name := name!"AppendFormatted", hasThis := true,
+      genericArity := 1, returnType := .void, parameters := [int], methodArguments := [int] }
+  .call
+    { method,
+      declared := { convention := 0x30, returnType := .void, parameters := [.parameter 0] },
+      target := .external "handler", typeArguments := [int], parameterCount := 1,
+      returnsValue := false }
 
 /-- `$"ab{x}"` over the handler local 0 and argument 0, with the stated literal length and hole
     count, ending in `ToStringAndClear`; `hole` false drops the formatted value. -/
