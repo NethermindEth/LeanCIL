@@ -380,12 +380,19 @@ def refutation (env : Environment) (ownerOf : Name → Option Name) (thm : Name)
 
 /-- A contract claim and the program it is about: `claim` and its program argument, or, for
     `HoldsGiven base imports (fun linked => claim)` whose claim is about `linked`, that claim
-    read through `unfoldAliases` and `base`, which every linked program extends. -/
+    read through `unfoldAliases` and `base`, which every linked program extends. `imports` must
+    be `fun _ => True` or the generated `Extracted.ImportsHold`, so a premise that cannot hold
+    does not make the claim vacuous. -/
 def givenClaim (env : Environment) (ownerOf : Name → Option Name) (claim : Expr) :
     Option (Expr × Expr) :=
   match claim.getAppFn, claim.getAppArgs with
-  | .const `CIL.Safety.HoldsGiven _, #[base, _, linked] =>
-    if ownerOf `CIL.Safety.HoldsGiven != some `CIL.Safety.Imports then none
+  | .const `CIL.Safety.HoldsGiven _, #[base, premise, linked] =>
+    let allowed := match stripMData premise with
+      | .lam _ _ body _ => (stripMData body).isConstOf ``True
+      | .const `Extracted.ImportsHold [] =>
+        ownerOf `Extracted.ImportsHold == some `ExtractedImports
+      | _ => false
+    if !allowed || ownerOf `CIL.Safety.HoldsGiven != some `CIL.Safety.Imports then none
     else match stripMData linked with
       | .lam _ _ body _ =>
         let inner := unfoldAliases env.find? aliasDepth (stripMData body)

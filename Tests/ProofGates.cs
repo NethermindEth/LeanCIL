@@ -858,18 +858,25 @@ File.WriteAllText(Path.Combine(package, "PairClaims.lean"), """
     theorem givenBase : HoldsGiven Extracted.program (fun _ => True)
         (fun _ => contract.Holds Extracted.program combine) :=
       HoldsGiven.closed fun _ _ => vacuous _ _
+    /-- The entry method under a premise no linked program meets. -/
+    theorem givenFalse : HoldsGiven Extracted.program (fun _ => False)
+        (fun linked => contract.Holds linked combine) := by
+      intro linked links premise
+      exact premise.elim
     #print axioms entry
     #print axioms callee
     #print axioms givenEntry
     #print axioms givenCallee
     #print axioms givenBase
+    #print axioms givenFalse
     end PairClaims
 
     """);
 (string Theorem, string? Refusal)[] claims =
 [
     ("entry", null), ("callee", "of method 1, System.UInt64 Pair::SetSum"), ("givenEntry", null),
-    ("givenCallee", "of method 1, System.UInt64 Pair::SetSum"), ("givenBase", "does not state a contract's Holds")
+    ("givenCallee", "of method 1, System.UInt64 Pair::SetSum"), ("givenBase", "does not state a contract's Holds"),
+    ("givenFalse", "does not state a contract's Holds")
 ];
 var semanticManifest = Path.Combine(directory, "semantic-gates.json");
 var semanticResults = Path.Combine(directory, "semantic-results.json");
