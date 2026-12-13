@@ -302,11 +302,13 @@ theorem Memory.Renamed.stepFieldLoad {indices : LocalIndexMap} {mapping : Alloca
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldLoad at observable ⊢
     rw [shape]
-    cases resolved : sourceBody.fieldShape field
+    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
       | apply (related.classFieldLoadResult _ _ _ sourceFormed stack bounds
+          observable.bind_left).bind
+      | apply (related.classStructLoadResult sourceFormed _ _ _ stack bounds
           observable.bind_left).bind
       | apply (related.loadAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
@@ -346,11 +348,13 @@ theorem Memory.Renamed.stepFieldStore {indices : LocalIndexMap} {mapping : Alloc
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldStore at observable ⊢
     rw [shape]
-    cases resolved : sourceBody.fieldShape field
+    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
       | apply (related.classFieldStoreResult _ _ _ sourceFormed stack bounds
+          observable.bind_left).bind
+      | apply (related.classStructStoreResult sourceFormed _ _ _ stack bounds
           observable.bind_left).bind
       | apply (related.storeAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
@@ -390,11 +394,17 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldReference at observable ⊢
     rw [shape]
-    cases resolved : sourceBody.fieldShape field
+    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
       | (apply (related.structFieldAddressResult sourceFormed _ stack bounds observable.bind_left).bind
+         intro first second result
+         rcases first with ⟨sourceAfter, values⟩
+         rcases second with ⟨targetAfter, targetValues⟩
+         rcases result with ⟨memories, rfl⟩
+         exact .ok (.next memories frames))
+      | (apply (related.classStructAddressResult sourceFormed _ _ _ stack bounds).bind
          intro first second result
          rcases first with ⟨sourceAfter, values⟩
          rcases second with ⟨targetAfter, targetValues⟩
@@ -502,6 +512,105 @@ theorem allocateObject_not_thrown (memory : Memory) (type : RuntimeType) (size :
   all_goals split at found <;> cases found
 #print axioms allocateObject_not_thrown
 
+/-- Heap-budget and allocator faults of a struct field's storage are never named exceptions. -/
+theorem allocateFieldStorage_not_thrown (memory : Memory) (size : Nat)
+    (exception : ExceptionType) :
+    allocateFieldStorage memory size ≠ .error (.thrown exception) := by
+  intro raised
+  unfold allocateFieldStorage checkedAt at raised
+  repeat' first
+    | cases raised
+    | split at raised
+    | simp only [Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at raised
+  all_goals rename_i found
+  all_goals split at found <;> cases found
+#print axioms allocateFieldStorage_not_thrown
+
+/-- Allocating a new instance's struct field storage never raises a named exception. -/
+theorem allocateStructFields_not_thrown (object : Reference) (fields : List (Nat × Nat))
+    (memory : Memory) (exception : ExceptionType) :
+    allocateStructFields object fields memory ≠ .error (.thrown exception) := by
+  induction fields generalizing memory with
+  | nil =>
+    intro raised
+    simp only [allocateStructFields, reduceCtorEq] at raised
+  | cons field rest ih =>
+    obtain ⟨index, size⟩ := field
+    cases allocated : allocateFieldStorage memory size with
+    | error fault =>
+      intro raised
+      simp only [allocateStructFields, allocated, Bind.bind, Except.bind] at raised
+      cases raised
+      exact allocateFieldStorage_not_thrown memory size exception allocated
+    | ok pair =>
+      obtain ⟨storage, after⟩ := pair
+      intro raised
+      simp only [allocateStructFields, allocated, Bind.bind, Except.bind] at raised
+      exact ih _ raised
+#print axioms allocateStructFields_not_thrown
+
+/-- Giving a new instance's struct-typed fields their own allocations pairs each source field
+    allocation with the target's, and the related instance's slots hold the images. -/
+theorem Memory.Renamed.allocateStructFields {scopes : Nat → Nat → Prop}
+    {sourceStart targetStart : Memory} {type : RuntimeType} {object targetObject : Reference}
+    (sourceFormed : sourceStart.WellFormed) (targetFormed : targetStart.WellFormed)
+    (fields : List (Nat × Nat)) :
+    ∀ {mapping : AllocationRenaming} {source target result : Memory},
+      Memory.Renamed mapping scopes source target →
+      ObjectAllocationEffect sourceStart type object source →
+      ObjectAllocationEffect targetStart type targetObject target →
+      (∀ binding ∈ sourceStart.staticBindings, binding.2.allocation < mapping.sourceLimit) →
+      object.allocation < mapping.sourceLimit →
+      mapping.reference object = targetObject →
+      CIL.Safety.allocateStructFields object fields source = .ok result →
+      ∃ later targetResult, mapping.Extends later ∧
+        CIL.Safety.allocateStructFields targetObject fields target = .ok targetResult ∧
+        Memory.Renamed later scopes result targetResult := by
+  induction fields with
+  | nil =>
+    intro mapping source target result related _ _ _ _ _ stored
+    change Except.ok source = Except.ok result at stored
+    cases stored
+    exact ⟨mapping, target, .refl mapping, rfl, related⟩
+  | cons field rest ih =>
+    obtain ⟨index, size⟩ := field
+    intro mapping source target result related sourceCreated targetCreated staticBounds
+      objectBound image stored
+    cases allocated : CIL.Safety.allocateFieldStorage source size with
+    | error fault =>
+      simp only [CIL.Safety.allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+        <;> cases stored
+    | ok pair =>
+      obtain ⟨storage, sourceAfter⟩ := pair
+      simp only [CIL.Safety.allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+      have sourceBounds : ∀ binding ∈ source.staticBindings,
+          binding.2.allocation < mapping.sourceLimit := by
+        rw [sourceCreated.registry]
+        exact staticBounds
+      obtain ⟨targetAfter, targetAllocated, memories⟩ := related.allocateFieldStorage
+        (sourceCreated.wellFormed sourceFormed) (targetCreated.wellFormed targetFormed)
+        sourceBounds size storage sourceAfter allocated
+      have extension := mapping.allocate_extends
+      have laterImage : mapping.allocate.reference object = targetObject := by
+        subst image
+        simp only [AllocationRenaming.reference, extension.image _ objectBound]
+      have fieldImage : mapping.allocate.reference ⟨object.allocation, objectFieldOffset index⟩ =
+          ⟨targetObject.allocation, objectFieldOffset index⟩ := by
+        subst laterImage
+        rfl
+      have slotted := memories.setSlot ⟨object.allocation, objectFieldOffset index⟩
+        (Nat.lt_of_lt_of_le objectBound extension.source) (.address storage)
+      rw [fieldImage] at slotted
+      obtain ⟨later, targetResult, further, targetStored, renamed⟩ := ih slotted
+        (allocateFieldStorage_effect sourceCreated allocated _)
+        (allocateFieldStorage_effect targetCreated targetAllocated _)
+        (fun binding member => Nat.lt_of_lt_of_le (staticBounds binding member) extension.source)
+        (Nat.lt_of_lt_of_le objectBound extension.source) laterImage stored
+      refine ⟨later, targetResult, extension.trans further, ?_, renamed⟩
+      simp only [CIL.Safety.allocateStructFields, targetAllocated, Bind.bind, Except.bind]
+      exact targetStored
+#print axioms Memory.Renamed.allocateStructFields
+
 /-- A class construction transports its fresh instance and checked arguments into the
     constructor call, and leaves the instance under the same mapped caller stack. -/
 theorem Memory.Renamed.constructObject {indices : LocalIndexMap} {mapping : AllocationRenaming}
@@ -511,14 +620,14 @@ theorem Memory.Renamed.constructObject {indices : LocalIndexMap} {mapping : Allo
     (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
-    (callee argc : Nat) (type : RuntimeType) (size : Nat)
+    (callee argc : Nat) (type : RuntimeType) (size : Nat) (fields : List (Nat × Nat))
     (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
     (observable : SuccessOrThrow
-      (CIL.Safety.constructObject callee argc type size sourceFrame stack source)) :
+      (CIL.Safety.constructObject callee argc type size fields sourceFrame stack source)) :
     ∃ later, mapping.Extends later ∧
       ResultRenamed later (FrameAction.Renamed indices later scopes)
-        (CIL.Safety.constructObject callee argc type size sourceFrame stack source)
-        (CIL.Safety.constructObject callee argc type size targetFrame
+        (CIL.Safety.constructObject callee argc type size fields sourceFrame stack source)
+        (CIL.Safety.constructObject callee argc type size fields targetFrame
           (stack.map (indices.value mapping)) target) := by
   unfold CIL.Safety.constructObject at observable ⊢
   simp only [List.length_map, ← List.map_take, ← List.map_drop, ← List.map_reverse]
@@ -555,18 +664,40 @@ theorem Memory.Renamed.constructObject {indices : LocalIndexMap} {mapping : Allo
         obtain ⟨object, sourceAfter⟩ := result
         obtain ⟨targetAfter, targetAllocated, memories⟩ := related.allocateObject sourceFormed
           targetFormed staticBounds _ size object sourceAfter allocated
-        refine ⟨mapping.allocate, mapping.allocate_extends, ?_⟩
-        simp only [targetChecked, targetAllocated, Bind.bind, Except.bind]
-        have operandsSame := mapping.allocate_extends.values operands operandBounds
-        have restSame := indices.values_extends mapping.allocate_extends (stack.drop argc) (by
-          intro value member
-          exact bounds value (List.mem_of_mem_drop member))
-        rw [← operandsSame, ← restSame]
-        simpa only [List.map_cons, AllocationRenaming.value, LocalIndexMap.value,
-          AllocationRenaming.managedReference, Pure.pure, Except.pure] using
-          ResultRenamed.ok (FrameAction.Renamed.call (indices := indices) (callee := callee)
-            (arguments := .object (.address object) :: operands)
-            (rest := .object (.address object) :: stack.drop argc) memories)
+        have objectBound : object.allocation < mapping.allocate.sourceLimit := by
+          rw [(allocateObject_effect allocated).start]
+          simp [AllocationRenaming.allocate, related.sourceLimit]
+        simp only [allocated, Bind.bind, Except.bind] at observable
+        simp only [Bind.bind, Except.bind]
+        cases stored : CIL.Safety.allocateStructFields object fields sourceAfter with
+        | error fault =>
+          rw [stored] at observable
+          cases fault <;> simp only [SuccessOrThrow] at observable
+          rename_i exception
+          exact False.elim (allocateStructFields_not_thrown object fields sourceAfter exception
+            stored)
+        | ok sourceFinal =>
+          obtain ⟨later, targetFinal, extension, targetStored, finals⟩ :=
+            memories.allocateStructFields sourceFormed targetFormed fields
+              (allocateObject_effect allocated) (allocateObject_effect targetAllocated)
+              (fun binding member =>
+                Nat.lt_of_lt_of_le (staticBounds binding member) mapping.allocate_extends.source)
+              objectBound rfl stored
+          have whole := mapping.allocate_extends.trans extension
+          refine ⟨later, whole, ?_⟩
+          simp only [targetChecked, targetAllocated, targetStored, Bind.bind, Except.bind]
+          have objectSame : later.reference object = mapping.allocate.reference object := by
+            simp only [AllocationRenaming.reference, extension.image _ objectBound]
+          have operandsSame := whole.values operands operandBounds
+          have restSame := indices.values_extends whole (stack.drop argc) (by
+            intro value member
+            exact bounds value (List.mem_of_mem_drop member))
+          rw [← operandsSame, ← restSame, ← objectSame]
+          simpa only [List.map_cons, AllocationRenaming.value, LocalIndexMap.value,
+            AllocationRenaming.managedReference, Pure.pure, Except.pure] using
+            ResultRenamed.ok (FrameAction.Renamed.call (indices := indices) (callee := callee)
+              (arguments := .object (.address object) :: operands)
+              (rest := .object (.address object) :: stack.drop argc) finals)
 
 #print axioms Memory.Renamed.constructObject
 

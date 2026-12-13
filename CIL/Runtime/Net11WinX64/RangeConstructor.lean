@@ -287,7 +287,8 @@ def linked (table : List SpecializedMethod) (raw : RawInstruction) : Option Link
   let .managed token := site.target | none
   let [(callee,ordinal)] := table.zipIdx.filter (fun item => calleeMatchesSite site token item.1) | none
   if raw.opcode == 0x73 then
-    let link := Link.object ordinal callee.closed.objectBases (objectFieldOffset callee.closed.objectFieldCount)
+    let link := Link.object ordinal callee.closed.objectBases
+      (objectFieldOffset callee.closed.objectFieldCount) []
     guard (validateConstructionWith (fun i => table[i]?) raw true (some link) site.method)
     return link
   guard (raw.opcode == 0x28)
@@ -511,7 +512,7 @@ def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body :
           !targets.contains (start + offset + 1))
   let links := sites.map fun (pc, opcode, _, callee, ordinal) =>
     (pc, if opcode == 0x28 then Link.direct ordinal
-      else Link.object ordinal callee.objectBases (objectFieldOffset callee.objectFieldCount))
+      else Link.object ordinal callee.objectBases (objectFieldOffset callee.objectFieldCount) [])
   return ⟨bound, raw, links⟩
 
 /-- The call table of a program that places `locals` first, then the image's definitions and

@@ -62,6 +62,19 @@ theorem staticReference_literals {source target : Memory} {descriptor : CIL.Stat
       exact literals
 #print axioms staticReference_literals
 
+/-- Object creation, struct field storage included, never rebinds a literal. -/
+theorem ObjectAllocationEffect.literals {memory result : Memory} {type : RuntimeType}
+    {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
+    result.literals = memory.literals := by
+  induction effect with
+  | fresh _ allocation =>
+    have literals := allocate_literals allocation
+    exact literals
+  | field _ _ allocation ih =>
+    have literals := allocate_literals allocation
+    exact literals.trans ih
+#print axioms ObjectAllocationEffect.literals
+
 /-- Every checked dispatcher effect leaves the literal bindings as they were. -/
 theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
     {source target : Memory}
@@ -74,11 +87,7 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
       have literals := allocate_literals allocation
       exact literals
   | pool effect => exact effect.literals
-  | objectAllocation effect _ =>
-    cases effect with
-    | fresh _ allocation =>
-      have literals := allocate_literals allocation
-      exact literals
+  | objectAllocation effect _ => exact effect.literals
   | stackAllocation effect =>
     cases effect with
     | empty => rfl
@@ -100,11 +109,7 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
       (allocateHome_setup _ _ _ _ _ .word32 allocated).literals
   | resume => rfl
   | collection _ => rfl
-  | collectionAllocation effect _ =>
-    cases effect with
-    | fresh _ allocation =>
-      have literals := allocate_literals allocation
-      exact literals
+  | collectionAllocation effect _ => exact effect.literals
 #print axioms StepEffect.literals
 
 /-- Expiring a frame changes liveness, never the literal bindings. -/

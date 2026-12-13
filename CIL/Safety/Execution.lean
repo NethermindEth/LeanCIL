@@ -566,6 +566,7 @@ theorem modelStep_profile_congr {moved body : CIL.Method} (profile : moved.profi
 def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
+  | .classSlot offset (.aggregate size) => classStructLoad field.owner offset size stack memory
   | .classSlot offset slot => classFieldLoad field.owner offset slot stack memory
   | .value offset width signed => loadValueField offset width signed stack memory
   | .aggregate offset size => loadAggregateField offset size stack memory
@@ -577,6 +578,7 @@ def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Lis
 def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
+  | .classSlot offset (.aggregate size) => classStructStore field.owner offset size stack memory
   | .classSlot offset slot => classFieldStore field.owner offset slot stack memory
   | .value offset width _ => storeValueField offset width stack memory
   | .aggregate offset size => storeAggregateField offset size stack memory
@@ -584,12 +586,14 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
-    offset, read-only through a read-only reference. A class field's address is never formed; the
-    extractor refuses one at admission, so only a hand-written body steps one. -/
+    offset, read-only through a read-only reference, or the start of a struct-typed class field's
+    own allocation. Any other class field's address is never formed; the extractor refuses one at
+    admission, so only a hand-written body steps one. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
+  | .classSlot offset (.aggregate size) => classStructAddress field.owner offset size stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
   | .span .. => .error (.unsupported "Span field address")
   | .unsupported reason => .error (.unsupported reason)
@@ -646,14 +650,17 @@ def constructAggregate (callee argc : Nat) (size : Fin (2^64)) (frame : Frame)
     return .construct callee (.reference (.address temporary) :: arguments)
       (stack.drop argc) frame temporary (.aggregate size) memory
 
-/-- `newobj` of a class: a fresh zeroed instance of `type` with `size` bytes of fields, passed
-    to `constructor` as its receiver ahead of the `argc` arguments on the stack, and left on the
-    caller's stack for when the constructor returns. -/
-def constructObject (constructor argc : Nat) (type : RuntimeType) (size : Nat) (frame : Frame)
-    (stack : List Value) (m : Memory) : ExecutionResult FrameAction := do
+/-- `newobj` of a class: a fresh zeroed instance of `type` with `size` bytes of fields, each
+    struct-typed one in `fields` given its own zeroed allocation, passed to `constructor` as its
+    receiver ahead of the `argc` arguments on the stack, and left on the caller's stack for when
+    the constructor returns. -/
+def constructObject (constructor argc : Nat) (type : RuntimeType) (size : Nat)
+    (fields : List (Nat × Nat)) (frame : Frame) (stack : List Value) (m : Memory) :
+    ExecutionResult FrameAction := do
   if stack.length < argc then .error .invalidState else
     let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)
     let (object, memory) ← allocateObject m type size
+    let memory ← allocateStructFields object fields memory
     let created := Value.object (.address object)
     return .call constructor (created :: arguments) (created :: stack.drop argc) memory
 
@@ -665,8 +672,8 @@ def newobjStep (link : Option CIL.Link) (method : CIL.Extraction.MethodRef)
   let owner := method.owner
   match link with
   | some (.aggregate callee size) => constructAggregate callee argc size frame stack m
-  | some (.object constructor bases size) =>
-    constructObject constructor argc ⟨owner, bases⟩ size frame stack m
+  | some (.object constructor bases size fields) =>
+    constructObject constructor argc ⟨owner, bases⟩ size fields frame stack m
   | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj method) body pc
       frame stack m
   | _ => .error unlinkedCall

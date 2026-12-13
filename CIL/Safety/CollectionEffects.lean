@@ -57,10 +57,12 @@ theorem setCollection_objectsKept (memory : Memory) (id : AllocationId) (state :
 theorem ObjectAllocationEffect.issued {memory result : Memory} {type : RuntimeType}
     {object : Reference} (effect : ObjectAllocationEffect memory type object result)
     (formed : result.WellFormed) : object.allocation < result.nextIdentity := by
-  cases effect with
-  | fresh _ allocation =>
-    have lookup := allocation_lookup _ _ _ _ allocation
-    exact (formed.allocations _ _ lookup).1
+  have valid := effect.object_valid
+  cases present : result.allocations object.allocation with
+  | none =>
+    simp [formObject, liveAllocation, present, checkedAt, Except.mapError, Bind.bind,
+      Except.bind] at valid
+  | some held => exact (formed.allocations _ _ present).1
 #print axioms ObjectAllocationEffect.issued
 
 /-- A collection update keeps which objects form. -/

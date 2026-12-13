@@ -195,7 +195,7 @@ internal static class VerificationSelection
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
             "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
             "MetadataDifferential", "Guards", "PrimitiveCompare", "InlineArrays", "Nullables", "CallSiteAgreement", "Lists",
-            "ReadOnlyMemories", "ExceptionClasses" }
+            "ReadOnlyMemories", "ExceptionClasses", "ClassStructFields" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",

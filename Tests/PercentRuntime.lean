@@ -109,7 +109,7 @@ theorem initializedPercentAtBudget (budget : Option Nat) (name message : String)
       .object (.address ⟨0, 0⟩)]
     have original : step (caller name message) (.newobj Source.member.method) 5 args activation
         stack (atBudget budget final) = newobjStep
-          (some (.object 1 Core.RangeCtor.definition.objectBases 128)) Source.member.method
+          (some (.object 1 Core.RangeCtor.definition.objectBases 128 [])) Source.member.method
           (caller name message) 5 activation stack (atBudget budget final) := by
       dsimp only [stack]
       percent_rfl

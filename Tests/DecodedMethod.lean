@@ -931,6 +931,33 @@ theorem blockOperationsDecode :
 
 #print axioms blockOperationsDecode
 
+/-- The checked layout table of one 16-byte struct, `Key`. -/
+private def keyEnvironment : LayoutEnvironment :=
+  { rawLayouts := [{ identity := "Key", explicit := false, packing := 0, declaredSize := 0,
+                     fields := List.replicate 2 { type := .unsigned64 } }]
+    layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] }
+
+/-- The decoding error of a `ret` body whose class lists `fields` as its struct-typed fields. -/
+private def structFieldsError (fields : List (Nat × TypeExpr × Nat)) :
+    Option MethodDecodeError :=
+  let code := [instr 0 0x2a]
+  let source := { addRaw with code, objectStructFields := fields }
+  match Method.ofClosed? .scalar keyEnvironment [] (code.map fun _ => true) source
+      { arguments := [], locals := [], code := code.map fun _ => .other } with
+  | .error error => some error
+  | .ok _ => none
+
+/-- A struct-typed class field decodes only at its checked layout's size, and only as a struct
+    with a layout. -/
+theorem struct_field_sizes_checked :
+    structFieldsError [(0, .aggregate "Key" 0, 16)] = none ∧
+    structFieldsError [(0, .aggregate "Key" 0, 8)] = some .invalidFrame ∧
+    structFieldsError [(0, .aggregate "Key" 1, 16)] = some .invalidFrame ∧
+    structFieldsError [(0, .primitive .uint64, 8)] = some .invalidFrame := by
+  decide +kernel
+
+#print axioms struct_field_sizes_checked
+
 /-- Whether the closed method of `code` is refused at a live hole of `opcode` at `pc`. -/
 private def refusedAt (code : List RawInstruction) (pc opcode : Nat) : Bool :=
   match prefixedResult code with

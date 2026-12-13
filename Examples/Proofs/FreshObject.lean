@@ -86,7 +86,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   · cil_checked_steps [allocated, created, stepField, stepWritten, stepFormed,
       countFieldAfterStep, countStored, countFormed, countFieldAfter, stepFieldAfter,
       countLoaded, stepLoaded, tally, tallyType, tallySize]
-  · exact (allocateObject_effect allocated).below.trans
+  · exact (allocateObject_effect allocated).memoryBelow.trans
       ((write_preserves_memory_below _ _ _ _ _ _ (by simp) stepWritten).trans
         (write_preserves_memory_below _ _ _ _ _ _ (by simp) countWritten))
 

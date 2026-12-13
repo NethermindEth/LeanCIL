@@ -382,8 +382,8 @@ private def storedReferences (type : TypeExpr) : List ScalarKind :=
 
 /-- `ldfld` and `stfld` of a class instance field emit the instruction the raw one
     decodes to after `previous`, naming the field its operand names, on an object or null
-    receiver. Class field addresses have no storage model. A stored class or class array must be
-    an object or null, a stored value array one
+    receiver; `ldflda` only of a struct-typed field, which has its own allocation. A stored class
+    or class array must be an object or null, a stored value array one
     of the field's element, and a stored integer of the field's stack kind (`word32` up to 4
     bytes, `word64` or `native` for 8), so `classFieldStore` never meets a word of the other
     width; the step resolves the slot and faults on a field type without one. -/
@@ -391,6 +391,8 @@ private def classFieldMatches (previous : Option RawInstruction) (instruction : 
     (stack : List ScalarKind) (emitted : Instruction) (skipEncoding : Bool) : Bool :=
   (skipEncoding || valueEncodingMatches previous instruction emitted) && match emitted, stack with
   | .ldfld _, receiver :: _ => receiver ∈ [.object, .nullObject]
+  | .ldflda field, receiver :: _ =>
+    (field.type matches .aggregate ..) && receiver ∈ [.object, .nullObject]
   | .stfld field, value :: receiver :: _ =>
     receiver ∈ [.object, .nullObject] &&
       (!referenceFieldType field.type || value ∈ storedReferences field.type) &&

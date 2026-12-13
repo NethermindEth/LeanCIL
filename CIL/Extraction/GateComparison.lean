@@ -181,8 +181,8 @@ private def normLink (localScopes : List String) (programLength : Nat) : Link â†
   | .virtual targets =>
     .virtual (targets.map fun (type, target) => (normTypeExpr localScopes type, target))
   | .aggregate constructor size => .aggregate constructor size
-  | .object constructor bases size =>
-    .object constructor (bases.map (normTypeExpr localScopes)) size
+  | .object constructor bases size fields =>
+    .object constructor (bases.map (normTypeExpr localScopes)) size fields
   | .address method => .address method
   | .indirect catalog =>
     .indirect (catalog.map fun entry =>
@@ -350,6 +350,8 @@ def normRawMethod (localScopes : List String) (staticIds : List Nat) (programLen
     receiverClass := raw.receiverClass.map fun _ => .void
     objectFieldCount := raw.objectFieldCount
     objectBases := raw.objectBases.map (normTypeExpr localScopes)
+    objectStructFields := raw.objectStructFields.map fun (index, type, size) =>
+      (index, normTypeExpr localScopes type, size)
     staticFields := raw.staticFields.map fun (pc, site) =>
       (pc, { site with descriptor := normStaticDescriptor localScopes staticIds site.descriptor })
     handlers := raw.handlers.map (normHandler localScopes) }

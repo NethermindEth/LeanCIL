@@ -213,7 +213,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),
             methods[method], methods);
         if (code != Code.Newobj) return;
-        if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
+        if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target, layouts);
         else
         {
             var owner = MethodSpecialization.DeclaringType(target);

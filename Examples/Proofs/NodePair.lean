@@ -44,7 +44,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   have allocated := newReferenceArray_ok formed nodeType (value := .i32 2) (length := 2)
     (Or.inl rfl) (by decide) (by decide) budget
   have created := allocateObject_ok formed (referenceArrayType nodeType) budget bounded
-  have below := (allocateObject_effect created).below
+  have below := (allocateObject_effect created).memoryBelow
   have grows : memory.nextIdentity ≤ (objectMemory memory (referenceArrayType nodeType)
       (objectFieldSlot * 2)).nextIdentity := by simp [objectMemory]
   -- Both nodes stay live and keep their class in the fresh memory.

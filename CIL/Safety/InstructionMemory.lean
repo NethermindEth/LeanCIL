@@ -1492,6 +1492,46 @@ def storeAggregateField (offset size : Nat) (stack : List Value) (m : Memory) :
     .error (.memory .unwritable r size)
   | _ => .error (.unsupported "Not a memory instruction")
 
+/-- The start of the `size`-byte struct allocation the struct-typed class field at `field`
+    holds. The slot must be readable and hold offset 0 of a live heap allocation of that size;
+    anything else is an ill-typed state. -/
+def fieldStorage (memory : Memory) (field : Reference) (size : Nat) :
+    ExecutionResult Reference := do
+  let _ ← checkedAt (.address field) objectFieldSlot
+    (access memory field objectFieldSlot ordinaryAccessAlignment false)
+  let .address storage := memory.slots field.allocation field.offset | .error .invalidState
+  let allocation ← checkedAt (.address storage) 0 (liveAllocation memory storage.allocation)
+  if allocation.kind = .managedHeap ∧ storage.offset = 0 ∧ allocation.layout.size = size then
+    checkedAt (.address storage) 0 (form memory storage)
+  else .error .invalidState
+
+/-- `ldfld` of a `size`-byte struct-typed class field at model offset `offset`: the receiver
+    gives way to a copy of the field's own allocation. -/
+def classStructLoad (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  loadAggregateField 0 size (.reference (.address storage) :: rest) memory
+
+/-- `stfld` of a `size`-byte struct-typed class field at model offset `offset`: the struct on
+    top of the stack overwrites the field's own allocation. -/
+def classStructStore (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let value :: .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  storeAggregateField 0 size (value :: .reference (.address storage) :: rest) memory
+
+/-- `ldflda` of a `size`-byte struct-typed class field at model offset `offset`: a writable
+    reference to the start of the field's own allocation, so its bounds are the field's. -/
+def classStructAddress (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  return (memory, .reference (.address storage) :: rest)
+
 /-- Apply a scalar, aggregate or vector transfer to its evaluated stack operands. Callers
     check observation of unspecified operands before executing the transfer. -/
 def transferValues (kind : TransferKind) (store : Bool) (stack : List Value) (m : Memory) :

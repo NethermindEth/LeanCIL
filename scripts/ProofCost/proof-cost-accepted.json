@@ -286,5 +286,45 @@
     "from": 209787,
     "to": 280915,
     "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.Objects",
+    "name": "example@e4a79d27",
+    "measure": "heartbeats",
+    "from": 917194,
+    "to": 978810,
+    "reason": "The object link now carries the struct-field list, which the site check compares too."
+  },
+  {
+    "group": "StaticData/Extracted",
+    "name": "Extracted.method0_body_validated",
+    "measure": "heartbeats",
+    "from": 2152396,
+    "to": 2376870,
+    "reason": "Every decoded method now checks its struct-field list against the checked layouts and its metadata."
+  },
+  {
+    "group": "StaticData/Extracted",
+    "name": "cil_decoded_method method0",
+    "measure": "heartbeats",
+    "from": 941659,
+    "to": 1136203,
+    "reason": "Every decoded method now checks its struct-field list against the checked layouts and its metadata."
+  },
+  {
+    "group": "StaticData/Extracted",
+    "name": "Extracted.method0_shape_validated",
+    "measure": "heartbeats",
+    "from": 768030,
+    "to": 962035,
+    "reason": "Every decoded method now checks its struct-field list against the checked layouts and its metadata."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 209787,
+    "to": 283040,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
   }
 ]
