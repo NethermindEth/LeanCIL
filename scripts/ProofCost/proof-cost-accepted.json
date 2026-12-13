@@ -221,7 +221,7 @@
     "measure": "oleanBytes",
     "from": 724920,
     "to": 775352,
-    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+    "reason": "The loop's Slice call now checks its receiver's type, which adds about 2,300 proof objects to the stored proof, while loops without a Slice call kept their size."
   },
   {
     "group": "Loops/SpanDrain/Proof",
@@ -229,7 +229,7 @@
     "measure": "oleanBytes",
     "from": 613568,
     "to": 664536,
-    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+    "reason": "The loop's Slice call now checks its receiver's type, which adds about 2,300 proof objects to the stored proof, while loops without a Slice call kept their size."
   },
   {
     "group": "Loops/SpanSum/Proof",
@@ -237,7 +237,7 @@
     "measure": "oleanBytes",
     "from": 908584,
     "to": 958584,
-    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+    "reason": "The loop's Slice call now checks its receiver's type, which adds about 2,300 proof objects to the stored proof, while loops without a Slice call kept their size."
   },
   {
     "group": "WordArrayOutlines/CountAfterDeposit/Proof",
@@ -445,7 +445,7 @@
     "measure": "oleanBytes",
     "from": 815760,
     "to": 864896,
-    "reason": "The loop proof's step equations now carry the memory frame entry issues, which enlarges the stored proof terms."
+    "reason": "The loop's Slice call now checks its receiver's type, which adds about 2,300 proof objects to the stored proof, while loops without a Slice call kept their size."
   },
   {
     "group": "ProofOutlines/core/Outlines/TileRelane/Extraction/Proof",
