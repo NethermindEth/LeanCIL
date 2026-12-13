@@ -1,5 +1,7 @@
 import CIL.Safety.SpanFields
 import CIL.Safety.MemoryLemmas
+import CIL.Safety.ByteEncoding
+import CIL.Safety.SpanSliceProgress
 
 /-!
 # Span field laws
@@ -7,7 +9,8 @@ import CIL.Safety.MemoryLemmas
 What a span field assignment changes: the slot table entry and length cells of the field and
 read authority over it, inside a live mutable allocation that reserves the field's bytes, with a
 view that outlives the field. Assignment keeps memory well formed and every other allocation's
-bytes, and equivalent memories load and assign span fields alike.
+bytes, and a load of the field after it returns the assigned view. Equivalent memories load and
+assign span fields alike.
 -/
 
 namespace CIL.Safety
@@ -176,6 +179,124 @@ theorem storeSpanField_extension {memory result : Memory} {field : Reference} {v
   obtain ⟨-, rfl⟩ := storeSpanField_ok stored
   exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
 #print axioms storeSpanField_extension
+
+/-- An assignable view has the element width and access its field's home recorded. -/
+theorem spanFieldAssignable_type {memory : Memory} {field : Reference} {view : SpanView}
+    (assignable : spanFieldAssignable memory field view = .ok ()) :
+    spanFieldType memory field = .ok (view.width, view.writable) := by
+  unfold spanFieldAssignable at assignable
+  cases typed : spanFieldType memory field with
+  | error _ =>
+    simp only [typed, Bind.bind, Except.bind] at assignable
+    repeat' first | contradiction | split at assignable
+  | ok shape =>
+    obtain ⟨width, writable⟩ := shape
+    simp only [typed, Bind.bind, Except.bind] at assignable
+    repeat' first | contradiction | split at assignable
+    rename_i matched
+    simp only [bne_iff_ne, ne_eq, Bool.or_eq_true, not_or, Decidable.not_not] at matched
+    rw [matched.1, matched.2]
+#print axioms spanFieldAssignable_type
+
+/-- Which span fields exist, and in which storage, depends on the allocation table only. -/
+theorem spanFieldStorage_congr {before after : Memory} (field : Reference)
+    (same : after.allocations = before.allocations) :
+    spanFieldStorage after field = spanFieldStorage before field := by
+  simp only [spanFieldStorage, form, liveAllocation, same]
+#print axioms spanFieldStorage_congr
+
+/-- A span field assignment grants read authority over every byte of the field. -/
+theorem spanFieldWrite_readable (memory : Memory) (field : Reference) (view : SpanView) :
+    spanFieldPermitted (spanFieldWrite memory field view) false field = true := by
+  unfold spanFieldPermitted
+  refine List.all_eq_true.mpr fun index member => ?_
+  have bound := List.mem_range.mp member
+  change permitted { setSlot memory field view.reference with
+    views := writeViews (setSlot memory field view.reference) field spanFieldSize } false _ = true
+  rw [writeViews_permitted]
+  simp [permitted, viewContains, bound]
+#print axioms spanFieldWrite_readable
+
+/-- A span field assignment keeps the element width and access the field's home recorded. -/
+theorem spanFieldWrite_type (memory : Memory) (field : Reference) (view : SpanView) :
+    spanFieldType (spanFieldWrite memory field view) field = spanFieldType memory field := by
+  have widthCells : ((List.range spanFieldWidthBytes).map fun index =>
+      (spanFieldWrite memory field view).cells field.allocation (field.offset + index)) =
+      (List.range spanFieldWidthBytes).map fun index =>
+        memory.cells field.allocation (field.offset + index) := by
+    refine List.map_congr_left fun index member => ?_
+    have bound := List.mem_range.mp member
+    simp only [spanFieldWidthBytes] at bound
+    simp only [spanFieldWrite, setSlot, spanFieldLengthOffset, spanFieldLengthBytes]
+    split
+    · omega
+    · rfl
+  have access : (spanFieldWrite memory field view).cells field.allocation
+      (field.offset + spanFieldAccessOffset) =
+      memory.cells field.allocation (field.offset + spanFieldAccessOffset) := by
+    simp only [spanFieldWrite, setSlot, spanFieldLengthOffset, spanFieldLengthBytes,
+      spanFieldAccessOffset]
+    split
+    · omega
+    · rfl
+  simp only [spanFieldType, widthCells, access]
+#print axioms spanFieldWrite_type
+
+/-- After a span field assignment the field's length cells hold the view's length, initialized. -/
+theorem spanFieldWrite_lengthCells (memory : Memory) (field : Reference) (view : SpanView) :
+    spanFieldLengthCells (spanFieldWrite memory field view) field =
+      (numberBytes view.length spanFieldLengthBytes).map fun bits => (⟨bits, true⟩ : Cell) := by
+  apply List.ext_getElem (by simp [spanFieldLengthCells, numberBytes_length])
+  intro index inRange inBytes
+  have encoded : index < (numberBytes view.length spanFieldLengthBytes).length := by
+    simpa using inBytes
+  have bound : index < spanFieldLengthBytes := by simpa [numberBytes_length] using encoded
+  simp only [spanFieldLengthCells, List.getElem_map, List.getElem_range, spanFieldWrite]
+  split
+  · simp [List.getElem?_eq_getElem encoded]
+  · rename_i outside
+    exact absurd ⟨trivial, by omega, by omega⟩ outside
+#print axioms spanFieldWrite_lengthCells
+
+/-- A field that admitted an assignment keeps its storage, records the assigned view's width and
+    access, and is readable, so a load through any reference to it passes its field checks. -/
+theorem storeSpanField_reload {memory result : Memory} {field : Reference} {view : SpanView}
+    (stored : storeSpanField memory field view = .ok result) :
+    spanFieldStorage result field = spanFieldStorage memory field ∧
+      spanFieldPermitted result false field = true ∧
+      spanFieldType result field = .ok (view.width, view.writable) := by
+  obtain ⟨assignable, rfl⟩ := storeSpanField_ok stored
+  exact ⟨spanFieldStorage_congr field rfl, spanFieldWrite_readable memory field view,
+    (spanFieldWrite_type memory field view).trans (spanFieldAssignable_type assignable)⟩
+#print axioms storeSpanField_reload
+
+/-- Loading a span field after a successful assignment returns the assigned view, length
+    included. -/
+theorem storeSpanField_load {memory result : Memory} {field : Reference} {view : SpanView}
+    (stored : storeSpanField memory field view = .ok result) :
+    loadSpanField result field = .ok view := by
+  obtain ⟨storage, readable, typed⟩ := storeSpanField_reload stored
+  obtain ⟨assignable, rfl⟩ := storeSpanField_ok stored
+  obtain ⟨_, -, -, -, lifetime⟩ := spanFieldAssignable_ok assignable
+  obtain ⟨owner, located⟩ : ∃ owner, spanFieldStorage memory field = .ok owner := by
+    cases found : spanFieldStorage memory field with
+    | ok owner => exact ⟨owner, rfl⟩
+    | error _ => simp [spanFieldAssignable, found, Bind.bind, Except.bind] at assignable
+  have valid := spanFieldLifetime_validate lifetime
+  have revalid : view.validate (spanFieldWrite memory field view) = .ok () :=
+    (SpanView.validate_congr view _ _ rfl).trans valid
+  have bounded := SpanView.length_bounded view memory valid
+  have decoded : byteNumber ((spanFieldLengthCells (spanFieldWrite memory field view) field).map
+      (·.bits)) = view.length := by
+    simp only [spanFieldWrite_lengthCells, List.map_map, Function.comp_def, List.map_id']
+    rw [byteNumber_numberBytes]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le bounded (by decide))
+  have slotted : (spanFieldWrite memory field view).slots field.allocation field.offset =
+      view.reference := by simp [spanFieldWrite, setSlot]
+  simp only [loadSpanField, storage, located, readable, typed, decoded, slotted, revalid,
+    Bind.bind, Except.bind, Pure.pure, Except.pure]
+  simp [spanFieldWrite_lengthCells]
+#print axioms storeSpanField_load
 
 /-- Equivalent memories agree on which span fields exist, what they hold and what they accept. -/
 theorem Memory.Equivalent.spanFieldStorage {m n : Memory} (same : m.Equivalent n)

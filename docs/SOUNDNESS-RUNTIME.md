@@ -680,9 +680,10 @@ A byref-like struct may declare `Span<T>` and `ReadOnlySpan<T>` fields, and its 
 Each span field reserves 16 bytes of the home at the offset sequential layout gives it: the field's slot holds the view's backing reference and its last bytes hold the length.
 CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's.
 Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
-`stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame was entered before the struct home was allocated, so the buffer's frame is the home's own or one that outlives it.
+`stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame's label is at most the label of the frame that owns the struct home, so the buffer's frame is the home's own or one that outlives it.
 A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
 `ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
+`storeSpanField_load` proves that loading a field after a successful assignment returns the assigned view, length included.
 
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; a generic owner's span elements must be primitive.
 A struct with span fields is used only through its address, since a span has no byte encoding.

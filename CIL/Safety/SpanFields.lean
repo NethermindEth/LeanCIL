@@ -11,11 +11,11 @@ the field's element width and access in model cells of the reserved bytes when i
 a span operation given the field's address rebuilds the view the field's type describes. A
 zeroed field holds the default view, null and empty.
 
-The home is created by the interpreter when its frame is entered, so every frame entered later,
-its callees among them, carries a label above the home's identity. An assignment accepts a
-frame-owned buffer only when its frame's label is at most the home's identity: the buffer belongs
-to the field's frame or a frame that called it, and outlives the field. A load revalidates the view
-only, since a stored view's buffer lives at least as long as its field.
+The home belongs to the frame that owns it, and every frame entered later, its callees among
+them, carries a larger label. An assignment accepts a frame-owned buffer only when its frame's
+label is at most the label of the frame that owns the field's home: the buffer belongs to that
+frame or a frame that called it, and outlives the field. A load revalidates the view only, since
+a stored view's buffer lives at least as long as its field.
 -/
 
 namespace CIL.Safety
