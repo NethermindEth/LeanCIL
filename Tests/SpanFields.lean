@@ -5,9 +5,12 @@ import Tests.Support
 
 A `Holder` local reserves its read-only byte span field `Buffer` in the struct home. These programs
 pin what the interpreter does with it: `stfld` keeps the assigned view, `ldflda` hands the field to
-`get_Length`, which reads the view the field holds, and `ldfld` loads it as a span value. A
-callee's `localloc` buffer dies before its caller's struct, so assigning it to the caller's field
-fails at the store, while the callee may keep it in a struct of its own. -/
+`get_Length` and `SequenceEqual`, which read the view the field holds, and `ldfld` loads it as a
+span value, so a copied field keeps its view when the original is reassigned. A zeroed home holds
+the default view. A callee's `localloc` buffer dies before its caller's struct, so assigning it to
+the caller's field fails at the store, while the callee may keep it in a struct of its own.
+Checks on the model functions pin what a program cannot reach: a load faults once the buffer or
+the home expires, and an assignment needs write authority and a view of the field's type. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -34,13 +37,20 @@ private def holder : RawLayout := {
   identity := "Tests::Holder", explicit := false, byRefLike := true, packing := 0,
   declaredSize := 0, fields := [{ type := .span 1 false }, { type := .signed32 }] }
 
+/-- `ref struct Pair { ReadOnlySpan<byte> Left; ReadOnlySpan<byte> Right; }`: spans at offsets 0
+    and 16 in 32 bytes. -/
+private def pair : RawLayout := {
+  identity := "Tests::Pair", explicit := false, byRefLike := true, packing := 0,
+  declaredSize := 0, fields := [{ type := .span 1 false }, { type := .span 1 false }] }
+
 /-- The layouts every method below shares. -/
 private def environment : LayoutEnvironment := {
-  rawLayouts := [holder],
-  layouts := #[⟨⟨24, [⟨0, 16, false⟩, ⟨16, 4, false⟩]⟩, 8, [⟨0, 1, false⟩]⟩] }
+  rawLayouts := [holder, pair],
+  layouts := #[⟨⟨24, [⟨0, 16, false⟩, ⟨16, 4, false⟩]⟩, 8, [⟨0, 1, false⟩]⟩,
+    ⟨⟨32, [⟨0, 16, false⟩, ⟨16, 16, false⟩]⟩, 8, [⟨0, 1, false⟩, ⟨16, 1, false⟩]⟩] }
 
-/-- The extractor's layout table for `Holder` is the one `computeLayouts` derives. -/
-example : LayoutsValid [holder] environment.layouts .scalar := by decide
+/-- The extractor's layout table for `Holder` and `Pair` is the one `computeLayouts` derives. -/
+example : LayoutsValid [holder, pair] environment.layouts .scalar := by decide
 
 /-- An outer aggregate cannot copy a nested span slot as ordinary bytes. -/
 theorem rejects_nested_span_holder :
@@ -64,8 +74,19 @@ private def buffer : FieldRef :=
 /-- The local kind of a `Holder`. -/
 private def holderKind : LocalKind := .structWithSpans 24 [⟨0, 1, false⟩]
 
-/-- `Buffer` resolves to its reserved slot, not to bytes. -/
-example : environment.fieldShape buffer = .span 0 1 false := by decide
+/-- `Pair.Left` and `Pair.Right`. -/
+private def left : FieldRef :=
+  { owner := .aggregate "Tests::Pair" 1, index := 0, type := byteSpan, name := name!"Left" }
+private def right : FieldRef :=
+  { owner := .aggregate "Tests::Pair" 1, index := 1, type := byteSpan, name := name!"Right" }
+
+/-- The local kind of a `Pair`. -/
+private def pairKind : LocalKind := .structWithSpans 32 [⟨0, 1, false⟩, ⟨16, 1, false⟩]
+
+/-- Each span field resolves to its reserved slot, not to bytes. -/
+example : environment.fieldShape buffer = .span 0 1 false ∧
+    environment.fieldShape left = .span 0 1 false ∧
+    environment.fieldShape right = .span 16 1 false := by decide
 
 /-- One live 8-byte caller allocation holding the bytes an argument view names. -/
 private def memory : Safety.Memory := { Memory.empty with
@@ -74,15 +95,23 @@ private def memory : Safety.Memory := { Memory.empty with
   nextIdentity := 1
   stackLimit := 64 }
 
-/-- A read-only view of the first `length` bytes of allocation 0. -/
-private def view (length : Nat) : Safety.Value :=
-  .bufferSpan ⟨.address ⟨0, 0⟩, length, 1, false⟩
+/-- `memory` with readable bytes `0, 1, 2, 3, 0, 1, 2, 3` in allocation 0, so the ranges at
+    offsets 0 and 4 are equal and the one at offset 1 differs from both. -/
+private def repeating : Safety.Memory := { memory with
+  cells := fun identity offset =>
+    if identity == 0 then ⟨BitVec.ofNat 8 (offset % 4), true⟩ else memory.cells identity offset
+  views := [⟨0, 0, 8, true, false⟩] }
 
-/-- A method of `Holder` locals over `environment`. -/
+/-- A read-only view of `length` bytes of allocation 0 from `offset`. -/
+private def view (length : Nat) (offset : Nat := 0) : Safety.Value :=
+  .bufferSpan ⟨.address ⟨0, offset⟩, length, 1, false⟩
+
+/-- A method of `Holder` locals over `environment`, each starting as `initial`. -/
 private def method (code : List Instruction) (locals : Nat := 1)
-    (links : List (Nat × Link) := []) (returnsValue : Bool := true) : Method := {
+    (links : List (Nat × Link) := []) (returnsValue : Bool := true)
+    (initial : CIL.Value := .unmodeled) : Method := {
   code, environment, links, returnsValue,
-  locals := List.replicate locals .unmodeled, localKinds := List.replicate locals holderKind }
+  locals := List.replicate locals initial, localKinds := List.replicate locals holderKind }
 
 /-- `holder.Buffer = argument; return holder.Buffer.Length`, read through `ldflda`. -/
 private def keeps : Method :=
@@ -107,10 +136,37 @@ theorem loads_view :
 /-- Without `InitLocals` an unassigned field's length is uninitialized, so reading it faults
     rather than inventing a view. -/
 theorem unassigned_faults :
-    ((invoke [method [.ldloca 0, .ldflda buffer, .call byteLength {}, .ret]] 16 0 [view 3]
-      memory).map Prod.snd).toOption = none := by
+    (invoke [method [.ldloca 0, .ldflda buffer, .call byteLength {}, .ret]] 16 0 [view 3]
+      memory).map Prod.snd =
+      .error ⟨0, 2, .memory .uninitialized (.address ⟨2, 0⟩) spanFieldSize⟩ := by
   decide +kernel
 #print axioms unassigned_faults
+
+/-- With `InitLocals` the home starts zeroed, and a zeroed field holds the default view: null
+    and empty. -/
+theorem zeroed_field_default :
+    (invoke [method [.ldloca 0, .ldfld buffer, .ret] (initial := .aggregate (List.replicate 24 0))]
+      16 0 [] memory).map Prod.snd = .ok [.bufferSpan ⟨.null, 0, 1, false⟩] ∧
+    (invoke [method [.ldloca 0, .ldflda buffer, .call byteLength {}, .ret]
+      (initial := .aggregate (List.replicate 24 0))] 16 0 [] memory).map Prod.snd =
+      .ok [.scalar (.i32 0)] := by
+  decide +kernel
+#print axioms zeroed_field_default
+
+/-- `copy.Buffer = holder.Buffer; holder.Buffer = second`, then the length of `copy.Buffer`
+    when `readCopy` holds and of `holder.Buffer` otherwise. -/
+private def copies (readCopy : Bool) : Method :=
+  method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 1, .ldloca 0, .ldfld buffer, .stfld buffer,
+    .ldloca 0, .ldarg 1, .stfld buffer, .ldloca (if readCopy then 1 else 0), .ldflda buffer,
+    .call byteLength {}, .ret] (locals := 2)
+
+/-- A copied field keeps the view it was given when the original field is reassigned. -/
+theorem copy_and_reassign :
+    (invoke [copies true] 16 0 [view 3, view 5] memory).map Prod.snd = .ok [.scalar (.i32 3)] ∧
+    (invoke [copies false] 16 0 [view 3, view 5] memory).map Prod.snd =
+      .ok [.scalar (.i32 5)] := by
+  decide +kernel
+#print axioms copy_and_reassign
 
 /-- `Fill(ref Holder holder) { byte* pointer = stackalloc byte[2];
     holder.Buffer = new ReadOnlySpan<byte>(pointer, 2); }`. `localloc` needs an otherwise empty
@@ -152,9 +208,87 @@ theorem stores_static_span :
       .ok [.scalar (.i32 5)] := by decide +kernel
 #print axioms stores_static_span
 
-/-- SequenceEqual reads both span operands through their field addresses. -/
-theorem equal_reads_both_fields (width : Nat) : spanFieldOperandCount (.spanEqual width) = 2 := rfl
-#print axioms equal_reads_both_fields
+/-- `MemoryExtensions.SequenceEqual<byte>(ReadOnlySpan<byte>, ReadOnlySpan<byte>)`. -/
+private def sequenceEqual : MethodRef := {
+  owner := .atom spanMemoryScope "System.MemoryExtensions" .classType,
+  name := name!"SequenceEqual", hasThis := false, genericArity := 1,
+  returnType := .primitive .boolean, parameters := [byteSpan, byteSpan],
+  methodArguments := [.primitive .byte] }
+
+/-- The call resolves to the byte comparison. -/
+example : runtimeModel {} .call sequenceEqual = some (.memory (.spanEqual 1)) := by decide
+
+/-- `pair.Left = left; pair.Right = right; return pair.Left.SequenceEqual(pair.Right)`, with both
+    operands passed as field addresses. -/
+private def compares : Method := {
+  code := [.ldloca 0, .ldarg 0, .stfld left, .ldloca 0, .ldarg 1, .stfld right,
+    .ldloca 0, .ldflda left, .ldloca 0, .ldflda right, .call sequenceEqual {}, .ret]
+  environment, locals := [.unmodeled], localKinds := [pairKind], returnsValue := true }
+
+/-- SequenceEqual reads each operand from its own field: views of different bytes compare
+    unequal, and views of equal bytes at different addresses compare equal. -/
+theorem sequence_equal_reads_both_fields :
+    (invoke [compares] 16 0 [view 2, view 2 1] repeating).map Prod.snd =
+      .ok [.scalar (.i32 0)] ∧
+    (invoke [compares] 16 0 [view 2, view 2 4] repeating).map Prod.snd =
+      .ok [.scalar (.i32 1)] := by
+  decide +kernel
+#print axioms sequence_equal_reads_both_fields
+
+/-- `inspect` applied to a four-byte zeroed `stackalloc` buffer of a fresh frame, the address of
+    the `Buffer` field of an unassigned `Holder` home of the same frame, and the memory. -/
+private def withField {α : Type}
+    (inspect : ManagedReference → Reference → Safety.Memory → α) : ExecutionResult α := do
+  let empty : Method := { code := [.ret], locals := [], returnsValue := false }
+  let (frame, entered) ← enterFrame empty [] { Memory.empty with stackLimit := 16 }
+  let (backing, frame, allocated) ← allocateStack entered frame 4 true
+  let (.structWithSpans _ _ field, _, home) ← makeLocal frame.activation holderKind
+    .unmodeled allocated | .error .invalidState
+  return inspect backing field home
+
+/-- The first three bytes of `backing` as a read-only byte view. -/
+private def bufferView (backing : ManagedReference) : SpanView := ⟨backing, 3, 1, false⟩
+
+/-- A load revalidates the stored view and the field's home, so it faults once either expires. -/
+theorem expired_storage :
+    withField (fun backing field home => do
+      let after ← storeSpanField home field (bufferView backing)
+      let .address buffer := backing | .error .nullDereference
+      return (loadSpanField after field, loadSpanField (expire after buffer.allocation) field,
+        loadSpanField (expire after field.allocation) field)) =
+      .ok (.ok (.ok ⟨.address ⟨1, 0⟩, 3, 1, false⟩, .error .expiredLifetime,
+        .error .expiredLifetime)) := by
+  rfl
+#print axioms expired_storage
+
+/-- The field's bytes refuse raw byte access, and an assignment needs write authority over the
+    field and a writable receiver. -/
+theorem protected_storage :
+    withField (fun backing field home =>
+      let readOnly := { home with views := home.views.map ({ · with writable := false }) }
+      ((read home field 1 1).map fun _ => (), (write home field [0] 1).map fun _ => (),
+        (storeSpanField readOnly field (bufferView backing)).map fun _ => (),
+        (storeSpanFieldValue 0 1 false [.bufferSpan (bufferView backing),
+          .readOnlyReference (.address field)] home).map fun _ => ())) =
+      .ok (.error .unsupportedLayout, .error .unsupportedLayout, .error .unwritable,
+        .error (.memory .unwritable (.address ⟨2, 0⟩) spanFieldSize)) := by
+  rfl
+#print axioms protected_storage
+
+/-- A view of another element width or access, or one past its buffer, cannot be assigned, and
+    `stfld` refuses an operand of another span type before reaching the field. -/
+theorem invalid_values :
+    withField (fun backing field home =>
+      let view := bufferView backing
+      ((storeSpanField home field { view with width := 2 }).map fun _ => (),
+        (storeSpanField home field { view with writable := true }).map fun _ => (),
+        (storeSpanField home field { view with length := 5 }).map fun _ => (),
+        (storeSpanFieldValue 0 1 false [.bufferSpan { view with writable := true },
+          .reference (.address field)] home).map fun _ => ())) =
+      .ok (.error .unsupportedLayout, .error .unsupportedLayout, .error .outsideAllocation,
+        .error .invalidState) := by
+  rfl
+#print axioms invalid_values
 
 /-- Allocate a buffer before creating its destination in an already suspended caller. -/
 private def lateField (own : Bool) : ExecutionResult (Checked Unit) := do
