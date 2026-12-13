@@ -238,7 +238,7 @@ theorem Memory.Equivalent.allocateFieldStorage {m n : Memory} (same : m.Equivale
          ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
            equivalent.nextIdentity, equivalent.staticBindings,
                equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
-               equivalent.pools⟩
+               equivalent.pools, equivalent.collections⟩
        exact (initialized.prependView _).withHeapBudget _)
     | unfold checkedAt
     | split
