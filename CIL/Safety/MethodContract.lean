@@ -192,13 +192,14 @@ theorem Confined.forget_fresh {fresh footprint : List (Reference × Nat)} {befor
     fun id bound offset o => framed.readable id bound offset (outside bound o),
     fun id bound offset o => framed.slots id bound offset (outside bound o)⟩
 
-/-- A step that keeps all memory older than `first`, such as frame entry or teardown,
-    keeps `Confined`. -/
-theorem Confined.then_below {footprint : List (Reference × Nat)} {first middle last : Memory}
-    (framed : Confined footprint first middle)
+/-- A step that keeps all memory older than `first` keeps `Confined` when the watermark at `last`
+    is still at or above `first`'s, as `WritableHomes.lower_le_nextIdentity` shows for a frame
+    whose homes lie above `first`. -/
+theorem Confined.then_below_since {footprint : List (Reference × Nat)}
+    {first middle last : Memory} (framed : Confined footprint first middle)
     (preserved : MemoryBelow first.nextIdentity middle last)
-    (grows : middle.nextIdentity ≤ last.nextIdentity) : Confined footprint first last :=
-  ⟨Nat.le_trans framed.grows grows,
+    (grows : first.nextIdentity ≤ last.nextIdentity) : Confined footprint first last :=
+  ⟨grows,
     fun id bound => (preserved.allocations id bound).trans (framed.allocations id bound),
     fun id bound offset outside =>
       (preserved.cells id bound offset).trans (framed.cells id bound offset outside),
@@ -208,6 +209,14 @@ theorem Confined.then_below {footprint : List (Reference × Nat)} {first middle 
       (framed.readable id bound offset outside),
     fun id bound offset outside =>
       (preserved.slots id bound offset).trans (framed.slots id bound offset outside)⟩
+
+/-- A step that keeps all memory older than `first`, such as frame entry or teardown,
+    keeps `Confined`. -/
+theorem Confined.then_below {footprint : List (Reference × Nat)} {first middle last : Memory}
+    (framed : Confined footprint first middle)
+    (preserved : MemoryBelow first.nextIdentity middle last)
+    (grows : middle.nextIdentity ≤ last.nextIdentity) : Confined footprint first last :=
+  framed.then_below_since preserved (Nat.le_trans framed.grows grows)
 
 /-- Leaving a frame that owns only identities allocated after `before`, such as the callee's
     own locals, keeps `Confined`. -/
@@ -1036,6 +1045,7 @@ theorem MethodContract.Holds.weaken {Input Output : Type}
 #print axioms MethodContract.Refines.trans
 #print axioms MethodContract.Holds.weaken
 #print axioms Confined.forget_fresh
+#print axioms Confined.then_below_since
 #print axioms Confined.then_below
 #print axioms Confined.write
 #print axioms Confined.widen_within
