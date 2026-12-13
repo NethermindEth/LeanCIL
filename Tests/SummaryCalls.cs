@@ -255,18 +255,28 @@ static string SteppedProof(int calls)
     {
         "  obtain ⟨reference, entered, enter⟩ := entry.checked memory x wellFormed",
         "  have ready0 := enter.numeric0.writable",
-        "  obtain ⟨memory0, write0, store0, read0, -⟩ := store_local_word64 x ready0"
+        "  obtain ⟨memory0, write0, store0, read0, -⟩ := store_local_word64 x ready0",
+        "  have grown0 : memory.nextIdentity ≤ memory0.nextIdentity := by",
+        "    rw [write_nextIdentity write0]; exact (enterFrame_setup _ _ _ _ _ enter.setup).fresh.1.next"
     };
+    // Each call runs Mutate in the memory its frame entry issues, so its facts are stated there.
     for (var call = 1; call <= calls; call++)
     {
-        lines.Add($"  have ready{call} := snapshot_access_after_write ready{call - 1} write{call - 1}");
+        lines.Add($"  have ready{call} : access memory{call - 1}.enterActivation reference 8 1 true = .ok () := by");
+        lines.Add($"    rw [access_enterActivation]; exact snapshot_access_after_write ready{call - 1} write{call - 1}");
+        lines.Add($"  have entered{call} : read memory{call - 1}.enterActivation reference 8 1 =");
+        lines.Add($"      .ok (numberBytes ({Value(call - 1)}).toNat 8) := by");
+        lines.Add($"    simpa only [read_enterActivation] using read{call - 1}");
         lines.Add($"  obtain ⟨memory{call}, write{call}, store{call}, read{call}⟩ := " +
             $"store_word64 ({Value(call)}) ready{call}");
         lines.Add($"  rw [← show {SteppedValue(call)} = {Value(call)} by bv_omega] at store{call}");
+        lines.Add($"  have grown{call} : memory.nextIdentity ≤ memory{call}.nextIdentity := by");
+        lines.Add($"    rw [write_nextIdentity write{call}]; exact Nat.le_succ_of_le grown{call - 1}");
     }
     var below = "(write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh write0)";
     for (var call = 1; call <= calls; call++)
-        below = $"({below}.trans\n      (write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh write{call}))";
+        below = $"({below}.trans\n      ((memory{call - 1}.enterActivation_setup.below.weaken grown{call - 1}).trans\n" +
+            $"      (write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh write{call})))";
     lines.Add($"  have below := MemoryBelow.frame_round_trip enter.setup\n    {below}");
     lines.Add("  suffices ran : ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =");
     lines.Add($"      .ok (leaveFrame (entry.frame memory reference) memory{calls}, " +
@@ -277,7 +287,8 @@ static string SteppedProof(int calls)
     string[] facts =
     [
         "enter.setup", "entry.frame", "store0", "read0", .. range.Select(call => $"store{call}"),
-        .. range.Select(call => $"read{call}"), $"load_local_word64_of_read read{calls}", "localAddress",
+        .. range.Select(call => $"read{call}"), .. range.Select(call => $"entered{call}"),
+        $"load_local_word64_of_read read{calls}", "localAddress",
         .. range.Select(call => $"access_reference_valid _ _ _ _ _ ready{call}"),
         .. range.Select(call => $"checkedValue_address _ _ (access_reference_valid _ _ _ _ _ ready{call})"),
         "numericOfWidth"
@@ -374,11 +385,16 @@ static string MutateProof(int calls) => $$"""
     /-- `Mutate` meets its contract. -/
     theorem mutate_holds : mutateContract.Holds Extracted.program mutate := by
       rintro ⟨place, old⟩ memory ⟨ready, loaded⟩
-      obtain ⟨final, written, stored, readback⟩ := store_word64 (old + 2) ready
+      have enteredReady : access memory.enterActivation place 8 1 true = .ok () := by
+        simpa only [access_enterActivation] using ready
+      have enteredLoaded : read memory.enterActivation place 8 1 = .ok (numberBytes old.toNat 8) := by
+        simpa only [read_enterActivation] using loaded
+      obtain ⟨final, written, stored, readback⟩ := store_word64 (old + 2) enteredReady
       refine MethodContract.Holds.intro final () ?_
-        (Confined.write written (by simp [mutateContract])) readback
-      cil_checked_steps [loaded, stored, access_reference_valid _ _ _ _ _ ready,
-        checkedValue_address _ _ (access_reference_valid _ _ _ _ _ ready)]
+        ((Confined.enterActivation _ memory).trans
+          (Confined.write written (by simp [mutateContract]))) readback
+      cil_checked_steps [enteredLoaded, stored, access_reference_valid _ _ _ _ _ enteredReady,
+        checkedValue_address _ _ (access_reference_valid _ _ _ _ _ enteredReady)]
     #print axioms mutate_holds
 
     /-- Every record's pinned bytes decode to the method at its index of the extraction. -/

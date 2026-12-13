@@ -66,7 +66,8 @@ theorem invocation (memory : CIL.Safety.Memory) (flag : Bool) (x y : W64) :
     ∃ fuel, invoke Extracted.program fuel 0 (arguments flag x y) memory =
       .ok (memory.enterActivation, [.scalar (.i64 (if flag then y else x))]) := by
   let frame : Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
-  let before : SegmentState := ⟨frame, [.scalar (.i32 (if flag then 1 else 0))], memory⟩
+  let before : SegmentState :=
+    ⟨frame, [.scalar (.i32 (if flag then 1 else 0))], memory.enterActivation⟩
   obtain ⟨exit, ran, _, post⟩ := composed flag x y (arguments flag x y) before ⟨rfl, rfl, rfl⟩
   cases post
   obtain ⟨fuel, result⟩ := ran
