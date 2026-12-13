@@ -955,7 +955,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         AssumedContract[]? assumedContracts = null);
 
-    const string AssumedImport = "assumption";
+    const string AssumedImport = "assumed-contract";
     const string AssumedImportObligation = "No proof covers an assumed contract this import relies on; its " +
         "publisher's stated assumption is the only evidence that the implementation meets it. ";
 
