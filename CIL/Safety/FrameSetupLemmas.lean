@@ -424,6 +424,16 @@ theorem storeLocal_preserves_reference_validity (m result : Memory) (slot final 
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- Closes `activation ≤ memory.nextIdentity` when the activation is the counter itself, its
+    predecessor or a hypothesis, as for the homes `enterFrame` and its parts allocate. -/
+macro "cil_activation_issued" : tactic =>
+  `(tactic| first
+    | exact Nat.le_refl _
+    | exact Nat.le_succ _
+    | exact Nat.zero_le _
+    | assumption
+    | omega)
+
 /-- The effects of setup, independent of the traversal that produced the homes.
     Conditional fields preserve the original contracts on malformed input memory. -/
 structure FrameSetup (activation : Nat) (before after : Memory)
@@ -842,6 +852,30 @@ theorem Memory.enterActivation_setup (m : Memory) :
     · cases held
     · exact Nat.lt_of_lt_of_le (formed.slots id offset ref held) grows
 #print axioms Memory.enterActivation_setup
+
+/-- Issuing an activation identity keeps frame labels issued. -/
+theorem Memory.FrameLabelsBounded.enterActivation {memory : Memory}
+    (bounded : memory.FrameLabelsBounded) : memory.enterActivation.FrameLabelsBounded :=
+  bounded.mono (fun _ => rfl) (Nat.le_succ _)
+#print axioms Memory.FrameLabelsBounded.enterActivation
+
+/-- The frame `enterFrame` builds carries the identity the caller's counter held. -/
+theorem enterFrame_activation {body : CIL.Method} {args : List Value} {m result : Memory}
+    {frame : Frame} (h : enterFrame body args m = .ok (frame, result)) :
+    frame.activation = m.nextIdentity := by
+  simp only [enterFrame] at h
+  cases hl : makeSelectedLocals m.nextIdentity body.opaqueVectorLocals body.localKinds
+      body.locals m.enterActivation <;>
+    simp only [hl, Bind.bind, Except.bind] at h
+  · cases h
+  · rename_i locals
+    obtain ⟨slots, owned, memory⟩ := locals
+    cases hp : makeParameterHomes m.nextIdentity body.parameterHomes args memory <;>
+      simp only [hp, Pure.pure, Except.pure] at h
+    · cases h
+    · cases h
+      rfl
+#print axioms enterFrame_activation
 
 /-- Everything `enterFrame` guarantees about the memory it returns and the frame's slots. -/
 theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Memory)

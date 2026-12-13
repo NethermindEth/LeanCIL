@@ -814,7 +814,7 @@ theorem call_frame_invariants {program : CIL.Program} {method pc callee fuel : N
       ProgramStep program method pc args frame stack memory (.call callee arguments rest updated) :=
     ⟨body, op, methodFound, instructionFound, stepped⟩
   have entered : updated.WellFormed :=
-    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed called
+    programStep_preserves_wellFormed_of_frame _ _ _ _ _ _ _ _ formed called rfl
   exact {
     formed := invoke_preserves_wellFormed _ _ _ _ _ _ _ entered invoked
     staticWorld := fun world => invoke_preserves_static_world _ _ _ _ _ _ _ entered

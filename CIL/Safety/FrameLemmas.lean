@@ -58,6 +58,15 @@ theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Na
       exact ⟨_, lookup, by simp⟩
     · exact hw.views view hv
 
+/-- Frame teardown changes lifetime flags, but never recycles an identity. -/
+theorem leaveFrame_nextIdentity (frame : Frame) (m : Memory) :
+    (leaveFrame frame m).nextIdentity = m.nextIdentity := by
+  unfold leaveFrame
+  generalize frame.owned = ids
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id rest ih => exact ih (expire m id)
+
 theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
     (hm : m.WellFormed) : (leaveFrame frame m).WellFormed := by
   unfold leaveFrame
@@ -69,6 +78,7 @@ theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
 
 #print axioms allocateHome_preserves_wellFormed
 #print axioms leaveFrame_preserves_wellFormed
+#print axioms leaveFrame_nextIdentity
 
 theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalSlot)
     (value : Value) (hm : m.WellFormed)

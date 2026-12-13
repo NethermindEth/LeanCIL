@@ -1,4 +1,5 @@
 import CIL.Safety.AllocationScopes
+import CIL.Safety.MemoryLemmas
 
 /-!
 # Memory observations under allocation renaming
@@ -9,49 +10,6 @@ on the image; frame labels retain an explicit scope correspondence.
 -/
 
 namespace CIL.Safety
-
-/-- The activation label of the frame allocation `identity`, or `none` for other storage. -/
-def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :=
-  match memory.allocations identity with
-  | some allocation => match allocation.kind with
-    | .frame activation => some activation
-    | _ => none
-  | none => none
-
-/-- Every frame allocation carries a label already issued. -/
-def Memory.FrameLabelsBounded (memory : Memory) : Prop :=
-  ∀ identity label, memory.frameLabel identity = some label → label < memory.nextIdentity
-
-/-- An allocation has a frame label exactly when it is a frame allocation with that label. -/
-theorem Memory.frameLabel_eq_some {memory : Memory} {identity label : Nat} :
-    memory.frameLabel identity = some label ↔
-      ∃ allocation, memory.allocations identity = some allocation ∧
-        allocation.kind = .frame label := by
-  unfold Memory.frameLabel
-  cases memory.allocations identity with
-  | none => simp
-  | some allocation => cases kind : allocation.kind <;> simp [kind]
-#print axioms Memory.frameLabel_eq_some
-
-/-- Memory holding no frame allocation bounds its frame labels vacuously. -/
-theorem Memory.FrameLabelsBounded.of_unlabeled {memory : Memory}
-    (unlabeled : ∀ identity allocation, memory.allocations identity = some allocation →
-      ∀ label, allocation.kind ≠ .frame label) : memory.FrameLabelsBounded := by
-  intro identity label found
-  obtain ⟨allocation, present, kind⟩ := Memory.frameLabel_eq_some.mp found
-  exact absurd kind (unlabeled identity allocation present label)
-#print axioms Memory.FrameLabelsBounded.of_unlabeled
-
-/-- Expiring an allocation keeps every frame label. -/
-@[simp] theorem Memory.frameLabel_expire (memory : Memory) (identity other : AllocationId) :
-    (expire memory identity).frameLabel other = memory.frameLabel other := by
-  unfold Memory.frameLabel expire
-  dsimp only
-  by_cases same : other = identity
-  · simp only [same, ite_true]
-    cases memory.allocations identity <;> rfl
-  · simp only [same, ite_false]
-#print axioms Memory.frameLabel_expire
 
 /-- Memory observations agree on the image of an allocation map. -/
 structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat → Prop)

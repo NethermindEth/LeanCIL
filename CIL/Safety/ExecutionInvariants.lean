@@ -103,6 +103,36 @@ theorem StepEffect.wellFormed {body : CIL.Method} {site : Nat} {operation : CIL.
       (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated) stored
   | resume => exact hm
 
+/-- A step keeps the activation of the frame it continues with. -/
+theorem StepEffect.activation {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
+    {frame final : Frame} {m result : Memory}
+    (effect : StepEffect body site operation frame m final result) :
+    final.activation = frame.activation := by
+  cases effect with
+  | stackAllocation effect => exact effect.activation
+  | _ => rfl
+#print axioms StepEffect.activation
+
+/-- A step that keeps its frame's owned list allocated no frame home, so it keeps memory well
+    formed from any frame. -/
+theorem StepEffect.wellFormed_of_owned {body : CIL.Method} {site : Nat}
+    {operation : CIL.Instruction} {frame final : Frame} {m result : Memory}
+    (effect : StepEffect body site operation frame m final result)
+    (same : final.owned = frame.owned) (hm : m.WellFormed) : result.WellFormed := by
+  cases effect with
+  | arrayAllocation effect => exact effect.wellFormed hm
+  | pool effect => exact effect.wellFormed hm
+  | objectAllocation effect => exact effect.wellFormed hm
+  | stackAllocation effect =>
+    cases effect with
+    | empty => exact hm
+    | fresh => exact (List.cons_ne_self _ _ same).elim
+  | memory effect => exact effect.wellFormed hm
+  | store _ stored => exact storeLocal_preserves_wellFormed _ _ _ _ _ hm stored
+  | valueHome | localHome => exact (List.cons_ne_self _ _ same).elim
+  | resume => exact hm
+#print axioms StepEffect.wellFormed_of_owned
+
 theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
     {frame final : Frame}
     {m result : Memory} (effect : StepEffect body site operation frame m final result) :
@@ -312,21 +342,23 @@ theorem viewOperands_valid {frame : Frame} {m : Memory} :
 
 #print axioms viewOperands_valid
 
+/-- A home stays formed after a store into it: the store keeps its fresh allocation. -/
 theorem allocated_store_reference_valid (m home result : Memory) (activation width : Nat)
-    (r : Reference) (value : CIL.Value) (hm : m.WellFormed)
+    (r : Reference) (value : CIL.Value)
     (allocation : allocateHome m activation width = .ok (r, home))
-    (store : storeValue home (.address r) value = .ok result) : form result r = .ok r :=
-  (storeValue_effect _ _ _ _ store).allocations.preserves_reference
-    (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocation) r r
-    (allocateHome_reference_valid _ _ _ _ _ allocation)
+    (store : storeValue home (.address r) value = .ok result) : form result r = .ok r := by
+  rw [form_allocation_congr _ _ _ ((storeValue_effect _ _ _ _ store).allocations.lookup _
+    (allocateHome_fresh _ _ _ _ _ allocation).2.2)]
+  exact allocateHome_reference_valid _ _ _ _ _ allocation
 
+/-- A home stays formed after a local store: the store keeps its fresh allocation. -/
 theorem allocated_storeLocal_reference_valid (m home result : Memory) (activation width : Nat)
-    (r : Reference) (slot finalSlot : LocalSlot) (value : Value) (hm : m.WellFormed)
+    (r : Reference) (slot finalSlot : LocalSlot) (value : Value)
     (allocation : allocateHome m activation width = .ok (r, home))
-    (store : storeLocal home slot value = .ok (finalSlot, result)) : form result r = .ok r :=
-  (storeLocal_extends_allocations _ _ _ _ _ store).preserves_reference
-    (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocation) r r
-    (allocateHome_reference_valid _ _ _ _ _ allocation)
+    (store : storeLocal home slot value = .ok (finalSlot, result)) : form result r = .ok r := by
+  rw [form_allocation_congr _ _ _ ((storeLocal_extends_allocations _ _ _ _ _ store).lookup _
+    (allocateHome_fresh _ _ _ _ _ allocation).2.2)]
+  exact allocateHome_reference_valid _ _ _ _ _ allocation
 
 /-- Every value the action carries is valid in its memory: the new stack, the returned
     values, or a child's arguments together with the caller stack left behind. -/
@@ -771,8 +803,8 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
                   | apply loadArgument_result_valid; assumption
                   | apply addressArgument_result_valid; assumption
                   | apply localAddress_result_valid; assumption
-                  | apply allocated_store_reference_valid; exact hm; assumption; assumption
-                  | apply allocated_storeLocal_reference_valid; exact hm; assumption; assumption
+                  | apply allocated_store_reference_valid <;> assumption
+                  | apply allocated_storeLocal_reference_valid <;> assumption
                 · first
                   | exact retained
                   | exact retained.drop _
@@ -910,6 +942,16 @@ theorem programStep_preserves_wellFormed (program : CIL.Program) (method pc : Na
   obtain ⟨body, op, _, _, hs⟩ := hs
   exact step_preserves_wellFormed _ _ _ _ _ _ _ _ hm hs
 
+/-- A step that continues in its frame unchanged, as a call, tail call or return does, keeps
+    memory well formed from any frame. -/
+theorem programStep_preserves_wellFormed_of_frame (program : CIL.Program) (method pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Value) (m : Memory) (action : FrameAction)
+    (hm : m.WellFormed) (hs : ProgramStep program method pc args frame stack m action)
+    (same : action.frameAfter frame = frame) : action.memory.WellFormed := by
+  obtain ⟨body, op, _, _, hs⟩ := hs
+  exact (step_effect _ _ _ _ _ _ _ _ hs).wellFormed_of_owned (by rw [same]) hm
+#print axioms programStep_preserves_wellFormed_of_frame
+
 
 /-- Every run, through caught faults and calls, keeps a memory property that each fetched step,
     frame exit and frame entry keeps, in the memory it ends in and in both memories a fault
@@ -974,6 +1016,21 @@ theorem OutcomeTrace.preserves {program : CIL.Program} {property : Memory → Pr
     exact ih (enterKeeps enter
       (leaveKeeps _ _ (stepKeeps found fetched stepped holds)))
 #print axioms OutcomeTrace.preserves
+
+/-- A run never lowers the identity counter, in the memory it ends in and in both memories a
+    fault leaves. -/
+theorem OutcomeTrace.nextIdentity_le {program : CIL.Program} {fuel method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {memory : Memory}
+    {outcome : Except FaultState (Memory × List Value)}
+    (trace : OutcomeTrace program fuel method pc args frame stack memory outcome) :
+    OutcomeHolds (fun after => memory.nextIdentity ≤ after.nextIdentity) outcome :=
+  trace.preserves (property := fun after => memory.nextIdentity ≤ after.nextIdentity)
+    (fun _ _ stepped grown =>
+      Nat.le_trans grown (step_effect _ _ _ _ _ _ _ _ stepped).allocations.next)
+    (fun frame after grown => (leaveFrame_nextIdentity frame after).symm ▸ grown)
+    (fun entered grown => Nat.le_trans grown (enterFrame_setup _ _ _ _ _ entered).fresh.1.next)
+    (Nat.le_refl _)
+#print axioms OutcomeTrace.nextIdentity_le
 
 /-- Every run from well-formed memory, through caught faults and calls, ends in well-formed
     memory, and a fault leaves well-formed memory and unwound memory. -/

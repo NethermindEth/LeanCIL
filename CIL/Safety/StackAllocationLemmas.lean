@@ -66,6 +66,14 @@ theorem StackAllocationEffect.wellFormed {memory result : Memory} {frame final :
 
 #print axioms StackAllocationEffect.wellFormed
 
+/-- Dynamic allocation keeps the activation of the frame that reserves the storage. -/
+theorem StackAllocationEffect.activation {memory result : Memory} {frame final : Frame}
+    {reference : ManagedReference}
+    (effect : StackAllocationEffect memory frame reference final result) :
+    final.activation = frame.activation := by
+  cases effect <;> rfl
+#print axioms StackAllocationEffect.activation
+
 /-- Every old allocation remains available after reserving dynamic storage. -/
 theorem StackAllocationEffect.allocations {memory result : Memory} {frame final : Frame}
     {reference : ManagedReference}

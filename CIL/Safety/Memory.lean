@@ -147,6 +147,18 @@ def Allocation.valid (a : Allocation) : Bool :=
     a.layout.referenceSlots.all
       (fun slot => decide (0 < slot.2) && decide (slot.1 + slot.2 ≤ a.layout.size))
 
+/-- The activation label of the frame allocation `identity`, or `none` for other storage. -/
+def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :=
+  match memory.allocations identity with
+  | some allocation => match allocation.kind with
+    | .frame activation => some activation
+    | _ => none
+  | none => none
+
+/-- Every frame allocation carries a label already issued. -/
+def Memory.FrameLabelsBounded (memory : Memory) : Prop :=
+  ∀ identity label, memory.frameLabel identity = some label → label < memory.nextIdentity
+
 /-- The invariants every reachable memory keeps: allocations, views and field references name
     existing, well-formed storage. -/
 structure Memory.WellFormed (m : Memory) : Prop where
