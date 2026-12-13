@@ -1411,6 +1411,13 @@ internal static partial class ProofOutline
                 lean.Wrapped($"  have {name} :",
                     statement.Replace("storableIn initial ", "storableIn initial.enterActivation ",
                         StringComparison.Ordinal).Terms(), $":= {name}");
+            // Entry forms each array argument in the caller's memory; the entered element fact below shadows
+            // the caller's, so the caller's formation is kept under its own name.
+            foreach (var array in spec.Arrays.Where(array => known[(array.Name + "Live", 0)] != array.Name + "Live"))
+            {
+                lean.Line($"  have {array.Name}Caller := {known[(array.Name + "Live", 0)]}.formed");
+                entryEqualities.Add(array.Name + "Caller");
+            }
             foreach (var access in elements.Where(access => !fresh.Contains(access.Array))
                 .DistinctBy(access => access.Slot))
             {
