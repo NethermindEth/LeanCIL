@@ -3934,7 +3934,7 @@ private def cilPrepareInitobj (program methodIdx instruction opcode memory : Exp
       unless okTerm.isAppOf ``Except.ok do continue
       let some #[accMem, accRef, accSize, accAlign, accWrite] :=
           argumentsOf? accessApp ``CIL.Safety.access 5 | continue
-      unless ← withNewMCtxDepth <| isDefEq accMem memory do continue
+      unless ← exprMemEq accMem memory do continue
       unless ← withNewMCtxDepth <| isDefEq accRef reference do continue
       unless ← withNewMCtxDepth <| isDefEq accSize sizeExpr do continue
       unless ← withNewMCtxDepth <| isDefEq accAlign (mkNatLit 1) do continue
@@ -4186,7 +4186,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
             return none
           for (views, isInput) in [(inputs, true), (outputs, false)] do
             if let some (viewW, viewed, memProof) ← findMatchingView views then
-              let sameMem ← withNewMCtxDepth (isDefEq callMem memory)
+              let sameMem ← exprMemEq callMem memory
               if !sameMem && hasBelowForm then
                 earlierValidViewsRef.modify (·.push (callMem, proof, viewW, memProof, isInput))
               try
@@ -4308,7 +4308,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
             else pure none
           else pure none
         if let some (hMem, whProof, slots) := homes? then
-          if ← withNewMCtxDepth (isDefEq hMem memory) then
+          if ← exprMemEq hMem memory then
             for (slotIdx, slot) in ← listEntries slots do
               let some #[_, homeRef] := argumentsOf? (← whnf slot) ``LocalSlot.bytes 2 | continue
               if ← withNewMCtxDepth (isDefEq homeRef targetRef) then
@@ -4345,7 +4345,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
         else if let some #[fMem, fRef] := argumentsOf? lhs ``CIL.Safety.form 2 then
           if (← whnfR rhs).isAppOfArity ``Except.ok 3 then
             if ← withNewMCtxDepth (isDefEq fRef targetRef) then
-              if ← withNewMCtxDepth (isDefEq fMem memory) then
+              if ← exprMemEq fMem memory then
                 return some proof
               else
                 earlierFormsRef.modify (·.push (fMem, proof))
@@ -4355,7 +4355,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
               if env.contains `CIL.Safety.read_reference_valid then
                 let fPrf ← mkAppOptM `CIL.Safety.read_reference_valid
                   #[none, none, none, none, none, some proof]
-                if ← withNewMCtxDepth (isDefEq rMem memory) then
+                if ← exprMemEq rMem memory then
                   return some fPrf
                 else
                   earlierFormsRef.modify (·.push (rMem, fPrf))
@@ -4365,7 +4365,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
               if env.contains `CIL.Safety.access_reference_valid then
                 let fPrf ← mkAppOptM `CIL.Safety.access_reference_valid
                   #[none, none, none, none, none, some proof]
-                if ← withNewMCtxDepth (isDefEq aMem memory) then
+                if ← exprMemEq aMem memory then
                   return some fPrf
                 else
                   earlierFormsRef.modify (·.push (aMem, fPrf))
@@ -4389,7 +4389,7 @@ def deriveFormFromContext (memory targetRef : Expr) : TacticM (Option Expr) :=
                         if let some formProof ← observing? <|
                             mkAppM `CIL.Safety.SpanView.validate_reference_valid
                               #[proof, posProof] then
-                          if ← withNewMCtxDepth (isDefEq vMem memory) then
+                          if ← exprMemEq vMem memory then
                             return some formProof
                           else
                             earlierFormsRef.modify (·.push (vMem, formProof))
@@ -4958,7 +4958,7 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
         let some belowProof ← chainMemoryBelow belowEdges srcNext rMem memory | continue
         let mut srcFormed? : Option Expr := none
         for (fMem, fProof) in formedAt do
-          if ← withNewMCtxDepth (isDefEq fMem rMem) then srcFormed? := some fProof; break
+          if ← exprMemEq fMem rMem then srcFormed? := some fProof; break
         let some srcFormed := srcFormed? | continue
         let savedT ← saveState
         try
@@ -5681,7 +5681,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
       let wf := mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed) callMem inputs outputs proof
       formedAt := formedAt.push (callMem, wf)
       validCallsAll := validCallsAll.push (proof, callMem, inputs, outputs)
-      let atCurrent ← withNewMCtxDepth <| isDefEq callMem memory
+      let atCurrent ← exprMemEq callMem memory
       if atCurrent && formedExpr?.isNone then formedExpr? := some wf
       if env.contains `CIL.Safety.ValidCall.input_snapshot then
         for (pos, view) in ← (try listEntries inputs catch _ => pure #[]) do
@@ -5712,7 +5712,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
       if env.contains `CIL.Safety.EntryMemory.wellFormed then
         let wf ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof]
         formedAt := formedAt.push (entryMem, wf)
-        if formedExpr?.isNone && (← withNewMCtxDepth <| isDefEq entryMem memory) then
+        if formedExpr?.isNone && (← exprMemEq entryMem memory) then
           formedExpr? := some wf
       if env.contains `CIL.Safety.EntryMemory.kept then
         let kept ← mkAppM `CIL.Safety.EntryMemory.kept #[proof]
@@ -5728,7 +5728,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
       if env.contains `CIL.Safety.LoopFrame.wellFormed then
         let wf ← mkAppM `CIL.Safety.LoopFrame.wellFormed #[proof]
         formedAt := formedAt.push (frameMem, wf)
-        if formedExpr?.isNone && (← withNewMCtxDepth <| isDefEq frameMem memory) then
+        if formedExpr?.isNone && (← exprMemEq frameMem memory) then
           formedExpr? := some wf
       if env.contains `CIL.Safety.LoopFrame.homes then
         writableHomes := writableHomes.push
@@ -5796,7 +5796,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
               if env.contains `CIL.Safety.EntryMemory.wellFormed then
                 let wf ← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proj]
                 formedAt := formedAt.push (entryMem, wf)
-                if formedExpr?.isNone && (← withNewMCtxDepth <| isDefEq entryMem memory) then
+                if formedExpr?.isNone && (← exprMemEq entryMem memory) then
                   formedExpr? := some wf
               if env.contains `CIL.Safety.EntryMemory.kept then
                 let kept ← mkAppM `CIL.Safety.EntryMemory.kept #[proj]
@@ -6689,21 +6689,21 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
   let formedRef ← IO.mkRef (none : Option Expr)
   let recordWorldOrFormed (proof type : Expr) : MetaM Unit := do
     if let some #[descriptors, wMem] := argumentsOf? type `CIL.Safety.StaticWorldValid 2 then
-      if ← withNewMCtxDepth (isDefEq wMem memory) then
+      if ← exprMemEq wMem memory then
         worldsRef.modify (·.push (proof, descriptors))
     if (← formedRef.get).isNone then
       if type.isAppOfArity ``Memory.WellFormed 1 then
         if ← withNewMCtxDepth (isDefEq type.appArg! memory) then
           formedRef.set (some proof)
       else if let some #[callMem, inputs, outputs] := argumentsOf? type `CIL.Safety.ValidCall 3 then
-        if ← withNewMCtxDepth (isDefEq callMem memory) then
+        if ← exprMemEq callMem memory then
           formedRef.set (some (mkApp4 (mkConst `CIL.Safety.ValidCall.wellFormed)
             callMem inputs outputs proof))
       else if let some #[_, entryMem] := argumentsOf? type `CIL.Safety.EntryMemory 2 then
-        if ← withNewMCtxDepth (isDefEq entryMem memory) then
+        if ← exprMemEq entryMem memory then
           formedRef.set (some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof]))
       else if let some #[_, _, frameMem, _, _, _] := argumentsOf? type `CIL.Safety.LoopFrame 6 then
-        if ← withNewMCtxDepth (isDefEq frameMem memory) then
+        if ← exprMemEq frameMem memory then
           formedRef.set (some (← mkAppM `CIL.Safety.LoopFrame.wellFormed #[proof]))
   for decl in ← getLCtx do
     if decl.isImplementationDetail || isWalkTailAlias decl then continue

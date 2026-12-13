@@ -7604,7 +7604,7 @@ def cilNoCallDiagnostic : TacticM MessageData := do
               if d.isImplementationDetail then return false
               let some (_, lhs, rhs) := (← instantiateMVars d.type).consumeMData.eq? | return false
               let some #[m, r] := argumentsOf? lhs ``CIL.Safety.form 2 | return false
-              return (← withNewMCtxDepth (isDefEq m memory)) &&
+              return (← exprMemEq m memory) &&
                 (← withNewMCtxDepth (isDefEq r refExpr)) &&
                 (← whnfR rhs).isAppOfArity ``Except.ok 3
             if !hasForm then
@@ -9484,7 +9484,7 @@ private def cilContractCallElab (holds input : Term) (site? : Option Ident)
           if d.isImplementationDetail then return false
           let some (_, lhs, rhs) := (← instantiateMVars d.type).consumeMData.eq? | return false
           let some #[m, r] := argumentsOf? lhs ``CIL.Safety.form 2 | return false
-          return (← withNewMCtxDepth (isDefEq m memory)) &&
+          return (← exprMemEq m memory) &&
             (← withNewMCtxDepth (isDefEq r refExpr)) &&
             (← whnfR rhs).isAppOfArity ``Except.ok 3
         if !hasForm && (← deriveFormFromContext memory refExpr).isNone then

@@ -994,9 +994,10 @@ def memoriesApart (a b : Expr) : MetaM Bool := do
   return apart a b || apart b a
 
 open Lean Meta in
-/-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and
-    `false` immediately on memories `memoriesApart` separates, falling back to `isDefEq` only when
-    needed. -/
+/-- Whether `a` and `b` can be the same memory: `true` on syntactic equality, `false` on
+    memories `memoriesApart` separates, and `isDefEq` otherwise. Unifying two distinct memories
+    unfolds the reads, writes and activations that build them, at a cost that grows with every
+    memory a walk has passed. -/
 def exprMemEq (a b : Expr) : MetaM Bool := do
   if a == b then return true
   let a := a.consumeMData
