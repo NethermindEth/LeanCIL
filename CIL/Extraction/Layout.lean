@@ -382,7 +382,8 @@ private def inlineArrayRejected (raw : RawLayout) : Bool :=
 private def aggregateSize (raw : RawLayout) (size alignment : Nat) : Nat :=
   match raw.inlineLength with
   | some length => alignUp size alignment * length
-  | none => if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment
+  | none =>
+    if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment
 
 /-- Recompute CoreCLR reference-free 64-bit layout from ordered metadata fields; `previous`
     finds the computed layout of each nested struct. -/

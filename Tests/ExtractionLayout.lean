@@ -59,8 +59,9 @@ def inlineHalfWords : RawLayout := { inlineWords with fields := [⟨.unsigned32,
 example : ¬ LayoutsValid [inlineHalfWords] #[⟨⟨32, [⟨0, 4, false⟩]⟩, 4⟩] := by decide
 -- CoreCLR rejects a zero count, a second field, an explicit layout and a declared size.
 example : computeLayouts [{ inlineBytes with inlineLength := some 0 }] = none := by decide
-example : computeLayouts [{ inlineBytes with fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] }] =
-  none := by decide
+example :
+    computeLayouts [{ inlineBytes with fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] }] =
+      none := by decide
 def inlineExplicit : RawLayout :=
   { inlineBytes with explicit := true, declaredSize := 20, fields := [⟨.unsigned8, some 0⟩] }
 example : computeLayouts [inlineExplicit] = none := by decide
