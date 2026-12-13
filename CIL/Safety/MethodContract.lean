@@ -1106,52 +1106,49 @@ open Lean Elab Tactic Meta in
     `ConstructStorage` facts in context. -/
 syntax "cil_well_formed_side" : tactic
 
+open Lean Meta in
+/-- The caller facts frame entry carries: each `StaticWorldValid` fact at `callerMem` with its
+    name, descriptors and proof, and a proof of `callerMem.WellFormed` when the context gives
+    one. Hypotheses and their structure fields are read once; `skip` excludes hypotheses. -/
+private def callerEntryEvidence (callerMem : Expr) (skip : FVarId → Bool) :
+    MetaM (Array (Name × Expr × Expr) × Option Expr) := do
+  let env ← getEnv
+  let mut worlds : Array (Name × Expr × Expr) := #[]
+  let mut formed : Option Expr := none
+  let entryTargets := #[``StaticWorldValid, ``Memory.WellFormed,
+    `CIL.Safety.ValidCall, `CIL.Safety.EntryMemory]
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail || skip decl.fvarId then continue
+    let type := (← instantiateMVars decl.type).consumeMData
+    let mut found := #[(decl.userName, decl.toExpr, type)]
+    if propTypeMayHaveHead env type entryTargets then
+      for (_, subProof, subType) in ← extractByHeadFromProof decl.toExpr type entryTargets do
+        unless subType.isForall do
+          found := found.push (← mkFreshUserName `entryWorld, subProof, subType)
+    for (name, proof, fact) in found do
+      if let some #[descriptors, memory] := argumentsOf? fact ``StaticWorldValid 2 then
+        if ← exprMemEq memory callerMem then
+          worlds := worlds.push (name, descriptors, proof)
+      if formed.isSome then continue
+      if let some #[memory] := argumentsOf? fact ``Memory.WellFormed 1 then
+        if ← exprMemEq memory callerMem then formed := some proof
+      else if let some #[memory, _, _] := argumentsOf? fact `CIL.Safety.ValidCall 3 then
+        if ← exprMemEq memory callerMem then
+          formed := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proof])
+      else if let some #[_, memory] := argumentsOf? fact `CIL.Safety.EntryMemory 2 then
+        if ← exprMemEq memory callerMem then
+          formed := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof])
+  return (worlds, formed)
+
 open Lean Elab Tactic Meta in
-/-- Carry well-formedness and static field bindings from the caller through its entry equation. -/
-private def carryEntryFacts (setupId : Ident) (exposeFormed : Bool) : TacticM Unit :=
+/-- Carry static field bindings from the caller through its entry equation. -/
+private def carryEntryFacts (setupId : Ident) : TacticM Unit :=
   withMainContext do
     let some setupDecl := (← getLCtx).findFromUserName? setupId.getId | return
     let setupType := (← instantiateMVars setupDecl.type).consumeMData
     let some (_, lhs, _) := setupType.eq? | return
     let some #[_, _, callerMem] := argumentsOf? lhs ``CIL.Safety.enterFrame 3 | return
-    let env ← getEnv
-    let callerWorldsRef ← IO.mkRef (#[] : Array (Name × Expr × Expr))
-    let callerFormedSourceRef ← IO.mkRef (none : Option (Name × Expr))
-    let recordCallerFact (name : Name) (proof dt : Expr) : MetaM Unit := do
-      if let some #[descriptors, m] := argumentsOf? dt ``StaticWorldValid 2 then
-        if ← withNewMCtxDepth (isDefEq m callerMem) then
-          callerWorldsRef.modify (·.push (name, descriptors, proof))
-      if (← callerFormedSourceRef.get).isNone then
-        if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (.anonymous, proof))
-        else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (`CIL.Safety.ValidCall.wellFormed, proof))
-        else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (`CIL.Safety.EntryMemory.wellFormed, proof))
-    let decls := (← getLCtx).decls.toArray
-    for decl? in decls do
-      let some decl := decl? | continue
-      if decl.isImplementationDetail then continue
-      let dt := (← instantiateMVars decl.type).consumeMData
-      recordCallerFact decl.userName decl.toExpr dt
-      let entryTargets := #[``StaticWorldValid, ``Memory.WellFormed,
-        `CIL.Safety.ValidCall, `CIL.Safety.EntryMemory]
-      if propTypeMayHaveHead env dt entryTargets then
-        for (_, subProof, subType) in ← extractByHeadFromProof decl.toExpr dt entryTargets do
-          unless subType.isForall do
-            recordCallerFact (← mkFreshUserName `entryWorld) subProof subType
-    let callerWorlds ← callerWorldsRef.get
-    let some (fnName, formedSrc) ← callerFormedSourceRef.get | return
-    let callerFormed ← if fnName.isAnonymous then pure formedSrc
-      else mkAppM fnName #[formedSrc]
-    if exposeFormed then
-      let proof ← mkAppOptM ``enterFrame_preserves_wellFormed
-        #[none, none, none, none, none, some callerFormed, some setupDecl.toExpr]
-      replaceMainGoal [(← addFact (← getMainGoal) (← mkFreshUserName `entryFormed)
-        (← inferType proof) proof).2]
+    let (callerWorlds, some callerFormed) ← callerEntryEvidence callerMem fun _ => false | return
     for (wName, descriptors, wProof) in callerWorlds do
       let saved ← saveState
       try
@@ -1188,7 +1185,7 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
       (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
       (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))
-  carryEntryFacts setupId false
+  carryEntryFacts setupId
 
 /-- Entry supplies the preserved caller memory and entry lifts without copying an unfolded
     method body into the continuation context. -/
@@ -1228,39 +1225,9 @@ private def carryEntryLifts (belowId formedLiftId worldLiftId : Ident) : TacticM
     let some worldLiftDecl := lctx.findFromUserName? worldLiftId.getId | return
     let belowType := (← instantiateMVars belowDecl.type).consumeMData
     let some #[_, callerMem, _] := argumentsOf? belowType ``MemoryBelow 3 | return
-    let env ← getEnv
-    let callerWorldsRef ← IO.mkRef (#[] : Array (Name × Expr × Expr))
-    let callerFormedSourceRef ← IO.mkRef (none : Option (Name × Expr))
-    let recordCallerFact (name : Name) (proof dt : Expr) : MetaM Unit := do
-      if let some #[descriptors, m] := argumentsOf? dt ``StaticWorldValid 2 then
-        if ← withNewMCtxDepth (isDefEq m callerMem) then
-          callerWorldsRef.modify (·.push (name, descriptors, proof))
-      if (← callerFormedSourceRef.get).isNone then
-        if let some #[m] := argumentsOf? dt ``Memory.WellFormed 1 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (.anonymous, proof))
-        else if let some #[m, _, _] := argumentsOf? dt `CIL.Safety.ValidCall 3 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (`CIL.Safety.ValidCall.wellFormed, proof))
-        else if let some #[_, m] := argumentsOf? dt `CIL.Safety.EntryMemory 2 then
-          if ← withNewMCtxDepth (isDefEq m callerMem) then
-            callerFormedSourceRef.set (some (`CIL.Safety.EntryMemory.wellFormed, proof))
-    for decl? in lctx.decls.toArray do
-      let some decl := decl? | continue
-      if decl.isImplementationDetail || decl.fvarId == belowDecl.fvarId ||
-          decl.fvarId == formedLiftDecl.fvarId || decl.fvarId == worldLiftDecl.fvarId then continue
-      let dt := (← instantiateMVars decl.type).consumeMData
-      recordCallerFact decl.userName decl.toExpr dt
-      let entryTargets := #[``StaticWorldValid, ``Memory.WellFormed,
-        `CIL.Safety.ValidCall, `CIL.Safety.EntryMemory]
-      if propTypeMayHaveHead env dt entryTargets then
-        for (_, subProof, subType) in ← extractByHeadFromProof decl.toExpr dt entryTargets do
-          unless subType.isForall do
-            recordCallerFact (← mkFreshUserName `entryWorld) subProof subType
-    let callerWorlds ← callerWorldsRef.get
-    if let some (fnName, formedSrc) ← callerFormedSourceRef.get then
-      let callerFormed ← if fnName.isAnonymous then pure formedSrc
-        else mkAppM fnName #[formedSrc]
+    let lifts := #[belowDecl.fvarId, formedLiftDecl.fvarId, worldLiftDecl.fvarId]
+    let (callerWorlds, callerFormed?) ← callerEntryEvidence callerMem lifts.contains
+    if let some callerFormed := callerFormed? then
       let formedPrf := mkApp formedLiftDecl.toExpr callerFormed
       let formedTy ← instantiateMVars (← inferType formedPrf)
       replaceMainGoal [(← addFact (← getMainGoal) (← mkFreshUserName `entryFormed)
