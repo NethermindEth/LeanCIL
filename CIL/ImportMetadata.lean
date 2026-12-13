@@ -5,8 +5,8 @@ import CIL.Extraction.Layout
 # Import metadata
 
 The signature and value-type layouts recorded for an imported call, and the checks that
-decide whether a call to another assembly can be admitted: only primitive integer types,
-and byrefs to primitives or to catalogued layouts, may cross the boundary.
+decide whether a call to another assembly can be admitted: only primitive integer types, spans
+of them, and byrefs to primitives or to catalogued layouts, may cross the boundary.
 -/
 
 namespace CIL.Extraction
@@ -35,13 +35,21 @@ def importPrimitive : TypeExpr → Bool
   | .primitive type => type.fieldType?.isSome
   | _ => false
 
-/-- Whether a parameter type may cross the import boundary: a primitive, or a byref to a
-    primitive or to a value type whose layout is in `layouts`. -/
+/-- Whether a type is `Span<T>` or `ReadOnlySpan<T>` of a primitive `T`, which crosses the
+    boundary as one span value. -/
+def importSpan : TypeExpr → Bool
+  | .apply (.constructor scope name) element =>
+    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1") &&
+      importPrimitive element
+  | _ => false
+
+/-- Whether a parameter type may cross the import boundary: a primitive, a span of a
+    primitive, or a byref to a primitive or to a value type whose layout is in `layouts`. -/
 def importParameter (layouts : List RawLayout) : TypeExpr → Bool
   | .byref (.primitive type) => importPrimitive (.primitive type)
   | .byref (.atom scope name .valueType) =>
     layouts.any (fun layout => layout.identity == scope ++ "::" ++ name)
-  | type => importPrimitive type
+  | type => importPrimitive type || importSpan type
 
 /-- Whether an imported call can be admitted: a named owner type, a nonempty method name,
     primitive arguments, a `void` or primitive return and admissible parameters. -/

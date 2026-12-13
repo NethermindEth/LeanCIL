@@ -172,6 +172,7 @@ internal sealed class ImportResolution : IDisposable
     internal bool AdmitAssumed(MethodReference reference, Instruction instruction, FeatureProfile profile)
     {
         if (assumed is null || instruction.OpCode.Code is not (Code.Call or Code.Callvirt) ||
+            !PinnedAssemblies.Declares(reference.DeclaringType, reference.Module) ||
             reference.Resolve() is not { } definition || assumed.Find(definition) is not { } resolved)
             return false;
         if (instruction.Previous?.OpCode.Code is Code.Constrained or Code.Tail || reference is GenericInstanceMethod ||

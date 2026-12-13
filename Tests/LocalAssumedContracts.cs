@@ -188,6 +188,22 @@ if (required.Code != 0 || !required.Output.Contains("COMPOSED caller/scalar/prod
 Console.WriteLine("PASS a gate proving the assumed contract turns its caller verified-composed, here and in the " +
     "results check");
 
+// With the caller and callee rows in separate results files, only the results check can compose them.
+var split = Path.Combine(root, "Split");
+foreach (var group in JsonDocument.Parse(planned.Stdout).RootElement.GetProperty("groups").EnumerateArray())
+{
+    var file = Path.Combine(split, group.GetProperty("id").GetString() + ".json");
+    var ran = Execute([.. cli, "gates", gates, "--plan-group", plan, group.GetProperty("id").GetString()!,
+        "--results", file]);
+    if (ran.Code != 0 ||
+        JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("rows").GetArrayLength() != 1)
+        throw new InvalidOperationException("A plan group did not hold exactly one row: " + ran.Output);
+}
+var across = Execute([.. cli, "gates", gates, "--require-results", split, "--plan", plan]);
+if (across.Code != 0 || !across.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
+    throw new InvalidOperationException("The results check did not compose rows across files: " + across.Output);
+Console.WriteLine("PASS the results check composes a caller and callee proved in separate results files");
+
 // The same contract proved of another method discharges nothing.
 Gates(callerGate, Gate("callee", "Other", "LocalAddOneProof.lean", "LocalAddOneProof.correctness"));
 RunGates(Path.Combine(root, "Mismatched", "results.json"), [VerifiedAssuming, "verified"],
