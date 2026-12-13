@@ -1019,7 +1019,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 contract.GetProperty("member").GetString()!, contract.GetProperty("contractConstant").GetString()!,
                 "assumed-interface-contract",
                 "Assumed, not proved: every implementation the runtime can select for this interface member must satisfy " +
-                "the contract. No implementation, certification or deployment check discharges it, and an unsatisfiable " +
-                "contract makes the caller proof vacuous.")).ToArray() : [];
+                "the contract, with each call's result and effect determined by the receiver, the arguments and the " +
+                "modelled memory. No implementation, certification or deployment check discharges it, and an " +
+                "unsatisfiable contract makes the caller proof vacuous.")).ToArray() : [];
 
 }

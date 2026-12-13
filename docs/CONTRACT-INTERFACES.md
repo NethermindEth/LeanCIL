@@ -256,11 +256,16 @@ A caller that receives an interface from an assembly outside the extraction can 
 through contracts it states itself. No implementation is named or pinned: each contract is assumed
 of every implementation the runtime can select, so the caller's result is conditional on it and no
 check ever discharges it.
+Each member is one linked method in the model, so the assumption also covers determinism: each
+call's result and effect are determined by the receiver, the arguments and the modelled memory,
+and two calls on the same receiver with unchanged memory return the same value. An
+implementation whose result depends on state outside the model, such as a mutable static or
+another thread's writes, does not meet it.
 
 ```
-leancil extract App.dll 'App.Rules::CodeLimit(Spec.IReleaseSpec)' extracted scalar \
-  --assume-interface-contract 'Spec.IReleaseSpec::get_IsEip155Enabled()=Contracts.eip155' \
-  --assume-interface-contract 'Spec.IReleaseSpec::get_MaxCodeSize()=Contracts.maxCodeSize' \
+leancil extract App.dll 'App.Rules::SizeLimit(Spec.ILimits)' extracted scalar \
+  --assume-interface-contract 'Spec.ILimits::get_IsEnabled()=Contracts.enabled' \
+  --assume-interface-contract 'Spec.ILimits::get_MaxSize()=Contracts.maxSize' \
   --assume-interface-source Contracts=Contracts.lean
 ```
 

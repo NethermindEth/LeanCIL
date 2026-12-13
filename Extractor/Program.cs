@@ -559,7 +559,9 @@ internal static partial class Program
                 report.WriteLine($"  Caller assumption: {name} keeps the value its static constructor stored.");
             foreach (var binding in imports.InterfaceBindings)
                 report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
-                    $"{binding.ContractConstant}; no implementation, certification or deployment check discharges it.");
+                    $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +
+                    "it. Each call's result and effect are assumed determined by the receiver, the arguments and the " +
+                    "modelled memory.");
             foreach (var name in opaqueStaticValues)
                 report.WriteLine($"  Unknown static value: {name} is not computed; " +
                     "loads read the caller's static binding.");
