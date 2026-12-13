@@ -41,7 +41,7 @@ The .NET 11.0.0 runtime sources pin this policy:
 Fresh-process observations are checked in:
 
 - [Windows x64, .NET 11.0.0, AMD Ryzen 9 9950X](evidence/runtime-profiles/windows-x64-net11.json).
-- [macOS ARM64, .NET 11.0.0, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json).
+- [macOS ARM64, .NET 11.0.0, Apple silicon on macOS 15.7.4](evidence/runtime-profiles/macos-arm64-net11.json).
 
 Each record includes the actual runtime version, process architecture, OS, switch
 and observed flags. Reproduce with:
@@ -148,8 +148,9 @@ anywhere, so a constant true would be refuted by v4 deployments. Proofs of a met
 under x64-v4 therefore cover only deployments where .NET reports no Vector512 acceleration. For
 AVX-512 hardware the runtime does not throttle, such as Zen 4 and later, use a custom v4 profile
 with `vector512Accelerated: true`; a proof of a method that never reads it transfers to it through
-`Program.ProfileAgreement`. The checked-in observations do not yet record this field, and
-validation reads its absence as false.
+`Program.ProfileAgreement`. The ARM64 observation records this field. The x64 observation
+predates it, so validation reads its absence there as false, although .NET reports Vector512
+acceleration on that Zen 5 part by default.
 
 Custom profiles must obey the same constraints and supply every capability field, including
 `avx512Vbmi`, `aes`, `armAes` and `vector512Accelerated`, each with the value the deployment
