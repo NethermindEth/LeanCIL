@@ -191,8 +191,9 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
           sourceStored, ?_⟩
       · simp only [CIL.Safety.makeLocal, targetAllocated, unmodeled, ite_false,
           Bind.bind, Except.bind]
+        rw [initialHome_renamed] at targetStored
         simp only [AllocationRenaming.localSlot, AllocationRenaming.reference,
-          LocalIndexMap.value, initialHome_renamed, freshImage, retainedKind] at targetStored
+          LocalIndexMap.value, freshImage, retainedKind] at targetStored
         simp only [targetStored, List.map_cons, List.map_nil, freshImage,
           Pure.pure, Except.pure, AllocationRenaming.localSlot, AllocationRenaming.reference]
       · intro identity member
