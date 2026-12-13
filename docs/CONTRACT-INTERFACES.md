@@ -392,8 +392,9 @@ contract on the CLI as an assumed interface contract and lists it in `verified.j
 `interfaceContracts`, accepted via `assumed-interface-contract`, beside its premise in
 `contractImports`. An extraction with an assumed interface contract cannot export contracts and
 cannot use full implementation verification, since nothing discharges the assumption.
-A gate row that relies on one is `verified-assuming` and is never composed: no other row proves a
-contract of every implementation.
+A gate row that relies on one is `verified-assuming`, lists their identities in `assumesInterfaces`,
+proves no contract, and is never composed nor composed with: no row proves a contract of every
+implementation.
 
 ## Transitive imports
 

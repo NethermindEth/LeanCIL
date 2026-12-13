@@ -1306,7 +1306,8 @@ partial class Program
         var mismatch = passed && statement.Error is not null;
         var expect = checkOnly ? "checked" : row.Expect;
         var status = !passed || mismatch ? "failed"
-            : expect == "verified" && (assumed is { Length: > 0 } || interfaces is not null) ? VerifiedAssuming : expect;
+            : expect == "verified" && (assumed is { Length: > 0 } || interfaces is not null) ? VerifiedAssuming
+            : expect;
         return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
             mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
