@@ -10,24 +10,24 @@ namespace Nethermind.LeanCIL;
 /// </summary>
 internal static class MemoryFlow
 {
-    static readonly string[] memoryHeads = ["System.Memory`1", "System.ReadOnlyMemory`1"];
-    static readonly string[] viewHeads = [.. memoryHeads, "System.Span`1", "System.ReadOnlySpan`1"];
+    static readonly string[] memoryHeads = ["Memory`1", "ReadOnlyMemory`1"];
+    static readonly string[] viewHeads = [.. memoryHeads, "Span`1", "ReadOnlySpan`1"];
 
     /// <summary>
     /// Follows every path through a body that names a memory type and requires each value a memory or span slot,
     /// parameter, receiver or return receives to have that exact type when either side is a memory.
     /// </summary>
     /// <remarks>
-    /// Each stack entry is the full name of its span or memory type, prefixed by <c>&amp;</c> for an address, or
-    /// null for any other value. Paths that join with different entries are refused, as no valid body does that.
+    /// Each stack entry is the scoped identity of its span or memory type, or null for any other value. Paths that
+    /// join with different entries are refused, as no valid body does that.
     /// </remarks>
     internal static void Validate(MethodDefinition method)
     {
         if (!method.HasBody || method.Body.Instructions.Count == 0 || !Mentions(method)) return;
-        var states = new Dictionary<Instruction, List<string?>>();
+        var states = new Dictionary<Instruction, List<View?>>();
         var pending = new Stack<Instruction>();
 
-        void Enter(Instruction target, List<string?> stack)
+        void Enter(Instruction target, List<View?> stack)
         {
             if (!states.TryGetValue(target, out var known))
             {
@@ -47,16 +47,16 @@ internal static class MemoryFlow
         }
         while (pending.TryPop(out var site))
         {
-            var stack = new List<string?>(states[site]);
+            var stack = new List<View?>(states[site]);
             foreach (var (target, successor) in Step(method, site, stack)) Enter(target, successor);
         }
     }
 
     // The successors of one instruction with the stack each receives.
-    static IEnumerable<(Instruction, List<string?>)> Step(MethodDefinition method, Instruction site,
-        List<string?> stack)
+    static IEnumerable<(Instruction, List<View?>)> Step(MethodDefinition method, Instruction site,
+        List<View?> stack)
     {
-        string? Pop()
+        View? Pop()
         {
             if (stack.Count == 0) throw new InvalidDataException($"Stack underflow: {site}");
             var top = stack[^1];
@@ -168,7 +168,9 @@ internal static class MemoryFlow
                 yield return ((Instruction)site.Operand, []);
                 yield break;
             default:
-                for (var count = Pops(site); count > 0; count--) Pop();
+                var pops = StackEffects.FixedPops(site.OpCode) ??
+                    throw new InvalidDataException($"Unsupported stack effect: {site}");
+                for (; pops > 0; pops--) Pop();
                 if (site.OpCode.StackBehaviourPush is not StackBehaviour.Push0) stack.Add(null);
                 break;
         }
@@ -183,26 +185,43 @@ internal static class MemoryFlow
 
     // A value of the expected type, or an address of it, may take the place of the other only when neither is a
     // memory or both are the same type.
-    static void Agree(Instruction site, string? expected, string? actual)
+    static void Agree(Instruction site, View? expected, View? actual)
     {
-        if (expected is null || actual is null) return;
-        var (expectedType, actualType) = (expected.TrimStart('&'), actual.TrimStart('&'));
-        if (expectedType != actualType && (IsMemory(expectedType) || IsMemory(actualType)))
-            throw new InvalidDataException(
-                $"Unsupported exchange of a memory and a span: {site}\n  expected {expectedType}, found {actualType}");
+        if (expected is not { } wanted || actual is not { } found) return;
+        if (wanted.Identity != found.Identity && (wanted.Memory || found.Memory))
+            throw new InvalidDataException($"Unsupported exchange of a memory and a span: {site}\n" +
+                $"  expected {wanted.Name}, found {found.Name}");
     }
 
-    static bool IsMemory(string name) => memoryHeads.Any(head => name.StartsWith(head + "<", StringComparison.Ordinal));
+    /// <summary>A span or memory value, or an address of one, keyed by the scoped identity of its type.</summary>
+    readonly record struct View(string Identity, string Name, bool Memory, bool Address);
 
-    // The full name of a span or memory type, or of an address of one, with modifiers removed.
-    static string? Tag(TypeReference type) => Unmodified(type) switch
+    // The runtime span or memory type of a value or of an address of one, with modifiers removed.
+    static View? Tag(TypeReference type) => Unmodified(type) switch
     {
         ByReferenceType byReference => Address(byReference.ElementType),
-        GenericInstanceType view when viewHeads.Contains(view.ElementType.FullName) => view.FullName,
+        GenericInstanceType { GenericArguments.Count: 1 } view when RuntimeHead(view.ElementType, viewHeads) =>
+            new View(Scoped(view), view.FullName, RuntimeHead(view.ElementType, memoryHeads), false),
         _ => null
     };
 
-    static string? Address(TypeReference type) => Tag(type) is { } tag && !tag.StartsWith('&') ? "&" + tag : null;
+    static View? Address(TypeReference type) =>
+        Tag(type) is { Address: false } view ? view with { Address = true } : null;
+
+    // A span or memory head of System.Runtime, decided by its typed scope rather than its spelling alone.
+    static bool RuntimeHead(TypeReference head, string[] names) =>
+        head.DeclaringType is null && head.Namespace == "System" && names.Contains(head.Name) &&
+        RuntimeModels.ExactScope(head, PlatformAssemblies.SystemRuntime);
+
+    // The type with the assembly of each named component, so a same-spelled type of another scope differs.
+    static string Scoped(TypeReference type) => Unmodified(type) switch
+    {
+        GenericInstanceType generic => Scoped(generic.ElementType) + "<" +
+            string.Join(",", generic.GenericArguments.Select(Scoped)) + ">",
+        TypeSpecification specification => Scoped(specification.ElementType) + "/" + specification.MetadataType,
+        GenericParameter parameter => $"{parameter.Type}:{parameter.Position}",
+        var named => LayoutEvidence.Scope(named) + "::" + named.FullName
+    };
 
     static TypeReference Unmodified(TypeReference type) => type switch
     {
@@ -219,30 +238,33 @@ internal static class MemoryFlow
     static int Argument(MethodDefinition method, Instruction site) =>
         MethodArguments.Index(method, (ParameterDefinition)site.Operand);
 
-    static int Pops(Instruction site) => site.OpCode.StackBehaviourPop switch
-    {
-        StackBehaviour.Pop0 => 0,
-        StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
-        StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or
-            StackBehaviour.Popi_popi8 or StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or
-            StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
-        StackBehaviour.Popi_popi_popi or StackBehaviour.Popref_popi_popi or StackBehaviour.Popref_popi_popi8 or
-            StackBehaviour.Popref_popi_popr4 or StackBehaviour.Popref_popi_popr8 or
-            StackBehaviour.Popref_popi_popref => 3,
-        _ => throw new InvalidDataException($"Unsupported stack effect: {site}")
-    };
-
-    // Whether the body's signature, locals or operands name a memory type.
+    // Whether the body's signature, locals or operands contain a memory head of any scope; over-approximating here
+    // only runs the pass on more bodies.
     static bool Mentions(MethodDefinition method)
     {
-        static bool Named(string name) => name.Contains("System.Memory`1", StringComparison.Ordinal) ||
-            name.Contains("System.ReadOnlyMemory`1", StringComparison.Ordinal);
-        return Named(method.FullName) ||
-            method.Body.Variables.Any(variable => Named(variable.VariableType.FullName)) ||
+        static bool Contains(TypeReference? type) => type switch
+        {
+            null => false,
+            GenericInstanceType generic => Contains(generic.ElementType) || generic.GenericArguments.Any(Contains),
+            TypeSpecification specification => Contains(specification.ElementType),
+            _ => type.Namespace == "System" && memoryHeads.Contains(type.Name)
+        };
+        static bool Signature(IMethodSignature signature) =>
+            Contains(signature.ReturnType) || signature.Parameters.Any(parameter => Contains(parameter.ParameterType));
+        static bool Member(MemberReference member) => member switch
+        {
+            GenericInstanceMethod generic => Member(generic.ElementMethod) || generic.GenericArguments.Any(Contains),
+            MethodReference callee => Contains(callee.DeclaringType) || Signature(callee),
+            FieldReference field => Contains(field.DeclaringType) || Contains(field.FieldType),
+            TypeReference type => Contains(type),
+            _ => false
+        };
+        return Contains(method.DeclaringType) || Signature(method) ||
+            method.Body.Variables.Any(variable => Contains(variable.VariableType)) ||
             method.Body.Instructions.Any(site => site.Operand switch
             {
-                MemberReference member => Named(member.FullName),
-                CallSite signature => Named(signature.FullName),
+                MemberReference member => Member(member),
+                CallSite signature => Signature(signature),
                 _ => false
             });
     }
