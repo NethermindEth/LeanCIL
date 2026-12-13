@@ -257,6 +257,7 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
     var aes = Select(["CIL/SIMD/AES.lean"]);
     Equal(aes, ["core", "dispatch", "divrem", "docs", "evidence", "exportsprofiles",
         "gates", "intrinsics", "templates", "unsafe"]);
+    Equal(Select(["CIL/SIMD/Sha3.lean"]), aes);
     var strict = Select(["StrictBinding/Bind.lean"]);
     foreach (var expected in new[] { "assemblies", "audit", "cli", "core", "docs", "imports", "workspace",
         "exports", "exportsfull", "exportsprofiles" })

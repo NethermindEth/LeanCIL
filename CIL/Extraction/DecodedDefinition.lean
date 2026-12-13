@@ -160,6 +160,7 @@ deriving instance ToExpr for MemoryOp
 deriving instance ToExpr for Address
 deriving instance ToExpr for ManagedSignature
 deriving instance ToExpr for ArmAESIntrinsic
+deriving instance ToExpr for ArmSha3Intrinsic
 deriving instance ToExpr for AESIntrinsic
 deriving instance ToExpr for X86BaseIntrinsic
 deriving instance ToExpr for AVX512DQIntrinsic

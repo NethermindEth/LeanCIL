@@ -1,0 +1,35 @@
+name: ARM64 SHA3 hardware
+
+# The suites run on x64, so ARM64 EOR3, BCAX, RAX1 and XAR are checked here alone.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['CIL/SIMD/Sha3.lean', 'Tests/Sha3Hardware.cs', '.github/workflows/arm64-sha3.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  sha3:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: '11.0.x'
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Compare ARM64 EOR3, BCAX, RAX1 and XAR with the Lean model
+        run: dotnet run --file Tests/Sha3Hardware.cs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: arm64-sha3-macos-26
+          path: artifacts/Sha3Hardware/Sha3Hardware.lean

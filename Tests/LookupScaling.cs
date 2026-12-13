@@ -2677,7 +2677,7 @@ Action TemplateChoiceCosts()
             sse2 = true, ssse3 = true, sse41 = true, sse42 = true, avx = true, avx2 = true, x86Base64 = true,
             vector128Accelerated = true, vector256Accelerated = (mask & 4) != 0, bmi1 = true, bmi2 = true,
             avx512F = wide, avx512FVL = wide, avx512DQ = wide, avx512DQVL = wide, avx512Vbmi = (mask & 8) != 0,
-            aes = (mask & 2) != 0, armAes = false, advSimd = false, armBase64 = false };
+            aes = (mask & 2) != 0, armAes = false, armSha3 = false, advSimd = false, armBase64 = false };
         var json = System.Text.Json.JsonSerializer.Serialize(profile);
         File.WriteAllText(Path.Combine(root, $"profile{mask}.json"), json);
     }
