@@ -245,14 +245,14 @@ theorem construct_frame_invariants {program : CIL.Program} {method pc callee fue
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =
       .ok (.construct callee arguments rest constructedFrame temporary kind updated))
-    (formed : memory.WellFormed)
+    (formed : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity)
     (invoked : invoke program fuel callee arguments updated = .ok (final, values)) :
     FrameInvariants program memory final := by
   have constructed : ProgramStep program method pc args frame stack memory
       (.construct callee arguments rest constructedFrame temporary kind updated) :=
     ⟨body, op, methodFound, instructionFound, stepped⟩
   have entered : updated.WellFormed :=
-    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed constructed
+    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed constructed issued
   exact {
     formed := invoke_preserves_wellFormed _ _ _ _ _ _ _ entered invoked
     staticWorld := fun world => invoke_preserves_static_world _ _ _ _ _ _ _ entered
@@ -274,7 +274,7 @@ theorem run_construct_of_contract_formed {Input Output : Type} {c : MethodContra
       .ok (.construct callee arguments rest constructedFrame temporary (.aggregate size) updated))
     (located : this input = temporary) (encoded : arguments = c.args input)
     (permitted : c.pre input updated)
-    (formed : memory.WellFormed)
+    (formed : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity)
     (continuation : ∀ final out,
       CallResult c program callee input updated final out →
       FrameInvariants program memory final →
@@ -289,7 +289,7 @@ theorem run_construct_of_contract_formed {Input Output : Type} {c : MethodContra
   exact run_construct_of_contract holds constructs input methodFound instructionFound stepped
     located rfl permitted fun final out call => call.invoked.elim fun _ invoked =>
       continuation final out call
-        (construct_frame_invariants methodFound instructionFound stepped formed invoked)
+        (construct_frame_invariants methodFound instructionFound stepped formed issued invoked)
 
 /-- Construct at a fetched `newobj` under an `.aggregate` link from its constructor's contract
     alone; `input` names the fresh storage `newobj` zeroes. -/
@@ -305,6 +305,7 @@ theorem run_newobj_aggregate_of_contract {Input Output : Type} {c : MethodContra
     (instructionFound : body.code[pc]? = some (.newobj constructor))
     (linked : body.linkAt pc = some (.aggregate callee size))
     (positive : 0 < size.val) (formed : memory.WellFormed)
+    (issued : frame.activation ≤ memory.nextIdentity)
     (enough : constructor.parameters.length ≤ stack.length)
     (checked : (stack.take constructor.parameters.length).reverse.mapM (checkedValue memory) =
       .ok arguments)
@@ -339,12 +340,12 @@ theorem run_newobj_aggregate_of_contract {Input Output : Type} {c : MethodContra
       length.symm (by rw [same]; exact checked) known
   rw [split] at stepped
   have entered : updated.WellFormed := programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed
-    ⟨body, _, methodFound, instructionFound, stepped⟩
+    ⟨body, _, methodFound, instructionFound, stepped⟩ issued
   have storage : ConstructStorage memory updated temporary size :=
     ⟨zeroed, writable, preserved, fresh, entered⟩
   refine run_construct_of_contract_formed holds constructs (input temporary) methodFound
     instructionFound stepped (located temporary) (encoded temporary).symm
-    (permitted temporary updated storage) formed ?_
+    (permitted temporary updated storage) formed issued ?_
   exact fun final out => continuation temporary updated final out storage
 
 #print axioms ConstructStorage.confined
@@ -712,6 +713,10 @@ elab "cil_construct_obligations_side" "[" facts:term,* "]" : tactic => do
     if tag == `wellFormed || tag.getRoot == `wellFormed then
       let rem ← Tactic.run goal (evalTactic (← `(tactic| try cil_well_formed_side)))
       remaining := remaining ++ rem
+    else if tag == `issued || tag.getRoot == `issued then
+      let rem ← Tactic.run goal (evalTactic
+        (← `(tactic| try first | cil_activation_issued | cil_activation_issued_side)))
+      remaining := remaining ++ rem
     else if tag == `precondition || tag.getRoot == `precondition then
       let rem ← Tactic.run goal do
         let savedPre ← saveState
@@ -852,7 +857,7 @@ macro_rules
       (by cil_lookup [$[$facts:term],*])
       (by cil_lookup [$[$facts:term],*])
       (by first | rfl | simp only [cil_code, cil_step, $[$facts:term],*])
-      (by decide) ?wellFormed (by simp)
+      (by decide) ?wellFormed ?issued (by simp)
       (by first | rfl | (simp [CIL.Safety.checkedValue, CIL.Safety.numericValue,
           $[$facts:term],*] <;>
         (repeat constructor) <;> rfl))

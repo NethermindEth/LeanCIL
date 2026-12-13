@@ -123,7 +123,8 @@ def InitializersFit : List CIL.LocalKind → List CIL.Value → Prop
 
 theorem makeLocals_succeeds (m : Memory) (activation : Nat)
     (kinds : List CIL.LocalKind) (initializers : List CIL.Value) (wellFormed : m.WellFormed)
-    (fits : InitializersFit kinds initializers) :
+    (fits : InitializersFit kinds initializers)
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result,
       makeLocals activation kinds initializers m = .ok (slots, owned, result) := by
   induction kinds generalizing m initializers with
@@ -136,8 +137,9 @@ theorem makeLocals_succeeds (m : Memory) (activation : Nat)
     | nil => cases fits
     | cons initial initials =>
       obtain ⟨slot, ids, memory, prepared⟩ := makeLocal_succeeds m activation _ _ wellFormed fits.1
-      have valid := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed prepared
+      have valid := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed prepared issued
       obtain ⟨slots, other, result, rest⟩ := ih memory initials valid fits.2
+        (Nat.le_trans issued (makeLocal_fresh _ _ _ _ _ _ _ prepared).1.next)
       exact ⟨slot :: slots, ids ++ other, result, by
         simp [makeLocals, prepared, rest, Bind.bind, Except.bind, Pure.pure, Except.pure]⟩
 
@@ -245,7 +247,8 @@ theorem initializeParameter_succeeds (m : Memory) (activation : Nat) (kind : CIL
 theorem makeParameterHomes_succeeds (m : Memory) (activation : Nat)
     (parameters : List (Nat × CIL.LocalKind)) (args : List Value)
     (hm : m.WellFormed) (valid : ValuesValid m args)
-    (fits : ParameterArgumentsFit parameters args) :
+    (fits : ParameterArgumentsFit parameters args)
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) :
     ∃ homes owned result,
       makeParameterHomes activation parameters args m = .ok (homes, owned, result) := by
   induction parameters generalizing m with
@@ -256,12 +259,12 @@ theorem makeParameterHomes_succeeds (m : Memory) (activation : Nat)
     obtain ⟨slot, ids, home, final, stored, made, store⟩ :=
       initializeParameter_succeeds m activation kind value hm
         (valid value (List.mem_of_getElem? argument)) compatible
-    have homeWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ hm made
+    have homeWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ hm made issued
     have storedWF := storeLocal_preserves_wellFormed _ _ _ _ _ homeWF store
     have ext := (makeLocal_fresh _ _ _ _ _ _ _ made).1.trans
       (storeLocal_extends_allocations _ _ _ _ _ store)
     obtain ⟨homes, other, result, rest⟩ := ih stored storedWF (valid.preserve hm ext)
-      (fun p member => fits p (by simp [member]))
+      (fun p member => fits p (by simp [member])) (Nat.le_trans issued ext.next)
     exact ⟨(index, final) :: homes, ids ++ other, result, by
       simp [makeParameterHomes, argument, made, store, rest,
         Bind.bind, Except.bind, Pure.pure, Except.pure]⟩
@@ -275,7 +278,8 @@ def SelectedKindsFit (indices : List Nat) (index : Nat) : List CIL.LocalKind →
 theorem makeSelectedLocalsFrom_succeeds (m : Memory) (activation : Nat) (indices : List Nat)
     (index : Nat) (kinds : List CIL.LocalKind) (initializers : List CIL.Value)
     (wellFormed : m.WellFormed) (fits : InitializersFit kinds initializers)
-    (selected : SelectedKindsFit indices index kinds) :
+    (selected : SelectedKindsFit indices index kinds)
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result, makeSelectedLocalsFrom activation indices index kinds initializers m =
       .ok (slots, owned, result) := by
   induction kinds generalizing index m initializers with
@@ -290,25 +294,28 @@ theorem makeSelectedLocalsFrom_succeeds (m : Memory) (activation : Nat) (indices
           (if index ∈ indices then
               if kind == .vector128 then makeOpaque128 initial m else .error .invalidState
             else makeLocal activation kind initial m) = .ok (slot, ids, memory) ∧
-            memory.WellFormed := by
+            memory.WellFormed ∧ m.nextIdentity ≤ memory.nextIdentity := by
         by_cases member : index ∈ indices
         · have same := selected.1 member
           subst kind
           have compatible : InitializerFits .vector128 initial := fits.1
           rcases compatible with unknown | known
           · subst initial
-            exact ⟨.opaque128 none, [], m, by rw [ite_eq_left member]; rfl, wellFormed⟩
+            exact ⟨.opaque128 none, [], m, by rw [ite_eq_left member]; rfl, wellFormed,
+              Nat.le_refl _⟩
           · cases initial with
             | v128 bits =>
               exact ⟨.opaque128 (some (.known bits)), [], m,
-                by rw [ite_eq_left member]; rfl, wellFormed⟩
+                by rw [ite_eq_left member]; rfl, wellFormed, Nat.le_refl _⟩
             | _ => cases known
         · obtain ⟨slot, ids, memory, made⟩ :=
             makeLocal_succeeds m activation kind initial wellFormed fits.1
           exact ⟨slot, ids, memory, by simpa [member] using made,
-            makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made⟩
-      obtain ⟨slot, ids, memory, made, valid⟩ := prepared
+            makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made issued,
+            (makeLocal_fresh _ _ _ _ _ _ _ made).1.next⟩
+      obtain ⟨slot, ids, memory, made, valid, grown⟩ := prepared
       obtain ⟨slots, other, result, rest⟩ := ih memory (index + 1) initials valid fits.2 selected.2
+        (Nat.le_trans issued grown)
       refine ⟨slot :: slots, ids ++ other, result, ?_⟩
       by_cases member : index ∈ indices
       · have same := selected.1 member
@@ -322,13 +329,14 @@ theorem makeSelectedLocalsFrom_succeeds (m : Memory) (activation : Nat) (indices
 
 theorem makeSelectedLocals_succeeds (m : Memory) (activation : Nat) (indices : List Nat)
     (kinds : List CIL.LocalKind) (initializers : List CIL.Value) (wellFormed : m.WellFormed)
-    (fits : InitializersFit kinds initializers) (selected : SelectedKindsFit indices 0 kinds) :
+    (fits : InitializersFit kinds initializers) (selected : SelectedKindsFit indices 0 kinds)
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result,
       makeSelectedLocals activation indices kinds initializers m = .ok (slots, owned, result) := by
   unfold makeSelectedLocals
   split
-  · exact makeLocals_succeeds _ _ _ _ wellFormed fits
-  · exact makeSelectedLocalsFrom_succeeds _ _ _ _ _ _ wellFormed fits selected
+  · exact makeLocals_succeeds _ _ _ _ wellFormed fits issued
+  · exact makeSelectedLocalsFrom_succeeds _ _ _ _ _ _ wellFormed fits selected issued
 
 /-- A method's frame metadata fits its arguments, so `enterFrame` cannot fault on a
     well-formed memory with valid arguments (`enterFrame_succeeds`). -/
@@ -364,7 +372,7 @@ theorem enterFrame_succeeds (body : CIL.Method) (args : List Value) (m : Memory)
   have valid := setup.wellFormed enteredFormed
   obtain ⟨parameters, other, final, parametersMade⟩ := makeParameterHomes_succeeds memory
     m.nextIdentity body.parameterHomes args valid ((validArgs.preserve wellFormed start.fresh.1).preserve enteredFormed setup.fresh.1)
-    fits.2.1
+    fits.2.1 (Nat.le_trans (Nat.le_succ _) setup.fresh.1.next)
   exact ⟨⟨m.nextIdentity, locals ++ parameters.map Prod.snd, owned ++ other, 0, []⟩, final, by
     simp [enterFrame, prepared, parametersMade, Bind.bind, Except.bind, Pure.pure,
       Except.pure]⟩

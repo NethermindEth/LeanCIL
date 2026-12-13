@@ -173,6 +173,9 @@ structure Memory.WellFormed (m : Memory) : Prop where
     view.start + view.length ≤ a.layout.size
   /-- Pool metadata cannot acquire meaning when an unrelated future allocation is issued. -/
   pools : m.pools.Bounded m.nextIdentity
+  /-- Every frame allocation names an activation the counter has passed, so executions that
+      number fresh storage differently order frame labels alike. -/
+  frameLabels : m.FrameLabelsBounded
 
 /-- Memory with no allocations or views is well formed. -/
 theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
@@ -180,6 +183,7 @@ theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
   views _ member := nomatch member
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  frameLabels _ _ found := nomatch found
 #print axioms Memory.empty_wellFormed
 
 /-- The allocation `id`, failing if it is missing or has expired. -/

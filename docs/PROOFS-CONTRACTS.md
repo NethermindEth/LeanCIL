@@ -903,11 +903,13 @@ depending only on `[propext, Quot.sound]` without `Classical.choice`:
 `memoryOfAllocations`, `allocationsViewsValid`, `memoryOfAllocations_wellFormed`, `validCallCheck`,
 `validCall_of_check`, `staticWorld_of_empty`, and `memoryOfAllocations_call` prove `WellFormed`,
 `ValidCall`, and `StaticWorldValid` over arbitrary allocation and view lists;
+`allocationsViewsValid` also checks that every frame allocation's label is below the allocation
+count (`Allocation.labelBelow`);
 `FixtureBuffer` and `bufferMemory` (with `sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`,
 `bufferMemory_wellFormed`, `bufferMemory_access`,
 `bufferMemory_read`, `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, and
-`cil_fixture_check`) configure per-buffer sizes, alignments, view offsets and lengths, read-only or
-write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
+`cil_fixture_check`, which also closes the buffers' frame-label check) configure per-buffer
+sizes, alignments, view offsets and lengths, read-only or write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
 symbolic byte payloads; and
 `fixtureRef`, `fixtureView`, `fixtureMemory`, `fixtureMemory_wellFormed`, `fixtureMemory_access`,
 `fixtureMemory_read`, `fixtureMemory_read_exact`, `fixtureMemory_validCall`,
@@ -1196,9 +1198,12 @@ it. `cil_contract_construct holds constructs input [facts]` applies `run_newobj_
 at the fetched `newobj`, whose `.aggregate` link gives the constructor and the size of the storage,
 automatically closes the caller memory's `WellFormed` goal when derivable from context (including
 after a hand `enterFrame`, `EntryMemory`, `ValidCall`, `LoopFrame`, `FrameInvariants`,
-`ConstructStorage`, or `Checked`), and leaves:
+`ConstructStorage`, or `Checked`) and the `issued` goal `frame.activation ≤ memory.nextIdentity`
+by chaining the context's `nextIdentity` growth from the memory the frame was entered from
+(`cil_activation_issued_side`), and leaves:
 
 - the caller memory's `WellFormed`, only if it could not be derived from context;
+- the `issued` bound, only if no growth chain from the frame's entry memory is in context;
 - the precondition over the fresh storage;
 - a continuation that resumes at `pc + 1` with the read-back value on the stack.
 
@@ -1590,7 +1595,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 | --- | --- | --- |
 | `OutcomeTrace` | Every execution, through catch and finally handlers, ending in a result or a fault state | [OutcomeTrace](../CIL/Safety/OutcomeTrace.lean) |
 | `RunTrace` | Successful execution of a `HandlerFree` program through next, return, call and construction cases | [ExecutionTrace](../CIL/Safety/ExecutionTrace.lean) |
-| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings and conditional validity | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
+| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, and well-formedness and validity when the activation is issued | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
 | `InstructionContract` | Memory effects and conditional output-value validity from one instruction analysis | [InstructionMemoryLemmas](../CIL/Safety/InstructionMemoryLemmas.lean) |
 | `StaticInstructionContract` | Corresponding contract for static-memory instructions | [StaticMemoryLemmas](../CIL/Safety/StaticMemoryLemmas.lean) |
 | `StepContract` | Memory/frame effects and conditional live-value validity for a checked action | [ExecutionInvariants](../CIL/Safety/ExecutionInvariants.lean) |

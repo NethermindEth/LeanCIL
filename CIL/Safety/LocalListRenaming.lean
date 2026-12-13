@@ -84,7 +84,9 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
       exact Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
       following, sourceRest, targetRest, remains, slots, ownedRest⟩ :=
-      induction homes (sourceSetup.wellFormed sourceFormed) (targetSetup.wellFormed targetFormed)
+      induction homes
+        (sourceSetup.wellFormed sourceFormed (related.labelsIssued labels).1)
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2)
         nextStatic (labels.extend extension)
         (fun kind member => ready kind (List.mem_cons_of_mem _ member))
     refine ⟨later, slot :: sourceSlots, paired.localSlot slot :: targetSlots,
@@ -107,7 +109,8 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
       fun binding member => Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
       following, sourceRest, targetRest, remains, slots, ownedRest⟩ :=
-      induction homes sourceFormed (targetSetup.wellFormed targetFormed) nextStatic
+      induction homes sourceFormed
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2) nextStatic
         (labels.extend extension)
         (fun other member => ready other (List.mem_cons_of_mem _ member))
     refine ⟨later, sourceSlots, slot :: targetSlots, sourceOwned, owned ++ targetOwned,
@@ -174,7 +177,9 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
       exact Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, targetSlots, targetOwned, targetAfter, following, targetRest,
       remains, renamedSlots, ownedRest⟩ :=
-      induction homes (sourceSetup.wellFormed sourceFormed) (targetSetup.wellFormed targetFormed)
+      induction homes
+        (sourceSetup.wellFormed sourceFormed (related.labelsIssued labels).1)
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2)
         nextStatic (labels.extend extension)
         (fun kind member => ready kind (List.mem_cons_of_mem _ member)) sourceRest
     refine ⟨later, paired.localSlot slot :: targetSlots, owned.map paired.image ++ targetOwned,
@@ -196,7 +201,8 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
       fun binding member => Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, targetSlots, targetOwned, targetAfter, following, targetRest,
       remains, slots, ownedRest⟩ :=
-      induction homes sourceFormed (targetSetup.wellFormed targetFormed) nextStatic
+      induction homes sourceFormed
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2) nextStatic
         (labels.extend extension)
         (fun other member => ready other (List.mem_cons_of_mem _ member))
         made

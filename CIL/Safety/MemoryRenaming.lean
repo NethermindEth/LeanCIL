@@ -186,4 +186,16 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
     | some descriptor => exact .some (descriptor.extend extension)
   exact lift _ _ (related.allocations identity bound)
 #print axioms Memory.Renamed.extendScopes
+/-- Labels a renaming orders name activations that both related memories have issued. -/
+theorem Memory.Renamed.labelsIssued {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target)
+    {sourceLabel targetLabel : Nat} (labels : mapping.LabelsOrdered sourceLabel targetLabel) :
+    sourceLabel ≤ source.nextIdentity ∧ targetLabel ≤ target.nextIdentity := by
+  have sourceIssued := labels.issued
+  have targetIssued := mapping.bounded _ labels.issued
+  rw [related.sourceLimit] at sourceIssued
+  rw [labels.mapped, related.targetLimit] at targetIssued
+  exact ⟨Nat.le_of_lt sourceIssued, Nat.le_of_lt targetIssued⟩
+#print axioms Memory.Renamed.labelsIssued
+
 end CIL.Safety

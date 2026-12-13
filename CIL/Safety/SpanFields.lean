@@ -81,7 +81,7 @@ theorem initStructHome_extension (memory : Memory) (home : Reference) (size : Na
 theorem initStructHome_wellFormed {memory : Memory} {home : Reference} {size : Nat}
     {spans : List SpanField} {zero : Bool} (formed : memory.WellFormed) :
     (initStructHome memory home size spans zero).WellFormed :=
-  ⟨formed.allocations, formed.slots, formed.views, formed.pools⟩
+  ⟨formed.allocations, formed.slots, formed.views, formed.pools, formed.frameLabels⟩
 #print axioms initStructHome_wellFormed
 
 /-- The live struct storage of the span field at `field`; any other address is unsupported. -/

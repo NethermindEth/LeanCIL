@@ -23,6 +23,7 @@ theorem initial_formed : initial.WellFormed where
   views := AllocationRenaming.caller_formed.views
   slots := AllocationRenaming.caller_formed.slots
   pools := AllocationRenaming.caller_formed.pools
+  frameLabels := AllocationRenaming.caller_formed.frameLabels
 #print axioms initial_formed
 
 /-- Two retained declarations are interleaved with three private numeric homes. -/
@@ -195,7 +196,7 @@ theorem transferred_return : ∃ final,
       .ok (final, [.scalar (.i32 16)]) ∧ MemoryBelow 1 initial final :=
   (programs_related returningCode).invoke_confined initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    AllocationRenaming.caller_labels (values := [.i32 16]) source_returns source_confined
+    AllocationRenaming.caller_formed.frameLabels (values := [.i32 16]) source_returns source_confined
 #print axioms transferred_return
 
 /-- The checked public exception transfer covers a throw after nested and dynamic allocation. -/
@@ -203,7 +204,7 @@ theorem transferred_exception :
     Raises (targetProgram throwingCode) 0 [] initial .invalidOperation :=
   (programs_related throwingCode).raises initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
-    AllocationRenaming.caller_labels (by intro value member; cases member)
+    AllocationRenaming.caller_formed.frameLabels (by intro value member; cases member)
     ⟨fuel, _, source_throws, rfl⟩
 #print axioms transferred_exception
 
@@ -233,7 +234,7 @@ theorem transferred_contract : scalarContract.Holds (targetProgram returningCode
     change memory = initial at permitted
     subst memory
     exact ⟨initial_formed, (by intro binding member; cases member),
-      (by intro binding member; cases member), AllocationRenaming.caller_labels⟩
+      (by intro binding member; cases member), AllocationRenaming.caller_formed.frameLabels⟩
   · intro _ _ _ output _ _
     exact ⟨[.i32 output], rfl⟩
   · intro input before sourceFinal targetFinal output permitted related agree _ post

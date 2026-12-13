@@ -423,8 +423,10 @@ References held by fields are kept apart from bytes: `Memory.slots` records, by 
 field offset, the object reference a field holds, and fresh storage holds null. No byte encodes
 a reference, so no byte access can forge or observe one. `Memory.WellFormed` requires every
 held reference to name an identity already issued, so a later allocation can never make a
-dangling reference live; `Confined`, `MemoryBelow`, `Memory.Equivalent` and `Memory.Renamed`
-each relate field references alongside bytes, the last through the allocation map.
+dangling reference live. It also requires every frame allocation's activation label to be issued
+(`frameLabels`), so a frame may allocate a home only once its activation is at most
+`nextIdentity`, as frame entry guarantees. `Confined`, `MemoryBelow`, `Memory.Equivalent` and
+`Memory.Renamed` each relate field references alongside bytes, the last through the allocation map.
 
 `ldfld` and `stfld` of a field whose type is an admitted class (a `.reference` slot) locate the
 field like a scalar one, so a null receiver throws

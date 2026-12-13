@@ -161,6 +161,7 @@ theorem storeSpanField_wellFormed {memory result : Memory} {field : Reference} {
     allocations := saved.allocations
     slots := saved.slots
     pools := saved.pools
+    frameLabels := saved.frameLabels
     views := ?_ }
   intro grant member
   change grant ∈ writeViews (setSlot memory field view.reference) field spanFieldSize at member

@@ -1180,7 +1180,8 @@ boilerplate and name clashes:
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
   `precondition` goals automatically when derivable from context, leaving unproved side goals
-  untouched; `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
+  untouched, and its `issued` activation bound from the context's `nextIdentity` growth;
+  `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
   `cil_contract_steps (snapshots := ..)` carry `LocalSnapshots`, `LoopFrame.homes`,
   `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access across a hand
   `enterFrame` and `newobj`, and `ConstructStorage.after_write_leaveFrame`,
@@ -1237,7 +1238,8 @@ boilerplate and name clashes:
   allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), sparse
   `(offset, byte)` layouts (`sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`), and symbolic
   payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
-  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`),
+  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`;
+  frame allocations must carry labels below the allocation count, `Allocation.labelBelow`),
   and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
   `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
   `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,

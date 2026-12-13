@@ -39,7 +39,7 @@ theorem PoolEffect.wellFormed {before after : Memory} (effect : PoolEffect befor
   | unchanged => exact formed
   | @rent view allocated allocation choice remaining cells choices =>
     have ready := allocation.wellFormed formed
-    refine ⟨ready.allocations, ready.slots, ready.views, ?_⟩
+    refine ⟨ready.allocations, ready.slots, ready.views, ?_, ready.frameLabels⟩
     have next : allocated.nextIdentity = before.nextIdentity + 1 := by
       cases allocation with
       | fresh _ _ allocated =>
@@ -70,7 +70,7 @@ theorem PoolEffect.wellFormed {before after : Memory} (effect : PoolEffect befor
       rw [kept] at previous
       exact Nat.lt_succ_of_lt (formed.pools identity (by simp [PoolState.identities, previous]))
   | release lease clear allocation present managed =>
-    refine ⟨formed.allocations, formed.slots, ?_, ?_⟩
+    refine ⟨formed.allocations, formed.slots, ?_, ?_, formed.frameLabels⟩
     · intro view member
       exact formed.views view (List.mem_filter.mp member).1
     · have same : (returnedMemory before lease clear).pools.identities =

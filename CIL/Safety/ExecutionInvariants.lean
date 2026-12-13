@@ -84,23 +84,25 @@ inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instructi
   | resume {resumptions : List (Nat × Resumption)} :
       StepEffect body site operation frame m { frame with resumptions } m
 
+/-- A step keeps memory well formed when its frame's activation is issued, so every home it
+    allocates carries an issued label. -/
 theorem StepEffect.wellFormed {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
     {frame final : Frame}
     {m result : Memory} (effect : StepEffect body site operation frame m final result)
-    (hm : m.WellFormed) : result.WellFormed := by
+    (hm : m.WellFormed) (issued : frame.activation ≤ m.nextIdentity) : result.WellFormed := by
   cases effect with
   | arrayAllocation effect => exact effect.wellFormed hm
   | pool effect => exact effect.wellFormed hm
   | objectAllocation effect => exact effect.wellFormed hm
-  | stackAllocation effect => exact effect.wellFormed hm
+  | stackAllocation effect => exact effect.wellFormed hm issued
   | memory effect => exact effect.wellFormed hm
   | store _ stored => exact storeLocal_preserves_wellFormed _ _ _ _ _ hm stored
   | valueHome allocated stored =>
     exact storeValue_preserves_wellFormed _ _ _ _
-      (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated) stored
+      (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated issued) stored
   | localHome allocated stored =>
     exact storeLocal_preserves_wellFormed _ _ _ _ _
-      (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated) stored
+      (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated issued) stored
   | resume => exact hm
 
 /-- A step keeps the activation of the frame it continues with. -/
@@ -446,9 +448,9 @@ theorem StepContract.stackAllocation {body : CIL.Method} {site : Nat} {operation
       (.next pc [.reference reference] final result) := by
   have effect := allocateStack_effect success
   refine ⟨.stackAllocation effect, ?_⟩
-  intro valid _ value member
+  intro _ _ value member
   obtain rfl := List.mem_singleton.mp member
-  exact effect.reference_valid valid
+  exact effect.reference_valid
 
 #print axioms StepContract.stackAllocation
 
@@ -927,20 +929,45 @@ theorem step_effect (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
     StepEffect body pc operation frame m (action.frameAfter frame) action.memory :=
   (step_contract _ _ _ _ _ _ _ _ h).effect
 
+/-- A step from an issued activation keeps memory well formed. -/
 theorem step_preserves_wellFormed (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
     (args : List Value) (frame : Frame) (stack : List Value) (m : Memory)
     (action : FrameAction) (hm : m.WellFormed)
-    (h : step body operation pc args frame stack m = .ok action) : action.memory.WellFormed := by
-  exact (step_effect _ _ _ _ _ _ _ _ h).wellFormed hm
+    (h : step body operation pc args frame stack m = .ok action)
+    (issued : frame.activation ≤ m.nextIdentity) : action.memory.WellFormed := by
+  exact (step_effect _ _ _ _ _ _ _ _ h).wellFormed hm issued
 
 #print axioms step_preserves_wellFormed
 
+/-- A step from an issued activation continues in a frame whose activation is still issued. -/
+theorem step_activation_issued {body : CIL.Method} {operation : CIL.Instruction} {pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {m : Memory}
+    {action : FrameAction} (h : step body operation pc args frame stack m = .ok action)
+    (issued : frame.activation ≤ m.nextIdentity) :
+    (action.frameAfter frame).activation ≤ action.memory.nextIdentity := by
+  have effect := step_effect _ _ _ _ _ _ _ _ h
+  rw [effect.activation]
+  exact Nat.le_trans issued effect.allocations.next
+#print axioms step_activation_issued
+
+/-- A fetched step from an issued activation continues in a frame whose activation is still
+    issued. -/
+theorem programStep_activation_issued {program : CIL.Program} {method pc : Nat}
+    {args : List Value} {frame : Frame} {stack : List Value} {m : Memory}
+    {action : FrameAction} (hs : ProgramStep program method pc args frame stack m action)
+    (issued : frame.activation ≤ m.nextIdentity) :
+    (action.frameAfter frame).activation ≤ action.memory.nextIdentity := by
+  obtain ⟨_, _, _, _, hs⟩ := hs
+  exact step_activation_issued hs issued
+#print axioms programStep_activation_issued
+
+/-- A fetched step from an issued activation keeps memory well formed. -/
 theorem programStep_preserves_wellFormed (program : CIL.Program) (method pc : Nat)
     (args : List Value) (frame : Frame) (stack : List Value) (m : Memory) (action : FrameAction)
-    (hm : m.WellFormed) (hs : ProgramStep program method pc args frame stack m action) :
-    action.memory.WellFormed := by
+    (hm : m.WellFormed) (hs : ProgramStep program method pc args frame stack m action)
+    (issued : frame.activation ≤ m.nextIdentity) : action.memory.WellFormed := by
   obtain ⟨body, op, _, _, hs⟩ := hs
-  exact step_preserves_wellFormed _ _ _ _ _ _ _ _ hm hs
+  exact step_preserves_wellFormed _ _ _ _ _ _ _ _ hm hs issued
 
 /-- A step that continues in its frame unchanged, as a call, tail call or return does, keeps
     memory well formed from any frame. -/
@@ -1032,17 +1059,81 @@ theorem OutcomeTrace.nextIdentity_le {program : CIL.Program} {fuel method pc : N
     (Nat.le_refl _)
 #print axioms OutcomeTrace.nextIdentity_le
 
-/-- Every run from well-formed memory, through caught faults and calls, ends in well-formed
-    memory, and a fault leaves well-formed memory and unwound memory. -/
+/-- Every run from well-formed memory and an issued activation, through caught faults and calls,
+    ends in well-formed memory, and a fault leaves well-formed memory and unwound memory. -/
 theorem OutcomeTrace.wellFormed {program : CIL.Program} {fuel method pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {memory : Memory}
     {outcome : Except FaultState (Memory × List Value)}
     (trace : OutcomeTrace program fuel method pc args frame stack memory outcome)
-    (formed : memory.WellFormed) : OutcomeHolds Memory.WellFormed outcome :=
-  trace.preserves
-    (fun _ _ stepped formed => step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped)
-    leaveFrame_preserves_wellFormed
-    (fun enter formed => enterFrame_preserves_wellFormed _ _ _ _ _ formed enter) formed
+    (formed : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity) :
+    OutcomeHolds Memory.WellFormed outcome := by
+  induction trace with
+  | exhausted | missing => exact ⟨formed, leaveFrame_preserves_wellFormed _ _ formed⟩
+  | faulted _ _ _ recovered =>
+    rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
+    · exact ⟨formed, leaveFrame_preserves_wellFormed _ _ formed⟩
+    · exact ⟨same ▸ formed, unwound ▸ leaveFrame_preserves_wellFormed _ _ formed⟩
+  | caught _ _ _ recovered _ ih =>
+    exact ih formed (by rw [(recover_ok_frame recovered).1]; exact issued)
+  | next _ _ stepped _ ih =>
+    exact ih (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)
+      (step_activation_issued stepped issued)
+  | raised _ _ stepped recovered =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
+    · exact ⟨updated, leaveFrame_preserves_wellFormed _ _ updated⟩
+    · exact ⟨same ▸ updated, unwound ▸ leaveFrame_preserves_wellFormed _ _ updated⟩
+  | raiseCaught _ _ stepped recovered _ ih =>
+    exact ih (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)
+      (by rw [(recover_ok_frame recovered).1]; exact step_activation_issued stepped issued)
+  | callMissing _ _ stepped | callUnentered _ _ stepped
+  | tailMissing _ _ stepped | tailMismatched _ _ stepped
+  | constructMissing _ _ stepped | constructUnentered _ _ stepped =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    exact ⟨updated, leaveFrame_preserves_wellFormed _ _ updated⟩
+  | tailUnchecked _ _ stepped | tailUnentered _ _ stepped
+  | returnUnchecked _ _ stepped =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    exact ⟨leaveFrame_preserves_wellFormed _ _ updated,
+      leaveFrame_preserves_wellFormed _ _ updated⟩
+  | returned _ _ stepped =>
+    exact leaveFrame_preserves_wellFormed _ _
+      (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)
+  | called _ _ stepped _ enter childTrace _ childIH ih
+  | constructed _ _ stepped _ enter childTrace _ _ childIH ih =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    have child := childIH (enterFrame_preserves_wellFormed _ _ _ _ _ updated enter)
+      (enterFrame_issued enter)
+    exact ih child (Nat.le_trans (step_activation_issued stepped issued)
+      (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next childTrace.nextIdentity_le))
+  | callFaulted _ _ stepped _ enter _ recovered childIH
+  | constructFaulted _ _ stepped _ enter _ recovered childIH =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    have child := childIH (enterFrame_preserves_wellFormed _ _ _ _ _ updated enter)
+      (enterFrame_issued enter)
+    rcases recover_error_state recovered with rfl | ⟨same, unwound⟩
+    · exact ⟨child.1, leaveFrame_preserves_wellFormed _ _ child.2⟩
+    · exact ⟨same ▸ child.2, unwound ▸ leaveFrame_preserves_wellFormed _ _ child.2⟩
+  | callCaught _ _ stepped _ enter childTrace recovered _ childIH ih
+  | constructCaught _ _ stepped _ enter childTrace recovered _ childIH ih =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    have child := childIH (enterFrame_preserves_wellFormed _ _ _ _ _ updated enter)
+      (enterFrame_issued enter)
+    refine ih child.2 ?_
+    rw [(recover_ok_frame recovered).1]
+    exact Nat.le_trans (step_activation_issued stepped issued)
+      (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
+        childTrace.nextIdentity_le.2)
+  | constructValued _ _ stepped _ enter _ _ childIH
+  | constructUnloaded _ _ stepped _ enter _ _ childIH =>
+    have updated := step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued
+    have child := childIH (enterFrame_preserves_wellFormed _ _ _ _ _ updated enter)
+      (enterFrame_issued enter)
+    exact ⟨child, leaveFrame_preserves_wellFormed _ _ child⟩
+  | tailed _ _ stepped _ _ _ enter _ ih =>
+    exact ih (enterFrame_preserves_wellFormed _ _ _ _ _ (leaveFrame_preserves_wellFormed _ _
+      (step_preserves_wellFormed _ _ _ _ _ _ _ _ formed stepped issued)) enter)
+      (enterFrame_issued enter)
 #print axioms OutcomeTrace.wellFormed
 
 /-- A successful run, including all nested calls, caught faults and frame teardowns, ends in
@@ -1050,9 +1141,9 @@ theorem OutcomeTrace.wellFormed {program : CIL.Program} {fuel method pc : Nat}
 theorem run_preserves_wellFormed (program : CIL.Program) (fuel method pc : Nat)
     (args : List Value) (frame : Frame) (stack : List Value) (m final : Memory)
     (values : List Value) (hm : m.WellFormed)
-    (h : run program fuel method pc args frame stack m = .ok (final, values)) :
-    final.WellFormed := by
-  exact (run_ok_trace h).wellFormed hm
+    (h : run program fuel method pc args frame stack m = .ok (final, values))
+    (issued : frame.activation ≤ m.nextIdentity) : final.WellFormed := by
+  exact (run_ok_trace h).wellFormed hm issued
 
 #print axioms run_preserves_wellFormed
 
@@ -1062,7 +1153,7 @@ theorem invoke_preserves_wellFormed (program : CIL.Program) (fuel method : Nat)
     (h : invoke program fuel method args m = .ok (final, values)) : final.WellFormed := by
   obtain ⟨_, _, _, _, _, _, setup, executed⟩ := invoke_success_setup h
   exact run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _
-    (enterFrame_preserves_wellFormed _ _ _ _ _ hm setup) executed
+    (enterFrame_preserves_wellFormed _ _ _ _ _ hm setup) executed (enterFrame_issued setup)
 
 #print axioms invoke_preserves_wellFormed
 

@@ -34,10 +34,18 @@ def viewValid (allocations : List Allocation) (view : View) : Bool :=
   | some allocation => decide (view.start + view.length ≤ allocation.layout.size)
   | none => false
 
-/-- Decidable check that every allocation is well formed and every view lies inside its
-    allocation. -/
+/-- Decidable check that a frame allocation's activation label lies below `limit`; other storage
+    carries no label. -/
+def Allocation.labelBelow (allocation : Allocation) (limit : Nat) : Bool :=
+  match allocation.kind with
+  | .frame label => decide (label < limit)
+  | _ => true
+
+/-- Decidable check that every allocation is well formed, every view lies inside its
+    allocation, and every frame label is issued. -/
 def allocationsViewsValid (allocations : List Allocation) (views : List View) : Bool :=
-  allocations.all Allocation.valid && views.all (viewValid allocations)
+  allocations.all Allocation.valid && views.all (viewValid allocations) &&
+    allocations.all (·.labelBelow allocations.length)
 
 /-- `memoryOfAllocations` is well formed whenever its allocations and views pass
     `allocationsViewsValid`. Independent of `cells`. -/
@@ -50,11 +58,11 @@ theorem memoryOfAllocations_wellFormed (allocations : List Allocation) (views : 
     simp only [memoryOfAllocations] at present
     have ⟨inBounds, _⟩ := List.getElem?_eq_some_iff.mp present
     have member : allocation ∈ allocations := List.mem_of_getElem? present
-    exact ⟨inBounds, (allocation_valid_iff allocation).mp (valid.1 allocation member)⟩
+    exact ⟨inBounds, (allocation_valid_iff allocation).mp (valid.1.1 allocation member)⟩
   slots _ _ _ held := nomatch held
   views view member := by
     simp only [allocationsViewsValid, Bool.and_eq_true, List.all_eq_true] at valid
-    have checked := valid.2 view member
+    have checked := valid.1.2 view member
     simp only [viewValid] at checked
     cases atId : allocations[view.allocation]? with
     | none => simp [atId] at checked
@@ -62,6 +70,12 @@ theorem memoryOfAllocations_wellFormed (allocations : List Allocation) (views : 
       simp only [atId, decide_eq_true_eq] at checked
       exact ⟨allocation, by simp [memoryOfAllocations, atId], checked⟩
   pools _ member := nomatch member
+  frameLabels identity label found := by
+    simp only [allocationsViewsValid, Bool.and_eq_true, List.all_eq_true] at valid
+    obtain ⟨allocation, present, kind⟩ := Memory.frameLabel_eq_some.mp found
+    have checked := valid.2 allocation (List.mem_of_getElem? present)
+    simp only [Allocation.labelBelow, kind, decide_eq_true_eq] at checked
+    exact checked
 
 /-- Decidable check that every input view is readable and every output view is writable at
     alignment `1` in `memory`. -/
@@ -304,16 +318,21 @@ macro "cil_fixture_check" : tactic =>
     | decide +kernel
     | simp [FixtureBuffer.valid, FixtureBuffer.allocation, FixtureBuffer.argView,
         FixtureBuffer.sparse, sparseBytes_length,
-        bufferReadCheck, bufferAccessCheck, validPosition, Allocation.valid, nativeLimit]))
+        bufferReadCheck, bufferAccessCheck, validPosition, Allocation.valid, nativeLimit,
+        Allocation.labelBelow]))
 
-/-- Every `bufferMemory` whose buffers pass `FixtureBuffer.valid` is well formed. -/
+/-- Every `bufferMemory` whose buffers pass `FixtureBuffer.valid` and whose frame labels are
+    issued is well formed. -/
 theorem bufferMemory_wellFormed (buffers : List FixtureBuffer)
-    (valid : buffers.all FixtureBuffer.valid = true := by cil_fixture_check) :
+    (valid : buffers.all FixtureBuffer.valid = true := by cil_fixture_check)
+    (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
+      by cil_fixture_check) :
     (bufferMemory buffers).WellFormed := by
   apply memoryOfAllocations_wellFormed
   simp only [List.all_eq_true, FixtureBuffer.valid, Bool.and_eq_true, decide_eq_true_eq] at valid
+  simp only [List.all_eq_true] at labels
   simp only [allocationsViewsValid, Bool.and_eq_true, List.all_eq_true]
-  refine ⟨?_, ?_⟩
+  refine ⟨⟨?_, ?_⟩, ?_⟩
   · intro allocation member
     obtain ⟨buffer, bufferMember, rfl⟩ := List.mem_map.mp member
     exact (valid buffer bufferMember).1
@@ -322,6 +341,9 @@ theorem bufferMemory_wellFormed (buffers : List FixtureBuffer)
     simp only [Nat.zero_add, viewValid, FixtureBuffer.view, List.getElem?_map, atId,
       Option.map_some, decide_eq_true_eq]
     exact (valid buffer (List.mem_of_getElem? atId)).2
+  · intro allocation member
+    obtain ⟨buffer, bufferMember, rfl⟩ := List.mem_map.mp member
+    simpa only [List.length_map] using labels buffer bufferMember
 
 /-- Any slice passing `bufferAccessCheck` succeeds under `access` in `bufferMemory buffers` at
     `requiredAlignment`. -/
@@ -439,9 +461,11 @@ theorem bufferMemory_validCall (buffers : List FixtureBuffer)
     (inputs outputs : List ArgumentView)
     (valid : buffers.all FixtureBuffer.valid = true := by cil_fixture_check)
     (inputsOk : inputs.all (bufferReadCheck buffers 1) = true := by cil_fixture_check)
-    (outputsOk : outputs.all (bufferAccessCheck buffers 1 true) = true := by cil_fixture_check) :
+    (outputsOk : outputs.all (bufferAccessCheck buffers 1 true) = true := by cil_fixture_check)
+    (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
+      by cil_fixture_check) :
     ValidCall (bufferMemory buffers) inputs outputs where
-  wellFormed := bufferMemory_wellFormed buffers valid
+  wellFormed := bufferMemory_wellFormed buffers valid labels
   readable input member := by
     simp only [List.all_eq_true] at inputsOk
     exact ⟨_, bufferMemory_read buffers input.reference input.width 1 (inputsOk input member)⟩
@@ -458,10 +482,12 @@ theorem bufferMemory_call (buffers : List FixtureBuffer)
     (outputsOk : outputs.all (bufferAccessCheck buffers 1 true) = true := by cil_fixture_check)
     (descriptorsFit : ∀ descriptor ∈ descriptors,
       descriptor.bytes.length < nativeLimit ∧ 0 < descriptor.alignment := by decide +kernel)
-    (compatible : StaticDescriptorsCompatible descriptors := by decide +kernel) :
+    (compatible : StaticDescriptorsCompatible descriptors := by decide +kernel)
+    (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
+      by cil_fixture_check) :
     FixtureCallable (bufferMemory buffers) inputs outputs descriptors where
-  wellFormed := bufferMemory_wellFormed buffers valid
-  validCall := bufferMemory_validCall buffers inputs outputs valid inputsOk outputsOk
+  wellFormed := bufferMemory_wellFormed buffers valid labels
+  validCall := bufferMemory_validCall buffers inputs outputs valid inputsOk outputsOk labels
   staticWorld := staticWorld_of_empty _ descriptors rfl descriptorsFit compatible
 
 /-- The zero-offset reference to fixture buffer `id`. -/
@@ -505,6 +531,12 @@ theorem fixtureMemory_wellFormed (width : Nat) (buffers : List (List (BitVec 8))
     exact ⟨⟨.callerStack, ⟨width, 1, []⟩, true, [width]⟩,
       by simp [fixtureMemory, inBounds], by simp⟩
   pools _ member := nomatch member
+  frameLabels := .of_unlabeled fun _ _ present _ kind => by
+    simp only [fixtureMemory] at present
+    split at present
+    · cases present
+      cases kind
+    · cases present
 
 /-- Any slice inside one of `buffers` has both read and write access at alignment `1`. -/
 theorem fixtureMemory_access (width : Nat) (buffers : List (List (BitVec 8)))

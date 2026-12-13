@@ -760,11 +760,11 @@ private def elabAllocatingEntry (name : Ident)
     let step := indexed "step" home.index
     let allocation ← match home.known with
       | some (number, _, fitsProof) => `(make_numeric_entry_local $progress ($memory).nextIdentity
-          $(home.kind) $(home.value) $number $fitsProof)
+          $(home.kind) $(home.value) $number $fitsProof ($progress).grown)
       | none => `(make_unknown_entry_local $progress ($memory).nextIdentity $(home.kind)
           (by decide) (by intro _ _ equal; cases equal) (by intro _ equal; cases equal)
           (by intro _ equal; cases equal) (by intro _ equal; cases equal) (by decide)
-          (by intro _ _ equal; cases equal))
+          (by intro _ _ equal; cases equal) ($progress).grown)
     steps := steps.push (← `(tactic| obtain ⟨$(indexed "home" home.index):ident,
       $(indexed "allocated" home.index):ident, $(indexed "made" home.index):ident,
       $(evidenceName home):ident, $step:ident⟩ := $allocation))

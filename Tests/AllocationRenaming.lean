@@ -46,17 +46,15 @@ theorem caller_formed : caller.WellFormed := by
     exact ⟨_, rfl, by decide⟩
   case slots => exact fun _ _ _ held => nomatch held
   case pools => exact fun _ member => nomatch member
+  case frameLabels =>
+    exact .of_unlabeled fun identity allocation found label equal => by
+      simp only [caller] at found
+      split at found <;> cases found
+      cases equal
 #print axioms caller_formed
 
 /-- The caller binds no string literals. -/
 theorem caller_literals : caller.LiteralsBounded := fun _ member => nomatch member
-
-/-- The caller holds no frame allocation, so its frame labels are bounded. -/
-theorem caller_labels : caller.FrameLabelsBounded :=
-  .of_unlabeled fun identity allocation found label equal => by
-    simp only [caller] at found
-    split at found <;> cases found
-    cases equal
 #print axioms caller_literals
 
 /-- A one-byte local home carrying its frame's activation label. -/
@@ -73,11 +71,12 @@ theorem private_then_paired : ∃ privateMemory sourceAfter targetAfter,
     MemoryBelow 1 caller targetAfter ∧ sourceAfter.nextIdentity = 2 ∧
     targetAfter.nextIdentity = 3 := by
   have initial :=
-    Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools caller_labels
+    Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools
+      caller_formed.frameLabels
   obtain ⟨privateMemory, privateAllocated, privateRelated⟩ :=
     initial.skipTarget caller_formed (home 1) (by decide)
   have privateFormed := allocate_preserves_wellFormed caller privateMemory (home 1) 1
-    caller_formed privateAllocated
+    caller_formed privateAllocated (fun _ kind => by cases kind; decide)
   have next : privateMemory.nextIdentity = 2 := privateRelated.targetLimit.symm
   have descriptors : Allocation.Related scopes (home 1) (home 2) :=
     ⟨.frame (Or.inr ⟨rfl, rfl⟩), rfl, rfl, rfl⟩
@@ -156,7 +155,7 @@ theorem interleaved_frames :
   have selected : indices.Selects Eq sourceBody.localKinds targetBody.localKinds :=
     .skip CIL.LocalKind.word32 (.keep rfl (.skip CIL.LocalKind.word32 .nil))
   exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
-    caller_labels).enterFrameUnmodeled
+    caller_formed.frameLabels).enterFrameUnmodeled
     caller_formed
     caller_formed
     (by simp [caller]) entry_ready.1 entry_ready.2 indices selected [] []
@@ -201,7 +200,7 @@ theorem initialized_helper_frames :
     ⟨_, _, rfl⟩
   obtain ⟨frame, after, entered⟩ := sourceEntry
   exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
-    caller_labels).enterFrameInitialized
+    caller_formed.frameLabels).enterFrameInitialized
     caller_formed
     caller_formed
     (by simp [caller]) sourceReady targetReady indices selected [] [] entered

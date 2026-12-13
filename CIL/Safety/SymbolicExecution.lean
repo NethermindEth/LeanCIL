@@ -5138,6 +5138,33 @@ private def sliceLoadCallSpec? (program methodIdx instruction opcode : Expr)
     | _ => return none
   return none
 
+open Lean Meta in
+/-- A proof of `src.nextIdentity ≤ dst.nextIdentity` along the shortest chain of `edges`, where
+    each edge `(a, b, proof)` proves `a.nextIdentity ≤ b.nextIdentity`. Composes `Nat.le_trans`
+    only along the found path; costs O(V * E) memory comparisons. -/
+def chainNextIdentityLe (edges : Array (Expr × Expr × Expr)) (src dst : Expr) :
+    MetaM (Option Expr) := do
+  if ← exprMemEq src dst then
+    return some (← mkAppM ``Nat.le_refl #[mkApp (mkConst ``Memory.nextIdentity) src])
+  let mut frontier : Array (Expr × Array Expr) := #[(src, #[])]
+  let mut visited : Array Expr := #[src]
+  let mut head := 0
+  while head < frontier.size do
+    let (cur, curPath) := frontier[head]!
+    head := head + 1
+    for (a, b, edgeProof) in edges do
+      unless ← exprMemEq a cur do continue
+      let nextPath := curPath.push edgeProof
+      if ← exprMemEq b dst then
+        let mut acc := nextPath[0]!
+        for i in [1:nextPath.size] do
+          acc ← mkAppM ``Nat.le_trans #[acc, nextPath[i]!]
+        return some acc
+      if !(← visited.anyM fun v => exprMemEq v b) then
+        visited := visited.push b
+        frontier := frontier.push (b, nextPath)
+  return none
+
 open Lean Elab Tactic Meta in
 /-- Materialize a checked `loadValue` fact (and field address for `ldfld`) for `ldobj`, `ldind`,
     `ldfld`, or runtime-modeled load `.call`s from a direct, wider, or earlier `read` (or
@@ -5934,25 +5961,7 @@ private def cilPrepareSliceLoad (program methodIdx instruction opcode memory : E
         catch _ => pure ()
   let findFormedAt (m : Expr) : MetaM (Option Expr) := lookupFormed formedMap formedExtra m
   -- Helpers to prove allocation bounds and interval disjointness for read transport.
-  let chainNextLe (src dst : Expr) : MetaM (Option Expr) := do
-    if ← withNewMCtxDepth (isDefEq src dst) then
-      return some (← mkAppM ``Nat.le_refl #[mkApp (mkConst ``Memory.nextIdentity) src])
-    let mut frontier : Array (Expr × Option Expr) := #[(src, none)]
-    let mut visited : Array Expr := #[src]
-    let mut head := 0
-    while head < frontier.size do
-      let (cur, curP?) := frontier[head]!
-      head := head + 1
-      for (a, b, ep) in nextLeEdges do
-        unless ← withNewMCtxDepth (isDefEq a cur) do continue
-        let nextP ← match curP? with
-          | none => pure ep
-          | some p => mkAppM ``Nat.le_trans #[p, ep]
-        if ← withNewMCtxDepth (isDefEq b dst) then return some nextP
-        if !(← visited.anyM fun v => withNewMCtxDepth (isDefEq v b)) then
-          visited := visited.push b
-          frontier := frontier.push (b, some nextP)
-    return none
+  let chainNextLe := chainNextIdentityLe nextLeEdges
   let proveBoundLt (alloc watermark : Expr) (curRead? : Option (Expr × Expr)) :
       TacticM (Option Expr) := do
     let aN ← normAlloc alloc

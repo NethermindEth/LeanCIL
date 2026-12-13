@@ -152,11 +152,12 @@ theorem EntryHome.before_made {caller current result : Memory} {kind later : CIL
 theorem EntryMemory.of_makeLocal {memory result : Memory} {activation : Nat}
     {kind : CIL.LocalKind} {value : CIL.Value} {slot : LocalSlot} {owned : List AllocationId}
     (formed : memory.WellFormed)
-    (made : makeLocal activation kind value memory = .ok (slot, owned, result)) :
+    (made : makeLocal activation kind value memory = .ok (slot, owned, result))
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     EntryMemory memory result :=
   ⟨makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
     (makeLocal_fresh _ _ _ _ _ _ _ made).1.next,
-    makeLocal_preserves_wellFormed _ _ _ _ _ _ _ formed made⟩
+    makeLocal_preserves_wellFormed _ _ _ _ _ _ _ formed made issued⟩
 
 #print axioms EntryMemory.of_makeLocal
 
@@ -167,7 +168,8 @@ theorem make_unknown_entry_local {caller memory : Memory} (entered : EntryMemory
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature) (notObject : kind ≠ .object)
-    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans) :
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ home result,
       makeLocal activation kind .unmodeled memory =
         .ok (.bytes kind home, [home.allocation], result) ∧
@@ -176,7 +178,7 @@ theorem make_unknown_entry_local {caller memory : Memory} (entered : EntryMemory
     entered.wellFormed numeric notSpan notArray notPointer notTable notObject notStruct
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
   exact ⟨home, result, made, ⟨Nat.le_trans entered.grown fresh.1, fresh.2, writable⟩,
-    EntryMemory.of_makeLocal entered.wellFormed made⟩
+    EntryMemory.of_makeLocal entered.wellFormed made issued⟩
 
 #print axioms make_unknown_entry_local
 
@@ -207,7 +209,8 @@ theorem NumericEntryHome.after {caller middle last : Memory} {kind : CIL.LocalKi
 /-- Creating a numeric local during frame entry yields its home and extends entry memory. -/
 theorem make_numeric_entry_local {caller memory : Memory} (entered : EntryMemory caller memory)
     (activation : Nat) (kind : CIL.LocalKind) (value : CIL.Value) (number : Nat)
-    (fits : localNumber kind value = .ok number) :
+    (fits : localNumber kind value = .ok number)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ home result,
       makeLocal activation kind value memory =
         .ok (.bytes kind home, [home.allocation], result) ∧
@@ -217,7 +220,7 @@ theorem make_numeric_entry_local {caller memory : Memory} (entered : EntryMemory
   have owned := makeLocal_fresh _ _ _ _ _ _ _ made
   have fresh := owned.2 home.allocation (by simp)
   exact ⟨home, result, made, ⟨Nat.le_trans entered.grown fresh.1, fresh.2, loaded, writable⟩,
-    EntryMemory.of_makeLocal entered.wellFormed made⟩
+    EntryMemory.of_makeLocal entered.wellFormed made issued⟩
 
 #print axioms EntryMemory.trans
 #print axioms NumericEntryHome.after

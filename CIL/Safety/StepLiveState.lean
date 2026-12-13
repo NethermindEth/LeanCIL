@@ -38,7 +38,7 @@ theorem step_live_state (program : CIL.Program) (method : Nat) (body : CIL.Metho
     action.StateValid program args frame := by
   have contract := step_contract _ _ _ _ _ _ _ _ h
   have ext := contract.effect.allocations
-  have memory := contract.effect.wellFormed state.memory
+  have memory := contract.effect.wellFormed state.memory state.issued
   have arguments := state.arguments.preserve state.memory ext
   have values := contract.values state.memory state.stack
   have references :=
@@ -46,17 +46,20 @@ theorem step_live_state (program : CIL.Program) (method : Nat) (body : CIL.Metho
   have owned := step_preserves_frame_allocations _ _ _ _ _ _ _ _ state.memory state.owned h
   have statics := step_preserves_static_world _ _ _ _ _ _ _ _ _ state.memory
     (program_static_sites_valid _ _ _ found) state.statics h
+  have issued := step_activation_issued h state.issued
   cases action with
   | next target stack' frame' updated =>
-    exact ⟨memory, arguments, values, references, owned, statics⟩
-  | returned result updated => exact ⟨memory, arguments, values, references, owned, statics⟩
-  | tailCall callee result updated => exact ⟨memory, arguments, values, references, owned, statics⟩
+    exact ⟨memory, arguments, values, references, owned, statics, issued⟩
+  | returned result updated =>
+    exact ⟨memory, arguments, values, references, owned, statics, issued⟩
+  | tailCall callee result updated =>
+    exact ⟨memory, arguments, values, references, owned, statics, issued⟩
   | raise location object frame' updated =>
-    exact ⟨memory, arguments, (fun _ member => nomatch member), references, owned, statics⟩
+    exact ⟨memory, arguments, (fun _ member => nomatch member), references, owned, statics, issued⟩
   | call callee childArgs rest updated =>
-    exact ⟨⟨memory, arguments, values.2, references, owned, statics⟩, values.1⟩
+    exact ⟨⟨memory, arguments, values.2, references, owned, statics, issued⟩, values.1⟩
   | construct callee childArgs rest frame' temporary kind updated =>
-    exact ⟨⟨memory, arguments, values.2, references, owned, statics⟩, values.1⟩
+    exact ⟨⟨memory, arguments, values.2, references, owned, statics, issued⟩, values.1⟩
 
 theorem programStep_live_state {program : CIL.Program} {method pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}

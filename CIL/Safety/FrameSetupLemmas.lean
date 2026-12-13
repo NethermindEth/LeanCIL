@@ -444,8 +444,13 @@ structure FrameSetup (activation : Nat) (before after : Memory)
   registry : after.staticBindings = before.staticBindings
   /-- Frame setup never rebinds a string literal. -/
   literals : after.literals = before.literals
-  wellFormed : before.WellFormed → after.WellFormed
-  references : before.WellFormed → SlotsReferencesValid after slots
+  /-- Setup keeps memory well formed when its homes' activation is issued. -/
+  wellFormed : before.WellFormed →
+    (issued : activation ≤ before.nextIdentity := by cil_activation_issued) → after.WellFormed
+  /-- Setup's slots name valid storage when its homes' activation is issued. -/
+  references : before.WellFormed →
+    (issued : activation ≤ before.nextIdentity := by cil_activation_issued) →
+      SlotsReferencesValid after slots
   above : ∀ slot ∈ slots, slot.Above before.nextIdentity
   /-- Frame homes are not objects, so setup leaves the object heap budget untouched. -/
   budget : after.heapBudget = before.heapBudget
@@ -453,7 +458,7 @@ structure FrameSetup (activation : Nat) (before after : Memory)
   objects : ObjectsKept before after
 
 theorem FrameSetup.empty (activation : Nat) (m : Memory) : FrameSetup activation m m [] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
     by simp [SlotsReferencesValid], by simp, rfl, .refl _⟩
 
 /-- Compose effects once; clients project their required invariant. -/
@@ -467,12 +472,12 @@ theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
       b.allocations,
     a.below.trans (b.below.weaken a.fresh.1.next), b.registry.trans a.registry,
     b.literals.trans a.literals,
-    fun hm => b.wellFormed (a.wellFormed hm), ?_, ?_, b.budget.trans a.budget,
-    a.objects.trans b.objects⟩
-  · intro hm slot member
+    fun hm issued => b.wellFormed (a.wellFormed hm issued) (Nat.le_trans issued a.fresh.1.next),
+    ?_, ?_, b.budget.trans a.budget, a.objects.trans b.objects⟩
+  · intro hm issued slot member
     rcases List.mem_append.mp member with member | member
-    · exact (a.references hm slot member).preserve (a.wellFormed hm) b.fresh.1
-    · exact b.references (a.wellFormed hm) slot member
+    · exact (a.references hm issued slot member).preserve (a.wellFormed hm issued) b.fresh.1
+    · exact b.references (a.wellFormed hm issued) (Nat.le_trans issued a.fresh.1.next) slot member
   · intro slot member
     rcases List.mem_append.mp member with member | member
     · exact a.above slot member
@@ -494,7 +499,7 @@ theorem allocateHome_setup {alignment : Nat} {reserved : List (Nat × Nat)}
   have fresh := allocateHome_fresh _ _ _ _ _ h
   refine ⟨⟨fresh.1, ?_⟩, allocateHome_owned _ _ _ _ _ h,
     allocateHome_preserves_caller_memory _ _ _ _ _ h, ?_, ?_,
-    fun hm => allocateHome_preserves_wellFormed _ _ _ _ _ hm h, ?_, ?_, ?_,
+    fun hm issued => allocateHome_preserves_wellFormed _ _ _ _ _ hm h issued, ?_, ?_, ?_,
     allocateHome_objectsKept h⟩
   · intro id member
     obtain rfl := List.mem_singleton.mp member
@@ -517,7 +522,7 @@ theorem allocateHome_setup {alignment : Nat} {reserved : List (Nat × Nat)}
     · cases h
       unfold allocate at ha
       repeat' first | rfl | cases ha | split at ha
-  · intro _ slot member
+  · intro _ _ slot member
     obtain rfl := List.mem_singleton.mp member
     exact allocateHome_reference_valid _ _ _ _ _ h
   · intro slot member
@@ -546,13 +551,14 @@ theorem FrameSetup.store {activation : Nat} {before home result : Memory}
     setup.below.trans (storeLocal_memory_below above h),
     (storeLocal_staticBindings h).trans setup.registry,
     (storeLocal_literals h).trans setup.literals,
-    fun hm => storeLocal_preserves_wellFormed _ _ _ _ _ (setup.wellFormed hm) h, ?_, ?_,
+    fun hm issued => storeLocal_preserves_wellFormed _ _ _ _ _ (setup.wellFormed hm issued) h,
+    ?_, ?_,
     (storeLocal_heapBudget h).trans setup.budget,
     setup.objects.trans (storeLocal_objectsKept h)⟩
-  · intro hm slot member
+  · intro hm issued slot member
     obtain rfl := List.mem_singleton.mp member
-    exact storeLocal_preserves_reference_validity _ _ _ _ _ (setup.wellFormed hm)
-      (setup.references hm _ (by simp)) h
+    exact storeLocal_preserves_reference_validity _ _ _ _ _ (setup.wellFormed hm issued)
+      (setup.references hm issued _ (by simp)) h
   · intro slot member
     obtain rfl := List.mem_singleton.mp member
     exact storeLocal_above above h
@@ -570,9 +576,9 @@ theorem FrameSetup.initStructHome {activation : Nat} {before home : Memory}
     setup.below.trans (initStructHome_memory_below
       (by simpa [LocalSlot.Above] using setup.above (.bytes kind reference) (by simp))),
     setup.registry, setup.literals,
-    fun formed => initStructHome_wellFormed (setup.wellFormed formed),
-    fun formed slot member => (setup.references formed slot member).preserve
-      (setup.wellFormed formed) extended,
+    fun formed issued => initStructHome_wellFormed (setup.wellFormed formed issued),
+    fun formed issued slot member => (setup.references formed issued slot member).preserve
+      (setup.wellFormed formed issued) extended,
     setup.above, setup.budget,
     fun id allocation type found isObject => setup.objects id allocation type found isObject⟩
 #print axioms FrameSetup.initStructHome
@@ -584,9 +590,9 @@ theorem FrameSetup.structHome {activation : Nat} {before after : Memory} {kind :
     (setup : FrameSetup activation before after [.bytes kind reference] owned) :
     FrameSetup activation before after [.structWithSpans size spans reference] owned :=
   { setup with
-    references := fun formed slot member => by
+    references := fun formed issued slot member => by
       obtain rfl := List.mem_singleton.mp member
-      exact setup.references formed (.bytes kind reference) (List.mem_singleton_self _)
+      exact setup.references formed issued (.bytes kind reference) (List.mem_singleton_self _)
     above := fun slot member => by
       obtain rfl := List.mem_singleton.mp member
       exact setup.above (.bytes kind reference) (List.mem_singleton_self _) }
@@ -594,16 +600,16 @@ theorem FrameSetup.structHome {activation : Nat} {before after : Memory} {kind :
 
 theorem FrameSetup.root (activation : Nat) (m : Memory) (r : Option ManagedReference)
     (valid : (LocalSlot.root r).ReferencesValid m) : FrameSetup activation m m [.root r] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
 
 /-- An object local owns no bytes and holds a reference checked against `m`. -/
 theorem FrameSetup.object (activation : Nat) (m : Memory) (r : Option ManagedReference)
     (valid : (LocalSlot.object r).ReferencesValid m) :
     FrameSetup activation m m [.object r] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
 
 theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.LocalKind)
@@ -614,13 +620,13 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
   split at h
   · split at h <;> first
       | (solve | cases h)
-      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-          by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
+      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _⟩)
   · split at h <;> first
       | (solve | cases h)
-      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-          by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
+      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _⟩)
   · rename_i element
     split at h
@@ -628,16 +634,16 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       · cases h
       rename_i width
       cases h
-      refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id, ?_, ?_, rfl,
-        .refl _⟩
-      · intro _ entry member
+      refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+        ?_, ?_, rfl, .refl _⟩
+      · intro _ _ entry member
         obtain rfl := List.mem_singleton.mp member
         exact ArrayView.null_valid element m (by simpa using width)
       · intro entry member
         obtain rfl := List.mem_singleton.mp member
         trivial
     · cases h
-      exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+      exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
         by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
         by simp [LocalSlot.Above], rfl, .refl _⟩
     · cases h
@@ -647,9 +653,9 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
     · rename_i widthValid
       split at h
       · cases h
-        refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id, ?_, ?_,
-          rfl, .refl _⟩
-        · intro _ entry member
+        refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, ?_, ?_, rfl, .refl _⟩
+        · intro _ _ entry member
           obtain rfl := List.mem_singleton.mp member
           simp_all [LocalSlot.ReferencesValid, SpanView.validate, Bind.bind, Except.bind,
             Pure.pure, Except.pure]
@@ -657,7 +663,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
           obtain rfl := List.mem_singleton.mp member
           trivial
       · cases h
-        exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+        exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
           by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _⟩
       · cases h
@@ -726,8 +732,8 @@ theorem makeLocals_setup (m result : Memory) (activation : Nat) (kinds : List CI
 
 theorem FrameSetup.opaque128 (activation : Nat) (m : Memory) (value : Option Opaque128Value) :
     FrameSetup activation m m [.opaque128 value] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; trivial,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; trivial,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
 
 theorem makeOpaque128_setup (m result : Memory) (activation : Nat) (initial : CIL.Value)
@@ -832,6 +838,12 @@ theorem makeParameterHomes_setup (m result : Memory) (activation : Nat)
             exact first.append (ih memory' final rest other hr)
     · cases h
 
+/-- Issuing an activation identity keeps frame labels issued. -/
+theorem Memory.FrameLabelsBounded.enterActivation {memory : Memory}
+    (bounded : memory.FrameLabelsBounded) : memory.enterActivation.FrameLabelsBounded :=
+  bounded.mono (fun _ => rfl) (Nat.le_succ _)
+#print axioms Memory.FrameLabelsBounded.enterActivation
+
 /-- Issuing a frame identity preserves every caller allocation and creates no local homes. -/
 theorem Memory.enterActivation_setup (m : Memory) :
     FrameSetup m.nextIdentity m m.enterActivation [] [] := by
@@ -843,21 +855,16 @@ theorem Memory.enterActivation_setup (m : Memory) :
     simp [Memory.enterActivation, Nat.ne_of_lt bound]
   · intro id bound offset
     simp [Memory.enterActivation, Nat.ne_of_lt bound]
-  · intro formed
+  · intro formed _
     refine ⟨fun id a found => ⟨Nat.lt_of_lt_of_le (formed.allocations id a found).1 grows,
-      (formed.allocations id a found).2⟩, ?_, formed.views, formed.pools.mono grows⟩
+      (formed.allocations id a found).2⟩, ?_, formed.views, formed.pools.mono grows,
+      formed.frameLabels.enterActivation⟩
     intro id offset ref held
     change (if _ then ManagedReference.null else m.slots id offset) = _ at held
     split at held
     · cases held
     · exact Nat.lt_of_lt_of_le (formed.slots id offset ref held) grows
 #print axioms Memory.enterActivation_setup
-
-/-- Issuing an activation identity keeps frame labels issued. -/
-theorem Memory.FrameLabelsBounded.enterActivation {memory : Memory}
-    (bounded : memory.FrameLabelsBounded) : memory.enterActivation.FrameLabelsBounded :=
-  bounded.mono (fun _ => rfl) (Nat.le_succ _)
-#print axioms Memory.FrameLabelsBounded.enterActivation
 
 /-- The frame `enterFrame` builds carries the identity the caller's counter held. -/
 theorem enterFrame_activation {body : CIL.Method} {args : List Value} {m result : Memory}
@@ -898,6 +905,14 @@ theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Mem
       exact start.append ((makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
         (makeParameterHomes_setup _ _ _ _ _ _ _ hp))
 
+/-- The frame `enterFrame` builds has an activation its memory's counter has passed. -/
+theorem enterFrame_issued {body : CIL.Method} {args : List Value} {m result : Memory}
+    {frame : Frame} (h : enterFrame body args m = .ok (frame, result)) :
+    frame.activation ≤ result.nextIdentity := by
+  rw [enterFrame_activation h]
+  exact (enterFrame_setup _ _ _ _ _ h).fresh.1.next
+#print axioms enterFrame_issued
+
 /-- Entering a frame charges nothing to the object heap budget, so a caller's grant reaches the
     callee's first `newobj` whole. -/
 theorem enterFrame_heapBudget {body : CIL.Method} {args : List Value} {m result : Memory}
@@ -917,18 +932,20 @@ theorem enterFrame_objectsKept {body : CIL.Method} {args : List Value} {m result
 #print axioms makeParameterHomes_setup
 #print axioms enterFrame_setup
 
+/-- A local's home keeps memory well formed when its activation is issued. -/
 theorem makeLocal_preserves_wellFormed (m result : Memory) (activation : Nat)
     (kind : CIL.LocalKind) (initial : CIL.Value) (slot : LocalSlot) (owned : List AllocationId)
-    (hm : m.WellFormed) (h : makeLocal activation kind initial m = .ok (slot, owned, result)) :
-    result.WellFormed := by
-  exact (makeLocal_setup _ _ _ _ _ _ _ h).wellFormed hm
+    (hm : m.WellFormed) (h : makeLocal activation kind initial m = .ok (slot, owned, result))
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) : result.WellFormed := by
+  exact (makeLocal_setup _ _ _ _ _ _ _ h).wellFormed hm issued
 
+/-- Local homes keep memory well formed when their activation is issued. -/
 theorem makeLocals_preserves_wellFormed (m result : Memory) (activation : Nat)
     (kinds : List CIL.LocalKind) (initializers : List CIL.Value)
     (slots : List LocalSlot) (owned : List AllocationId) (hm : m.WellFormed)
-    (h : makeLocals activation kinds initializers m = .ok (slots, owned, result)) :
-    result.WellFormed := by
-  exact (makeLocals_setup _ _ _ _ _ _ _ h).wellFormed hm
+    (h : makeLocals activation kinds initializers m = .ok (slots, owned, result))
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) : result.WellFormed := by
+  exact (makeLocals_setup _ _ _ _ _ _ _ h).wellFormed hm issued
 
 #print axioms makeLocal_preserves_wellFormed
 #print axioms makeLocals_preserves_wellFormed
@@ -936,7 +953,7 @@ theorem makeLocals_preserves_wellFormed (m result : Memory) (activation : Nat)
 theorem enterFrame_preserves_wellFormed (body : CIL.Method) (args : List Value)
     (m result : Memory) (frame : Frame) (hm : m.WellFormed)
     (h : enterFrame body args m = .ok (frame, result)) : result.WellFormed := by
-  exact (enterFrame_setup _ _ _ _ _ h).wellFormed hm
+  exact (enterFrame_setup _ _ _ _ _ h).wellFormed hm (Nat.le_of_eq (enterFrame_activation h))
 
 #print axioms enterFrame_preserves_wellFormed
 

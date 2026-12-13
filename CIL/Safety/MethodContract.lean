@@ -2619,6 +2619,40 @@ elab_rules : tactic
       return
     throwError "No Memory.WellFormed evidence found in local context"
 
+/-- Closes `frame.activation ≤ memory.nextIdentity` for a frame entered from memory `caller`, whose
+    activation is `caller.nextIdentity`, by chaining the context's `nextIdentity` growth facts
+    from `caller` or `caller.enterActivation` to `memory`. -/
+syntax "cil_activation_issued_side" : tactic
+
+open Lean Elab Tactic Meta in
+elab_rules : tactic
+  | `(tactic| cil_activation_issued_side) => withMainContext do
+    let target ← instantiateMVars (← getMainTarget)
+    let some #[_, _, activation, bound] := argumentsOf? target ``LE.le 4
+      | throwError "cil_activation_issued_side: expected an activation bound"
+    -- A literal frame's activation reduces to a raw projection of the caller memory.
+    let memoryOf (next : Expr) : MetaM (Option Expr) := do
+      for form in [next.consumeMData, (← whnfR next).consumeMData, (← whnf next).consumeMData] do
+        if let some #[memory] := argumentsOf? form ``Memory.nextIdentity 1 then
+          return some memory
+        if let .proj structName _ memory := form then
+          if structName == ``Memory then return some memory
+      return none
+    let some caller ← memoryOf activation
+      | throwError "cil_activation_issued_side: activation is not a memory's nextIdentity"
+    let some memory ← memoryOf bound
+      | throwError "cil_activation_issued_side: bound is not a memory's nextIdentity"
+    let edges := (← collectMemoryContext).nextLeEdges
+    if let some grown ← chainNextIdentityLe edges caller memory then
+      (← getMainGoal).assign grown
+      return
+    let entered := mkApp (mkConst ``Memory.enterActivation) caller
+    if let some grown ← chainNextIdentityLe edges entered memory then
+      let step ← mkAppM ``Nat.le_succ #[mkApp (mkConst ``Memory.nextIdentity) caller]
+      (← getMainGoal).assign (← mkAppM ``Nat.le_trans #[step, grown])
+      return
+    throwError "cil_activation_issued_side: no nextIdentity growth from the frame's caller"
+
 open Lean Meta in
 /-- Normalize `{ r with offset := ... }.allocation` to `r.allocation` without full `whnf`. -/
 private def normalizeAlloc (e : Expr) : MetaM Expr := do
@@ -2628,32 +2662,6 @@ private def normalizeAlloc (e : Expr) : MetaM Expr := do
     if let some #[alloc, _] := argumentsOf? refW ``Reference.mk 2 then
       return alloc.consumeMData
   return e
-
-open Lean Meta in
-/-- Chain `Memory.nextIdentity src ≤ Memory.nextIdentity dst` over `ctx.nextLeEdges`, building
-    `Nat.le_trans` proofs only along the winning shortest path. -/
-private def chainNextIdentityLe (ctx : PreconditionMemCtx) (src dst : Expr) :
-    MetaM (Option Expr) := do
-  if ← exprMemEq src dst then
-    return some (← mkAppM ``Nat.le_refl #[mkApp (mkConst ``Memory.nextIdentity) src])
-  let mut frontier : Array (Expr × Array Expr) := #[(src, #[])]
-  let mut visited : Array Expr := #[src]
-  let mut head := 0
-  while head < frontier.size do
-    let (cur, curPath) := frontier[head]!
-    head := head + 1
-    for (a, b, edgeProof) in ctx.nextLeEdges do
-      unless ← exprMemEq a cur do continue
-      let nextPath := curPath.push edgeProof
-      if ← exprMemEq b dst then
-        let mut acc := nextPath[0]!
-        for i in [1:nextPath.size] do
-          acc ← mkAppM ``Nat.le_trans #[acc, nextPath[i]!]
-        return some acc
-      if !(← visited.anyM fun v => exprMemEq v b) then
-        visited := visited.push b
-        frontier := frontier.push (b, nextPath)
-  return none
 
 open Lean Meta in
 /-- Chain `MemoryBelow watermark src dst` across edges `(w, a, b, p)`, weakening and composing
@@ -2668,7 +2676,7 @@ private def chainPreconditionBelow (ctx : PreconditionMemCtx)
     if let (some wM, some eM) :=
         (wMem?, argumentsOf? w.consumeMData ``Memory.nextIdentity 1 |>.bind (·[0]?)) then
       if ← exprMemEq wM eM then return some p
-      if let some lePrf ← chainNextIdentityLe ctx wM eM then
+      if let some lePrf ← chainNextIdentityLe ctx.nextLeEdges wM eM then
         try return some (← mkAppM ``CIL.Safety.MemoryBelow.weaken #[p, lePrf])
         catch _ => return none
       return none
@@ -2687,7 +2695,7 @@ private def chainPreconditionBelow (ctx : PreconditionMemCtx)
         else if let (some wM, some eM) :=
             (wMem?, argumentsOf? w.consumeMData ``Memory.nextIdentity 1 |>.bind (·[0]?)) then
           if ← exprMemEq wM eM then pure true
-          else pure (← chainNextIdentityLe ctx wM eM).isSome
+          else pure (← chainNextIdentityLe ctx.nextLeEdges wM eM).isSome
         else withNewMCtxDepth (isDefEq w watermark)
       unless compatible do continue
       let nextPath := curPath.push (w, p)
@@ -2813,7 +2821,7 @@ private def proveAllocBoundLt (ctx : PreconditionMemCtx) (alloc watermark : Expr
       if let some #[srcMem] := argumentsOf? w.consumeMData ``Memory.nextIdentity 1 then
         if ← triedSrc.anyM fun s => exprMemEq s srcMem then continue
         triedSrc := triedSrc.push srcMem
-        if let some leProof ← chainNextIdentityLe ctx srcMem wMem then
+        if let some leProof ← chainNextIdentityLe ctx.nextLeEdges srcMem wMem then
           return some (← mkAppM ``Nat.lt_of_lt_of_le #[ltProof, leProof])
   return none
 
@@ -4098,7 +4106,7 @@ private def transportValidCall (ctx : PreconditionMemCtx) (vProof vMem vIn mem :
           if w == curNext then pure (some belowProof)
           else if let some #[wM] := argumentsOf? w.consumeMData ``Memory.nextIdentity 1 then
             if ← exprMemEq wM cur then pure (some belowProof)
-            else match ← chainNextIdentityLe ctx cur wM with
+            else match ← chainNextIdentityLe ctx.nextLeEdges cur wM with
               | some lePrf =>
                 try pure (some (← mkAppM ``CIL.Safety.MemoryBelow.weaken #[belowProof, lePrf]))
                 catch _ => pure none
@@ -4117,7 +4125,7 @@ private def transportValidCall (ctx : PreconditionMemCtx) (vProof vMem vIn mem :
         let covers? : Option Expr ← do
           if w == curNext then pure (some (← mkAppM ``Nat.le_refl #[curNext]))
           else if let some #[wM] := argumentsOf? w.consumeMData ``Memory.nextIdentity 1 then
-            chainNextIdentityLe ctx cur wM
+            chainNextIdentityLe ctx.nextLeEdges cur wM
           else if ← withNewMCtxDepth (isDefEq w curNext) then
             pure (some (← mkAppM ``Nat.le_refl #[curNext]))
           else pure none
@@ -4226,7 +4234,7 @@ private def transportWritableHomes (ctx : PreconditionMemCtx) (whProof hMem mem 
           if w == curNext then pure (some belowProof)
           else if let some #[wM] := argumentsOf? w.consumeMData ``Memory.nextIdentity 1 then
             if ← exprMemEq wM cur then pure (some belowProof)
-            else match ← chainNextIdentityLe ctx cur wM with
+            else match ← chainNextIdentityLe ctx.nextLeEdges cur wM with
               | some lePrf =>
                 try pure (some (← mkAppM ``CIL.Safety.MemoryBelow.weaken #[belowProof, lePrf]))
                 catch _ => pure none
@@ -8431,7 +8439,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
             for (cBefore, _, cTemp, _, sExpr) in ctx.constructEdges do
               let tempAlloc := mkApp (mkConst ``Reference.allocation) cTemp
               if ← withNewMCtxDepth (isDefEq tempAlloc idN) then
-                if let some grown ← chainNextIdentityLe ctx callerMem cBefore then
+                if let some grown ← chainNextIdentityLe ctx.nextLeEdges callerMem cBefore then
                   try
                     let freshLe ← mkAppM `CIL.Safety.ConstructStorage.fresh_le #[sExpr]
                     return some (← mkAppM ``Nat.le_trans #[grown, freshLe])
@@ -8442,7 +8450,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 if lower == callerNext then pure (some (← mkAppM ``Nat.le_refl #[callerNext]))
                 else if let some #[lMem] :=
                     argumentsOf? lower.consumeMData ``Memory.nextIdentity 1 then
-                  chainNextIdentityLe ctx callerMem lMem
+                  chainNextIdentityLe ctx.nextLeEdges callerMem lMem
                 else if ← withNewMCtxDepth (isDefEq lower callerNext) then
                   pure (some (← mkAppM ``Nat.le_refl #[callerNext]))
                 else pure none
@@ -8470,7 +8478,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 if env.contains lemNm then
                   let homeAlloc := mkApp (mkConst ``Reference.allocation) hRef
                   if ← withNewMCtxDepth (isDefEq homeAlloc idN) then
-                    if let some grown ← chainNextIdentityLe ctx callerMem srcM then
+                    if let some grown ← chainNextIdentityLe ctx.nextLeEdges callerMem srcM then
                       try
                         let fresh ← mkAppM lemNm #[proof]
                         return some (← mkAppM ``Nat.le_trans #[grown, fresh])
@@ -8480,7 +8488,7 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
           unless env.contains ``CIL.Safety.enterFrame_fresh do return none
           for (src, ef, setupExpr) in enterFrames do
             let grown? ← if ← exprMemEq src callerMem then pure (some none)
-              else (← chainNextIdentityLe ctx callerMem src).map (some ·) |> pure
+              else (← chainNextIdentityLe ctx.nextLeEdges callerMem src).map (some ·) |> pure
             let some grownOpt := grown? | continue
             let efOwned := mkApp (mkConst ``Frame.owned) ef
             if efOwned == targetOwned || (← withNewMCtxDepth (isDefEq efOwned targetOwned)) then
@@ -8563,13 +8571,13 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
                 if w == callerNext then pure (some none)
                 else if let some #[wM] := argumentsOf? w.consumeMData ``Memory.nextIdentity 1 then
                   if ← exprMemEq wM callerMem then pure (some none)
-                  else match ← chainNextIdentityLe ctx callerMem wM with
+                  else match ← chainNextIdentityLe ctx.nextLeEdges callerMem wM with
                     | some leP => pure (some (some leP))
                     | none => pure none
                 else if ← withNewMCtxDepth (isDefEq w callerNext) then pure (some none)
                 else pure none
               let some weakenOpt := wCompat? | continue
-              let some growsP ← chainNextIdentityLe ctx src dst | continue
+              let some growsP ← chainNextIdentityLe ctx.nextLeEdges src dst | continue
               let stepFn : Expr → TacticM (Option Expr) := fun prev => try
                   let bEff ← match weakenOpt with
                     | none => pure bProof

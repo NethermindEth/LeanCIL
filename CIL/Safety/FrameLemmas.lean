@@ -38,8 +38,8 @@ theorem formObject_leaveFrame (frame : Frame) (m : Memory) {object : Reference}
 theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Nat × Nat)}
     (m result : Memory)
     (activation width : Nat) (reference : Reference) (hm : m.WellFormed)
-    (h : allocateHome m activation width alignment reserved = .ok (reference, result)) :
-    result.WellFormed := by
+    (h : allocateHome m activation width alignment reserved = .ok (reference, result))
+    (issued : activation ≤ m.nextIdentity) : result.WellFormed := by
   unfold allocateHome at h
   cases ha :
       allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ with
@@ -50,7 +50,9 @@ theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Na
       Pure.pure, Except.pure] at h
     cases h
     have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
-    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools }
+      (by intro label kind; cases kind; exact issued)
+    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools
+             frameLabels := hw.frameLabels }
     intro view hv
     simp only [List.mem_cons] at hv
     rcases hv with rfl | hv

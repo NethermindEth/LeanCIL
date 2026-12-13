@@ -54,7 +54,8 @@ theorem NumericHomes.weaken {memory : Memory} {lower upper : Nat} {specs slots}
 /-- Making the locals of a numeric frame succeeds and yields `NumericHomes` above the
     caller's next identity. -/
 theorem make_numeric_locals (memory : Memory) (activation : Nat) (specs : List NumericLocalSpec)
-    (wellFormed : memory.WellFormed) :
+    (wellFormed : memory.WellFormed)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result,
       makeLocals activation (numericKinds specs) (numericInitializers specs) memory =
         .ok (slots, owned, result) ∧ NumericHomes result memory.nextIdentity specs slots := by
@@ -63,8 +64,9 @@ theorem make_numeric_locals (memory : Memory) (activation : Nat) (specs : List N
   | cons spec specs ih =>
     obtain ⟨reference, middle, made, loaded, writable, _⟩ :=
       make_numeric_local memory activation spec.kind spec.value spec.number wellFormed spec.fits
-    have middleWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made
+    have middleWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made issued
     obtain ⟨slots, owned, result, rest, homes⟩ := ih middle middleWF
+      (Nat.le_trans issued (makeLocal_fresh _ _ _ _ _ _ _ made).1.next)
     have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 reference.allocation (by simp)
     have retained := makeLocals_preserves_caller_memory _ _ _ _ _ _ _ rest
     refine ⟨.bytes spec.kind reference :: slots, reference.allocation :: owned, result, ?_, ?_⟩

@@ -98,7 +98,9 @@ theorem RunTrace.rename (transport : StepTransport)
     | next renamed nextFrames =>
       have contract := step_contract _ _ _ _ _ _ _ _ stepped
       have sourceReady := contract.effect.wellFormed sourceFormed
+        (memory.labelsIssued frames.labels).1
       have targetReady := step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped
+        (memory.labelsIssued frames.labels).2
       have continued := induction sourceFound targetFound methods renamed nextFrames sourceReady
         targetReady (contract.effect.staticBindingsBounded statics)
         (argumentValues.preserve sourceFormed contract.effect.allocations)
@@ -124,7 +126,7 @@ theorem RunTrace.rename (transport : StepTransport)
       have live : ValuesValid updated raw := contract.values sourceFormed stackValues
       have departed := renamed.leaveFrame _ _ (frames.owned.extend extension)
       have bounds : ∀ value ∈ raw, value.Below updated.nextIdentity :=
-        live.below (contract.effect.wellFormed sourceFormed)
+        live.below (contract.effect.wellFormed sourceFormed (memory.labelsIssued frames.labels).1)
       rw [← renamed.sourceLimit] at bounds
       have checks := departed.checkedValues _ bounds
       rw [checked] at checks
@@ -146,8 +148,10 @@ theorem RunTrace.rename (transport : StepTransport)
     | @call _ targetUpdated _ _ _ renamed =>
       have contract := step_contract _ _ _ _ _ _ _ _ stepped
       have sourceReady : updated.WellFormed := contract.effect.wellFormed sourceFormed
+        (memory.labelsIssued frames.labels).1
       have targetReady : targetUpdated.WellFormed :=
         step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped
+          (memory.labelsIssued frames.labels).2
       have live : ValuesValid updated childArguments ∧ ValuesValid updated rest :=
         contract.values sourceFormed stackValues
       have updatedStatics := contract.effect.staticBindingsBounded statics
@@ -180,8 +184,10 @@ theorem RunTrace.rename (transport : StepTransport)
         _ _ _ _ _ _ _ _ _ _ entered childFinished
       have returnedSourceReady :=
         run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredSourceReady childFinished
+          (enterFrame_issued entered)
       have returnedTargetReady :=
         run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredTargetReady targetFinished
+          (enterFrame_issued targetEntry)
       have middleExtension := entryExtension.trans childExtension
       have fullExtension := extension.trans middleExtension
       have scopeExtension : ∀ left right, scopes left right → after left right :=
@@ -223,15 +229,17 @@ theorem RunTrace.rename (transport : StepTransport)
       have contract := step_contract _ _ _ _ _ _ _ _ stepped
       have live : ValuesValid updated childArguments := contract.values sourceFormed stackValues
       have sourceReady := leaveFrame_preserves_wellFormed sourceFrame updated
-        (contract.effect.wellFormed sourceFormed)
+        (contract.effect.wellFormed sourceFormed (memory.labelsIssued frames.labels).1)
       have targetReady := leaveFrame_preserves_wellFormed targetFrame targetUpdated
-        (step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped)
+        (step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped
+          (memory.labelsIssued frames.labels).2)
       have departed := renamed.leaveFrame _ _ (frames.owned.extend extension)
       have updatedStatics := leaveFrame_staticBindingsBounded sourceFrame
         (contract.effect.staticBindingsBounded statics)
       have argumentBounds : ∀ value ∈ childArguments, value.Below middle.sourceLimit := by
         rw [renamed.sourceLimit]
-        exact live.below (contract.effect.wellFormed sourceFormed)
+        exact live.below (contract.effect.wellFormed sourceFormed
+          (memory.labelsIssued frames.labels).1)
       have checks := departed.checkedValues _ argumentBounds
       rw [checkedArguments] at checks
       obtain ⟨targetChecked, targetCheck, equal⟩ := checks.success
@@ -276,8 +284,10 @@ theorem RunTrace.rename (transport : StepTransport)
     | @construct _ targetUpdated _ targetNextFrame _ _ _ _ _ renamed nextFrames temporaryBound =>
       have contract := step_contract _ _ _ _ _ _ _ _ stepped
       have sourceReady : updated.WellFormed := contract.effect.wellFormed sourceFormed
+        (memory.labelsIssued frames.labels).1
       have targetReady : targetUpdated.WellFormed :=
         step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped
+          (memory.labelsIssued frames.labels).2
       have live : ValuesValid updated childArguments ∧ ValuesValid updated rest :=
         contract.values sourceFormed stackValues
       have updatedStatics := contract.effect.staticBindingsBounded statics
@@ -310,8 +320,10 @@ theorem RunTrace.rename (transport : StepTransport)
         _ _ _ _ _ _ _ _ _ _ entered childFinished
       have returnedSourceReady :=
         run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredSourceReady childFinished
+          (enterFrame_issued entered)
       have returnedTargetReady :=
         run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredTargetReady targetFinished
+          (enterFrame_issued targetEntry)
       have middleExtension := entryExtension.trans childExtension
       have fullExtension := extension.trans middleExtension
       have scopeExtension : ∀ left right, scopes left right → after left right :=
@@ -532,7 +544,9 @@ theorem run_throw_rename (transport : StepTransport)
             argumentValues stackValues stepped
         have contract := step_contract _ _ _ _ _ _ _ _ stepped
         have sourceReady := contract.effect.wellFormed sourceFormed
+          (memory.labelsIssued frames.labels).1
         have targetReady := step_preserves_wellFormed _ _ _ _ _ _ _ _ targetFormed targetStepped
+          (memory.labelsIssued frames.labels).2
         have updatedStatics := contract.effect.staticBindingsBounded statics
         have argumentBounds : ∀ value ∈ arguments, value.Below mapping.sourceLimit := by
           rw [memory.sourceLimit]
@@ -634,8 +648,10 @@ theorem run_throw_rename (transport : StepTransport)
                 _ _ _ _ _ _ _ _ _ _ sourceEntry childFinished
               have returnedSourceReady :=
                 run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredSourceReady childFinished
+                  (enterFrame_issued sourceEntry)
               have returnedTargetReady :=
                 run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredTargetReady targetFinished
+                  (enterFrame_issued targetEntry)
               have middleExtension := entryExtension.trans childExtension
               have fullExtension := extension.trans middleExtension
               have scopeExtension : ∀ left right, scopes left right → after left right :=
@@ -806,8 +822,10 @@ theorem run_throw_rename (transport : StepTransport)
                   _ _ _ _ _ _ _ _ _ _ sourceEntry childFinished
                 have returnedSourceReady :=
                   run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredSourceReady childFinished
+                    (enterFrame_issued sourceEntry)
                 have returnedTargetReady :=
                   run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ enteredTargetReady targetFinished
+                    (enterFrame_issued targetEntry)
                 have middleExtension := entryExtension.trans childExtension
                 have fullExtension := extension.trans middleExtension
                 have scopeExtension : ∀ left right, scopes left right → after left right :=

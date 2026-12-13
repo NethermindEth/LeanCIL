@@ -100,7 +100,8 @@ theorem make_unknown_locals (memory : Memory) (activation : Nat) (kinds : List C
     (notPointer : ∀ kind ∈ kinds, ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ kind ∈ kinds, ∀ signature, kind ≠ .methodTable signature)
     (notObject : ∀ kind ∈ kinds, kind ≠ .object)
-    (notStruct : ∀ kind ∈ kinds, ∀ size spans, kind ≠ .structWithSpans size spans) :
+    (notStruct : ∀ kind ∈ kinds, ∀ size spans, kind ≠ .structWithSpans size spans)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result,
       makeLocals activation kinds (kinds.map fun _ => .unmodeled) memory =
         .ok (slots, owned, result) ∧
@@ -113,7 +114,7 @@ theorem make_unknown_locals (memory : Memory) (activation : Nat) (kinds : List C
         (notSpan kind (by simp)) (notArray kind (by simp))
         (notPointer kind (by simp)) (notTable kind (by simp)) (notObject kind (by simp))
         (notStruct kind (by simp))
-    have middleWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made
+    have middleWF := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made issued
     obtain ⟨slots, owned, result, rest, homes⟩ :=
       ih middle middleWF (fun k member => numeric k (by simp [member]))
         (fun k member => notSpan k (by simp [member]))
@@ -122,6 +123,7 @@ theorem make_unknown_locals (memory : Memory) (activation : Nat) (kinds : List C
         (fun k member => notTable k (by simp [member]))
         (fun k member => notObject k (by simp [member]))
         (fun k member => notStruct k (by simp [member]))
+        (Nat.le_trans issued (makeLocal_fresh _ _ _ _ _ _ _ made).1.next)
     have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 reference.allocation (by simp)
     have retained := makeLocals_preserves_caller_memory _ _ _ _ _ _ _ rest
     refine ⟨.bytes kind reference :: slots, reference.allocation :: owned, result, ?_, ?_⟩
@@ -331,7 +333,8 @@ private theorem storeLocal_bytes_scalar {allocated stored : Memory} {kind : CIL.
     or creates a non-byte slot without allocating memory. -/
 theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.LocalKind)
     (initial : CIL.Value) (wellFormed : memory.WellFormed)
-    (fits : InitializerFits kind initial) :
+    (fits : InitializerFits kind initial)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ slot owned result,
       makeLocal activation kind initial memory = .ok (slot, owned, result) ∧
       ((∃ reference, slot = .bytes kind reference ∧
@@ -385,7 +388,7 @@ theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.
       wellFormed fits
     refine ⟨slot, owned, result, made, Or.inr ?_,
       makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made,
-      makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made⟩
+      makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made issued⟩
     intro stored reference same
     subst same
     simp only [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at made
@@ -393,7 +396,7 @@ theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.
   | narrow _ | aggregate _ | byte | word32 | word64 | vector128 | vector256 | vector512 =>
     obtain ⟨slot, owned, result, made⟩ := makeLocal_succeeds memory activation _ initial
       wellFormed fits
-    have formed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made
+    have formed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ wellFormed made issued
     have below := makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made
     -- Extract the `.bytes` reference and write access from `makeLocal`.
     have madeRaw := made
@@ -430,7 +433,8 @@ theorem make_mixed_locals (memory : Memory) (activation : Nat)
     (kinds : List CIL.LocalKind) (initializers : List CIL.Value)
     (wellFormed : memory.WellFormed)
     (sameLength : kinds.length = initializers.length)
-    (fits : ∀ pair ∈ kinds.zip initializers, InitializerFits pair.1 pair.2) :
+    (fits : ∀ pair ∈ kinds.zip initializers, InitializerFits pair.1 pair.2)
+    (issued : activation ≤ memory.nextIdentity := by cil_activation_issued) :
     ∃ slots owned result,
       makeLocals activation kinds initializers memory = .ok (slots, owned, result) ∧
       WritableHomes result memory.nextIdentity kinds slots ∧
@@ -446,10 +450,11 @@ theorem make_mixed_locals (memory : Memory) (activation : Nat)
     | cons initial restInit =>
       have fitHead : InitializerFits kind initial := fits (kind, initial) (by simp)
       obtain ⟨slot, owned1, mid, made1, shape1, below1, formed1⟩ :=
-        make_fitting_any_local memory activation kind initial wellFormed fitHead
+        make_fitting_any_local memory activation kind initial wellFormed fitHead issued
       obtain ⟨slots2, owned2, result, made2, homes2, below2, formed2⟩ :=
         ih mid restInit formed1 (Nat.succ.inj sameLength)
           (fun pair member => fits pair (by simp [member]))
+          (Nat.le_trans issued (makeLocal_fresh _ _ _ _ _ _ _ made1).1.next)
       have made : makeLocals activation (kind :: rest) (initial :: restInit) memory =
           .ok (slot :: slots2, owned1 ++ owned2, result) := by
         simp only [makeLocals, made1, made2, Bind.bind, Except.bind, Pure.pure, Except.pure]

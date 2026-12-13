@@ -55,11 +55,12 @@ theorem allocateStack_bounded {memory result : Memory} {frame final : Frame} {si
 theorem StackAllocationEffect.wellFormed {memory result : Memory} {frame final : Frame}
     {reference : ManagedReference}
     (effect : StackAllocationEffect memory frame reference final result)
-    (valid : memory.WellFormed) : result.WellFormed := by
+    (valid : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity) :
+    result.WellFormed := by
   cases effect with
   | empty => exact valid
   | fresh allocated initialized =>
-    have ready := allocateHome_preserves_wellFormed _ _ _ _ _ valid allocated
+    have ready := allocateHome_preserves_wellFormed _ _ _ _ _ valid allocated issued
     rcases initialized with rfl | written
     · exact ready
     · exact write_preserves_wellFormed _ _ _ _ _ ready written
@@ -92,16 +93,18 @@ theorem StackAllocationEffect.allocations {memory result : Memory} {frame final 
 /-- The produced reference is valid, including the null result of an empty request. -/
 theorem StackAllocationEffect.reference_valid {memory result : Memory} {frame final : Frame}
     {reference : ManagedReference}
-    (effect : StackAllocationEffect memory frame reference final result)
-    (valid : memory.WellFormed) : (Value.reference reference).Valid result := by
+    (effect : StackAllocationEffect memory frame reference final result) :
+    (Value.reference reference).Valid result := by
   cases effect with
   | empty => trivial
   | fresh allocated initialized =>
     have formed := allocateHome_reference_valid _ _ _ _ _ allocated
     rcases initialized with rfl | written
     · exact formed
-    · exact (write_extends_allocations _ _ _ _ _ written).preserves_reference
-        (allocateHome_preserves_wellFormed _ _ _ _ _ valid allocated) _ _ formed
+    · change form _ _ = _
+      rw [form_allocation_congr _ _ _ ((write_extends_allocations _ _ _ _ _ written).lookup _
+        (allocateHome_fresh _ _ _ _ _ allocated).2.2)]
+      exact formed
 
 #print axioms StackAllocationEffect.reference_valid
 
