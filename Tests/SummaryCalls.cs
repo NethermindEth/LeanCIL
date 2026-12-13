@@ -286,10 +286,12 @@ static string SteppedProof(int calls)
     lines.Add("    obtain ⟨fuel, ran⟩ := ran");
     lines.Add("    exact WP.adequate.mpr ⟨fuel, _, _, ran, rfl, below⟩");
     var range = Enumerable.Range(1, calls).ToArray();
+    // Mutate reads each word in the memory its entry issues, so the step facts hold only those reads
+    // and the final load; each caller-memory read would widen every step's simp set.
     string[] facts =
     [
-        "enter.setup", "entry.frame", "store0", "read0", .. range.Select(call => $"store{call}"),
-        .. range.Select(call => $"read{call}"), .. range.Select(call => $"entered{call}"),
+        "enter.setup", "entry.frame", "store0", .. range.Select(call => $"store{call}"),
+        .. range.Select(call => $"entered{call}"),
         $"load_local_word64_of_read read{calls}", "localAddress",
         .. range.Select(call => $"access_reference_valid _ _ _ _ _ ready{call}"),
         .. range.Select(call => $"checkedValue_address _ _ (access_reference_valid _ _ _ _ _ ready{call})"),
