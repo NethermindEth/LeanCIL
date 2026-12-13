@@ -263,7 +263,7 @@ theorem staticArrayLoad_ok {descriptor : CIL.StaticDescriptor} {element : CIL.Ar
       simp only [resolved, valid, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
         Except.pure, Except.ok.injEq, Prod.mk.injEq] at loaded
       obtain ⟨rfl, rfl⟩ := loaded
-      exact ⟨reference, resolved, rfl, valid⟩
+      exact ⟨reference, rfl, rfl, valid⟩
 
 #print axioms staticArrayLoad_ok
 
