@@ -17,9 +17,9 @@ operands given as field addresses each read their own field.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
 faults, and so does `ldflda` through a struct reinterpreted as one whose span field has another
 type or offset, and `Slice` given a struct home or span local holding a span of another element
-width; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps every
-span marker. A struct with span fields has no byte value, so its unaligned transfers and casts
-have no model, its `newobj` link fails the layout check and object admission refuses every
+width or access; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps
+every span marker. A struct with span fields has no byte value, so its unaligned transfers and
+casts have no model, its `newobj` link fails the layout check and object admission refuses every
 object opcode but `sizeof` over it. -/
 
 namespace Tests.SpanFields
