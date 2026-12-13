@@ -35,7 +35,9 @@ theorem drain (memory : Memory) (view : SpanView) (valid : view.validate memory 
   refine invoke_loop_returns Extracted.program_method0 (by simp [cil_checked, valid])
     (entry.checked memory view valid width readOnly) (header memory) (fun _ => True)
     (·.val.length) ⟨view, valid, width, readOnly⟩
-    (by cil_loop_steps [loadLocal_span memory.enterActivation view 4 false valid width readOnly]) trivial ?_
+    (by
+      have loaded := loadLocal_span memory.enterActivation view 4 false valid width readOnly
+      cil_loop_steps [loaded]) trivial ?_
   rintro ⟨view, valid, width, readOnly⟩ -
   by_cases empty : view.length = 0
   · exact .inl (by cil_loop_finish [empty])
