@@ -220,29 +220,35 @@ theorem throwFold_map_literals (translate : Nat → String → String) (code : L
 
 #print axioms throwFold_map_literals
 
-/-- The local an `ldloca` (18 or 65037) names, when its encoding carries it. -/
-private def addressedLocal (instruction : RawInstruction) : Option Nat :=
-  if instruction.opcode == 18 || instruction.opcode == 65037 then encodedLocal instruction
+/-- The local whose address an `ldloca` (18 or 65037) takes. -/
+def addressedLocal (instruction : RawInstruction) : Option Nat :=
+  if instruction.opcode == 18 || instruction.opcode == 65037 then localIndex instruction
   else none
 
-/-- An `ldc.i4` of any form whose operand fits its encoding. -/
-private def int32Constant (instruction : RawInstruction) : Bool :=
+/-- The local an `ldloca` names, when its encoding carries it. -/
+private def encodedAddressedLocal (instruction : RawInstruction) : Option Nat :=
+  (addressedLocal instruction).filter (· < operandIndexBound instruction.opcode)
+
+/-- The value an `ldc.i4` of any form pushes, when its operand fits its encoding. -/
+def int32Constant? (instruction : RawInstruction) : Option Int :=
   match instruction.opcode, instruction.operand with
-  | 31, .integer value => decide (-128 ≤ value ∧ value < 128)
-  | 32, .integer value => decide (-(2 ^ 31) ≤ value ∧ value < 2 ^ 31)
-  | opcode, .none => decide (21 ≤ opcode ∧ opcode ≤ 30)
-  | _, _ => false
+  | 31, .integer value => if -128 ≤ value ∧ value < 128 then some value else none
+  | 32, .integer value => if -(2 ^ 31) ≤ value ∧ value < 2 ^ 31 then some value else none
+  | opcode, .none => if 21 ≤ opcode ∧ opcode ≤ 30 then some ((opcode : Int) - 22) else none
+  | _, _ => none
 
 /-- The value an `AppendFormatted` call formats: a constant, an argument, or a local other than
-    `handler`. Formatting an integer writes only the handler's buffer, whatever its bits. -/
+    `handler`. Formatting an integer writes only the handler's buffer; a negative value reads
+    the current culture's sign, which `docs/SOUNDNESS-RUNTIME.md` assumes runs no user code. -/
 private def formattedOperand (handler : Nat) (instruction : RawInstruction) : Bool :=
-  int32Constant instruction ||
+  (int32Constant? instruction).isSome ||
     (instruction.opcode == 33 && instruction.operand matches .integer _) ||
     (argumentOperation instruction matches some (.load _)) ||
     ([6, 7, 8, 9, 17, 65036].contains instruction.opcode &&
       (encodedLocal instruction).any (· != handler))
 
-/-- The integer primitives `AppendFormatted<T>` formats without running user code. -/
+/-- The integer primitives `AppendFormatted<T>` formats without running user code, given the
+    current-culture assumption of `docs/SOUNDNESS-RUNTIME.md` for a negative signed value. -/
 private def formattedInteger : TypeExpr → Bool
   | .primitive type =>
     ([.sbyte, .byte, .int16, .uint16, .int32, .uint32, .int64, .uint64] : List PrimitiveType)
@@ -371,29 +377,33 @@ def Instruction.withSiteDecoder (roles : Array (Option FoldRole))
       if raw.opcode == 122 then .unadmitted raw.opcode else Instruction.ofClosedValue previous raw
     | some role => (Instruction.ofRole? role previous raw).getD (.unadmitted raw.opcode)
 
-/-- The roles after a handler's construction through `ToStringAndClear`, and whether a value was
-    formatted. Each segment addresses `handler` and appends a literal or a formatted value; the
-    last addresses it and takes the string. A formatted value is pushed as itself and dropped at
-    the next address, as the folded `AppendFormatted` call leaves it; `pending` holds one. -/
+/-- The roles after a handler's construction through `ToStringAndClear`, the UTF-16 length of
+    the appended literals and the number of formatted values. Each segment addresses `handler`
+    and appends a literal or a formatted value; the last addresses it and takes the string. A
+    formatted value is pushed as itself and dropped at the next address, as the folded
+    `AppendFormatted` call leaves it; `pending` holds one. -/
 private def interpolationSegments (handler : Nat) (pending : Bool) :
-    List RawInstruction → Option (List FoldRole × Bool)
+    List RawInstruction → Option (List FoldRole × Nat × Nat)
   | address :: load :: call :: rest =>
     let entered := if pending then FoldRole.consumed else .interpolation false
-    if addressedLocal address != some handler then none
+    if encodedAddressedLocal address != some handler then none
     else if handlerCall name!"ToStringAndClear" [] messageParameter load then
-      some ([entered, .freshString], false)
-    else if load.opcode == 114 && (load.operand matches .text _) &&
+      some ([entered, .freshString], 0, 0)
+    else if load.opcode == 114 &&
         handlerCall name!"AppendLiteral" [messageParameter] .void call then
-      (interpolationSegments handler false rest).map fun (roles, formatted) =>
-        (entered :: .interpolation false :: .interpolation false :: roles, formatted)
+      (match load.operand with
+        | .text text => (interpolationSegments handler false rest).map fun (roles, units, holes) =>
+            (entered :: .interpolation false :: .interpolation false :: roles,
+              (CIL.utf16Units text).length + units, holes)
+        | _ => none)
     else if formattedOperand handler load && formattedCall call then
-      (interpolationSegments handler true rest).map fun (roles, _) =>
-        (entered :: .argument :: .interpolation false :: roles, true)
+      (interpolationSegments handler true rest).map fun (roles, units, holes) =>
+        (entered :: .argument :: .interpolation false :: roles, units, holes + 1)
     else none
   | [address, call] =>
-    if addressedLocal address == some handler &&
+    if encodedAddressedLocal address == some handler &&
         handlerCall name!"ToStringAndClear" [] messageParameter call then
-      some ([if pending then .consumed else .interpolation false, .freshString], false)
+      some ([if pending then .consumed else .interpolation false, .freshString], 0, 0)
     else none
   | _ => none
 
@@ -403,11 +413,13 @@ private def interpolationSegments (handler : Nat) (pending : Bool) :
     role of each instruction. -/
 def interpolationFold : List RawInstruction → Option (List FoldRole)
   | address :: literalLength :: holeCount :: constructor :: rest => do
-    let handler ← addressedLocal address
-    guard (int32Constant literalLength && int32Constant holeCount &&
-      handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
-    let (roles, formatted) ← interpolationSegments handler false rest
-    guard formatted
+    let handler ← encodedAddressedLocal address
+    guard (handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
+    let (roles, units, holes) ← interpolationSegments handler false rest
+    -- The constructor rents a buffer sized from both counts, so only the pair the compiler
+    -- emits is admitted; any other pair could request more than an array can hold.
+    guard (holes != 0 && int32Constant? literalLength == some (Int.ofNat units) &&
+      int32Constant? holeCount == some (Int.ofNat holes))
     return .interpolation true :: .interpolation false :: .interpolation false ::
       .interpolation false :: roles
   | _ => none

@@ -74,13 +74,17 @@ if (refused.Code == 0 || File.Exists(Path.Combine(arm, "Extracted.lean")) ||
     throw new InvalidOperationException("arm64 bound a System.Exception base call:\n" + refused.Output);
 Console.WriteLine("PASS arm64 refuses the unbound System.Exception base call");
 
+static bool Interpolated(MethodReference method) =>
+    method.DeclaringType.FullName == "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler";
+
 // A base call to another System.Exception constructor stays unbound, and a field of the class read outside its
 // bound constructor needs CoreLib rows only that constructor carries.
 foreach (var (mutation, marker) in new[]
 {
     ("parameterless-base", "Rejected external call: System.Void System.Exception::.ctor()"),
     ("field-read", "Unsupported member of a System.Exception class: Examples.ReaderException"),
-    ("handler-load", "Unsupported use of an interpolated string handler")
+    ("handler-load", "Unsupported use of an interpolated string handler"),
+    ("literal-length", "Unsupported use of an interpolated string handler")
 })
 {
     var output = Path.Combine(root, "Reject-" + mutation);
@@ -96,6 +100,17 @@ foreach (var (mutation, marker) in new[]
             var baseType = ((MethodReference)call.Operand).DeclaringType;
             call.Operand = new MethodReference(".ctor", module.TypeSystem.Void, baseType) { HasThis = true };
             constructor.GetILProcessor().Remove(call.Previous);
+        }
+        else if (mutation == "literal-length")
+        {
+            // The handler's constructor rents from its stated lengths, so a length the compiler would not emit could
+            // request more than an array holds; without its fold the handler local is refused.
+            var formatted = module.GetType("Examples.ExceptionClasses").Methods
+                .Single(method => method.Name == "CheckedFormatted").Body;
+            var constructor = formatted.Instructions.Single(instruction =>
+                instruction.Operand is MethodReference { Name: ".ctor" } method && Interpolated(method));
+            formatted.GetILProcessor().Replace(constructor.Previous.Previous,
+                Instruction.Create(OpCodes.Ldc_I4, 0x7FFFFFF0));
         }
         else if (mutation == "handler-load")
         {
@@ -121,7 +136,8 @@ foreach (var (mutation, marker) in new[]
         }
         module.Write(dll);
     }
-    var selector = mutation == "handler-load" ? "ExceptionClasses::CheckedFormatted(uint)" : Selector;
+    var selector = mutation is "handler-load" or "literal-length"
+        ? "ExceptionClasses::CheckedFormatted(uint)" : Selector;
     var result = Execute(Extract("extract", dll, "Examples", selector, output, "x64-v3"));
     if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
         !result.Output.Contains(marker, StringComparison.Ordinal))

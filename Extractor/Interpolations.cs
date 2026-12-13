@@ -40,13 +40,27 @@ internal static class Interpolations
         instruction.OpCode.Code is Code.Ldloca or Code.Ldloca_S
             ? ((VariableDefinition)instruction.Operand).Index : null;
 
-    static bool Int32Constant(Instruction instruction) => instruction.OpCode.Code is Code.Ldc_I4_M1 or Code.Ldc_I4_0 or
-        Code.Ldc_I4_1 or Code.Ldc_I4_2 or Code.Ldc_I4_3 or Code.Ldc_I4_4 or Code.Ldc_I4_5 or Code.Ldc_I4_6 or
-        Code.Ldc_I4_7 or Code.Ldc_I4_8 or Code.Ldc_I4_S or Code.Ldc_I4;
+    static int? Int32Constant(Instruction instruction) => instruction.OpCode.Code switch
+    {
+        Code.Ldc_I4_M1 => -1,
+        Code.Ldc_I4_0 => 0,
+        Code.Ldc_I4_1 => 1,
+        Code.Ldc_I4_2 => 2,
+        Code.Ldc_I4_3 => 3,
+        Code.Ldc_I4_4 => 4,
+        Code.Ldc_I4_5 => 5,
+        Code.Ldc_I4_6 => 6,
+        Code.Ldc_I4_7 => 7,
+        Code.Ldc_I4_8 => 8,
+        Code.Ldc_I4_S => (sbyte)instruction.Operand,
+        Code.Ldc_I4 => (int)instruction.Operand,
+        _ => null
+    };
 
-    // Formatting an integer writes only the handler's buffer, whatever bits the operand pushes.
+    // Formatting an integer writes only the handler's buffer; a negative value reads the current culture's sign,
+    // which docs/SOUNDNESS-RUNTIME.md assumes runs no user code.
     static bool FormattedOperand(int handler, Instruction instruction) =>
-        Int32Constant(instruction) || instruction.OpCode.Code switch
+        Int32Constant(instruction) is not null || instruction.OpCode.Code switch
         {
             Code.Ldc_I8 or Code.Ldarg_0 or Code.Ldarg_1 or Code.Ldarg_2 or Code.Ldarg_3 or Code.Ldarg_S or
                 Code.Ldarg => true,
@@ -65,7 +79,8 @@ internal static class Interpolations
         method.CallingConvention == MethodCallingConvention.Default &&
         method.Parameters.Select(parameter => parameter.ParameterType).Zip(parameters)
             .All(pair => Runtime(pair.First, pair.Second)) && method.Parameters.Count == parameters.Length &&
-        (result == "System.Void" ? method.ReturnType.FullName == result : Runtime(method.ReturnType, result));
+        (result == "System.Void"
+            ? method.ReturnType.MetadataType == MetadataType.Void : Runtime(method.ReturnType, result));
 
     static bool FormattedCall(Instruction instruction) =>
         instruction.OpCode.Code == Code.Call && instruction.Operand is GenericInstanceMethod
@@ -82,9 +97,9 @@ internal static class Interpolations
 
     enum Role { Handler, Value, Consumed, Result }
 
-    // The roles after the construction through ToStringAndClear, or null; `formatted` is set by a hole. A formatted
-    // value stays on the stack until the next handler address pops it.
-    static List<Role>? Segments(IList<Instruction> code, int at, int handler, ref bool formatted)
+    // The roles after the construction through ToStringAndClear, or null, with the UTF-16 length of the appended
+    // literals and the number of holes. A formatted value stays on the stack until the next handler address pops it.
+    static List<Role>? Segments(IList<Instruction> code, int at, int handler, ref long literalLength, ref int holes)
     {
         List<Role> roles = [];
         bool pending = false;
@@ -100,9 +115,15 @@ internal static class Interpolations
             if (at + 2 >= code.Count) return null;
             var call = code[at + 2];
             if (load.OpCode.Code == Code.Ldstr && HandlerCall(call, "AppendLiteral", ["System.String"], "System.Void"))
+            {
                 pending = false;
+                literalLength += ((string)load.Operand).Length;
+            }
             else if (FormattedOperand(handler, load) && FormattedCall(call))
-                pending = formatted = true;
+            {
+                pending = true;
+                holes++;
+            }
             else return null;
             roles.AddRange([pending ? Role.Value : Role.Handler, Role.Handler]);
             at += 3;
@@ -110,15 +131,19 @@ internal static class Interpolations
         return null;
     }
 
-    // The roles of a fold starting at `at`, or null.
+    // The roles of a fold starting at `at`, or null. The constructor rents a buffer sized from its two counts, so only
+    // the pair the compiler emits, the literals' length and the number of holes, is admitted.
     static List<Role>? Fold(IList<Instruction> code, int at)
     {
-        if (at + 4 > code.Count || AddressedLocal(code[at]) is not int handler || !Int32Constant(code[at + 1]) ||
-            !Int32Constant(code[at + 2]) ||
+        if (at + 4 > code.Count || AddressedLocal(code[at]) is not int handler ||
+            Int32Constant(code[at + 1]) is not int statedLength ||
+            Int32Constant(code[at + 2]) is not int statedHoles ||
             !HandlerCall(code[at + 3], ".ctor", ["System.Int32", "System.Int32"], "System.Void"))
             return null;
-        bool formatted = false;
-        return Segments(code, at + 4, handler, ref formatted) is { } roles && formatted
+        long literalLength = 0;
+        int holes = 0;
+        return Segments(code, at + 4, handler, ref literalLength, ref holes) is { } roles && holes > 0 &&
+            literalLength == statedLength && holes == statedHoles
             ? [Role.Handler, Role.Handler, Role.Handler, Role.Handler, .. roles] : null;
     }
 

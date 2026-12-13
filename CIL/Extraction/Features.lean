@@ -121,11 +121,7 @@ private def wellShaped {Locals : Type} (raw : RawMethod) (facts : LocalFacts Loc
 
 /-- The word an `ldc.i4` instruction pushes, in any of its forms. -/
 private def constant32 (instruction : RawInstruction) : Option W32 :=
-  match instruction.opcode, instruction.operand with
-  | 21, .none => some (BitVec.ofInt 32 (-1))
-  | 31, .integer n | 32, .integer n => some (BitVec.ofInt 32 n)
-  | n, .none => if 22 <= n && n <= 30 then some (BitVec.ofNat 32 (n - 22)) else none
-  | _, _ => none
+  (int32Constant? instruction).map (BitVec.ofInt 32)
 
 /-- The word a static, parameterless Boolean method returns, read from its own feature
     certificate: every reachable `ret` sees the same 0 or 1 on top of the stack, and at least one

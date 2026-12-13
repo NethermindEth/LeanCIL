@@ -152,6 +152,12 @@ exception emits `nop` inside the matching throw sequence. The handler calls of a
 [folded interpolated string](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) emit `nop`, except its
 `ToStringAndClear`, which emits `newString`: the allocation of a `System.String` object with no modelled
 characters. A formatted value is popped by the `ldloca` of the next handler call. `newString` refuses to run under an explicit heap budget, since the string's size is unknown.
+The fold admits only the literal length and hole count the compiler passes the handler's
+constructor, which sizes its rented buffer from them, so the rent stays within an array's
+maximum length. Formatting a negative `sbyte`, `short`, `int` or `long` reads
+`NumberFormatInfo.CurrentInfo`, which calls the virtual `CultureInfo.GetFormat` when the current
+culture is a derived `CultureInfo`. The model assumes the current culture runs no user code
+there; unsigned holes never read it.
 
 At other unlinked sites, `siteClaim` refuses a call that no model claims, and the decoder emits
 a hole tagged with the raw opcode, which closed method construction refuses at a live site. An
