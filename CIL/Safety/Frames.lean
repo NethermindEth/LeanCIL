@@ -348,6 +348,34 @@ theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : C
 #print axioms localScalar_hasUnspecified
 #print axioms loadLocal_of_read_numeric
 
+/-- The value `makeLocal` stores in a byte home of `kind` for `initial`: for a span holder, the
+    zero-initialization marker `.nullRef` stands for zero bytes and the empty view in its span
+    field; any other initializer is stored as a scalar. -/
+@[simp] def initialHome : CIL.LocalKind → CIL.Value → Value
+  | .holder shape, .nullRef =>
+    .holder (List.replicate shape.size.val 0) ⟨.null, 0, shape.width, shape.writable⟩
+  | _, initial => .scalar initial
+
+theorem initialHome_of_ne_nullRef {kind : CIL.LocalKind} {initial : CIL.Value}
+    (notNull : initial ≠ .nullRef) : initialHome kind initial = .scalar initial := by
+  cases kind <;> cases initial <;> first | rfl | exact (notNull rfl).elim
+
+theorem initialHome_of_not_holder {kind : CIL.LocalKind} {initial : CIL.Value}
+    (notHolder : ∀ shape, kind ≠ .holder shape) : initialHome kind initial = .scalar initial := by
+  cases kind <;> first | exact (notHolder _ rfl).elim | (cases initial <;> rfl)
+
+/-- An initializer a byte home encodes is stored as a scalar. -/
+theorem initialHome_of_number {kind : CIL.LocalKind} {initial : CIL.Value} {number : Nat}
+    (encoded : localNumber kind initial = .ok number) :
+    initialHome kind initial = .scalar initial :=
+  initialHome_of_ne_nullRef (by
+    rintro rfl
+    cases kind <;> simp [localNumber, CIL.Value.hasUnspecified] at encoded)
+
+#print axioms initialHome_of_ne_nullRef
+#print axioms initialHome_of_not_holder
+#print axioms initialHome_of_number
+
 /-- Create one typed local without treating unknown bytes as initialized. -/
 def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m : Memory) :
     ExecutionResult (LocalSlot × List AllocationId × Memory) := do
@@ -386,7 +414,7 @@ def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m
     let slot := LocalSlot.bytes kind reference
     if initial = .unmodeled then return (slot, [reference.allocation], memory)
     else
-      let (slot, memory) ← storeLocal memory slot (.scalar initial)
+      let (slot, memory) ← storeLocal memory slot (initialHome kind initial)
       return (slot, [reference.allocation], memory)
 
 /-- Metadata and initializer lists must agree exactly. In particular an

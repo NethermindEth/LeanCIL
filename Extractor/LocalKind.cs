@@ -53,8 +53,8 @@ internal abstract record LocalKind
         internal override string ToLean() =>
             $".holder ⟨{Size}, {Field.Offset}, {Field.Width}, {LeanText.Bool(Field.Writable)}⟩";
 
-        // The span field is a memory slot, which no initializer states.
-        internal override InitialValue Initial() => InitialValue.Unmodeled;
+        // Frame setup stores zero bytes and the empty view in the span field for this marker.
+        internal override InitialValue Initial() => InitialValue.NullRef;
     }
 
     internal sealed record Narrow(Narrowing Narrowing) : LocalKind

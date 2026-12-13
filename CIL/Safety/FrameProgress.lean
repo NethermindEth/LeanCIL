@@ -78,6 +78,7 @@ theorem makeLocal_succeeds (m : Memory) (activation : Nat) (kind : CIL.LocalKind
     · obtain ⟨number, value⟩ :=
         initializer_numeric_number fits root notSpan notArray notPointer notTable object unknown
       obtain ⟨slot, result, stored⟩ := fresh_home_storeLocal_succeeds _ _ _ _ _ _ _ home value
+      have scalarHome := initialHome_of_number value
       refine ⟨slot, [reference.allocation], result, ?_⟩
       cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
 

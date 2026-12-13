@@ -72,6 +72,7 @@ theorem makeParameterHome_eq_makeLocal (activation : Nat) (kind : CIL.LocalKind)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
     (notObject : kind ≠ .object)
+    (notHolder : ∀ shape, kind ≠ .holder shape)
     (initialized : scalar ≠ .unmodeled) :
     (do
       let (slot, owned, memory) ← makeLocal activation kind .unmodeled m
@@ -84,9 +85,10 @@ theorem makeParameterHome_eq_makeLocal (activation : Nat) (kind : CIL.LocalKind)
   | methodPointer signature => exact (notPointer signature rfl).elim
   | methodTable signature => exact (notTable signature rfl).elim
   | object => exact (notObject rfl).elim
+  | holder shape => exact (notHolder shape rfl).elim
   | _ =>
-    simp only [makeLocal, ite_true, initialized, ite_false, Bind.bind, Except.bind, Pure.pure,
-      Except.pure]
+    simp only [makeLocal, ite_true, initialized, ite_false, initialHome_of_not_holder notHolder,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
     cases allocateHome m activation (localWidth _) (localAlignment _) with
     | error _ => rfl
     | ok pair => rfl
@@ -104,6 +106,7 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
     (notObject : kind ≠ .object)
+    (notHolder : ∀ shape, kind ≠ .holder shape)
     (initialized : scalar ≠ .unmodeled)
     (made : makeLocal activation kind scalar m =
       .ok (.bytes kind reference, [reference.allocation], allocated)) :
@@ -113,7 +116,7 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
         return ((paramIndex, .bytes kind reference) :: homes,
           reference.allocation :: other, memory)) := by
   have stepEq := makeParameterHome_eq_makeLocal activation kind scalar m
-    notReference notSpan notArray notPointer notTable notObject initialized
+    notReference notSpan notArray notPointer notTable notObject notHolder initialized
   rw [made] at stepEq
   simp only [makeParameterHomes, argAt, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases hAlloc : makeLocal activation kind .unmodeled m with
@@ -561,7 +564,7 @@ private def elabAllocatingEntry (name : Ident)
             made := made.push (← `(makeParameterHomes_cons_of_makeLocal $(quote paramIdx)
               (args := $args) (by rfl) (by decide) (by intro _ _ e; cases e)
               (by intro _ e; cases e) (by intro _ e; cases e) (by intro _ e; cases e)
-              (by decide) (by intro e; cases e) $madeId))
+              (by decide) (by intro _ e; cases e) (by intro e; cases e) $madeId))
         let normalizer ← allocationSimplifier definitions (facts ++ transported) made
         let outcome ← Term.elabTermEnsuringType (← `(enterFrame $body $args $memory)) none
         Term.synthesizeSyntheticMVarsNoPostponing

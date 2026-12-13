@@ -88,6 +88,20 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
       exact equal.symm ▸ freshBound
 #print axioms Memory.Renamed.makeLocalUnmodeled
 
+/-- An initial home value carries no allocation. -/
+private theorem initialHome_below (kind : CIL.LocalKind) (initial : CIL.Value) (limit : Nat) :
+    (initialHome kind initial).Below limit := by
+  cases kind <;> cases initial <;> first | trivial | simp [initialHome, Value.Below,
+    ManagedReference.Below]
+#print axioms initialHome_below
+
+/-- Renaming leaves an initial home value unchanged. -/
+private theorem initialHome_renamed (indices : LocalIndexMap) (mapping : AllocationRenaming)
+    (kind : CIL.LocalKind) (initial : CIL.Value) :
+    indices.value mapping (initialHome kind initial) = initialHome kind initial := by
+  cases kind <;> cases initial <;> rfl
+#print axioms initialHome_renamed
+
 /-- A retained initializer performs the same checked store in its corresponding fresh home. -/
 theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -166,18 +180,19 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
       obtain ⟨rfl, rfl, rfl⟩ := made
       have stores := homes.storeLocal (indices := .nil)
         (.bytes retainedKind ⟨source.nextIdentity, 0⟩)
-        (.scalar initial) freshBound (by trivial)
+        (initialHome retainedKind initial) freshBound (initialHome_below _ _ _)
       rw [sourceStored] at stores
       obtain ⟨⟨targetSlot, targetMemory⟩, targetStored, slots, remains⟩ := stores.success
       dsimp only at slots remains
       subst targetSlot
       refine ⟨mapping.allocate, targetMemory, mapping.allocate_extends, ?_, remains,
         storeLocal_below (slot := .bytes retainedKind ⟨source.nextIdentity, 0⟩)
-          (value := .scalar initial) freshBound (by trivial) sourceStored, ?_⟩
+          (value := initialHome retainedKind initial) freshBound (initialHome_below _ _ _)
+          sourceStored, ?_⟩
       · simp only [CIL.Safety.makeLocal, targetAllocated, unmodeled, ite_false,
           Bind.bind, Except.bind]
         simp only [AllocationRenaming.localSlot, AllocationRenaming.reference,
-          LocalIndexMap.value, freshImage, retainedKind] at targetStored
+          LocalIndexMap.value, initialHome_renamed, freshImage, retainedKind] at targetStored
         simp only [targetStored, List.map_cons, List.map_nil, freshImage,
           Pure.pure, Except.pure, AllocationRenaming.localSlot, AllocationRenaming.reference]
       · intro identity member
@@ -330,7 +345,7 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     refine ⟨mapping.skipTarget, slot, [target.nextIdentity], after,
       mapping.skipTarget_extends, ?_, remains, ?_⟩
     · simp only [makeLocal, retainedKind, allocated, unknown, ite_false, Bind.bind,
-        Except.bind, stored, Pure.pure, Except.pure]
+        Except.bind, initialHome_of_number encoded, stored, Pure.pure, Except.pure]
     · intro identity member
       have equal := List.mem_singleton.mp member
       subst identity

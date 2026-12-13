@@ -395,7 +395,9 @@ theorem make_fitting_any_local (memory : Memory) (activation : Nat) (kind : CIL.
         exact ⟨.bytes _ reference, [reference.allocation], result, made,
           Or.inl ⟨reference, rfl, Nat.le_of_eq allocFresh.1.symm, ready.access, allocFresh.2⟩,
           below, formed⟩
-      · cases hStore : storeLocal allocated (.bytes _ reference) (.scalar initial) with
+      · rw [initialHome_of_ne_nullRef (initial := initial)
+          (by rintro rfl; simp [InitializerFits] at fits)] at madeRaw
+        cases hStore : storeLocal allocated (.bytes _ reference) (.scalar initial) with
         | error err => rw [hStore] at madeRaw; cases madeRaw
         | ok pair2 =>
           obtain ⟨slot2, stored⟩ := pair2

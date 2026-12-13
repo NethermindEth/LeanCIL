@@ -328,6 +328,21 @@ theorem moved_views_keep_their_bounds :
   refine ⟨?_, ?_, ?_⟩ <;> rfl
 #print axioms moved_views_keep_their_bounds
 
+/-- Makes a `Reader` local from `initial` in fresh memory and loads it whole. -/
+def loadedLocal (initial : CIL.Value) : ExecutionResult Safety.Value := do
+  let (slot, _, memory) ← makeLocal 0 (.holder readerShape) initial Safety.Memory.empty
+  loadLocal memory slot
+
+-- With InitLocals a holder local starts as zero bytes and the empty view, so a copy before any
+-- store reads it whole; without InitLocals it is unread and loading it faults.
+theorem holder_locals_start_zeroed :
+    loadedLocal .nullRef = .ok (.holder (List.replicate 24 0) ⟨.null, 0, 1, false⟩) ∧
+      (match loadedLocal .unmodeled with
+        | .error (.memory .uninitialized _ _) => true
+        | _ => false) = true := by
+  refine ⟨?_, ?_⟩ <;> rfl
+#print axioms holder_locals_start_zeroed
+
 /-- A program whose method 0 constructs a `Reader` through method 1, moves it into a local and
     out again, and returns it. -/
 def constructAndMove : Program := [

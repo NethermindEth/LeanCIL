@@ -701,7 +701,9 @@ view from its slot, revalidating it, and `stloc` writes the bytes and then store
 through the same checks as `stfld`, so a view that does not fit its storage, of another element
 width, or read-only for a `Span<T>` field faults rather than entering the slot. `ldobj` through
 a reference reads a holder the same way, and a construction under a `.holder` link builds a
-zeroed holder whose field holds the empty view. A holder local's kind and a holder construction's
+zeroed holder whose field holds the empty view. A holder local of a method with `InitLocals`
+starts the same way; without `InitLocals` its bytes are unread, so loading it before a store
+faults. A holder local's kind and a holder construction's
 link state the holder's size, field offset, element width and writability, and the layout uses
 refuse any shape `spanHolderAt` does not compute for the type. The bytes of the span field itself
 carry no reference: only the view names elements, so a moved holder reaches exactly the elements

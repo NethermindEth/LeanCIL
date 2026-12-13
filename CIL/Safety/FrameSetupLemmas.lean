@@ -671,7 +671,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       split at h
       · simp only [Pure.pure, Except.pure] at h
         cases h; exact setup
-      · cases hs : storeLocal memory (.bytes kind reference) (.scalar initial) <;>
+      · cases hs : storeLocal memory (.bytes kind reference) (initialHome kind initial) <;>
           simp only [hs, Pure.pure, Except.pure] at h
         · cases h
         · cases h; exact setup.store hs
