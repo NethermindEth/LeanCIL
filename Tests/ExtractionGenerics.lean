@@ -224,8 +224,8 @@ theorem atom_heads_follow_their_rows :
 
 /-- The fixture frame whose table declares `Pair` as its one layout. -/
 def pairFrame : CIL.Extraction.Frame :=
-  { fixtureFrame with layoutDeclarations :=
-      some #[⟨testScope ++ "::Pair", (ClassName.ofText "Pair").levels, none⟩] }
+  { fixtureFrame with
+    layoutDeclarations := some #[⟨testScope ++ "::Pair", (ClassName.ofText "Pair").levels, none⟩] }
 /-- `Pair` named by its layout entry. -/
 def pairStorage : TypeExpr := .aggregate (testScope ++ "::Pair") 0
 /-- The instance fields of a class holding a word, a `Pair` and a `Tally`, by model index. -/

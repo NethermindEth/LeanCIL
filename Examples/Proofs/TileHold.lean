@@ -48,7 +48,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   have created := objectMemory_formObject memory tiles tilesSize
   have declared := tiles.identity_mem_lineage
   have constructed : MemoryBelow memory.nextIdentity memory (objectMemory memory tiles tilesSize) :=
-    (allocateObject_effect allocated).below
+    (allocateObject_effect allocated).memoryBelow
   have grown : memory.nextIdentity ≤ (objectMemory memory tiles tilesSize).nextIdentity := by
     simp [objectMemory]
   -- `newobj` leaves both fields owned and null, and both arrays whole.

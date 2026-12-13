@@ -91,7 +91,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   · cil_checked_steps [allocated, created, idField, idStored, idFormed, radiusFieldAfterId,
       radiusStored, radiusFormed, idFieldAfter, radiusFieldAfter, idLoaded, radiusLoaded,
       circle, circleType, shapeType, circleSize]
-  · exact (allocateObject_effect allocated).below.trans
+  · exact (allocateObject_effect allocated).memoryBelow.trans
       ((write_preserves_memory_below _ _ _ _ _ _ (by simp) idWritten).trans
         (write_preserves_memory_below _ _ _ _ _ _ (by simp) radiusWritten))
 

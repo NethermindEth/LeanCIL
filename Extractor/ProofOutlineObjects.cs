@@ -1726,7 +1726,7 @@ internal static partial class ProofOutline
                 "");
             lean.Wrapped($"{indent}have framed{number} :",
                 ($"Confined [] initial {created} := Confined.ofMemoryBelow " +
-                $"(allocateObject_effect {array}Created).below (Nat.le_refl _) (by simp [objectMemory])").Terms(), "");
+                $"(allocateObject_effect {array}Created).memoryBelow (Nat.le_refl _) (by simp [objectMemory])").Terms(), "");
             foreach (var (slot, index) in slots) lean.Wrapped($"{indent}have {slot} :=", Fresh(index).Terms(), "");
             var live = $"{array}Live{number}";
             lean.Wrapped($"{indent}have {live} :=", $"({Fresh("0")}).1.toLive".Terms(), "");

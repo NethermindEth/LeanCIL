@@ -434,7 +434,7 @@ theorem unrelated_classes_need_catalog :
 private def createsOne (type : RuntimeType) : CIL.Program :=
   [{ returnsValue := true, locals := [],
      code := [.newobj { CIL.Extraction.MethodRef.arity 0 with owner := type.identity }, .ret],
-     links := [(0, .object 1 type.bases 16)] }]
+     links := [(0, .object 1 type.bases 16 [])] }]
 
 /-- The site check accepts a program creating a cataloged class with its own chain, and rejects
     one whose `newobj` records the lineage no CLR object can have, so execution of it is not

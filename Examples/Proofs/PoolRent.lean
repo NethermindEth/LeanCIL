@@ -258,7 +258,7 @@ theorem rent_creates (memory : Memory) (pool : Reference) (wellFormed : memory.W
   have allocated := allocateObject_ok numberedFormed itemType numberedBudget
     (by decide)
   have created := objectMemory_formObject numbered itemType itemSize
-  have poolKept := (allocateObject_effect allocated).below
+  have poolKept := (allocateObject_effect allocated).memoryBelow
   have allocatedNext : numbered.nextIdentity ≤
       (objectMemory numbered itemType itemSize).nextIdentity := by
     simp [objectMemory]
@@ -424,7 +424,7 @@ theorem rent_exhausted_throws (memory : Memory) (pool : Reference)
   have allocated := allocateObject_ok enter.entryMemory.wellFormed exceptionType enteredBudget
     (by decide)
   have created := objectMemory_formObject entered exceptionType exceptionSize
-  have allocatedKept := (allocateObject_effect allocated).below
+  have allocatedKept := (allocateObject_effect allocated).memoryBelow
   have allocatedNext : entered.nextIdentity ≤
       (objectMemory entered exceptionType exceptionSize).nextIdentity := by
     simp [objectMemory]

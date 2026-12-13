@@ -932,7 +932,7 @@ theorem blockOperationsDecode :
 /-- The checked layout table of one 16-byte struct, `Key`. -/
 private def keyEnvironment : LayoutEnvironment :=
   { rawLayouts := [{ identity := "Key", explicit := false, packing := 0, declaredSize := 0,
-      fields := List.replicate 2 { type := .unsigned64 } }]
+                     fields := List.replicate 2 { type := .unsigned64 } }]
     layouts := #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] }
 
 /-- The decoding error of a `ret` body whose class lists `fields` as its struct-typed fields. -/
