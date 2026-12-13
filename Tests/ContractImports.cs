@@ -788,6 +788,24 @@ foreach ((Action<MethodDefinition> Mutation, string Diagnostic) test in new (Act
     MutateLibrary(module => test.Mutation(module.GetType("ImportFixture.Library").Methods.Single(method => method.Name == "AddOne")));
     Reject(Command(), test.Diagnostic);
 }
+// An overload whose signature the importer cannot express is another method, not a rival definition.
+Reset();
+MutateLibrary(module =>
+{
+    TypeReference span = new("System", "Span`1", module, module.TypeSystem.CoreLibrary, true);
+    span.GenericParameters.Add(new GenericParameter(span));
+    GenericInstanceType spanOfUInt64 = new(span);
+    spanOfUInt64.GenericArguments.Add(module.TypeSystem.UInt64);
+    MethodDefinition overload = new("AddOne", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+        module.TypeSystem.UInt64);
+    overload.Parameters.Add(new ParameterDefinition("values", ParameterAttributes.None, spanOfUInt64));
+    ILProcessor body = overload.Body.GetILProcessor();
+    body.Emit(OpCodes.Ldc_I4_0);
+    body.Emit(OpCodes.Conv_U8);
+    body.Emit(OpCodes.Ret);
+    module.GetType("ImportFixture.Library").Methods.Add(overload);
+});
+Run(Command());
 foreach ((OpCode opcode, string diagnostic) in new[]
 {
     (OpCodes.Callvirt, "callvirt requires an adjacent concrete constrained receiver"),
