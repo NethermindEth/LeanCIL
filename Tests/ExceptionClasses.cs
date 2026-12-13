@@ -30,6 +30,8 @@ string Run(uint value, string memory = "CIL.Safety.Memory.empty") =>
     $"CIL.Safety.invoke Extracted.program 256 0 [.scalar (.i32 {value})] {memory}";
 // The message is a string literal, so the throwing path enters with the loader's literal bindings.
 const string Loaded = "CIL.Safety.LiteralImage.initialMemory (Extracted.methodEvidence.map (·.original))";
+var readerClass = "(.object " + System.Text.Json.JsonSerializer.Serialize(metadata.Assembly.Name.FullName) +
+    " \"Examples.ReaderException\" : CIL.Extraction.TypeExpr)";
 var claims = new List<string>();
 foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
 {
@@ -41,7 +43,8 @@ foreach (var value in new uint[] { 0, 7, 255, 256, uint.MaxValue })
     catch (TargetInvocationException error) when (error.InnerException?.GetType().Name == "ReaderException")
     {
         claims.Add($"(match {Loaded} with | .ok memory => (match {Run(value, "memory")} with " +
-            $"| .error ⟨0, {throwPc}, .thrownClass _⟩ => true | _ => false) | .error _ => false) = true");
+            $"| .error ⟨0, {throwPc}, .thrownClass identity⟩ => decide (identity = {readerClass}) " +
+            "| _ => false) | .error _ => false) = true");
     }
 }
 foreach (var profile in new[] { "scalar", "x64-v3" })
@@ -111,4 +114,34 @@ foreach (var (mutation, marker) in new[]
         throw new InvalidOperationException($"Accepted {mutation}:\n{result.Output}");
     Console.WriteLine("PASS rejection: " + mutation);
 }
+// A literal-message construction of another overload earlier in the extraction keeps its fold, and the base call
+// still binds whatever the method order.
+var ordered = Path.Combine(root, "Accept-other-overload-first");
+Directory.CreateDirectory(ordered);
+var orderedDll = Path.Combine(ordered, "Examples.dll");
+using (var module = ModuleDefinition.ReadModule(assembly))
+{
+    var runtimeScope = module.AssemblyReferences.Single(name => name.Name == "System.Runtime");
+    var argument = new TypeReference("System", "ArgumentException", module, runtimeScope);
+    var constructor = new MethodReference(".ctor", module.TypeSystem.Void, argument) { HasThis = true };
+    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+    constructor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+    var checkedBody = module.GetType("Examples.ExceptionClasses").Methods
+        .Single(method => method.Name == "Checked").Body;
+    var il = checkedBody.GetILProcessor();
+    var start = checkedBody.Instructions[0];
+    il.InsertBefore(start, il.Create(OpCodes.Ldarg_0));
+    il.InsertBefore(start, il.Create(OpCodes.Ldc_I4, 1000));
+    il.InsertBefore(start, il.Create(OpCodes.Bne_Un, start));
+    il.InsertBefore(start, il.Create(OpCodes.Ldstr, "parameter"));
+    il.InsertBefore(start, il.Create(OpCodes.Ldstr, "message"));
+    il.InsertBefore(start, il.Create(OpCodes.Newobj, constructor));
+    il.InsertBefore(start, il.Create(OpCodes.Throw));
+    module.Write(orderedDll);
+}
+var accepted = Execute(Extract("extract", orderedDll, "Examples", Selector, ordered, "x64-v3"));
+if (accepted.Code != 0 || !File.Exists(Path.Combine(ordered, "Extracted.lean")))
+    throw new InvalidOperationException("Another overload earlier in the extraction unbound the base call:\n" +
+        accepted.Output);
+Console.WriteLine("PASS the base call binds after another overload's construction");
 queue.Flush();
