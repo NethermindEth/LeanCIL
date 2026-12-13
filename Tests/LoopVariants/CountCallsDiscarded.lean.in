@@ -37,7 +37,8 @@ theorem correctness : countCallsContract.Refuted Extracted.program 0 := by
       (childFrame := ⟨current.nextIdentity, [], [], 0, []⟩) (calleeFuel := 4)
       Extracted.program_method0 Extracted.method0_instruction6 _ Extracted.program_method1
     all_goals rfl
-  have tail : SegmentRun Extracted.program 0 7 12 5 args (state [.scalar (.i32 0)] current.enterActivation)
+  have tail : SegmentRun Extracted.program 0 7 12 5 args
+      (state [.scalar (.i32 0)] current.enterActivation)
       (state [] updated) := by
     intro fuel
     cil_checked_steps [args, countCallsContract, state, frame, entry.frame, kept.load 1,

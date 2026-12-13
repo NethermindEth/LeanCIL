@@ -183,7 +183,8 @@ theorem root_formed (strictHolds : strictContract.Holds Extracted.program strict
     subst out
     dsimp only [strictContract]
     cil_contract_steps []
-    exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed) ⟨kept.formed, rfl⟩
+    exact MethodContract.Holds.returns ((Confined.enterActivation _ m).trans call.framed)
+      ⟨kept.formed, rfl⟩
 
 /-- The raising-after form: zero returns from `Percent` and then raises here. -/
 example (percentHolds : percentContract.Holds Extracted.program percent) (m : Memory) (formed : m.WellFormed) :

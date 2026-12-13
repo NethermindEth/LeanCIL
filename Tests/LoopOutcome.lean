@@ -107,7 +107,8 @@ def returns : MethodContract Unit :=
 /-- Every budget exhausts `spin` from any memory. -/
 theorem spin_diverges : Diverges [spin] 0 [] m := fun fuel =>
   ⟨⟨0, 0, .fuelExhausted⟩,
-    by change run [spin] fuel 0 0 [] _ [] m.enterActivation = _; exact spin_exhausts _ m.enterActivation fuel, rfl⟩
+    by change run [spin] fuel 0 0 [] _ [] m.enterActivation = _;
+       exact spin_exhausts _ m.enterActivation fuel, rfl⟩
 #print axioms spin_diverges
 
 /-- Divergence refutes the contract, and so its negation holds. -/

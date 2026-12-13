@@ -53,7 +53,8 @@ theorem read_holds : readContract.Holds Extracted.program 1 := by
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
   have entered : enterFrame Extracted.method1
       [.bufferSpan input.view, .scalar (.i32 input.index)] memory =
-      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩, memory.enterActivation) := by
+      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩,
+        memory.enterActivation) := by
     have checked := valid
     dsimp only [ReadInput.view] at checked
     simp [enterFrame, Extracted.method1, makeLocals, makeParameterHomes,
@@ -94,7 +95,8 @@ theorem slice_read_composes (program : Program)
     [.bufferSpan source, .scalar (.i32 start), .scalar (.i32 length), .scalar (.i32 input.index)]
   let frame : Frame := ⟨memory.nextIdentity,
     [.span 4 false (some ⟨.null, 0, 4, false⟩), .span 4 false (some source)], [], 0, []⟩
-  have entered : enterFrame Extracted.method0 args memory = .ok (frame, memory.enterActivation) := by
+  have entered : enterFrame Extracted.method0 args memory =
+      .ok (frame, memory.enterActivation) := by
     simp [enterFrame, Extracted.method0, args, frame, makeLocals,
       makeParameterHomes, makeLocal, storeLocal, sourceWidth, sourceReadonly, sourceValid,
       Safety.Value.hasUnspecified, checkedAt, Except.mapError, Bind.bind, Except.bind,
@@ -108,7 +110,8 @@ theorem slice_read_composes (program : Program)
   apply WP.exists_execution
   apply WP.call (by cil_lookup [caller]) (by cil_lookup [caller])
     (by cil_checked_step [caller, args, ReadInput.view, sourceValid, valid])
-    (helper input memory.enterActivation ⟨permitted.1, permitted.2.1.enterActivation, permitted.2.2⟩)
+    (helper input memory.enterActivation
+      ⟨permitted.1, permitted.2.1.enterActivation, permitted.2.2⟩)
   rintro final values ⟨framed, output, rfl, rfl, rfl⟩
   cil_contract_steps [caller, args, loadLocal, valid, ReadInput.view]
   exact ⟨rfl, rfl⟩

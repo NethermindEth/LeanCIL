@@ -59,7 +59,8 @@ theorem read_holds : readContract.Holds Extracted.program 0 := by
   have scalar := Contents.load contents.enterActivation (by decide : ScalarWidth 1) selected
   have item (rest : List Safety.Value) :
       memoryInstruction (.spanItem 1)
-        (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest) memory.enterActivation = .ok (memory.enterActivation, .readOnlyReference
+        (.scalar (.i32 input.index) :: .bufferSpan input.view :: rest) memory.enterActivation =
+          .ok (memory.enterActivation, .readOnlyReference
           (.address (input.base.element 1 input.index.toNat)) :: rest) := by
     simp only [memoryInstruction, otherMemoryInstruction]
     simp only [ReadInput.view] at element ⊢

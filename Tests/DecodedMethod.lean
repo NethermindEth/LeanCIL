@@ -825,7 +825,8 @@ example : callerMethod.code[2]? = some (.call sumSite.method) ∧
 theorem caller_returns (memory : Safety.Memory) (left right : W32) :
     ∃ fuel, Safety.invoke [callerMethod, sumMethod] fuel 0
         [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory.enterActivation.enterActivation, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
+      .ok (memory.enterActivation.enterActivation,
+        [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
   cil_checked_steps
 #print axioms caller_returns
 

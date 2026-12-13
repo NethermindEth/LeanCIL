@@ -40,7 +40,8 @@ theorem correctness : TypedImportInterface.copy.Holds Extracted.program 0 := by
   rintro ⟨source, destination, value⟩ memory ⟨formed, readable, writable⟩
   dsimp only [TypedImportInterface.copy, MethodContract.Returns] at *
   have width : (numberBytes value.toNat 8).length = 8 := by simp [numberBytes]
-  obtain ⟨result, wrote⟩ := write_succeeds (m := memory.enterActivation) (bytes := numberBytes value.toNat 8)
+  obtain ⟨result, wrote⟩ := write_succeeds (m := memory.enterActivation)
+    (bytes := numberBytes value.toNat 8)
     (by simpa only [width, access_enterActivation] using writable)
   have readback := write_readback _ _ _ _ _ wrote
   rw [width] at readback

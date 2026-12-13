@@ -89,7 +89,8 @@ theorem outer_holds (checkHolds : checkContract.Holds literal 1) : outerContract
     apply WP.step rfl (by rfl) (by cil_checked_step [])
     apply WP.call rfl outer_call (by cil_checked_step [])
       ((WP.adequate (post := fun result =>
-        Confined [] m.enterActivation result.1 ∧ checkContract.Returns v m.enterActivation result.1 result.2)).mpr
+        Confined [] m.enterActivation result.1 ∧
+          checkContract.Returns v m.enterActivation result.1 result.2)).mpr
         (checkHolds.returning (initial := m.enterActivation) trivial raised))
     rintro final values ⟨framed, out, rfl, same⟩
     subst out

@@ -29,7 +29,8 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
     (by cil_checked_step [leftForm, rightForm, sumForm, DerivedInterface.addPublic,
       DerivedInterface.addArguments])
     (holds ⟨left, right, sum, region, leftValue, rightValue⟩ memory.enterActivation
-      ⟨memory.enterActivation_setup.wellFormed formed, (read_enterActivation _ _ _ _).trans readLeft,
+      ⟨memory.enterActivation_setup.wellFormed formed,
+        (read_enterActivation _ _ _ _).trans readLeft,
         (read_enterActivation _ _ _ _).trans readRight, writable, apart, within⟩)
   rintro final values ⟨framed, output, rfl, rfl, stored, kept⟩
   apply WP.returned found Extracted.method0_instruction4 (by cil_checked_step []) (by rfl)

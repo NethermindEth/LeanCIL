@@ -56,7 +56,8 @@ def contract : MethodContract (Bool × ForeignInput) W32 where
 
 /-- The eight combinations of local and foreign reference establish the full contract. -/
 theorem holds (ran : ∀ input, invoke Extracted.program 64 0 (contract.args input) caller =
-    .ok (returnedMemory caller, contract.results (total input))) : contract.Holds Extracted.program 0 := by
+    .ok (returnedMemory caller, contract.results (total input))) :
+    contract.Holds Extracted.program 0 := by
   rintro input _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨64, ran input⟩
     (by repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans)

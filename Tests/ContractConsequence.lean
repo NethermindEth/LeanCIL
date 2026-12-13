@@ -292,7 +292,8 @@ def addPublic : MethodContract AddInput where
 theorem add_internal : addInternal.Holds Extracted.program addTo := by
   rintro ⟨a, b, res, region, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addInternal, addArgs] at readA readB writable
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ :=
+    store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
@@ -416,7 +417,8 @@ def addFlagContract : MethodContract AddInput Bool where
 theorem add_flag_holds : addFlagContract.Holds Extracted.program addFlag := by
   rintro ⟨a, b, res, region, x, y⟩ memory ⟨readA, readB, writable⟩
   dsimp only [addFlagContract, addArgs] at *
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := memory.enterActivation) (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ :=
+    store_word64 (memory := memory.enterActivation) (x + y) writable
   have formedA := access_reference_valid _ _ _ _ _ (read_access readA)
   have formedB := access_reference_valid _ _ _ _ _ (read_access readB)
   have formedRes := access_reference_valid _ _ _ _ _ writable
@@ -424,7 +426,8 @@ theorem add_flag_holds : addFlagContract.Holds Extracted.program addFlag := by
   have loadB := load_word64_of_read readB
   have narrowed : CIL.NarrowKind.unsigned8.extend 1 = 1 := by decide
   cil_contract_steps [formedA, formedB, formedRes, loadA, loadB, store, narrowed]
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write wrote (by simp [numberBytes])), true, rfl, rfl, readback⟩
+  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write wrote (by simp [numberBytes])),
+    true, rfl, rfl, readback⟩
 
 #print axioms add_flag_holds
 
@@ -662,7 +665,8 @@ def isSetContract : MethodContract Bool Bool where
 /-- `IsSet` meets its contract by stepping its body. -/
 theorem is_set_holds : isSetContract.Holds Extracted.program isSet := by
   intro flag memory _
-  refine MethodContract.Holds.intro memory.enterActivation flag ?_ (Confined.enterActivation _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation flag ?_
+    (Confined.enterActivation _ memory) rfl
   dsimp only [isSetContract]
   cases flag <;> cil_checked_steps <;> rfl
 

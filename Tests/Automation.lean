@@ -65,7 +65,8 @@ example : True := by
 theorem checked_arithmetic (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [arithmeticMethod] 9 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory.enterActivation, [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
   cil_checked_steps
 
 /-- info: 'Tests.Automation.checked_arithmetic' depends on axioms: [propext, Quot.sound] -/
@@ -296,7 +297,8 @@ theorem word_checked (program : CIL.Program) (index : Nat) (profile : CIL.Featur
 theorem feature_checked (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (scalar : profile.avx2 = false) (found : program[index]? = some (featureBody profile))
     (memory : CIL.Safety.Memory) (a b : CIL.W32) :
-    CIL.Safety.invoke program 3 index [.scalar (.i32 a), .scalar (.i32 b)] memory = .ok (memory.enterActivation, [.scalar (.i32 a)]) := by
+    CIL.Safety.invoke program 3 index [.scalar (.i32 a), .scalar (.i32 b)] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 a)]) := by
   cil_checked_steps [scalar]
 
 -- Without the lookup hypothesis no instruction can be fetched, and the tactic says so instead of doing nothing.
@@ -346,7 +348,8 @@ theorem leaf_checked (program : CIL.Program) (index : Nat) (profile : CIL.Featur
     let difference := (limb left 0 ^^^ limb right 0) ||| (limb left 8 ^^^ limb right 8) |||
       (limb left 16 ^^^ limb right 16) ||| (limb left 24 ^^^ limb right 24)
     invoke program 28 index [.reference (.address left), .reference (.address right)] memory =
-      .ok (memory.enterActivation, [.scalar (.i32 (CIL.NarrowKind.unsigned8.extend (if difference = 0 then 1 else 0)))]) := by
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (CIL.NarrowKind.unsigned8.extend (if difference = 0 then 1 else 0)))]) := by
   have enteredField := fun r offset rest => loadValueField_enterActivation (field r offset rest)
   cil_checked_steps [fl, fr, enteredField]
 
@@ -603,7 +606,8 @@ def featureTestBody (profile : CIL.FeatureProfile) : CIL.Method :=
 theorem feature_step_from_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_free_body (program : CIL.Program) (index : Nat) (body : CIL.Method)
@@ -695,7 +699,8 @@ example (body : CIL.Method) (frame : Frame) (memory : Memory) (value : CIL.Value
 theorem feature_step_evaluate_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.evaluate .avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_evaluate_free_body (program : CIL.Program) (index : Nat) (body : CIL.Method)
@@ -717,7 +722,8 @@ theorem feature_step_evaluate_term (body : CIL.Method) (frame : CIL.Safety.Frame
 theorem feature_steps_evaluate_term (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.evaluate .avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [(show profile.evaluate .avx2 = true from wide)]
 
 -- A fact over every feature is instantiated at each constructor, so it still decides the field test.
@@ -799,7 +805,8 @@ theorem feature_step_projection_fact (profile : CIL.FeatureProfile) (frame : CIL
 theorem feature_steps_projection_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : (featureTestBody profile).profile.evaluate .avx2 = true)
     (found : program[index]? = some (featureTestBody profile)) (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_projection_field (profile : CIL.FeatureProfile) (frame : CIL.Safety.Frame)
@@ -846,7 +853,8 @@ open CIL.Safety in
 theorem add_run (memory : Memory) (source moved : Reference)
     (formed : form memory source = .ok source)
     (shifted : add memory source 8 (BitVec.ofInt 64 (BitVec.ofInt 32 8).toInt) = .ok moved) :
-    invoke [addBody] 6 0 [.reference (.address source)] memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+    invoke [addBody] 6 0 [.reference (.address source)] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   have enteredShift : add memory.enterActivation _ _ _ = .ok moved := shifted
   cil_checked_steps [formed, enteredShift]
 
@@ -1032,18 +1040,21 @@ theorem step_fact_after_have (frame stored : Frame) (memory written : Memory) (v
 -- A branch pc is decided from the condition's own fact, not only from a `CIL.truth` restatement.
 theorem branch_from_nonzero (memory : CIL.Safety.Memory) (condition value : CIL.W32) (nonzero : ¬ condition = 0) :
     CIL.Safety.invoke branchProgram (CIL.executionBound branchProgram 0) 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps [nonzero]
 
 theorem nonzero_branch_from_nonzero (memory : CIL.Safety.Memory) (condition value : CIL.W32)
     (nonzero : ¬ condition = 0) :
     CIL.Safety.invoke [nonzeroMethod] 9 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory.enterActivation, [.scalar (.i32 condition)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 condition)]) := by
   cil_checked_steps [nonzero]
 
 theorem branch_from_zero (memory : CIL.Safety.Memory) (condition value : CIL.W32) (zero : condition = 0) :
     CIL.Safety.invoke branchProgram (CIL.executionBound branchProgram 0) 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps [zero]
 
 -- A literal condition is decided by evaluation, with no fact at all.
@@ -1053,7 +1064,8 @@ theorem branch_from_zero (memory : CIL.Safety.Memory) (condition value : CIL.W32
 
 theorem literal_branch (memory : CIL.Safety.Memory) (condition value : CIL.W32) :
     CIL.Safety.invoke [literalBranchMethod] 9 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps []
 
 #print axioms branch_from_nonzero
@@ -1792,7 +1804,8 @@ def sameGoals (steps : TSyntax `tactic) (mayClose := false) : TacticM Unit := do
 example (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [recordBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left + right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left + right))]) := by
   run_tac sameGoals (← `(tactic| cil_contract_steps 2 []))
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
@@ -1995,7 +2008,8 @@ elab "cil_reads_at_most_one_context_per_instruction " steps:tactic : tactic => d
 theorem running_sum_reads (memory : Memory) (left right : CIL.W64) (first : right + 1 = right + 1)
     (second : right + 2 = right + 2) (third : right + 3 = right + 3) :
     invoke [runningSum] 32 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory.enterActivation, [.scalar (.i64 (left + right + right + right + right + right + right + right +
+      .ok (memory.enterActivation,
+        [.scalar (.i64 (left + right + right + right + right + right + right + right +
         right + right + right + right + right + right + right + right))]) := by
   cil_reads_at_most_one_context_per_instruction cil_checked_steps
 
@@ -2005,7 +2019,8 @@ theorem running_sum_contract_reads (memory : Memory) (left right : CIL.W64)
     (first : right + 1 = right + 1) (second : right + 2 = right + 2) :
     WP (Execution (fun fuel => invoke [runningSum] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left + right + right +
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left + right + right +
         right + right + right + right + right + right + right + right + right + right + right +
         right + right))]) := by
   cil_reads_at_most_one_context_per_instruction
@@ -2133,7 +2148,8 @@ cil_instruction_equations fourWord
 /-- A linked site enters its callee although its method has a model, so the run returns the
     callee's 4 rather than the model's native size. -/
 theorem linked_model_site (memory : Memory) :
-    invoke [linkedModelCalls, fourWord] 10 0 [] memory = .ok (memory.enterActivation.enterActivation, [.scalar (.i32 4)]) := by
+    invoke [linkedModelCalls, fourWord] 10 0 [] memory =
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i32 4)]) := by
   cil_checked_steps []
 #print axioms linked_model_site
 
@@ -2238,7 +2254,8 @@ def prog (flag : Bool) : CIL.Program := if flag then [body] else [body, body]
 example (flag : Bool) : (prog flag)[0]? = some body := by cil_lookup [prog]
 
 example (flag : Bool) (memory : Memory) :
-    invoke (prog flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by cil_checked_steps [prog]
+    invoke (prog flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by
+  cil_checked_steps [prog]
 
 section
 attribute [local cil_code] prog

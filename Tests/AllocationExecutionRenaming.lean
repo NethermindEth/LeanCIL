@@ -179,7 +179,8 @@ theorem source_throws :
       .error ⟨0, 7, .thrown .invalidOperation⟩ := by rfl
 #print axioms source_throws
 
-/-- The source has consumed seven fresh identities including both frame labels and dynamic storage. -/
+/-- The source has consumed seven fresh identities including both frame labels and
+    dynamic storage. -/
 theorem source_allocation_count : sourceFinal.nextIdentity = 8 := rfl
 #print axioms source_allocation_count
 

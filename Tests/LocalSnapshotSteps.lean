@@ -975,7 +975,8 @@ def equalPostContract : MethodContract (BitVec 64) (BitVec 64) where
 theorem equalPostContract_holds :
     equalPostContract.Holds [callEqualPostCaller, equalPostHelper] 1 := by
   intro w memory _
-  refine ⟨3, (memory.enterActivation, [.scalar (.i64 w)]), ?_, Confined.enterActivation [] memory, w, rfl, rfl, rfl⟩
+  refine ⟨3, (memory.enterActivation, [.scalar (.i64 w)]), ?_, Confined.enterActivation [] memory,
+    w, rfl, rfl, rfl⟩
   cil_checked_steps []
 
 #print axioms equalPostContract_holds
@@ -1030,7 +1031,8 @@ theorem writeHomeContract_holds :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true =
+      .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
@@ -1074,7 +1076,8 @@ theorem writeHomeContract_holds_apart :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true =
+      .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by

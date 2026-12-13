@@ -26,7 +26,8 @@ theorem checked :
   apply DecodedSummary.of_translation Reference.translation_valid ⟨0, by decide⟩
     Reference.program_method0 (listed := .of_sites [0] (by decide) (by decide) rfl)
   rintro x memory -
-  refine MethodContract.Holds.intro memory.enterActivation x ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
+  refine MethodContract.Holds.intro memory.enterActivation x ?_
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_checked_steps
 #print axioms checked
 end SavedSummary

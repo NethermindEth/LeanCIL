@@ -105,7 +105,8 @@ private def program (rejection acquire : Method) := [wrapper,rejection,acquire]
 /-- An initially clear flag reaches the object overload with the original object and memory. -/
 theorem clearedFlag (rejection acquire : Method) (fuel : Nat) :
     invoke (program rejection acquire) (fuel + 4) 0 args (memory 0) =
-    Safety.run (program rejection acquire) fuel 0 5 args frame [gate] (memory 0).enterActivation := by
+    Safety.run (program rejection acquire) fuel 0 5 args frame [gate]
+      (memory 0).enterActivation := by
   with_unfolding_all rfl
 #print axioms clearedFlag
 
@@ -123,7 +124,8 @@ private def callEnter : Instruction := wrapper.code[5]?.getD .ret
 theorem acquireCall (rejection acquire : Method) (fuel : Nat) (entered : Safety.Memory)
     (childFrame : Safety.Frame)
     (setup : enterFrame acquire [gate] (memory 0).enterActivation = .ok (childFrame,entered)) :
-    Safety.run (program rejection acquire) (fuel + 1) 0 5 args frame [gate] (memory 0).enterActivation =
+    Safety.run (program rejection acquire) (fuel + 1) 0 5 args frame [gate]
+      (memory 0).enterActivation =
       (do let (afterChild, values) ←
             Safety.run (program rejection acquire) fuel 2 0 [gate] childFrame [] entered
           Safety.run (program rejection acquire) fuel 0 6 args frame values afterChild) := by

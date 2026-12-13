@@ -167,7 +167,8 @@ theorem source_frame_shape :
       .ok ([.bytes .word64 ⟨2, 0⟩], 3) := rfl
 #print axioms source_frame_shape
 
-/-- Independent target execution allocates both dead homes and relocates the live home to allocation three. -/
+/-- Independent target execution allocates both dead homes and relocates the live home to
+    allocation three. -/
 theorem target_frame_shape :
     (enterFrame targetBody [] caller).map (fun result => (result.1.locals, result.2.nextIdentity)) =
       .ok ([.bytes .word32 ⟨2, 0⟩, .bytes .word64 ⟨3, 0⟩, .bytes .word32 ⟨4, 0⟩], 5) := rfl

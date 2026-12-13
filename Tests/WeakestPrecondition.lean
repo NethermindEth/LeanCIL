@@ -23,7 +23,8 @@ open CIL.Safety
 theorem add (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [addBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left + right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left + right))]) := by
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
 
@@ -33,7 +34,8 @@ theorem add (memory : Memory) (left right : CIL.W64) :
 theorem subtract (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [subtractBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory.enterActivation ∧ values = [.scalar (.i64 (left - right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left - right))]) := by
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
 

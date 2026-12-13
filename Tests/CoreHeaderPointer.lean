@@ -72,7 +72,8 @@ private def memory : Safety.Memory := { Safety.Memory.empty with
 private def arg (offset : Nat) : Safety.Value := .reference (.address ⟨0,offset⟩)
 private def code (pos : Nat) := invoke [method] 5 0 [arg pos] memory
 /-- Two interior pointers move back exactly four bytes without accessing storage. -/
-theorem withinAllocation : code 8 = .ok (memory.enterActivation,[arg 4]) ∧ code 4 = .ok (memory.enterActivation,[arg 0]) := by
+theorem withinAllocation : code 8 = .ok (memory.enterActivation,[arg 4]) ∧
+    code 4 = .ok (memory.enterActivation,[arg 0]) := by
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms withinAllocation
 /-- The helper cannot cross below the beginning of a represented allocation. -/
@@ -99,7 +100,8 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
     (live : checkedValue before (.reference input) = .ok (.reference input))
     (moved : referenceSubtract before input (.i32 4) = .ok output)
     (valid : checkedValue before (.reference output) = .ok (.reference output)) :
-    invoke [method] 5 0 [.reference input] before = .ok (before.enterActivation,[.reference output]) := by
+    invoke [method] 5 0 [.reference input] before =
+      .ok (before.enterActivation,[.reference output]) := by
   let frame : Safety.Frame := ⟨before.nextIdentity,[],[],0,[]⟩
   apply invoke_of_run (body := method) (frame := frame) (entered := before.enterActivation) rfl
   · simp [List.mapM_cons, List.mapM_nil, live, bind, Except.bind, pure, Except.pure]
@@ -122,7 +124,8 @@ theorem headerDisplacement (before : Safety.Memory) (input output : ManagedRefer
           (values := [.scalar (.i32 4), .reference input]) (nextFrame := frame)
           (updated := before.enterActivation) lookup four (by rfl)]
     have stepSub : Safety.step method .sub 2 [.reference input] frame [.scalar (.i32 4),.reference input]
-        before.enterActivation = .ok (.next 3 [.reference output] frame before.enterActivation) := by
+        before.enterActivation =
+          .ok (.next 3 [.reference output] frame before.enterActivation) := by
       change (do let adjusted ← referenceSubtract before input (.i32 4)
                  pure (FrameAction.next 3 [.reference adjusted] frame before.enterActivation)) = _
       rw [moved]

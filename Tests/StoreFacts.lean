@@ -45,7 +45,8 @@ theorem carry_stores (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory
     (formedCarry1 : form m1 carry = .ok carry)
     (sumWrite : write m sum (numberBytes (a + b + c).toNat 8) 1 = .ok m1)
     (carryWrite : write m1 carry (numberBytes (carryOut a b c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m =
+      .ok (m2.enterActivation, []) := by
   have enteredSum := write_enterActivation sumWrite
   have enteredCarry := write_enterActivation carryWrite
   cil_checked_steps [carryArgs, carryOut, formedSum, formedCarry,
@@ -114,7 +115,8 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
     (formedCarry1 : form m1 carry = .ok carry)
     (sumWrite : write m sum (numberBytes (a + b + c).toNat 8) 1 = .ok m1)
     (carryWrite : write m1 carry (numberBytes (a + b + c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m =
+      .ok (m2.enterActivation, []) := by
   have enteredSum := write_enterActivation sumWrite
   have wrongCarry := write_enterActivation carryWrite
   cil_checked_steps [carryArgs, carryOut, formedSum, formedCarry,
@@ -126,7 +128,8 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
 example (a b c : CIL.W64) (sum carry : Reference) (m m1 : Memory)
     (formedSum : form m sum = .ok sum) (formedCarry : form m carry = .ok carry)
     (sumWrite : write m carry (numberBytes (a + b + c).toNat 8) 1 = .ok m1) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m1.enterActivation, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m =
+      .ok (m1.enterActivation, []) := by
   cil_checked_steps [carryArgs, formedSum, formedCarry, sumWrite]
 
 -- The sum written from a memory the method never reaches.
@@ -135,7 +138,8 @@ example (a b c : CIL.W64) (sum carry : Reference) (m m1 : Memory)
 example (a b c : CIL.W64) (sum carry : Reference) (m m1 m2 : Memory)
     (formedSum : form m sum = .ok sum) (formedCarry : form m carry = .ok carry)
     (sumWrite : write m1 sum (numberBytes (a + b + c).toNat 8) 1 = .ok m2) :
-    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m = .ok (m2.enterActivation, []) := by
+    invoke carryProgram (CIL.executionBound carryProgram 0) 0 (carryArgs a b c sum carry) m =
+      .ok (m2.enterActivation, []) := by
   cil_checked_steps [carryArgs, formedSum, formedCarry, sumWrite]
 
 open Lean Elab Tactic in
@@ -190,7 +194,8 @@ theorem raise_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : wo
 @[cil_code] def normalizationCallProgram : CIL.Program := [normalizationCaller, normalizationCallee]
 
 theorem call_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : words 0 = 0) :
-    invoke normalizationCallProgram 3 0 [] memory = .ok (memory.enterActivation.enterActivation, []) := by
+    invoke normalizationCallProgram 3 0 [] memory =
+      .ok (memory.enterActivation.enterActivation, []) := by
   fact_normalizations 1 in
     cil_checked_steps [_zero]
 

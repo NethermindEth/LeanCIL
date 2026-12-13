@@ -67,7 +67,8 @@ def maskContract (subtract : Bool) : MethodContract (V256 × V256) W32 where
   results value := [.scalar (.i32 value)]
   pre _ _ := True
   footprint _ := []
-  post input before after result := after = before.enterActivation ∧ result = cascade subtract input.1 input.2
+  post input before after result :=
+    after = before.enterActivation ∧ result = cascade subtract input.1 input.2
 
 /-- The checked CIL body computes the shared carry/borrow expression without memory writes. -/
 theorem mask_holds (subtract : Bool) {program : Program} {callee : Nat}
@@ -261,7 +262,8 @@ theorem stored_holds (subtract : Bool) :
     (by simpa only [numberBytes_length, access_enterActivation] using writable)
   have readback := write_readback _ _ _ _ _ written
   cil_contract_steps [step_store256_of_write written]
-  refine ⟨(Confined.enterActivation _ _).trans ((called.framed.widen (by simp [arithmeticContract])).trans
+  refine ⟨(Confined.enterActivation _ _).trans
+    ((called.framed.widen (by simp [arithmeticContract])).trans
     (Confined.write written (by simp [numberBytes_length]))), (), rfl, ?_⟩
   simpa only [storedContract, numberBytes_length] using readback
 #print axioms stored_holds

@@ -545,7 +545,8 @@ theorem rva512_getter_contract_default_maxRecDepth :
     (lookup512Contract [rva512Descriptor]).Holds [rva512SpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
     staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
@@ -627,7 +628,8 @@ theorem rva512_scalar_let_getter_contract_default_maxRecDepth :
       [rva512ScalarLetSpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
     staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
@@ -1364,7 +1366,8 @@ theorem rva512_getter_matches_named_table_without_decide :
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
   guard_hyp staticRead :ₐ read staticMemory staticRef 512 1 = .ok namedTable512
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.of_memoryBelow staticBelow staticGrown),
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
     staticRef, rfl,
     staticSpanValid, read_slice_bytes_zero staticFormed staticRead 1 (by decide) (by decide),
     staticRead, staticWorld⟩
@@ -3345,11 +3348,13 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
   -- Syntactic `rw` succeeds ONLY because `locals` is `[]`, not `List.map Prod.snd []`.
   rw [show (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
+            .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) ↔
       (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
+            .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) by
     exact Iff.rfl]
   have _ := hStep

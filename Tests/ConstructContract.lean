@@ -163,7 +163,8 @@ theorem pair_holds : pairContract.Holds Extracted.program pair := by
     Confined.write_within w1 ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩
   have c2 : Confined [(⟨id, offset⟩, 16)] m1 m2 :=
     Confined.write_within w2 ⟨_, List.mem_singleton_self _, rfl, by simp, by simp [length]⟩
-  refine MethodContract.Holds.intro m2 () ?_ ((Confined.enterActivation _ m).trans (c1.trans c2)) readback
+  refine MethodContract.Holds.intro m2 () ?_ ((Confined.enterActivation _ m).trans (c1.trans c2))
+    readback
   cil_checked_steps [f0, f1, a1, a2, w1, w2]
 
 theorem word_holds : wordContract.Holds Extracted.program word := by
@@ -300,7 +301,9 @@ theorem low_holds : lowContract.Holds program 1 := by
   simp only [Nat.add_zero, Nat.one_mul] at a1 w1
   have assigned := write_readback _ _ _ _ _ w1
   rw [length] at assigned
-  have untouched := write_preserves_disjoint_read w1 (read_slice_bytes enteredFormed ((read_enterActivation _ _ _ _).trans zeroed) 8 8 (by decide) (by decide))
+  have untouched := write_preserves_disjoint_read w1
+    (read_slice_bytes enteredFormed ((read_enterActivation _ _ _ _).trans zeroed) 8 8
+      (by decide) (by decide))
     (Or.inr (Or.inr (by simp [length])))
   have readback := read_append (left := 8) (right := 8) (ready.after_write w1).access assigned untouched
   cil_contract_steps [f0, a1, w1]

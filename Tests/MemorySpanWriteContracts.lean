@@ -54,15 +54,18 @@ theorem write_holds : writeContract.Holds Extracted.program 2 := by
       Pure.pure, Except.pure, unspecifiedOperands, MemoryOp.argumentCount,
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
   have entered : enterFrame Extracted.method2
-      [.bufferSpan input.view, .scalar (.i32 input.index), .scalar (.i32 input.replacement)] memory =
-      .ok (⟨memory.nextIdentity, [.span 4 true (some input.view)], [], 0, []⟩, memory.enterActivation) := by
+      [.bufferSpan input.view, .scalar (.i32 input.index),
+        .scalar (.i32 input.replacement)] memory =
+      .ok (⟨memory.nextIdentity, [.span 4 true (some input.view)], [], 0, []⟩,
+        memory.enterActivation) := by
     have checked := valid
     dsimp only [WriteInput.view] at checked
     simp [enterFrame, Extracted.method2, writeContract, makeLocals,
       makeParameterHomes, makeLocal, storeLocal, Safety.Value.hasUnspecified, WriteInput.view,
       checked, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   refine MethodContract.Holds.intro final ()
-    ?_ ((Confined.enterActivation _ memory).trans (Confined.write written (by simp [writeContract]))) updated
+    ?_ ((Confined.enterActivation _ memory).trans
+      (Confined.write written (by simp [writeContract]))) updated
   cil_supply_fuel
   dsimp only [writeContract]
   simp only [Safety.invoke_eq, Extracted.program_method2]
@@ -119,7 +122,8 @@ theorem read_holds : readContract.Holds Extracted.program 1 := by
       Safety.Value.hasUnspecified, CIL.Value.hasUnspecified]
   have entered : enterFrame Extracted.method1
       [.bufferSpan input.view, .scalar (.i32 input.index)] memory =
-      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩, memory.enterActivation) := by
+      .ok (⟨memory.nextIdentity, [.span 4 false (some input.view)], [], 0, []⟩,
+        memory.enterActivation) := by
     have checked := valid
     dsimp only [ReadInput.view] at checked
     simp [enterFrame, Extracted.method1, makeLocals, makeParameterHomes,
@@ -161,7 +165,8 @@ theorem slice_write_composes (program : Program)
   let args : List Safety.Value := [.bufferSpan source, .scalar (.i32 start),
     .scalar (.i32 length), .scalar (.i32 input.index), .scalar (.i32 input.replacement)]
   let frame : Frame := ⟨memory.nextIdentity, [.span 4 true (some source)], [], 0, []⟩
-  have entered : enterFrame Extracted.method0 args memory = .ok (frame, memory.enterActivation) := by
+  have entered : enterFrame Extracted.method0 args memory =
+      .ok (frame, memory.enterActivation) := by
     simp [enterFrame, Extracted.method0, args, frame, makeLocals,
       makeParameterHomes, makeLocal, storeLocal, sourceWidth, sourceWritable, sourceValid,
       Safety.Value.hasUnspecified, checkedAt, Except.mapError, Bind.bind, Except.bind,
@@ -175,7 +180,8 @@ theorem slice_write_composes (program : Program)
   apply WP.exists_execution
   apply WP.call (by cil_lookup [caller]) (by cil_lookup [caller])
     (by cil_checked_step [caller, args, WriteInput.view, sourceValid, valid])
-    (writer input memory.enterActivation ⟨permitted.1, permitted.2.1.enterActivation, permitted.2.2⟩)
+    (writer input memory.enterActivation
+      ⟨permitted.1, permitted.2.1.enterActivation, permitted.2.2⟩)
   rintro updated values ⟨confined, result, rfl, contents⟩
   have validUpdated : input.view.validate updated = .ok () := by
     simpa only [SpanView.validate, WriteInput.view, liveAllocation,

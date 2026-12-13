@@ -32,7 +32,8 @@ theorem step_summary :
   apply DecodedSummary.of_translation Extracted.translation_valid ⟨1, by decide⟩
     Extracted.program_method1 (listed := .of_sites [1] (by decide) (by decide) rfl)
   intro x memory _
-  exact MethodContract.Holds.intro memory.enterActivation (x * 3 + 1) ⟨8, rfl⟩ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
+  exact MethodContract.Holds.intro memory.enterActivation (x * 3 + 1) ⟨8, rfl⟩
+    (Confined.enterActivation _ _) ⟨rfl, rfl⟩
 
 #print axioms step_summary
 
@@ -97,7 +98,8 @@ theorem app_pin_refused (models : List ModelledCall) :
 /-- The caller uses the library summary and returns the incremented result in unchanged memory. -/
 theorem direct_uses_summary (x : W64) (memory : Safety.Memory) :
     WP (Execution (fun fuel => invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory))
-      (fun (final, values) => final = memory.enterActivation.enterActivation ∧ values = [.scalar (.i64 (x * 3 + 1 + 1))]) := by
+      (fun (final, values) => final = memory.enterActivation.enterActivation ∧
+        values = [.scalar (.i64 (x * 3 + 1 + 1))]) := by
   cil_contract_steps [step_summary.holds (.nil _), stepContract] with after value result
   obtain ⟨rfl, rfl⟩ := result.post
   exact ⟨rfl, rfl⟩

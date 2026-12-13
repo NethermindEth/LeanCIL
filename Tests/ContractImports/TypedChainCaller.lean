@@ -18,7 +18,8 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   have entry := Confined.enterActivation [] memory
   have activeFormed := memory.enterActivation_setup.wellFormed formed
   obtain ⟨middle, entered, made, middleWritable, -⟩ :=
-    make_fitting_local memory.enterActivation memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0))
+    make_fitting_local memory.enterActivation memory.nextIdentity (.aggregate 8)
+      (.aggregate (List.replicate 8 0))
       activeFormed nofun (fun _ _ => nofun) (fun _ => nofun) (fun _ => nofun) (fun _ => nofun)
       nofun (fun _ _ => nofun) (Or.inr rfl)
   let frame : Frame := ⟨memory.nextIdentity, [.bytes (.aggregate 8) middle], [middle.allocation],
@@ -33,7 +34,8 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
       Except.bind, Pure.pure, Except.pure, List.append_nil, frame]
   have owned := enterFrame_fresh _ _ _ _ _ setup
   have entryBelow : MemoryBelow memory.nextIdentity memory entered :=
-    entry.nil_memoryBelow.trans ((makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made).weaken entry.grows)
+    entry.nil_memoryBelow.trans
+      ((makeLocal_preserves_caller_memory _ _ _ _ _ _ _ made).weaken entry.grows)
   have middleFresh : memory.nextIdentity ≤ middle.allocation := (owned.2 _ (by simp [frame])).1
   have enteredFormed := makeLocal_preserves_wellFormed _ _ _ _ _ _ _ activeFormed made
   have sourceOld := formed.access_bound (read_access readable)

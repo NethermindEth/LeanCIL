@@ -155,7 +155,8 @@ def before (frame : Frame) (memory : Memory) : SegmentState :=
 /-- The call reaches its continuation with first minus second on the stack. -/
 theorem call_region (arguments : List Value) (frame : Frame) (memory : Memory) :
     (CIL.Safety.SegmentContract.continuing 1 ((before frame memory).exact arguments)
-      (fun actual _ after => (scalarState frame memory.enterActivation 5).exact arguments actual after)
+      (fun actual _ after =>
+        (scalarState frame memory.enterActivation 5).exact arguments actual after)
       (fun _ _ => [])).Holds [caller, callee] 0 0 := by
   intro actual state permitted
   rcases permitted.1 with rfl

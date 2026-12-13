@@ -128,14 +128,16 @@ theorem mix_holds : mixContract.Holds Extracted.program mix := by
 theorem add_holds : addContract.Holds Extracted.program addTo := by
   rintro ⟨a, b, res, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addContract] at readA readB writable
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ :=
+    store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
   have la := load_word64_of_read readA
   have lb := load_word64_of_read readB
   refine MethodContract.Holds.intro stored _
-    ?_ ((Confined.enterActivation _ m).trans (Confined.write wrote (by simp [addContract, numberBytes]))) ⟨rfl, readback⟩
+    ?_ ((Confined.enterActivation _ m).trans
+      (Confined.write wrote (by simp [addContract, numberBytes]))) ⟨rfl, readback⟩
   cil_checked_steps [fa, fb, fr, la, lb, store]
 
 set_option maxHeartbeats 400000 in
@@ -619,7 +621,8 @@ theorem factored_args_steps : factoredContract.Holds [factoredAddBody] 0 := by
       .ldc_i4 99, .ret] }
 
 theorem closed_branch_decides (memory : Memory) :
-    invoke [closedBranchBody] 16 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 42)]) := by
+    invoke [closedBranchBody] 16 0 [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 42)]) := by
   cil_checked_steps
 
 #print axioms closed_branch_decides

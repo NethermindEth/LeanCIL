@@ -236,13 +236,15 @@ theorem arithmetic_holds (subtract : Bool) {program : CIL.Program} {callee : Nat
     (arithmeticContract subtract).Holds program callee := by
   intro input memory writable
   obtain ⟨final, written, _, readback⟩ :=
-    store_word64 (memory := memory.enterActivation) (arithmeticWord subtract input.left input.right) writable
+    store_word64 (memory := memory.enterActivation)
+      (arithmeticWord subtract input.left input.right) writable
   have formed := access_reference_valid _ _ _ _ _ writable
   have stored := step_stind_i8_of_write written
   cases subtract <;>
     cil_contract_steps [found, formed, stored, arithmeticBody, arithmeticContract,
       multiplyContract, arithmeticWord, arithmeticFlag]
-  all_goals exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])), _, rfl, rfl, readback⟩
+  all_goals exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.write written (by simp [numberBytes_length])), _, rfl, rfl, readback⟩
 
 #print axioms arithmetic_holds
 

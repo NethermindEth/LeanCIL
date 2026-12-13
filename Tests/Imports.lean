@@ -136,7 +136,8 @@ example : ∀ linked, Links Extracted.program linked → addContract.Holds linke
 theorem add_linked : importsAdd linkedProgram := by
   rintro ⟨a, b, res, x, y⟩ m ⟨readA, readB, writable⟩
   dsimp only [addContract] at *
-  obtain ⟨stored, wrote, store, readback⟩ := store_word64 (memory := m.enterActivation) (x + y) writable
+  obtain ⟨stored, wrote, store, readback⟩ :=
+    store_word64 (memory := m.enterActivation) (x + y) writable
   have fa := access_reference_valid _ _ _ _ _ (read_access readA)
   have fb := access_reference_valid _ _ _ _ _ (read_access readB)
   have fr := access_reference_valid _ _ _ _ _ writable
@@ -144,7 +145,8 @@ theorem add_linked : importsAdd linkedProgram := by
   have lb := load_word64_of_read ((read_enterActivation _ _ _ _).trans readB)
   have found : linkedProgram[addTo]? = some addBody := rfl
   cil_contract_steps [found, fa, fb, fr, la, lb, store]
-  exact ⟨(Confined.enterActivation _ m).trans (Confined.write wrote (by simp [numberBytes])), _, rfl, rfl, readback⟩
+  exact ⟨(Confined.enterActivation _ m).trans (Confined.write wrote (by simp [numberBytes])),
+    _, rfl, rfl, readback⟩
 
 theorem root_linked : rootContract.Holds linkedProgram root :=
   root_given.discharge ⟨[addBody], rfl⟩ add_linked

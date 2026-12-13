@@ -45,6 +45,7 @@ theorem correctness : contract.Holds Extracted.program 0 := by
   rintro input _ rfl
   have ran : invoke Extracted.program 16 0 (contract.args input) before =
       .ok (before.enterActivation, contract.results (expected input)) := by cases input <;> rfl
-  exact MethodContract.Holds.intro (c := contract) _ _ ⟨16, ran⟩ (Confined.enterActivation [] _) ⟨rfl, rfl⟩
+  exact MethodContract.Holds.intro (c := contract) _ _ ⟨16, ran⟩
+    (Confined.enterActivation [] _) ⟨rfl, rfl⟩
 #print axioms correctness
 end ForwardedClass

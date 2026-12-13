@@ -87,11 +87,15 @@ theorem initializedPercentAtBudget (budget : Option Nat) (name message : String)
   simp only [within, ite_false]
   let args : List Safety.Value := [.scalar (.i32 value)]
   let activation : Safety.Frame := ⟨final.nextIdentity, [], [], 0, []⟩
-  change run (program name message) 63 0 3 args activation [] (atBudget budget final).enterActivation = _
+  change run (program name message) 63 0 3 args activation []
+    (atBudget budget final).enterActivation = _
   have load (pc : Nat) (stack : List Safety.Value) (text : String) (ref : Reference)
-      (ok : literalObject (atBudget budget final).enterActivation text = .ok (.object (.address ref))) :
-      step (caller name message) (.ldstr text) pc args activation stack (atBudget budget final).enterActivation =
-        .ok (.next (pc+1) (.object (.address ref) :: stack) activation (atBudget budget final).enterActivation) := by
+      (ok : literalObject (atBudget budget final).enterActivation text =
+        .ok (.object (.address ref))) :
+      step (caller name message) (.ldstr text) pc args activation stack
+        (atBudget budget final).enterActivation =
+        .ok (.next (pc+1) (.object (.address ref) :: stack) activation
+          (atBudget budget final).enterActivation) := by
     rw [step_ldstr_eq, ok]
     rfl
   rw [run_next (body := caller name message) (op := .ldstr name) rfl (by percent_rfl)
@@ -100,8 +104,10 @@ theorem initializedPercentAtBudget (budget : Option Nat) (name message : String)
     (load 4 _ message _ (loadWithBudget budget _ final _ messageLoad))]
   by_cases short : budget.getD 128 < 128
   · rw [ite_eq_left short]
-    have firstArg := checkedLiteralArgument (atBudget budget final).enterActivation activation name _ (loadWithBudget budget _ final _ nameLoad)
-    have secondArg := checkedLiteralArgument (atBudget budget final).enterActivation activation message _
+    have firstArg := checkedLiteralArgument (atBudget budget final).enterActivation activation
+      name _ (loadWithBudget budget _ final _ nameLoad)
+    have secondArg := checkedLiteralArgument (atBudget budget final).enterActivation activation
+      message _
       (loadWithBudget budget _ final _ messageLoad)
     apply run_fault (body := caller name message) (op := .newobj Source.member.method)
       (unprotected := by percent_rfl) rfl (by percent_rfl)
@@ -235,7 +241,8 @@ theorem decodedPercent :
 #print axioms decodedPercent
 
 
-/-- Before any loader action, the admitted branch preserves the contents of every caller allocation. At the first
+/-- Before any loader action, the admitted branch preserves the contents of every caller
+allocation. At the first
 string load, the unprepared exceptional branch is inconclusive for CLR contracts. -/
 theorem unpreparedPercent :
     ∃ entry constructors, checkedCaller = some entry ∧ coreMethods = some constructors ∧

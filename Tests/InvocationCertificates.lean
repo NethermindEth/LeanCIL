@@ -96,7 +96,8 @@ def echoContract : MethodContract CIL.W64 CIL.W64 where
 /-- `Echo` meets its contract, stepped through the checked interpreter. -/
 theorem echo_holds : echoContract.Holds program echoMethod := by
   rintro v memory -
-  refine MethodContract.Holds.intro memory.enterActivation v ?_ (Confined.enterActivation _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation v ?_
+    (Confined.enterActivation _ memory) rfl
   cil_checked_steps []
 
 /-- The precondition supplies the entry premises, so the proved contract is certified. -/
@@ -148,7 +149,8 @@ def echoAnywhere : MethodContract CIL.W64 CIL.W64 :=
 /-- `Echo` meets its contract from any memory. -/
 theorem echo_anywhere : echoAnywhere.Holds program echoMethod := by
   rintro v memory -
-  refine MethodContract.Holds.intro memory.enterActivation v ?_ (Confined.enterActivation _ memory) rfl
+  refine MethodContract.Holds.intro memory.enterActivation v ?_
+    (Confined.enterActivation _ memory) rfl
   cil_checked_steps []
 
 /-- Names the frame `Echo(v)` enters from `memory` and a fuel at which that frame's run
@@ -165,7 +167,8 @@ def EchoVisitsLive (memory : Memory) (v : CIL.W64) : Prop :=
 
 /-- `Relay` returns its argument, and every state of its call to `Echo` is live. -/
 def relayContract : MethodContract CIL.W64 CIL.W64 :=
-  { echoContract with post := fun v initial _ out => out = v ∧ EchoVisitsLive initial.enterActivation v }
+  { echoContract with
+    post := fun v initial _ out => out = v ∧ EchoVisitsLive initial.enterActivation v }
 
 -- Hygiene would rename the `rfl` pattern into a binder instead of a substitution.
 set_option hygiene false in

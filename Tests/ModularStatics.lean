@@ -81,7 +81,8 @@ private theorem libBody_reads (memory : Safety.Memory) (formed : memory.WellForm
   have enteredFormed := entry.wellFormed formed
   have enteredWorld := entry.staticWorld _ formed world
   obtain ⟨result, reference, resolved, _, valid⟩ :=
-    staticReference_valid_result libField [libField] memory.enterActivation enteredFormed enteredWorld (by simp)
+    staticReference_valid_result libField [libField] memory.enterActivation enteredFormed
+      enteredWorld (by simp)
       (by simp [libField])
   have loaded : read result reference 8 1 = .ok (numberBytes (17#64).toNat 8) := by
     obtain ⟨bytes, readable, same⟩ := valid.2.choose_spec.2.2.2.2.2
@@ -107,7 +108,8 @@ private theorem libBody_reads (memory : Safety.Memory) (formed : memory.WellForm
   apply WP.step rfl rfl second
   apply WP.returned rfl rfl returned rfl
   exact ⟨rfl,
-    (Confined.enterActivation _ memory).trans (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
+    (Confined.enterActivation _ memory).trans
+      (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
       (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next),
     staticReference_preserves_wellFormed _ _ _ _ enteredFormed resolved,
     staticReference_preserves_static_world _ _ _ _ _ enteredFormed enteredWorld (by simp) resolved⟩

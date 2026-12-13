@@ -27,12 +27,14 @@ def addTwoContract : MethodContract W64 W64 where
   results value := [.scalar (.i64 value)]
   pre _ _ := True
   footprint _ := []
-  post x initial final value := value = x + 2 ∧ final = initial.enterActivation.enterActivation.enterActivation
+  post x initial final value :=
+    value = x + 2 ∧ final = initial.enterActivation.enterActivation.enterActivation
 
 /-- `AddTwo` meets its contract in the extraction, stepping both calls. -/
 theorem addTwo_holds : addTwoContract.Holds Extracted.program addTwo := by
   rintro x memory -
-  refine MethodContract.Holds.intro memory.enterActivation.enterActivation.enterActivation (x + 1 + 1) ?_
+  refine MethodContract.Holds.intro memory.enterActivation.enterActivation.enterActivation
+    (x + 1 + 1) ?_
     ((Confined.enterActivation _ _).trans ((Confined.enterActivation _ _).trans
       (Confined.enterActivation _ _))) ⟨by bv_omega, rfl⟩
   cil_checked_steps

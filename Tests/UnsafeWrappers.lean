@@ -75,8 +75,9 @@ theorem add_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvir
     (by
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
-        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation, viewOperandCount,
-        viewOperands, spanFieldOperandCount, spanFieldOperands, add_enterActivation, operation] <;> rfl)]
+        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation,
+        viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,
+        add_enterActivation, operation] <;> rfl)]
   rw [run_return (body := addMethod method profile declared environment) rfl rfl
     (by simp [step, returnFrom, observerCount, unspecifiedOperands, addMethod, result,
       CIL.Method.returnNarrow, returnedType, CIL.Extraction.declaredNarrow,
@@ -119,8 +120,9 @@ theorem add_error {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEn
     (by
       rw [step_call_model (link := rfl) (found := found) (direct := rfl)]
       simp [modelStep_memory, CIL.MemoryOp.argumentCount, unspecifiedOperands,
-        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation, viewOperandCount,
-        viewOperands, spanFieldOperandCount, spanFieldOperands, add_enterActivation, operation] <;> rfl)]
+        Value.hasUnspecified, specified, staticInstruction, add_enterActivation, operation,
+        viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,
+        add_enterActivation, operation] <;> rfl)]
   rfl
 
 /-- A partial vector is rejected before the integer-offset adapter runs. -/
@@ -159,7 +161,8 @@ theorem size_ok {declared : CIL.DeclaredSignature} {environment : CIL.LayoutEnvi
   have narrow : body.returnNarrow = none := by
     simp only [body, sizeMethod, CIL.Method.returnNarrow, returnedType]
     rfl
-  have returns : step body .ret 1 [] frame values memory.enterActivation = .ok (.returned values memory.enterActivation) := by
+  have returns : step body .ret 1 [] frame values memory.enterActivation =
+      .ok (.returned values memory.enterActivation) := by
     change returnFrom body.returnNarrow true values memory.enterActivation = _
     rw [narrow]
     rfl

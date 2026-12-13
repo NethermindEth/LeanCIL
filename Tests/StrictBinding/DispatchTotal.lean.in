@@ -34,7 +34,8 @@ def contract : MethodContract Bool W32 where
 
 /-- Both receiver types preserve caller memory across all three virtual calls. -/
 theorem holds (ran : ∀ shape, invoke Extracted.program 50 0 (contract.args shape) (caller shape) =
-    .ok (returnedMemory (caller shape), contract.results 12)) : contract.Holds Extracted.program 0 := by
+    .ok (returnedMemory (caller shape), contract.results 12)) :
+    contract.Holds Extracted.program 0 := by
   rintro shape _ rfl
   exact MethodContract.Holds.intro (c := contract) _ _ ⟨50, ran shape⟩
     (by repeat' first | exact Confined.refl _ _ | apply (Confined.enterActivation [] _).trans)
@@ -43,7 +44,8 @@ theorem holds (ran : ∀ shape, invoke Extracted.program 50 0 (contract.args sha
 
 /-- Returning five faces for the cube produces an ordinary return of eleven. -/
 theorem refuted (ran : invoke Extracted.program 50 0 (contract.args true) (caller true) =
-    .ok (returnedMemory (caller true), [.scalar (.i32 11)])) : contract.Refuted Extracted.program 0 := by
+    .ok (returnedMemory (caller true), [.scalar (.i32 11)])) :
+    contract.Refuted Extracted.program 0 := by
   apply MethodContract.Refuted.of_return (c := contract) (input := true) rfl ran
   rintro ⟨_, value, encoded, _, rfl⟩
   revert encoded

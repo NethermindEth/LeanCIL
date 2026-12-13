@@ -50,7 +50,8 @@ theorem helper_holds {program : CIL.Program} {callee : Nat}
   have readback := write_readback _ _ _ _ _ written
   cil_contract_steps [found, formed, step_store256_of_write written,
     CIL.Vector.intrinsic_add256]
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.write written (by simp [numberBytes_length])), (), rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.write written (by simp [numberBytes_length])), (), rfl,
     by simpa only [contract, numberBytes_length] using readback⟩
 #print axioms helper_holds
 

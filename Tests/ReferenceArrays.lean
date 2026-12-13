@@ -200,7 +200,8 @@ theorem stepped_allocation (memory : CIL.Safety.Memory) (formed : memory.WellFor
     ∃ fuel, invoke [allocating] fuel 0 [] memory =
       .ok (objectMemory memory.enterActivation (referenceArrayType node) (objectFieldSlot * 2),
         [.object (.address ⟨memory.enterActivation.nextIdentity, 0⟩)]) := by
-  have allocated := newReferenceArray_ok (memory.enterActivation_setup.wellFormed formed) node (value := .i32 2) (length := 2)
+  have allocated := newReferenceArray_ok (memory.enterActivation_setup.wellFormed formed) node
+    (value := .i32 2) (length := 2)
     (Or.inl rfl) (by decide) (by decide) budget
   simp only [node]
   cil_checked_steps [allocated, node, objectMemory_formObject]

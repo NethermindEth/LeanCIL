@@ -61,7 +61,8 @@ theorem expected_allocations :
         .ok (5, [.scalar (.i64 7)]) := rfl
 #print axioms expected_allocations
 
-/-- The independently specified actual body reserves the same two frame identities and three local homes. -/
+/-- The independently specified actual body reserves the same two frame identities and three
+    local homes. -/
 theorem actual_allocations :
     (Safety.invoke [actual, child] 10 0 [] empty).map
       (fun result => (result.1.nextIdentity, result.2)) =
