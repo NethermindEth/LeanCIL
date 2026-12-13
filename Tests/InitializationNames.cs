@@ -12,9 +12,10 @@ Home lib = new("Lib, Version=1.0.0.0", "Lib", false, ["Lib.Limits"]);
 Bound("App.Seeded", [app, lib], "App, Version=1.0.0.0", "App.Seeded");
 Bound("Lib.Limits, Lib", [app, lib], "Lib, Version=1.0.0.0", "Lib.Limits");
 
-// Two pinned assemblies with one simple name would each match the qualified name.
-Rejected("same simple name", "Lib.Limits, Lib",
-    [app, lib, new("Lib, Version=2.0.0.0", "Lib", false, ["Lib.Limits"])], "more than one pinned assembly");
+// Two pinned assemblies with one simple name would each match the qualified name; the full identity tells them apart.
+Home libTwo = new("Lib, Version=2.0.0.0", "Lib", false, ["Lib.Limits"]);
+Rejected("same simple name", "Lib.Limits, Lib", [app, lib, libTwo], "more than one pinned assembly");
+Bound("Lib.Limits, Lib, Version=2.0.0.0", [app, lib, libTwo], "Lib, Version=2.0.0.0", "Lib.Limits");
 // A selected type spelled like a qualified name must not stand in for the reference's type.
 Rejected("selected name with separator", "Lib.Limits, Lib",
     [new("App, Version=1.0.0.0", "App", true, ["Lib.Limits, Lib"]), lib], "whose name holds");

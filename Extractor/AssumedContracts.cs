@@ -90,8 +90,7 @@ internal sealed class AssumedContracts
             {
                 try { matches.Add((MethodSelector.Resolve(pin.Module, entry.method), pin)); }
                 // Another pinned assembly may define the method; an ambiguous selector still fails.
-                catch (InvalidDataException error) when (assemblies.Count > 1 &&
-                    error.Message.StartsWith("No method matches", StringComparison.Ordinal)) { }
+                catch (InvalidDataException error) when (assemblies.Count > 1 && MethodSelector.NoMatch(error)) { }
             }
             if (matches.Count != 1)
                 throw new InvalidDataException((matches.Count == 0 ? "No" : "More than one") +

@@ -5,6 +5,11 @@ namespace Nethermind.LeanCIL;
 
 internal static class MethodSelector
 {
+    const string NoMatchKey = "Nethermind.LeanCIL.NoMethodMatch";
+
+    /// <summary>Whether <paramref name="error"/> reports that no method of the module matches the selector.</summary>
+    internal static bool NoMatch(Exception error) => error.Data[NoMatchKey] is true;
+
     static readonly Dictionary<string, string> Aliases = new(StringComparer.Ordinal)
     {
         ["bool"] = "System.Boolean", ["byte"] = "System.Byte", ["sbyte"] = "System.SByte",
@@ -80,7 +85,8 @@ internal static class MethodSelector
         return matches.Length switch
         {
             1 => matches[0],
-            0 => throw Rejections.Tag(Rejection.Selector, new InvalidDataException($"No method matches selector '{selector}'")),
+            0 => throw Rejections.Tag(Rejection.Selector,
+                new InvalidDataException($"No method matches selector '{selector}'") { Data = { [NoMatchKey] = true } }),
             _ => throw Rejections.Tag(Rejection.Selector, new InvalidDataException($"Ambiguous method selector '{selector}'. Candidates:\n" +
                 string.Join("\n", matches.Select(method => "  " + method.FullName).Order(StringComparer.Ordinal))))
         };

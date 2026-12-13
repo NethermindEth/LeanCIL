@@ -554,9 +554,12 @@ internal static class MetadataValidation
 
     /// <summary>The selected module and every pinned module, each with its types that have a static constructor.</summary>
     internal static InitializationNames.Home[] InitializationHomes(ModuleDefinition selected) =>
-        [.. (PinnedAssemblies.Active?.Modules ?? []).Prepend(selected).Distinct().Select(home => new InitializationNames.Home(
+        [.. InitializationModules(selected).Select(home => new InitializationNames.Home(
             home.Assembly.Name.FullName, home.Assembly.Name.Name, home == selected,
             [.. home.GetTypes().Where(t => t.Methods.Any(m => m.IsConstructor && m.IsStatic)).Select(t => t.FullName)]))];
+
+    static IEnumerable<ModuleDefinition> InitializationModules(ModuleDefinition selected) =>
+        (PinnedAssemblies.Active?.Modules ?? []).Prepend(selected).Distinct();
 
     // A qualified name holds a space, so the suggested command line quotes it.
     static string InitializationArgument(string name) => name.Contains(' ') ? $"\"{name}\"" : name;
@@ -571,10 +574,16 @@ internal static class MetadataValidation
     {
         profile.Validate();
         initializedTypes ??= [];
+        HashSet<TypeDefinition> initialized = [];
         if (initializedTypes.Count > 0)
         {
             InitializationNames.Home[] homes = InitializationHomes(module);
-            foreach (var name in initializedTypes) _ = InitializationNames.Resolve(name, homes);
+            foreach (var name in initializedTypes)
+            {
+                var target = InitializationNames.Resolve(name, homes);
+                initialized.Add(InitializationModules(module)
+                    .Single(home => home.Assembly.Name.FullName == target.Identity).GetType(target.TypeName));
+            }
         }
         string? Attribute(string name) => module.Assembly.CustomAttributes
             .SingleOrDefault(a => a.AttributeType.FullName == name)?.ConstructorArguments.Single().Value as string;
@@ -721,7 +730,7 @@ internal static class MetadataValidation
             bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
             // A static constructor is already reported as itself, not again through its owner.
             Reject(() => !initialised && !(method.IsConstructor && method.IsStatic) &&
-                    !initializedTypes.Contains(owner, StringComparer.Ordinal),
+                    !initialized.Contains(method.DeclaringType),
                 $"Unsupported static initialisation: {owner} has a static constructor\n" +
                 "  It is never extracted. If every caller runs it first, pass " +
                 $"--assume-initialized {InitializationArgument(owner)}; " +
@@ -891,7 +900,7 @@ internal static class MetadataValidation
                 {
                     FieldDefinition field = StaticValues.Field(loaded, module, profile.Architecture);
                     string initialization = InitializationName(field.DeclaringType.FullName, field.Module, selected);
-                    if (!initializedTypes.Contains(initialization, StringComparer.Ordinal))
+                    if (!initialized.Contains(field.DeclaringType))
                         throw new InvalidDataException($"Unsupported static field load: {loaded.FullName}\n  " +
                             $"Loading it requires --assume-initialized {InitializationArgument(initialization)}.");
                     value = staticValues.Resolve(loaded, profile.Architecture);

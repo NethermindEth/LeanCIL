@@ -167,16 +167,21 @@ internal static class ManagedConstructorPackage
     /// <summary>
     /// The sites bound across a multi-method extraction, or null when it binds none. Every bound caller carries the
     /// dependency slices of one overload, so sites of a second overload keep their fold, as do all sites of a method
-    /// whose metadata also names a type of a second overload.
+    /// whose metadata also names a type of a second overload. A base <c>Exception(string)</c> call has no fold, so its
+    /// overload is the one bound whenever a method makes one, whatever the method order.
     /// </summary>
     internal static Package? Bind(MethodDefinition[] methods, FeatureProfile profile, int imports)
     {
         if (imports != 0 || Site(methods, profile, imports) is not null) return null;
-        var first = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
-            .Where(entry => entry.Sites.Count != 0)
-            .Select(entry => (entry.Method, Site: entry.Method.Body.Instructions.First(entry.Sites.Contains)))
-            .FirstOrDefault();
-        if (first.Method is null) return null;
+        var bound = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
+            .Where(entry => entry.Sites.Count != 0).ToArray();
+        if (bound.Length == 0) return null;
+        var first = bound.SelectMany(entry => entry.Method.Body.Instructions
+                .Where(site => entry.Sites.Contains(site) && BaseMessageCall(entry.Method, site))
+                .Select(site => (entry.Method, Site: site)))
+            .Concat(bound.Select(entry =>
+                (entry.Method, Site: entry.Method.Body.Instructions.First(entry.Sites.Contains))))
+            .First();
         var overload = OverloadOf(first.Method, first.Site)!.Value;
         // Rechecked for the selected overload alone, whose slices define no other overload's types.
         var sites = methods.Select(method => (Method: method, Sites: Sites(method, profile, overload)))
@@ -233,7 +238,7 @@ internal static class ManagedConstructorPackage
         ctor is not GenericInstanceMethod && ctor.DeclaringType.MetadataToken == parent.MetadataToken &&
         ctor.DeclaringType.Module == parent.Module && ctor.ReturnType.MetadataType == MetadataType.Void &&
         ctor.Parameters is [{ ParameterType: { MetadataType: MetadataType.String } message }] &&
-        LayoutEvidence.Scope(message) == TypeTests.RuntimeScope;
+        RuntimeModels.ExactScope(message, PlatformAssemblies.SystemRuntime);
 
     static Overload? OverloadOf(MethodReference ctor)
     {
