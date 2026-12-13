@@ -22,5 +22,549 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "CallsSummary/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 17379295,
+    "to": 18302986,
+    "reason": "The summary proof carries the caller's frame across the fresh activation Increment's entry issues before storing its result."
+  },
+  {
+    "group": "CallsSummary/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 4856929,
+    "to": 5495440,
+    "reason": "The summary proof carries the caller's frame across the fresh activation Increment's entry issues before storing its result."
+  },
+  {
+    "group": "RepeatedSummary/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 202336,
+    "to": 214880,
+    "reason": "Each of the three frame entries now issues an activation, so the stepped and summary proofs carry Memory.enterActivation through every step equation."
+  },
+  {
+    "group": "SummaryCalls/Mutate16/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 189468359,
+    "to": 203682276,
+    "reason": "Each of the 16 stepped calls now enters a fresh activation, so the proof restates the callee's access and read in the memory that entry issues and chains MemoryBelow through it."
+  },
+  {
+    "group": "SummaryCalls/Mutate16/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 3722952,
+    "to": 5386632,
+    "reason": "Each of the 16 stepped calls now enters a fresh activation, so the proof restates the callee's access and read in the memory that entry issues and chains MemoryBelow through it."
+  },
+  {
+    "group": "SummaryCalls/Mutate16/Proof",
+    "name": "#print correctness_stepped",
+    "measure": "heartbeats",
+    "from": 239807,
+    "to": 398440,
+    "reason": "Each of the 16 stepped calls now enters a fresh activation, so the proof restates the callee's access and read in the memory that entry issues and chains MemoryBelow through it."
+  },
+  {
+    "group": "SummaryCalls/Mutate16/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 46551987,
+    "to": 49864451,
+    "reason": "Each of the 16 calls through Mutate's decoded summary now enters a frame that issues a fresh activation, and the summary's post is carried through Memory.enterActivation."
+  },
+  {
+    "group": "SummaryCalls/Mutate16/Proof",
+    "name": "ExampleProof.correctness_stepped",
+    "measure": "heartbeats",
+    "from": 139034208,
+    "to": 149667776,
+    "reason": "Each of the 16 stepped calls now enters a fresh activation, so the proof restates the callee's access and read in the memory that entry issues and chains MemoryBelow through it."
+  },
+  {
+    "group": "SummaryCalls/Mutate4/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 1134080,
+    "to": 1436688,
+    "reason": "Each of the 4 stepped calls now enters a fresh activation, so the proof restates the callee's access and read in the memory that entry issues and chains MemoryBelow through it."
+  },
+  {
+    "group": "SummaryCalls/Mutate4/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 9520278,
+    "to": 10195245,
+    "reason": "Each of the 4 calls through Mutate's decoded summary now enters a frame that issues a fresh activation, and the summary's post is carried through Memory.enterActivation."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "Tests.AggregateMemorySteps.null_load_width",
+    "measure": "heartbeats",
+    "from": 13507842,
+    "to": 14326776,
+    "reason": "ldobj now passes its operand through spanFieldOperands, so each failed definitional match of the step body unfolds a longer term."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "Tests.AggregateMemorySteps.readonly_load",
+    "measure": "heartbeats",
+    "from": 1592301,
+    "to": 1675762,
+    "reason": "ldobj now passes its operand through spanFieldOperands, so each failed definitional match of the step body unfolds a longer term."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "Tests.AggregateMemorySteps.readonly_unknown_load",
+    "measure": "heartbeats",
+    "from": 1620951,
+    "to": 1703597,
+    "reason": "ldobj now passes its operand through spanFieldOperands, so each failed definitional match of the step body unfolds a longer term."
+  },
+  {
+    "group": "Tests.AllocationRenaming",
+    "name": "Tests.AllocationRenaming.caller_formed",
+    "measure": "heartbeats",
+    "from": 244512,
+    "to": 316070,
+    "reason": "Memory.WellFormed gained frameLabels, which the proof discharges by case analysis on the fixture's allocation."
+  },
+  {
+    "group": "Tests.CallingFields",
+    "name": "Tests.CallingFields.forwards_view_result",
+    "measure": "heartbeats",
+    "from": 835582,
+    "to": 941498,
+    "reason": "Forwarding now takes premises that the wrapper's frame entry keeps ValidCall and the post across a fresh activation, which the proof discharges with read_enterActivation."
+  },
+  {
+    "group": "Tests.ConstructContract",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 1891888,
+    "to": 1997160,
+    "reason": "Each constructor contract proof now transports well-formedness, access and reads into the memory its frame entry issues."
+  },
+  {
+    "group": "Tests.ContractDischarge",
+    "name": "Tests.ContractDischarge.caller_aggregate_32_load_discharged_after_entry",
+    "measure": "heartbeats",
+    "from": 4370229,
+    "to": 4592263,
+    "reason": "Frame entry now issues a fresh activation and ldobj passes its operand through spanFieldOperands, lengthening the entered load the walk steps."
+  },
+  {
+    "group": "Tests.CoreHeaderPointer",
+    "name": "Tests.CoreHeaderPointer.headerDisplacement",
+    "measure": "heartbeats",
+    "from": 1008097,
+    "to": 1063654,
+    "reason": "The proof states each step at the memory frame entry issues, and the subtraction step relates that memory to the caller's by unfolding Memory.enterActivation."
+  },
+  {
+    "group": "Tests.ExtractionParameters",
+    "name": "Tests.ExtractionParameters.storageKind_span",
+    "measure": "heartbeats",
+    "from": 4071984,
+    "to": 4411361,
+    "reason": "storageKind now gives an aggregate field a struct-with-spans kind when its layout holds span fields, so the proof splits on that choice for each aggregate storage case."
+  },
+  {
+    "group": "Tests.OperationFactAdapters",
+    "name": "Tests.OperationFactAdapters.quantified_readonly_snapshot",
+    "measure": "heartbeats",
+    "from": 1569118,
+    "to": 1650289,
+    "reason": "ldobj now passes its operand through spanFieldOperands, so each failed definitional match of the step body unfolds a longer term."
+  },
+  {
+    "group": "Tests.ReferenceTests",
+    "name": "Tests.ReferenceTests.reference_add_byte_offsets",
+    "measure": "heartbeats",
+    "from": 1927633,
+    "to": 2035234,
+    "reason": "Memory instructions now dispatch span-field operands, so the simp proof unfolds spanFieldOperandCount and spanFieldOperands for each of the four operand orders."
+  },
+  {
+    "group": "Tests.SpanHomes",
+    "name": "Tests.SpanHomes.shifted_home_renamed",
+    "measure": "heartbeats",
+    "from": 2037601,
+    "to": 2145261,
+    "reason": "Memory.WellFormed gained frameLabels, which the proof discharges by case analysis on the fixture's allocation."
+  },
+  {
+    "group": "Tests.ValidCallTransport",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 204064,
+    "to": 217888,
+    "reason": "Memory.WellFormed gained frameLabels, which the proof discharges by case analysis on the fixture's allocation."
+  },
+  {
+    "group": "Tests.ValidCallTransport",
+    "name": "Tests.ValidCallTransport.formed_of_view",
+    "measure": "heartbeats",
+    "from": 266632,
+    "to": 343770,
+    "reason": "Memory.WellFormed gained frameLabels, which the proof discharges by case analysis on the fixture's allocation."
+  },
+  {
+    "group": "Loops/SpanAllZero/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 724920,
+    "to": 775352,
+    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+  },
+  {
+    "group": "Loops/SpanDrain/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 613568,
+    "to": 664536,
+    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+  },
+  {
+    "group": "Loops/SpanSum/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 908584,
+    "to": 958584,
+    "reason": "The loop proof now steps at the memory frame entry issues and each Slice call checks its receiver's width and mode, which enlarges the stored step proofs."
+  },
+  {
+    "group": "WordArrayOutlines/CountAfterDeposit/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 6323026,
+    "to": 6726543,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/CountAfterDeposit/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 346576,
+    "to": 372288,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/CountAfterDeposit/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 3534243,
+    "to": 3765289,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/CountAfterDeposit/Proof",
+    "name": "ExampleProof.deposit_holds",
+    "measure": "heartbeats",
+    "from": 2548139,
+    "to": 2718631,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/ReadAfterEcho/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 5502673,
+    "to": 5892306,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/ReadAfterEcho/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 341744,
+    "to": 364528,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/ReadAfterEcho/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 3278226,
+    "to": 3525139,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordArrayOutlines/ReadAfterEcho/Proof",
+    "name": "ExampleProof.recordIndex_holds",
+    "measure": "heartbeats",
+    "from": 1970276,
+    "to": 2111136,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "StructOutlines/ReadSum/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 2900175,
+    "to": 3049736,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "StructOutlines/ReadSum/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 2830379,
+    "to": 2979049,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordReaderOutlines/Read/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 12304034,
+    "to": 12927113,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordReaderOutlines/Read/Proof",
+    "name": "ExampleProof.advance_holds",
+    "measure": "heartbeats",
+    "from": 2606530,
+    "to": 2783200,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordReaderOutlines/SkipAndPeek/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 11769573,
+    "to": 12386758,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "WordReaderOutlines/SkipAndPeek/Proof",
+    "name": "ExampleProof.advance_holds",
+    "measure": "heartbeats",
+    "from": 2606530,
+    "to": 2783200,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayCovariance/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 1757564,
+    "to": 2029663,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayCovariance/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 169680,
+    "to": 181696,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayCovariance/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 1681830,
+    "to": 1953348,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 1602512,
+    "to": 1875644,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 134336,
+    "to": 153944,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/ArrayElement/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 1538530,
+    "to": 1810095,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/CopyTag/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 1968087,
+    "to": 2393218,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/CopyTag/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 153488,
+    "to": 175880,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/CopyTag/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 1906263,
+    "to": 2330293,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/Deposit/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 2514211,
+    "to": 2705111,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/Deposit/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 166184,
+    "to": 179208,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/Deposit/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 2437276,
+    "to": 2627523,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/DepositBoth/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 6724487,
+    "to": 7330489,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/DepositBoth/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 336064,
+    "to": 370664,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/DepositBoth/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 3909853,
+    "to": 4341809,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/DepositBoth/Extraction/Proof",
+    "name": "ExampleProof.deposit_holds",
+    "measure": "heartbeats",
+    "from": 2547352,
+    "to": 2718866,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 1862695,
+    "to": 2499596,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 138992,
+    "to": 153376,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SampleCount/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 1814013,
+    "to": 2449501,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/SpanFill/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 815760,
+    "to": 864896,
+    "reason": "The loop proof's step equations now carry the memory frame entry issues, which enlarges the stored proof terms."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/TileRelane/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 1657423,
+    "to": 2042091,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/TileRelane/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 146584,
+    "to": 158712,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/TileRelane/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 1590101,
+    "to": 1974169,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/WordByte/Extraction/Proof",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 5259979,
+    "to": 5871359,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/WordByte/Extraction/Proof",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 301280,
+    "to": 328464,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/WordByte/Extraction/Proof",
+    "name": "ExampleProof.correctness",
+    "measure": "heartbeats",
+    "from": 3955464,
+    "to": 4416443,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
+  },
+  {
+    "group": "ProofOutlines/core/Outlines/WordByte/Extraction/Proof",
+    "name": "ExampleProof.get_Bits_holds",
+    "measure": "heartbeats",
+    "from": 1132415,
+    "to": 1279970,
+    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   }
 ]
