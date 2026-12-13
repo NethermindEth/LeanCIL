@@ -712,8 +712,14 @@ nested field of its type are unsupported, which refuses `ldobj`, `stobj`, `inito
 `sizeof` and nested `ldfld`/`stfld`/`ldflda`; the layout uses refuse a construction that pushes
 one and a local the method loads or stores whole. No struct holding a span field is homed as a
 parameter by value or stored with `stobj`; `Unsafe.As` and `Unsafe.AsRef` refuse it, and
-`IsReferenceOrContainsReferences` is not answered `false` for it. The model's byte offsets inside
-such a struct are internal: no admitted operation reads its slot bytes as data.
+`IsReferenceOrContainsReferences` is not answered `false` for it.
+
+The holder's home does not reserve the slot's bytes: a byte write through an address derived
+from the holder changes those bytes but not the kept reference, so a later `ldfld` returns the
+stored view where the CLR would use the overwritten pointer. `stfld` checks only that the view is
+live, not that its buffer outlives the field; a view of a callee's buffer stored in a caller's
+field faults at the caller's next `ldfld`. Reserving the slot and checking the buffer's lifetime
+at the store remain open.
 
 The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
 Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.

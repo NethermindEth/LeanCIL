@@ -746,6 +746,155 @@ where
           return ← go typedProof unfolded (fuel - 1)
     return #[]
 
+/-- Universal quantification over an empty list holds vacuously. -/
+theorem forall_mem_nil {α : Type _} {p : α → Prop} : ∀ x ∈ ([] : List α), p x :=
+  fun _ h => nomatch h
+
+/-- Universal quantification over a cons list splits into head and tail obligations. -/
+theorem forall_mem_cons {α : Type _} {p : α → Prop} {a : α} {l : List α}
+    (head : p a) (tail : ∀ x ∈ l, p x) : ∀ x ∈ a :: l, p x := by
+  intro x member
+  rcases List.mem_cons.mp member with rfl | rest
+  · exact head
+  · exact tail x rest
+
+#print axioms forall_mem_nil
+#print axioms forall_mem_cons
+
+open Lean Meta in
+/-- Peel explicit cons cells from a list expression, unfolding consumer list `def`s, `++`,
+    `List.map`, and `MethodContract.footprint` up to a small depth. Returns
+    `(prefixElements, tail?)` where `tail?` is `none` for a closed concrete list. -/
+partial def peelListPrefix (e : Expr) (fuel : Nat := 16) :
+    MetaM (Array Expr × Option Expr) := do
+  let mut cur := e.consumeMData
+  let mut acc : Array Expr := #[]
+  while true do
+    if cur.isAppOf ``List.nil then return (acc, none)
+    if let some #[_, hd, tl] := argumentsOf? cur ``List.cons 3 then
+      acc := acc.push hd
+      cur := tl.consumeMData
+    else break
+  if fuel == 0 then return (acc, some cur)
+  let curR := (← withTransparency .reducible (whnf cur)).consumeMData
+  if curR.isAppOf ``List.nil then return (acc, none)
+  if let some #[_, hd, tl] := argumentsOf? curR ``List.cons 3 then
+    let (rest, tail?) ← peelListPrefix tl (fuel - 1)
+    return (acc.push hd ++ rest, tail?)
+  if let some #[_, _, _, _, xs, ys] := argumentsOf? curR ``HAppend.hAppend 6 then
+    let (p1, t1?) ← peelListPrefix xs (fuel - 1)
+    if t1?.isNone then
+      let (p2, t2?) ← peelListPrefix ys (fuel - 1)
+      return (acc ++ p1 ++ p2, t2?)
+    return (acc, some curR)
+  if let some #[_, xs, ys] := argumentsOf? curR ``List.append 3 then
+    let (p1, t1?) ← peelListPrefix xs (fuel - 1)
+    if t1?.isNone then
+      let (p2, t2?) ← peelListPrefix ys (fuel - 1)
+      return (acc ++ p1 ++ p2, t2?)
+    return (acc, some curR)
+  if let some #[_, _, f, xs] := argumentsOf? curR ``List.map 4 then
+    let (p1, t1?) ← peelListPrefix xs (fuel - 1)
+    if t1?.isNone then
+      return (acc ++ p1.map fun x => (mkApp f x).headBeta, none)
+    return (acc, some curR)
+  if let .const nm _ := curR.getAppFn then
+    if nm.getRoot != `CIL || nm == `CIL.Safety.MethodContract.footprint then
+      if let some u ← unfoldDefinition? curR then
+        let u := u.headBeta.consumeMData
+        if u != curR then
+          let (rest, tail?) ← peelListPrefix u (fuel - 1)
+          return (acc ++ rest, tail?)
+  return (acc, some curR)
+
+open Lean Meta in
+/-- Build a closed cons-list `Expr` of element type `elemTy` from `items` and optional `tail?`. -/
+def mkListExpr (elemTy : Expr) (items : Array Expr) (tail? : Option Expr := none) : Expr :=
+  let init := tail?.getD (mkApp (mkConst ``List.nil [Level.zero]) elemTy)
+  items.foldr (init := init) fun hd tl =>
+    mkApp3 (mkConst ``List.cons [Level.zero]) elemTy hd tl
+
+open Lean Meta in
+/-- Build a kernel proof of `elem ∈ listExpr` at position `pos` without tactic elaboration. -/
+partial def mkListMemProof (elemTy listExpr : Expr) (pos : Nat) : MetaM (Option Expr) := do
+  let (items, tail?) ← peelListPrefix listExpr
+  unless pos < items.size do return none
+  let mut curTail := mkListExpr elemTy (items.extract (pos + 1) items.size) tail?
+  let mut curProof ← mkAppOptM ``List.mem_cons_self
+    #[some elemTy, some items[pos]!, some curTail]
+  curTail := mkApp3 (mkConst ``List.cons [Level.zero]) elemTy items[pos]! curTail
+  for rev in [:pos] do
+    let i := pos - 1 - rev
+    curProof ← mkAppM ``List.mem_cons_of_mem #[items[i]!, curProof]
+    curTail := mkApp3 (mkConst ``List.cons [Level.zero]) elemTy items[i]! curTail
+  return some curProof
+
+open Lean Meta in
+/-- Build a kernel proof of `∀ x ∈ listExpr, pred x` from per-element witnesses (and optional
+    proof for an abstract tail), with zero tactic elaboration. -/
+def mkForallListMem (elemTy pred : Expr) (items witnesses : Array Expr)
+    (tail? : Option (Expr × Expr) := none) : MetaM Expr := do
+  let (initList, initProof) := match tail? with
+    | some (tExpr, tProof) => (tExpr, tProof)
+    | none =>
+      (mkApp (mkConst ``List.nil [Level.zero]) elemTy,
+        mkApp2 (mkConst ``CIL.Safety.forall_mem_nil [Level.zero]) elemTy pred)
+  let mut accList := initList
+  let mut accProof := initProof
+  for revIdx in [:items.size] do
+    let i := items.size - 1 - revIdx
+    let a := items[i]!
+    let w := witnesses[i]!
+    accProof := mkApp6 (mkConst ``CIL.Safety.forall_mem_cons [Level.zero])
+      elemTy pred a accList w accProof
+    accList := mkApp3 (mkConst ``List.cons [Level.zero]) elemTy a accList
+  return accProof
+
+open Lean Meta in
+/-- Unpack a `List.Pairwise` or `List.Nodup` hypothesis over a concrete list (up to 16 elements)
+    into pairwise `(proof, type)` relation facts without tactic elaboration. -/
+def unpackPairwiseExprs (proof dt : Expr) : MetaM (Array (Expr × Expr)) := do
+  let pairwiseArgs? : Option (Expr × Expr × Expr × Expr) :=
+    if let some #[elemTy, rel, xs] := argumentsOf? dt ``List.Pairwise 3 then
+      some (elemTy, rel, xs, proof)
+    else if let some #[elemTy, xs] := argumentsOf? dt ``List.Nodup 2 then
+      let neRel := Expr.lam `a elemTy
+        (Expr.lam `b elemTy
+          (mkApp3 (mkConst ``Ne [Level.succ Level.zero]) elemTy (mkBVar 1) (mkBVar 0))
+          .default) .default
+      let pwTy := mkApp3 (mkConst ``List.Pairwise [Level.zero]) elemTy neRel xs
+      some (elemTy, neRel, xs, mkApp2 (mkConst ``id [Level.zero]) pwTy proof)
+    else none
+  let some (elemTy, rel, xs, pwRoot) := pairwiseArgs? | return #[]
+  let (items, tail?) ← peelListPrefix xs
+  unless tail?.isNone && items.size ≥ 2 && items.size ≤ 16 do return #[]
+  let mut out : Array (Expr × Expr) := #[]
+  let mut curList := mkListExpr elemTy items none
+  let mut curItems := items
+  let pwTyInit := mkApp3 (mkConst ``List.Pairwise [Level.zero]) elemTy rel curList
+  let mut curPw := mkApp2 (mkConst ``id [Level.zero]) pwTyInit pwRoot
+  for _ in [:items.size - 1] do
+    let hd := curItems[0]!
+    let tlItems := curItems[1:].toArray
+    let tlList := mkListExpr elemTy tlItems none
+    try
+      let consPair ← mkAppM ``Iff.mp
+        #[← mkAppOptM ``List.pairwise_cons #[some elemTy, some rel, some hd, some tlList], curPw]
+      let allHd ← mkAppM ``And.left #[consPair]
+      let restPw ← mkAppM ``And.right #[consPair]
+      for j in [:tlItems.size] do
+        if let some memPrf ← mkListMemProof elemTy tlList j then
+          let y := tlItems[j]!
+          let rawPair := mkApp2 allHd y memPrf
+          let pairTy := (mkApp2 rel hd y).headBeta.consumeMData
+          let typedPair := mkApp2 (mkConst ``id [Level.zero]) pairTy rawPair
+          out := out.push (typedPair, pairTy)
+      curPw := restPw
+      curList := tlList
+      curItems := tlItems
+    catch _ => break
+  return out
+
 open Lean in
 /-- Registry of `@[cil_input_below]` transport lemmas indexed by the head constant of their
     left-hand side (`f ... after = f ... before` from `MemoryBelow watermark before after`), used

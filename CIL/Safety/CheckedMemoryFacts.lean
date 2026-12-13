@@ -82,6 +82,38 @@ theorem step_store512_of_write {memory after : Memory} {target : Reference} {bit
   rfl
 #print axioms step_store512_of_write
 
+/-- A checked eight-byte write advances unsigned `Math.BigMul` without assuming initialized
+    out-parameter contents. -/
+theorem step_model_bigMul64_of_write {memory after : Memory} {target : Reference}
+    {left right : CIL.W64}
+    (written : write memory target (numberBytes (left * right).toNat 8) 1 = .ok after) :
+    ∀ body pc frame rest,
+      modelStep (some (.memory (.bigMul64 false))) body pc frame
+        (.reference (.address target) :: .scalar (.i64 right) :: .scalar (.i64 left) :: rest)
+        memory =
+        .ok (.next (pc + 1)
+          (.scalar (.i64 (CIL.WideMultiply.high64 left right)) :: rest) frame after) := by
+  intro body pc frame rest
+  rw [step_memory_bigMul64_eq, storeValue_word64_of_write written]
+  rfl
+#print axioms step_model_bigMul64_of_write
+
+/-- A checked eight-byte write advances signed `Math.BigMul` without assuming initialized
+    out-parameter contents. -/
+theorem step_model_bigMul64_signed_of_write {memory after : Memory} {target : Reference}
+    {left right : CIL.W64}
+    (written : write memory target (numberBytes (left * right).toNat 8) 1 = .ok after) :
+    ∀ body pc frame rest,
+      modelStep (some (.memory (.bigMul64 true))) body pc frame
+        (.reference (.address target) :: .scalar (.i64 right) :: .scalar (.i64 left) :: rest)
+        memory =
+        .ok (.next (pc + 1)
+          (.scalar (.i64 (CIL.WideMultiply.signedHigh64 left right)) :: rest) frame after) := by
+  intro body pc frame rest
+  rw [step_memory_bigMul64_signed_eq, storeValue_word64_of_write written]
+  rfl
+#print axioms step_model_bigMul64_signed_of_write
+
 /-- `stind.i8` through an address whose eight-byte write succeeds steps to that write. The step
     holds in any method and frame. -/
 theorem step_stind_i8_of_write {memory after : Memory} {target : Reference} {word : CIL.W64}
