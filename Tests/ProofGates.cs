@@ -66,6 +66,14 @@ File.WriteAllText(Path.Combine(second, "Second.cs"), "public static class Method
     "ulong x, ulong y) { if (Switches.Subtract) return unchecked(x - y); return x; } }");
 File.WriteAllText(Path.Combine(second, "Switches.cs"),
     "public static class Switches { public const bool Subtract = true; }");
+// Defaults.cs declares an optional default, behind an attribute argument, whose implementation is in Reads.cs, so
+// Defaults.cs has no sequence point; Callers.cs omits the argument, so the default is copied into its IL.
+File.WriteAllText(Path.Combine(second, "Defaults.cs"), "using System.ComponentModel;\npublic static partial class " +
+    "Defaults { public static partial int Read([Description(\"n\")] int n = 3); }");
+File.WriteAllText(Path.Combine(second, "Reads.cs"),
+    "public static partial class Defaults { public static partial int Read(int n) => n; }");
+File.WriteAllText(Path.Combine(second, "Callers.cs"),
+    "public static class Callers { public static int Defaulted() => Defaults.Read(); }");
 // Spare.cs holds a method of the same assembly that no gate reaches, so changing it selects nothing.
 File.WriteAllText(Path.Combine(second, "Spare.cs"),
     "public static class Spare { public static ulong Unused(ulong x) => x; }");
@@ -450,6 +458,10 @@ var constantChanged = Gates(0, "--changed", Path.Combine(second, "Switches.cs"))
 Expect(constantChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
     constantChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
     "A changed constant did not select exactly the gates of the assembly beside its source");
+var defaultChanged = Gates(0, "--changed", Path.Combine(second, "Defaults.cs"));
+Expect(defaultChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
+    defaultChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
+    "A changed optional default declared apart from its implementation did not select the gates beside its source");
 var unbuilt = Path.Combine(directory, "Unbuilt", "Switches.cs");
 Directory.CreateDirectory(Path.GetDirectoryName(unbuilt)!);
 File.Copy(Path.Combine(second, "Switches.cs"), unbuilt);

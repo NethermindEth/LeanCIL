@@ -1329,7 +1329,11 @@ partial class Program
     }
 
     /// <summary>A constant or enum declaration, or a parameter with a default value outside a `for` header.</summary>
-    [GeneratedRegex(@"\b(?:const|enum)\b|(?<!\bfor\s*)\([^();]*[\w\]>?]\s+@?\w+\s*=(?![=>])")]
+    /// <remarks>
+    /// A parameter list may hold nested parentheses, as an attribute argument does, so the scan stops only at a
+    /// semicolon or brace. This can select extra gates.
+    /// </remarks>
+    [GeneratedRegex(@"\b(?:const|enum)\b|(?<!\bfor\s*)\([^;{}]*[\w\]>?]\s+@?\w+\s*=(?![=>])")]
     private static partial Regex InlinedConstantDeclaration { get; }
 
     /// <summary>The sources the portable PDB of the assembly at `path`, beside it or embedded, records.</summary>
