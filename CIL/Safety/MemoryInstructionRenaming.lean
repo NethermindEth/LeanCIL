@@ -105,6 +105,43 @@ private theorem Memory.Renamed.spanCopyInstructionResult {mapping : AllocationRe
   · repeat first | contradiction | cases observable | split at observable
 #print axioms Memory.Renamed.spanCopyInstructionResult
 
+/-- Comparisons read the same bytes through renamed views and push the same flag. -/
+private theorem Memory.Renamed.spanEqualInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (spanEqualInstruction width stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (spanEqualInstruction width stack source)
+      (spanEqualInstruction width (stack.map (indices.value mapping)) target) := by
+  unfold CIL.Safety.spanEqualInstruction at observable ⊢
+  split at observable
+  · rename_i rightView leftView rest
+    simp only [List.map_cons, LocalIndexMap.value]
+    dsimp only [AllocationRenaming.spanView]
+    simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+    obtain ⟨rightBound, leftBound, restBound⟩ := bounds
+    apply (related.checkedSpanValidate leftView leftBound).bindWithSuccess
+    intro first second leftStep same
+    subst second
+    apply (related.checkedSpanValidate rightView rightBound).bindWithSuccess
+    intro first second rightStep same
+    subst second
+    cases leftAddress : leftView.reference <;> cases rightAddress : rightView.reference
+    all_goals simp only [leftAddress, rightAddress, ManagedReference.Below] at leftBound rightBound
+    all_goals simp only [leftAddress, rightAddress, AllocationRenaming.managedReference]
+    all_goals repeat' first
+      | exact .ok ⟨related, rfl⟩
+      | exact .error _
+      | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
+         intro first second readStep same
+         subst second)
+      | (split <;> try simp only [*, Bind.bind, Except.bind])
+  · repeat first | contradiction | cases observable | split at observable
+#print axioms Memory.Renamed.spanEqualInstructionResult
+
 /-- Repeating snapshot bytes preserves allocation renaming and initialization masks. -/
 theorem Memory.Renamed.spanFillSnapshot {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -1375,6 +1412,7 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
       | with_reducible exact related.singleSpanInstructionResult _ _ _ bounds observable
       | with_reducible exact related.viewObservationInstructionResult _ _ bounds observable
       | with_reducible exact related.spanCopyInstructionResult _ _ _ bounds observable
+      | with_reducible exact related.spanEqualInstructionResult _ _ bounds observable
       | with_reducible exact related.spanFillInstructionResult _ _ _ bounds observable
       | with_reducible exact related.arrayFillInstructionResult formed _ _ _ bounds observable
       | with_reducible exact related.wideArithmeticInstructionResult _ _ bounds observable
