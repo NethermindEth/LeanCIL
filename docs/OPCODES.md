@@ -790,6 +790,10 @@ A validated byref-like aggregate without reference or byref fields is admitted; 
 spans, byref/pointer arguments and unsupported storage are rejected. What the query does and
 does not establish is in [runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
 
+`RuntimeHelpers.TryEnsureSufficientExecutionStack()` pushes the next caller-supplied answer,
+`1` or `0`, since the model has no stack depth. See
+[runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
+
 ## Implementation sources
 
 The implementation this inventory describes is:

@@ -630,6 +630,7 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     | exact StepContract.viewed (by assumption)
         (StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption)))
     | refine StepContract.of_effect (.memory (.ordinary (.unchanged _))) ?_
+    | refine StepContract.of_effect (.pool (.probe _ _ (by assumption))) ?_
   all_goals
     intro formed extended retained
     first

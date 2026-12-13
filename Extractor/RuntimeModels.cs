@@ -147,6 +147,18 @@ internal static class RuntimeModels
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
     /// <summary>
+    /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers
+    /// with the next outcome the caller supplies.
+    /// </summary>
+    internal static bool StackProbe(MethodReference reference) =>
+        reference is { Name: "TryEnsureSufficientExecutionStack", HasThis: false, ExplicitThis: false,
+            HasGenericParameters: false, Parameters.Count: 0 } &&
+        reference is not GenericInstanceMethod && reference.CallingConvention == MethodCallingConvention.Default &&
+        reference.ReturnType.MetadataType == MetadataType.Boolean &&
+        reference.DeclaringType is { FullName: "System.Runtime.CompilerServices.RuntimeHelpers" } owner &&
+        ExactScope(owner, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
@@ -169,6 +181,7 @@ internal static class RuntimeModels
         if (MarshalModels.CallModel(reference, profile.Architecture)) return true;
         if (BinaryModels.CallModel(reference, profile.Architecture)) return true;
         if (ObjectConstructor(reference)) return true;
+        if (StackProbe(reference)) return true;
         if (VectorModel(reference, profile))
         {
             ValidateSignature(reference, profile.Architecture);
