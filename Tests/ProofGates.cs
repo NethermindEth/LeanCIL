@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ContractSidecars.cs
 #:package Mono.Cecil
 
 extern alias IdentityExtractor;
@@ -729,51 +730,9 @@ const string GateInterface = "GateImportContract";
 var gateInterfaceSource = File.ReadAllText(At("Tests/ContractImports/ImportFixture.lean"));
 string importClosure;
 using (var interfaceVerification = new Program())
-{
-    var probe = Path.Combine(importRoot, "interface-probe");
-    Directory.CreateDirectory(probe);
-    File.WriteAllText(Path.Combine(probe, GateInterface + ".lean"), gateInterfaceSource);
-    var leanPath = probe + Path.PathSeparator +
-        interfaceVerification.SessionLeanPath(interfaceVerification.Library(Inputs(At("CIL.lean"))));
-    Run([interfaceVerification.LeanExecutable, "--root=" + probe, "-o",
-        Path.Combine(probe, GateInterface + ".olean"), Path.Combine(probe, GateInterface + ".lean")],
-        leanPath: leanPath);
-    var closureProbe = Path.Combine(probe, "Closure.lean");
-    File.WriteAllText(closureProbe, "import CIL.Interface.Closure\nimport " + GateInterface +
-        "\n#leancil_contract_closure ImportFixture.addOne\n");
-    var closureLine = Run([interfaceVerification.LeanExecutable, closureProbe], leanPath: leanPath).Split('\n')
-        .Single(line => line.Contains("\"canonical\"", StringComparison.Ordinal));
-    importClosure = ContentKey(JsonDocument.Parse(closureLine[closureLine.IndexOf('{')..]).RootElement
-        .GetProperty("canonical").GetString()!);
-}
-var importContract = JsonNode.Parse(File.ReadAllText(At("Tests/ContractImports/Lib.leancil.contracts")))!.AsObject();
-using (var libraryModule = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(importLibrary))))
-{
-    var frameworkSources = Directory.EnumerateFiles(At("CIL"), "*.lean", SearchOption.AllDirectories)
-        .Append(At("CIL.lean")).Append(At("lean-toolchain"));
-    importContract["frameworkKey"] = ContentKey(string.Join("\n", frameworkSources
-        .Select(path => (Name: Path.GetRelativePath(Root, path).Replace('\\', '/'), Path: path))
-        .OrderBy(item => item.Name, StringComparer.Ordinal).Select(item => item.Name + "=" + Sha(item.Path))));
-    var assemblyIdentity = libraryModule.Assembly.Name.FullName;
-    var exportIdentity = assemblyIdentity + "::System.UInt64 ImportFixture.Library::AddOne(System.UInt64)";
-    importContract["assemblyIdentity"] = assemblyIdentity;
-    importContract["mvid"] = libraryModule.Mvid.ToString();
-    importContract["implementationSha256"] = Sha(importLibrary);
-    importContract["interfaceModules"]![0]!["name"] = GateInterface;
-    importContract["interfaceModules"]![0]!["source"] = gateInterfaceSource;
-    foreach (var record in new[] { importContract["exports"]![0]!, importContract["certifications"]![0]! })
-    {
-        record["identity"] = exportIdentity;
-        record["closureDigest"] = importClosure;
-    }
-    importContract["certifications"]![0]!["implementationSha256"] = Sha(importLibrary);
-    var descriptor = new JsonObject();
-    foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-        "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = importContract[field]!.DeepClone();
-    importContract["interfaceDigest"] = ContentKey(descriptor.ToJsonString());
-    importContract["certifications"]![0]!["interfaceDigest"] = importContract["interfaceDigest"]!.DeepClone();
-}
+    importClosure = interfaceVerification.ContractClosureDigest(Path.Combine(importRoot, "interface-probe"),
+        GateInterface, gateInterfaceSource, "ImportFixture.addOne");
+var importContract = ImportFixtureContract(importLibrary, GateInterface, gateInterfaceSource, importClosure);
 File.WriteAllText(importSidecar, importContract.ToJsonString());
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(package, "ImportCaller.lean"));
 var importManifest = Path.Combine(directory, "imports.json");

@@ -10,6 +10,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include GeneratedEvidence.cs
 #:include DeepImportChecks.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -42,23 +43,9 @@ void Reject(string[] command, string diagnostic)
         throw new InvalidOperationException("Expected " + diagnostic + ": " + result.Output);
 }
 
-string InterfaceDigest(JsonObject value)
-{
-    JsonObject descriptor = new();
-    foreach (string field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity", "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = value[field]!.DeepClone();
-    return ContentKey(descriptor.ToJsonString());
-}
-
 void Save(bool bind = true, bool updatePin = true)
 {
-    if (bind)
-    {
-        contract["interfaceDigest"] = InterfaceDigest(contract);
-        foreach (JsonNode? certification in contract["certifications"]!.AsArray())
-            if (certification is JsonObject record)
-                record["interfaceDigest"] = contract["interfaceDigest"]!.DeepClone();
-    }
+    if (bind) BindContractInterface(contract);
     if (updatePin) expectedInterfaceHash = contract["interfaceDigest"]!.GetValue<string>();
     File.WriteAllText(sidecar, contract.ToJsonString());
 }
@@ -89,19 +76,9 @@ if (malformedHeader is null || !malformedHeader.Message.Contains("Invalid contra
 Run([interfaceVerification.LeanExecutable, At("Tests/ContractClosure.lean")],
     leanPath: interfaceVerification.SessionLeanPath(interfaceLibrary),
     streamOutput: true, progress: "Canonical contract closure tests");
-string interfaceProbe = Path.Combine(directory, "interface-probe");
-Directory.CreateDirectory(interfaceProbe);
 string interfaceSource = File.ReadAllText(Path.Combine(fixture, "ImportFixture.lean"));
-File.WriteAllText(Path.Combine(interfaceProbe, interfaceModule + ".lean"), interfaceSource);
-string interfaceLeanPath = interfaceProbe + Path.PathSeparator + interfaceVerification.SessionLeanPath(interfaceLibrary);
-Run([interfaceVerification.LeanExecutable, "--root=" + interfaceProbe, "-o", Path.Combine(interfaceProbe, interfaceModule + ".olean"),
-    Path.Combine(interfaceProbe, interfaceModule + ".lean")], leanPath: interfaceLeanPath);
-string closureProbe = Path.Combine(interfaceProbe, "Closure.lean");
-File.WriteAllText(closureProbe, "import CIL.Interface.Closure\nimport " + interfaceModule + "\n#leancil_contract_closure ImportFixture.addOne\n");
-string closureOutput = Run([interfaceVerification.LeanExecutable, closureProbe], leanPath: interfaceLeanPath);
-string closureLine = closureOutput.Split('\n').Single(line => line.Contains("\"canonical\"", StringComparison.Ordinal));
-JsonElement closureRecord = JsonSerializer.Deserialize<JsonElement>(closureLine[closureLine.IndexOf('{')..]);
-string closureDigest = ContentKey(closureRecord.GetProperty("canonical").GetString()!);
+string closureDigest = interfaceVerification.ContractClosureDigest(Path.Combine(directory, "interface-probe"),
+    interfaceModule, interfaceSource, "ImportFixture.addOne");
 
 void Reset()
 {
@@ -110,23 +87,8 @@ void Reset()
     File.Copy(originalApp, app, true);
     File.Copy(originalLibrary, library, true);
     expectedHash = Sha(library);
-    using ModuleDefinition module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(library)));
-    contract = JsonNode.Parse(File.ReadAllText(Path.Combine(fixture, "Lib.leancil.contracts")))!.AsObject();
-    IEnumerable<string> sources = Directory.EnumerateFiles(At("CIL"), "*.lean", SearchOption.AllDirectories)
-        .Append(At("CIL.lean")).Append(At("lean-toolchain"));
-    contract["frameworkKey"] = ContentKey(string.Join("\n", sources.Select(path => (Name: Path.GetRelativePath(Root, path).Replace('\\', '/'), Path: path))
-        .OrderBy(item => item.Name, StringComparer.Ordinal).Select(item => item.Name + "=" + Sha(item.Path))));
-    contract["assemblyIdentity"] = module.Assembly.Name.FullName;
-    contract["mvid"] = module.Mvid.ToString();
-    contract["implementationSha256"] = expectedHash;
-    contract["interfaceModules"]![0]!["name"] = interfaceModule;
-    contract["interfaceModules"]![0]!["source"] = interfaceSource;
-    contract["exports"]![0]!["closureDigest"] = closureDigest;
-    contract["certifications"]![0]!["closureDigest"] = closureDigest;
+    contract = ImportFixtureContract(library, interfaceModule, interfaceSource, closureDigest);
     contract["fullVerificationLocator"] = Path.Combine(directory, "deleted-library-proofs");
-    contract["exports"]![0]!["identity"] = module.Assembly.Name.FullName + "::System.UInt64 ImportFixture.Library::AddOne(System.UInt64)";
-    contract["certifications"]![0]!["identity"] = contract["exports"]![0]!["identity"]!.DeepClone();
-    contract["certifications"]![0]!["implementationSha256"] = expectedHash;
     Save();
 }
 
