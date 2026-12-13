@@ -420,6 +420,13 @@ theorem LoopFrame.leave_kept {known : Nat → Option CIL.Value} {body : CIL.Meth
   frame.kept.trans (leaveFrame_preserves_memory_below exited current _ fun id member =>
     ((enterFrame_fresh _ _ _ _ _ setup).2 id (owned ▸ member)).1)
 
+/-- The frame facts hold for any `fewer` that remembers only values `known` remembers. -/
+theorem LoopFrame.forget {known fewer : Nat → Option CIL.Value}
+    (frame : LoopFrame footprint caller current kinds slots known)
+    (sub : ∀ index value, fewer index = some value → known index = some value) :
+    LoopFrame footprint caller current kinds slots fewer :=
+  ⟨frame.confined, frame.wellFormed, frame.homes, frame.snapshots.forget sub⟩
+
 /-- The frame facts hold with the remembered locals narrowed to a literal `values`, as a loop
     state lists them, when `known` remembers every listed value. -/
 theorem LoopFrame.forget_listed {known : Nat → Option CIL.Value}
@@ -427,11 +434,11 @@ theorem LoopFrame.forget_listed {known : Nat → Option CIL.Value}
     (frame : LoopFrame footprint caller current kinds slots known)
     (remembers : Remembers known 0 values) :
     LoopFrame footprint caller current kinds slots (knownLocals values) :=
-  ⟨frame.confined, frame.wellFormed, frame.homes,
-    LocalSnapshots.forget_listed frame.snapshots remembers⟩
+  frame.forget remembers.knownLocals
 
 #print axioms Remembers.knownLocals
 #print axioms LocalSnapshots.forget_listed
+#print axioms LoopFrame.forget
 #print axioms LoopFrame.forget_listed
 #print axioms LoopFrame.ofEntry
 #print axioms LoopFrame.kept
