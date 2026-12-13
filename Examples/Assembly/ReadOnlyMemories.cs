@@ -79,12 +79,19 @@ public static class ReadOnlyMemories
         public ReadOnlyMemory<byte> Bytes;
     }
 
+    public ref struct MemoryView
+    {
+        public ReadOnlyMemory<byte> Bytes;
+    }
+
     public sealed class MemoryHolder
     {
         public ReadOnlyMemory<byte> Bytes;
     }
 
     public static ReadOnlyMemory<byte> FieldBytes(MemoryField value) => value.Bytes;
+
+    public static ReadOnlyMemory<byte> ViewBytes(MemoryView value) => value.Bytes;
 
     public static ReadOnlyMemory<byte> HolderBytes(MemoryHolder holder) => holder.Bytes;
 

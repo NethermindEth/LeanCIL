@@ -370,6 +370,10 @@ internal static class MetadataValidation
             int? vectorWidth = VectorFieldWidth(fieldType);
             if (fieldType is TypeSpecification && vectorWidth is null && !aggregate)
             {
+                // A memory field is a view the model has no storage for, even in a byref-like struct.
+                if (Spans.IsMemory(fieldType))
+                    throw new InvalidDataException(
+                        $"Unsupported memory field: {fieldType.FullName} {reference.FullName}::{field.Name}");
                 if (byRefLike && Spans.Is(fieldType))
                 {
                     RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
