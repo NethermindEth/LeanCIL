@@ -1002,8 +1002,9 @@ implementation proof when the manifest states the assumption it rests on. Such a
 
 - `profiles` lists distinct built-in profiles; each gets an assumed certification.
 - The method must be exportable as above, and it, or a method of its own module that its body
-  names transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
-  `[LibraryImport]` method calls.
+  calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
+  `[LibraryImport]` method calls. None of the body's IL is validated, so the assumption must cover
+  everything the method does, its managed code included.
 - The contract's interface is checked as for a proved export: the published module must match its
   `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
   digest is computed from it.

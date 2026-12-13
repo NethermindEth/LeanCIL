@@ -1492,8 +1492,8 @@ record with its sidecar SHA-256, and the obligation. The caller theorem is
 conditional on those imported contracts.
 
 An import that relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts),
-directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to `assumption`
-and lists them in `assumedContracts`; a directly assumed import carries the publisher's
+directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to
+`assumed-contract` and lists them in `assumedContracts`; a directly assumed import carries the publisher's
 `assumption` in place of the certification theorem, statement and digest, which are `null`.
 `verified.json` lists every assumed contract in top-level `assumedContracts`, and the assumed
 `contractDependencies` nodes say so too. CLI output starts `Verified assuming unproved contracts`
