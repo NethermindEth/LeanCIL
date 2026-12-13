@@ -172,7 +172,7 @@ theorem opaque128_store_memory_identity (memory result : Memory) (before : Optio
   | reference _ => cases stored
   | span _ _ => cases stored
   | bufferSpan _ | readOnlyReference _ | array _ | methodPointer _ | methodTable _
-  | typeHandle _ | runtimeType _ | object _ | spanHome _ | holder _ _ | spanField .. =>
+  | typeHandle _ | runtimeType _ | object _ | spanHome _ | holder _ _ | spanField _ _ _ =>
     cases stored
 
 theorem opaque128_init_zero (memory : Memory) :

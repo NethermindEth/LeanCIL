@@ -59,7 +59,7 @@ theorem Memory.Renamed.checkedValue {mapping : AllocationRenaming}
       (checkedValue source value) (checkedValue target (mapping.value value)) := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => exact .ok rfl
-  | spanHome _ | spanField .. => exact .error .invalidState
+  | spanHome _ | spanField _ _ _ => exact .error .invalidState
   | scalar value =>
     dsimp only [AllocationRenaming.value, CIL.Safety.checkedValue]
     split <;> first | exact .ok rfl | exact .error .invalidState

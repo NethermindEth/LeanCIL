@@ -133,7 +133,7 @@ theorem initializeParameter_succeeds (m : Memory) (activation : Nat) (kind : CIL
       makeLocal activation kind .unmodeled m = .ok (slot, owned, home) ∧
       storeLocal home slot value = .ok (final, result) := by
   cases value with
-  | typeHandle _ | runtimeType _ | spanHome _ | spanField .. | holder .. => exact fits.elim
+  | typeHandle _ | runtimeType _ | spanHome _ | spanField _ _ _ | holder _ _ => exact fits.elim
   | methodPointer pointer =>
     change kind = .methodPointer pointer.signature at fits
     subst kind

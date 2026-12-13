@@ -775,6 +775,7 @@ deriving instance Lean.ToExpr for CIL.EnumStorage
 deriving instance Lean.ToExpr for CIL.ArrayElement
 deriving instance Lean.ToExpr for CIL.ClassSlot
 deriving instance Lean.ToExpr for CIL.FieldShape
+deriving instance Lean.ToExpr for CIL.SpanHolder
 deriving instance Lean.ToExpr for CIL.ValueShape
 
 /-- The name of the shape fact `cil_field_shape` or `cil_value_shape` declares for `operand`. -/

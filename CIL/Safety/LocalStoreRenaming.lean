@@ -144,7 +144,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       cases scalar <;> first | exact .error _ | exact .ok ⟨rfl, related⟩
     | reference _ | span _ _ | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder _ _ | spanField .. => exact .error _
+    | holder _ _ | spanField _ _ _ => exact .error _
   | root stored | readOnlyRoot stored =>
     cases value with
     | reference reference | readOnlyReference reference =>
@@ -155,7 +155,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       exact .ok ⟨rfl, related⟩
     | scalar scalar => cases scalar <;> exact .error _
     | span _ _ | bufferSpan _ | array _ | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _
-    | spanHome _ | holder _ _ | spanField .. => exact .error _
+    | spanHome _ | holder _ _ | spanField _ _ _ => exact .error _
   | object stored =>
     cases value with
     | object reference =>
@@ -167,7 +167,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
     | scalar scalar => cases scalar <;> exact .error _
     | reference _ | readOnlyReference _ | span _ _ | bufferSpan _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | spanHome _
-    | holder _ _ | spanField .. => exact .error _
+    | holder _ _ | spanField _ _ _ => exact .error _
   | bytes kind reference =>
     cases value with
     | scalar scalar =>
@@ -200,13 +200,13 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       all_goals exact .error _
     | reference _ | span _ _ | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | spanField .. => exact .error _
+    | spanField _ _ _ => exact .error _
   | span width writable stored =>
     cases value with
     | scalar scalar => cases scalar <;> exact .error _
     | reference _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder _ _ | spanField .. => exact .error _
+    | holder _ _ | spanField _ _ _ => exact .error _
     | span reference length =>
       cases writable with
       | true => exact .error .invalidState
@@ -249,7 +249,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
         · exact .error _
     | span _ _ | readOnlyReference _ | bufferSpan _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | reference _ | spanHome _
-    | holder _ _ | spanField .. => exact .error _
+    | holder _ _ | spanField _ _ _ => exact .error _
     | array view =>
       dsimp only [CIL.Safety.storeLocal, AllocationRenaming.localSlot,
         LocalIndexMap.value, AllocationRenaming.arrayView, Value.hasUnspecified, Bool.and]

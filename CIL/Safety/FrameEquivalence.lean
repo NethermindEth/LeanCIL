@@ -203,7 +203,7 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     | span _ _ => exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder .. | spanField .. => exact .error _
+    | holder _ _ | spanField _ _ _ => exact .error _
   | root root | readOnlyRoot root =>
     cases value with
     | reference reference | readOnlyReference reference =>
@@ -215,7 +215,7 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     | scalar scalar => cases scalar <;> exact .error _
     | span reference length => exact .error _
     | typeHandle _ | runtimeType _ | bufferSpan _ | array _ | methodPointer _ | methodTable _
-    | object _ | spanHome _ | holder .. | spanField .. =>
+    | object _ | spanHome _ | holder _ _ | spanField _ _ _ =>
       exact .error _
   | bytes kind reference =>
     cases value with
@@ -251,7 +251,7 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
       all_goals exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | spanField .. => exact .error _
+    | spanField _ _ _ => exact .error _
   | span width writable stored =>
     cases value
     case scalar scalar => cases scalar <;> exact .error _

@@ -338,7 +338,7 @@ theorem checkedValue_valid (m : Memory) (value result : Value)
     (h : checkedValue m value = .ok result) : result = value ∧ result.Valid m := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => cases h; exact ⟨rfl, trivial⟩
-  | spanHome _ | spanField .. => cases h
+  | spanHome _ | spanField _ _ _ => cases h
   | object r =>
     exact ⟨formObject_returns_input h, formObject_result_valid h⟩
   | scalar value =>
@@ -382,7 +382,7 @@ theorem checkedValue_of_valid (m : Memory) (value : Value) (valid : value.Valid 
     (free : value.isHome = false) : checkedValue m value = .ok value := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => rfl
-  | spanHome _ | spanField .. => cases free
+  | spanHome _ | spanField _ _ _ => cases free
   | object r =>
     cases r with
     | null => rfl
@@ -484,7 +484,7 @@ theorem checkedValues_of_valid_or_home {memory : Memory} :
     have restValid : ValuesValid memory rest :=
       fun other member => valid other (List.mem_cons_of_mem _ member)
     cases value with
-    | spanHome _ | spanField .. =>
+    | spanHome _ | spanField _ _ _ =>
       exact .inr (by simp [List.mapM_cons, checkedValue, Bind.bind, Except.bind])
     | _ =>
       have head := checkedValue_of_valid memory _ (valid _ (List.mem_cons_self ..)) rfl
