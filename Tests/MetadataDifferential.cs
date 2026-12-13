@@ -294,6 +294,8 @@ var prefix = $$"""
     -- The literals are too deep for the code generator; only the kernel evaluates them.
     noncomputable section
 
+    -- Elaborating the literal grows with the assembly's metadata, which outgrows the default budget.
+    set_option maxHeartbeats 1000000 in
     def slice : MetadataSlice :=
       { assembly :=
           { {{keyToken}}tableHeader := {{Bytes(header)}},

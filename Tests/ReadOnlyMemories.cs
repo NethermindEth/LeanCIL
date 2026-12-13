@@ -132,7 +132,7 @@ foreach (var (method, marker) in new[]
 {
     ("TextLength", "Unsupported type: System.ReadOnlyMemory`1<System.Char>"),
     ("ManagedLength", "Unsupported type: System.Buffers.MemoryManager`1<System.Byte>"),
-    ("FieldBytes", "Unsupported field type: System.ReadOnlyMemory`1<System.Byte>"),
+    ("FieldBytes", "Unsupported span field: System.ReadOnlyMemory`1<System.Byte>"),
     ("HolderBytes", "Unsupported class instance field type: System.ReadOnlyMemory`1<System.Byte>"),
     ("ElementLength", "Unsupported array shape or element type: System.ReadOnlyMemory`1<System.Byte>[]")
 })
