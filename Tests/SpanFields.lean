@@ -1,4 +1,5 @@
 import CIL.Safety.ExecutionInvariants
+import CIL.Safety.SymbolicExecution
 import CIL.Extraction.GateComparison
 import Tests.Support
 
@@ -15,9 +16,10 @@ assignment needs write authority, a writable receiver and a view of the field's 
 operands given as field addresses each read their own field.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
 faults, and so does `ldflda` through a struct reinterpreted as one whose span field has another
-type or offset. Gate comparison keeps every span marker. A struct with span fields has no byte
-value, so its unaligned transfers and casts have no model, its `newobj` link fails the layout
-check and object admission refuses every object opcode but `sizeof` over it. -/
+type or offset; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps
+every span marker. A struct with span fields has no byte value, so its unaligned transfers and
+casts have no model, its `newobj` link fails the layout check and object admission refuses every
+object opcode but `sizeof` over it. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -687,5 +689,33 @@ theorem holder_object_operands :
       admitted 0xfe1c holderType := by
   decide +kernel
 #print axioms holder_object_operands
+
+section
+open CIL.Safety
+
+/-- Symbolic stepping of `ldflda` of a span field forms the field's address once the home
+    records the field's declared type, and keeps a writable receiver writable. -/
+theorem span_address_steps (frame : Safety.Frame) (memory : Safety.Memory)
+    (source field : Reference) (rest : List Safety.Value)
+    (added : add memory source 1 0 = .ok field)
+    (typed : spanFieldTyped memory field 1 false = .ok ()) :
+    step (method []) (.ldflda buffer) 0 [] frame (.reference (.address source) :: rest) memory =
+      .ok (.next 1 (.reference (.address field) :: rest) frame memory) := by
+  have shape : (method []).fieldShape buffer = .span 0 1 false := by decide
+  cil_checked_step [shape, spanFieldReference, spanFieldAddress, added, typed]
+#print axioms span_address_steps
+
+/-- A read-only receiver yields a read-only span field address. -/
+theorem span_address_readonly (frame : Safety.Frame) (memory : Safety.Memory)
+    (source field : Reference) (rest : List Safety.Value)
+    (added : add memory source 1 0 = .ok field)
+    (typed : spanFieldTyped memory field 1 false = .ok ()) :
+    step (method []) (.ldflda buffer) 0 [] frame (.readOnlyReference (.address source) :: rest)
+        memory =
+      .ok (.next 1 (.readOnlyReference (.address field) :: rest) frame memory) := by
+  have shape : (method []).fieldShape buffer = .span 0 1 false := by decide
+  cil_checked_step [shape, spanFieldReference, spanFieldAddress, added, typed]
+#print axioms span_address_readonly
+end
 
 end Tests.SpanFields
