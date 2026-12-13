@@ -487,11 +487,12 @@ def modelStep (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (
     observedCall model.observerCount stack fun _ => runModel body model pc frame stack memory
   | none => .error unlinkedCall
 
-/-- A store into a span slot leaves a span slot of the same width and access. -/
+/-- A store into a span slot leaves a span slot of the same width and access, and memory
+    unchanged. -/
 theorem storeLocal_span_slot {memory after : Memory} {width : Nat} {writable : Bool}
     {view : Option SpanView} {value : Value} {slot : LocalSlot}
     (stored : storeLocal memory (.span width writable view) value = .ok (slot, after)) :
-    ∃ newView, slot = .span width writable (some newView) := by
+    (∃ newView, slot = .span width writable (some newView)) ∧ after = memory := by
   unfold storeLocal at stored
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at stored
   repeat' (first | contradiction | split at stored)
@@ -515,7 +516,7 @@ theorem spanInPlaceCall_frame {constructor : CIL.SpanConstructor} {pc : Nat} {fr
   repeat' (first | contradiction | split at executed)
   all_goals
     cases executed
-    obtain ⟨newView, slotIs⟩ := storeLocal_span_slot ‹storeLocal _ _ _ = _›
+    obtain ⟨⟨newView, slotIs⟩, -⟩ := storeLocal_span_slot ‹storeLocal _ _ _ = _›
     rw [slotIs]
     refine ⟨_, _, _, _, _, _, newView, ?_, ‹frame.locals[_]? = some _›, rfl⟩
     simp_all

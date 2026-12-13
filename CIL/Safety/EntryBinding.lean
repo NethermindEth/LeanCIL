@@ -133,17 +133,6 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
       simp [hStore]
 #print axioms makeParameterHomes_cons_of_makeLocal
 
-/-- A store into a span slot keeps memory unchanged. -/
-theorem storeLocal_span_memory {memory after : Memory} {width : Nat} {writable : Bool}
-    {view : Option SpanView} {value : Value} {slot : LocalSlot}
-    (stored : storeLocal memory (.span width writable view) value = .ok (slot, after)) :
-    after = memory := by
-  unfold storeLocal at stored
-  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at stored
-  repeat' (first | contradiction | split at stored)
-  all_goals (cases stored; simp_all)
-#print axioms storeLocal_span_memory
-
 /-- A span parameter home allocates nothing, so the homes after it start from the same memory
     and a later byte-backed home's `makeLocal` equation still applies. -/
 theorem makeParameterHomes_cons_span {activation : Nat} (paramIndex : Nat) {width : Nat}
@@ -161,7 +150,7 @@ theorem makeParameterHomes_cons_span {activation : Nat} (paramIndex : Nat) {widt
     simp [argAt, makeLocal, positive, bounded, stored, Bind.bind, Except.bind]
   | ok pair =>
     obtain ⟨slot, after⟩ := pair
-    obtain rfl := storeLocal_span_memory stored
+    obtain rfl := (storeLocal_span_slot stored).2
     simp [argAt, makeLocal, positive, bounded, stored, Bind.bind, Except.bind, Pure.pure,
       Except.pure]
 #print axioms makeParameterHomes_cons_span
@@ -627,7 +616,7 @@ private def elabAllocatingEntry (name : Ident)
             saved.restore
             if accepted then transported := transported.push candidate
         let mut made : Array Term := #[]
-        for (paramIdx, _) in spans do
+        for (paramIdx, _) in spans.filter (fun span => span.2 < homes.size) do
           made := made.push (← `(makeParameterHomes_cons_span $(quote paramIdx)
             (args := $args) (by rfl)))
         for home in homes do
