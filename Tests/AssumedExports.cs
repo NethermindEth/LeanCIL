@@ -6,7 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
-#:include InterfaceDigests.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -303,7 +303,8 @@ Console.WriteLine("PASS a transitive assumption reaches the proved export's pinn
 // Dropping the inherited assumption from Mid's export, even under a digest the caller pins, rejects on import.
 var laundered = JsonNode.Parse(File.ReadAllText(midSidecar))!.AsObject();
 laundered["exports"]![0]!.AsObject().Remove("assumedDependencies");
-var launderedDigest = Redigest(laundered);
+BindContractInterface(laundered);
+var launderedDigest = laundered["interfaceDigest"]!.GetValue<string>();
 var launderedSidecar = Path.Combine(root, "Laundered", "AssumedFixture.Mid.leancil.contracts");
 Directory.CreateDirectory(Path.GetDirectoryName(launderedSidecar)!);
 File.WriteAllText(launderedSidecar, laundered.ToJsonString());
@@ -324,7 +325,8 @@ void Reject(Action<JsonObject> mutate, string marker, Action<JsonObject>? export
     if (export is not null)
     {
         export(changed["exports"]![0]!.AsObject());
-        digest = Redigest(changed);
+        BindContractInterface(changed);
+        digest = changed["interfaceDigest"]!.GetValue<string>();
     }
     File.WriteAllText(sidecar, changed.ToJsonString());
     try

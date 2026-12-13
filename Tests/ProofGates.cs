@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ContractSidecars.cs
 #:package Mono.Cecil
 
 extern alias IdentityExtractor;
@@ -20,6 +21,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 CheckContractSpineScaling();
+CheckProcessInitDiagnostics();
 if (args is ["--spine-only"]) return;
 
 // One fixture project builds every case of `First` from its FixtureCase property; `Second` is a prebuilt
@@ -728,51 +730,9 @@ const string GateInterface = "GateImportContract";
 var gateInterfaceSource = File.ReadAllText(At("Tests/ContractImports/ImportFixture.lean"));
 string importClosure;
 using (var interfaceVerification = new Program())
-{
-    var probe = Path.Combine(importRoot, "interface-probe");
-    Directory.CreateDirectory(probe);
-    File.WriteAllText(Path.Combine(probe, GateInterface + ".lean"), gateInterfaceSource);
-    var leanPath = probe + Path.PathSeparator +
-        interfaceVerification.SessionLeanPath(interfaceVerification.Library(Inputs(At("CIL.lean"))));
-    Run([interfaceVerification.LeanExecutable, "--root=" + probe, "-o",
-        Path.Combine(probe, GateInterface + ".olean"), Path.Combine(probe, GateInterface + ".lean")],
-        leanPath: leanPath);
-    var closureProbe = Path.Combine(probe, "Closure.lean");
-    File.WriteAllText(closureProbe, "import CIL.Interface.Closure\nimport " + GateInterface +
-        "\n#leancil_contract_closure ImportFixture.addOne\n");
-    var closureLine = Run([interfaceVerification.LeanExecutable, closureProbe], leanPath: leanPath).Split('\n')
-        .Single(line => line.Contains("\"canonical\"", StringComparison.Ordinal));
-    importClosure = ContentKey(JsonDocument.Parse(closureLine[closureLine.IndexOf('{')..]).RootElement
-        .GetProperty("canonical").GetString()!);
-}
-var importContract = JsonNode.Parse(File.ReadAllText(At("Tests/ContractImports/Lib.leancil.contracts")))!.AsObject();
-using (var libraryModule = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(importLibrary))))
-{
-    var frameworkSources = Directory.EnumerateFiles(At("CIL"), "*.lean", SearchOption.AllDirectories)
-        .Append(At("CIL.lean")).Append(At("lean-toolchain"));
-    importContract["frameworkKey"] = ContentKey(string.Join("\n", frameworkSources
-        .Select(path => (Name: Path.GetRelativePath(Root, path).Replace('\\', '/'), Path: path))
-        .OrderBy(item => item.Name, StringComparer.Ordinal).Select(item => item.Name + "=" + Sha(item.Path))));
-    var assemblyIdentity = libraryModule.Assembly.Name.FullName;
-    var exportIdentity = assemblyIdentity + "::System.UInt64 ImportFixture.Library::AddOne(System.UInt64)";
-    importContract["assemblyIdentity"] = assemblyIdentity;
-    importContract["mvid"] = libraryModule.Mvid.ToString();
-    importContract["implementationSha256"] = Sha(importLibrary);
-    importContract["interfaceModules"]![0]!["name"] = GateInterface;
-    importContract["interfaceModules"]![0]!["source"] = gateInterfaceSource;
-    foreach (var record in new[] { importContract["exports"]![0]!, importContract["certifications"]![0]! })
-    {
-        record["identity"] = exportIdentity;
-        record["closureDigest"] = importClosure;
-    }
-    importContract["certifications"]![0]!["implementationSha256"] = Sha(importLibrary);
-    var descriptor = new JsonObject();
-    foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-        "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = importContract[field]!.DeepClone();
-    importContract["interfaceDigest"] = ContentKey(descriptor.ToJsonString());
-    importContract["certifications"]![0]!["interfaceDigest"] = importContract["interfaceDigest"]!.DeepClone();
-}
+    importClosure = interfaceVerification.ContractClosureDigest(Path.Combine(importRoot, "interface-probe"),
+        GateInterface, gateInterfaceSource, "ImportFixture.addOne");
+var importContract = ImportFixtureContract(importLibrary, GateInterface, gateInterfaceSource, importClosure);
 File.WriteAllText(importSidecar, importContract.ToJsonString());
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(package, "ImportCaller.lean"));
 var importManifest = Path.Combine(directory, "imports.json");
@@ -1029,4 +989,37 @@ static void CheckContractSpineScaling()
         if (!IdentityExtractor::Program.StatesContract(term))
             throw new InvalidOperationException("Contract spine did not resolve to MethodContract.Holds");
     }
+}
+
+static void CheckProcessInitDiagnostics()
+{
+    static string Capture(string stage, string message)
+    {
+        var original = Console.Error;
+        using var writer = new StringWriter();
+        Console.SetError(writer);
+        try
+        {
+            var failure = new IdentityExtractor::Nethermind.LeanCIL.CliFailure(stage,
+                new InvalidOperationException(message));
+            IdentityExtractor::Nethermind.LeanCIL.CliDiagnostics.Write(failure, stage, invalid: true);
+            return writer.ToString();
+        }
+        finally { Console.SetError(original); }
+    }
+    var checkoutDiag = Capture("Lean library build",
+        "Command failed (-1073741502): git checkout --no-overlay HEAD\n");
+    var auditDiag = Capture("kernel replay",
+        "Command failed (-1073741502): leancil-audit req.json res.json\n");
+    foreach (var (name, text, stage) in new[]
+        { ("checkout", checkoutDiag, "Lean library build"), ("audit", auditDiag, "kernel replay") })
+    {
+        if (!text.Contains("0xC0000142", StringComparison.Ordinal) ||
+            !text.Contains("STATUS_DLL_INIT_FAILED", StringComparison.Ordinal) ||
+            !text.Contains($"  Stage: {stage}", StringComparison.Ordinal) ||
+            !text.Contains("not a proof failure", StringComparison.Ordinal) ||
+            !text.Contains("Details:\nCommand failed (-1073741502):", StringComparison.Ordinal))
+            throw new InvalidOperationException($"Missing 0xC0000142 diagnostic for {name}:\n{text}");
+    }
+    Console.WriteLine("PASS CLI diagnostics classify 0xC0000142 process-init failures distinctly");
 }
