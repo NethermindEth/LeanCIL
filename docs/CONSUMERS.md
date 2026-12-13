@@ -288,8 +288,10 @@ paths select by file kind:
 
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
 - A template selects the variants instantiated from it, a profile file the variants extracted
-  with it, a sidecar or implementation the gates that import it, a catalog or a catalog family's
-  template the gates generated from it, and the manifest selects every variant.
+  with it, a catalog or a catalog family's template the gates generated from it, and the
+  manifest selects every variant.
+- A sidecar or implementation selects the variants that name it or whose extraction imported it,
+  including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
@@ -995,11 +997,13 @@ its contract without an implementation proof when the manifest states the assump
 
 - `profiles` lists distinct built-in profiles; each gets an assumed certification.
 - The method must be exportable as above, and either it, or a method of its own module that its
-  body names transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
+  body calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
   a `[LibraryImport]` method calls, or its body must pass the admission `leancil extract` applies
   under each profile, with no imports or initialization assumptions, so it reads no mutable static
   state. Constant data it reads belongs to the pinned implementation. The assumption then replaces
-  only the proof, as for a hash function whose specification a proof elsewhere covers.
+  only the proof, as for a hash function whose specification a proof elsewhere covers. Taking a
+  P/Invoke's address is not a call. None of a P/Invoke-reaching body's IL is validated, so its
+  assumption must cover everything the method does, its managed code included.
 - The contract's interface is checked as for a proved export: the published module must match its
   `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
   digest is computed from it.

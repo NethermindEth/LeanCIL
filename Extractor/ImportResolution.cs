@@ -299,7 +299,7 @@ internal sealed class ImportResolution : IDisposable
     }
 
     /// <summary>
-    /// Whether <paramref name="method"/> or a method of its own module that its body names, transitively, is a
+    /// Whether <paramref name="method"/> or a method of its own module that its body calls, transitively, is a
     /// P/Invoke, such as a <c>[DllImport]</c> declaration or the stub a <c>[LibraryImport]</c> method calls.
     /// </summary>
     internal static bool ReachesPlatformInvoke(MethodDefinition method)
@@ -313,6 +313,8 @@ internal sealed class ImportResolution : IDisposable
             if (!current.HasBody) continue;
             foreach (Instruction instruction in current.Body.Instructions)
             {
+                if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Jmp))
+                    continue;
                 MethodReference? callee = instruction.Operand as MethodReference;
                 if ((callee as GenericInstanceMethod)?.ElementMethod is { } element) callee = element;
                 if (callee is MethodDefinition target && target.Module == method.Module) pending.Push(target);

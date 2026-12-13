@@ -239,7 +239,7 @@ artifacts are hashed before replay and must keep those hashes after the audit
 and before each later step. Consumer workspaces also
 reject source-name collisions and include their hashes in snapshot checks.
 A `verified.json` certificate lists `imports` accepted via `published-certification`, or
-`assumption` for an [assumed contract](#assumed-contracts), as well as `contractImports`; CLI output states the conditional assumptions and deployment
+`assumed-contract` for an [assumed contract](#assumed-contracts), as well as `contractImports`; CLI output states the conditional assumptions and deployment
 obligations.
 Hashes and certification records never discharge those assumptions.
 
@@ -263,10 +263,12 @@ each export is assumed: a certification whose `assumption` differs from its expo
 An assumed certification records no static identities, and its export has no initialization
 assumptions. On import it passes every metadata, signature, visibility, profile, implementation
 SHA-256, interface digest and closure check that a proved one passes. It requires the
-implementation DLL. Either the selected method, or a method of its own module that its body names
-transitively, is a P/Invoke, and only the validation of the implementation body, which stops at the
-P/Invoke, is skipped; or the method is managed, and its body passes extraction admission under the
-profile with no imports or initialization assumptions, so only the proof is skipped.
+implementation DLL. Either the selected method, or a method of its own module that its body calls
+transitively, is a P/Invoke; or the method is managed, and its body passes extraction admission
+under the profile with no imports or initialization assumptions, so only the proof is skipped.
+Taking a method's address is not a call. The P/Invoke check establishes only that the body
+reaches native code, not that its behaviour comes from it: none of that body's IL is validated, so
+its contract rests on the publisher's assumption alone.
 
 A proved export whose extraction imports an assumed contract, directly or through its own imports,
 lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under
@@ -276,10 +278,10 @@ and rejects it when they rely on an assumed contract the list does not name.
 The caller theorem keeps the conditional `HoldsGiven ... ImportsHold` form, so the assumed contract
 is a hypothesis of the caller's result exactly as a published one is. `verified.json` lists every
 assumed contract the caller relies on, anywhere in its import graph, in top-level
-`assumedContracts`. Each import that reaches one has `acceptedVia` set to `assumption`, its
+`assumedContracts`. Each import that reaches one has `acceptedVia` set to `assumed-contract`, its
 `assumedContracts`, and a deployment obligation stating that no proof covers it; a directly assumed
 import also carries its `assumption` and no certification theorem or statement. Each
-`contractDependencies` node whose exports are assumed has `acceptedVia` set to `assumption`, its
+`contractDependencies` node whose exports are assumed has `acceptedVia` set to `assumed-contract`, its
 `assumedContracts` and `deploymentObligation`. The CLI prints `Verified assuming unproved
 contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
 verification rejects an import that is assumed or relies on an assumed contract.
