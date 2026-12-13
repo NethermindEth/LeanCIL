@@ -667,7 +667,17 @@ order, packing, size and target architecture determine offsets. Unset packing is
 comes from the child layout, capped by packing. Inferred sizes include tail padding, declared size cannot
 truncate fields, and empty structs occupy at least one byte. Explicit overlap follows byte storage.
 
-Open or class generic owners, explicit/auto generic layouts, reference/float fields, inline arrays
+An `[InlineArray(n)]` struct has one instance field, sequential layout and no declared size; CoreCLR
+sizes it as `n` times that field. The extraction states `n` as the row's `inlineLength`, and
+`computeLayout` derives the size from it and the field's own width, so `LayoutsValid` rejects an
+extracted size that disagrees with either. Its elements are
+reached through the compiler's `InlineArrayElementRef` and `InlineArrayAsSpan` helpers, which are
+ordinary extracted methods over `Unsafe.As`, `Unsafe.Add` and `MemoryMarshal.CreateSpan`. The
+layout audit does not read the attribute, so like any struct with a custom attribute an inline
+array leaves the layout coverage bit false. A second instance field, an explicit layout, a declared
+size, or an attribute without one positive `int` length is rejected.
+
+Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
 alignment is not modeled. Storage is managed layout and is not interop marshalling.
 Correspondence to
@@ -761,7 +771,8 @@ bit. Native overloads assume 64 bits. Primitive signed and unsigned 32-bit, 64-b
 population/leading-zero/trailing-zero counts reuse the same count functions, with the result
 encoded in the declared 32-bit or 64-bit stack representation. Unsigned primitive `Log2` uses
 the same logarithm function and result encoding. Primitive `IsPow2` uses the signedness-aware
-power-of-two model. Signed `Log2` is unsupported.
+power-of-two model. Signed `Log2` is unsupported. The signed `BitOperations.TrailingZeroCount`
+overloads count the operand's two's-complement bits, as the runtime casts to the unsigned type.
 Correspondence to these primitive methods and the selected .NET BitOperations and BinaryPrimitives
 overloads remains a runtime assumption backed by exact signature checks and boundary/runtime
 comparisons.

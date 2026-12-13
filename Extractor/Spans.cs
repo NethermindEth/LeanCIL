@@ -63,6 +63,35 @@ internal static class Spans
         return true;
     }
 
+    /// <summary>
+    /// <c>MemoryExtensions.SequenceEqual&lt;T&gt;</c> over two read-only spans of an integer element, whose equality
+    /// is bitwise, so the model compares the views' bytes.
+    /// </summary>
+    internal static bool SequenceEqual(MethodReference reference, string architecture)
+    {
+        if (reference.Name != "SequenceEqual" || reference.DeclaringType is TypeSpecification ||
+            reference.DeclaringType.FullName != "System.MemoryExtensions" ||
+            reference.HasThis || reference.ExplicitThis ||
+            !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) ||
+            reference is not GenericInstanceMethod { GenericArguments.Count: 1 } method ||
+            method.ElementMethod.CallingConvention != MethodCallingConvention.Generic ||
+            method.ElementMethod.GenericParameters.Count != 1 || method.Parameters.Count != 2 ||
+            method.ReturnType.MetadataType != MetadataType.Boolean ||
+            method.GenericArguments[0].MetadataType is not (MetadataType.Char or MetadataType.SByte or
+                MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
+                MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64))
+            return false;
+
+        var variable = method.ElementMethod.GenericParameters[0];
+        bool View(TypeReference type) => type is GenericInstanceType span &&
+            span.ElementType.FullName == "System.ReadOnlySpan`1" &&
+            span.GenericArguments.Count == 1 && span.GenericArguments[0] == variable &&
+            RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime);
+        if (!View(method.Parameters[0].ParameterType) || !View(method.Parameters[1].ParameterType)) return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };
 
