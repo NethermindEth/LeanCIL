@@ -951,8 +951,8 @@ string MathDefinition(string name) => $"0x{Convert.ToHexString(System.Text.Encod
 if (!platformEvidence.Contains(MathDefinition("BitOperations"), StringComparison.Ordinal))
     throw new InvalidOperationException("The platform table does not describe System.Runtime through BitOperations.");
 System.Text.RegularExpressions.Regex mathEntry = new(
-    @"(, )?\{ assembly := \{(?:[^{}]|\{[^{}]*\})*\}, parts := \[[^\]]*" + System.Text.RegularExpressions.Regex.Escape(MathDefinition("Math")) +
-    @"[^}]*\}(, )?");
+    @"(,\s*)?\{ assembly := \{(?:[^{}]|\{[^{}]*\})*\}, parts := \[[^\]]*" + System.Text.RegularExpressions.Regex.Escape(MathDefinition("Math")) +
+    @"[^}]*\}(,\s*)?");
 if (mathEntry.Matches(platformEvidence).Count != 1)
     throw new InvalidOperationException("Expected one System.Math platform definition.");
 string controlPath = Path.Combine(directory, "PlatformCalls-control.lean");
@@ -962,7 +962,7 @@ if (control.Code != 0)
     throw new InvalidOperationException("The unmodified platform call evidence was rejected: " + control.Output);
 string forgedPath = Path.Combine(directory, "PlatformCalls-without-math.lean");
 File.WriteAllText(forgedPath, mathEntry.Replace(platformEvidence,
-    match => match.Groups[1].Success && match.Groups[2].Success ? ", " : "", 1));
+    match => match.Groups[1].Success && match.Groups[2].Success ? match.Groups[2].Value : "", 1));
 var forged = Execute(["lake", "env", "lean", forgedPath], cwd: FixturePackage());
 if (forged.Code == 0 ||
     !forged.Output.Contains("the decoded method does not match its body bytes or metadata", StringComparison.Ordinal))
