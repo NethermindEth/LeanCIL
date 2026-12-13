@@ -423,7 +423,7 @@ theorem unissued_caller_home_unformed {memory : Safety.Memory}
 /-- A callee's frame buffer is newer than every frame home of a well-formed caller, so the
     store that would leave a caller's span field dangling after the callee returns faults. -/
 theorem callee_buffer_rejected_by_caller_home {caller later entered : Safety.Memory}
-    {body : CIL.Method} {args : List Safety.Value} {frame : Frame} (formed : caller.WellFormed)
+    {body : CIL.Method} {args : List Safety.Value} {frame : Safety.Frame} (formed : caller.WellFormed)
     (entry : enterFrame body args caller = .ok (frame, entered))
     {id : AllocationId} {home backing : Allocation} {owner : Nat}
     (found : caller.allocations id = some home) (owned : home.kind = .frame owner)
