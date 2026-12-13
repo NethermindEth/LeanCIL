@@ -631,7 +631,7 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
   split at executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
-  · exact structFieldAddress_contract _ _ _ _ _ executed
+  · exact spanFieldReference_contract _ _ _ _ _ _ _ executed
   · cases executed
   · cases executed
 #print axioms fieldReference_contract

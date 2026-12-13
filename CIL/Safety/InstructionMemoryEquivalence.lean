@@ -675,6 +675,20 @@ theorem Memory.Equivalent.loadSpanFieldValue {m n : Memory} (same : m.Equivalent
     | split
 #print axioms Memory.Equivalent.loadSpanFieldValue
 
+/-- Equivalent memories form the same span field address, or fault alike. -/
+theorem Memory.Equivalent.spanFieldReference {m n : Memory} (same : m.Equivalent n)
+    (offset width : Nat) (writable : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanFieldReference offset width writable stack m)
+      (spanFieldReference offset width writable stack n) := by
+  unfold CIL.Safety.spanFieldReference CIL.Safety.spanFieldAddress
+  simp only [same.add, same.spanFieldTyped]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanFieldReference
+
 /-- A span field assignment produces equivalent memories. -/
 theorem Memory.Equivalent.storeSpanFieldValue {m n : Memory} (same : m.Equivalent n)
     (offset width : Nat) (writable : Bool) (stack : List Value) :

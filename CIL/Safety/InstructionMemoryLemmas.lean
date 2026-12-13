@@ -1648,6 +1648,19 @@ theorem loadSpanFieldValue_contract (offset width : Nat) (writable : Bool)
     | split at executed
 #print axioms loadSpanFieldValue_contract
 
+/-- A span field address keeps memory and replaces its receiver with the field's reference. -/
+theorem spanFieldReference_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : spanFieldReference offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold spanFieldReference spanFieldAddress at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | cases executed
+    | split at executed
+#print axioms spanFieldReference_contract
+
 /-- Assigning a span field is one span field effect and pops the view and its receiver. -/
 theorem storeSpanFieldValue_contract (offset width : Nat) (writable : Bool)
     (stack values : List Value) (memory result : Memory)

@@ -65,6 +65,20 @@ theorem Memory.Renamed.spanFieldType (related : Memory.Renamed mapping scopes so
     related.cells field.allocation bound]
 #print axioms Memory.Renamed.spanFieldType
 
+/-- Corresponding span fields accept the same declared type, or fault alike. -/
+theorem Memory.Renamed.spanFieldTyped (related : Memory.Renamed mapping scopes source target)
+    (field : Reference) (bound : field.allocation < mapping.sourceLimit) (width : Nat)
+    (writable : Bool) :
+    CIL.Safety.spanFieldTyped target (mapping.reference field) width writable =
+      CIL.Safety.spanFieldTyped source field width writable := by
+  unfold CIL.Safety.spanFieldTyped
+  rw [related.spanFieldType field bound]
+  have storage := related.spanFieldStorage field bound
+  generalize CIL.Safety.spanFieldStorage source field = sourceStorage at storage ⊢
+  generalize CIL.Safety.spanFieldStorage target _ = targetStorage at storage ⊢
+  cases storage <;> rfl
+#print axioms Memory.Renamed.spanFieldTyped
+
 /-- Corresponding span fields hold the same length cells. -/
 theorem Memory.Renamed.spanFieldLengthCells (related : Memory.Renamed mapping scopes source target)
     (field : Reference) (bound : field.allocation < mapping.sourceLimit) :
@@ -330,6 +344,38 @@ theorem Memory.Renamed.loadSpanFieldValueResult {indices : LocalIndexMap}
       exact .ok ⟨related, by simp [LocalIndexMap.value, AllocationRenaming.spanView]⟩
   all_goals cases observable
 #print axioms Memory.Renamed.loadSpanFieldValueResult
+
+/-- `ldflda` of a span field forms the corresponding address in the corresponding struct. -/
+theorem Memory.Renamed.spanFieldReferenceResult {indices : LocalIndexMap}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (offset width : Nat) (writable : Bool) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (spanFieldReference offset width writable stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (spanFieldReference offset width writable stack source)
+      (spanFieldReference offset width writable (stack.map (indices.value mapping)) target) := by
+  unfold spanFieldReference at observable ⊢
+  split at observable
+  all_goals first
+    | cases observable
+    | (rename_i receiver rest
+       have receiverBound : receiver.allocation < mapping.sourceLimit :=
+         bounds _ List.mem_cons_self
+       simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference,
+         spanFieldAddress]
+       apply (related.checkedAdd receiver receiverBound 1 (BitVec.ofNat 64 offset) _
+         0).bindWithSuccess
+       intro field otherField found same
+       subst otherField
+       have fieldBound := spanFieldAddress_below related formed found
+       rw [related.spanFieldTyped field fieldBound]
+       apply ((ResultEquivalent.eq_refl _).checkedAt (.address field) spanFieldSize).bind
+       intro left right same
+       subst right
+       exact .ok ⟨related, by simp [LocalIndexMap.value, AllocationRenaming.managedReference]⟩)
+#print axioms Memory.Renamed.spanFieldReferenceResult
 
 /-- `stfld` of a span field assigns the corresponding view to the corresponding field. -/
 theorem Memory.Renamed.storeSpanFieldValueResult {indices : LocalIndexMap}

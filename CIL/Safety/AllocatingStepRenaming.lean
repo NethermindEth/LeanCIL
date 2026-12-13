@@ -390,6 +390,13 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
+      | (apply (related.spanFieldReferenceResult sourceFormed _ _ _ stack bounds
+           observable.bind_left).bind
+         intro first second result
+         rcases first with ⟨sourceAfter, values⟩
+         rcases second with ⟨targetAfter, targetValues⟩
+         rcases result with ⟨memories, rfl⟩
+         exact .ok (.next memories frames))
       | (apply (related.structFieldAddressResult sourceFormed _ stack bounds observable.bind_left).bind
          intro first second result
          rcases first with ⟨sourceAfter, values⟩

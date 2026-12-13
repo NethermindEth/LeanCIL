@@ -315,6 +315,13 @@ theorem Memory.Equivalent.spanFieldType {m n : Memory} (same : m.Equivalent n)
     (field : Reference) : CIL.Safety.spanFieldType m field = CIL.Safety.spanFieldType n field := by
   simp only [CIL.Safety.spanFieldType, same.cells]
 
+/-- Equivalent memories accept the same declared type at a span field. -/
+theorem Memory.Equivalent.spanFieldTyped {m n : Memory} (same : m.Equivalent n)
+    (field : Reference) (width : Nat) (writable : Bool) :
+    CIL.Safety.spanFieldTyped m field width writable =
+      CIL.Safety.spanFieldTyped n field width writable := by
+  simp only [CIL.Safety.spanFieldTyped, same.spanFieldStorage, same.spanFieldType]
+
 theorem Memory.Equivalent.spanFieldLengthCells {m n : Memory} (same : m.Equivalent n)
     (field : Reference) :
     CIL.Safety.spanFieldLengthCells m field = CIL.Safety.spanFieldLengthCells n field := by

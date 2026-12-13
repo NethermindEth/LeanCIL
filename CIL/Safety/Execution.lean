@@ -586,13 +586,14 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
-    offset, read-only through a read-only reference. A class field's address is never formed; the
+    offset, read-only through a read-only reference, and for a span field only where the home
+    records the field's declared span type. A class field's address is never formed; the
     extractor refuses one at admission, so only a hand-written body steps one. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
-  | .value offset .. | .aggregate offset _ | .span offset .. =>
-    structFieldAddress offset stack memory
+  | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
+  | .span offset width writable => spanFieldReference offset width writable stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
   | .unsupported reason => .error (.unsupported reason)
 

@@ -375,7 +375,7 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
   split
   · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
-  · exact same.structFieldAddress _ _
+  · exact same.spanFieldReference _ _ _ _
   · exact .error _
   · exact .error _
 #print axioms Memory.Equivalent.fieldReference

@@ -690,10 +690,11 @@ def FieldShape.ofLayout (layout : FieldLayout) (declared : Extraction.FieldType)
   | _ => if layout.aggregate then .aggregate layout.offset layout.width
     else .value layout.offset layout.width (Extraction.signedField declared)
 
-/-- The byte offset `ldflda` adds to a struct receiver's address; `none` for a class slot,
-    whose address is never formed, and for an unsupported field. -/
+/-- The byte offset `ldflda` adds to a struct receiver's address when the displacement is its
+    only check; `none` for a span field, whose address also checks the home's record of its
+    type, for a class slot, whose address is never formed, and for an unsupported field. -/
 def FieldShape.structOffset? : FieldShape → Option Nat
-  | .value offset .. | .aggregate offset _ | .span offset .. => some offset
+  | .value offset .. | .aggregate offset _ => some offset
   | _ => none
 
 /-- The slot of a class instance field typed `type`, apart from the size of a struct array

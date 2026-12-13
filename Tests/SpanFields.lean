@@ -6,16 +6,18 @@ import Tests.Support
 
 A `Holder` local reserves its read-only byte span field `Buffer` in the struct home. These programs
 pin what the interpreter does with it: `stfld` keeps the assigned view, `ldflda` hands the field to
-`get_Length` and `SequenceEqual`, which read the view the field holds, and `ldfld` loads it as a
-span value, so a copied field keeps its view when the original is reassigned. A zeroed home holds
-the default view. A callee's `localloc` buffer dies before its caller's struct, so assigning it to
-the caller's field fails at the store, while the callee may keep it in a struct of its own.
-Checks on the model functions pin that a load faults once the buffer or the home expires, and that
-an assignment needs write authority, a writable receiver and a view of the field's type.
+`get_Length`, which reads the view the field holds, and `ldfld` loads it as a span value for
+`SequenceEqual`, so a copied field keeps its view when the original is reassigned. A zeroed home
+holds the default view. A callee's `localloc` buffer dies before its caller's struct, so assigning
+it to the caller's field fails at the store, while the callee may keep it in a struct of its own.
+Checks on the model functions pin that a load faults once the buffer or the home expires, that an
+assignment needs write authority, a writable receiver and a view of the field's type, and that span
+operands given as field addresses each read their own field.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
-faults, and gate comparison keeps every span marker. A struct with span fields has no byte value,
-so its unaligned transfers and casts have no model, its `newobj` link fails the layout check
-and object admission refuses every object opcode but `sizeof` over it. -/
+faults, and so does `ldflda` through a struct reinterpreted as one whose span field has another
+type or offset. Gate comparison keeps every span marker. A struct with span fields has no byte
+value, so its unaligned transfers and casts have no model, its `newobj` link fails the layout
+check and object admission refuses every object opcode but `sizeof` over it. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -48,14 +50,29 @@ private def pair : RawLayout := {
   identity := "Tests::Pair", explicit := false, byRefLike := true, packing := 0,
   declaredSize := 0, fields := [{ type := .span 1 false }, { type := .span 1 false }] }
 
+/-- `ref struct WordHolder { ReadOnlySpan<int> Words; int Tag; }`: `Holder`'s layout with a span
+    of 4-byte elements. -/
+private def wordHolder : RawLayout :=
+  { holder with identity := "Tests::WordHolder", fields := [{ type := .span 4 false },
+    { type := .signed32 }] }
+
+/-- `ref struct WritableHolder { Span<byte> Buffer; int Tag; }`: `Holder`'s layout with a
+    writable span. -/
+private def writableHolder : RawLayout :=
+  { holder with identity := "Tests::WritableHolder", fields := [{ type := .span 1 true },
+    { type := .signed32 }] }
+
 /-- The layouts every method below shares. -/
 private def environment : LayoutEnvironment := {
-  rawLayouts := [holder, pair],
+  rawLayouts := [holder, pair, wordHolder, writableHolder],
   layouts := #[⟨⟨24, [⟨0, 16, false⟩, ⟨16, 4, false⟩]⟩, 8, [⟨0, 1, false⟩]⟩,
-    ⟨⟨32, [⟨0, 16, false⟩, ⟨16, 16, false⟩]⟩, 8, [⟨0, 1, false⟩, ⟨16, 1, false⟩]⟩] }
+    ⟨⟨32, [⟨0, 16, false⟩, ⟨16, 16, false⟩]⟩, 8, [⟨0, 1, false⟩, ⟨16, 1, false⟩]⟩,
+    ⟨⟨24, [⟨0, 16, false⟩, ⟨16, 4, false⟩]⟩, 8, [⟨0, 4, false⟩]⟩,
+    ⟨⟨24, [⟨0, 16, false⟩, ⟨16, 4, false⟩]⟩, 8, [⟨0, 1, true⟩]⟩] }
 
-/-- The extractor's layout table for `Holder` and `Pair` is the one `computeLayouts` derives. -/
-example : LayoutsValid [holder, pair] environment.layouts .scalar := by decide
+/-- The extractor's layout table for these structs is the one `computeLayouts` derives. -/
+example : LayoutsValid [holder, pair, wordHolder, writableHolder] environment.layouts .scalar := by
+  decide
 
 /-- An outer aggregate cannot copy a nested span slot as ordinary bytes. -/
 theorem rejects_nested_span_holder :
@@ -225,11 +242,11 @@ private def sequenceEqual : MethodRef := {
 /-- The call resolves to the byte comparison. -/
 example : runtimeModel {} .call sequenceEqual = some (.memory (.spanEqual 1)) := by decide
 
-/-- `pair.Left = left; pair.Right = right; return pair.Left.SequenceEqual(pair.Right)`, with both
-    operands passed as field addresses. -/
+/-- `pair.Left = left; pair.Right = right; return pair.Left.SequenceEqual(pair.Right)`, which
+    passes both operands by value, loaded with `ldfld` as the C# compiler emits. -/
 private def compares : Method := {
   code := [.ldloca 0, .ldarg 0, .stfld left, .ldloca 0, .ldarg 1, .stfld right,
-    .ldloca 0, .ldflda left, .ldloca 0, .ldflda right, .call sequenceEqual {}, .ret]
+    .ldloca 0, .ldfld left, .ldloca 0, .ldfld right, .call sequenceEqual {}, .ret]
   environment, locals := [.unmodeled], localKinds := [pairKind], returnsValue := true }
 
 /-- SequenceEqual reads each operand from its own field: views of different bytes compare
@@ -321,6 +338,32 @@ theorem late_field_owner :
   exact ⟨rfl, rfl⟩
 #print axioms late_field_owner
 
+/-- `inspect` applied to the addresses of `Pair.Left` and `Pair.Right` in a home of a fresh
+    frame, and the memory once they hold the first and the last three bytes of a zeroed four-byte
+    `stackalloc` buffer. -/
+private def withPair {α : Type} (inspect : Reference → Reference → Safety.Memory → α) :
+    ExecutionResult α := do
+  let (frame, entered) ← enterFrame emptyMethod [] { Memory.empty with stackLimit := 16 }
+  let (backing, frame, allocated) ← allocateStack entered frame 4 true
+  let (.structWithSpans _ _ leftField, _, home) ← makeLocal frame.activation pairKind .unmodeled
+    allocated | .error .invalidState
+  let .address buffer := backing | .error .invalidState
+  let rightField := { leftField with offset := leftField.offset + 16 }
+  let stored ← checkedAt backing 0 (storeSpanField home leftField ⟨backing, 3, 1, false⟩)
+  let stored ← checkedAt backing 0
+    (storeSpanField stored rightField ⟨.address { buffer with offset := 1 }, 3, 1, false⟩)
+  return inspect leftField rightField stored
+
+/-- A span operation given field addresses reads each operand from its own field, whatever the
+    access of the reference that names it. -/
+theorem operands_read_their_fields :
+    withPair (fun left right memory => spanFieldOperands memory 2
+      [.readOnlyReference (.address right), .reference (.address left)]) =
+      .ok (.ok [.bufferSpan ⟨.address ⟨1, 1⟩, 3, 1, false⟩,
+        .bufferSpan ⟨.address ⟨1, 0⟩, 3, 1, false⟩]) := by
+  rfl
+#print axioms operands_read_their_fields
+
 /-- `Tests::Holder` as a type argument. -/
 private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
 
@@ -378,6 +421,83 @@ theorem block_operations_fault :
       .error ⟨0, 11, .memory .unsupportedLayout (.address ⟨2, 0⟩) 24⟩ := by
   decide +kernel
 #print axioms block_operations_fault
+
+/-- `Tests::WritableHolder` as a type argument. -/
+private def writableHolderType : TypeExpr := .aggregate "Tests::WritableHolder" 3
+
+/-- `Unsafe.As<From, To>(ref value)`, which names a struct's home as another struct type. -/
+private def retype (source target : TypeExpr) : MethodRef := {
+  owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+  returnType := .byref target, parameters := [.byref source], methodArguments := [source, target] }
+
+/-- `System.ReadOnlySpan<int>`, the type of `WordHolder.Words`. -/
+private def wordSpan : TypeExpr :=
+  .apply (.constructor runtimeScope "System.ReadOnlySpan`1") (.primitive .int32)
+
+/-- `System.Span<byte>`, the type of `WritableHolder.Buffer`. -/
+private def writableSpan : TypeExpr :=
+  .apply (.constructor runtimeScope "System.Span`1") (.primitive .byte)
+
+/-- `WordHolder.Words`. -/
+private def words : FieldRef :=
+  { owner := .aggregate "Tests::WordHolder" 2, index := 0, type := wordSpan,
+    name := name!"Words" }
+
+/-- `WritableHolder.Buffer`. -/
+private def writableBuffer : FieldRef :=
+  { owner := writableHolderType, index := 0, type := writableSpan, name := name!"Buffer" }
+
+/-- `ReadOnlySpan<byte>.Slice(int)`. -/
+private def byteSlice : MethodRef := {
+  owner := byteSpan, name := name!"Slice", hasThis := true, genericArity := 0,
+  returnType := byteSpan, parameters := [.primitive .int32] }
+
+/-- `Span<byte>.get_Length`. -/
+private def writableLength : MethodRef := {
+  owner := writableSpan, name := name!"get_Length", hasThis := true, genericArity := 0,
+  returnType := .primitive .int32, parameters := [] }
+
+/-- The casts and span members below resolve to their models. -/
+example : runtimeModel environment .call
+      (retype (.aggregate "Tests::WordHolder" 2) holderType) = some (.memory .asRef) ∧
+    runtimeModel environment .call byteSlice = some (.memory (.spanSlice false)) ∧
+    runtimeModel environment .call writableLength = some (.memory .spanLength) := by decide
+
+/-- `Unsafe.As<WordHolder, Holder>(ref holder).Buffer.Slice(1)` over a holder of two `int`s. The
+    CLR reads the 4-byte span as a byte span and slices one byte. -/
+private def wordsAsBytes : Method := {
+  code := [.ldloca 0, .ldarg 0, .stfld words, .ldloca 0,
+    .call (retype (.aggregate "Tests::WordHolder" 2) holderType) {}, .ldflda buffer, .ldc_i4 1,
+    .call byteSlice {}, .ret]
+  environment, locals := [.unmodeled], localKinds := [.structWithSpans 24 [⟨0, 4, false⟩]],
+  returnsValue := true }
+
+/-- `Unsafe.As<Holder, WritableHolder>(ref holder).Buffer.Length`, a read-only field named
+    writable. -/
+private def readOnlyAsWritable : Method :=
+  method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0,
+    .call (retype holderType writableHolderType) {}, .ldflda writableBuffer,
+    .call writableLength {}, .ret]
+
+/-- `Unsafe.As<Holder, Pair>(ref holder).Right.Length`, a field where the home has none. -/
+private def holderAsPair : Method :=
+  method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0,
+    .call (retype holderType (.aggregate "Tests::Pair" 1)) {}, .ldflda right, .call byteLength {},
+    .ret]
+
+/-- `ldflda` through a struct reinterpreted as another faults when the home's span field has
+    another element width or access, or the home has no span field at the declared offset. A span
+    operation given the address would read the view at the home's width, so `wordsAsBytes` would
+    slice 4 bytes where the CLR slices 1. -/
+theorem retyped_field_address_faults :
+    (invoke [wordsAsBytes] 16 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩] memory).map
+      Prod.snd = .error ⟨0, 5, .memory .unsupportedLayout (.address ⟨2, 0⟩) spanFieldSize⟩ ∧
+    (invoke [readOnlyAsWritable] 16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 5, .memory .unsupportedLayout (.address ⟨2, 0⟩) spanFieldSize⟩ ∧
+    (invoke [holderAsPair] 16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 5, .memory .unsupportedLayout (.address ⟨2, 16⟩) spanFieldSize⟩ := by
+  decide +kernel
+#print axioms retyped_field_address_faults
 
 /-- Gate comparison keeps each span field's element width and access, its place among the
     struct's fields and the span marker of a local, so two programs that differ only there do

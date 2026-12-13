@@ -206,6 +206,32 @@ def storeSpanFieldValue (offset width : Nat) (writable : Bool) (stack : List Val
   | _ :: .reference .null :: _ => .error (.memory .nullDereference .null 0)
   | _ => .error (.unsupported "Span field outside a struct home")
 
+/-- Whether the span field at `field` was created with element width `width` and access
+    `writable`, the type an address formed at the field's declaration names. -/
+def spanFieldTyped (memory : Memory) (field : Reference) (width : Nat) (writable : Bool) :
+    Checked Unit := do
+  let _ ← spanFieldStorage memory field
+  if (← spanFieldType memory field) != (width, writable) then throw .unsupportedLayout
+
+/-- `ldflda` of a span field at `offset` declared with element width `width` and access
+    `writable`: its address, read-only through a read-only reference, once the home records that
+    type. A span operation given the address reads the view the field holds at that width, so a
+    struct reinterpreted as one with another span type faults here. -/
+def spanFieldReference (offset width : Nat) (writable : Bool) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  match stack with
+  | .reference (.address receiver) :: rest =>
+    let field ← spanFieldAddress memory receiver offset
+    checkedAt (.address field) spanFieldSize (spanFieldTyped memory field width writable)
+    return (memory, .reference (.address field) :: rest)
+  | .readOnlyReference (.address receiver) :: rest =>
+    let field ← spanFieldAddress memory receiver offset
+    checkedAt (.address field) spanFieldSize (spanFieldTyped memory field width writable)
+    return (memory, .readOnlyReference (.address field) :: rest)
+  | .reference .null :: _ | .readOnlyReference .null :: _ =>
+    .error (.memory .nullDereference .null 0)
+  | _ => .error (.unsupported "Span field outside a struct home")
+
 /-- A span operand given as the address of a span field: the view the field holds when the
     operation runs. Every other operand is unchanged. -/
 def spanFieldOperand (memory : Memory) (value : Value) : ExecutionResult Value :=
