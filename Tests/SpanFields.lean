@@ -568,18 +568,18 @@ private def raw : RawLayout := {
   identity := "Tests::Raw", explicit := false, packing := 0, declaredSize := 0,
   fields := [{ type := .unsigned64 }, { type := .unsigned64 }, { type := .unsigned64 }] }
 
-/-- `environment` with `Raw` as layout 2. -/
+/-- `environment` with `Raw` as layout 4. -/
 private def withRaw : LayoutEnvironment := {
   rawLayouts := environment.rawLayouts ++ [raw],
   layouts :=
     environment.layouts.push ⟨⟨24, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩]⟩, 8, []⟩ }
 
-/-- The extractor's layout table for `Holder`, `Pair` and `Raw` is the one `computeLayouts`
+/-- The extractor's layout table for these structs and `Raw` is the one `computeLayouts`
     derives. -/
 example : LayoutsValid withRaw.rawLayouts withRaw.layouts .scalar := by decide
 
 /-- `Tests::Raw` as a type argument. -/
-private def rawType : TypeExpr := .aggregate "Tests::Raw" 2
+private def rawType : TypeExpr := .aggregate "Tests::Raw" 4
 
 /-- `Unsafe.ReadUnaligned<T>(ref byte)`. -/
 private def readUnaligned (element : TypeExpr) : MethodRef := {
@@ -660,7 +660,7 @@ private def constructs (owner : TypeExpr) : Method := {
 theorem rejects_constructed_holder :
     validateLayoutUse withRaw.rawLayouts withRaw.layouts (constructs holderType) (.size 1 0) =
       false ∧
-    validateLayoutUse withRaw.rawLayouts withRaw.layouts (constructs rawType) (.size 1 2) =
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts (constructs rawType) (.size 1 4) =
       true := by
   decide
 #print axioms rejects_constructed_holder
