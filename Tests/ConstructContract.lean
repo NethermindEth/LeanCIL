@@ -352,11 +352,8 @@ theorem readOnly_formed : readOnly.WellFormed := by
     views := fun view member => ?_
     slots := fun _ _ _ held => nomatch held
     pools := fun _ member => nomatch member
-    frameLabels := .of_unlabeled fun _ _ found _ kind => by
-      simp only [readOnly] at found
-      split at found
-      · cases found; cases kind
-      · cases found }
+    frameLabels := .of_unlabeled fun id _ found _ kind => by
+      cases id <;> cases found <;> cases kind }
   · by_cases zero : id = 0
     · subst zero
       simp only [readOnly, ite_true, Option.some.injEq] at found
