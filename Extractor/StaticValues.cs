@@ -22,10 +22,6 @@ internal static partial class StaticValues
         instruction.OpCode.Code == Code.Ldsflda && instruction.Operand is FieldReference reference &&
         reference.Resolve() is { } field && (field.Attributes & FieldAttributes.HasFieldRVA) == 0;
 
-    /// <summary>The element of a one-dimensional array of a primitive the field holds, or null.</summary>
-    internal static Arrays.Element? ArrayElement(FieldDefinition field) =>
-        field.FieldType is ArrayType { IsVector: true } array ? Arrays.Primitive(array.ElementType) : null;
-
     /// <summary>Whether a scalar field's loads sign-extend, or null for an aggregate or array field.</summary>
     internal static bool? ScalarSign(FieldDefinition field) =>
         MetadataValidation.IsAggregate(field.FieldType, field.Module) || ArrayElement(field) is not null ? null :
@@ -52,8 +48,12 @@ internal static partial class StaticValues
         throw Unsupported(field, "Its initializer does not return a complete value of the field's storage type.");
     }
 
+    /// <summary>The element of a one-dimensional array of a primitive the field holds, or null.</summary>
+    internal static Arrays.Element? ArrayElement(FieldDefinition field) =>
+        field.FieldType is ArrayType { IsVector: true } array ? Arrays.Primitive(array.ElementType) : null;
+
     // The model's class slot, which holds an array field's reference.
-    const int ObjectSlot = 8;
+    const int ObjectSlot = ObjectTypes.FieldSlot;
 
     abstract record Slot;
     sealed record Word(int Width, ulong Bits) : Slot;
@@ -81,8 +81,9 @@ internal static partial class StaticValues
             field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
-            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly " +
-                "static readonly integer, enum, reference-free struct or primitive array fields are loaded.");
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  " +
+                "Only same-assembly static readonly integer, enum, reference-free struct or primitive array " +
+                "fields are loaded.");
         RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
         _ = Width(field, architecture);
         return field;

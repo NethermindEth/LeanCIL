@@ -126,6 +126,7 @@ foreach (var (name, parameters, cases) in arrayCases)
         theorem unbound :
             (CIL.Safety.invoke Extracted.program 64 0 [{{unboundArguments}}]
               CIL.Safety.Memory.empty).toOption = none := rfl
+        #print axioms unbound
 
         end Extracted
         """);

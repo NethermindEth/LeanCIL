@@ -73,8 +73,9 @@ def constructorYields (program : Program) (descriptor : StaticDescriptor)
     | _ => return false
   else return false
 
-/-- Initializers reproduce exactly the descriptor's bytes; RVA descriptors have none. An opaque
-    scalar or array has no initializer and only zero bytes, so no value can be pinned through it. -/
+/-- Initializers reproduce exactly the descriptor's bytes; RVA descriptors have none. An
+    opaque scalar or array has no initializer and only zero bytes, so no value can be pinned
+    through it. -/
 private def initializerYieldsIn (stripped : Thunk Program) (descriptor : StaticDescriptor) : Bool :=
   if descriptor.opaqueValue then
     descriptor.initializer.isNone && (descriptor.scalar.isSome || descriptor.array.isSome) &&
