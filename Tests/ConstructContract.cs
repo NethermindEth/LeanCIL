@@ -63,7 +63,7 @@ theorem pair_holds : pairContract.Holds Extracted.program pair := by
   rintro ⟨⟨id, offset⟩, low, high⟩ m ⟨formed, writable⟩
   dsimp only [pairContract] at *
   have enteredFormed := m.enterActivation_setup.wellFormed formed
-  have enteredWritable : access m.enterActivation _ _ _ _ = .ok () := writable
+  have enteredWritable := (access_enterActivation m _ _ _ _).trans writable
   obtain ⟨allocation, ready⟩ := access_requirements enteredWritable
   have length : ∀ v : CIL.W64, (numberBytes v.toNat 8).length = 8 := by simp [numberBytes]
   obtain ⟨m1, w1⟩ := write_succeeds (bytes := numberBytes high.toNat 8)
@@ -94,7 +94,7 @@ theorem word_holds : wordContract.Holds Extracted.program word := by
   rintro ⟨⟨id, offset⟩, u0, u1, u2, u3⟩ m ⟨formed, writable⟩
   dsimp only [wordContract] at *
   have enteredFormed := m.enterActivation_setup.wellFormed formed
-  have enteredWritable : access m.enterActivation _ _ _ _ = .ok () := writable
+  have enteredWritable := (access_enterActivation m _ _ _ _).trans writable
   obtain ⟨allocation, ready⟩ := access_requirements enteredWritable
   have length : ∀ v : CIL.W64, (numberBytes v.toNat 8).length = 8 := by simp [numberBytes]
   obtain ⟨m1, w1⟩ := write_succeeds (bytes := numberBytes u3.toNat 8)

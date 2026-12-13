@@ -51,7 +51,7 @@ theorem multiply_holds {program : CIL.Program} {callee : Nat}
     (found : program[callee]? = some multiplyBody) : multiplyContract.Holds program callee := by
   intro input memory writable
   have entryConfined := Confined.enterActivation [(input.low, 8)] memory
-  have entered : access memory.enterActivation input.low 8 1 true = .ok () := writable
+  have entered := (access_enterActivation memory input.low 8 1 true).trans writable
   have formed := access_reference_valid _ _ _ _ _ writable
   cil_contract_steps [found, entered, formed]
   cil_contract_returns
