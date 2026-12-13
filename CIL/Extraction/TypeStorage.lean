@@ -231,6 +231,35 @@ def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option St
     else if name = "System.Runtime.Intrinsics.Vector512`1" then some .vector512 else none
   | _ => none
 
+/-- No primitive name selects a struct field kind. -/
+theorem primitiveField_ne_aggregate (name : String) (index : Nat) :
+    primitiveField name ≠ some (.aggregate index) := by
+  intro found
+  simp only [primitiveField, Option.map_eq_some_iff] at found
+  obtain ⟨entry, found, aggregate⟩ := found
+  have listed := (List.of_mem_zip (List.mem_of_find?_eq_some found)).2
+  rw [aggregate] at listed
+  repeat' (rcases listed with _ | ⟨_, listed⟩)
+
+#print axioms primitiveField_ne_aggregate
+
+/-- Only a struct type resolves to the field storage of a struct, and of its own index. -/
+theorem typeStorageAt_field_aggregate {layoutAt : Nat → Option RawLayout} {type : TypeExpr}
+    {index : Nat} (resolved : typeStorageAt layoutAt type = some (.field (.aggregate index))) :
+    ∃ identity, type = .aggregate identity index := by
+  have notSpan (type : TypeExpr) : spanStorage type ≠ some (.field (.aggregate index)) := by
+    unfold spanStorage
+    split <;> simp [bind, Option.bind_eq_some_iff]
+  unfold typeStorageAt at resolved
+  split at resolved <;> (repeat' split at resolved) <;>
+    simp_all [Functor.map, Option.map_eq_some_iff, Option.bind_eq_some_iff,
+      PrimitiveType.fieldType?_eq_primitiveField, primitiveField_ne_aggregate]
+  · obtain ⟨_, _, _, same⟩ := resolved
+    exact same
+  · cases ‹EnumStorage› <;> cases resolved
+
+#print axioms typeStorageAt_field_aggregate
+
 /-- Storage of a type under the supplied raw metadata. -/
 def typeStorage (layouts : List RawLayout) : TypeExpr → Option StorageType :=
   typeStorageAt (layouts[·]?)
