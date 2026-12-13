@@ -78,7 +78,7 @@ partial class Program
     /// may import only one another and trusted modules, so equal records name the same contract by content.
     /// </remarks>
     sealed record GateContract(string identity, string implementationSha256, string profile, string contract,
-        string kind, string assumptionsSha256, string modulesDigest);
+        string kind, string assumptionsSha256, string modulesDigest, string profileDigest);
 
     /// <summary>
     /// The results of one run: the digest of the manifest and catalogs that defined the rows, the consumer's
@@ -1297,7 +1297,7 @@ partial class Program
             import.GetProperty("identity").GetString()!,
             import.GetProperty("implementationSha256").GetString()!, import.GetProperty("profile").GetString()!,
             import.GetProperty("contractConstant").GetString()!, import.GetProperty("contractKind").GetString()!,
-            sha256, digest))];
+            sha256, digest, ProfileDigest(identity)))];
         return local.Length > 0 && assumed.All(contract => local.Any(own => own.identity == contract.Identity))
             ? local : null;
     }
@@ -1381,10 +1381,42 @@ partial class Program
             return null;
         var entry = identity.TryGetProperty("entryDefinition", out var definition) ? definition
             : identity.GetProperty("entry");
+        // `CIL.Safety.composed` joins only a closed, handler-free callee: no import slots, no exception clauses.
+        if (identity.GetProperty("imports").GetArrayLength() > 0 || HasHandlers(output, identity)) return null;
         return new(identity.GetProperty("assemblyIdentity").GetString() + "::" + entry.GetString(),
             identity.GetProperty("assemblySha256").GetString()!,
             identity.GetProperty("profile").GetProperty("Name").GetString()!, contract.Contract, contract.Kind,
-            sha256, digest);
+            sha256, digest, ProfileDigest(identity));
+    }
+
+    /// <summary>A digest of the whole feature profile an extraction recorded, not only its free-text name.</summary>
+    static string ProfileDigest(JsonElement identity) =>
+        ContentKey(JsonSerializer.Serialize(identity.GetProperty("profile")));
+
+    /// <summary>Whether a method extracted at <paramref name="output"/> has an exception clause.</summary>
+    static bool HasHandlers(string output, JsonElement identity)
+    {
+        string[] paths = [identity.GetProperty("assemblyPath").GetString()!,
+            .. identity.GetProperty("references").EnumerateArray()
+                .Select(reference => reference.GetProperty("path").GetString()!)];
+        Dictionary<int, ModuleDefinition> modules = [];
+        try
+        {
+            foreach (var method in identity.GetProperty("methods").EnumerateArray())
+            {
+                int index = method.GetProperty("assembly").GetInt32();
+                if (!modules.TryGetValue(index, out var module))
+                    modules.Add(index, module = ModuleDefinition.ReadModule(Path.Combine(output, paths[index])));
+                if (module.LookupToken(method.GetProperty("token").GetInt32()) is not MethodDefinition
+                        { HasBody: true } definition || definition.Body.HasExceptionHandlers)
+                    return true;
+            }
+            return false;
+        }
+        finally
+        {
+            foreach (var module in modules.Values) module.Dispose();
+        }
     }
 
     /// <summary>
@@ -1392,29 +1424,19 @@ partial class Program
     /// rows marked `verified-composed`.
     /// </summary>
     /// <remarks>
-    /// A contract is proved by a row that is `verified`, or already `verified-composed`, and proves the same
-    /// contract of the same method, implementation and profile; starting from `verified` rows means a cycle of
-    /// assumptions is never discharged. The caller's theorem and each callee's theorem were checked separately:
-    /// `CIL.Safety.composed` is what makes them one proof, and no kernel term for the linked program is built.
+    /// A contract is proved by a `verified` row that proves the same contract of the same method, implementation
+    /// and profile. The caller's theorem and each callee's theorem were checked separately: `CIL.Safety.composed`
+    /// is what makes them one proof, and it needs each callee's program closed and handler-free, which a
+    /// `verified-composed` row's program is not, since it links import slots. So composition is one pass over
+    /// rows read back from any results file, and a chain or cycle of assumptions stays `verified-assuming`.
     /// </remarks>
     static GateResult[] Compose(GateResult[] rows)
     {
+        rows = [.. rows.Select(row => row.status == VerifiedComposed ? row with { status = VerifiedAssuming } : row)];
         var proved = rows.Where(row => row.status == "verified" && row.proves is not null)
             .Select(row => row.proves!).ToHashSet();
-        var composed = new HashSet<GateResult>();
-        bool changed;
-        do
-        {
-            changed = false;
-            foreach (var row in rows.Where(row => row.status == VerifiedAssuming && row.assumes is not null &&
-                !composed.Contains(row) && row.assumes.All(proved.Contains)))
-            {
-                composed.Add(row);
-                if (row.proves is not null) proved.Add(row.proves);
-                changed = true;
-            }
-        } while (changed);
-        return [.. rows.Select(row => composed.Contains(row) ? row with { status = VerifiedComposed } : row)];
+        return [.. rows.Select(row => row.status == VerifiedAssuming && row.assumes is not null &&
+            row.assumes.All(proved.Contains) ? row with { status = VerifiedComposed } : row)];
     }
 
     /// <summary>
