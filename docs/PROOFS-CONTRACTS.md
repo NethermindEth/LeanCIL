@@ -97,6 +97,8 @@ the stepping tactics use the same equation.
 
 A callee with locals writes its own frame too. List those slots in the footprint while executing,
 then drop them with `Confined.forget_fresh` and cover frame entry with `Confined.then_below`.
+`Confined.then_below_since` takes the growth from the first memory instead, which
+`WritableHomes.lower_le_nextIdentity` gives for a frame with a live home.
 `framed.after_leaveFrame owned` covers teardown, given that every identity the frame owns is at
 least the caller's `nextIdentity`. When a frame's locals were updated (for example by storing a
 `.root` slot), `leaveFrame_eq_of_owned_eq` identifies its teardown with the folded `enterFrame`
@@ -772,7 +774,9 @@ to an in-range slice. For static byte spans constructed with `newobj ReadOnlySpa
 (which return `.bufferSpan` views whose `MemoryMarshal.GetReference` yields `.readOnlyReference`),
 `SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`,
 `StaticBindingValid.spanView_validate`, and `MemoryBelow.spanView_validate` establish and transport
-span validity without opening memory internals. Vector `stobj`/`ldobj` round trips simplify
+span validity without opening memory internals. A typed span over a whole static field, as
+`RuntimeHelpers.CreateSpan<T>` builds it, steps by `StaticBindingValid.createSpan` when the element
+width divides the field's size and alignment. Vector `stobj`/`ldobj` round trips simplify
 directly through the `@[simp]`/`@[cil_checked]` `decode_word32`, `decode_word64`,
 `decode_vector128`, `decode_vector256`, and `decode_vector512` lemmas.
 
@@ -1063,7 +1067,8 @@ equation for its `ldstr` site. The same proof then applies when the assembly cha
 [GuardIndex](../Examples/Proofs/GuardIndex.lean)).
 
 `CompareTo` on a primitive integer steps through `primitiveCompareValue`
-(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`). Unfold it with the `loadValue`
+(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`, and their `readOnly` siblings
+for an `in` receiver). Unfold it with the `loadValue`
 fact for the receiver's reference, `CIL.guardOperand` and `CIL.compareToResult`.
 
 A method that constructs an instance steps its `newobj` with `allocateObject_ok`, given

@@ -456,6 +456,34 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
     Bool.false_eq_true, ite_false]
   cases primitiveCompareValue width signed memory receiver (.i64 other) <;> rfl
 
+/-- `step_primitiveCompare_i32_eq` through a readonly receiver, as an `in` parameter passes it. -/
+@[cil_step high] theorem step_primitiveCompare_readOnly_i32_eq (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (other : CIL.W32) (rest : List Value) :
+    modelStep (some (.memory (.primitiveCompare width signed))) body pc frame
+        (.scalar (.i32 other) :: .readOnlyReference receiver :: rest) memory = do
+      let result ← primitiveCompareValue width signed memory receiver (.i32 other)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
+  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
+    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
+    Bool.false_eq_true, ite_false]
+  cases primitiveCompareValue width signed memory receiver (.i32 other) <;> rfl
+
+/-- `step_primitiveCompare_i64_eq` through a readonly receiver, as an `in` parameter passes it. -/
+@[cil_step high] theorem step_primitiveCompare_readOnly_i64_eq (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (other : CIL.W64) (rest : List Value) :
+    modelStep (some (.memory (.primitiveCompare width signed))) body pc frame
+        (.scalar (.i64 other) :: .readOnlyReference receiver :: rest) memory = do
+      let result ← primitiveCompareValue width signed memory receiver (.i64 other)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
+  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+    CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
+    List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
+    Bool.false_eq_true, ite_false]
+  cases primitiveCompareValue width signed memory receiver (.i64 other) <;> rfl
+
 #print axioms step_throwIfNull_eq
 #print axioms step_zeroGuard_i32_eq
 #print axioms step_zeroGuard_i64_eq
@@ -463,6 +491,8 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
 #print axioms step_comparisonGuard_i64_eq
 #print axioms step_primitiveCompare_i32_eq
 #print axioms step_primitiveCompare_i64_eq
+#print axioms step_primitiveCompare_readOnly_i32_eq
+#print axioms step_primitiveCompare_readOnly_i64_eq
 
 /-- `ldlen` of an array of class references pushes its length as a native integer. -/
 @[cil_step high] theorem step_ldlen_object_eq (array : ManagedReference) (rest : List Value) :
