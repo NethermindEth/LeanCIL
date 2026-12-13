@@ -58,14 +58,15 @@ def CallLayouts.alignment? (reader : CallLayouts) (type : TypeExpr) : Option Nat
 
 #print axioms CallLayouts.prepare_eq
 
-/-- The indices of the raw layouts that declare span fields, in table order. -/
+/-- The indices of the raw layouts that declare span fields, in table order. A method's object
+    sites share this one list, so the span check grows with the number of sites alone. -/
 def CallLayouts.spanHolders (reader : CallLayouts) : List Nat :=
   (reader.rawLayouts.zipIdx.filter (·.1.holdsSpans)).map (·.2)
 
 /-- Whether `type` names a struct whose raw layout declares span fields. Such a struct holds
-    managed references, so its bytes are no value that a snapshot can copy or reinterpret. Every
-    object site of a method reads the one `spanHolders` list, so no site compares identities or
-    walks the table; `holdsSpans_of_storage` gives the answer storage resolution would. -/
+    managed references, so its bytes are no value that a snapshot can copy or reinterpret. The
+    index decides even when the identity differs from its layout's; such a type has no storage,
+    so its unsupported shape already refuses it. -/
 def CallLayouts.holdsSpans (reader : CallLayouts) : TypeExpr → Bool
   | .aggregate _ index => reader.spanHolders.contains index
   | _ => false
