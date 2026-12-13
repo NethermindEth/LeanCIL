@@ -75,6 +75,8 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("DepositFrom", "Objects::DepositFrom(Examples.Account,Examples.Account,System.UInt32)", "objects"),
     ("Withdraw", "Objects::Withdraw(Examples.Account,System.UInt64)", "objects"),
     ("LinkedValue", "Objects::LinkedValue(Examples.Node,Examples.Node)", "objects"),
+    // A helper that stores nothing between the store and the call that loads the stored field.
+    ("LinkedValueAfterHelper", "Objects::LinkedValueAfterHelper(Examples.Node,Examples.Node,System.UInt64)", "objects"),
     ("IsIdle", "ItemPool::IsIdle(Examples.PooledItem)", "objects"),
     // A field tested against a small constant, in a signed, an equality and an unsigned branch.
     ("BelowFive", "Gauge::BelowFive()", "objects"),
@@ -96,6 +98,8 @@ var catalog = new (string Name, string Selector, string Group)[]
     // A helper that throws on one side of its test, and one that only computes, each from a caller over words.
     ("HelperThrows", "Gauge::Bounded(int,int)", "control"),
     ("HelperComputes", "Gauge::Twice(int)", "control"),
+    // Two helpers in turn from a caller over words: each `pre` is stated at the memory its call runs in.
+    ("HelperWordsInTurn", "Gauge::DoubledSmaller(int,int)", "control"),
     // A helper's result kept in a numeric local, by a caller over an object and by one over words alone, whose
     // frame makes its statement speak of any well-formed memory.
     ("HelperLocal", "Gauge::Slack()", "objects"),
@@ -140,6 +144,11 @@ var catalog = new (string Name, string Selector, string Group)[]
     ("ElementShift", "NodeArrays::Shift(Examples.Node[],Examples.Node)", "objects"),
     ("ElementInstall", "NodeArrays::Install(Examples.Node[],System.Int32,Examples.Node,System.UInt64)", "objects"),
     ("ElementStamp", "TagArrays::Stamp(System.String[],Examples.Tagged,System.UInt64)", "objects"),
+    // Element facts and a copied element's formation carried across helpers that store nothing, first or between
+    // stores.
+    ("ElementAfterStub", "NodeArrays::CopyAfterTest(Examples.Node[],System.UInt64,System.UInt64)", "objects"),
+    ("ElementStampAfterHelper", "TagArrays::StampAfterHelper(System.String[],Examples.Tagged,System.UInt64)",
+        "objects"),
     // A fresh array charged to the heap budget, filled and read back, forgotten by the footprint.
     ("FreshPair", "NodeArrays::Pair(Examples.Node,Examples.Node)", "objects"),
     // A writable span filled from the front, directly or through a helper storing its first element, and that
@@ -187,7 +196,8 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
 {
     "Countdown", "WordByte", "FillWords", "CountUntil", "CountCalls", "SpanAllZero", "SpanSum",
     "Choose", "SizeOfBranch", "SizeOfEqual", "Narrow", "CheckedAdd", "PacketValue",
-    "HelperThrows", "HelperObjectThrows",
+    "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelper", "ElementAfterStub",
+    "ElementStampAfterHelper",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArraySum", "SampleCount", "TileRelane", "PairLength"
 };
@@ -586,7 +596,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (gauge : Reference) (initial final : Memory) (result : W32) : Prop :=\n" +
             $"  result.toInt = {smallerLevel}"),
         (helperHole, "  exact post1")]),
-    // The helper keeps the memory, so the store after it starts from the caller's own field facts.
+    // The helper stores nothing, so the store after it starts from the caller's own field facts.
     ("HelperStore", [
         .. SaturateStub(18),
         ("def Precondition (gauge : Reference) (initial : Memory) : Prop := sorry",
@@ -599,7 +609,7 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
           -- `post1`, the helper's `post` of `output1`
           sorry
         """, "  exact ⟨_, held2, post1⟩")]),
-    // A caller over words alone composes the helper the same way, from the empty memory.
+    // A caller over words alone composes the helper the same way, from the empty memory it enters.
     ("HelperWords", [
         .. SaturateStub(21),
         ("def Precondition (value limit : W32) : Prop := sorry",
@@ -634,6 +644,30 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (value result : W32) : Prop := result = value + value"),
         ("    sorry -- `doubledContract.pre` at the call at OutlineHelpers.cs:40, from `assumed`", "    trivial"),
         (helperHole, "  exact post1")]),
+    // Each `pre` names the activation count of the memory its call runs in, which the caller proves from the
+    // empty memory it enters and from the first helper's `post`.
+    ("HelperWordsInTurn", [
+        ("  pre := fun value memory => sorry", "  pre := fun value memory => memory.nextIdentity = 1"),
+        ("  post := fun value initial final result => final = initial.enterActivation ∧ sorry",
+            "  post := fun value initial final result => final = initial.enterActivation ∧ result = value + value"),
+        ("    sorry -- what `doubledContract.post` states of the returned value, from `permitted`, its `pre`",
+            "    rfl"),
+        ("  pre := fun (value, limit) memory => sorry",
+            "  pre := fun (value, limit) memory => memory.nextIdentity = 2"),
+        ("final = initial.enterActivation ∧ sorry",
+            "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt"),
+        ("      -- limit.toInt`, from `permitted`, its `pre`\n      sorry\n  ·",
+            "      -- limit.toInt`, from `permitted`, its `pre`\n      omega\n  ·"),
+        ("      -- limit.toInt`, from `permitted`, its `pre`\n      sorry\n\n",
+            "      -- limit.toInt`, from `permitted`, its `pre`\n      omega\n\n"),
+        ("def Precondition (value limit : W32) : Prop := sorry", "def Precondition (value limit : W32) : Prop := True"),
+        ("def Postcondition (value limit result : W32) : Prop := sorry",
+            "def Postcondition (value limit result : W32) : Prop :=\n" +
+            "  result.toInt = min (value + value).toInt limit.toInt"),
+        ("    sorry -- `doubledContract.pre` at the call at OutlineHelpers.cs:124, from `assumed`", "    exact rfl"),
+        ("    sorry -- `saturateContract.pre` at the call at OutlineHelpers.cs:124, from `assumed`",
+            "    subst kept1\n    exact rfl"),
+        (helperPairHole, "  subst post1\n  exact post2")]),
     // The first result is stored into the frame's home and loaded back as the word the helper returned.
     ("HelperLocal", [
         .. SaturateStub(45, 46),
@@ -857,6 +891,16 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (_ next : Reference) (initial _ : Memory) (result : W64) : Prop :=\n" +
             "  result = Node.Value.of initial next"),
         (storedHole, "exact (nextValue.frame framed1 (apart_of_entries rfl)).2.trans nextValueEntered.2")]),
+    // The store's fact about the field reaches the later call through the helper's field equation.
+    ("LinkedValueAfterHelper", [
+        ("def Precondition (node next : Reference) (value : W64) (initial : Memory) : Prop := sorry",
+            "def Precondition (_ _ : Reference) (_ : W64) (_ : Memory) : Prop := True"),
+        ("def Postcondition (node next : Reference) (value : W64) (initial final : Memory) (result : W64)\n" +
+            "    : Prop := sorry",
+            "def Postcondition (_ next : Reference) (_ : W64) (initial _ : Memory) (result : W64) : Prop :=\n" +
+            "  result = Node.Value.of initial next"),
+        (storedHole, "exact nextValueEqual2.trans ((nextValue.frame framed1 (apart_of_entries rfl)).2.trans\n" +
+            "    nextValueEntered.2)")]),
     // Each path stores the total before it loads the span again, and the loop tactics step on with no frame lemma.
     ("SpanSum", [
         ("def Precondition (values1 : SpanView) (values1Elements : List W64) (initial : Memory)\n    : Prop := sorry",
@@ -1564,6 +1608,40 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
         ("sorry -- Postcondition of the returned value, with `held1`, `held2` the stored fields",
             "exact ⟨held1.after_confined framed2 (ReferenceArray.apart_single (show\n" +
             "      tagged.allocation ≠ tags.allocation from tagsLive1.field_ne held1.1.located rfl)), held2⟩")]),
+    // The stub keeps its caller's element facts, and the copied element forms after it.
+    ("ElementAfterStub", [
+        ("  pre := fun (value, limit) memory => sorry", "  pre := fun (value, limit) memory => True"),
+        ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ True"),
+        ("      -- `permitted`, its `pre`\n      sorry\n  ·", "      -- `permitted`, its `pre`\n      trivial\n  ·"),
+        ("      -- `permitted`, its `pre`\n      sorry\n\n", "      -- `permitted`, its `pre`\n      trivial\n\n"),
+        ("def Precondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
+            "    (value limit : W64) (initial : Memory) : Prop := sorry",
+            "def Precondition (_ : Reference) (_ : CIL.Extraction.TypeExpr) (_ : Nat) (_ _ : W64) (_ : Memory) :\n" +
+            "    Prop := True"),
+        ("def Postcondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
+            "    (value limit : W64) (initial final : Memory) : Prop := sorry",
+            "def Postcondition (nodes : Reference) (nodesElement : CIL.Extraction.TypeExpr) (nodesLength : Nat)\n" +
+            "    (_ _ : W64) (initial final : Memory) : Prop :=\n" +
+            "  ReferenceArray.Holds final nodes nodesElement nodesLength 1 (ReferenceArray.of initial nodes 0)"),
+        ("    sorry -- `largerContract.pre` at the call at Objects.cs:153, from `assumed`", "    trivial"),
+        ("  -- `post1`, the helper's `post` of `output1`\n  sorry",
+            "  -- `post1`, the helper's `post` of `output1`\n  exact held2")]),
+    // The field store's fact crosses the helper with no footprint, then the element store apart from it.
+    ("ElementStampAfterHelper", [
+        ("def Precondition (tags : Reference) (tagsElement : CIL.Extraction.TypeExpr) (tagsLength : Nat)\n" +
+            "    (tagged : Reference) (id : W64) (initial : Memory) : Prop := sorry",
+            "def Precondition (_ : Reference) (_ : CIL.Extraction.TypeExpr) (_ : Nat) (_ : Reference)\n" +
+            "    (_ : W64) (_ : Memory) : Prop := True"),
+        ("def Postcondition (tags : Reference) (tagsElement : CIL.Extraction.TypeExpr) (tagsLength : Nat)\n" +
+            "    (tagged : Reference) (id : W64) (initial final : Memory) : Prop := sorry",
+            "def Postcondition (tags : Reference) (tagsElement : CIL.Extraction.TypeExpr) (tagsLength : Nat)\n" +
+            "    (tagged : Reference) (id : W64) (initial final : Memory) : Prop :=\n" +
+            "  Tagged.Id.Holds final tagged id ∧\n" +
+            "    ReferenceArray.Holds final tags tagsElement tagsLength 1 (ReferenceArray.of initial tags 0)"),
+        ("sorry -- Postcondition of the returned value, with `held1`, `held3` the stored fields",
+            "have kept := held1.after_confined framed2 (fun _ member => nomatch member)\n" +
+            "  exact ⟨kept.after_confined framed3 (ReferenceArray.apart_single (show\n" +
+            "      tagged.allocation ≠ tags.allocation from tagsLive2.field_ne kept.1.located rfl)), held3⟩")]),
     // The second node comes back, and the caller's memory is confined to nothing.
     ("FreshPair", [
         ("def Precondition (first second : Reference) (initial : Memory) : Prop := sorry",

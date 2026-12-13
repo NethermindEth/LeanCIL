@@ -758,8 +758,8 @@ The outline suites check `new-proof` outlines:
     result, unsigned and signed checked adds, a `BitOperations` bit count and the same count an
     integer type declares, each stepped whole, and splits on unsigned and signed word tests;
   - straight-line methods over class instances, string fields and arrays of class references,
-    including element facts carried across element and field stores and an array the method
-    allocates;
+    including element facts carried across element and field stores and across helper calls that
+    store nothing, and an array the method allocates;
   - methods over value arrays of words, structs and vectors that class fields hold, including a
     struct element named across lines that equals the element its span constructor resolves;
   - struct instance methods storing fields.
@@ -768,13 +768,16 @@ The outline suites check `new-proof` outlines:
   unsigned narrow fields, struct value parameters, nested locals and receiver loops.
 - A static helper over words gets a contract stub. Its filled outline verifies where the helper
   tests its arguments and its result is returned, stored into a field or returned by a caller
-  over words alone, where it throws on one side and where it only computes. A `post` the helper's
+  over words alone, where it throws on one side, where it only computes, and where two helpers
+  are called in turn, each `pre` stated in the memory its call runs in. A `post` the helper's
   body does not meet, a `post` that does not give the caller's postcondition and a `pre` that
   admits the throwing side are rejected.
 - Filled outlines verify for a helper's result kept in an integer local by a caller over an
   object or over words alone, tested after it or not, for a helper over words that keeps its own
-  locals and one that tests them, and for a helper that tests a field of the object it is passed.
-  A `post` the object helper's body does not meet is rejected.
+  locals and one that tests them, for a helper that tests a field of the object it is passed, for
+  an element copied after a stub call and between a field store and a helper call, and for a
+  callee loading a field stored before a helper call. A `post` the object helper's body does not
+  meet is rejected.
 - An object helper called from a frame of locals, one that throws beyond a field and one that
   throws from a frame of its own verify filled. A `pre` that admits the object helper's throw
   fails saying the path must be ruled out.

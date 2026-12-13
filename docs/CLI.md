@@ -737,9 +737,9 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   from a reference field and stores nothing gets a `pre` asking that some object, such as
   `nodeNextTarget`, is held there with the facts it reads, and a `post` stating the result of
   whichever object the field holds; the caller names that object by its own fact that the field
-  holds it, from a store just before the call or a target of its statement. A loop
-  carries the object facts across its iterations, and a `callvirt` in it gets a contract like any
-  other call. A loop's statement assumes the same per-object facts, read from its body and callees
+  holds it, from a store before the call with only calls that store nothing between, or a target
+  of its statement. A loop carries the object facts across its iterations, and a `callvirt` in it
+  gets a contract like any other call. A loop's statement assumes the same per-object facts, read from its body and callees
   in order; when that reading stops, it assumes a fact of every named field of each object, `Owned`
   where the method or a callee stores the field.
 - A call in a straight-line body to a static helper over words gets a contract stub, since what
@@ -751,9 +751,12 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   the helper's method index in `Extracted.program`, split with `by_cases` on each test. When
   `cil_loop_obligation` fails on a throwing side, its error says that the path is reached unless
   one of the definitions it unfolds rules it out. At the call the caller states `permitted1`,
-  the helper's `pre` of the values passed, as a hole to prove from `assumed`. `cil_contract_steps`
-  composes the call through the contract `with called1 output1 call1`, naming the memory after it,
-  the result and the call's `CallResult`. The proof reads what `post` states of the result as
+  the helper's `pre` of the values passed in the memory the call runs in, as a hole to prove from
+  `assumed`: in a body over words alone, `Memory.empty.enterActivation` for the first call and
+  the memory the previous call returned for each later one. `cil_contract_steps` composes the
+  call through the contract `with stored1 output1 call1`, naming the memory after it, the result
+  and the call's `CallResult`; `kept1` states that memory as the one before the call with the
+  helper's activation entered. The proof reads what `post` states of the result as
   `post1` from `call1.post`, which the postcondition hole's comment cites. A wrong `pre` or `post`
   fails in the `Holds` theorem or at the caller; neither error is silent.
 - A helper that takes an object or keeps integer locals, tests words it names from its arguments,

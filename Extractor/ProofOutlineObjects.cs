@@ -144,18 +144,24 @@ internal static partial class ProofOutline
     /// object `Passed` for it, the contract's `Input` at the call and `Where` the call is.</remarks>
     sealed record CallStep(Callee Callee, int Stores, int FieldMemory, Access[] Needs, Reached[] Live,
         Access? Writes, int Number,
-        (Reached Target, string Held)[] Found, (Reached Callee, Reached Passed)[] Passed)
+        FieldTarget[] Found, (Reached Callee, Reached Passed)[] Passed)
     {
         internal string? Input { get; init; }
         internal string? Where { get; init; }
     }
 
+    /// <summary>The object `Target` that `Holder`'s reference `Field` holds at a call and the fact `Held` that
+    /// says so: a premise of the caller's memory, or with `Written` the `held` fact of the store at that write.
+    /// </summary>
+    sealed record FieldTarget(Reached Target, string Held, Reached Holder, ViewField Field, int Written = 0);
+
     /// <summary>A static helper over words whose contract the author states: the outline names its inputs, steps
     /// its body against the contract and leaves `pre` and `post` as holes.</summary>
     sealed record Stub(int Index, string Name, MethodDefinition Method, string[] Inputs, int[] Widths, int Result);
 
-    /// <summary>A call through a stub's contract after `Stores` writes, which change no memory: `Input` is the
-    /// contract's input at the call and `Number` names its result and postcondition.</summary>
+    /// <summary>A call through a stub's contract after `Stores` writes, which stores nothing and only enters its
+    /// activation: `Input` is the contract's input at the call and `Number` names its result and postcondition.
+    /// </summary>
     sealed record StubCall(Stub Stub, string Input, int Stores, int Number, string Where);
 
     /// <summary>The end of a callee's path that throws at `Where`; its contract's `pre` must exclude the path.
@@ -172,7 +178,7 @@ internal static partial class ProofOutline
     /// from reference fields and its initial memory.</summary>
     /// <remarks>An `Open` callee tests what it reads, so each side returns its own word: its contract asks the
     /// facts its body needs and leaves the rest of `pre` and `post` to the author. It stores nothing, so it
-    /// keeps the memory unless it keeps locals.</remarks>
+    /// only enters its activation unless it keeps locals.</remarks>
     sealed record Callee(int Index, string Name, Specification Spec, ObjectWalk Walk, ObjectPlan Plan,
         bool Open = false)
     {
@@ -830,7 +836,7 @@ internal static partial class ProofOutline
             var name = callee.Spec.Method.Name;
             var needs = new List<Access>();
             var live = new List<Reached>();
-            var found = new List<(Reached, string)>();
+            var found = new List<FieldTarget>();
             var objects = new Dictionary<Reached, Reached>();
             Access? writes = null;
             string? Need(Reached reached, Reached passed)
@@ -867,9 +873,9 @@ internal static partial class ProofOutline
                     return $"a call to `{name}` that loads `{load.Field.Lean}`, whose object the caller names " +
                         "only before any write or right after storing it";
                 if (holding.Bound)
-                    needs.Add(new Access(holder, field, AccessKind.Load, false, stores, Target: holding.Target));
-                if (Need(target, holding.Target) is { } reason) return reason;
-                found.Add((holding.Target, holding.Held));
+                    needs.Add(new Access(holder, field, AccessKind.Load, false, stores, Target: holding.Found.Target));
+                if (Need(target, holding.Found.Target) is { } reason) return reason;
+                found.Add(holding.Found);
             }
             if (callee.Store is { } store)
             {
@@ -890,9 +896,9 @@ internal static partial class ProofOutline
         }
 
         /// <summary>The object `holder`'s reference `field` holds in the current memory and the fact that says
-        /// so: the last write's when it stored that field, or before any write a target the statement binds.
-        /// </summary>
-        (Reached Target, string Held, bool Bound)? Holding(Reached holder, ViewField field, ViewField[] fields)
+        /// so: the last store's `held` fact at its write `Written` when it stored that field, or before any write a
+        /// target the statement binds.</summary>
+        (FieldTarget Found, bool Bound)? Holding(Reached holder, ViewField field, ViewField[] fields)
         {
             if (stores > 0)
             {
@@ -904,20 +910,21 @@ internal static partial class ProofOutline
                     Allocation allocation => allocation,
                     _ => null
                 }).OfType<object>().LastOrDefault();
+                // Only calls that store nothing may follow that store, so its fact carries to the current memory.
                 return last is Access { Target: { } stored } access && access.Object == holder && access.Field == field
-                    ? (stored, $"held{stores}.2", false) : null;
+                    ? (new(stored, $"held{access.Stores + 1}", holder, field, access.Stores + 1), false) : null;
             }
             var name = holder.Name + Capitalized(field.Name);
             var reached = Objects.FirstOrDefault(other => other.Name == name + "Target");
             if (reached is null)
                 Objects.Add(reached = new Reached(name + "Target", fields, name + "Held", holder.Name));
-            return (reached, reached.Held!, true);
+            return (new(reached, reached.Held!, holder, field), true);
         }
 
         /// <summary>A callee's term over its parameters, the objects it loads and its initial memory, in the
         /// caller's names and memory.</summary>
         static string Substitute(string term, Callee callee, Item?[] arguments, string memory,
-            (Reached Target, string Held)[] found)
+            FieldTarget[] found)
         {
             var names = callee.Spec.Parameters.Select((parameter, position) => (parameter.Name,
                 Value: arguments[position] switch
@@ -1284,7 +1291,8 @@ internal static partial class ProofOutline
         lean.Line(spec.Result is { } result ? $"  results result := [{result.Encode("result")}]" : "  results _ := []");
         // A term that fits on its own continuation line stays whole; a longer one breaks at its spaces.
         static string[] Parts(string term) => term.Length + 6 <= 100 ? [term] : term.Split(' ');
-        lean.Wrapped($"  pre := fun {Pattern(pre)} memory =>", Parts(pre.Length == 0 ? "True" : pre), "");
+        lean.Wrapped($"  pre := fun {Pattern(pre)} {Used("memory", pre)} =>", Parts(pre.Length == 0 ? "True" : pre),
+            "");
         lean.Wrapped($"  footprint := fun {Pattern(footprint)} =>", [footprint], "");
         lean.Wrapped($"  post := fun {Pattern(post)} {Used("initial", post)} {Used("final", post)} " +
             $"{(spec.Result is null ? "_" : "result")} =>", Parts(post), "");
@@ -1466,8 +1474,10 @@ internal static partial class ProofOutline
         Dictionary<(string Key, int Stores), string> known, List<object> stored, List<string> facts,
         List<string> branches, ObjectFrame? frame = null, Dictionary<string, ViewField>? entryFields = null)
     {
+        /// <summary>The memory a step after `stores` writes runs in: before any write, the caller's memory, or the
+        /// empty memory of a body over words alone, entered by the activation.</summary>
         string ExecutionMemory(int stores) => stores == 0 && frame is null
-            ? "initial.enterActivation" : ObjectWalk.Memory(stores);
+            ? (spec.Symbolic ? "initial" : "Memory.empty") + ".enterActivation" : ObjectWalk.Memory(stores);
 
         int localReads;
         readonly Dictionary<string, ViewField> fieldEqualities = entryFields ?? [];
@@ -1539,17 +1549,53 @@ internal static partial class ProofOutline
                 Access store => $"{previous}.after_confined framed{level} (ReferenceArray.apart_single (show " +
                     $"{array}.allocation ≠ {store.Object.Name}.allocation from ({ArrayLive(array, level - 1)}" +
                     $".field_ne {FieldFact(store.Object, store.Field, level - 1)}.located rfl).symm))",
-                Allocation => $"{previous}.after_confined framed{level} {Nowhere}",
+                // An allocation and a call that stores nothing are each confined to no footprint.
+                Allocation or StubCall or CallStep { Writes: null } =>
+                    $"{previous}.after_confined framed{level} {Nowhere}",
                 _ => throw new InvalidOperationException($"no carry of `{slot}` across write {level}")
             });
 
         /// <summary>That nothing lies in the empty footprint an allocation writes.</summary>
         const string Nowhere = "(fun _ member => nomatch member)";
 
-        /// <summary>That write `level` keeps every allocation: a slot store's equation or a field write's.
+        /// <summary>That write `level` keeps every allocation: a slot store's equation, a field write's, or the
+        /// memory equation of a call that stores nothing, which only enters its activation.</summary>
+        string Kept(int level) => stored[level - 1] switch
+        {
+            Access { Field.Kind: ClassViews.FieldKind.Word } => $"(write_allocations _ _ _ _ _ written{level})",
+            StubCall or CallStep { Writes: null } => $"((congrArg Memory.allocations {Entered(stored[level - 1])} :) " +
+                $": stored{level}.allocations = {ExecutionMemory(level - 1)}.allocations)",
+            _ => $"(ReferenceArray.allocations_of_setSlot wrote{level})"
+        };
+
+        /// <summary>The fact that the memory after a call that stores nothing is the memory before it with the
+        /// callee's activation entered: the first part of its contract's `post`, as the call's steps name it.
         /// </summary>
-        string Kept(int level) => stored[level - 1] is Access { Field.Kind: ClassViews.FieldKind.Word }
-            ? $"(write_allocations _ _ _ _ _ written{level})" : $"(ReferenceArray.allocations_of_setSlot wrote{level})";
+        static string Entered(object call) => call switch
+        {
+            CallStep { Callee.Walk.NumericHomes: true } => throw new InvalidOperationException(
+                "a callee that keeps locals states no memory equation"),
+            CallStep { Callee: { Open: true, Walk.Returned: null } } open => $"kept{open.Number}",
+            CallStep closed => $"post{closed.Number}",
+            StubCall stub => $"kept{stub.Number}",
+            _ => throw new InvalidOperationException("only a call enters an activation")
+        };
+
+        /// <summary>That `found.Holder`'s field holds `found.Target` after `stores` writes, as an equation and as the
+        /// facts a step is given: the caller's premise, or the store's equation with the field's equations across
+        /// the calls after it, which each store nothing and keep the value.</summary>
+        /// <remarks>The step is given the store's own equation, since each later equation rewrites the field's
+        /// value back to the memory before its call.</remarks>
+        (string Equation, string[] Facts) FoundHeld(FieldTarget found, int stores)
+        {
+            if (found.Written == 0) return (found.Held, [found.Held]);
+            _ = FieldFact(found.Holder, found.Field, stores);
+            var equalities = Enumerable.Range(found.Written + 1, stores - found.Written)
+                .Select(level => ObjectWalk.Fact(found.Holder, found.Field) + "Equal" + level).ToArray();
+            var stored = found.Held + ".2";
+            return (equalities.Aggregate(stored, (chain, equality) => $"({equality}.trans {chain})"),
+                [.. equalities, stored]);
+        }
 
         /// <summary>`formed`, the formation of a reference in `initial`, after `stores` writes; the walk lets
         /// none cross a call that writes.</summary>
@@ -1908,7 +1954,7 @@ internal static partial class ProofOutline
                 var fact = FieldFact(need.Object, need.Field, call.Stores);
                 Add(need.Kind == AccessKind.Read && owns(need.Object, need.Field) ? fact + ".toReadable" : fact);
             }
-            foreach (var (_, held) in call.Found) Add(held);
+            foreach (var fact in call.Found.SelectMany(found => FoundHeld(found, call.Stores).Facts)) Add(fact);
             if (call.Callee.Open)
             {
                 // The facts the callee's body needs come in the order its contract's `pre` states them.
@@ -1986,7 +2032,8 @@ internal static partial class ProofOutline
                 // The result is stated of whatever objects the fields hold: those the caller's facts name.
                 lean.Line($"{indent}obtain ⟨post{number}, returned{number}⟩ := post{number}");
                 lean.Wrapped($"{indent}have returned{number} := returned{number}",
-                    call.Found.SelectMany(found => new[] { found.Target.Name, found.Held }), "");
+                    call.Found.SelectMany(found => new[] { found.Target.Name, FoundHeld(found, call.Stores).Equation }),
+                    "");
                 lean.Line($"{indent}subst returned{number}");
             }
             else if (call.Callee.Walk.Returned is not null)
@@ -2014,9 +2061,7 @@ internal static partial class ProofOutline
         {
             var name = call.Stub.Name;
             var number = call.Number;
-            // A body over words alone runs from the empty memory, which its statement names outright.
-            var memory = spec.Symbolic ? ExecutionMemory(call.Stores) : "Memory.empty";
-            Permit(name, number, call.Input, memory, call.Where, []);
+            Permit(name, number, call.Input, ExecutionMemory(call.Stores), call.Where, []);
             Add($"{name}_holds");
             Add($"{name}Contract");
             if (frame is null) Add("leaveFrame");
@@ -2028,7 +2073,7 @@ internal static partial class ProofOutline
             Add($"{name}Contract");
             lean.Line($"{indent}have post{number} := call{number}.post");
             lean.Line($"{indent}dsimp only [{name}Contract] at post{number}");
-            // The contract keeps the memory, so the path's facts and names stay those before the call.
+            // The contract's memory equation stays `kept`, which carries allocation facts across the call.
             lean.Line($"{indent}obtain ⟨kept{number}, post{number}⟩ := post{number}");
             KeepCall(call, call.Stores, number, name);
         }
