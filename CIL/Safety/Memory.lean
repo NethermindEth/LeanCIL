@@ -152,7 +152,8 @@ def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :
   match memory.allocations identity with
   | some allocation => match allocation.kind with
     | .frame activation => some activation
-    | _ => none
+    -- Listing the other kinds keeps the match, and so `WellFormed`, free of `propext`.
+    | .managedHeap | .callerStack | .immutableStatic | .object _ => none
   | none => none
 
 /-- Every frame allocation carries a label already issued. -/
@@ -184,6 +185,8 @@ theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
   frameLabels _ _ found := nomatch found
+/-- info: 'CIL.Safety.Memory.empty_wellFormed' does not depend on any axioms -/
+#guard_msgs in
 #print axioms Memory.empty_wellFormed
 
 /-- The allocation `id`, failing if it is missing or has expired. -/
