@@ -210,9 +210,11 @@ kernel reduction completes in seconds.
 
 Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds`,
 `OutcomeContract.HoldsCLR` or `OutcomeContract.HoldsAtEntryCLR` of a contract, of
-`Extracted.program`, at the index of the extraction's entry method, the method the gate names. The
-theorem audit reads that statement through definitions at its head, and the index through
-definitions of a numeral, as for a refutation. A production theorem that verifies but states
+`Extracted.program`, at the index of the extraction's entry method, the method the gate names. It
+may state that claim given assumed imports, as `HoldsGiven Extracted.program imports (fun linked =>
+c.Holds linked index)`. The theorem audit reads that statement through definitions at its head,
+and the index through definitions of a numeral such as `bind_method` declares, as for a
+refutation. A production theorem that verifies but states
 anything else, such as a helper lemma or a contract of a callee, fails at stage
 `statement identity`, and its gate has no refutation to compare, so each of its `rejected`
 variants fails at that stage too. A refutation states the matching `Refuted` with the same

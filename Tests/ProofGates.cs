@@ -822,6 +822,55 @@ File.WriteAllText(Path.Combine(semanticFix, "Pair.cs"), """
     }
     #endif
     """);
+// Gate theorems about Combine's extraction that name its methods through bind_method, directly and under HoldsGiven.
+// The contract holds vacuously, so only the method each statement names decides its gate.
+File.WriteAllText(Path.Combine(package, "PairClaims.lean"), """
+    import Extracted
+    import CIL.MethodIdentity
+    import CIL.Safety.MethodContract
+    import CIL.Safety.Imports
+    open CIL.Safety
+    namespace PairClaims
+    bind_method combine combineBody := "System.UInt64 Pair::Combine(Pair&)"
+    bind_method setSum setSumBody := "System.UInt64 Pair::SetSum(System.UInt64,System.UInt64)"
+    /-- No input meets the precondition. -/
+    def contract : MethodContract Unit where
+      args _ := []
+      pre _ _ := False
+      footprint _ := []
+      post _ _ _ _ := True
+    /-- The contract holds of any method of any program. -/
+    theorem vacuous (program : CIL.Program) (method : Nat) : contract.Holds program method :=
+      fun _ _ impossible => False.elim impossible
+    /-- The entry method, named by its binding. -/
+    theorem entry : contract.Holds Extracted.program combine := vacuous _ _
+    /-- The callee, named by its binding. -/
+    theorem callee : contract.Holds Extracted.program setSum := vacuous _ _
+    /-- The entry method in every linked program whose imports hold. -/
+    theorem givenEntry : HoldsGiven Extracted.program (fun _ => True)
+        (fun linked => contract.Holds linked combine) :=
+      HoldsGiven.closed fun linked _ => vacuous linked combine
+    /-- The callee in every linked program whose imports hold. -/
+    theorem givenCallee : HoldsGiven Extracted.program (fun _ => True)
+        (fun linked => contract.Holds linked setSum) :=
+      HoldsGiven.closed fun linked _ => vacuous linked setSum
+    /-- A claim about the base program, not the linked one. -/
+    theorem givenBase : HoldsGiven Extracted.program (fun _ => True)
+        (fun _ => contract.Holds Extracted.program combine) :=
+      HoldsGiven.closed fun _ _ => vacuous _ _
+    #print axioms entry
+    #print axioms callee
+    #print axioms givenEntry
+    #print axioms givenCallee
+    #print axioms givenBase
+    end PairClaims
+
+    """);
+(string Theorem, string? Refusal)[] claims =
+[
+    ("entry", null), ("callee", "of method 1, System.UInt64 Pair::SetSum"), ("givenEntry", null),
+    ("givenCallee", "of method 1, System.UInt64 Pair::SetSum"), ("givenBase", "does not state a contract's Holds")
+];
 var semanticManifest = Path.Combine(directory, "semantic-gates.json");
 var semanticResults = Path.Combine(directory, "semantic-results.json");
 File.WriteAllText(semanticManifest, JsonSerializer.Serialize(new
@@ -856,7 +905,11 @@ File.WriteAllText(semanticManifest, JsonSerializer.Serialize(new
                     expect = "unchanged", program = "different" }
             }
         }
-    }
+    }.Concat(claims.Select(claim => new
+    {
+        name = "claim-" + claim.Theorem, build = new { project = "prod" }, method = "Pair::Combine(Pair&)",
+        profiles = scalar, proof = "PairClaims.lean", theorem = "PairClaims." + claim.Theorem
+    })).ToArray()
 }));
 // Only the unchanged variants run: production's placeholder theorem states no contract and would fail its gate.
 string[] semanticVariants = ["same-metadata", "renamed-callee", "changed-callee", "changed-layout"];
@@ -873,6 +926,21 @@ foreach (var variantName in semanticVariants)
 }
 Console.WriteLine("PASS program comparison ignores callee tokens, layout kind, interfaces, " +
     "impl flags and assembly version");
+var claimResults = Path.Combine(directory, "claim-results.json");
+var claimRun = Execute([.. cli, "gates", semanticManifest, "--results", claimResults,
+    .. claims.SelectMany(claim => new[] { "--only", $"claim-{claim.Theorem}/scalar/production" })]);
+var claimRows = JsonDocument.Parse(File.ReadAllText(claimResults)).RootElement.GetProperty("rows").EnumerateArray()
+    .ToArray();
+foreach (var (theorem, refusal) in claims)
+{
+    var row = Row(claimRows, "production", gate: "claim-" + theorem);
+    Expect(refusal is null ? Text(row, "status") == "verified"
+        : Text(row, "status") == "failed" && Text(row, "stage") == "statement identity" &&
+            Text(row, "error")!.Contains(refusal, StringComparison.Ordinal),
+        "A gate theorem naming its method through a binding or HoldsGiven was misjudged:\n" + claimRun.Output, row);
+}
+Expect(claimRun.Code == 1, "Refused gate theorems did not fail the run:\n" + claimRun.Output);
+Console.WriteLine("PASS gate theorems name their entry method through bind_method and HoldsGiven");
 
 static void CheckContractSpineScaling()
 {

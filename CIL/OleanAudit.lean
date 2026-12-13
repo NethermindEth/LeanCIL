@@ -62,7 +62,8 @@ one stating `Not` of a library contract's `Holds`, each read through the definit
 statement's head as the kernel comparison unfolds them. A theorem that `matches` when `refuted`
 reports as `refutes` the subject of the counterexample predicate it was compared with.
 `term` also reports, as `holds`, the contract, program and method of a theorem stating a library
-contract's `Holds`, read through the same definitions.
+contract's `Holds`, read through the same definitions, directly or as the claim of `HoldsGiven`
+about each linked program, whose program is then `HoldsGiven`'s base.
 
 RESULT (JSON):
   { "modules": { N: olean path },
@@ -265,15 +266,16 @@ def contracts : List Contract :=
 def aliasDepth : Nat := 16
 
 /-- `type` with the definition at its head unfolded, at most `depth` times, until the head is
-    `Not`, a contract predicate's name or no definition. Classification reads statements through
-    it, as the kernel comparison of statements unfolds any definition, so an alias of a contract
-    claim is classified as the claim it stands for. -/
+    `Not`, `HoldsGiven`, a contract predicate's name or no definition. Classification reads
+    statements through it, as the kernel comparison of statements unfolds any definition, so an
+    alias of a contract claim is classified as the claim it stands for. -/
 def unfoldAliases (find : Name → Option ConstantInfo) : Nat → Expr → Expr
   | 0, type => type
   | depth + 1, type =>
     match type.getAppFn with
     | .const name levels =>
-      if name == `Not || contracts.any (fun c => c.holds == name || c.refuted == name) then type
+      if name == `Not || name == `CIL.Safety.HoldsGiven ||
+          contracts.any (fun c => c.holds == name || c.refuted == name) then type
       else match find name with
         | some (.defnInfo info) => unfoldAliases find depth <| stripMData <|
             (info.value.instantiateLevelParams info.levelParams levels).beta type.getAppArgs
@@ -376,15 +378,30 @@ def refutation (env : Environment) (ownerOf : Name → Option Name) (thm : Name)
     ("line", toJson ranges.selectionRange.pos.line),
     ("column", toJson ranges.selectionRange.pos.column)]
 
+/-- A contract claim and the program it is about: `claim` and its program argument, or, for
+    `HoldsGiven base imports (fun linked => claim)` whose claim is about `linked`, that claim
+    read through `unfoldAliases` and `base`, which every linked program extends. -/
+def givenClaim (env : Environment) (ownerOf : Name → Option Name) (claim : Expr) :
+    Option (Expr × Expr) :=
+  match claim.getAppFn, claim.getAppArgs with
+  | .const `CIL.Safety.HoldsGiven _, #[base, _, linked] =>
+    if ownerOf `CIL.Safety.HoldsGiven != some `CIL.Safety.Imports then none
+    else match stripMData linked with
+      | .lam _ _ body _ =>
+        let inner := unfoldAliases env.find? aliasDepth (stripMData body)
+        if inner.getAppArgs[3]?.map stripMData == some (Expr.bvar 0) then some (inner, base)
+        else none
+      | _ => none
+  | _, arguments => arguments[3]?.map (claim, ·)
+
 /-- When `type`, read through `unfoldAliases`, is a library contract's `Holds` applied to
-    arguments, that contract and the program and method it names, read as `refutation` reads
-    them; otherwise `none`. -/
+    arguments, directly or as the claim of a `HoldsGiven`, that contract and the program and
+    method it names, read as `refutation` reads them; otherwise `none`. -/
 def holdsClaim (env : Environment) (ownerOf : Name → Option Name) (type : Expr) : Option Json := do
-  let claim := unfoldAliases env.find? aliasDepth type
+  let (claim, program) ← givenClaim env ownerOf (unfoldAliases env.find? aliasDepth type)
   let contract ← contractAt ownerOf (·.holds) claim
-  let arguments := claim.getAppArgs
-  let program := arguments[3]?.bind (programConstant? env aliasDepth ∘ stripMData)
-  let method := arguments[4]?.bind (methodIndex? env methodIndexDepth ∘ stripMData)
+  let program := programConstant? env aliasDepth (stripMData program)
+  let method := claim.getAppArgs[4]?.bind (methodIndex? env methodIndexDepth ∘ stripMData)
   return Json.mkObj [("contract", toJson contract.holds.toString),
     ("program", toJson (program.map toString)), ("method", toJson method)]
 
