@@ -137,7 +137,7 @@ private def binaryLanes (width : Nat) (f : W64 → W64 → W64) : List Value →
   | _ => none
 
 /-- An 8-bit immediate operand; a larger `i32` is stuck. -/
-private def immediate (v : Value) : Option (BitVec 8) :=
+def immediate (v : Value) : Option (BitVec 8) :=
   match v with
   | .i32 x => if x.toNat < 256 then some (x.setWidth 8) else none
   | _ => none

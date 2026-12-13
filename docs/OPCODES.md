@@ -491,6 +491,12 @@ writing, so either overlap direction and exact aliases are supported. A short de
 raises `ArgumentException` or returns false without reading or writing bytes. Empty copies need
 no byte access; nonempty copies need write authority and preserve neighbouring bytes.
 
+`MemoryExtensions.SequenceEqual` over two readonly spans of an integer element, which C# also
+binds for a writable receiver after converting it, compares the two views' bytes, which for an integer element is
+`IEquatable<T>.Equals`. Unequal lengths return false without reading either range, and empty views
+compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
+the comparer overloads are not modelled.
+
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
 `ArgumentOutOfRangeException`. A short `TryRead` writes initialized `default(T)` to its out
@@ -815,7 +821,7 @@ every admitted hardware profile.
 | `System.Numerics.BitOperations` | `RotateLeft` / `RotateRight` on `uint`, `ulong` or `nuint`, with `int` count | Circular rotation, count modulo 32/64, including negative counts |
 | Primitive integer types | Static `RotateLeft` / `RotateRight` on `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, with `int` count | The same 32/64-bit rotation semantics, including signed inputs and negative counts |
 | `System.Byte`, `System.UInt16` | Static `RotateLeft` / `RotateRight`, with `int` count | Input truncates to 8/16 bits; count is modulo the width, including negative counts; result is zero-extended to `i32`. |
-| `System.Numerics.BitOperations` | `PopCount`, `LeadingZeroCount`, `TrailingZeroCount` on `uint`, `ulong` or `nuint` | `int` result; zero has 32/64 leading/trailing zeros |
+| `System.Numerics.BitOperations` | `PopCount`, `LeadingZeroCount`, `TrailingZeroCount` on `uint`, `ulong` or `nuint`; `TrailingZeroCount` also on `int`, `long` or `nint` | `int` result; zero has 32/64 leading/trailing zeros. A signed operand counts the zeros of its two's-complement bits. |
 | `System.Int32`, `System.UInt32`, `System.Int64`, `System.UInt64`, `System.IntPtr`, `System.UIntPtr` | Static `PopCount`, `LeadingZeroCount`, `TrailingZeroCount` | Result retains the input's integer type; zero has 32/64 leading/trailing zeros. Native integers use the validated 64-bit target. |
 | `System.Byte`, `System.SByte`, `System.UInt16`, `System.Int16` | Static `PopCount`, `LeadingZeroCount`, `TrailingZeroCount` | Input truncates to the declared width; count results retain the input type and use `i32` stack values. Zero has 8/16 leading/trailing zeros. |
 | `System.Byte`, `System.UInt16` | Static `Log2` | Input truncates to the declared width; result retains the input type, represented on the CIL stack as `i32`. |

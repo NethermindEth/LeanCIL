@@ -755,7 +755,8 @@ bit. Native overloads assume 64 bits. Primitive signed and unsigned 32-bit, 64-b
 population/leading-zero/trailing-zero counts reuse the same count functions, with the result
 encoded in the declared 32-bit or 64-bit stack representation. Unsigned primitive `Log2` uses
 the same logarithm function and result encoding. Primitive `IsPow2` uses the signedness-aware
-power-of-two model. Signed `Log2` is unsupported.
+power-of-two model. Signed `Log2` is unsupported. The signed `BitOperations.TrailingZeroCount`
+overloads count the operand's two's-complement bits, as the runtime casts to the unsigned type.
 Correspondence to these primitive methods and the selected .NET BitOperations and BinaryPrimitives
 overloads remains a runtime assumption backed by exact signature checks and boundary/runtime
 comparisons.
