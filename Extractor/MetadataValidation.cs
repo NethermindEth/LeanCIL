@@ -976,7 +976,6 @@ internal static class MetadataValidation
                     parameterHomes = ParameterStorage.IndexHomes(ParameterStorage.Analyze(method, reachable), method.Body.Variables.Count);
                 }), named: true))
                 continue;
-            Check(method, null, () => ReadOnlyReturns.Validate(method, reachable!), named: true);
             var admission = new InstructionAdmission(method, profile, methodIndices, constrainedTargets,
                 layoutContext, imports, nativeOperands!, parameterHomes!, constructorSites);
             foreach (var instruction in reachable!)

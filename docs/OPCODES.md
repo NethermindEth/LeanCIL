@@ -571,12 +571,8 @@ reading, and the span indexers' `!0& modreq(InAttribute)` stays the spelling the
 `modopt`, other `modreq` types, the modifier on a by-value return or inside the reference, and an
 `InAttribute` from any other scope are rejected with the modified type in the message.
 
-The model does not mark the returned reference readonly, so the extractor holds a caller to what
-C# allows it. A reference returned this way may be read through, offset, kept in a local and passed
-as an `in` or `ref readonly` argument or as the receiver of a readonly member. Storing through it,
-storing it, passing it to any other parameter or an indirect call, and returning it from a method
-whose own return is not `ref readonly` are rejected. `Unsafe.AsRef` takes it as a `ref readonly`
-argument and returns an ordinary reference, the explicit escape C# also offers.
+The modifier is a compile-time contract the CLR does not enforce, so a caller's store through the
+returned reference is an ordinary by-reference write, and the model runs it as one.
 
 ### `init` accessors
 

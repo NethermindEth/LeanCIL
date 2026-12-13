@@ -12,11 +12,10 @@
 
 using System.Reflection;
 using Mono.Cecil;
-using Mono.Cecil.Cil;
 
 // `ArrayElementReferences.Element` returned as `ref readonly int`, the signature Roslyn gives
-// `ref readonly int Element(int[] values, int index) => ref values[index]`. `Read` reads through it and `Write` stores
-// through it, which C# rejects and the extractor refuses.
+// `ref readonly int Element(int[] values, int index) => ref values[index]`. `Read` reads through it. `Write` stores
+// through it, which C# rejects but the CLR runs as an ordinary by-reference write, and so does the model.
 var root = At("artifacts/ReadOnlyReturns");
 Directory.CreateDirectory(root);
 var evidence = new GeneratedEvidence(root);
@@ -27,7 +26,6 @@ const string readSelector = "ArrayElementReferences::Read(System.Int32[],System.
 const string writeSelector = "ArrayElementReferences::Write(System.Int32[],System.Int32,System.Int32)";
 const string inAttribute = "System.Runtime.InteropServices.InAttribute";
 const string returnRejection = "System.Runtime's modreq(InAttribute) directly on a closed by-reference return";
-const string writeRejection = "Unsupported write through a `ref readonly` return";
 
 static MethodDefinition Method(ModuleDefinition module, string name) =>
     module.GetType(owner).Methods.Single(method => method.Name == name);
@@ -55,12 +53,16 @@ RequireLeanFixtures("CIL.Extraction.Translation");
 var runtime = Assembly.LoadFile(readOnly).GetType(owner)!;
 if (!Equals(runtime.GetMethod("Read")!.Invoke(null, [new[] { 3, 5 }, 1]), 5))
     throw new Exception("Incorrect runtime read through a readonly return");
+var written = new[] { 3, 5 };
+if (!Equals(runtime.GetMethod("Write")!.Invoke(null, [written, 1, 7]), 7) || written[1] != 7)
+    throw new Exception("Incorrect runtime write through a readonly return");
 
-// The entry and its reading caller extract; the kernel binds the modified row and runs both.
-foreach (var (name, selector, result) in new[]
+// The entry and its callers extract; the kernel binds the modified row and runs each, the store as a plain write.
+foreach (var (name, selector, extra, result, stored) in new[]
 {
-    ("Element", elementSelector, ".reference (.address ⟨0, 4⟩)"),
-    ("Read", readSelector, ".scalar (.i32 5)")
+    ("Element", elementSelector, "", ".reference (.address ⟨0, 4⟩)", 5),
+    ("Read", readSelector, "", ".scalar (.i32 5)", 5),
+    ("Write", writeSelector, ", .scalar (.i32 7)", ".scalar (.i32 7)", 7)
 })
 {
     var output = Path.Combine(root, name);
@@ -81,74 +83,21 @@ foreach (var (name, selector, result) in new[]
           nextIdentity := 1 }
         theorem readonly_return :
             (match CIL.Safety.invoke Extracted.program 128 0
-              [.array ⟨.address ⟨0, 0⟩, 2, .signed32⟩, .scalar (.i32 1)] inputMemory with
-             | .ok outcome => outcome.2 == [{{result}}] && (outcome.1.cells 0 4).bits == 5
+              [.array ⟨.address ⟨0, 0⟩, 2, .signed32⟩, .scalar (.i32 1){{extra}}] inputMemory with
+             | .ok outcome => outcome.2 == [{{result}}] && (outcome.1.cells 0 4).bits == {{stored}}
              | .error _ => false) = true := by decide +kernel
         #print axioms readonly_return
         """);
     evidence.Add(proof, "PASS certified readonly return: " + name);
 }
 
-// A caller may not write through the returned reference, nor pass it where the callee may.
+// Refuses the fixture's selector and returns the message.
 string Refused(string fixture, string selector)
 {
     var result = Execute(["dotnet", ExtractorPath, "extract", fixture, selector,
         Path.Combine(Path.GetDirectoryName(fixture)!, "Rejected")]);
-    if (result.Code == 0) throw new Exception("Accepted a write through a readonly return: " + fixture);
+    if (result.Code == 0) throw new Exception("Accepted a modified return: " + fixture);
     return result.Output;
-}
-var store = Refused(readOnly, writeSelector);
-if (!store.Contains(writeRejection, StringComparison.Ordinal) || !store.Contains("stind.i4", StringComparison.Ordinal))
-    throw new Exception("Incorrect readonly store rejection:\n" + store);
-Console.WriteLine("PASS readonly return rejection: store");
-
-// `Read` hands the reference to a helper: a plain `ref` parameter is refused, an `in` one is admitted.
-MethodDefinition Helper(ModuleDefinition module, bool readOnlyParameter)
-{
-    var helper = new MethodDefinition("ReadReference",
-        Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
-    var parameter = new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32));
-    if (readOnlyParameter)
-    {
-        parameter.Attributes = Mono.Cecil.ParameterAttributes.In;
-        var attribute = Marker(module, "System.Runtime.CompilerServices", "IsReadOnlyAttribute");
-        parameter.CustomAttributes.Add(new CustomAttribute(
-            new MethodReference(".ctor", module.TypeSystem.Void, attribute) { HasThis = true }));
-    }
-    helper.Parameters.Add(parameter);
-    var il = helper.Body.GetILProcessor();
-    il.Emit(OpCodes.Ldarg_0);
-    il.Emit(OpCodes.Ldind_I4);
-    il.Emit(OpCodes.Ret);
-    module.GetType(owner).Methods.Add(helper);
-    var read = Method(module, "Read");
-    read.Body.Instructions.Clear();
-    read.Body.Variables.Clear();
-    var body = read.Body.GetILProcessor();
-    body.Emit(OpCodes.Ldarg_0);
-    body.Emit(OpCodes.Ldarg_1);
-    body.Emit(OpCodes.Call, Method(module, "Element"));
-    body.Emit(OpCodes.Call, helper);
-    body.Emit(OpCodes.Ret);
-    return helper;
-}
-foreach (var readOnlyParameter in new[] { false, true })
-{
-    var name = readOnlyParameter ? "in-parameter" : "ref-parameter";
-    var fixture = Fixture(name, (module, reference) =>
-        new RequiredModifierType(Marker(module, "System.Runtime.InteropServices", "InAttribute"), reference),
-        module => Helper(module, readOnlyParameter));
-    if (readOnlyParameter)
-    {
-        Run(["dotnet", ExtractorPath, "extract", fixture, readSelector, Path.Combine(root, name, "Extracted")]);
-        Console.WriteLine("PASS readonly return passed as an `in` argument");
-        continue;
-    }
-    var passed = Refused(fixture, readSelector);
-    if (!passed.Contains(writeRejection, StringComparison.Ordinal) ||
-        !passed.Contains("passed to a writable parameter", StringComparison.Ordinal))
-        throw new Exception("Incorrect readonly argument rejection:\n" + passed);
-    Console.WriteLine("PASS readonly return rejection: writable argument");
 }
 
 // Only System.Runtime's modreq(InAttribute) directly on a by-reference return is admitted, both as an entry and
