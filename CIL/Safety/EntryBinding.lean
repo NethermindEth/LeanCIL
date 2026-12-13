@@ -190,6 +190,14 @@ theorem form_of_below {before after : Memory} {reference : Reference}
   (kept.form reference (wellFormed.form_bound valid)).trans valid
 #print axioms form_of_below
 
+/-- A reference that forms is stored in a root as itself. -/
+theorem formValue_of_form {memory : Memory} {reference : Reference}
+    (formed : form memory reference = .ok reference) :
+    formValue memory (.address reference) = .ok (.reference (.address reference)) := by
+  simp [formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+    Except.pure]
+#print axioms formValue_of_form
+
 /-- Derive parameterized frames, memory and local homes from checked allocation; an
     allocating entry also proves `wellFormed`, `writableHomes`, `completeHomes` (when every slot
     is a byte home), and the `LoopFrame` of all its homes for every footprint, and
@@ -629,7 +637,7 @@ private def elabAllocatingEntry (name : Ident)
         -- facts are also transported there along the `madeN` equations.
         let mut stops : Array Nat := #[]
         for home in unallocated do
-          if 0 < home.before && !stops.contains home.before then stops := stops.push home.before
+          unless stops.contains home.before do stops := stops.push home.before
         for before in stops do
           let mut below ← `((⟨MemoryBelow.refl _ _, Nat.le_refl _⟩ :
             MemoryBelow ($memory).nextIdentity $memory $memory ∧
@@ -638,7 +646,7 @@ private def elabAllocatingEntry (name : Ident)
             below ← `(MemoryBelow.makeLocal_after $below $(indexed "made" home.index))
           for fact in facts do
             for candidate in #[← `(SpanView.validate_below _ $fact $wellFormed ($below).1),
-                ← `(form_of_below $fact $wellFormed ($below).1)] do
+                ← `(formValue_of_form (form_of_below $fact $wellFormed ($below).1))] do
               let saved ← saveState
               let accepted ← try
                   let _ ← Term.withoutErrToSorry <| Term.elabTerm candidate none
@@ -647,7 +655,7 @@ private def elabAllocatingEntry (name : Ident)
                 catch _ => pure false
               saved.restore
               if accepted then transported := transported.push candidate
-        let mut made : Array Term := #[]
+        let mut made : Array Term := if unallocated.isEmpty then #[] else #[← `(formValue_null)]
         for home in unallocated do
           made := made.push (← `(makeParameterHomes_cons_unallocated $(quote home.paramIndex)
             (kind := $(home.kind)) (args := $args) rfl rfl
