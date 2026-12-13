@@ -1,4 +1,4 @@
-import CIL.Extraction.SpanModels
+import CIL.Extraction.AsSpanModels
 
 /-!
 # Byte memories
@@ -192,56 +192,18 @@ theorem memoryConstructorEntries_yields {property : RuntimeModel → Prop}
 
 #print axioms memoryConstructorEntries_yields
 
-/-- The array overloads of `MemoryExtensions.AsMemory` belong to System.Memory. -/
-private def extensionOwner : TypeExpr := .atom spanMemoryScope "System.MemoryExtensions" .classType
-
-/-- The number of int32 parameters determines which part of the array the memory covers. -/
-private def extensionSignature (range : ArraySpanRange) (element : TypeExpr) : OpenSignature :=
-  let bounds := List.replicate (range.argumentCount - 1) (.primitive .int32)
-  ⟨0x10, .apply (memoryHead true) element, .array element :: bounds⟩
-
-/-- The external identity retains the method type variable from the original MemberRef. -/
-private def extensionOperand (range : ArraySpanRange) : ModelOperand :=
-  let parameters := ",".intercalate ("!!0[]" :: List.replicate (range.argumentCount - 1)
-    "System.Int32")
-  let target := s!"{spanMemoryScope}::System.Memory`1<!!0> System.MemoryExtensions::AsMemory"
-  .external (fun _ => extensionSignature range (.parameter 0)) "AsMemory"
-    (fun _ => s!"{target}({parameters})")
-
-/-- `AsMemory` builds the writable array view of the same bounds. -/
-private def extensionOperation (range : ArraySpanRange) (reader : CallLayouts) :
-    Option MemoryOp := do
-  let _ ← reader.storage (.array byteElement)
-  return .arraySpan .unsigned8 true range
-
-/-- Only `AsMemory<byte>` with this closed array signature selects the overload. -/
-private def extensionOverload (range : ArraySpanRange) : ModelOverload :=
-  { operand := extensionOperand range
-    accepts := fun method => match method.methodArguments with
-      | [element] => !method.hasThis && method.genericArity == 1 &&
-          method.owner == extensionOwner && (element matches .primitive .byte) &&
-          method.name == name!"AsMemory" &&
-          method.signature 0x10 == extensionSignature range element
-      | _ => false
-    resolve := fun reader _ => RuntimeModel.memory <$> extensionOperation range reader }
-
-/-- The reserved member admits the whole-array, start-index and counted overloads. -/
+/-- `AsMemory` over a byte array builds the writable view `AsSpan` gives of the same bounds. -/
 def asMemoryEntries : List ModelEntry :=
-  [{ opcode := .call, owner := extensionOwner, name := name!"AsMemory", ownsName := true,
-     overloads := [.whole, .fromStart, .counted].map extensionOverload }]
+  arrayViewEntries
+    { name := name!"AsMemory", spelling := "AsMemory", head := memoryHead true,
+      headSpelling := "System.Memory`1",
+      admits := fun element => element matches .primitive .byte }
 
-/-- Each selected array overload executes a checked memory operation. -/
+/-- Each selected `AsMemory` overload executes a checked memory operation. -/
 theorem asMemoryEntries_yields {property : RuntimeModel → Prop}
     (memory : ∀ op, property (.memory op)) :
-    ∀ entry ∈ asMemoryEntries, entry.Yields property := by
-  intro entry member reader method model found
-  simp only [asMemoryEntries, List.mem_singleton] at member
-  subst entry
-  obtain ⟨row, selected, resolved⟩ := Option.bind_eq_some_iff.mp found
-  obtain ⟨range, _, rfl⟩ := List.mem_map.mp (ModelEntry.select?_mem selected)
-  change Option.map RuntimeModel.memory (extensionOperation range reader) = some model at resolved
-  obtain ⟨op, _, rfl⟩ := Option.map_eq_some_iff.mp resolved
-  exact memory op
+    ∀ entry ∈ asMemoryEntries, entry.Yields property :=
+  arrayViewEntries_yields _ memory
 
 #print axioms asMemoryEntries_yields
 
