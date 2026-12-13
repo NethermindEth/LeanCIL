@@ -9,8 +9,8 @@ pin what the interpreter does with it: `stfld` keeps the assigned view, `ldflda`
 span value, so a copied field keeps its view when the original is reassigned. A zeroed home holds
 the default view. A callee's `localloc` buffer dies before its caller's struct, so assigning it to
 the caller's field fails at the store, while the callee may keep it in a struct of its own.
-Checks on the model functions pin what a program cannot reach: a load faults once the buffer or
-the home expires, and an assignment needs write authority and a view of the field's type. -/
+Checks on the model functions pin that a load faults once the buffer or the home expires, and that
+an assignment needs write authority, a writable receiver and a view of the field's type. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -74,9 +74,11 @@ private def buffer : FieldRef :=
 /-- The local kind of a `Holder`. -/
 private def holderKind : LocalKind := .structWithSpans 24 [⟨0, 1, false⟩]
 
-/-- `Pair.Left` and `Pair.Right`. -/
+/-- `Pair.Left`. -/
 private def left : FieldRef :=
   { owner := .aggregate "Tests::Pair" 1, index := 0, type := byteSpan, name := name!"Left" }
+
+/-- `Pair.Right`. -/
 private def right : FieldRef :=
   { owner := .aggregate "Tests::Pair" 1, index := 1, type := byteSpan, name := name!"Right" }
 
@@ -153,18 +155,18 @@ theorem zeroed_field_default :
   decide +kernel
 #print axioms zeroed_field_default
 
-/-- `copy.Buffer = holder.Buffer; holder.Buffer = second`, then the length of `copy.Buffer`
-    when `readCopy` holds and of `holder.Buffer` otherwise. -/
+/-- `copy.Buffer = holder.Buffer; holder.Buffer = second`, then `copy.Buffer` when `readCopy`
+    holds and `holder.Buffer` otherwise. -/
 private def copies (readCopy : Bool) : Method :=
   method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 1, .ldloca 0, .ldfld buffer, .stfld buffer,
-    .ldloca 0, .ldarg 1, .stfld buffer, .ldloca (if readCopy then 1 else 0), .ldflda buffer,
-    .call byteLength {}, .ret] (locals := 2)
+    .ldloca 0, .ldarg 1, .stfld buffer, .ldloca (if readCopy then 1 else 0), .ldfld buffer, .ret]
+    (locals := 2)
 
-/-- A copied field keeps the view it was given when the original field is reassigned. -/
+/-- A copied field keeps the view it was given, reference and length, when the original field is
+    reassigned. -/
 theorem copy_and_reassign :
-    (invoke [copies true] 16 0 [view 3, view 5] memory).map Prod.snd = .ok [.scalar (.i32 3)] ∧
-    (invoke [copies false] 16 0 [view 3, view 5] memory).map Prod.snd =
-      .ok [.scalar (.i32 5)] := by
+    (invoke [copies true] 16 0 [view 3, view 5 1] memory).map Prod.snd = .ok [view 3] ∧
+    (invoke [copies false] 16 0 [view 3, view 5 1] memory).map Prod.snd = .ok [view 5 1] := by
   decide +kernel
 #print axioms copy_and_reassign
 
@@ -235,15 +237,24 @@ theorem sequence_equal_reads_both_fields :
   decide +kernel
 #print axioms sequence_equal_reads_both_fields
 
+/-- A method that returns at once, whose frames only label the storage the checks below create. -/
+private def emptyMethod : Method := { code := [.ret], locals := [], returnsValue := false }
+
+/-- The address of the `Buffer` field of an unassigned `Holder` home owned by the frame
+    labelled `activation`, and the memory holding the home. -/
+private def holderHome (activation : Nat) (memory : Safety.Memory) :
+    ExecutionResult (Reference × Safety.Memory) := do
+  let (.structWithSpans _ _ field, _, home) ← makeLocal activation holderKind .unmodeled memory
+    | .error .invalidState
+  return (field, home)
+
 /-- `inspect` applied to a four-byte zeroed `stackalloc` buffer of a fresh frame, the address of
     the `Buffer` field of an unassigned `Holder` home of the same frame, and the memory. -/
 private def withField {α : Type}
     (inspect : ManagedReference → Reference → Safety.Memory → α) : ExecutionResult α := do
-  let empty : Method := { code := [.ret], locals := [], returnsValue := false }
-  let (frame, entered) ← enterFrame empty [] { Memory.empty with stackLimit := 16 }
+  let (frame, entered) ← enterFrame emptyMethod [] { Memory.empty with stackLimit := 16 }
   let (backing, frame, allocated) ← allocateStack entered frame 4 true
-  let (.structWithSpans _ _ field, _, home) ← makeLocal frame.activation holderKind
-    .unmodeled allocated | .error .invalidState
+  let (field, home) ← holderHome frame.activation allocated
   return inspect backing field home
 
 /-- The first three bytes of `backing` as a read-only byte view. -/
@@ -292,13 +303,11 @@ theorem invalid_values :
 
 /-- Allocate a buffer before creating its destination in an already suspended caller. -/
 private def lateField (own : Bool) : ExecutionResult (Checked Unit) := do
-  let empty : Method := { code := [.ret], locals := [], returnsValue := false }
-  let (caller, first) ← enterFrame empty [] { Memory.empty with stackLimit := 16 }
-  let (callee, second) ← enterFrame empty [] first
+  let (caller, first) ← enterFrame emptyMethod [] { Memory.empty with stackLimit := 16 }
+  let (callee, second) ← enterFrame emptyMethod [] first
   let (buffer, _, allocated) ← allocateStack second callee 1 true
   let owner := if own then callee else caller
-  let (.structWithSpans _ _ field, _, home) ← makeLocal owner.activation holderKind
-    .unmodeled allocated | .error .invalidState
+  let (field, home) ← holderHome owner.activation allocated
   return (storeSpanField home field ⟨buffer, 1, 1, false⟩).map (fun _ => ())
 
 /-- A late home follows the lifetime of its owner, regardless of allocation order. -/
