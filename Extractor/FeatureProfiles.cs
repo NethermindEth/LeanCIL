@@ -197,7 +197,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
         {
             "System.Runtime.Intrinsics.Vector128" when reference.Name == "get_IsHardwareAccelerated" => Feature.Vector128Accelerated,
             "System.Runtime.Intrinsics.Vector256" when reference.Name == "get_IsHardwareAccelerated" => Feature.Vector256Accelerated,
-            "System.Runtime.Intrinsics.Vector512" when reference.Name == "get_IsHardwareAccelerated" => Feature.Vector512Accelerated,
+            "System.Runtime.Intrinsics.Vector512" when reference.Name == "get_IsHardwareAccelerated" =>
+                Feature.Vector512Accelerated,
             _ when reference.Name != "get_IsSupported" => throw new InvalidDataException($"Unclassified feature getter: {reference.FullName}"),
             // .NET 11 sets AdvSimd_Arm64 exactly when AdvSimd is set on ARM64; see docs/RUNTIME-PROFILES.md.
             "System.Runtime.Intrinsics.Arm.AdvSimd" or "System.Runtime.Intrinsics.Arm.AdvSimd/Arm64" => Feature.AdvSimd,

@@ -60,12 +60,14 @@ example : ¬ ({ architecture := .arm64, armBase64 := true } : FeatureProfile).Va
 example : ¬ ({ architecture := .arm64, vector256Accelerated := true } : FeatureProfile).Valid := by decide
 -- Vector512 acceleration requires the AVX-512 group, which neither v3 nor ARM64 has.
 example : ¬ { v3 with vector512Accelerated := true }.Valid := by decide
-example : ¬ ({ architecture := .arm64, vector512Accelerated := true } : FeatureProfile).Valid := by decide
+example : ¬ ({ architecture := .arm64, vector512Accelerated := true } : FeatureProfile).Valid := by
+  decide
 private def v4 : FeatureProfile :=
   { v3 with avx512F := true, avx512FVL := true, avx512DQ := true, avx512DQVL := true }
 example : { v4 with vector512Accelerated := true }.Valid := by decide
 -- One preferred vector width gates both, so Vector512 acceleration needs Vector256 acceleration.
-example : ¬ { v4 with vector256Accelerated := false, vector512Accelerated := true }.Valid := by decide
+example : ¬ { v4 with vector256Accelerated := false, vector512Accelerated := true }.Valid := by
+  decide
 
 private def raw (code : List RawInstruction) (locals : List TypeExpr := [])
     (returnType : TypeExpr := intType) : RawMethod := {
