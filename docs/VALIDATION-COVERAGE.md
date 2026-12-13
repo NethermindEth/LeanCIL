@@ -501,6 +501,12 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   flag or element type, a final `readonly.`, a second `readonly.`, a `nop` or an `ldelem` after
   `readonly.`, and `ldelema` after `unaligned.`, and that a call after `readonly.` has no
   decoding and the `readonly.` before it is refused at its own site. Both run in the `evidence` suite.
+- `Tests/ReadOnlyReturns.cs` gives a compiled array-element accessor the `ref readonly` return
+  signature and proves that it returns the element's address and that a caller reading through it
+  returns the element, and that a caller storing through it writes the element as through a plain
+  reference. It rejects `modopt`, other `modreq`, by-value, nested, foreign-scope and
+  flattened-name return modifiers both at the entry and behind its caller. It runs in the `evidence` suite; `Tests/ReturnMetadataBinding.lean`
+  checks the same modifier forms against the metadata row in the `core` suite.
 - `Tests/StaticScalarValues.cs` compares 16 compiled readonly-field loads with the runtime,
   covering integer widths, Boolean/Char, native integers, signed/unsigned enums, helper
   initialization and copies. It rejects missing initialization assumptions, mutable fields,

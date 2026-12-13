@@ -1155,7 +1155,8 @@ def instanceSignature (owner name : List Nat) (constructor : Bool) (arity : Nat)
     admit the corresponding type in `arguments`. The row's relative virtual
     address, which the extractor zeroes in the rows it carries, and its parameter list are not
     read: where a body sits in the image is the strict audit's to confirm. A modified return or
-    parameter is refused, except an `init` accessor's void and an `in` reference. -/
+    parameter is refused, except an `init` accessor's void, a closed `ref readonly` return and an
+    `in` reference. -/
 def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     (sources : List InstanceArgument) (arguments : List TypeExpr) :
     Except MetadataError MethodNames := do

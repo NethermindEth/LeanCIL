@@ -252,6 +252,12 @@ signature string keeps it. The extractor admits the modifier only directly on `S
 naming `System.Runtime.CompilerServices.IsExternalInit` from any assembly, as C# does; and the
 same twin rejection covers a method equal to the accessor once the modifier is erased.
 
+A `ref readonly` return carries the `in` parameter's modifier on a closed reference. The CLR does
+not enforce it, so Lean records the plain reference return, from the method row and at each call
+site, and the signature string keeps it. A store through the returned reference is legal IL with
+ordinary by-reference semantics, and the model runs it as the write the CLR performs; a proof that
+memory is unchanged comes from the semantics, not from the modifier.
+
 The model of `Unsafe.As` forms a reference and preserves its address between field or vector
 storage. A span, array or class reference is not the address of bytes the other type can name,
 so an `As` site naming one decodes to the call hole.

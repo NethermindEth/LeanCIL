@@ -572,9 +572,23 @@ ordinary reference, or the referenced view for an admitted span type (see
 specialization keys and constrained-slot matching keep the modifier. A method whose declaring
 type also has a modifier-only twin is rejected
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
-`modopt`, other `modreq` types, the modifier on a by-value parameter, inside the reference or on
-a return, and an `InAttribute` from any other scope are rejected. Imported and exported contract
-signatures admit no modifier.
+`modopt`, other `modreq` types, the modifier on a by-value parameter or inside the reference, and
+an `InAttribute` from any other scope are rejected. Imported and exported contract signatures admit
+no modifier.
+
+### `ref readonly` returns
+
+C# encodes a `ref readonly` return as `T& modreq(System.Runtime.InteropServices.InAttribute)`, the
+modifier of an `in` parameter, which is admitted on a return under the same rules when `T` names no
+generic parameter. The method returns the plain reference, as an entry or behind a call; selectors,
+recorded signatures and specialization keys keep the modifier. A generic method's open
+`ref readonly` return is rejected: call sites substitute around a modifier, so it has no closed
+reading, and the span indexers' `!0& modreq(InAttribute)` stays the spelling their models check.
+`modopt`, other `modreq` types, the modifier on a by-value return or inside the reference, and an
+`InAttribute` from any other scope are rejected with the modified type in the message.
+
+The modifier is a compile-time contract the CLR does not enforce, so a caller's store through the
+returned reference is an ordinary by-reference write, and the model runs it as one.
 
 ### `init` accessors
 
