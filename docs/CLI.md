@@ -144,8 +144,8 @@ leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-ini
 
 Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
 pinned `--reference` is named with that assembly's simple name, as
-`--assume-initialized "Namespace.Type, Lib"`, and is recorded in `initializationAssumptions` under
-that assembly's identity. An assumption applies only to the named type and does not propagate to
+`--assume-initialized "Namespace.Type, Lib"`, or with its full identity when two pins share the
+simple name, and is recorded in `initializationAssumptions` under that assembly's identity. An assumption applies only to the named type and does not propagate to
 helper types. It does not execute or prove initialization, or admit calls to static constructors.
 
 An assumption enables `ldsfld` of the type's static readonly struct fields whose value its static
