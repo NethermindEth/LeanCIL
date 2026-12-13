@@ -545,13 +545,11 @@ does. The indexer extends a read element to the stack width as `ldelem` does. Al
 renaming lemmas carry the table with the allocation it describes, so a proof about an instance
 is independent of the identity it was allocated at.
 
-Limits:
-
-- The contents are not charged to `Memory.heapBudget`; only the instance allocation is.
-- The model keeps no capacity and no version, so it does not detect a list changed during
-  enumeration. Enumeration, `foreach`, other members, interface calls and reference, floating-point,
-  enum and struct elements are rejected at extraction.
-- A list is not an array: `CollectionsMarshal.AsSpan` and other views of its storage are rejected.
+The contents are not charged to `Memory.heapBudget`; only the instance allocation is, as
+SOUNDNESS.md states for the budget. The model keeps no capacity and no version. Enumeration,
+`foreach`, `CollectionsMarshal.AsSpan` and other views of the storage, members other than those
+above, interface calls, and reference, floating-point, enum and struct elements are rejected at
+extraction.
 
 ## Arrays of class references
 

@@ -9,7 +9,13 @@ namespace Nethermind.LeanCIL;
 /// </summary>
 internal static class Lists
 {
-    private const string OwnerName = "System.Collections.Generic.List`1";
+    // Element types by the signature's own element type, so a same-named type of another scope is not one.
+    private static readonly HashSet<MetadataType> PrimitiveElements =
+    [
+        MetadataType.SByte, MetadataType.Byte, MetadataType.Int16, MetadataType.UInt16, MetadataType.Int32,
+        MetadataType.UInt32, MetadataType.Int64, MetadataType.UInt64, MetadataType.IntPtr, MetadataType.UIntPtr,
+        MetadataType.Boolean, MetadataType.Char
+    ];
 
     /// <summary>
     /// Whether <paramref name="type"/> is the exact closed <c>List&lt;T&gt;</c> of a primitive scalar.
@@ -17,9 +23,11 @@ internal static class Lists
     internal static bool Reference(TypeReference type)
     {
         if (type is not GenericInstanceType { GenericArguments.Count: 1, IsValueType: false } owner ||
-            owner.ElementType.IsValueType || owner.ElementType.FullName != OwnerName ||
+            owner.ElementType is not
+                { IsValueType: false, DeclaringType: null, Namespace: "System.Collections.Generic", Name: "List`1" } ||
             !RuntimeModels.ExactScope(owner.ElementType, PlatformAssemblies.SystemCollections) ||
-            Arrays.Primitive(owner.GenericArguments[0]) is null)
+            owner.GenericArguments[0] is TypeSpecification ||
+            !PrimitiveElements.Contains(owner.GenericArguments[0].MetadataType))
         {
             return false;
         }
