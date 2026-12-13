@@ -970,7 +970,11 @@ var keccakProof = Path.Combine(keccakOutput, "Proof.lean");
 File.WriteAllText(keccakProof, """
 import Extracted
 namespace ExampleProof
-#print axioms Extracted.translation_valid
+open Extracted in
+theorem kernel_translation_valid : CIL.Extraction.TranslationValid rawLayouts computedLayouts
+    assemblies platformDefinitions methodEvidence imports program managedDeclarations :=
+  translation_valid
+#print axioms kernel_translation_valid
 end ExampleProof
 """);
 pending.Add(new(keccakSelector, keccakProof, keccakOutput, Profile: sha3Profile),
