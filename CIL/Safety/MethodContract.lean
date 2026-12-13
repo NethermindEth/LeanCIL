@@ -1186,8 +1186,11 @@ elab "cil_contract_prepare_allocating" "[" facts:term,* "]" : tactic => withMain
       (by cil_checked_side [$[$facts:term],*])
       (by cil_well_formed_side)
       (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, $[$facts:term],*])
-      (by simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
-        $[$facts:term],*]; try decide)
+      -- Evaluation is linear in the initializer bytes; a symbolic body falls back to `simp`.
+      (by first
+        | decide +kernel
+        | (simp [cil_code, CIL.Method.localKinds, CIL.Method.locals, CIL.Safety.InitializerFits,
+            $[$facts:term],*]; try decide))
       (by simp [cil_code, CIL.Method.parameterHomes, $[$facts:term],*])
       (by simp [cil_code, CIL.Method.opaqueVectorLocals, $[$facts:term],*])
       (fun $frameId $enteredId $setupId $homesId $belowId $formedId => ?_)))

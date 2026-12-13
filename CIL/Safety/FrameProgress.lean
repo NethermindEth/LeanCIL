@@ -33,6 +33,13 @@ def InitializerFits (kind : CIL.LocalKind) (initial : CIL.Value) : Prop :=
   | .vector512, .v512 _ => True
   | _, _ => False
 
+/-- Initializer compatibility is decidable, so concrete method bodies discharge it by evaluation
+    instead of unfolding the match for every local. -/
+instance InitializerFits.decidable (kind : CIL.LocalKind) (initial : CIL.Value) :
+    Decidable (InitializerFits kind initial) := by
+  unfold InitializerFits
+  split <;> (try split) <;> infer_instance
+
 /-- Span fields placed inside a struct reserve intervals of positive width inside its home. -/
 theorem spanSlots_fit {size : Nat} {spans : List CIL.SpanField}
     (placed : ∀ span ∈ spans, span.offset + spanFieldSize ≤ size) :
