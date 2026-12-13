@@ -1273,7 +1273,8 @@ def nullableField (width : Nat) (signed : Bool) (memory : Memory) (receiver : Ma
   let field ← displaceReference memory receiver width 1
   loadValue memory field width signed
 
-/-- The bytes of a constructed `Nullable<T>`: `hasValue` set, `padding`, then the value. -/
+/-- The bytes of a `Nullable<T>` constructed by `newobj`: `hasValue` set, `padding`, then the
+    value. -/
 def nullableBytes (width : Nat) (padding : List (BitVec 8)) (number : Nat) : List (BitVec 8) :=
   1#8 :: padding ++ numberBytes number width
 
@@ -1303,14 +1304,16 @@ def nullableInstruction (operation : CIL.NullableOperation) (width : Nat) (signe
     let flag ← loadValue memory receiver 1
     if flag = .i32 0 then return (memory, .scalar (nullableNumber width number) :: rest) else
       return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
-  -- The constructor writes both fields; the padding between them is read and written back.
+  -- The constructor writes both fields and keeps the padding between them, initialized or not.
   | .construct, .scalar argument :: .reference receiver :: rest =>
     let some number := guardOperand (8 * width) false argument | .error .invalidState
     let address ← referenceAt receiver
-    let head ← checkedAt receiver width (dereference memory receiver width ordinaryAccessAlignment)
-    let bytes := nullableBytes width (head.drop 1) number.toNat
-    return (← checkedAt receiver bytes.length (write memory address bytes ordinaryAccessAlignment),
-      rest)
+    let head ← checkedAt receiver width
+      (readSnapshot memory address width ordinaryAccessAlignment)
+    let bytes := (1#8, true) :: head.drop 1 ++
+      (numberBytes number.toNat width).map fun byte => (byte, true)
+    return (← checkedAt receiver bytes.length
+      (writeSnapshot memory address bytes ordinaryAccessAlignment), rest)
   | .create, .scalar argument :: rest =>
     let some number := guardOperand (8 * width) false argument | .error .invalidState
     let bytes := nullableBytes width (List.replicate (width - 1) 0) number.toNat

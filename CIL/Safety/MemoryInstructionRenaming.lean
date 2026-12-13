@@ -1438,10 +1438,10 @@ private theorem Memory.Renamed.nullableInstructionResult {mapping : AllocationRe
        intro first second sourceStep same
        have addressBound := referenceAt_below (by assumption) sourceStep
        subst second)
-    | (apply (related.checkedDereference _ (by assumption) _ _).bind
+    | (apply (related.checkedReadSnapshot _ (by assumption) _ _ _ _).bind
        intro first second same
        subst second)
-    | (apply (related.checkedWrite _ (by assumption) _ _ _ _).bindWithSuccess
+    | (apply (related.checkedWriteSnapshot _ (by assumption) _ _ _ _).bindWithSuccess
        intro first second sourceStep memoryRelated
        exact .ok ⟨memoryRelated, rfl⟩)
     | (split <;> try simp only [*, AllocationRenaming.managedReference, Bind.bind, Except.bind])

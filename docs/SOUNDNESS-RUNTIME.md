@@ -690,8 +690,9 @@ as `MemoryOp.nullable` ([CIL/Nullable.lean](../CIL/Nullable.lean)), after the .N
 - `get_Value` throws `InvalidOperationException` when the `hasValue` byte is zero, and
   `GetValueOrDefault(T)` returns its argument then;
 - `GetValueOrDefault()` returns the value field whatever `hasValue` holds;
-- `call .ctor(T)` writes `hasValue` and the value in one checked write and writes the padding
-  between them back as it read it, so it faults when that padding is uninitialized;
+- `call .ctor(T)` writes `hasValue` and the value in one checked snapshot write that keeps the
+  padding between them as it was, initialized or not, so a local of a body without `InitLocals`
+  constructs as CoreCLR's two field writes do;
 - `newobj .ctor(T)` pushes the struct with zero padding, as a zeroed temporary would hold.
 
 `Tests/Nullables.cs` compares each member with .NET, including the exception from an empty

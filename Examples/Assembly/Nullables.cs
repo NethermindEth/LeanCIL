@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Examples;
 
 /// <summary>A struct holding a nullable field, as a record of optional account changes does.</summary>
@@ -37,6 +39,18 @@ public static class Nullables
     {
         ulong? held = value;
         return held.GetValueOrDefault() ^ 1;
+    }
+
+    /// <summary>
+    /// Constructs nullable locals in place in a body without zeroed locals, so the padding of <c>int?</c> stays
+    /// uninitialized.
+    /// </summary>
+    [SkipLocalsInit]
+    public static int Uninitialized(int value, bool flag)
+    {
+        int? held = value;
+        bool? present = flag;
+        return held.GetValueOrDefault() + (present.GetValueOrDefault() ? 1 : 0);
     }
 
     /// <summary>Reads <c>Value</c> of an empty nullable, which throws.</summary>

@@ -428,12 +428,12 @@ private theorem Memory.Equivalent.nullableInstruction {m n : Memory} (same : m.E
     ResultEquivalent MemoryFirstEquivalent (nullableInstruction operation width signed stack m)
       (nullableInstruction operation width signed stack n) := by
   unfold CIL.Safety.nullableInstruction CIL.Safety.nullableField CIL.Safety.displaceReference
-  split <;> try simp only [same.add, same.loadValue, same.dereference]
+  split <;> try simp only [same.add, same.loadValue, same.readSnapshot]
   all_goals repeat first
     | exact .error _
     | exact .ok ⟨same, rfl⟩
     | (apply ResultEquivalent.bind_same; intro)
-    | (apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+    | (apply ResultEquivalent.bind ((same.writeSnapshot _ _ _).mapError _)
        intro left right related
        exact .ok ⟨related, rfl⟩)
     | split

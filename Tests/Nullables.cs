@@ -52,6 +52,8 @@ var fixtures = new (string Name, string Parameters, object[][] Inputs)[]
     ("Field", "System.UInt32,System.Boolean", [.. new[] { 0u, 1u, uint.MaxValue }.SelectMany(nonce =>
         flags.Select(set => new object[] { nonce, set }))]),
     ("InPlace", "System.UInt64", [.. new[] { 0UL, 1UL, ulong.MaxValue }.Select(value => new object[] { value })]),
+    ("Uninitialized", "System.Int32,System.Boolean", [.. new[] { int.MinValue, -1, 0, int.MaxValue }.SelectMany(
+        value => flags.Select(flag => new object[] { value, flag }))]),
     ("Empty", "System.Boolean,System.Int16", [.. flags.SelectMany(fill =>
         new short[] { short.MinValue, -1, 0, short.MaxValue }.Select(value => new object[] { fill, value }))]),
     ("Narrow", "System.Boolean,System.SByte,System.Boolean", [.. flags.SelectMany(flag =>

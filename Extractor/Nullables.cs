@@ -10,21 +10,16 @@ internal static class Nullables
         type is GenericInstanceType { ElementType.FullName: "System.Nullable`1", GenericArguments: [var argument] }
             nullable && RuntimeModels.ExactScope(nullable.ElementType, PlatformAssemblies.SystemRuntime) &&
         RuntimeModels.ExactScope(argument, PlatformAssemblies.SystemRuntime) &&
-        argument.FullName is "System.Boolean" or "System.Byte" or "System.SByte" or "System.Int16" or "System.UInt16"
-            or "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64";
+        argument.MetadataType is MetadataType.Boolean or MetadataType.Byte or MetadataType.SByte
+            or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or MetadataType.UInt32
+            or MetadataType.Int64 or MetadataType.UInt64;
 
     // hasValue and value with the instance's argument, checked against the resolved runtime definition.
     internal static MetadataValidation.InstanceField[] Fields(TypeReference type)
     {
         var nullable = (GenericInstanceType)type;
-        var definition = nullable.ElementType.Resolve() ??
-            throw new InvalidDataException($"Unresolved aggregate: {type.FullName}");
-        var fields = definition.Fields.Where(field => !field.IsStatic).ToArray();
-        if (!nullable.IsValueType || !definition.IsValueType || !definition.IsSequentialLayout ||
-            definition.FullName != "System.Nullable`1" || definition.Module.Assembly.Name.Name != "System.Private.CoreLib" ||
-            definition.BaseType is not { FullName: "System.ValueType" } || definition.GenericParameters.Count != 1 ||
-            definition.PackingSize > 0 || definition.ClassSize > 0 ||
-            fields is not [{ Name: "hasValue", FieldType.FullName: "System.Boolean" },
+        var fields = RuntimeModels.CoreLibraryStructFields(nullable, "System.Nullable`1", 1, sequential: true);
+        if (fields is not [{ Name: "hasValue", FieldType.FullName: "System.Boolean" },
                 { Name: "value", FieldType: GenericParameter { Type: GenericParameterType.Type, Position: 0 } }])
             throw new InvalidDataException($"Unsupported aggregate layout: {type.FullName}");
         return [new(fields[0].Name, fields[0].FieldType, fields[0]),

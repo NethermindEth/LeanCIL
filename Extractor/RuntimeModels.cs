@@ -47,6 +47,26 @@ internal static class RuntimeModels
         PinnedAssemblies.Active is { } pins &&
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
 
+    /// <summary>
+    /// The instance fields of the CoreLib generic struct that <paramref name="instance"/> closes, after checking the
+    /// resolved definition's name, CoreLib identity, layout kind, arity and missing packing and size.
+    /// </summary>
+    internal static FieldDefinition[] CoreLibraryStructFields(GenericInstanceType instance, string fullName,
+        int arity, bool sequential)
+    {
+        var definition = instance.ElementType.Resolve() ??
+            throw new InvalidDataException($"Unresolved aggregate: {instance.FullName}");
+        if (!instance.IsValueType || !instance.ElementType.IsValueType || !definition.IsValueType ||
+            (sequential ? !definition.IsSequentialLayout : !definition.IsAutoLayout) ||
+            definition.FullName != fullName || PinnedAssemblies.Active is not { } pins ||
+            AssemblyName.OfScope(definition, pins.IdentityMetadata(definition.Module)) !=
+                PlatformAssemblies.CoreLibrary ||
+            definition.BaseType is not { FullName: "System.ValueType" } ||
+            definition.GenericParameters.Count != arity || definition.PackingSize > 0 || definition.ClassSize > 0)
+            throw new InvalidDataException($"Unsupported aggregate layout: {instance.FullName}");
+        return [.. definition.Fields.Where(field => !field.IsStatic)];
+    }
+
     static MetadataImage IdentityImage(TypeReference type) =>
         (PinnedAssemblies.Active ?? throw new InvalidDataException("Type identity without a pinned module image"))
         .IdentityMetadata(type.Module);

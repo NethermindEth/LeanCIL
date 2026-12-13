@@ -1137,8 +1137,8 @@ theorem nullableNumber_valid (width : Nat) (number : Int) (memory : Memory) :
   split <;> rfl
 #print axioms nullableNumber_valid
 
-/-- A `Nullable<T>` member reads its receiver, or performs one checked write when it constructs
-    in place. -/
+/-- A `Nullable<T>` member reads its receiver, or performs one checked snapshot write when it
+    constructs in place. -/
 theorem nullableInstruction_contract (operation : CIL.NullableOperation) (width : Nat)
     (signed : Bool) (stack values : List Value) (memory result : Memory)
     (executed : nullableInstruction operation width signed stack memory = .ok (result, values)) :
