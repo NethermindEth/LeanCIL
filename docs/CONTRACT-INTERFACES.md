@@ -131,7 +131,10 @@ Unknown properties, duplicate JSON properties, missing fields and invalid digest
 forms are rejected. Methods must be static, non-virtual, public or protected, non-P/Invoke and
 non-generic. Instance, constructor, function pointer and virtual call sites are rejected.
 Import signatures must use supported parameter and result types with matching assembly-scoped
-type identities. Profiles must name an exact built-in profile; custom profiles are not admitted.
+type identities. A parameter may be a primitive integer, a byref to one or to a struct the
+library defines (see [typed imports](TYPED-IMPORTS.md)), or a `Span<T>` or `ReadOnlySpan<T>` of a
+primitive integer `T`, which crosses the boundary as one `.bufferSpan` value; a result is `void`
+or a primitive integer. Profiles must name an exact built-in profile; custom profiles are not admitted.
 
 For an implementation DLL, the selected export is validated with its independently pinned
 direct dependencies and its explicitly declared initialization assumptions, unless its

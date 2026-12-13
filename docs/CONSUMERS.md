@@ -1083,6 +1083,10 @@ supplied to the consumer, and the full-verification locator is not fetched.
 the sidecars and implementations in SDK output; the pins, caller audit, kernel replay and
 deployment obligations are required as without it.
 
+An imported method takes primitive integers, byrefs to them or to library structs, and
+`Span<T>` or `ReadOnlySpan<T>` of a primitive integer `T`; the caller passes a span as one
+`.bufferSpan` value, the argument shape the contract's `args` must give it.
+
 The interface stage rejects undeclared dependencies and forbidden declarations and checks each
 canonical exported-constant [closure](CONTRACT-INTERFACES.md#sidecar-schema-1), so a
 postcondition helper cannot change behind an unchanged name and retain its old closure digest.
