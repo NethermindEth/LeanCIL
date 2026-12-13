@@ -1614,6 +1614,45 @@ theorem prepare_entry_carries_static_world
 
 #print axioms prepare_entry_carries_static_world
 
+/-- `constructAndCompareForwarder` with a second local initialized from a variable, so its
+    initializer compatibility cannot be closed by evaluation. -/
+@[cil_code] def initializedForwarder (initial : BitVec 64) : CIL.Method :=
+  { constructAndCompareForwarder with
+    locals := [.aggregate (List.replicate 16 0), .i64 initial],
+    localKinds := [.aggregate 16, .word64] }
+
+/-- Entry still discharges initializer compatibility through `simp` when a local's initializer
+    is a variable. -/
+theorem prepare_entry_symbolic_initializer
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (thisRef : Reference)
+    (word initial : BitVec 64)
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid descriptors memory) :
+    (∀ frame entered,
+      enterFrame (initializedForwarder initial)
+        [.reference (.address thisRef), .scalar (.i64 word)] memory = .ok (frame, entered) →
+      StaticWorldValid descriptors entered →
+      ∃ fuel result returned,
+        run [initializedForwarder initial, stubHelper, stubHelper] fuel 0 0
+          [.reference (.address thisRef), .scalar (.i64 word)] frame [] entered =
+          .ok (result, returned) ∧
+        True) →
+    WP (Execution (fun fuel => invoke [initializedForwarder initial, stubHelper, stubHelper] fuel 0
+      [.reference (.address thisRef), .scalar (.i64 word)] memory))
+      (fun _ => True) := by
+  intro cont
+  have thisFormed : form memory thisRef = .ok thisRef :=
+    valid.input_formed (input := pair thisRef) (by simp)
+  cil_contract_prepare [thisFormed]
+  exact cont frame entered entrySetup world
+
+#print axioms prepare_entry_symbolic_initializer
+
+-- Concrete initializer compatibility is decided by evaluation, which entry relies on to avoid
+-- unfolding the match for each local; a wrong aggregate length is rejected.
+example : InitializerFits (.aggregate 16) (.aggregate (List.replicate 16 0)) := by decide
+example : ¬ InitializerFits (.aggregate 16) (.aggregate (List.replicate 15 0)) := by decide
+
 /-- Constructing a temporary into an aggregate local via `cil_contract_construct (snapshots := ..)`
     carries `LocalSnapshots`, `CompleteWritableHomes`, `ValidCall`, `StaticWorldValid`, and
     `WellFormed` across `newobj`, and discharges the callee's `TestCallingConditions` from the
