@@ -102,7 +102,8 @@ private def distinctConstructorSites? (body : BodyEvidence) (arity ownerArity : 
   return reversed.reverse
 
 /-- Bind external class constructors in the original caller to managed definitions. For each
-`(pc, callee)` the added rows resolve the MemberRef of the `newobj` at `pc`; its defining
+`(pc, callee)` the added rows resolve the MemberRef of the `newobj` or base-constructor `call`
+at `pc`; its defining
 assembly, MethodDef and signature must match `callee`. A MemberRef several sites name binds once,
 to one callee. The caller retains its own bytes, rows and declared signature, and its pins gain
 each defining assembly they lack; a carried facade stays unpinned. -/

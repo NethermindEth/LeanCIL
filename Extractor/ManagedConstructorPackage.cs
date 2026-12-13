@@ -5,9 +5,10 @@ using Mono.Cecil.Cil;
 namespace Nethermind.LeanCIL;
 
 /// <summary>
-/// The literal-message exception constructions bound to their CoreLib constructors, and the Lean that binds them: a
-/// single-method package for a caller whose only call is the construction, and otherwise rebound callers with the
-/// CoreLib rows appended after the local methods.
+/// The literal-message exception constructions and the base <c>Exception(string)</c> calls of pinned exception
+/// classes, bound to their CoreLib constructors, and the Lean that binds them: a single-method package for a caller
+/// whose only call is a construction, and otherwise rebound callers with the CoreLib rows appended after the local
+/// methods.
 /// </summary>
 internal static class ManagedConstructorPackage
 {
@@ -36,7 +37,12 @@ internal static class ManagedConstructorPackage
         const string Inner = "Extraction.innerParameter";
 
         /// <summary>The CoreLib definitions <c>ConstructorImage.of?</c> places for this overload alone.</summary>
-        internal int Definitions => Raised == ExceptionType.ArgumentOutOfRange ? 7 : 6;
+        internal int Definitions => Raised switch
+        {
+            ExceptionType.ArgumentOutOfRange => 7,
+            ExceptionType.BaseException => 4,
+            _ => 6
+        };
     }
 
     /// <summary>A caller's construction links and the binding its evidence states.</summary>
@@ -44,7 +50,7 @@ internal static class ManagedConstructorPackage
 
     /// <summary>
     /// The links of <paramref name="method"/>'s bound constructions to the image's head definition, the first slot
-    /// after the <paramref name="locals"/> local methods.
+    /// after the <paramref name="locals"/> local methods: an allocation, or a direct call for a base constructor.
     /// </summary>
     internal static BoundCaller Binding(MethodDefinition method, IReadOnlySet<Instruction> sites, int locals)
     {
@@ -52,6 +58,7 @@ internal static class ManagedConstructorPackage
         var pcs = Enumerable.Range(0, code.Count).Where(pc => sites.Contains(code[pc])).ToArray();
         var links = pcs.Select(pc =>
         {
+            if (code[pc].OpCode.Code == Code.Call) return (pc, $".direct {locals}");
             var constructor = ((MethodReference)code[pc].Operand).Resolve() ??
                 throw new InvalidDataException($"Unresolved bound constructor: {code[pc].Operand}");
             var (bases, size) = Allocation(constructor.DeclaringType);
@@ -146,13 +153,15 @@ internal static class ManagedConstructorPackage
     internal static Instruction? Site(MethodDefinition[] methods, FeatureProfile profile, int imports) =>
         methods.Length == 1 && imports == 0 ? Site(methods[0], profile) : null;
 
-    /// <summary>The construction of a single-method package: the bound site that is the method's only call.</summary>
+    /// <summary>
+    /// The construction of a single-method package: the bound <c>newobj</c> that is the method's only call.
+    /// </summary>
     internal static Instruction? Site(MethodDefinition entry, FeatureProfile profile)
     {
         if (!entry.HasBody) return null;
         var calls = entry.Body.Instructions.Where(site => site.OpCode.FlowControl == FlowControl.Call)
             .Take(2).ToArray();
-        return calls is [var site] && Sites(entry, profile).Contains(site) ? site : null;
+        return calls is [{ OpCode.Code: Code.Newobj } site] && Sites(entry, profile).Contains(site) ? site : null;
     }
 
     /// <summary>
@@ -165,9 +174,10 @@ internal static class ManagedConstructorPackage
         if (imports != 0 || Site(methods, profile, imports) is not null) return null;
         var first = methods.Select(method => (Method: method, Sites: Sites(method, profile)))
             .Where(entry => entry.Sites.Count != 0)
-            .Select(entry => entry.Method.Body.Instructions.First(entry.Sites.Contains)).FirstOrDefault();
-        if (first is null) return null;
-        var overload = OverloadOf((MethodReference)first.Operand)!.Value;
+            .Select(entry => (entry.Method, Site: entry.Method.Body.Instructions.First(entry.Sites.Contains)))
+            .FirstOrDefault();
+        if (first.Method is null) return null;
+        var overload = OverloadOf(first.Method, first.Site)!.Value;
         // Rechecked for the selected overload alone, whose slices define no other overload's types.
         var sites = methods.Select(method => (Method: method, Sites: Sites(method, profile, overload)))
             .Where(entry => entry.Sites.Count != 0).ToDictionary(entry => entry.Method, entry => entry.Sites);
@@ -186,7 +196,8 @@ internal static class ManagedConstructorPackage
     /// <summary>
     /// The live constructions of <paramref name="only"/>, or of any bound overload, in <paramref name="method"/> whose
     /// literal loads run on every entry, when every System.Runtime type the method's metadata names is the owner or a
-    /// parameter type of one of those constructions.
+    /// parameter type of one of those constructions. A base <c>Exception(string)</c> call of a pinned exception
+    /// class's constructor is one.
     /// </summary>
     internal static IReadOnlySet<Instruction> Sites(MethodDefinition method, FeatureProfile profile,
         Overload? only = null)
@@ -196,14 +207,33 @@ internal static class ManagedConstructorPackage
         HashSet<Instruction> sites = [];
         HashSet<Instruction>? branchTargets = null;
         foreach (var site in method.Body.Instructions)
-            if (site is { OpCode.Code: Code.Newobj, Operand: MethodReference constructor } &&
-                OverloadOf(constructor) is { } overload && (only is null || overload == only) &&
+            if (OverloadOf(method, site) is { } overload && (only is null || overload == only) &&
                 LoadsOnEveryEntry(branchTargets ??= BranchTargets(method.Body), site, Loads(overload)))
                 sites.Add(site);
         return sites.Count != 0 && RuntimeTypesCovered(method, sites) ? sites : Empty;
     }
 
     static readonly IReadOnlySet<Instruction> Empty = new HashSet<Instruction>();
+
+    static Overload? OverloadOf(MethodDefinition method, Instruction site) => site switch
+    {
+        { OpCode.Code: Code.Newobj, Operand: MethodReference constructor } => OverloadOf(constructor),
+        { OpCode.Code: Code.Call } when BaseMessageCall(method, site) =>
+            new Overload(ExceptionType.BaseException, Shape.Message),
+        _ => null
+    };
+
+    /// <summary>
+    /// A call in a constructor of a pinned class whose base is System.Exception to that base's <c>.ctor(string)</c>.
+    /// </summary>
+    static bool BaseMessageCall(MethodDefinition method, Instruction site) =>
+        method is { IsConstructor: true, IsStatic: false, DeclaringType.BaseType: { } parent } &&
+        ObjectTypes.IsExceptionRoot(parent) &&
+        site.Operand is MethodReference { Name: ".ctor", HasThis: true, ExplicitThis: false } ctor &&
+        ctor is not GenericInstanceMethod && ctor.DeclaringType.MetadataToken == parent.MetadataToken &&
+        ctor.DeclaringType.Module == parent.Module && ctor.ReturnType.MetadataType == MetadataType.Void &&
+        ctor.Parameters is [{ ParameterType: { MetadataType: MetadataType.String } message }] &&
+        LayoutEvidence.Scope(message) == TypeTests.RuntimeScope;
 
     static Overload? OverloadOf(MethodReference ctor)
     {
@@ -228,24 +258,29 @@ internal static class ManagedConstructorPackage
         return shape is { } bound ? new(Throws.Owner(ctor.DeclaringType)!.Value, bound) : null;
     }
 
-    // The loads directly before newobj that make the message a literal, so no resource getter runs.
+    // The loads directly before newobj that make the message a literal, so no resource getter runs. The
+    // Exception(string) constructor reads no resource, so its message may be any string.
     static Code[] Loads(Overload overload) => overload switch
     {
-        { Raised: ExceptionType.Argument } => [],
+        { Raised: ExceptionType.Argument or ExceptionType.BaseException } => [],
         { Shape: Shape.MessageInner } => [Code.Ldstr, Code.Ldnull],
         _ => [Code.Ldstr]
     };
 
     /// <summary>
     /// Whether every System.Runtime class/value-type reference in <paramref name="method"/> outside the bound
-    /// constructor sites is System.Object on the declaring type chain: a bound caller attaches the carried
-    /// System.Runtime facade slice and rewrites only the bound constructor operands, so any other System.Runtime
-    /// TypeRef (such as a catch type or field type) would resolve to CoreLib and mismatch its unrewritten operand.
+    /// constructor sites is System.Object on the declaring type chain, or the System.Exception base whose
+    /// constructor a bound site calls: a bound caller attaches the carried System.Runtime facade slice and rewrites
+    /// only the bound constructor operands, so any other System.Runtime TypeRef (such as a catch type or field type)
+    /// would resolve to CoreLib and mismatch its unrewritten operand.
     /// </summary>
     static bool RuntimeTypesCovered(MethodDefinition method, IReadOnlySet<Instruction> sites)
     {
         var systemObject = method.Module.TypeSystem.Object.Resolve();
-        if (BaseMetadataReferences(method).Any(type => type.Resolve() != systemObject)) return false;
+        var baseCall = sites.Any(site => site.OpCode.Code == Code.Call);
+        if (BaseMetadataReferences(method).Any(type =>
+                !(baseCall && ObjectTypes.IsExceptionRoot(type)) && type.Resolve() != systemObject))
+            return false;
         return !NonBoundMetadataReferences(method, sites).Any();
     }
 
