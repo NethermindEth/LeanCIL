@@ -33,7 +33,7 @@ namespace CIL.Safety
 attribute [cil_checked low] checkedValue_enterActivation form_enterActivation
   formValue_enterActivation
   formObject_enterActivation add_enterActivation objectFieldAddress_enterActivation
-  arrayElement_enterActivation runtimeTypeOf_enterActivation
+  arrayElement_enterActivation runtimeTypeOf_enterActivation ArrayView.validate_enterActivation
   SpanView.validate_enterActivation SpanView.slice_enterActivation SpanView.element_enterActivation
   access_enterActivation read_enterActivation
   loadValue_enterActivation readSnapshot_enterActivation

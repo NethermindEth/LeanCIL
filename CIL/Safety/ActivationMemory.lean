@@ -136,6 +136,11 @@ theorem loadValueField_enterActivation {memory : Memory} {reference : Reference}
     view.validate memory.enterActivation = view.validate memory := rfl
 #print axioms SpanView.validate_enterActivation
 
+/-- Array validation depends only on the live allocation and its layout, which entry keeps. -/
+@[simp] theorem ArrayView.validate_enterActivation (view : ArrayView) (memory : Memory) :
+    view.validate memory.enterActivation = view.validate memory := rfl
+#print axioms ArrayView.validate_enterActivation
+
 /-- Slicing a span retains the same view after an activation is issued. -/
 theorem SpanView.slice_enterActivation (view : SpanView) (memory : Memory) (start length : Nat) :
     view.slice memory.enterActivation start length = view.slice memory start length := rfl

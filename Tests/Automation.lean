@@ -309,6 +309,23 @@ example (program : CIL.Program) (index : Nat) (memory : CIL.Safety.Memory) (a b 
 /-- info: 'Tests.Automation.word_checked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms word_checked
 
+/-- Reads the length of its array argument, discards it and returns one. -/
+def arrayLengthBody : CIL.Method :=
+  { returnsValue := true, locals := [], code := [.ldarg 0, .ldlen, .pop, .ldc_i4 1, .ret] }
+
+/-- The callee validates its array argument in the entered memory; stepping derives that from the
+    caller's validation alone. -/
+theorem array_valid_entered (program : CIL.Program) (index : Nat)
+    (found : program[index]? = some arrayLengthBody) (memory : CIL.Safety.Memory)
+    (values : CIL.Safety.Reference) (length : Nat)
+    (valid : CIL.Safety.ArrayView.validate ⟨.address values, length, .signed32⟩ memory = .ok ()) :
+    CIL.Safety.invoke program 8 index [.array ⟨.address values, length, .signed32⟩] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+  cil_checked_steps [valid]
+
+/-- info: 'Tests.Automation.array_valid_entered' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms array_valid_entered
+
 /-- A 27-instruction read-only leaf over symbolic memory: each field load comes from a fact, every step from an
     equation, so no step unfolds the dispatcher. -/
 def leafBody (profile : CIL.FeatureProfile) : CIL.Method := {

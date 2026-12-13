@@ -92,7 +92,7 @@ internal static partial class ProofOutline
             lean.Line("    refine ⟨CIL.executionBound Extracted.program 0, ?final, ?results, ?run, ?postcondition⟩");
             lean.Line("    case run =>");
             lean.Line($"      cil_checked_steps [{access.Load!.LoadLemma}");
-            lean.Line($"        (index := .i32 {index.Name}) rfl {element} {loaded}, {array.Name}Valid, enteredValid]");
+            lean.Line($"        (index := .i32 {index.Name}) rfl {element} {loaded}, {array.Name}Valid]");
         }
         else
         {
