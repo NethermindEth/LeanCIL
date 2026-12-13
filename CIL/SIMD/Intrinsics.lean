@@ -246,8 +246,8 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
     some (.v256 (Vector.compareEqualBytes left right))
   | .vector (.band w), xs => binaryVector w (fun a b => a &&& b) xs
   | .vector (.bor w), xs => binaryVector w (fun a b => a ||| b) xs
-  | .vector (.bxor w), xs => (evalPartialLanes (.vector (.bxor w)) xs).orElse fun _ =>
-    binaryVector w (fun a b => a ^^^ b) xs
+  | .vector (.bxor w), xs =>
+    (evalPartialLanes (.vector (.bxor w)) xs).orElse (fun _ => binaryVector w (· ^^^ ·) xs)
   -- Whole-vector equality, complement, reinterpretation and constants at supported widths.
   | .vector (.equalsAll 128), [.v128 a, .v128 b] => some (boolValue (a == b))
   | .vector (.equalsAll 256), [.v256 a, .v256 b] => some (boolValue (a == b))
