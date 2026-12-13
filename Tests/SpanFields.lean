@@ -392,4 +392,23 @@ theorem gate_keeps_span_fields :
   decide +kernel
 #print axioms gate_keeps_span_fields
 
+/-- A callee's frame buffer is newer than every frame home of a well-formed caller, so the
+    store that would leave a caller's span field dangling after the callee returns faults. -/
+theorem callee_buffer_rejected_by_caller_home {caller later entered : Safety.Memory}
+    {body : CIL.Method} {args : List Safety.Value} {frame : Frame} (formed : caller.WellFormed)
+    (entry : enterFrame body args caller = .ok (frame, entered))
+    {id : AllocationId} {home backing : Allocation} {owner : Nat}
+    (found : caller.allocations id = some home) (owned : home.kind = .frame owner)
+    {view : SpanView} {reference : Reference} (validated : view.validate later = .ok ())
+    (address : view.reference = .address reference)
+    (live : liveAllocation later reference.allocation = .ok backing)
+    (calleeOwned : backing.kind = .frame frame.activation) :
+    spanFieldLifetime home later view = .error .expiredLifetime := by
+  have older : owner < frame.activation := by
+    rw [enterFrame_activation entry]
+    exact formed.frameLabels id owner (Safety.Memory.frameLabel_eq_some.mpr ⟨home, found, owned⟩)
+  simp [spanFieldLifetime, validated, address, live, calleeOwned, owned,
+    Nat.not_le.mpr older, Bind.bind, Except.bind]
+#print axioms callee_buffer_rejected_by_caller_home
+
 end Tests.SpanFields
