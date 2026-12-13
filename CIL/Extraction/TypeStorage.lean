@@ -179,6 +179,9 @@ private def identityEq (left right : String) : Decidable (left = right) :=
 
 #print axioms identityEq_eq
 
+/-- `System.Int128`, which the runtime models hold as the `v128` of its two's-complement bits. -/
+def int128Type : TypeExpr := .atom runtimeScope "System.Int128" .valueType
+
 /-- Decode storage independently from the exact metadata type identity. -/
 def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option StorageType
   | type@(.apply (.objectConstructor ..) _) =>
@@ -186,10 +189,9 @@ def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option St
   | .primitive type => .field <$> type.fieldType?
   -- CoreLib defines its own primitives. Of the runtime-scope atoms only `Int128` has storage:
   -- its 16 little-endian bytes, as a 128-bit vector holds them.
-  | .atom scope name kind =>
+  | type@(.atom scope name _) =>
     if scope = coreLibraryScope then .field <$> primitiveField name
-    else if scope = runtimeScope && name = "System.Int128" && kind = .valueType then
-      some .vector128
+    else if type = int128Type then some .vector128
     else none
   | .object _ _ => some .object
   | .aggregate identity index => do

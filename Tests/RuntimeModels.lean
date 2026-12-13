@@ -1117,8 +1117,6 @@ example : runtimeModel {} .call (member int128Type name!"op_RightShift" int128Ty
       some (.intrinsic (.scalar (.int128 .shiftRight)) 2) := by decide +kernel
 example : runtimeModel {} .call (member int128Type name!"op_Explicit" long [int128Type]) =
     some (.intrinsic (.scalar (.int128 .truncate)) 1) := by decide +kernel
-example : runtimeModel {} .call createTruncatingMethod =
-    some (.intrinsic (.scalar (.int128 .truncate)) 1) := by decide +kernel
 
 -- Another result, operand, conversion target, type argument or owner has no model.
 example : runtimeModel {} .call (member math name!"BigMul" long [long, long]) = none := by
@@ -1128,10 +1126,27 @@ example : runtimeModel {} .call (member int128Type name!"op_Addition" int128Type
 example : runtimeModel {} .call (member int128Type name!"op_Explicit" (.primitive .int32)
     [int128Type]) = none := by decide +kernel
 example : runtimeModel {} .call
-    { createTruncatingMethod with methodArguments := [long], parameters := [long] } = none := by
+    { owner := long, name := name!"CreateTruncating", hasThis := false, genericArity := 1,
+      returnType := long, parameters := [int128Type], methodArguments := [int128Type] } = none := by
   decide +kernel
 example : runtimeModel {} .call (member (.atom "Fixture" "System.Int128" .valueType)
     name!"op_Addition" int128Type [int128Type, int128Type]) = none := by decide +kernel
+
+/-- `Unsafe.SizeOf<T>`, or `Unsafe.As<TFrom, TTo>` between references. -/
+private def unsafeSizeOf (element : TypeExpr) : MethodRef :=
+  { owner := unsafeOwner, name := name!"SizeOf", hasThis := false, genericArity := 1,
+    returnType := .primitive .int32, parameters := [], methodArguments := [element] }
+private def unsafeAs (source target : TypeExpr) : MethodRef :=
+  { owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+    returnType := .byref target, parameters := [.byref source],
+    methodArguments := [source, target] }
+
+-- `Int128` has no layout row, so the Unsafe helpers size or reinterpret only `long`.
+example : runtimeModel {} .call (unsafeSizeOf long) = some (.constant 8) := by decide +kernel
+example : runtimeModel {} .call (unsafeSizeOf int128Type) = none := by decide +kernel
+example : (runtimeModel {} .call (unsafeAs long long)).isSome = true := by decide +kernel
+example : runtimeModel {} .call (unsafeAs int128Type long) = none := by decide +kernel
+example : runtimeModel {} .call (unsafeAs long int128Type) = none := by decide +kernel
 
 -- The intrinsics compute the runtime's two's-complement results.
 example : evalScalarIntrinsic (.int128 .bigMul) [.i64 (-3), .i64 (2 ^ 63)] =

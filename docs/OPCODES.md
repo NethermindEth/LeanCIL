@@ -881,7 +881,7 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
 Native-width overloads use the validated 64-bit target. `Math.BigMul(long, long)` returns its
-exact product as an [`Int128`](#int128). The `UInt128` `BigMul`, generic-math helpers other than
+exact product as an [`Int128`](#int128). The `UInt128` `BigMul`, generic-math helpers such as
 `long.CreateTruncating<Int128>` and other unlisted helper overloads are unsupported. The extractor
 validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
 and signature. Correspondence to the runtime's implementation is an assumption; see
@@ -900,15 +900,15 @@ Floating-point and 128-bit span overloads are not admitted.
 
 `System.Int128` is admitted as a parameter, local, return and evaluation stack value, held as the
 `v128` of its 16 little-endian bytes, which is how the runtime stores it on every admitted
-profile. It shares the storage of a 128-bit vector but has no layout, so `sizeof`, `initobj`,
-`ldobj` and `stobj` of it, and `Int128` fields, arrays, spans and pointers, are rejected. The modelled calls are, from the pinned .NET runtime source:
+profile. It shares the storage of a 128-bit vector but has no layout, so `sizeof`, `cpobj`,
+`initobj`, `ldobj` and `stobj` of it, the `Unsafe` helpers on it, and `Int128` fields, arrays, spans and pointers, are rejected. The modelled calls are, from the pinned .NET runtime source:
 
 | Call | Result |
 | --- | --- |
 | `Math.BigMul(long, long)` | the exact signed product |
 | `+`, `-` (`op_Addition`, `op_Subtraction`) | the sum or difference modulo `2^128` |
 | `>>` (`op_RightShift(Int128, int)`) | an arithmetic shift by the count masked to 7 bits |
-| explicit conversion to `long`, `long.CreateTruncating<Int128>` | the low 64 bits |
+| explicit conversion to `long` | the low 64 bits |
 | implicit conversion from `long` | sign extension |
 
 Each runs the `Int128` scalar intrinsic of `CIL.WideInteger`. Other `Int128` members, checked

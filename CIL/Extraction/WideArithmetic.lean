@@ -4,9 +4,6 @@ import CIL.Extraction.IntegerMath
 
 namespace CIL.Extraction
 
-/-- `System.Int128`, which the runtime models hold as the `v128` of its two's-complement bits. -/
-def int128Type : TypeExpr := .atom runtimeScope "System.Int128" .valueType
-
 /-- The layout identity of a pair of runtime integers, including both argument scopes. -/
 def integerPairIdentity (element : String) : String :=
   let argument := s!"{runtimeScope}::{element}"

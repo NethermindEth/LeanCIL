@@ -50,7 +50,6 @@ var cases = new (string Method, IEnumerable<object[]> Inputs)[]
     ("Add", Grid(Box(wides), Box(wides))),
     ("Subtract", Grid(Box(wides), Box(wides))),
     ("ShiftRight", Grid(Box(wides), Box(counts))),
-    ("Truncate", Grid(Box(wides))),
     ("Explicit", Grid(Box(wides))),
     ("Widen", Grid(Box(longs))),
     ("Combine", Grid(Box(new[] { -3L, long.MaxValue }), Box(new[] { long.MinValue, 1L << 62 }), Box(new[] { -1L, 2L }),
@@ -80,7 +79,7 @@ foreach (var (name, inputs) in cases)
 foreach (var (mutation, fixture) in new[]
 {
     ("return", "Add"), ("parameter", "ShiftRight"), ("instance", "Subtract"), ("scope", "Add"), ("version", "Explicit"),
-    ("unsigned", "Product"), ("argument", "Truncate")
+    ("unsigned", "Product")
 })
 {
     var rejected = Path.Combine(root, "Reject-" + mutation);
@@ -100,7 +99,6 @@ foreach (var (mutation, fixture) in new[]
             case "scope": call.DeclaringType.Scope = module; break;
             case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
             case "unsigned": call.Parameters[0].ParameterType = module.TypeSystem.UInt64; break;
-            case "argument": ((GenericInstanceMethod)call).GenericArguments[0] = module.TypeSystem.Int64; break;
         }
         module.Write(dll);
     }
@@ -123,5 +121,5 @@ foreach (var method in module.GetType("Examples.WideIntegerRejections").Methods.
     Console.WriteLine("PASS unsupported Int128 use rejected: " + method.Name);
 }
 
-Console.WriteLine($"Int128 operators passed: {total} runtime comparisons, the universal product contract and seven " +
+Console.WriteLine($"Int128 operators passed: {total} runtime comparisons, the universal product contract and six " +
     "invalid calls rejected.");

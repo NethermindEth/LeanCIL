@@ -60,7 +60,7 @@ inductive WideInteger where
   | add | subtract
   /-- `>>`: an arithmetic shift by the count modulo 128. -/
   | shiftRight
-  /-- The explicit conversion to `long` and `long.CreateTruncating`: the low 64 bits. -/
+  /-- The explicit conversion to `long`: the low 64 bits. -/
   | truncate
   /-- The implicit conversion from `long`: sign extension. -/
   | widen

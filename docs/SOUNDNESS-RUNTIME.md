@@ -776,7 +776,9 @@ assumption backed by exact signature checks and boundary comparisons that includ
 `System.Int128` values are the `v128` of their 16 little-endian bytes: `Int128` is a sequential
 struct of `_lower` then `_upper` on little-endian targets, and every admitted profile is
 little-endian. Without a layout, no field, array, pointer or indirect access to one is admitted,
-so its 16-byte runtime alignment never enters a computed layout. `Math.BigMul(long, long)` and
+so its 16-byte runtime alignment never enters a computed layout. The Lean checker enforces this
+too: `objectShapeAdmitted` refuses every object instruction on `Int128`, and the `Unsafe` helpers
+take no `Int128` type argument. `Math.BigMul(long, long)` and
 the `Int128` `+`, `-`, `>>` and `long` conversions are modelled from the pinned .NET 11
 `Int128.cs`, `Int64.cs` and `Math.cs` sources; correspondence remains an assumption backed by
 exact signature checks and runtime comparisons.

@@ -21,8 +21,6 @@ internal static class WideIntegers
         $"{Int128} {Int128}::op_Implicit(System.Int64)"
     };
 
-    const string Truncation = $"System.Int64 System.Int64::CreateTruncating<{Int128}>(!!0)";
-
     /// <summary>Whether <paramref name="type"/> is the runtime's <c>System.Int128</c>.</summary>
     internal static bool Is(TypeReference type) =>
         type is not TypeSpecification && type.FullName == Name && type.IsValueType &&
@@ -33,13 +31,8 @@ internal static class WideIntegers
     {
         if (reference.HasThis || reference.ExplicitThis ||
             !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemRuntime)) return false;
-        var admitted = reference is GenericInstanceMethod { GenericArguments.Count: 1 } generic
-            ? generic.ElementMethod.GenericParameters.Count == 1 &&
-                generic.ElementMethod.CallingConvention == MethodCallingConvention.Generic &&
-                generic.FullName == Truncation
-            : !reference.HasGenericParameters && reference.CallingConvention == MethodCallingConvention.Default &&
-                Calls.Contains(reference.FullName);
-        if (!admitted) return false;
+        if (reference.HasGenericParameters || reference.CallingConvention != MethodCallingConvention.Default ||
+            !Calls.Contains(reference.FullName)) return false;
         RuntimeModels.ValidateSignature(reference, profile.Architecture);
         return true;
     }

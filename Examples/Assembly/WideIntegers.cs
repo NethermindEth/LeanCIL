@@ -9,7 +9,6 @@ public static class WideIntegers
     public static Int128 Add(Int128 left, Int128 right) => left + right;
     public static Int128 Subtract(Int128 left, Int128 right) => left - right;
     public static Int128 ShiftRight(Int128 value, int count) => value >> count;
-    public static long Truncate(Int128 value) => long.CreateTruncating(value);
     public static long Explicit(Int128 value) => (long)value;
     public static Int128 Widen(long value) => value;
 
@@ -18,7 +17,7 @@ public static class WideIntegers
     {
         Int128 sum = Math.BigMul(u, f) + Math.BigMul(v, g);
         sum >>= bits;
-        return long.CreateTruncating(sum);
+        return (long)sum;
     }
 }
 
@@ -40,4 +39,5 @@ public static unsafe class WideIntegerRejections
     public static Int128 Multiply(Int128 left, Int128 right) => left * right;
     public static Int128 Checked(Int128 left, Int128 right) => checked(left + right);
     public static UInt128 Unsigned(ulong left, ulong right) => Math.BigMul(left, right);
+    public static long Truncating(Int128 value) => long.CreateTruncating(value);
 }
