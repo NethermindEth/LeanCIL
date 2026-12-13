@@ -366,7 +366,7 @@ theorem MethodContract.Holds.forward {Input Output : Type}
     (unchanged input initial.enterActivation) (prepared input initial permitted)
     (known input initial permitted) (fun _ _ valid _ => valid) ?_
   rintro final values framed ⟨out, encoded, post⟩
-  exact ⟨(Confined.enterActivation _ initial).trans framed, out, encoded,
+  exact ⟨framed.fromEntered, out, encoded,
     returned input initial final out permitted post⟩
 
 #print axioms MethodContract.Holds.forward

@@ -82,6 +82,12 @@ theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last 
     fun id bound offset outside => (right.slots id (old bound) offset outside).trans
       (left.slots id bound offset outside)⟩
 
+/-- A method body confined from its entered activation is confined from the caller's memory. -/
+theorem Confined.fromEntered {footprint : List (Reference × Nat)} {memory final : Memory}
+    (framed : Confined footprint memory.enterActivation final) : Confined footprint memory final :=
+  (Confined.enterActivation footprint memory).trans framed
+#print axioms Confined.fromEntered
+
 /-- A contract with a smaller footprint also holds for any larger one. -/
 theorem Confined.widen {small large : List (Reference × Nat)} {before after : Memory}
     (framed : Confined small before after) (covered : ∀ entry ∈ small, entry ∈ large) :

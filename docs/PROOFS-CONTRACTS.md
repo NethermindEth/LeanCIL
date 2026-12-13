@@ -66,6 +66,7 @@ grants read access to what it wrote).
 | Need | Use |
 | --- | --- |
 | Compose two confined changes under one footprint | `Confined.trans` |
+| Lift a body's confined change from its entered activation to the caller's memory | `Confined.fromEntered` |
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |

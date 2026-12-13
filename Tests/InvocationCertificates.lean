@@ -177,7 +177,7 @@ macro "relay_finish" : tactic => `(tactic| (
   cases lookup
   cil_contract_steps []
   -- `Relay` owns no allocation, so its postcondition is stated of the memory `Echo` left.
-  exact MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed)
+  exact MethodContract.Holds.returns call.framed.fromEntered
     ⟨rfl, calleeFuel, frame, entered, final, setup, finished, visits⟩
   ))
 

@@ -223,7 +223,7 @@ theorem root_holds (percentHolds : percentBounded.Holds Extracted.program percen
     intro m1 out call
     dsimp only [percentBounded, percentExact]
     cil_contract_steps []
-    refine MethodContract.Holds.returns ((Confined.enterActivation _ _).trans call.framed) ?_
+    refine MethodContract.Holds.returns (call.framed.fromEntered) ?_
     have bound := call.post
     dsimp only [percentBounded] at bound ⊢
     bv_omega
@@ -334,7 +334,7 @@ theorem sum_holds (addHolds : addPublic.Holds Extracted.program addTo) : sumCont
   intro m1 out call
   obtain ⟨rfl, readRes, readA1⟩ := call.post
   cil_contract_steps []
-  exact ⟨(Confined.enterActivation _ _).trans call.framed, _, rfl, rfl, readRes, readA1⟩
+  exact ⟨call.framed.fromEntered, _, rfl, rfl, readRes, readA1⟩
 
 theorem sum_correct : sumContract.Holds Extracted.program sum := sum_holds add_public
 
