@@ -515,8 +515,10 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var receiverClass = classOwner ? $"some ({ObjectType(method.DeclaringType)})" : "none";
         var objectFields = classOwner ? layouts.Metadata.ClassFieldCount(method.DeclaringType) : 0;
         var objectBases = classOwner ? ObjectTypes.BaseList(method.DeclaringType) : "[]";
+        // The original and the closed definition list the same fields, resolved against the admitted module's
+        // layouts: instantiation keeps the original's list.
         var objectStructs = classOwner && method.IsConstructor && !method.IsStatic
-            ? List(ObjectTypes.StructFields(method.DeclaringType, layouts.Metadata).Select(entry =>
+            ? List(ObjectTypes.StructFields(admitted.DeclaringType, layouts.Metadata).Select(entry =>
                 $"({entry.Index}, {Type(entry.Type)}, {layouts.Metadata.Size(entry.Type)})"))
             : "[]";
         var (parameters, returnType) = SignatureTypes(method);
