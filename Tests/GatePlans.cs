@@ -216,6 +216,23 @@ File.WriteAllText(copy, "{ \"schema\": 1 }");
 Fails(Require(), "Not a gates results file", "A file that is not a results file was accepted");
 File.Delete(copy);
 Expect(Require().Code == 0, "Restored results did not satisfy the plan");
+var initFailed = JsonNode.Parse(secondText)!.AsObject();
+initFailed["rows"]![0]!["status"] = "failed";
+initFailed["rows"]![0]!["stage"] = "kernel replay";
+initFailed["rows"]![0]!["failure"] = new JsonObject
+{
+    ["schema"] = 1, ["kind"] = FailureReports.ProcessInitFailed, ["stage"] = "kernel replay",
+    ["theorem"] = "T", ["module"] = "M", ["proof"] = "P.lean", ["output"] = "out",
+    ["diagnostics"] = new JsonArray(), ["message"] = "Command failed (-1073741502): leancil-audit",
+    ["rerun"] = new JsonArray()
+};
+File.WriteAllText(second, initFailed.ToJsonString());
+var initCheck = Require();
+var initRowId = Strings(saved["groups"]![1]!["rows"])[0];
+Expect(initCheck.Code == 1 && initCheck.Output.Contains(
+    $"FAILED {initRowId} (status: failed, stage: kernel replay, kind: {FailureReports.ProcessInitFailed})"),
+    "A process-init-failed row was not distinguished by kind:\n" + initCheck.Output);
+File.WriteAllText(second, secondText);
 var emptyPlan = Path.Combine(root, "empty.json");
 File.WriteAllText(emptyPlan, ignored.ToJsonString());
 Expect(Gates("--require-results", Path.Combine(root, "None"), "--plan", emptyPlan).Code == 0,

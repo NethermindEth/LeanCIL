@@ -16,6 +16,7 @@ internal static partial class FailureReports
     internal const string Refutation = "refutation";
     internal const string InvalidRequest = "invalid-request";
     internal const string InternalError = "internal-error";
+    internal const string ProcessInitFailed = "process-init-failed";
     internal const string Unclassified = "unclassified";
 
     internal sealed record Method(string entry, string assembly, string assemblySha256);
@@ -85,6 +86,9 @@ internal static partial class FailureReports
     [GeneratedRegex(@"\ALeanCILProof\d*\z")]
     private static partial Regex ProofModule { get; }
 
+    internal static bool IsProcessInitFailure(string message, IReadOnlyCollection<string>? hidden = null) =>
+        ProcessInitFailures.IsFailureMessage(message, hidden);
+
     internal static Report Failed(string stage, Exception error, string theorem, string proof, string output, string? proofRoot) =>
         Classify(stage, error.Message, error.Data[LeanDiagnostics.HiddenModulesKey] as string[], theorem, proof, output,
             proofRoot, error.Data[SourceCopies.Key] as SourceCopies);
@@ -112,6 +116,8 @@ internal static partial class FailureReports
         string? requestResource = null;
         if (diagnostics.Length > 0 && diagnostics[0].kind == InternalError)
             requestKind = InternalError;
+        else if (IsProcessInitFailure(message, hidden))
+            requestKind = ProcessInitFailed;
         else if (stage == "extraction integrity")
             requestKind = ChildStage.Match(message) is { Success: true } child && child.Groups["stage"].Value == "metadata and CIL validation"
                 ? UnsupportedExtraction : StaleInput;

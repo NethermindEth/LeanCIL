@@ -390,6 +390,23 @@ def spanCopyInstruction (width : Nat) (tryCopy : Bool) (stack : List Value) (mem
   let result ← checkedAt destination.reference count (writeIndexed memory target bytes 1)
   return (result, values)
 
+/-- Primitive views compare equal when their lengths match and their bytes do, the elements'
+    bitwise equality. Unequal lengths return false without reading either range. -/
+def spanEqualInstruction (width : Nat) (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  let .bufferSpan right :: .bufferSpan left :: rest := stack | .error .invalidState
+  let _ ← checkedAt left.reference 0 (left.validate memory)
+  let _ ← checkedAt right.reference 0 (right.validate memory)
+  if left.width != width || right.width != width then .error .invalidState else
+  if left.length != right.length then return (memory, .scalar (.i32 0) :: rest) else
+  if left.length == 0 then return (memory, .scalar (.i32 1) :: rest) else
+  let .address first := left.reference | .error .invalidState
+  let .address second := right.reference | .error .invalidState
+  let count := left.length * width
+  let leftBytes ← checkedAt left.reference count (read memory first count 1)
+  let rightBytes ← checkedAt right.reference count (read memory second count 1)
+  return (memory, .scalar (.i32 (if leftBytes == rightBytes then 1 else 0)) :: rest)
+
 /-- Aggregate and vector fill operands retain their exact byte width and initialization mask. -/
 def fillSnapshot (width : Nat) (value : CIL.Value) : Option (List (BitVec 8 × Bool)) := do
   let shape ← match value with
@@ -1285,6 +1302,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .spanSingleReference width writable => singleSpanInstruction width writable stack memory
   | .observeView observation => viewObservationInstruction observation stack memory
   | .spanCopy width tryCopy => spanCopyInstruction width tryCopy stack memory
+  | .spanEqual width => spanEqualInstruction width stack memory
   | .spanFill width clear => spanFillInstruction width clear stack memory
   | .arrayFill element counted => arrayFillInstruction element counted stack memory
   | .bigMul64 _ | .divRemOut _ => wideArithmeticInstruction operation stack memory
