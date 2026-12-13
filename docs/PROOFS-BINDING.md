@@ -595,9 +595,9 @@ range; span element widths must be positive and less than `2^64`, and every span
 local must lie inside the struct. These metadata conditions are explicit and checked; target
 frame-entry success is not assumed.
 
-Starting from the same well-formed memory with bounded static bindings, bounded string literals and
-frame labels already issued (`Memory.FrameLabelsBounded`), `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same fuel and
-exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
+Starting from the same well-formed memory with bounded static bindings and bounded string
+literals, `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same
+fuel and exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
 the caller's allocations, bytes and authority agree exactly. They satisfy `SlotsAgreeBelow` too:
 a caller field holds the same reference in both wherever the source holds null or a caller
 reference, while a field holding a fresh object may name another identity in the target.
@@ -606,16 +606,17 @@ initial memory to the target's final memory. `ProgramRenaming.raises` transfers 
 and additionally requires valid initial arguments. These theorems use the proved complete
 dispatcher internally. The allocation relation extends through local setup, nested calls,
 constructors, static allocation and `localloc`; frame ownership and expiry remain checked.
-Each frame reserves its activation identity before allocating local or parameter homes. A span
-field can keep a stack buffer owned by its own frame or an older frame. Allocation renaming
-preserves both owners and their order, so assigning a callee's buffer to a caller's field fails
-even when the caller allocates the field after the buffer.
+Each frame reserves its activation identity before allocating local or parameter homes, and
+`Memory.WellFormed` keeps every frame label below the allocation counter, so the paired runs order
+frame labels alike from any well-formed initial memory. A span field can keep a stack buffer
+owned by its own frame or an older frame. Allocation renaming preserves both owners and their
+order, so assigning a callee's buffer to a caller's field fails even when the caller allocates the
+field after the buffer.
 
 `MethodContract.Holds.of_allocationRenaming` transfers the original complete contract, including its
 precondition and footprint. Supply proofs that the precondition establishes well-formed memory,
-bounded static bindings, bounded string literals (`Memory.LiteralsBounded`) and bounded frame labels
-(`Memory.FrameLabelsBounded`), that every output its postcondition admits encodes as scalars, and
-that its postcondition is preserved by
+bounded static bindings and bounded string literals (`Memory.LiteralsBounded`), that every output
+its postcondition admits encodes as scalars, and that its postcondition is preserved by
 `BytesBelow` and `SlotsAgreeBelow` on the initial caller prefix, given that the target's final
 memory has allocated past that prefix. The adapter derives confinement from the actual paired
 executions; it does not replace the contract with a weaker one.

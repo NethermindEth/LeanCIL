@@ -693,7 +693,7 @@ A struct with span fields is used only through its address, since a span has no 
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Its local is reached only through `ldloca`, and it is refused as a parameter or return value and as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`.
 `var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
-Allocation renaming keeps both runs' assignment checks equal; it needs the initial memory's frame labels to be issued (`Memory.FrameLabelsBounded`), see [allocation renaming](PROOFS-BINDING.md).
+Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
 ## Value tuples
 
