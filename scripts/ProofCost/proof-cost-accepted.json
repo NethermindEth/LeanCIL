@@ -304,22 +304,6 @@
     "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
   },
   {
-    "group": "StructOutlines/ReadSum/Proof",
-    "name": "(module)",
-    "measure": "heartbeats",
-    "from": 2900175,
-    "to": 3049736,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
-    "group": "StructOutlines/ReadSum/Proof",
-    "name": "ExampleProof.correctness",
-    "measure": "heartbeats",
-    "from": 2830379,
-    "to": 2979049,
-    "reason": "Frame entry now issues a fresh activation, so the outline transports each argument's facts into the entered memory and every step carries the entered facts."
-  },
-  {
     "group": "WordReaderOutlines/Read/Proof",
     "name": "(module)",
     "measure": "heartbeats",

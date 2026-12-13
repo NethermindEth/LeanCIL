@@ -237,14 +237,20 @@ internal static partial class ProofOutline
             return lean.ToString();
         }
         const string entered = "initial.enterActivation";
-        lean.Line("  have enteredFormed := initial.enterActivation_setup.wellFormed wellFormed");
-        lean.Wrapped("  have enteredReceiver :", [$"form {entered}", receiver, $"= .ok {receiver}"],
-            $":= {receiverForm}");
-        foreach (var field in walk.Fields)
+        // Entry leaves the caller's storage as it was, so a body that only reads takes each field's address and
+        // value in the caller's memory; a body that writes restates them at the entered memory.
+        var readsOnly = walk.Stores.Count == 0;
+        if (!readsOnly)
         {
-            if (field.Initial is not null) lean.Line($"  have {field.Read} := {field.Read}.enterActivation");
-            if (field.Stored)
-                lean.Line($"  have {field.Owned} := {field.Owned}.enterActivation");
+            lean.Line("  have enteredFormed := initial.enterActivation_setup.wellFormed wellFormed");
+            lean.Wrapped("  have enteredReceiver :", [$"form {entered}", receiver, $"= .ok {receiver}"],
+                $":= {receiverForm}");
+            foreach (var field in walk.Fields)
+            {
+                if (field.Initial is not null) lean.Line($"  have {field.Read} := {field.Read}.enterActivation");
+                if (field.Stored)
+                    lean.Line($"  have {field.Owned} := {field.Owned}.enterActivation");
+            }
         }
         var steps = new List<string> { receiverForm, "CIL.NarrowKind.extend" };
         // The facts that load a field unsigned, which the proof simplifies at the element of the address.
@@ -266,8 +272,8 @@ internal static partial class ProofOutline
             var access = field.Initial is not null
                 ? $"read_access ({field.Read} 0 _ rfl)"
                 : $"{field.Owned} 0 (by omega)";
-            FieldAddress(lean, entered, "enteredFormed", receiverForm, receiver, field, access,
-                "added" + field.Offset);
+            FieldAddress(lean, readsOnly ? "initial" : entered, readsOnly ? "wellFormed" : "enteredFormed",
+                receiverForm, receiver, field, access, "added" + field.Offset);
             steps.Add("added" + field.Offset);
             if (field.Initial is not null)
             {
