@@ -175,9 +175,7 @@ example (memory : Memory) (slots : List LocalSlot) (known : Nat → Option CIL.V
     LocalSnapshots memory slots (rememberLocal (fun _ => none) 0 (.i64 7)) :=
   snapshots.forget fun index value listed => by
     unfold rememberLocal at listed ⊢
-    split at listed
-    · exact listed
-    · cases listed
+    split at listed <;> simp_all
 
 /-- Two confined steps chain into one confinement of the caller. -/
 example (first middle last : Memory) (target : Reference)
