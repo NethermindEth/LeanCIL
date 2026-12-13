@@ -97,6 +97,8 @@ the stepping tactics use the same equation.
 
 A callee with locals writes its own frame too. List those slots in the footprint while executing,
 then drop them with `Confined.forget_fresh` and cover frame entry with `Confined.then_below`.
+`Confined.then_below_since` takes the growth from the first memory instead, which
+`WritableHomes.lower_le_nextIdentity` gives for a frame with a live home.
 `framed.after_leaveFrame owned` covers teardown, given that every identity the frame owns is at
 least the caller's `nextIdentity`. When a frame's locals were updated (for example by storing a
 `.root` slot), `leaveFrame_eq_of_owned_eq` identifies its teardown with the folded `enterFrame`
