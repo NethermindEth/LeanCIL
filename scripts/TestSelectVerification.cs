@@ -226,6 +226,7 @@ Test("dynamic proof paths", () =>
     bool Owns(string path, string suite) => Select([path]).Contains(suite);
     Require(Owns("Examples/Proofs/Negate64.lean", "integer"), "Missing integer proof owner");
     Require(Owns("Examples/Proofs/GenericIdentity.lean", "contracts"), "Missing generic proof owner");
+    Require(Owns("Examples/Proofs/GenericIdentityTwoCalls.lean", "generics"), "Missing two-call generic proof owner");
     Require(Owns("Examples/Proofs/ConstructorValue.lean", "fsharp"), "Missing F# proof owner");
 });
 Test("shared unknown and workflow inputs", () =>

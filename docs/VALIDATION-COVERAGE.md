@@ -882,12 +882,14 @@ These fixtures cover constrained and constant calls, all in the `dispatch` suite
   re-abstraction, unlisted base interface and live derived flag, and has Lean reject a catalog
   hiding the most specific `MethodImpl` or moving its interface outside its pin.
 
-The core and universal-contract suites cover checked execution and memory preservation. Choose
-and GenericIdentity preserve arbitrary caller memory exactly; Struct preserves preexisting caller
-memory under its well-formedness hypothesis. A verified refutation of each contract, at an input
-where a mutant returns another value, is bound to that incorrect compiled implementation. IdentitySummary and RepeatedSummary prove the statement of
-GenericIdentity for one and two calls twice: by stepping `Identity<ulong>`, and from a
-`DecodedSummary` of it bound to its pinned bytes, metadata token and type arguments.
+The core and universal-contract suites cover checked execution and memory preservation. Choose,
+GenericIdentity and GenericIdentityTwoCalls state the final memory exactly, as the caller's after
+one frame entry per method invocation; Struct preserves preexisting caller memory under its
+well-formedness hypothesis. A verified refutation of each contract, at an input where a mutant
+returns another value, is bound to that incorrect compiled implementation. IdentitySummary and
+RepeatedSummary prove the statements of GenericIdentity and GenericIdentityTwoCalls for `Identity64`
+and `Repeated` twice: by stepping `Identity<ulong>`, and from a `DecodedSummary` of it bound to its
+pinned bytes, metadata token and type arguments.
 CallsSummary does the same for `Calls`, whose second callee writes through a reference, and
 `Tests/SummaryCalls.cs` for callers that pass one local to that callee 1, 4 and 16 times. It
 fails when, through the summary, a call costs more than 1.6 times as many frontend or kernel
