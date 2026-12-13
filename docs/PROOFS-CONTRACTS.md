@@ -908,7 +908,7 @@ count (`Allocation.labelBelow`);
 `FixtureBuffer` and `bufferMemory` (with `sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`,
 `bufferMemory_wellFormed`, `bufferMemory_access`,
 `bufferMemory_read`, `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, and
-`cil_fixture_check`, which also closes the buffers' frame-label check) configure per-buffer
+`cil_fixture_check`, with `cil_fixture_labels` for the buffers' frame-label check) configure per-buffer
 sizes, alignments, view offsets and lengths, read-only or write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
 symbolic byte payloads; and
 `fixtureRef`, `fixtureView`, `fixtureMemory`, `fixtureMemory_wellFormed`, `fixtureMemory_access`,

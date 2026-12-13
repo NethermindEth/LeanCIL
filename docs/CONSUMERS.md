@@ -1239,7 +1239,8 @@ boilerplate and name clashes:
   `(offset, byte)` layouts (`sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`), and symbolic
   payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
   `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`;
-  frame allocations must carry labels below the allocation count, `Allocation.labelBelow`),
+  frame allocations must carry labels below the allocation count, `Allocation.labelBelow`, which
+  `cil_fixture_labels` checks),
   and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
   `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
   `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,

@@ -321,12 +321,18 @@ macro "cil_fixture_check" : tactic =>
         bufferReadCheck, bufferAccessCheck, validPosition, Allocation.valid, nativeLimit,
         Allocation.labelBelow]))
 
+/-- Discharges a fixture's frame-label check by evaluation. Labels depend only on each buffer's
+    kind, so `rfl` closes the check when a byte payload is a free variable, which `decide`
+    refuses; `cil_fixture_check` remains the fallback. -/
+macro "cil_fixture_labels" : tactic =>
+  `(tactic| (first | decide +kernel | rfl | cil_fixture_check))
+
 /-- Every `bufferMemory` whose buffers pass `FixtureBuffer.valid` and whose frame labels are
     issued is well formed. -/
 theorem bufferMemory_wellFormed (buffers : List FixtureBuffer)
     (valid : buffers.all FixtureBuffer.valid = true := by cil_fixture_check)
     (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
-      by cil_fixture_check) :
+      by cil_fixture_labels) :
     (bufferMemory buffers).WellFormed := by
   apply memoryOfAllocations_wellFormed
   simp only [List.all_eq_true, FixtureBuffer.valid, Bool.and_eq_true, decide_eq_true_eq] at valid
@@ -463,7 +469,7 @@ theorem bufferMemory_validCall (buffers : List FixtureBuffer)
     (inputsOk : inputs.all (bufferReadCheck buffers 1) = true := by cil_fixture_check)
     (outputsOk : outputs.all (bufferAccessCheck buffers 1 true) = true := by cil_fixture_check)
     (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
-      by cil_fixture_check) :
+      by cil_fixture_labels) :
     ValidCall (bufferMemory buffers) inputs outputs where
   wellFormed := bufferMemory_wellFormed buffers valid labels
   readable input member := by
@@ -484,7 +490,7 @@ theorem bufferMemory_call (buffers : List FixtureBuffer)
       descriptor.bytes.length < nativeLimit ∧ 0 < descriptor.alignment := by decide +kernel)
     (compatible : StaticDescriptorsCompatible descriptors := by decide +kernel)
     (labels : buffers.all (·.allocation.labelBelow buffers.length) = true :=
-      by cil_fixture_check) :
+      by cil_fixture_labels) :
     FixtureCallable (bufferMemory buffers) inputs outputs descriptors where
   wellFormed := bufferMemory_wellFormed buffers valid labels
   validCall := bufferMemory_validCall buffers inputs outputs valid inputsOk outputsOk labels
