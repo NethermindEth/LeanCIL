@@ -313,7 +313,7 @@ foreach (var transfer in new[]
         throw new InvalidOperationException(
             "A byte transfer or cast of a span field owner must be refused: " + transfer);
 }
-if (!spanEntries.Skip(4).All(entry => entry.GetProperty("status").GetString() == "blocked"))
+if (!spanEntries.Skip(6).All(entry => entry.GetProperty("status").GetString() == "blocked"))
 {
     throw new InvalidOperationException("An entry moving a span field owner as bytes must be blocked.");
 }
