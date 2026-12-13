@@ -35,8 +35,10 @@ def int32Type : TypeExpr := .primitive .int32
 /-- The result `owner` declares for `helper` on the integer `type` of `width` bits and
     `signed`ness, with the intrinsic the helper runs as; `none` where the owner declares no
     such helper on the type or it has no model. A count the type declares returns the type, as
-    a 64-bit word at 64 bits and a 32-bit word otherwise; `Log2` of a signed type throws on a
-    negative value and has no model, nor does a rotation of a signed 8- or 16-bit type. -/
+    a 64-bit word at 64 bits and a 32-bit word otherwise. Of the signed counts `BitOperations`
+    declares only `TrailingZeroCount`, which counts the two's-complement bits; `Log2` of a
+    signed type throws on a negative value and has no model, nor does a rotation of a signed
+    8- or 16-bit type. -/
 def bitHelperModel (owner : BitOwner) (helper : BitHelper) (type : TypeExpr) (width : Nat)
     (signed : Bool) : Option (TypeExpr × ScalarIntrinsic) :=
   let wide := width == 32 || width == 64
@@ -47,7 +49,7 @@ def bitHelperModel (owner : BitOwner) (helper : BitHelper) (type : TypeExpr) (wi
       else none
   | .bitOperations, .leadingZeroCount => if wide && !signed then
       some (int32Type, .leadingZeroCount width .word32) else none
-  | .bitOperations, .trailingZeroCount => if wide && !signed then
+  | .bitOperations, .trailingZeroCount => if wide then
       some (int32Type, .trailingZeroCount width .word32) else none
   | .bitOperations, .log2 => if wide && !signed then some (int32Type, .log2 width .word32)
       else none
