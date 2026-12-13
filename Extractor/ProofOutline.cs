@@ -37,6 +37,10 @@ internal static partial class ProofOutline
             var throws = Throws.Analyze(source);
             if (throws.Raises.ContainsKey(site)) return code;
             if (code != Code.Ldnull && throws.Operands.Contains(site)) return Code.Nop;
+            var interpolations = Interpolations.Analyze(source);
+            if (interpolations.Folded.Contains(site))
+                return interpolations.Results.Contains(site) ? null :
+                    interpolations.Consumed.Contains(site) ? Code.Pop : Code.Nop;
             if (code == Code.Call && calls.IsModel(site) && site.Operand is MethodReference reference)
                 return RuntimeModels.ObjectConstructor(reference) ? Code.Pop :
                     UnsafeModels.StackCode(reference, profile.Architecture);

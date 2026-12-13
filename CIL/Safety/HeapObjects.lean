@@ -213,6 +213,18 @@ def allocateObject (memory : Memory) (type : RuntimeType) (size : Nat) :
   return (⟨identity, 0⟩,
     { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) })
 
+/-- The runtime type of a `System.String` instance. -/
+def stringObjectType : RuntimeType :=
+  ⟨.object CIL.Extraction.coreLibraryScope "System.String", []⟩
+
+/-- A fresh string whose characters are not modelled. Its real size depends on those characters,
+    so under a heap budget the allocation is unsupported rather than charged a guessed size;
+    without one it is an instance with no modelled bytes. -/
+def newString (memory : Memory) : ExecutionResult (Reference × Memory) :=
+  match memory.heapBudget with
+  | some _ => .error (.unsupported "Unmodelled string size under a heap budget")
+  | none => allocateObject memory stringObjectType 0
+
 /-- The runtime type of an array of `element` references. System.Array and System.Object are
     left out of its bases, as System.Object is left out of a class's. -/
 def referenceArrayType (element : CIL.Extraction.TypeExpr) : RuntimeType :=
