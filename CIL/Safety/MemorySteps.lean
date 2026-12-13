@@ -21,8 +21,8 @@ private theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (a b : Executio
 local macro "memory_step_proof" : tactic => `(tactic| (
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction, spanEqualInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
-    vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference, binaryTransferInstruction,
-    observerCount, viewOperandCount, viewOperands,
+    vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
+    binaryTransferInstruction, observerCount, viewOperandCount, viewOperands,
     spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any,
     Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
     cil_guard, bind_ite, bind_assoc, pure_bind]

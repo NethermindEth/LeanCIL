@@ -2283,6 +2283,38 @@ theorem binaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
   cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
 #print axioms binaryRead_call_steps
 
+/-- `ReadUInt64BigEndian` on a byte span steps to the byte-reversed load. -/
+theorem binaryRead_big_endian_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false true false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 8, 1, false⟩]
+      memory = .ok (.next 1 [.scalar (.i64 (CIL.reverseBytes bits))] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_big_endian_steps
+
+/-- `ReadInt16BigEndian` on a byte span narrows the load to 16 bits, reverses its two bytes and
+    sign-extends the result. -/
+theorem binaryRead_signed_short_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 2 true true false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 2, 1, false⟩ memory = .ok ())
+    (bits : CIL.W32)
+    (loaded : CIL.Safety.loadValue memory (.address source) 2 false = .ok (.i32 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 2, 1, false⟩]
+      memory = .ok (.next 1
+        [.scalar (.i32 ((CIL.reverseBytes (bits.setWidth 16)).signExtend 32))] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_signed_short_steps
+
 /-- `TryReadUInt64LittleEndian` on a covering byte span stores the load and pushes `1`. -/
 theorem tryBinaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
     (memory after : CIL.Safety.Memory) (source target : CIL.Safety.Reference)
