@@ -61,7 +61,8 @@ theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory :
     Confined footprint memory memory.enterActivation := by
   have entry := memory.enterActivation_setup
   exact ⟨entry.fresh.1.next, entry.below.allocations, fun id old offset _ =>
-    entry.below.cells id old offset, fun id old offset => entry.below.permissions id old offset true,
+    entry.below.cells id old offset,
+    fun id old offset => entry.below.permissions id old offset true,
     fun id old offset _ => entry.below.permissions id old offset false,
     fun id old offset _ => entry.below.slots id old offset⟩
 #print axioms Confined.enterActivation

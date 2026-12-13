@@ -24,7 +24,8 @@ local macro "memory_step_proof" : tactic => `(tactic| (
     vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
     observerCount, viewOperandCount, viewOperands, spanFieldOperandCount, spanFieldOperands,
     spanFieldOperand, spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take,
-    List.any, Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
+    List.any, Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true,
+    CIL.offsetValue,
     cil_guard, bind_ite, bind_assoc, pure_bind]
   all_goals (repeat' split) <;>
     (try simp only [*, Bool.false_eq_true, ite_false, ite_true, bind_assoc, pure_bind]) <;> rfl))

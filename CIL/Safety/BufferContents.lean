@@ -246,7 +246,8 @@ variable {m : Memory} {base : Reference} {width : Nat}
 theorem Contents.nil : Contents m base width [] := fun _ _ found => by simp at found
 
 /-- Issuing a frame identity preserves every initialized element of a caller buffer. -/
-theorem Contents.enterActivation {xs : List (BitVec (8 * width))} (contents : Contents m base width xs) :
+theorem Contents.enterActivation {xs : List (BitVec (8 * width))}
+    (contents : Contents m base width xs) :
     Contents m.enterActivation base width xs :=
   fun index value found => (read_enterActivation _ _ _ _).trans (contents index value found)
 #print axioms Contents.enterActivation

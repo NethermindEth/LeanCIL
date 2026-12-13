@@ -66,7 +66,8 @@ private theorem Memory.Renamed.enterMarkers {mapping : AllocationRenaming}
   refine ⟨_, _, rfl, rfl, extended.enterActivation sourceFormed targetFormed staticBounds,
     source.enterActivation_setup.wellFormed sourceFormed,
     target.enterActivation_setup.wellFormed targetFormed, ?_, labels⟩
-  exact fun binding member => Nat.lt_of_lt_of_le (staticBounds _ member) mapping.allocate_extends.source
+  exact fun binding member =>
+    Nat.lt_of_lt_of_le (staticBounds _ member) mapping.allocate_extends.source
 #print axioms Memory.Renamed.enterMarkers
 
 /-- Ordinary frame entry allocates corresponding retained homes and private deleted homes. -/
@@ -96,7 +97,8 @@ theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
       target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts
   let sourceFrame : Frame := ⟨source.nextIdentity, sourceSlots, sourceOwned, 0, []⟩
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter, mapping.allocate_extends.trans extension,
+  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter,
+    mapping.allocate_extends.trans extension,
     ?_, ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ sourceReady.noOpaque, sourceReady.initializers,
       first, sourceMade, sourceReady.parameterHomes]
@@ -149,7 +151,8 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
     extended.makeLocalsInitialized leftFormed rightFormed bounds source.nextIdentity
       target.nextIdentity (enterScopes_new _ _ _) entryLabels selected targetReady.layouts made
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, _, targetFrame, sourceAfter, targetAfter, mapping.allocate_extends.trans extension, originalEntry,
+  refine ⟨later, _, targetFrame, sourceAfter, targetAfter,
+    mapping.allocate_extends.trans extension, originalEntry,
     ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ targetReady.noOpaque,
       second, targetMade, targetReady.parameterHomes]

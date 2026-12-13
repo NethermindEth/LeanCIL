@@ -481,7 +481,8 @@ def enterFrame (body : CIL.Method) (args : List Value) (m : Memory) :
     ExecutionResult (Frame × Memory) := do
   let activation := m.nextIdentity
   let (locals, owned, memory) ←
-    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m.enterActivation
+    makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals
+      m.enterActivation
   let (parameters, parameterIds, memory) ←
     makeParameterHomes activation body.parameterHomes args memory
   return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds,
@@ -496,7 +497,8 @@ theorem enterFrame_of_no_opaque (body : CIL.Method) (args : List Value) (m : Mem
     (noOpaque : body.opaqueVectorLocals = []) :
     enterFrame body args m = (do
       let activation := m.nextIdentity
-      let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m.enterActivation
+      let (locals, owned, memory) ←
+        makeLocals activation body.localKinds body.locals m.enterActivation
       let (parameters, parameterIds, memory) ←
         makeParameterHomes activation body.parameterHomes args memory
       return (⟨activation, locals ++ parameters.map Prod.snd, owned ++ parameterIds, 0, []⟩,

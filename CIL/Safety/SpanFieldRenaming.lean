@@ -30,8 +30,10 @@ theorem Memory.Renamed.spanFieldStorage (related : Memory.Renamed mapping scopes
   | ok formed =>
     simp only [Except.map, Bind.bind, Except.bind, AllocationRenaming.reference]
     have lookup := related.liveAllocation field.allocation bound
-    generalize sourceFound : CIL.Safety.liveAllocation source field.allocation = sourceLive at lookup ⊢
-    generalize targetFound : CIL.Safety.liveAllocation target (mapping.image field.allocation) = targetLive
+    generalize sourceFound : CIL.Safety.liveAllocation source field.allocation = sourceLive
+      at lookup ⊢
+    generalize targetFound :
+        CIL.Safety.liveAllocation target (mapping.image field.allocation) = targetLive
       at lookup ⊢
     cases lookup with
     | error fault => exact .error fault
@@ -199,7 +201,8 @@ theorem Memory.Renamed.spanFieldLifetime (related : Memory.Renamed mapping scope
           · subst same
             cases backingKind with
             | frame label =>
-              cases storageKind <;> first | rfl | exact congruent (ordered label label rfl rfl) (owners _ _ rfl rfl)
+              cases storageKind <;>
+                first | rfl | exact congruent (ordered label label rfl rfl) (owners _ _ rfl rfl)
             | _ => cases storageKind <;> rfl
           · cases backingKind with
             | frame label => exact congruent (ordered label label rfl rfl) (owners _ _ rfl rfl)

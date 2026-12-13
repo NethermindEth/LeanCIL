@@ -493,7 +493,8 @@ theorem mixed_frame_setup (body : CIL.Method)
       Pure.pure, Except.pure, List.append_nil]
     rfl
   exact ⟨frame, result, setup, homes.weaken memory.enterActivation_setup.fresh.1.next,
-    memory.enterActivation_setup.below.trans (below.weaken memory.enterActivation_setup.fresh.1.next),
+    memory.enterActivation_setup.below.trans
+      (below.weaken memory.enterActivation_setup.fresh.1.next),
     formed⟩
 
 /-- An empty kind and slot list trivially has every kind backed by a byte slot. -/

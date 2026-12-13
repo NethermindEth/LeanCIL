@@ -366,12 +366,14 @@ theorem enterFrame_succeeds (body : CIL.Method) (args : List Value) (m : Memory)
   have start := m.enterActivation_setup
   have enteredFormed := start.wellFormed wellFormed
   obtain ⟨locals, owned, memory, prepared⟩ :=
-    makeSelectedLocals_succeeds m.enterActivation m.nextIdentity body.opaqueVectorLocals body.localKinds
+    makeSelectedLocals_succeeds m.enterActivation m.nextIdentity body.opaqueVectorLocals
+      body.localKinds
       body.locals enteredFormed fits.1 fits.2.2
   have setup := makeSelectedLocals_setup _ _ _ _ _ _ _ _ prepared
   have valid := setup.wellFormed enteredFormed
   obtain ⟨parameters, other, final, parametersMade⟩ := makeParameterHomes_succeeds memory
-    m.nextIdentity body.parameterHomes args valid ((validArgs.preserve wellFormed start.fresh.1).preserve enteredFormed setup.fresh.1)
+    m.nextIdentity body.parameterHomes args valid
+    ((validArgs.preserve wellFormed start.fresh.1).preserve enteredFormed setup.fresh.1)
     fits.2.1 (Nat.le_trans (Nat.le_succ _) setup.fresh.1.next)
   exact ⟨⟨m.nextIdentity, locals ++ parameters.map Prod.snd, owned ++ other, 0, []⟩, final, by
     simp [enterFrame, prepared, parametersMade, Bind.bind, Except.bind, Pure.pure,

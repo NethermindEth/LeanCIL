@@ -535,7 +535,8 @@ private def elabAllocatingEntry (name : Ident)
   let (homes, frameBinders, frameParameters, frameValue, parameters) ←
       liftTermElabM <| Term.elabBinders binders fun variables => do
     let homes ← allocatedLocals body args facts
-    withAllocatedHomes memory homes 0 (← `(($memory).enterActivation)) #[] fun introduced final => do
+    withAllocatedHomes memory homes 0
+        (← `(($memory).enterActivation)) #[] fun introduced final => do
       let references ← (List.range homes.size).toArray.mapM fun position =>
         entryAt "bind_entry" introduced (3 * position)
       let finalValue ← Term.elabTerm final (some (mkConst ``Memory))

@@ -351,7 +351,8 @@ theorem MethodContract.Holds.forward {Input Output : Type}
   apply WP.adequate.mpr
   refine invoke_exists_of_run found (checkedValues_of_valid forwardedValid forwardedFree)
     (forwards.enterFrame _ _) ?_
-  refine run_load_arguments found (fun value member => (forwardedValid value member).enterActivation)
+  refine run_load_arguments found
+    (fun value member => (forwardedValid value member).enterActivation)
     forwardedFree loads 0 [] (contract.args input)
     (fun position load located => ?_) (selected input) (narrowed input initial permitted) ?_
   · have bound : position < loads.length := (List.getElem?_eq_some_iff.mp located).1
@@ -459,7 +460,8 @@ theorem ForwardsOut.enterFrame {body calleeBody : CIL.Method}
   have start := memory.enterActivation_setup
   have formed := start.wellFormed wellFormed
   obtain ⟨home, result, made, writable, holds⟩ :=
-    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed forwards.numeric
+    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed
+      forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
       forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)
@@ -661,7 +663,8 @@ theorem ForwardsOutReturn.enterFrame {body calleeBody : CIL.Method}
   have start := memory.enterActivation_setup
   have formed := start.wellFormed wellFormed
   obtain ⟨home, result, made, writable, holds⟩ :=
-    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed forwards.numeric
+    make_fitting_local memory.enterActivation memory.nextIdentity kind initial formed
+      forwards.numeric
       forwards.notSpan forwards.notArray forwards.notPointer forwards.notTable forwards.notObject
       forwards.notStruct forwards.fits
   have fresh := (makeLocal_fresh _ _ _ _ _ _ _ made).2 home.allocation (by simp)

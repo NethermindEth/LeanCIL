@@ -53,7 +53,8 @@ theorem Memory.Renamed.allocateHome {mapping : AllocationRenaming}
     exact ⟨⟨⟨bounded, positive⟩, Nat.le_refl _⟩, fun slot member => fit slot member⟩
   obtain ⟨sourceAllocated, targetAllocated, sourceMade, targetMade, allocated⟩ :=
     related.allocate sourceFormed targetFormed staticBounds _ _ descriptors valid
-      fun _ _ sourceKind targetKind => by cases sourceKind; cases targetKind; exact labels.extend mapping.allocate_extends
+      fun _ _ sourceKind targetKind => by
+        cases sourceKind; cases targetKind; exact labels.extend mapping.allocate_extends
   have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
     change source.nextIdentity < mapping.sourceLimit + 1
     rw [related.sourceLimit]
@@ -147,7 +148,8 @@ theorem Memory.Renamed.enterActivation {mapping : AllocationRenaming} {scopes : 
   have otherUnused := wellFormed_next_unused target targetFormed
   have valid : descriptor.valid = true := by decide
   simp only [CIL.Safety.allocate, valid, Bool.not_true, Bool.false_eq_true, ite_false,
-    unused, otherUnused, Option.isSome_none, Except.ok.injEq, Prod.mk.injEq, true_and] at first second
+    unused, otherUnused, Option.isSome_none, Except.ok.injEq,
+    Prod.mk.injEq, true_and] at first second
   subst left
   subst right
   have image : mapping.allocate.image source.nextIdentity = target.nextIdentity := by

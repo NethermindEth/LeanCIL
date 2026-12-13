@@ -33,7 +33,8 @@ namespace CIL.Safety
 /-- A checked read observes the same bytes after frame entry. -/
 @[simp] theorem read_enterActivation (memory : Memory) (reference : Reference)
     (width alignment : Nat) :
-    read memory.enterActivation reference width alignment = read memory reference width alignment := by
+    read memory.enterActivation reference width alignment =
+      read memory reference width alignment := by
   unfold read
   rw [access_enterActivation]
   cases ready : access memory reference width alignment false with
@@ -59,15 +60,18 @@ theorem readSnapshot_enterActivation (memory : Memory) (reference : Reference)
 /-- A typed load from the caller's storage retains its value and fault after entry. -/
 theorem loadValue_enterActivation (memory : Memory) (reference : ManagedReference)
     (width : Nat) (signed : Bool) :
-    loadValue memory.enterActivation reference width signed = loadValue memory reference width signed := by
+    loadValue memory.enterActivation reference width signed =
+      loadValue memory reference width signed := by
   cases reference <;>
-    simp only [loadValue, dereference, loadSnapshot, read_enterActivation, readSnapshot_enterActivation]
+    simp only [loadValue, dereference, loadSnapshot, read_enterActivation,
+      readSnapshot_enterActivation]
 #print axioms loadValue_enterActivation
 
 /-- A write to existing storage commutes with issuing the activation identity. -/
 theorem write_enterActivation {memory after : Memory} {reference : Reference}
     {bytes : List (BitVec 8)} {alignment : Nat} (written : write memory reference bytes alignment =
-      .ok after) : write memory.enterActivation reference bytes alignment = .ok after.enterActivation := by
+      .ok after) : write memory.enterActivation reference bytes alignment =
+        .ok after.enterActivation := by
   unfold write at written ⊢
   rw [access_enterActivation]
   cases ready : access memory reference bytes.length alignment true <;>
@@ -153,7 +157,8 @@ theorem SpanView.element_enterActivation (view : SpanView) (memory : Memory) (in
 
 /-- Entry preserves array validation and the checked addresses of array elements. -/
 theorem arrayElement_enterActivation (memory : Memory) (view : ArrayView) (index width : Nat) :
-    arrayElement memory.enterActivation view index width = arrayElement memory view index width := rfl
+    arrayElement memory.enterActivation view index width =
+      arrayElement memory view index width := rfl
 #print axioms arrayElement_enterActivation
 
 /-- Entering a frame preserves the runtime type of each live object. -/

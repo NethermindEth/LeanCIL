@@ -763,7 +763,8 @@ def genericLayoutValid (table : LayoutTable) (layout : RawLayout) : Bool :=
     reference fields. -/
 def byRefLikeFieldsValid (table : LayoutTable) (layout : RawLayout) : Bool :=
   layout.fields.all (fun field => match field.type with
-    | .aggregate index => layout.byRefLike || (table.entry index).any (fun child => !child.byRefLike)
+    | .aggregate index =>
+      layout.byRefLike || (table.entry index).any (fun child => !child.byRefLike)
     | .span .. => layout.byRefLike && !layout.explicit
     | _ => true)
 
