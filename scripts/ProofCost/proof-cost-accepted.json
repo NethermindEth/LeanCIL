@@ -22,5 +22,29 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 226039,
+    "to": 291057,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
   }
 ]

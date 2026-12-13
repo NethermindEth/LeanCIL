@@ -14,8 +14,8 @@ namespace Tests.StackProbe
 open CIL CIL.Extraction CIL.Safety
 
 /-- Memory whose next stack probes answer `outcomes`. -/
-private def supplied (outcomes : List Bool) : Memory :=
-  { Memory.empty with pools := { stackProbes := outcomes } }
+private def supplied (outcomes : List Bool) : CIL.Safety.Memory :=
+  { CIL.Safety.Memory.empty with pools := { stackProbes := outcomes } }
 
 /-- Only the exact static, parameterless, Boolean reference under `call` is the probe. -/
 theorem probe_entry :
