@@ -1389,7 +1389,7 @@ internal static partial class ProofOutline
                     entryFields.Add(fact + "Entered.2", field);
                     var source = $"{field.Lean}.of initial {reached.Name} = ";
                     foreach (var (held, _) in premises.Where(p =>
-                        p.Statement.StartsWith(source, StringComparison.Ordinal)))
+                            p.Statement.StartsWith(source, StringComparison.Ordinal)))
                         lean.Wrapped($"  have {held} :=", [$"{fact}Entered.2.trans", held], "");
                     if (premises.Any(p => p.Name == fact + "Forms"))
                     {
