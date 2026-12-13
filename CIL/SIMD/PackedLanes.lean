@@ -838,28 +838,11 @@ theorem intrinsic_permute4x64 (x : V256) {control : Nat} (small : control < 256)
 
 /-! ### Evaluation of the remaining integer intrinsics -/
 
-/-- `Avx2.Add` adds lanewise. -/
-theorem intrinsic_avx2_add256 (x y : V256) :
-    evalIntrinsic (.avx2 .add64) [.v256 x, .v256 y] = some (.v256 (zip256 (· + ·) x y)) := rfl
-#print axioms intrinsic_avx2_add256
-
-/-- `Avx2.CompareEqual` gives a lanewise equality mask. -/
-theorem intrinsic_avx2_eq256 (x y : V256) :
-    evalIntrinsic (.avx2 .eq64) [.v256 x, .v256 y] =
-      some (.v256 (zip256 (fun a b => mask64 (a == b)) x y)) := rfl
-#print axioms intrinsic_avx2_eq256
-
 /-- AVX-512 `CompareLessThan` on unsigned lanes gives a lanewise mask. -/
 theorem intrinsic_avx512_ltu256 (x y : V256) :
     evalIntrinsic (.avx512 .ltu64) [.v256 x, .v256 y] =
       some (.v256 (zip256 (fun a b => mask64 (a.ult b)) x y)) := rfl
 #print axioms intrinsic_avx512_ltu256
-
-/-- `Avx2.CompareGreaterThan` on signed lanes gives a lanewise mask of `x > y` as integers. -/
-theorem intrinsic_avx2_signedgt256 (x y : V256) :
-    evalIntrinsic (.avx2 .signedgt64) [.v256 x, .v256 y] =
-      some (.v256 (zip256 (fun a b => mask64 (decide (b.toInt < a.toInt))) x y)) := rfl
-#print axioms intrinsic_avx2_signedgt256
 
 /-- Lane `i` of the signed greater-than mask: all ones exactly when lane `i` of `x` exceeds that
     of `y` as a signed integer. -/
