@@ -263,7 +263,8 @@ static string SteppedProof(int calls)
     for (var call = 1; call <= calls; call++)
     {
         lines.Add($"  have ready{call} : access memory{call - 1}.enterActivation reference 8 1 true = .ok () := by");
-        lines.Add($"    rw [access_enterActivation]; exact snapshot_access_after_write ready{call - 1} write{call - 1}");
+        lines.Add($"    rw [access_enterActivation]; " +
+            $"exact snapshot_access_after_write ready{call - 1} write{call - 1}");
         lines.Add($"  have entered{call} : read memory{call - 1}.enterActivation reference 8 1 =");
         lines.Add($"      .ok (numberBytes ({Value(call - 1)}).toNat 8) := by");
         lines.Add($"    simpa only [read_enterActivation] using read{call - 1}");
@@ -275,7 +276,8 @@ static string SteppedProof(int calls)
     }
     var below = "(write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh write0)";
     for (var call = 1; call <= calls; call++)
-        below = $"({below}.trans\n      ((memory{call - 1}.enterActivation_setup.below.weaken grown{call - 1}).trans\n" +
+        below = $"({below}.trans\n      " +
+            $"((memory{call - 1}.enterActivation_setup.below.weaken grown{call - 1}).trans\n" +
             $"      (write_preserves_memory_below _ _ _ _ _ _ enter.numeric0.fresh write{call})))";
     lines.Add($"  have below := MemoryBelow.frame_round_trip enter.setup\n    {below}");
     lines.Add("  suffices ran : ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =");
