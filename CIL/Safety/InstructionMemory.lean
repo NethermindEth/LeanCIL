@@ -1418,12 +1418,14 @@ def storeAggregateField (offset size : Nat) (stack : List Value) (m : Memory) :
 
 /-- The start of the `size`-byte struct allocation the struct-typed class field at `field`
     holds. The slot must be readable and hold offset 0 of a live heap allocation of that size;
+    a null slot is a field `newobj` gave no storage, which the model does not describe, and
     anything else is an ill-typed state. -/
 def fieldStorage (memory : Memory) (field : Reference) (size : Nat) :
     ExecutionResult Reference := do
   let _ ← checkedAt (.address field) objectFieldSlot
     (access memory field objectFieldSlot ordinaryAccessAlignment false)
-  let .address storage := memory.slots field.allocation field.offset | .error .invalidState
+  let .address storage := memory.slots field.allocation field.offset
+    | .error (.unsupported "Struct-typed class field without storage")
   let allocation ← checkedAt (.address storage) 0 (liveAllocation memory storage.allocation)
   if allocation.kind = .managedHeap ∧ storage.offset = 0 ∧ allocation.layout.size = size then
     checkedAt (.address storage) 0 (form memory storage)

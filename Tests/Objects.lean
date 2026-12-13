@@ -123,6 +123,16 @@ theorem base_fields_reached :
   ⟨rfl, rfl, rfl⟩
 #print axioms base_fields_reached
 
+/-- `shapes` with allocation 0 readable; every slot of it is still null. -/
+private def readableShapes : CIL.Safety.Memory := { shapes with views := [⟨0, 0, 16, true, true⟩] }
+
+/-- A struct-typed class field whose slot `newobj` gave no storage is outside the model, not a
+    fault the CLR could raise. -/
+theorem storageless_struct_field_unsupported :
+    fieldStorage readableShapes ⟨0, 8⟩ 4 =
+      .error (.unsupported "Struct-typed class field without storage") := rfl
+#print axioms storageless_struct_field_unsupported
+
 /-- A field access through null throws, as `ldfld` and `stfld` do at run time. -/
 theorem null_field_throws :
     objectFieldAddress memory .null account.identity 0 =

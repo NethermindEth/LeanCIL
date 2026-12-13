@@ -539,7 +539,8 @@ than reaching the instance's next field. Since the address names the field's all
 the instance's, `Unsafe.ByteOffset` between fields never exposes the model's field offsets.
 
 Each access checks that the slot holds offset 0 of a live heap allocation whose size is the
-struct's (`fieldStorage`); anything else, such as a null slot, is an ill-typed state. Lean
+struct's (`fieldStorage`). A null slot is a field the constructor gave no storage and is
+`unsupported`; anything else is an ill-typed state. Lean
 resolves the field's struct and its size from the method's checked layout environment
 (`LayoutEnvironment.classSlot`), and rechecks `ldflda` on a class owner only for a field typed as
 a struct. Which fields get storage is bound to metadata: a class constructor's definition lists
@@ -550,7 +551,7 @@ declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the co
 each listed size against the struct's computed layout, and the `.object` link of every
 construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
 A struct field of another assembly, or one without a declared layout, gets no storage, so any
-access to it faults. A caller-supplied instance's struct-typed field is assumed to hold the
+access to it is `unsupported` rather than a fault the CLR could raise. A caller-supplied instance's struct-typed field is assumed to hold the
 origin of an allocation of the struct's size whose bytes are the field's in the CLR instance.
 
 The extractor admits these fields in [ClassStructFields](../Examples/Assembly/ClassStructFields.cs).

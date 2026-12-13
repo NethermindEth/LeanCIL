@@ -442,7 +442,7 @@ theorem Memory.Renamed.fieldStorage {mapping : AllocationRenaming}
   apply ((ResultEquivalent.eq_refl _).checkedAt (.address field) objectFieldSlot).bind
   intro _ _ _
   cases stored : source.slots field.allocation field.offset with
-  | null => exact .error .invalidState
+  | null => exact .error _
   | address storage =>
     have storageBound : storage.allocation < mapping.sourceLimit := by
       rw [related.sourceLimit]
