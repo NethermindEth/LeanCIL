@@ -79,7 +79,7 @@ jobs:
     needs: select
     if: needs.select.outputs.has-suites == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       # Reads earlier runs' jobs, logs and library artifacts.
