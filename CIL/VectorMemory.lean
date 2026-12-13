@@ -106,6 +106,8 @@ inductive MemoryOp where
   | spanReinterpret (sourceWidth targetWidth : Nat) (writable : Bool)
   /-- Snapshot copying permits overlapping spans; try-copy returns false for a short target. -/
   | spanCopy (width : Nat) (tryCopy : Bool)
+  /-- `SequenceEqual` over primitive elements compares bytes; unequal lengths return false. -/
+  | spanEqual (width : Nat)
   | spanFill (width : Nat) (clear : Bool)
   /-- `MemoryExtensions.IndexOfAnyExcept` over a byte span: the index of the first byte other
       than the value, or -1. Every byte of the span must be readable and initialized. -/
@@ -168,6 +170,7 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .binaryRead _ _ _ trying => if trying then 2 else 1
   | .binaryWrite .. => 2
   | .spanCopy .. => 2
+  | .spanEqual _ => 2
   | .spanFill _ clear => if clear then 1 else 2
   | .spanIndexOfAnyExcept => 2
   | .arrayFill _ counted => if counted then 4 else 2

@@ -671,6 +671,70 @@ theorem construct_temporary_without_caller_write_exposes_empty_frameConfined
   cil_contract_steps []
   exact ⟨frameConfined, rfl⟩
 
+/-- A frameless four-limb constructor steps directly from `(formed, writable)` with no manual
+    `ValidCall` wrapper and exposes `frameConfined` and `frameReadback` so `cil_contract_returns`
+    closes the contract directly. -/
+theorem frameless_four_limb_constructor_steps_from_writable_and_returns :
+    wordContract.Holds Extracted.program word := by
+  intro input caller ⟨formed, writable⟩
+  have _ := formed; have _ := writable
+  cil_contract_steps [wordBody]
+  cil_contract_returns
+
+/-- Consumer-style non-reducible 32-byte encoding with a separate length lemma. -/
+private def consumerLimbBytes (w0 w1 w2 w3 : CIL.W64) : List (BitVec 8) :=
+  numberBytes w0.toNat 8 ++ numberBytes w1.toNat 8 ++
+    numberBytes w2.toNat 8 ++ numberBytes w3.toNat 8
+
+private theorem consumerLimbBytes_length (w0 w1 w2 w3 : CIL.W64) :
+    (consumerLimbBytes w0 w1 w2 w3).length = 32 := by
+  simp [consumerLimbBytes, numberBytes]
+
+/-- Contract whose readback uses the non-reducible consumer encoding `consumerLimbBytes`. -/
+private def consumerWordContract :
+    MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
+  args input :=
+    [.reference (.address input.1), .scalar (.i64 input.2.1), .scalar (.i64 input.2.2.1),
+     .scalar (.i64 input.2.2.2.1), .scalar (.i64 input.2.2.2.2)]
+  results _ := []
+  pre input m := m.WellFormed ∧ access m input.1 32 1 true = .ok ()
+  footprint input := [(input.1, 32)]
+  post input _ final _ :=
+    read final input.1 32 1 =
+      .ok (consumerLimbBytes input.2.1 input.2.2.1 input.2.2.2.1 input.2.2.2.2)
+
+private theorem consumerWordContract_constructs :
+    consumerWordContract.Constructs 32 Prod.fst fun input _ =>
+      consumerLimbBytes input.2.1 input.2.2.1 input.2.2.2.1 input.2.2.2.2 :=
+  ⟨fun _ => rfl, fun _ _ _ _ readback => readback⟩
+
+/-- `cil_contract_construct` followed by a 32-byte `stobj` with a consumer-defined byte helper,
+    a `List.map` output view, and an unreduced `{ reference := outRef, width := 32 }.reference`
+    exposes `frameConfined` and concrete-width-32 `frameReadback` and closes via
+    `cil_contract_returns`. -/
+theorem construct_stobj_32_consumer_bytes_and_map_view
+    (wordHolds : consumerWordContract.Holds [constructAndStobj32Method, Extracted.method1] 1)
+    (caller : Memory) (outRef : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] (List.map (fun r => ArgumentView.mk r 32) [outRef])) :
+    WP (Execution (fun fuel => invoke [constructAndStobj32Method, Extracted.method1] fuel 0
+      [.reference (.address outRef), .scalar (.i64 w0), .scalar (.i64 w1),
+       .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (consumerLimbBytes w0 w1 w2 w3)) := by
+  have _ := valid
+  cil_contract_steps []
+  cil_contract_construct wordHolds consumerWordContract_constructs
+    (fun this => (this, w0, w1, w2, w3)) []
+  intro t _ final _ storage built _
+  cil_contract_steps [consumerLimbBytes_length]
+  cil_contract_returns
+
+#print axioms frameless_four_limb_constructor_steps_from_writable_and_returns
+#print axioms consumerLimbBytes_length
+#print axioms consumerWordContract_constructs
+#print axioms construct_stobj_32_consumer_bytes_and_map_view
 #print axioms construct_temporary_without_caller_write_exposes_empty_frameConfined
 
 #print axioms precondition_stays_open_when_unproved

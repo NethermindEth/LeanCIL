@@ -82,6 +82,20 @@ theorem Memory.Equivalent.spanCopyInstruction {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.spanCopyInstruction
 
+/-- Equivalent memories read the same bytes, so the comparison pushes the same flag. -/
+theorem Memory.Equivalent.spanEqualInstruction {m n : Memory} (same : m.Equivalent n)
+    (width : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanEqualInstruction width stack m)
+      (spanEqualInstruction width stack n) := by
+  unfold CIL.Safety.spanEqualInstruction
+  simp only [same.spanValidate, same.read]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanEqualInstruction
+
 /-- Equivalent memories return the same index from a byte span search. -/
 theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same : m.Equivalent n)
     (stack : List Value) :
@@ -580,6 +594,7 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.singleSpanInstruction _ _ _
     · exact same.viewObservationInstruction _ _
     · exact same.spanCopyInstruction _ _ _
+    · exact same.spanEqualInstruction _ _
     · exact same.spanFillInstruction _ _ _
     · exact same.spanIndexOfAnyExceptInstruction _
     · exact same.arrayFillInstruction _ _ _

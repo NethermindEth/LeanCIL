@@ -170,6 +170,18 @@ theorem Reference.element_run_within (base : Reference) (width : Nat)
   exact ⟨rfl, by simp only [Reference.element_offset]; omega,
     by simp only [Reference.element_offset]; omega⟩
 
+/-- A write of element `index` of a `count`-element buffer is confined to any footprint that
+    lists the buffer. -/
+theorem Confined.write_element {footprint : List (Reference × Nat)} {m result : Memory}
+    {base : Reference} {width index count alignment : Nat} {bytes : List (BitVec 8)}
+    (written : CIL.Safety.write m (base.element width index) bytes alignment = .ok result)
+    (member : (base, width * count) ∈ footprint) (lower : index < count)
+    (sized : bytes.length = width := by simp [numberBytes_length]) :
+    Confined footprint m result :=
+  Confined.write_within written ⟨_, member, by
+    simpa [Within, sized] using base.element_run_within width (first := index) (count := 1)
+      (outer := 0) (total := count) (Nat.zero_le _) (by omega)⟩
+
 /-- Offsetting a formed base by `index` elements reaches that element whenever it is accessible. -/
 theorem add_element {m : Memory} {base : Reference} {width index : Nat} {writing : Bool}
     (formed : m.WellFormed) (valid : form m base = .ok base)
@@ -672,6 +684,7 @@ theorem Contents.transform {m : Memory} {base : Reference} {width : Nat}
       simpa using base.element_run_within width (first := done) (count := 1) (outer := 0)
         (total := xs.length) (Nat.zero_le _) (by omega)
 
+#print axioms Confined.write_element
 #print axioms elementBytes_slice
 #print axioms element_value
 #print axioms byteNumber_cons
