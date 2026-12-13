@@ -81,7 +81,8 @@ theorem terminates_stepped (args : List CIL.Safety.Value) (value : W32)
     replace frame := frame.after_confined (Confined.enterActivation [] m)
       (m.enterActivation_setup.wellFormed frame.wellFormed)
       (fun _ h => nomatch h) (fun _ h => nomatch h)
-    change LoopTerminates Extracted.program countCalls args _ ⟨_, _, _, _⟩
+    -- Name the entered memory; a hole is solved by unfolding `enterActivation` into closures.
+    change LoopTerminates Extracted.program countCalls args _ ⟨_, _, _, m.enterActivation⟩
     dsimp only [List.append_nil]
     cil_loop_recurse recurse (x - 1, count + 1)
     case invariant =>

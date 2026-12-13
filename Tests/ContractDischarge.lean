@@ -5153,6 +5153,21 @@ theorem subset_input_validCall_discharges_across_confined_call
 
 #print axioms subset_input_validCall_discharges_across_confined_call
 
+-- A call stepped from one memory variable skips evidence that starts at another memory's
+-- entered activation or at a different activation count; a let-bound alias still matches.
+open Lean Meta in
+run_meta do
+  let memory := mkConst ``CIL.Safety.Memory
+  withLocalDeclD `caller memory fun caller => withLocalDeclD `called memory fun called => do
+    let entered := mkApp (mkConst ``CIL.Safety.Memory.enterActivation) caller
+    if (← cilStartsAt called entered) || (← cilStartsAt entered caller) then
+      throwError "evidence from another memory is tried at the call"
+    if (← exprMemEq called entered) || (← exprMemEq entered caller) then
+      throwError "distinct memories compare equal"
+    withLetDecl `alias memory entered fun alias => do
+      unless (← cilStartsAt alias entered) && (← exprMemEq alias entered) do
+        throwError "a let-bound alias of the entered memory is rejected"
+
 /-! ## ARM `AdvSimd` 6-local add-overflow performance & generalized SIMD `@[cil_eval]` -/
 
 private def advSimdExtract128Ref : CIL.Extraction.MethodRef := {

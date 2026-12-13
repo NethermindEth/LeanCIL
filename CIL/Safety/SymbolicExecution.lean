@@ -1764,15 +1764,9 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
         if let some (_, fl, fr) := (← instantiateMVars rawType).consumeMData.eq? then
           if let some #[fm, frRef] := argumentsOf? fl.consumeMData ``CIL.Safety.form 2 then
             if let some #[_, _, okRef] := argumentsOf? fr.consumeMData ``Except.ok 3 then
-              let rec stripAct : Nat → Expr → Expr
-                | 0, e => e.consumeMData
-                | n + 1, e =>
-                  match argumentsOf? e.consumeMData ``CIL.Safety.Memory.enterActivation 1 with
-                  | some #[inner] => stripAct n inner
-                  | _ => e.consumeMData
               let memOk ← do
                 if ← exprMemEq fm memory then pure true
-                else exprMemEq (stripAct 8 fm) (stripAct 8 memory)
+                else exprMemEq (peelActivations fm).1 (peelActivations memory).1
               if memOk && (← withNewMCtxDepth (isDefEq frRef refExpr)) &&
                   (← withNewMCtxDepth (isDefEq okRef refExpr)) then
                 formProof? := some factExpr

@@ -494,7 +494,9 @@ one of the following proofs.
   and method binding must match the actual call; required binding premises are checked;
 - a supplied or local successful child invocation, with fixed or existential fuel, a
   `CallResult` or an `InvocationCertificate`, without unfolding the helper body. A local fact
-  that starts from another memory variable than the call is not tried.
+  is not tried when its start memory and the call's differ without unfolding: one is a memory
+  variable the other does not mention, such as another memory's entered activation, or both
+  enter a different number of activations over the same memory.
 
 Input fields, each component of a tuple input included, are inferred from the encoded arguments;
 an input that is one word or one reference is the argument as the caller wrote it. The

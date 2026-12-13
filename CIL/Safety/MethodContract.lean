@@ -1465,11 +1465,10 @@ def cilInvocationMemory? (type : Expr) : Option Expr :=
 
 open Lean Meta in
 /-- Whether invocation evidence that starts from `start` can match a call stepped from `current`.
-    A call passes on the memory it steps from or a term built from it, never another variable. -/
+    Evidence whose start memory `memoriesApart` separates from the call's, such as another
+    memory's entered activation, is not tried. -/
 def cilStartsAt (current start : Expr) : MetaM Bool := do
-  let (.fvar current, .fvar start) := (current.consumeMData, start.consumeMData) | return true
-  if current == start then return true
-  return (← current.isLetVar) || (← start.isLetVar)
+  return !(← memoriesApart current.consumeMData start.consumeMData)
 
 open Lean Elab Tactic Meta in
 /-- Use supplied or local successful invocation evidence at the fetched call. A local fact that
