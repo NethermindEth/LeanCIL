@@ -193,19 +193,18 @@ var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
 // A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
 JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
     blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
+// The query has no model for a span field owner, so the entry that asks it is blocked.
+var holderQuery = spanBlockers.FirstOrDefault(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported reference-content query type: SpanHolder");
+if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetProperty("blockers").EnumerateArray()
+        .Any(id => id.GetString() == holderQuery.GetProperty("id").GetString()))
+{
+    throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
+}
 if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
     spanEntries[0].GetProperty("status").GetString() != "admitted")
 {
     throw new InvalidOperationException("A span field owner built in place must be admitted.");
-}
-
-// The query has no model for a span field owner, so the entry that asks it is blocked.
-var holderQuery = spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Unsupported reference-content query type: SpanHolder");
-if (!spanEntries[3].GetProperty("blockers").EnumerateArray()
-        .Any(id => id.GetString() == holderQuery.GetProperty("id").GetString()))
-{
-    throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
 
 // The admitted owner's home reserves the span field, which its layout row tags by element width.

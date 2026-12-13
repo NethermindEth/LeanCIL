@@ -12,8 +12,8 @@ the default view. A callee's `localloc` buffer dies before its caller's struct, 
 the caller's field fails at the store, while the callee may keep it in a struct of its own.
 Checks on the model functions pin that a load faults once the buffer or the home expires, and that
 an assignment needs write authority, a writable receiver and a view of the field's type.
-Reinterpreting the struct through `Unsafe.As` reaches the reserved bytes and faults, and gate
-comparison keeps every span marker. -/
+Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
+faults, and gate comparison keeps every span marker. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -328,9 +328,20 @@ private def asWord : MethodRef := {
   returnType := .byref (.primitive .int64), parameters := [.byref holderType],
   methodArguments := [holderType, .primitive .int64] }
 
-/-- Reinterpreting the struct does not expose its span field: a word load or store through
-    `Unsafe.As<Holder, long>` at the field's reserved bytes faults, where the CLR would read or
-    overwrite the view's reference. -/
+/-- `Unsafe.As<Holder, byte>(ref holder)`, the address of the struct's first byte. -/
+private def asByte : MethodRef := {
+  owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+  returnType := .byref (.primitive .byte), parameters := [.byref holderType],
+  methodArguments := [holderType, .primitive .byte] }
+
+/-- An `Unsafe` block operation on byte references and a 32-bit count. -/
+private def blockOperation (name : MetadataName) (parameters : List TypeExpr) : MethodRef := {
+  owner := unsafeOwner, name, hasThis := false, genericArity := 0, returnType := .void,
+  parameters := parameters ++ [.primitive .uint32] }
+
+/-- A word load or store through `Unsafe.As<Holder, long>` at the span field's reserved bytes
+    faults as an unsupported layout, where the CLR would read or overwrite the view's
+    reference. -/
 theorem reinterpreted_field_faults :
     (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .call asWord {}, .ldind .i8,
         .ret]] 16 0 [view 3] memory).map Prod.snd =
@@ -341,6 +352,30 @@ theorem reinterpreted_field_faults :
       .error ⟨0, 6, .memory .unsupportedLayout (.address ⟨2, 0⟩) 8⟩ := by
   decide +kernel
 #print axioms reinterpreted_field_faults
+
+/-- `Unsafe.InitBlockUnaligned(ref byte, byte, uint)`. -/
+private def initBlock : MethodRef :=
+  blockOperation name!"InitBlockUnaligned" [.byref (.primitive .byte), .primitive .byte]
+
+/-- `Unsafe.CopyBlockUnaligned(ref byte, ref byte, uint)`. -/
+private def copyBlock : MethodRef :=
+  blockOperation name!"CopyBlockUnaligned" [.byref (.primitive .byte), .byref (.primitive .byte)]
+
+/-- Zeroing a span field's bytes through `Unsafe.As<Holder, byte>`, or copying the struct over
+    another one, faults as an unsupported layout, where the CLR would clear or copy the view's
+    reference. -/
+theorem block_operations_fault :
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .call asByte {}, .ldc_i4 0,
+        .ldc_i4 16, .call initBlock {}, .ldloca 0, .ldflda buffer, .call byteLength {}, .ret]]
+        16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 7, .memory .unsupportedLayout (.address ⟨2, 0⟩) 16⟩ ∧
+    (invoke [method (locals := 2) [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 1, .ldarg 0,
+        .stfld buffer, .ldloca 1, .call asByte {}, .ldloca 0, .call asByte {}, .ldc_i4 24,
+        .call copyBlock {}, .ldloca 1, .ldflda buffer, .call byteLength {}, .ret]]
+        16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 11, .memory .unsupportedLayout (.address ⟨2, 0⟩) 24⟩ := by
+  decide +kernel
+#print axioms block_operations_fault
 
 /-- Gate comparison keeps each span field's element width and access, its place among the
     struct's fields and the span marker of a local, so two programs that differ only there do
