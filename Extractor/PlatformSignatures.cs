@@ -45,7 +45,9 @@ internal sealed class PlatformSignatures(PEReader source) : ISignatureTypeProvid
     static bool Check(MetadataReader reader, StringHandle scope, StringHandle name, byte kind)
     {
         if (reader.StringComparer.Equals(scope, "System.Runtime.Intrinsics") &&
-            (reader.StringComparer.Equals(name, "Vector128`1") || reader.StringComparer.Equals(name, "Vector256`1") ||
+            (reader.StringComparer.Equals(name, "Vector64`1") ||
+                reader.StringComparer.Equals(name, "Vector128`1") ||
+                reader.StringComparer.Equals(name, "Vector256`1") ||
                 reader.StringComparer.Equals(name, "Vector512`1")) &&
             kind != (byte)SignatureTypeKind.ValueType)
             throw new InvalidDataException(

@@ -15,6 +15,7 @@ REV64, the two-table quadword permutation, signed lane comparison and 32-bit lan
 pinned on vectors that a whole-vector reversal, a bit-3 table select, an unsigned comparison
 and a reversed lane order each fail.
 The 128-bit even-lane multiply is pinned on vectors that odd, signed and full products fail.
+ZIP1 and ZIP2 are pinned on vectors that swapped operands fail, and proved lane by lane.
 Its lane products are proved exact and equal to those of the 256-bit multiply.
 -/
 
@@ -644,6 +645,28 @@ theorem reverseElement8_lane (value : V128) :
   simp only [reverseElement8, map128]
   exact ⟨lane128_0 _ _, lane128_1 _ _⟩
 #print axioms reverseElement8_lane
+
+/-- ZIP1 interleaves the two low lanes and ZIP2 the two high lanes, first operand lowest; a
+    swapped-operand or same-operand ZIP fails these vectors. -/
+theorem zip64_lanes :
+    evalIntrinsic (.advSimd .zipLow64) [.v128 (pack128 1 2), .v128 (pack128 3 4)] =
+      some (.v128 (pack128 1 3)) ∧
+    evalIntrinsic (.advSimd .zipHigh64) [.v128 (pack128 1 2), .v128 (pack128 3 4)] =
+      some (.v128 (pack128 2 4)) ∧
+    zipLow64 (pack128 3 4) (pack128 1 2) ≠ pack128 1 3 ∧
+    zipHigh64 (pack128 1 2) (pack128 1 2) ≠ pack128 2 4 := by
+  decide +kernel
+#print axioms zip64_lanes
+
+/-- Every lane of ZIP1 and ZIP2 for all operands. -/
+theorem zip64_lane (left right : V128) :
+    lane64 (zipLow64 left right) 0 = lane64 left 0 ∧
+    lane64 (zipLow64 left right) 1 = lane64 right 0 ∧
+    lane64 (zipHigh64 left right) 0 = lane64 left 1 ∧
+    lane64 (zipHigh64 left right) 1 = lane64 right 1 := by
+  simp only [zipLow64, zipHigh64]
+  exact ⟨lane128_0 _ _, lane128_1 _ _, lane128_0 _ _, lane128_1 _ _⟩
+#print axioms zip64_lane
 
 /-- Tables 10 to 13 and 20 to 23, and indices whose bits above 2 are set or clear. -/
 private def lowerTable : V256 := pack256 10 11 12 13

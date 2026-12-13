@@ -349,6 +349,21 @@ example : evalIntrinsic (.vector .createScalarUnsafe64) [.i64 7] = some (.v128Lo
 example : evalIntrinsic (.vector (.extract64 128)) [.v128Low64 7, .i32 0] = some (.i64 7) := rfl
 example : Safety.checkedIntrinsic (.vector (.extract64 128)) [.v128Low64 7, .i32 1] =
     .error (.unsupported "Intrinsic observes unspecified vector bits") := rfl
+/-- `GetLower` of a `ToVector128Unsafe` result reads back the defined word, while its upper lane
+    and every lane-wise use of the widened vector are refused. -/
+theorem vector64_halves :
+    Safety.checkedIntrinsic (.vector .lower64) [.v128Low64 7] = .ok (.i64 7) ∧
+    evalIntrinsic (.vector .lower64) [.v128 (Vector.pack128 7 9)] = some (.i64 7) ∧
+    evalIntrinsic (.vector (.create64 128)) [.i64 7, .i64 9] =
+      some (.v128 (Vector.pack128 7 9)) ∧
+    Safety.checkedIntrinsic (.vector (.extract64 128)) [.v128Low64 7, .i32 1] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    Safety.checkedIntrinsic (.advSimd .zipLow64) [.v128Low64 7, .v128 0] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    Safety.checkedIntrinsic (.advSimd .zipHigh64) [.v128 0, .v128Low64 7] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") :=
+  ⟨rfl, by decide +kernel, by decide +kernel, rfl, rfl, rfl⟩
+#print axioms vector64_halves
 example : Safety.checkedIntrinsic (.vector (.equalsAll 128)) [.v128Low64 7, .v128 7] =
     .error (.unsupported "Intrinsic observes unspecified vector bits") := rfl
 /-- Whole-vector bitwise operations cannot turn unspecified lanes into concrete results. -/

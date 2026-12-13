@@ -83,15 +83,17 @@ inductive ViewObservation where
   | spanEmpty | spanPinnable | arrayData
   deriving DecidableEq, Repr
 
-/-- Vector widths admitted by portable unsafe loads and stores. -/
+/-- Vector widths admitted by portable unsafe loads and stores. A `Vector64<ulong>` is one
+    64-bit lane, so its transfers move an `i64`. -/
 inductive UnsafeVectorWidth where
-  | vector128 | vector256
+  | vector128 | vector256 | vector64
   deriving DecidableEq, Repr
 
 /-- The complete byte extent of an unsafe vector transfer. -/
 def UnsafeVectorWidth.bytes : UnsafeVectorWidth → Nat
   | .vector128 => 16
   | .vector256 => 32
+  | .vector64 => 8
 
 /-- Exact memory calls and object opcodes supported by the reachable vector
     bodies. Widths and signedness are fixed by the validated overload. -/
