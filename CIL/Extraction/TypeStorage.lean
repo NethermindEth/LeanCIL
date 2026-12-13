@@ -58,16 +58,6 @@ def _root_.CIL.PrimitiveType.enumStorage : PrimitiveType → Option EnumStorage
   | .int64 => some .signed64 | .uint64 => some .unsigned64
   | .boolean | .char | .single | .double | .intPtr | .uintPtr => none
 
-/-- The array element storage of a primitive; `none` for `Single` and `Double`. -/
-def _root_.CIL.PrimitiveType.arrayElement? : PrimitiveType → Option ArrayElement
-  | .sbyte => some .signed8 | .byte => some .unsigned8
-  | .int16 => some .signed16 | .uint16 => some .unsigned16
-  | .int32 => some .signed32 | .uint32 => some .unsigned32
-  | .int64 => some .signed64 | .uint64 => some .unsigned64
-  | .intPtr => some .nativeInt | .uintPtr => some .nativeUInt
-  | .boolean => some .boolean | .char => some .character
-  | .single | .double => none
-
 /-- Whether a pointer to the primitive has reference storage: the integers and `Char`, not
     `Boolean` or the floating types. -/
 def _root_.CIL.PrimitiveType.pointerStorage : PrimitiveType → Bool
@@ -92,12 +82,21 @@ def spanElementWidth (type : TypeExpr) (aggregateWidth : Nat := 0) : Option Nat 
 
 /-- Exact span metadata, including element width and write capability. -/
 def spanStorage (type : TypeExpr) (aggregateWidth : Nat := 0) : Option StorageType :=
-  match type with
-  | .apply head@(.constructor _ name) elementType => do
-    if !head.isSpanHead then none else
-    let width ← spanElementWidth elementType aggregateWidth
-    return .span width (name == "System.Span`1")
-  | _ => none
+  match type.spanApplication? with
+  | some (elementType, writable) => do
+    return .span (← spanElementWidth elementType aggregateWidth) writable
+  | none => none
+
+/-- A span of a primitive element has the same element width and writability as a span field of
+    a generic owner and as span storage, so the generic layout check and local storage agree. -/
+theorem genericSpanField_spanStorage {type : TypeExpr} {element : PrimitiveType} {writable : Bool}
+    (application : type.spanApplication? = some (.primitive element, writable)) :
+    genericSpanField type = element.arrayElement?.map (fun array => .span array.width writable) ∧
+    spanStorage type = element.arrayElement?.map (fun array => .span array.width writable) := by
+  simp only [genericSpanField, spanStorage, application, spanElementWidth, arrayElementType,
+    integerVectorWidth, true_and]
+  cases element <;> rfl
+#print axioms genericSpanField_spanStorage
 
 /-- Whether a local has a supported span metadata shape; layouts are validated separately. -/
 def spanLocal (type : TypeExpr) : Bool := (spanStorage type).isSome

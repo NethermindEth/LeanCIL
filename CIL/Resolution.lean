@@ -94,11 +94,7 @@ theorem spanStorage_ne_field (type : TypeExpr) (width : Nat) (field : FieldType)
     spanStorage type width ≠ some (.field field) := by
   unfold spanStorage
   split
-  · intro stored
-    revert stored
-    split
-    · simp
-    · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
+  · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
   · simp
 
 #print axioms spanStorage_ne_field

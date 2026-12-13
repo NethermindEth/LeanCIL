@@ -606,15 +606,22 @@ private def genericFieldType (table : LayoutTable) (type : TypeExpr) : Option Fi
     else if name == "System.Runtime.Intrinsics.Vector256`1" then some (.vector256 lane) else none
   | _ => none
 
-/-- A runtime span of a primitive element, as a span field of a generic owner declares it. A
-    generic argument is never a span. -/
-private def genericSpanField : TypeExpr → Option FieldType
-  | .apply (.constructor scope name) (.primitive element) => do
-    if scope != runtimeScope then none
-    let width ← element.fieldType?.bind primitiveFieldWidth
-    if name == "System.Span`1" then some (.span width true)
-    else if name == "System.ReadOnlySpan`1" then some (.span width false) else none
+/-- A runtime span of a primitive element, as a span field of a generic owner declares it, with
+    the element width and writability `spanStorage` gives it. A generic argument is never a
+    span. -/
+def genericSpanField (type : TypeExpr) : Option FieldType :=
+  match type.spanApplication? with
+  | some (.primitive element, writable) =>
+    element.arrayElement?.map fun array => .span array.width writable
   | _ => none
+
+/-- A primitive's array element width is its field width, so a span field of a generic owner and
+    a field of that primitive agree on the element width. -/
+theorem arrayElement_width_eq_fieldWidth (element : PrimitiveType) :
+    element.arrayElement?.map ArrayElement.width =
+      element.fieldType?.bind primitiveFieldWidth := by
+  cases element <;> rfl
+#print axioms arrayElement_width_eq_fieldWidth
 
 /-- Closed generic identities retain the scope and ordering of every supported argument. -/
 def genericOwnerIdentity (owner : TypeExpr) (arguments : List TypeExpr) : Option String := do

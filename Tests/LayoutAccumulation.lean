@@ -314,4 +314,32 @@ theorem enumArgumentFieldFollowsStorage :
       decide (LayoutsValid [widened] computed .scalar)] =
       [true, false, true, false, false] := by decide +kernel
 #print axioms enumArgumentFieldFollowsStorage
+
+/-- The byref-like owner `S::Spans1<element>` whose one field is `head<!0>`, stored as `kind`. -/
+def spanWrap (head element : TypeExpr) (kind : FieldType) : RawLayout := {
+  identity := (genericOwnerIdentity (.constructor "S" "Spans1`1") [element]).getD "",
+  explicit := false, packing := 0, declaredSize := 0, byRefLike := true,
+  declaration := [⟨name!"", name!"Spans1`1"⟩],
+  generic := some {
+    owner := .constructor "S" "Spans1`1", arity := 1, arguments := [element],
+    fields := [.apply head (.parameter 0)], constraints := [(0, [])] },
+  fields := [⟨kind, none⟩] }
+
+/-- A generic owner's span field over a primitive element is stored with that element's width and
+    the span's writability; another width or writability, a non-runtime `Span`1`, a struct
+    element and a floating element are refused. -/
+theorem genericSpanFieldStorage :
+    let span := TypeExpr.constructor runtimeScope "System.Span`1"
+    let readOnly := TypeExpr.constructor runtimeScope "System.ReadOnlySpan`1"
+    let int := TypeExpr.primitive .int32
+    let check := fun (head element : TypeExpr) (kind : FieldType) =>
+      let entry := spanWrap head element kind
+      genericLayoutValid (.ofList [leaf, entry]) entry
+    [check span int (.span 4 true), check readOnly int (.span 4 false),
+      check readOnly (.primitive .char) (.span 2 false), check span int (.span 4 false),
+      check span int (.span 8 true), check (.constructor "S" "System.Span`1") int (.span 4 true),
+      check span (.aggregate "Leaf" 0) (.span 8 true)] =
+      [true, true, true, false, false, false, false] ∧
+    genericSpanField (.apply span (.primitive .double)) = none := by decide +kernel
+#print axioms genericSpanFieldStorage
 end Tests.LayoutAccumulation
