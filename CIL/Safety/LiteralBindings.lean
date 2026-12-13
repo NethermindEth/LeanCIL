@@ -65,8 +65,12 @@ theorem ObjectAllocationEffect.literals {memory result : Memory} {type : Runtime
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.literals = memory.literals := by
   induction effect with
-  | fresh _ allocation => exact allocate_literals allocation
-  | field _ _ allocation ih => exact (allocate_literals allocation).trans ih
+  | fresh _ allocation =>
+    have literals := allocate_literals allocation
+    exact literals
+  | field _ _ allocation ih =>
+    have literals := allocate_literals allocation
+    exact literals.trans ih
 #print axioms ObjectAllocationEffect.literals
 
 /-- Every checked dispatcher effect leaves the literal bindings as they were. -/
