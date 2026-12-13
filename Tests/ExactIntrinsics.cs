@@ -977,7 +977,8 @@ theorem kernel_translation_valid : CIL.Extraction.TranslationValid rawLayouts co
 #print axioms kernel_translation_valid
 end ExampleProof
 """);
-pending.Add(new(keccakSelector, keccakProof, keccakOutput, Profile: sha3Profile),
+pending.Add(new(keccakSelector, keccakProof, keccakOutput, "ExampleProof.kernel_translation_valid",
+    Profile: sha3Profile),
     () => Console.WriteLine("PASS ARM64 SHA3 Keccak-f[1600] kernel extracts and validates"));
 pending.Flush();
 var keccakRejectedOutput = Path.Combine(root, "KeccakArmSha3-arm64-advsimd");
