@@ -48,7 +48,9 @@ theorem null_samples (memory : Memory) (values : Reference) (length : Nat)
     ∃ fuel, invoke Extracted.program fuel refill
         [.object .null, .array ⟨.address values, length, .signed32⟩] memory =
       .error ⟨refill, 2, .thrown .nullReference⟩ := by
-  cil_checked_steps [valid]
+  have enteredValid : ArrayView.validate ⟨.address values, length, .signed32⟩
+      memory.enterActivation = .ok () := valid
+  cil_checked_steps [valid, enteredValid]
 
 #print axioms null_samples
 
