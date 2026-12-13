@@ -262,6 +262,28 @@ theorem changed_callee_rejected :
   intro equal; cases equal
 #print axioms changed_callee_rejected
 
+/-- A callee invoked from inside an entered frame transfers its scalar result. The entered memory
+    holds the caller's frame label, and `invoke_scalars` takes it from `WellFormed` alone. -/
+theorem invoke_scalars_after_entry {sourceProgram targetProgram : CIL.Program}
+    (programs : ProgramRenaming sourceProgram targetProgram) {caller : CIL.Method}
+    {callerArguments arguments : List Value} {memory entered final : Memory} {frame : Frame}
+    (formed : memory.WellFormed) (statics : memory.StaticBindingsBounded)
+    (literals : memory.LiteralsBounded)
+    (entry : enterFrame caller callerArguments memory = .ok (frame, entered))
+    {fuel method : Nat} {values : List CIL.Value}
+    (success : invoke sourceProgram fuel method arguments entered =
+      .ok (final, values.map Value.scalar)) :
+    ∃ targetFinal, invoke targetProgram fuel method arguments entered =
+      .ok (targetFinal, values.map Value.scalar) ∧
+      BytesBelow entered.nextIdentity final targetFinal ∧
+      SlotsAgreeBelow entered.nextIdentity final targetFinal := by
+  have setup := enterFrame_setup _ _ _ _ _ entry
+  exact programs.invoke_scalars (enterFrame_preserves_wellFormed _ _ _ _ _ formed entry)
+    (enterFrame_staticBindingsBounded statics entry)
+    (fun binding member => Nat.lt_of_lt_of_le (literals binding (setup.literals ▸ member))
+      setup.fresh.1.next) success
+#print axioms invoke_scalars_after_entry
+
 end Tests.AllocationExecutionRenaming
 
 namespace Tests.InitializedLocalControls

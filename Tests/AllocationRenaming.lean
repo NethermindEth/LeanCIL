@@ -217,4 +217,13 @@ theorem distinct_target_activations :
   ⟨enterScopes_existing _ _ _ _ _ (enterScopes_new _ _ _), enterScopes_new _ _ _⟩
 #print axioms distinct_target_activations
 
+/-- A home labelled with an activation the counter has not passed leaves memory that is not well
+    formed, so allocating a frame home requires its activation to be issued. -/
+theorem unissued_home_unformed :
+    ∃ reference result, allocateHome Memory.empty 1 1 = .ok (reference, result) ∧
+      ¬ result.WellFormed := by
+  refine ⟨_, _, rfl, fun formed => ?_⟩
+  exact absurd (formed.frameLabels 0 1 rfl) (by decide)
+#print axioms unissued_home_unformed
+
 end Tests.AllocationRenaming
