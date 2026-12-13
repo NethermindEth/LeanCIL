@@ -125,6 +125,15 @@ theorem ValidCall.with_writable_output {memory : Memory} {inputs outputs : List 
 #print axioms ValidCall.after_enterFrame
 #print axioms ValidCall.after_confined
 
+/-- Drop all input views from a `ValidCall`, keeping its well-formedness and output write
+    authority so output writability transports across any `Confined` call without apartness. -/
+theorem ValidCall.outputs_only {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) :
+    ValidCall memory [] outputs :=
+  ⟨valid.wellFormed, (fun _ member => nomatch member), valid.writable⟩
+
+#print axioms ValidCall.outputs_only
+
 /-- Every input reference passes `checkedValue` unchanged. -/
 theorem ValidCall.checked_input {memory : Memory} {inputs outputs : List ArgumentView}
     (valid : ValidCall memory inputs outputs) {input : ArgumentView} (member : input ∈ inputs) :
