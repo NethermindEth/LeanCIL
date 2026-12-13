@@ -72,6 +72,7 @@ internal static partial class StaticValues
         {
             if (index + 2 >= store || code[index + 2].OpCode.Code != Code.Call ||
                 code[index + 2].Operand is not MethodReference call || call.FullName != InitializeArray ||
+                !RuntimeModels.ExactScope(call.DeclaringType, PlatformAssemblies.SystemRuntime) ||
                 code[index + 1].Operand is not FieldReference token || token.Resolve() is not { } blob ||
                 (blob.Attributes & FieldAttributes.HasFieldRVA) == 0 || blob.InitialValue.Length != bytes.Length)
                 throw Unsupported(field,

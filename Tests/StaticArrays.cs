@@ -83,6 +83,7 @@ foreach (var (name, fieldName, method, marker) in new[]
     ("loaded", "Table", "ReadTable(int)", "It is loaded during initialization"),
     ("length", "Table", "ReadTable(int)", "Its value is not a new array of constant length"),
     ("size", "Table", "ReadTable(int)", "is not filled by InitializeArray from data of its size"),
+    ("initializer scope", "Table", "ReadTable(int)", "is not filled by InitializeArray from data of its size"),
     ("operands", "Table", "ReadTable(int)", "Its array element store has non-constant operands"),
     ("mixed", "Table", "ReadTable(int)", "Its array is filled by InitializeArray together with other fills"),
     ("mutable", "Table", "ReadTable(int)", "Unsupported static field load"),
@@ -135,6 +136,20 @@ foreach (var (name, fieldName, method, marker) in new[]
                 break;
             case "size":
                 il.Replace(length, Instruction.Create(OpCodes.Ldc_I4_S, (sbyte)11));
+                break;
+            case "initializer scope":
+                // Only the declaring type's assembly differs: another one the module references.
+                var initialize = code.Instructions.Single(instruction => instruction.Offset > allocation.Offset &&
+                    instruction.Offset < store.Offset && instruction.OpCode.Code == Code.Call);
+                var runtimeCall = (MethodReference)initialize.Operand;
+                var helpers = runtimeCall.DeclaringType;
+                var lookalike = new TypeReference(helpers.Namespace, helpers.Name, module,
+                    module.AssemblyReferences.First(reference => reference.Name != "System.Runtime"));
+                var copied = new MethodReference(runtimeCall.Name, runtimeCall.ReturnType, lookalike)
+                    { HasThis = runtimeCall.HasThis };
+                foreach (var parameter in runtimeCall.Parameters)
+                    copied.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
+                initialize.Operand = copied;
                 break;
             case "operands" or "mixed":
                 foreach (var pushed in new[] { OpCodes.Dup, OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_5 })
