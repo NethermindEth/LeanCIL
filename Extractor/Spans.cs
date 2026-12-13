@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -69,25 +70,16 @@ internal static class Spans
     /// </summary>
     internal static bool SequenceEqual(MethodReference reference, string architecture)
     {
-        if (reference.Name != "SequenceEqual" || reference.DeclaringType is TypeSpecification ||
-            reference.DeclaringType.FullName != "System.MemoryExtensions" ||
-            reference.HasThis || reference.ExplicitThis ||
-            !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) ||
-            reference is not GenericInstanceMethod { GenericArguments.Count: 1 } method ||
-            method.ElementMethod.CallingConvention != MethodCallingConvention.Generic ||
-            method.ElementMethod.GenericParameters.Count != 1 || method.Parameters.Count != 2 ||
-            method.ReturnType.MetadataType != MetadataType.Boolean ||
+        if (!MemoryExtensionsMethod(reference, "SequenceEqual", MetadataType.Boolean, out var method) ||
+            method.Parameters.Count != 2 ||
             method.GenericArguments[0].MetadataType is not (MetadataType.Char or MetadataType.SByte or
                 MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
                 MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64))
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
-        bool View(TypeReference type) => type is GenericInstanceType span &&
-            span.ElementType.FullName == "System.ReadOnlySpan`1" &&
-            span.GenericArguments.Count == 1 && span.GenericArguments[0] == variable &&
-            RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime);
-        if (!View(method.Parameters[0].ParameterType) || !View(method.Parameters[1].ParameterType)) return false;
+        if (!RuntimeSpanOf(method.Parameters[0].ParameterType, variable, readOnlyOnly: true) ||
+            !RuntimeSpanOf(method.Parameters[1].ParameterType, variable, readOnlyOnly: true)) return false;
         RuntimeModels.ValidateSignature(reference, architecture);
         return true;
     }
@@ -95,30 +87,49 @@ internal static class Spans
     /// <summary>The single-value IndexOfAnyExcept overloads over a byte span or readonly span.</summary>
     internal static bool Search(MethodReference reference, string architecture)
     {
-        if (reference.Name != "IndexOfAnyExcept" || reference.DeclaringType is TypeSpecification ||
-            reference.DeclaringType.FullName != "System.MemoryExtensions" ||
-            reference.HasThis || reference.ExplicitThis ||
-            !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) ||
-            reference is not GenericInstanceMethod
-                { GenericArguments: [{ MetadataType: MetadataType.Byte }] } method ||
-            method.ElementMethod.CallingConvention != MethodCallingConvention.Generic ||
-            method.ElementMethod.GenericParameters.Count != 1 ||
-            method.ReturnType.MetadataType != MetadataType.Int32)
+        if (!MemoryExtensionsMethod(reference, "IndexOfAnyExcept", MetadataType.Int32, out var method) ||
+            method.GenericArguments[0].MetadataType != MetadataType.Byte)
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
-        if (method.Parameters is not [{ ParameterType: GenericInstanceType span }, { ParameterType: var value }] ||
-            value != variable || span.ElementType.FullName is not ("System.Span`1" or "System.ReadOnlySpan`1") ||
-            span.GenericArguments is not [var element] || element != variable ||
-            !RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime))
+        if (method.Parameters is not [{ ParameterType: var span }, { ParameterType: var value }] ||
+            value != variable || !RuntimeSpanOf(span, variable, readOnlyOnly: false))
             return false;
-
         RuntimeModels.ValidateSignature(reference, architecture);
         return true;
     }
 
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };
+
+    /// <summary>
+    /// Whether <paramref name="reference"/> instantiates, with one type argument, a static generic method of
+    /// System.Memory's <c>System.MemoryExtensions</c> named <paramref name="name"/> that returns
+    /// <paramref name="returns"/>.
+    /// </summary>
+    static bool MemoryExtensionsMethod(MethodReference reference, string name, MetadataType returns,
+        [NotNullWhen(true)] out GenericInstanceMethod? method)
+    {
+        method = reference as GenericInstanceMethod;
+        return reference.Name == name && reference.DeclaringType is not TypeSpecification &&
+            reference.DeclaringType.FullName == "System.MemoryExtensions" &&
+            !reference.HasThis && !reference.ExplicitThis &&
+            RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) &&
+            method is { GenericArguments.Count: 1 } &&
+            method.ElementMethod.CallingConvention == MethodCallingConvention.Generic &&
+            method.ElementMethod.GenericParameters.Count == 1 &&
+            method.ReturnType.MetadataType == returns;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is System.Runtime's <c>ReadOnlySpan&lt;T&gt;</c>, or also <c>Span&lt;T&gt;</c>
+    /// unless <paramref name="readOnlyOnly"/>, over the method type parameter <paramref name="variable"/>.
+    /// </summary>
+    static bool RuntimeSpanOf(TypeReference type, GenericParameter variable, bool readOnlyOnly) =>
+        type is GenericInstanceType { GenericArguments: [var element] } span && element == variable &&
+        (span.ElementType.FullName == "System.ReadOnlySpan`1" ||
+            !readOnlyOnly && span.ElementType.FullName == "System.Span`1") &&
+        RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime);
 
     /// <summary>A supported span constructor at its original call site.</summary>
     internal static bool ConstructorOperation(MethodReference method, string architecture)

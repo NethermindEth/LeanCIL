@@ -1,5 +1,6 @@
 import CIL.Safety.StepComposition
 import CIL.Safety.GuardNormalization
+import CIL.Safety.WriteEffects
 
 /-!
 # Memory step equations
@@ -223,21 +224,6 @@ theorem step_memory_spanIndexOfAnyExcept_of_bytes {view : SpanView} {bytes : Lis
   simp only [valid, byteWidth, loaded, checkedAt, bne_self_eq_false, Except.mapError,
     Bind.bind, Except.bind, Pure.pure, Except.pure, Bool.false_eq_true, ite_false]
 #print axioms step_memory_spanIndexOfAnyExcept_of_bytes
-
-/-- `read` returns exactly the requested number of bytes. -/
-theorem read_length {memory : Memory} {reference : Reference} {width alignment : Nat}
-    {bytes : List (BitVec 8)} (loaded : read memory reference width alignment = .ok bytes) :
-    bytes.length = width := by
-  unfold read at loaded
-  cases accessible : access memory reference width alignment false with
-  | error fault => simp [accessible, Bind.bind, Except.bind] at loaded
-  | ok _ =>
-    simp only [accessible, Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
-    split at loaded
-    · cases loaded
-      simp
-    · cases loaded
-#print axioms read_length
 
 /-- The bytes of a valid view span its whole extent. -/
 theorem SpanView.bytes_length {memory : Memory} {view : SpanView} {bytes : List (BitVec 8)}

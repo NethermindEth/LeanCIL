@@ -38,6 +38,8 @@ System.Memory::System.Int16 System.Buffers.Binary.BinaryPrimitives::ReverseEndia
 System.Memory::System.Int32 System.Buffers.Binary.BinaryPrimitives::ReadInt32BigEndian(System.ReadOnlySpan`1<System.Byte>)
 System.Memory::System.Int32 System.Buffers.Binary.BinaryPrimitives::ReadInt32LittleEndian(System.ReadOnlySpan`1<System.Byte>)
 System.Memory::System.Int32 System.Buffers.Binary.BinaryPrimitives::ReverseEndianness(System.Int32)
+System.Memory::System.Int32 System.MemoryExtensions::IndexOfAnyExcept(System.ReadOnlySpan`1<T>,T)
+System.Memory::System.Int32 System.MemoryExtensions::IndexOfAnyExcept(System.Span`1<T>,T)
 System.Memory::System.Int64 System.Buffers.Binary.BinaryPrimitives::ReadInt64BigEndian(System.ReadOnlySpan`1<System.Byte>)
 System.Memory::System.Int64 System.Buffers.Binary.BinaryPrimitives::ReadInt64LittleEndian(System.ReadOnlySpan`1<System.Byte>)
 System.Memory::System.Int64 System.Buffers.Binary.BinaryPrimitives::ReverseEndianness(System.Int64)

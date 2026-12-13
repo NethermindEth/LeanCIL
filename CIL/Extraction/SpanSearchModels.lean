@@ -9,9 +9,6 @@ that reads the whole span.
 
 namespace CIL.Extraction
 
-/-- Both receiver overloads belong to the same nongeneric type in System.Memory. -/
-private def owner : TypeExpr := .atom spanMemoryScope "System.MemoryExtensions" .classType
-
 /-- The span and the excluded value share the method's single type variable. -/
 private def signature (writable : Bool) (element : TypeExpr) : OpenSignature :=
   ⟨0x10, .primitive .int32, [.apply (spanHead writable) element, element]⟩
@@ -20,21 +17,19 @@ private def signature (writable : Bool) (element : TypeExpr) : OpenSignature :=
 private def operand (writable : Bool) : ModelOperand :=
   let span := if writable then "System.Span`1" else "System.ReadOnlySpan`1"
   let target := s!"{spanMemoryScope}::System.Int32 System.MemoryExtensions::IndexOfAnyExcept"
-  .external (fun _ => signature writable (.parameter 0)) "IndexOfAnyExcept"
-    (fun _ => s!"{target}({span}<!!0>,!!0)")
+  memoryExtensionsOperand "IndexOfAnyExcept" (signature writable) s!"{target}({span}<!!0>,!!0)"
 
 /-- Only a static generic method closed over `byte` with this signature selects the overload. -/
 private def overload (writable : Bool) : ModelOverload :=
   let byte := TypeExpr.primitive .byte
   { operand := operand writable
-    accepts := fun method => method.methodArguments == [byte] && !method.hasThis &&
-      method.genericArity == 1 && method.owner == owner &&
-      method.name == name!"IndexOfAnyExcept" && method.signature 0x10 == signature writable byte
+    accepts := fun method => method.methodArguments == [byte] &&
+      method.memoryExtension name!"IndexOfAnyExcept" (signature writable byte)
     resolve := fun _ _ => some (.memory .spanIndexOfAnyExcept) }
 
 /-- The reserved member admits the readonly and writable byte span receivers. -/
 def spanSearchEntries : List ModelEntry :=
-  [{ opcode := .call, owner, name := name!"IndexOfAnyExcept", ownsName := true,
+  [{ opcode := .call, owner := memoryExtensions, name := name!"IndexOfAnyExcept", ownsName := true,
      overloads := [false, true].map overload }]
 
 /-- Each selected search overload executes a checked memory operation. -/
