@@ -82,6 +82,23 @@ theorem StaticBindingValid.spanView_validate_of_length {m : Memory}
     SpanView.validate ⟨.address reference, width, 1, false⟩ m = .ok () :=
   sized ▸ valid.spanView_validate formed (sized.symm ▸ lengthOk)
 
+/-- `RuntimeHelpers.CreateSpan<T>` over a valid static binding pushes a span over the field's
+    bytes as `count` elements of `width` bytes and keeps memory, when `width` divides both the
+    field's size and its alignment. -/
+theorem StaticBindingValid.createSpan {memory : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (valid : StaticBindingValid memory descriptor reference)
+    {width count : Nat} (positive : 0 < width) (divides : descriptor.bytes.length % width = 0)
+    (aligned : descriptor.alignment % width = 0)
+    (counted : descriptor.bytes.length / width = count) (rest : List Value) :
+    memoryInstruction (.createSpan width) (.reference (.address reference) :: rest) memory =
+      .ok (memory, .span (.address reference) count :: rest) := by
+  subst counted
+  obtain ⟨offset, allocation, present, live, kind, size, alignment, -⟩ := valid
+  simp [memoryInstruction, unspecifiedOperands, Value.hasUnspecified, staticSpanInstruction,
+    checkedAt, liveAllocation, present, live, kind, size, alignment, offset, positive, divides,
+    aligned, staticSpanAligned, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure,
+    CIL.MemoryOp.argumentCount]
+
 #print axioms list_length_cons_step
 #print axioms list_length_cons16
 #print axioms StaticBindingValid.read
@@ -89,6 +106,7 @@ theorem StaticBindingValid.spanView_validate_of_length {m : Memory}
 #print axioms StaticBindingValid.read_of_bytes
 #print axioms StaticBindingValid.spanView_validate
 #print axioms StaticBindingValid.spanView_validate_of_length
+#print axioms StaticBindingValid.createSpan
 
 /-- A successful static memory instruction pushes only values valid in the resulting memory. -/
 theorem staticInstruction_values_valid (body : CIL.Method) (pc : Nat) (operation : CIL.MemoryOp)

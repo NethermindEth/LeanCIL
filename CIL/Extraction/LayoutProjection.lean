@@ -23,6 +23,11 @@ private def expandPublicField (lookup : Nat → Option Nat) (field : RawField) :
 def expandPublicLayout (indices : List Nat) (layout : RawLayout) : Option RawLayout := do
   return { layout with fields := ← layout.fields.mapM (expandPublicField (indices[·]?)) }
 
+/-- An artifact layout as its published entry states it. A published layout carries no
+    interfaces: imported signatures name no generic instantiations, so callers never check a
+    constraint against it, and an empty list cannot satisfy one. -/
+def publishedForm (layout : RawLayout) : RawLayout := { layout with interfaces := [] }
+
 /-- Match published metadata against its selected artifact entries with shared indexes. -/
 def projectionMetadataMatches (artifact published : List RawLayout) (indices : List Nat) :
     Prop :=
@@ -30,7 +35,7 @@ def projectionMetadataMatches (artifact published : List RawLayout) (indices : L
   let artifactIndex := FlowIndex.ofList artifact
   published.mapM (fun layout => do
     return { layout with fields := ← layout.fields.mapM (expandPublicField publicIndex.get?) }) =
-      indices.mapM artifactIndex.get?
+      indices.mapM (fun index => publishedForm <$> artifactIndex.get? index)
 
 instance (artifact published : List RawLayout) (indices : List Nat) :
     Decidable (projectionMetadataMatches artifact published indices) :=
@@ -41,7 +46,7 @@ theorem projectionMetadataMatches_iff (artifact published : List RawLayout)
     (indices : List Nat) :
     projectionMetadataMatches artifact published indices ↔
       published.mapM (expandPublicLayout indices) =
-        indices.mapM (fun index => artifact[index]?) := by
+        indices.mapM (fun index => publishedForm <$> artifact[index]?) := by
   have lookup {α : Type} (values : List α) : (FlowIndex.ofList values).get? = (values[·]?) := by
     funext index
     exact FlowIndex.get?_ofList values index
@@ -78,7 +83,7 @@ theorem LayoutProjectionValid_iff_list (artifact : List RawLayout)
       (artifact.map RawLayout.identity).Nodup ∧ (published.map RawLayout.identity).Nodup ∧
       indices.length = published.length ∧ indices.Nodup ∧
       published.mapM (expandPublicLayout indices) =
-        indices.mapM (fun index => artifact[index]?) ∧
+        indices.mapM (fun index => publishedForm <$> artifact[index]?) ∧
       indices.mapM (fun index => computed[index]?) = some publicComputed.toList := by
   simp only [LayoutProjectionValid, orderedDistinct_iff, projectionMetadataMatches_iff]
   constructor

@@ -579,6 +579,45 @@ theorem ValidCall.output_field_address {memory : Memory} {inputs outputs : List 
       .ok { output.reference with offset := output.reference.offset + offset } :=
   field_address call.wellFormed (call.writable output member) positive within
 
+/-- A span over the first `count` elements of `width` bytes of an output view validates. -/
+theorem ValidCall.output_span_validate {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (writable : Bool) {count width : Nat} (within : count * width ≤ output.width := by simp)
+    (nonempty : 0 < count := by decide) (positive : 0 < width := by decide)
+    (wide : width < 2 ^ 64 := by decide) (short : count < 2 ^ 31 := by decide) :
+    SpanView.validate ⟨.address output.reference, count, width, writable⟩ memory = .ok () :=
+  SpanView.validate_of_access call.wellFormed
+    (call.output_slice_zero output member (count * width) (Nat.mul_pos nonempty positive) within)
+    ⟨positive, wide⟩ short
+
+/-- A span home over the first `count` elements of an output view loads as that view. -/
+theorem ValidCall.output_span_load {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (writable : Bool) {count width : Nat} (within : count * width ≤ output.width := by simp)
+    (nonempty : 0 < count := by decide) (positive : 0 < width := by decide)
+    (wide : width < 2 ^ 64 := by decide) (short : count < 2 ^ 31 := by decide) :
+    loadLocal memory
+        (.span width writable (some ⟨.address output.reference, count, width, writable⟩)) =
+      .ok (.bufferSpan ⟨.address output.reference, count, width, writable⟩) :=
+  loadLocal_span memory _ width writable
+    (call.output_span_validate output member writable within nonempty positive wide short) rfl rfl
+
+/-- Element `index` of a span over the first `count` elements of an output view is the output
+    reference advanced by `index * width` bytes. -/
+theorem ValidCall.output_span_element {memory : Memory} {inputs outputs : List ArgumentView}
+    (call : ValidCall memory inputs outputs) (output : ArgumentView) (member : output ∈ outputs)
+    (writable : Bool) {count width : Nat} (index : Nat) (bound : index < count)
+    (within : count * width ≤ output.width := by simp) (positive : 0 < width := by decide)
+    (wide : width < 2 ^ 64 := by decide) (short : count < 2 ^ 31 := by decide) :
+    SpanView.element ⟨.address output.reference, count, width, writable⟩ memory index =
+      .ok { output.reference with offset := output.reference.offset + index * width } := by
+  have fits : index * width + width ≤ count * width := by
+    simpa only [Nat.succ_mul] using Nat.mul_le_mul_right width (Nat.succ_le_of_lt bound)
+  have formed := call.output_offset_formed output member (index * width) (by omega)
+  simp only [SpanView.element, bound, formed,
+    call.output_span_validate output member writable within (by omega) positive wide short]
+  rfl
+
 #print axioms ValidCall.store_bytes
 #print axioms ValidCall.store_bytes_zero
 
@@ -621,5 +660,8 @@ theorem ValidCall.store_numberBytes_zero {memory : Memory} {inputs outputs : Lis
 #print axioms ValidCall.input_element_add
 #print axioms ValidCall.output_element_add
 #print axioms ValidCall.output_field_address
+#print axioms ValidCall.output_span_validate
+#print axioms ValidCall.output_span_load
+#print axioms ValidCall.output_span_element
 
 end CIL.Safety
