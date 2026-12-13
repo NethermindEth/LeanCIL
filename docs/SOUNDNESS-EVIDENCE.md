@@ -707,6 +707,12 @@ trusted inputs on the same terms as the selected one; no other assembly can cont
   ([test](../Tests/MultiAssemblyGenerics.cs)). Specialized generic methods and static methods
   of generic classes keep their definition's module, so `AttributionValid` binds them to their
   defining pin.
+- A reference built for an earlier .NET, such as a package compiled for `net10.0`, names the
+  framework at that version. An `AssemblyRef` row naming System.Runtime, System.Private.CoreLib,
+  System.Memory or System.Runtime.Intrinsics with that assembly's key token, a neutral culture
+  and an earlier major version is read as the .NET 11 assembly, as the runtime binds it
+  (`boundVersion`); the extractor reads the row the same way, so its primitives, value-type bases
+  and platform types are the platform's ([test](../Tests/MultiAssembly.cs)).
 
 Resolution never searches directories. A pinned full name resolves to its pinned module, the
 four framework public-key tokens resolve to the runtime's trusted platform list as runtime
