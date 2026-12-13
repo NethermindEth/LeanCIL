@@ -230,6 +230,26 @@ if (refutedMethod.GetProperty("entry").GetString() != "System.UInt64 MultiFixtur
 Console.WriteLine("PASS a refuted callee from a reference is reported with that assembly's identity and digest");
 Proved("Nested", "MultiFixture.Application::Nested(ulong)", "Tests/MultiAssembly/Nested.lean", referencedBody: true);
 Proved("Local", "MultiFixture.Application::Local(ulong)", "Tests/MultiAssembly/Local.lean", referencedBody: true);
+// A reference built for net10.0 names the framework at 10.0.0.0, which the runtime binds to the platform's: its
+// struct is laid out and its body runs as under net11.0.
+string olderLib = Library("OlderLib", "3 + 1", "<TargetFramework>net10.0</TargetFramework>");
+string olderAppDirectory = fixture.Project("OlderApp", "MultiFixture.OlderApp", "",
+    """<ProjectReference Include="../OlderLib/OlderLib.csproj" />""");
+File.WriteAllText(Path.Combine(olderAppDirectory, "OlderApplication.cs"), """
+namespace MultiFixture;
+public static class OlderApplication
+{
+    public static ulong Local(ulong x) { Cell cell = default; cell.Value = x; Mix.Bump(ref cell); return cell.Value; }
+}
+""");
+Run(["dotnet", "build", Path.Combine(olderAppDirectory, "OlderApp.csproj"), "-c", "Release"]);
+string olderArtifact = Artifact("OlderFramework");
+Run([.. cli, "extract", Path.Combine(olderAppDirectory, "bin", "MultiFixture.OlderApp.dll"),
+    "MultiFixture.OlderApplication::Local(ulong)", olderArtifact, .. Reference(olderLib)]);
+string olderPath = Path.Combine(root, "accepted-OlderFramework.lean");
+File.WriteAllText(olderPath, File.ReadAllText(Path.Combine(olderArtifact, "Extracted.lean")) + "\n" +
+    File.ReadAllText(At("Tests/MultiAssembly/Local.lean")).Replace("import Extracted", "", StringComparison.Ordinal));
+evidence.Add(olderPath, "PASS cross-assembly OlderFramework: a net10.0 reference's struct and body under net11.0");
 // Only the layout comes from Lib here, so no body is attributed to it.
 Proved("Size", "MultiFixture.Application::Size(ulong)", "Tests/MultiAssembly/Size.lean", referencedBody: false,
     "--type-argument", "MultiFixture.Cell, " + libName);
