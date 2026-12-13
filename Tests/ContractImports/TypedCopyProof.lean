@@ -24,6 +24,11 @@ theorem caller_formed : caller.WellFormed where
     · cases found
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  frameLabels := .of_unlabeled fun _ _ found _ kind => by
+    simp only [caller] at found
+    split at found
+    · cases found; cases kind
+    · cases found
   views view member := by
     simp only [caller, List.mem_singleton] at member
     subst view
