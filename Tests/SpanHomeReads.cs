@@ -43,11 +43,34 @@ using (var module = ModuleDefinition.ReadModule(At("Examples/Assembly/bin/Exampl
     il.Emit(OpCodes.Call, getter);
     il.Emit(OpCodes.Ret);
     type.Methods.Add(savedLength);
+
+    // RetypedSlice passes a ReadOnlySpan<int> local's address to ReadOnlySpan<byte>.Slice(1), as hand-written IL
+    // may. The CLR reads the local as a byte span and slices one byte; Lean faults at the call.
+    var byteSlice = CalledMethod(module.GetType("Examples.SpanReferences"), "Temporary", "Slice");
+    var getReference = CalledMethod(module.GetType("Examples.StaticSpans"), "First", "GetReference");
+    var wordSpan = new GenericInstanceType(((GenericInstanceType)byteSlice.DeclaringType).ElementType);
+    wordSpan.GenericArguments.Add(module.TypeSystem.Int32);
+    var retypedSlice = new MethodDefinition("RetypedSlice",
+        Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+    retypedSlice.Parameters.Add(new ParameterDefinition(wordSpan));
+    var words = new VariableDefinition(wordSpan);
+    retypedSlice.Body.Variables.Add(words);
+    retypedSlice.Body.InitLocals = true;
+    il = retypedSlice.Body.GetILProcessor();
+    il.Emit(OpCodes.Ldarg_0);
+    il.Emit(OpCodes.Stloc_0);
+    il.Emit(OpCodes.Ldloca_S, words);
+    il.Emit(OpCodes.Ldc_I4_1);
+    il.Emit(OpCodes.Call, byteSlice);
+    il.Emit(OpCodes.Call, getReference);
+    il.Emit(OpCodes.Ldind_U1);
+    il.Emit(OpCodes.Ret);
+    type.Methods.Add(retypedSlice);
     module.Write(assembly);
 }
 RequireLeanFixtures("CIL.Extraction.Translation");
-var runtime = Assembly.LoadFile(assembly).GetType("Examples.MemorySpans")!.GetMethod("SavedLength")!
-    .CreateDelegate<SavedLength>();
+var memorySpans = Assembly.LoadFile(assembly).GetType("Examples.MemorySpans")!;
+var runtime = memorySpans.GetMethod("SavedLength")!.CreateDelegate<SavedLength>();
 int[] storage = [0, 0];
 (int First, int Second)[] cases = [(1, 2), (2, 1)];
 foreach (var (first, second) in cases)
@@ -81,7 +104,42 @@ File.WriteAllText(proof, source + $$"""
     private def view (length : Nat) : CIL.Safety.Value := .bufferSpan ⟨.address ⟨0, 0⟩, length, 4, true⟩
     """ + theorems + "\n");
 evidence.Add(proof, "PASS span local read through its address after a later store: SavedLength");
+
+int[] wordValues = [0x04030201, 0x08070605];
+var retypedByte = memorySpans.GetMethod("RetypedSlice")!.CreateDelegate<RetypedSlice>()(wordValues);
+if (retypedByte != 2) throw new Exception($"CLR RetypedSlice read byte {retypedByte}, not the second byte 2");
+var retypedOutput = Path.Combine(root, "RetypedSlice");
+Run(["dotnet", ExtractorPath, "extract", assembly, "MemorySpans::RetypedSlice(System.ReadOnlySpan`1<System.Int32>)",
+    retypedOutput]);
+var retypedProof = Path.Combine(root, "RetypedSlice.lean");
+File.WriteAllText(retypedProof, File.ReadAllText(Path.Combine(retypedOutput, "Extracted.lean")) + """
+
+    /-- Caller storage holding bytes 1, 2, 3, ..., the int32 words 0x04030201 and 0x08070605. -/
+    private def wordMemory : CIL.Safety.Memory := { CIL.Safety.Memory.empty with
+      allocations := fun identity => if identity == 0 then
+        some ⟨.callerStack, ⟨16, 1, []⟩, true, [16]⟩ else none
+      cells := fun _ offset => ⟨BitVec.ofNat 8 (offset + 1), true⟩
+      views := [⟨0, 0, 16, true, false⟩]
+      nextIdentity := 1 }
+
+    /-- `Slice` given a home holding an int32 span faults instead of advancing 4 bytes. -/
+    theorem retyped_slice_faults :
+        (CIL.Safety.invoke Extracted.program 32 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩]
+          wordMemory).map Prod.snd = .error ⟨0, 4, .invalidState⟩ := by decide +kernel
+    #print axioms retyped_slice_faults
+
+    """);
+evidence.Add(retypedProof, "PASS span local of another element type faults as a Slice receiver: RetypedSlice");
 evidence.Check(replay: false);
+
+/// <summary>The method that `caller`'s body calls with the name `callee`.</summary>
+static MethodReference CalledMethod(TypeDefinition owner, string caller, string callee) =>
+    (MethodReference)owner.Methods.Single(method => method.Name == caller).Body.Instructions
+        .Single(instruction => instruction.OpCode == OpCodes.Call &&
+            ((MethodReference)instruction.Operand).Name == callee).Operand;
 
 /// <summary>The rewritten SavedLength, called with spans the CLR cannot box for reflection.</summary>
 delegate int SavedLength(Span<int> first, Span<int> second);
+
+/// <summary>The added RetypedSlice, which reads the first byte of its slice.</summary>
+delegate int RetypedSlice(ReadOnlySpan<int> values);

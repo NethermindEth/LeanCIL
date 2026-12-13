@@ -46,13 +46,13 @@ theorem end_empty_slice :
 
 /-- Invalid slice ranges report the specified runtime exception before any element access. -/
 theorem invalid_slice_ranges :
-    memoryInstruction (.spanSlice true)
+    memoryInstruction (.spanSlice 4 false true)
       [.scalar (.i32 0), .scalar (.i32 4), .bufferSpan view] memory =
         .error (.thrown .argumentOutOfRange) ∧
-    memoryInstruction (.spanSlice true)
+    memoryInstruction (.spanSlice 4 false true)
       [.scalar (.i32 2), .scalar (.i32 2), .bufferSpan view] memory =
         .error (.thrown .argumentOutOfRange) ∧
-    memoryInstruction (.spanSlice true)
+    memoryInstruction (.spanSlice 4 false true)
       [.scalar (.i32 0), .scalar (.i32 4294967295), .bufferSpan view] memory =
         .error (.thrown .argumentOutOfRange) := by
   exact ⟨rfl, rfl, rfl⟩
@@ -60,7 +60,7 @@ theorem invalid_slice_ranges :
 
 /-- A default empty span can be sliced and queried without a backing allocation. -/
 theorem null_empty_slice :
-    memoryInstruction (.spanSlice true)
+    memoryInstruction (.spanSlice 4 false true)
       [.scalar (.i32 0), .scalar (.i32 0), .bufferSpan ⟨.null, 0, 4, false⟩] memory =
         .ok (memory, [.bufferSpan ⟨.null, 0, 4, false⟩]) := rfl
 #print axioms null_empty_slice

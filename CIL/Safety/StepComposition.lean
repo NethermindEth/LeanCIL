@@ -983,6 +983,28 @@ theorem spanView_home_view {frame : Frame} {memory : Memory} {slot : Nat} {resul
   · cases viewed
 #print axioms spanView_home_view
 
+/-- A home read as a view holds that view in a span slot of the view's width and access. -/
+theorem spanView_home_slot {frame : Frame} {memory : Memory} {slot : Nat} {view : SpanView}
+    (viewed : spanView frame memory (.spanHome slot) = .ok (.bufferSpan view)) :
+    frame.locals[slot]? = some (.span view.width view.writable (some view)) := by
+  simp only [spanView] at viewed
+  split at viewed
+  · rename_i width writable stored found
+    cases stored with
+    | none => cases viewed
+    | some held =>
+      simp only [loadLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at viewed
+      split at viewed
+      · cases viewed
+      · rename_i typed
+        split at viewed
+        · cases viewed
+        · cases viewed
+          simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at typed
+          rw [found, typed.1, typed.2]
+  · cases viewed
+#print axioms spanView_home_slot
+
 /-- A decoded ldobj of span storage reads a home as the view its slot holds when the load runs.
     A home whose slot holds no view faults. -/
 @[cil_step high] theorem step_ldobj_span_home {type : Extraction.TypeExpr}

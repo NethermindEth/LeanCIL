@@ -113,7 +113,7 @@ private def SpanMember.operation (member : SpanMember) (writable : Bool)
   match member with
   | .item => return .spanItem width
   | .length => return .spanLength
-  | .slice counted => return .spanSlice counted
+  | .slice counted => return .spanSlice width writable counted
   | .isEmpty => return .observeView .spanEmpty
   | .pinnable => return .observeView .spanPinnable
   | .readOnly => return .spanReadOnly

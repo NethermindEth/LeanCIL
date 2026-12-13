@@ -190,7 +190,7 @@ example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .pointerTransfer (.scalar 4 false) 4 false, .bitcastByteBool,
     .bitcastValue .vector128 .vector128, .spanCreate, .spanReference, .createSpan 4,
     .spanItem 4, .spanLength, .spanEmpty 4 false, .spanFromReference 4 false,
-    .spanSingleReference 4 false, .spanSlice false, .spanReadOnly,
+    .spanSingleReference 4 false, .spanSlice 4 false false, .spanReadOnly,
     .arraySpan element false .whole, .nullRef, .isNullRef, .throwIfNull,
     .zeroGuard .negative 32 true, .comparisonGuard .greaterThan 32 true].all
       CIL.MemoryOp.callReached := rfl

@@ -418,6 +418,8 @@ than spans are supported only as holders of span fields used by address
 Indexing, length, both `Slice` overloads, `IsEmpty`, `GetPinnableReference` and `Empty` keep their
 direct call. The same rule applies to conversions from an array to either span type and from
 a writable span to a readonly span. Each overload executes its corresponding memory operation.
+`Slice` faults when the receiver holds a view of another element width or access than the call's
+span type.
 
 Aggregate span widths come from the validated target-specific layout, including vector-field
 alignment; vectors use their exact storage width. Indexing yields a checked element reference

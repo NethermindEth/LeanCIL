@@ -16,9 +16,10 @@ assignment needs write authority, a writable receiver and a view of the field's 
 operands given as field addresses each read their own field.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
 faults, and so does `ldflda` through a struct reinterpreted as one whose span field has another
-type or offset; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps
-every span marker. A struct with span fields has no byte value, so its unaligned transfers and
-casts have no model, its `newobj` link fails the layout check and object admission refuses every
+type or offset, and `Slice` given a struct home or span local holding a span of another element
+width; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps every
+span marker. A struct with span fields has no byte value, so its unaligned transfers and casts
+have no model, its `newobj` link fails the layout check and object admission refuses every
 object opcode but `sizeof` over it. -/
 
 namespace Tests.SpanFields
@@ -462,7 +463,7 @@ private def writableLength : MethodRef := {
 /-- The casts and span members below resolve to their models. -/
 example : runtimeModel environment .call
       (retype (.aggregate "Tests::WordHolder" 2) holderType) = some (.memory .asRef) ∧
-    runtimeModel environment .call byteSlice = some (.memory (.spanSlice false)) ∧
+    runtimeModel environment .call byteSlice = some (.memory (.spanSlice 1 false false)) ∧
     runtimeModel environment .call writableLength = some (.memory .spanLength) := by decide
 
 /-- `Unsafe.As<WordHolder, Holder>(ref holder).Buffer.Slice(1)` over a holder of two `int`s. The
@@ -500,6 +501,33 @@ theorem retyped_field_address_faults :
       .error ⟨0, 5, .memory .unsupportedLayout (.address ⟨2, 16⟩) spanFieldSize⟩ := by
   decide +kernel
 #print axioms retyped_field_address_faults
+
+/-- `WordHolder`'s address passed straight to `ReadOnlySpan<byte>.Slice(1)`, as hand-written IL
+    may do; the CLR reads the holder's span as a byte span and slices one byte. -/
+private def holderAsByteSpan : Method := {
+  code := [.ldloca 0, .ldarg 0, .stfld words, .ldloca 0, .ldc_i4 1, .call byteSlice {}, .ret]
+  environment, locals := [.unmodeled], localKinds := [.structWithSpans 24 [⟨0, 4, false⟩]],
+  returnsValue := true }
+
+/-- A `ReadOnlySpan<int>` local's address passed to `ReadOnlySpan<byte>.Slice(1)`. -/
+private def wordLocalAsByteSpan : Method := {
+  code := [.ldarg 0, .stloc 0, .ldloca 0, .ldc_i4 1, .call byteSlice {}, .ret]
+  environment, locals := [.nullRef], localKinds := [.span 4 false], returnsValue := true }
+
+/-- `Slice` faults when its receiver, a struct home's span field or a span local, holds a view of
+    another element width than the call's span type, since the slice would advance by the wrong
+    width; the same receivers of the call's own type slice by one byte. -/
+theorem retyped_slice_receiver_faults :
+    (invoke [holderAsByteSpan] 16 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩] memory).map
+      Prod.snd = .error ⟨0, 5, .invalidState⟩ ∧
+    (invoke [wordLocalAsByteSpan] 16 0 [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 4, false⟩] memory).map
+      Prod.snd = .error ⟨0, 4, .invalidState⟩ ∧
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldc_i4 1, .call byteSlice {},
+      .ret]] 16 0 [view 3] memory).map Prod.snd = .ok [view 2 1] ∧
+    (invoke [{ wordLocalAsByteSpan with localKinds := [.span 1 false] }] 16 0 [view 3]
+      memory).map Prod.snd = .ok [view 2 1] := by
+  decide +kernel
+#print axioms retyped_slice_receiver_faults
 
 /-- Gate comparison keeps each span field's element width and access, its place among the
     struct's fields and the span marker of a local, so two programs that differ only there do

@@ -1210,11 +1210,14 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
   memory_step_proof
 #print axioms step_memory_bufferSpanLength_eq
 
-/-- A suffix slice checks the starting index and preserves the span's storage and capability. -/
-@[cil_step high] theorem step_memory_bufferSpanSlice_eq (view : SpanView)
-    (start : CIL.W32) (rest : List Value) :
-    modelStep (some (.memory (.spanSlice false))) body pc frame
+/-- A suffix slice checks the view's type against the call's and the starting index, and
+    preserves the span's storage and capability. -/
+@[cil_step high] theorem step_memory_bufferSpanSlice_eq (width : Nat) (writable : Bool)
+    (view : SpanView) (start : CIL.W32) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable false))) body pc frame
       (.scalar (.i32 start) :: .bufferSpan view :: rest) memory = do
+      if view.width == width && view.writable == writable then pure ()
+        else .error .invalidState
       if start.toNat ≤ view.length then pure ()
         else .error (.thrown .argumentOutOfRange)
       let sliced ← checkedAt view.reference 0
@@ -1223,11 +1226,14 @@ theorem step_call_vector256StoreAt_snapshot_eq {method : Extraction.MethodRef}
   memory_step_proof
 #print axioms step_memory_bufferSpanSlice_eq
 
-/-- A counted slice retains both range checks and the checked view-construction result. -/
-@[cil_step high] theorem step_memory_bufferSpanSliceCount_eq (view : SpanView)
-    (start length : CIL.W32) (rest : List Value) :
-    modelStep (some (.memory (.spanSlice true))) body pc frame
+/-- A counted slice retains the type check, both range checks and the checked
+    view-construction result. -/
+@[cil_step high] theorem step_memory_bufferSpanSliceCount_eq (width : Nat) (writable : Bool)
+    (view : SpanView) (start length : CIL.W32) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable true))) body pc frame
       (.scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest) memory = do
+      if view.width == width && view.writable == writable then pure ()
+        else .error .invalidState
       if start.toNat ≤ view.length && length.toNat ≤ view.length - start.toNat then pure ()
         else .error (.thrown .argumentOutOfRange)
       let sliced ← checkedAt view.reference 0 (view.slice memory start.toNat length.toNat)
@@ -1307,31 +1313,92 @@ local macro "home_step_proof" : tactic => `(tactic| (
   home_step_proof
 #print axioms step_memory_spanItem_home_eq
 
-/-- A slice from a start through a home steps on the view its slot holds; any other slot
-    faults. -/
-@[cil_step high] theorem step_memory_spanSlice_home_eq (start : CIL.W32) (slot : Nat)
-    (rest : List Value) :
-    modelStep (some (.memory (.spanSlice false))) body pc frame
+/-- A suffix slice through a home steps on the view its slot holds; any other slot faults. -/
+private theorem spanSlice_home_view (width : Nat) (writable : Bool) (start : CIL.W32)
+    (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable false))) body pc frame
       (.scalar (.i32 start) :: .spanHome slot :: rest) memory =
       match spanView frame memory (.spanHome slot) with
-      | .ok (.bufferSpan view) => modelStep (some (.memory (.spanSlice false))) body pc frame
-        (.scalar (.i32 start) :: .bufferSpan view :: rest) memory
+      | .ok (.bufferSpan view) =>
+        modelStep (some (.memory (.spanSlice width writable false))) body pc frame
+          (.scalar (.i32 start) :: .bufferSpan view :: rest) memory
       | .ok _ => .error .invalidState
       | .error fault => .error fault := by
   home_step_proof
-#print axioms step_memory_spanSlice_home_eq
+#print axioms spanSlice_home_view
 
 /-- A counted slice through a home steps on the view its slot holds; any other slot faults. -/
-@[cil_step high] theorem step_memory_spanSliceCount_home_eq (start length : CIL.W32)
-    (slot : Nat) (rest : List Value) :
-    modelStep (some (.memory (.spanSlice true))) body pc frame
+private theorem spanSliceCount_home_view (width : Nat) (writable : Bool)
+    (start length : CIL.W32) (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable true))) body pc frame
       (.scalar (.i32 length) :: .scalar (.i32 start) :: .spanHome slot :: rest) memory =
       match spanView frame memory (.spanHome slot) with
-      | .ok (.bufferSpan view) => modelStep (some (.memory (.spanSlice true))) body pc frame
-        (.scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest) memory
+      | .ok (.bufferSpan view) =>
+        modelStep (some (.memory (.spanSlice width writable true))) body pc frame
+          (.scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest) memory
       | .ok _ => .error .invalidState
       | .error fault => .error fault := by
   home_step_proof
+#print axioms spanSliceCount_home_view
+
+set_option hygiene false in
+/-- Closes a slice's step through a home from its step on the view the slot holds: a read view
+    fixes the slot's span type, which the call's type is compared with. -/
+local macro "home_slice_proof" homeView:ident bufferView:ident : tactic => `(tactic| (
+  rw [$homeView:ident]
+  cases viewed : spanView frame memory (.spanHome slot) with
+  | error fault => rfl
+  | ok result =>
+    obtain ⟨view, rfl⟩ := spanView_home_view viewed
+    simp only [spanView_home_slot viewed, $bufferView:ident]
+    by_cases sameWidth : view.width = width <;> by_cases sameAccess : view.writable = writable <;>
+      simp only [sameWidth, sameAccess, beq_self_eq_true, Bool.and_self, Bool.and_true,
+        Bool.true_and, Bool.and_false, Bool.false_and, beq_iff_eq, ite_true, ite_false,
+        Bool.false_eq_true, Bool.and_eq_true, false_and, and_false, Bind.bind, Except.bind,
+        Pure.pure, Except.pure] <;> rfl))
+
+/-- A slice from a start through a home of the call's span type steps on the view its slot
+    holds; a home of another span type and any other slot fault. -/
+@[cil_step high] theorem step_memory_spanSlice_home_eq (width : Nat) (writable : Bool)
+    (start : CIL.W32) (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable false))) body pc frame
+      (.scalar (.i32 start) :: .spanHome slot :: rest) memory =
+      match spanView frame memory (.spanHome slot) with
+      | .ok (.bufferSpan view) => match frame.locals[slot]? with
+        | some (.span homeWidth homeWritable _) =>
+          if homeWidth = width then if homeWritable = writable then do
+            if start.toNat ≤ view.length then pure ()
+              else .error (.thrown .argumentOutOfRange)
+            let sliced ← checkedAt view.reference 0
+              (view.slice memory start.toNat (view.length - start.toNat))
+            return .next (pc + 1) (.bufferSpan sliced :: rest) frame memory
+          else .error .invalidState else .error .invalidState
+        | _ => .error .invalidState
+      | .ok _ => .error .invalidState
+      | .error fault => .error fault := by
+  home_slice_proof spanSlice_home_view step_memory_bufferSpanSlice_eq
+#print axioms step_memory_spanSlice_home_eq
+
+/-- A counted slice through a home of the call's span type steps on the view its slot holds; a
+    home of another span type and any other slot fault. -/
+@[cil_step high] theorem step_memory_spanSliceCount_home_eq (width : Nat) (writable : Bool)
+    (start length : CIL.W32) (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanSlice width writable true))) body pc frame
+      (.scalar (.i32 length) :: .scalar (.i32 start) :: .spanHome slot :: rest) memory =
+      match spanView frame memory (.spanHome slot) with
+      | .ok (.bufferSpan view) => match frame.locals[slot]? with
+        | some (.span homeWidth homeWritable _) =>
+          if homeWidth = width then if homeWritable = writable then do
+            if start.toNat ≤ view.length && length.toNat ≤ view.length - start.toNat then pure ()
+              else .error (.thrown .argumentOutOfRange)
+            let sliced ← checkedAt view.reference 0
+              (view.slice memory start.toNat length.toNat)
+            return .next (pc + 1) (.bufferSpan sliced :: rest) frame memory
+          else .error .invalidState else .error .invalidState
+        | _ => .error .invalidState
+      | .ok _ => .error .invalidState
+      | .error fault => .error fault := by
+  home_slice_proof spanSliceCount_home_view step_memory_bufferSpanSliceCount_eq
 #print axioms step_memory_spanSliceCount_home_eq
 
 -- Array length: `ldlen` validates the array's view first, then faults on the null array.
