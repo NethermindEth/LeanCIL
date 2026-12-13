@@ -254,7 +254,8 @@ foreach (var blocker in new Func<string, JsonElement>[] { CopyBlocker, ByValueBl
     if (!Reaches(1, blocker(byteState)) || !Reaches(2, blocker(intState)) ||
         Reaches(1, blocker(intState)) || Reaches(2, blocker(byteState)))
     {
-        throw new InvalidOperationException("Each closed span field owner must be reported by the entry that copies it.");
+        throw new InvalidOperationException(
+            "Each closed span field owner must be reported by the entry that copies it.");
     }
 }
 if (!RefusedAtNewobj(byteState) || !RefusedAtNewobj(intState))
@@ -272,7 +273,8 @@ foreach (var transfer in new[]
 })
 {
     if (!snapshotCalls.Any(site => site.Contains(transfer, StringComparison.Ordinal)))
-        throw new InvalidOperationException("A byte transfer or cast of a span field owner must be refused: " + transfer);
+        throw new InvalidOperationException(
+            "A byte transfer or cast of a span field owner must be refused: " + transfer);
 }
 if (!spanEntries.Skip(4).All(entry => entry.GetProperty("status").GetString() == "blocked"))
 {

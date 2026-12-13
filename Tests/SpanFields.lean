@@ -14,7 +14,8 @@ Checks on the model functions pin that a load faults once the buffer or the home
 an assignment needs write authority, a writable receiver and a view of the field's type.
 Reinterpreting the struct through `Unsafe.As` or a block operation reaches the reserved bytes and
 faults, and gate comparison keeps every span marker. A struct with span fields has no byte value,
-so its unaligned transfers and casts have no model and its `newobj` link fails the layout check. -/
+so its unaligned transfers and casts have no model, its `newobj` link fails the layout check
+and object admission refuses every object opcode but `sizeof` over it. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -448,7 +449,8 @@ private def raw : RawLayout := {
 /-- `environment` with `Raw` as layout 2. -/
 private def withRaw : LayoutEnvironment := {
   rawLayouts := environment.rawLayouts ++ [raw],
-  layouts := environment.layouts.push ⟨⟨24, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩]⟩, 8, []⟩ }
+  layouts :=
+    environment.layouts.push ⟨⟨24, [⟨0, 8, false⟩, ⟨8, 8, false⟩, ⟨16, 8, false⟩]⟩, 8, []⟩ }
 
 /-- The extractor's layout table for `Holder`, `Pair` and `Raw` is the one `computeLayouts`
     derives. -/
@@ -473,11 +475,21 @@ private def bitCast (source target : TypeExpr) : MethodRef := {
   owner := unsafeOwner, name := name!"BitCast", hasThis := false, genericArity := 2,
   returnType := target, parameters := [source], methodArguments := [source, target] }
 
+/-- `MemoryMarshal.Read<T>(ReadOnlySpan<byte>)`. -/
+private def marshalRead (element : TypeExpr) : MethodRef := {
+  owner := .atom runtimeScope "System.Runtime.InteropServices.MemoryMarshal" .classType,
+  name := name!"Read", hasThis := false, genericArity := 1, returnType := element,
+  parameters := [.apply (.constructor runtimeScope "System.ReadOnlySpan`1") (.primitive .byte)],
+  methodArguments := [element] }
+
 /-- A `Holder` read from or written to ordinary bytes, or cast to or from them, would carry a
     span reference as plain bytes, so none of these calls has a model; `Raw` keeps its
     transfers and casts. -/
 theorem holder_snapshots_refused :
     runtimeModel withRaw .call (readUnaligned holderType) = none ∧
+    runtimeModel withRaw .call (marshalRead holderType) = none ∧
+    runtimeModel withRaw .call (marshalRead rawType) =
+      some (.memory (.marshalRead (.snapshot (.aggregate 24)) false)) ∧
     runtimeModel withRaw .call (writeUnaligned holderType) = none ∧
     runtimeModel withRaw .call (bitCast holderType rawType) = none ∧
     runtimeModel withRaw .call (bitCast rawType holderType) = none ∧
@@ -530,5 +542,30 @@ theorem rejects_constructed_holder :
       true := by
   decide
 #print axioms rejects_constructed_holder
+
+/-- A static method whose only instruction is the object opcode `opcode` over `type`. -/
+private def objectSite (opcode : Nat) (type : TypeExpr) : RawMethod :=
+  { token := 0, owner := "", hasThis := false, explicitThis := false, callingConvention := 0,
+    attributes := 0, implementation := 0, returnType := .void, parameters := [], locals := [],
+    initLocals := true, maxStack := 2, genericParameters := [],
+    code := [⟨0, opcode, .type type⟩] }
+
+/-- One instruction against `withRaw`; object admission reads only the raw site and the
+    layouts. -/
+private def objectMethod : Method :=
+  { code := [.nop], environment := withRaw, locals := [], localKinds := [],
+    returnsValue := false }
+
+/-- `cpobj`, `ldobj`, `stobj` and `initobj` would move or clear a span field owner's
+    references as bytes, so object admission refuses them for `Holder` and keeps them for
+    `Raw`; `sizeof` reads no bytes and stays admitted for both. -/
+theorem holder_object_operands :
+    let admitted := fun opcode type =>
+      decide (ObjectOperandsValid (objectSite opcode type) [true] objectMethod)
+    [0x70, 0x71, 0x81, 0xfe15].all (fun opcode => !admitted opcode holderType) &&
+      [0x70, 0x71, 0x81, 0xfe15, 0xfe1c].all (fun opcode => admitted opcode rawType) &&
+      admitted 0xfe1c holderType := by
+  decide +kernel
+#print axioms holder_object_operands
 
 end Tests.SpanFields

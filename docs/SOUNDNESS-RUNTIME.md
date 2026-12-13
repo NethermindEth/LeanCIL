@@ -693,7 +693,7 @@ The extractor admits span fields of a byref-like struct with sequential layout t
 A struct with span fields is used only through its address, since a span has no byte encoding.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.
-The checker refuses the `newobj` and the transfers too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, and `transferKind?` gives such a struct no snapshot, so a transfer or cast of one decodes to the call hole.
+The checker refuses these by-value uses too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, `ObjectOperandsValid` admits only `sizeof` among the object opcodes naming such a struct, and `transferKind?` gives it no snapshot, so a transfer or cast of one decodes to the call hole.
 `var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
 Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
