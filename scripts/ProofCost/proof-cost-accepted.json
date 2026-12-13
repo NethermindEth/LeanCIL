@@ -27,7 +27,7 @@
     "group": "Tests.FeatureGetter",
     "name": "Tests.FeatureGetter.getter_decoding",
     "measure": "heartbeats",
-    "from": 31710148,
+    "from": 31625586,
     "to": 35089166,
     "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
   },
@@ -35,7 +35,7 @@
     "group": "Tests.FeatureGetter",
     "name": "Tests.FeatureGetter.supported",
     "measure": "heartbeats",
-    "from": 7205271,
+    "from": 7201861,
     "to": 8606675,
     "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
   },
@@ -43,7 +43,7 @@
     "group": "Tests.FeatureGetter",
     "name": "Tests.FeatureGetter.unclassified_nested",
     "measure": "heartbeats",
-    "from": 3219277,
+    "from": 3217342,
     "to": 3789043,
     "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
   },
@@ -51,7 +51,7 @@
     "group": "Tests.FeatureGetter",
     "name": "Tests.FeatureGetter.wrong_names",
     "measure": "heartbeats",
-    "from": 2070171,
+    "from": 2068975,
     "to": 2189478,
     "reason": "The runtime feature record gains the ARM64 SHA3 capability, so getter decoding and profile checks carry one more field."
   },
