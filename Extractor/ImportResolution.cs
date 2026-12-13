@@ -44,6 +44,7 @@ internal sealed class ImportResolution : IDisposable
     readonly Dictionary<Instruction, int> sites = [];
     readonly Dictionary<string, TypeDefinition> localLayouts = new(StringComparer.Ordinal);
     readonly List<InterfaceAssumptions.Binding> interfaceBindings = [];
+    readonly Dictionary<string, int> interfaceSlots = new(StringComparer.Ordinal);
     readonly Dictionary<Instruction, int> interfaceSites = [];
     internal IReadOnlyList<Binding> Bindings => bindings;
     /// <summary>
@@ -348,10 +349,10 @@ internal sealed class ImportResolution : IDisposable
         foreach (ParameterDefinition parameter in reference.Parameters)
             MetadataValidation.Type(parameter.ParameterType, reference.Module);
         string identity = LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
-        int index = interfaceBindings.FindIndex(binding => binding.Identity == identity);
-        if (index < 0)
+        if (!interfaceSlots.TryGetValue(identity, out int index))
         {
             index = interfaceBindings.Count;
+            interfaceSlots.Add(identity, index);
             interfaceBindings.Add(new(identity, Interfaces.SelectorOf(reference)!, contract,
                 reference.Parameters.Count, reference.ReturnType.MetadataType != MetadataType.Void));
         }

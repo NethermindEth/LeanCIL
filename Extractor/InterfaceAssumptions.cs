@@ -46,6 +46,10 @@ internal sealed class InterfaceAssumptions
     internal SortedDictionary<string, string> Contracts { get; } = new(StringComparer.Ordinal);
     /// <summary>The full path of each contract module's source.</summary>
     internal SortedDictionary<string, string> Sources { get; } = new(StringComparer.Ordinal);
+    // Each selector parsed once, by declaring type and member name, so a call site's lookup reads one entry.
+    readonly Dictionary<(string Type, string Method), List<(string Selector, MethodSelector.Parsed Parsed)>> byMember =
+        [];
+    readonly HashSet<string> declaringTypes = new(StringComparer.Ordinal);
 
     internal static bool Names(string option) => option is ContractOption or SourceOption;
 
@@ -63,11 +67,15 @@ internal sealed class InterfaceAssumptions
         string named = value[(separator + 1)..].Trim();
         if (option == ContractOption)
         {
-            MethodSelector.Validate(key);
+            var parsed = MethodSelector.Parse(key);
             if (!ContractInterface.Constant(named))
                 throw new ArgumentException("Invalid assumed interface contract constant: " + named);
             if (!Contracts.TryAdd(key, named))
                 throw new ArgumentException("Duplicate assumed interface contract: " + key);
+            if (!byMember.TryGetValue((parsed.Type, parsed.Method), out var selectors))
+                byMember.Add((parsed.Type, parsed.Method), selectors = []);
+            selectors.Add((key, parsed));
+            declaringTypes.Add(parsed.Type);
             return;
         }
         if (!ContractInterface.ModuleName(key))
@@ -94,7 +102,10 @@ internal sealed class InterfaceAssumptions
     /// </summary>
     internal string? SelectorOf(MethodReference reference)
     {
-        string[] matches = [.. Contracts.Keys.Where(selector => MethodSelector.Matches(reference, selector))];
+        if (!byMember.TryGetValue((reference.DeclaringType.FullName, reference.Name), out var selectors)) return null;
+        string[] matches =
+            [.. selectors.Where(entry => MethodSelector.Matches(reference, entry.Parsed))
+                .Select(entry => entry.Selector)];
         return matches.Length switch
         {
             0 => null,
@@ -111,8 +122,7 @@ internal sealed class InterfaceAssumptions
     /// Whether a selector names a member of <paramref name="type"/>, so its values are opaque receivers.
     /// </summary>
     internal bool Declares(TypeReference type) =>
-        type is not TypeSpecification && Contracts.Keys.Any(selector => selector.Split("::", 2)[0]
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries)[^1] == type.FullName);
+        type is not TypeSpecification && declaringTypes.Contains(type.FullName);
 
     /// <summary>
     /// Whether a parameter of <paramref name="type"/> holds an opaque receiver: a reference type of an assembly outside

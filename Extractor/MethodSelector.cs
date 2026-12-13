@@ -55,29 +55,26 @@ internal static class MethodSelector
         return parts.Select(NormalizeType).ToArray();
     }
 
-    static (string Type, string Method, string? Return, string[] Parameters) Parse(string selector)
+    /// <summary>A selector's declaring type, member name, optional return type and parameter types.</summary>
+    internal readonly record struct Parsed(string Type, string Method, string? Return, string[] Parameters);
+
+    internal static Parsed Parse(string selector)
     {
         var syntax = Regex.Match(selector.Trim(),
             @"\A(?:(?<return>.+)\s+)?(?<type>[^\s:]+)\s*::\s*(?<method>[^\s():]+)\s*\((?<parameters>.*)\)\z");
         if (!syntax.Success)
             throw Rejections.Tag(Rejection.Selector, new ArgumentException("Malformed method selector. Use [return-type ]Type::Method(parameter-types)"));
-        return (syntax.Groups["type"].Value, syntax.Groups["method"].Value,
+        return new(syntax.Groups["type"].Value, syntax.Groups["method"].Value,
             syntax.Groups["return"].Success ? NormalizeType(syntax.Groups["return"].Value) : null,
             Parameters(syntax.Groups["parameters"].Value));
     }
 
-    /// <summary>Validates the selector syntax without resolving it.</summary>
-    internal static void Validate(string selector) => Parse(selector);
-
-    /// <summary>Whether a method reference is the one a selector names by its declaring type's full name.</summary>
-    internal static bool Matches(MethodReference reference, string selector)
-    {
-        var (declaringType, methodName, returnType, parameters) = Parse(selector);
-        return reference.DeclaringType.FullName == declaringType && reference.Name == methodName &&
-            (returnType is null || NormalizeType(reference.ReturnType.FullName) == returnType) &&
-            reference.Parameters.Select(parameter => NormalizeType(parameter.ParameterType.FullName))
-                .SequenceEqual(parameters);
-    }
+    /// <summary>Whether a method reference is the one a parsed selector names by its declaring type's name.</summary>
+    internal static bool Matches(MethodReference reference, Parsed selector) =>
+        reference.DeclaringType.FullName == selector.Type && reference.Name == selector.Method &&
+        (selector.Return is null || NormalizeType(reference.ReturnType.FullName) == selector.Return) &&
+        reference.Parameters.Select(parameter => NormalizeType(parameter.ParameterType.FullName))
+            .SequenceEqual(selector.Parameters);
 
     internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
     {
