@@ -80,13 +80,12 @@ theorem allocateStructFields_effect {memory middle result : Memory} {type : Runt
     exact created
   | cons field rest ih =>
     obtain ⟨index, size⟩ := field
-    simp only [allocateStructFields, allocateFieldStorage, Bind.bind, Except.bind, Pure.pure,
-      Except.pure] at stored
-    repeat' first
-      | solve | exact ih (.field created (by omega) (checkedAt_ok (by assumption))) stored
-      | solve | exact ih _ (.field created (by omega) (checkedAt_ok (by assumption))) stored
-      | cases stored
-      | split at stored
+    cases allocated : allocateFieldStorage middle size with
+    | error fault => simp [allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+    | ok pair =>
+      obtain ⟨storage, after⟩ := pair
+      simp only [allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+      exact ih (allocateFieldStorage_effect created allocated _) stored
 
 #print axioms allocateStructFields_effect
 
@@ -180,7 +179,7 @@ theorem ObjectAllocationEffect.objects {memory result : Memory} {type : RuntimeT
       subst present
       cases kind
     · simp only [setSlot, arrayMemory, fresh, ite_false] at present
-      exact ih present kind
+      exact ih present
 
 #print axioms ObjectAllocationEffect.objects
 
@@ -219,7 +218,8 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
     · intro reference held
       cases held
       show identity < allocated.nextIdentity
-      omega
+      rw [next, same]
+      exact Nat.lt_succ_self _
 
 #print axioms ObjectAllocationEffect.wellFormed
 
@@ -247,7 +247,7 @@ theorem ObjectAllocationEffect.object_valid {memory result : Memory} {type : Run
 #print axioms ObjectAllocationEffect.object_valid
 
 /-- Object creation retains every pre-existing byte, authority and allocation descriptor. -/
-theorem ObjectAllocationEffect.below {memory result : Memory} {type : RuntimeType}
+theorem ObjectAllocationEffect.memoryBelow {memory result : Memory} {type : RuntimeType}
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) :
     MemoryBelow memory.nextIdentity memory result := by
@@ -276,7 +276,7 @@ theorem ObjectAllocationEffect.below {memory result : Memory} {type : RuntimeTyp
     exact ih.trans ((charged.weaken created.allocations.next).trans
       (setSlot_memory_below (field := ⟨object.allocation, offset⟩) _ above _))
 
-#print axioms ObjectAllocationEffect.below
+#print axioms ObjectAllocationEffect.memoryBelow
 
 /-- Object creation never changes the static field registry. -/
 theorem ObjectAllocationEffect.registry {memory result : Memory} {type : RuntimeType}

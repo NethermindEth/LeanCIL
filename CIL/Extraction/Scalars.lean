@@ -392,7 +392,7 @@ private def classFieldMatches (previous : Option RawInstruction) (instruction : 
   (skipEncoding || valueEncodingMatches previous instruction emitted) && match emitted, stack with
   | .ldfld _, receiver :: _ => receiver ∈ [.object, .nullObject]
   | .ldflda field, receiver :: _ =>
-    receiver ∈ [.object, .nullObject] && field.type matches .aggregate ..
+    receiver ∈ [.object, .nullObject] && (field.type matches .aggregate ..)
   | .stfld field, value :: receiver :: _ =>
     receiver ∈ [.object, .nullObject] &&
       (!referenceFieldType field.type || value ∈ storedReferences field.type) &&
