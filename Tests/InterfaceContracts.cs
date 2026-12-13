@@ -133,7 +133,73 @@ JsonElement gateRow = JsonDocument.Parse(File.ReadAllText(gateResults)).RootElem
     .EnumerateArray().Single();
 if (gated.Code != 0 || gateRow.GetProperty("status").GetString() != "verified-assuming" ||
     gateRow.TryGetProperty("assumes", out JsonElement assumes) && assumes.ValueKind != JsonValueKind.Null ||
+    !gateRow.TryGetProperty("assumesInterfaces", out JsonElement interfaces) || interfaces.GetArrayLength() != 2 ||
+    gateRow.TryGetProperty("proves", out JsonElement proves) && proves.ValueKind != JsonValueKind.Null ||
     !gated.Output.Contains("ASSUMING code-limit/scalar/production", StringComparison.Ordinal))
     throw new InvalidOperationException("A gate on an assumed interface contract was not verified-assuming: " +
         gated.Output);
 Console.WriteLine("PASS a gate on an assumed interface contract is verified-assuming and never composed");
+
+// Composition never discharges through an assumed interface contract. Provider rows prove the contract a consumer
+// row assumes and have nothing else to discharge: the results check composes the consumer only when the provider
+// assumes no interface contract.
+string composition = Path.Combine(directory, "Composition");
+Directory.CreateDirectory(composition);
+File.Copy(proof, Path.Combine(composition, "CodeLimit.lean"), true);
+string compositionGates = Path.Combine(composition, "gates.json");
+object CompositionGate(string name) => new
+{
+    name, method = "InterfaceFixture.Rules::" + method, profiles = new[] { "scalar" }, proof = "CodeLimit.lean",
+    theorem = "InterfaceFixture.CodeLimit.correctness", assembly = Path.GetRelativePath(composition, app)
+};
+File.WriteAllText(compositionGates, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = ".", outputRoot = "GateOutputs",
+    gates = new[] { CompositionGate("provider"), CompositionGate("consumer") }
+}));
+(int Code, string Output, string Stdout, string Stderr) compositionPlan =
+    Execute([.. cli, "gates", compositionGates, "--plan", "1", "--format", "json"]);
+if (compositionPlan.Code != 0) throw new InvalidOperationException("The gate plan failed: " + compositionPlan.Output);
+string compositionPlanPath = Path.Combine(composition, "plan.json");
+File.WriteAllText(compositionPlanPath, compositionPlan.Stdout);
+JsonElement planned = JsonDocument.Parse(compositionPlan.Stdout).RootElement;
+var limitContract = new
+{
+    identity = "InterfaceFixture.App::InterfaceFixture.Rules::CodeLimit", implementationSha256 = "00",
+    profile = "scalar", contract = "InterfaceFixture.CodeLimit.limit", kind = "method", assumptionsSha256 = "00",
+    modulesDigest = "00"
+};
+object CompositionRow(string name, object[] assumes, object? proves, string[]? assumesInterfaces) => new
+{
+    id = name + "/scalar/production", output = "", proof = "CodeLimit.lean",
+    theorem = "InterfaceFixture.CodeLimit.correctness", expect = "verified", status = "verified-assuming",
+    stage = "proof", elapsedSeconds = 0.0, gate = name, profile = "scalar", variant = "production", assumes,
+    proves, assumesInterfaces
+};
+string RequireComposition(string label, string[]? providerInterfaces)
+{
+    string results = Path.Combine(composition, label);
+    Directory.CreateDirectory(results);
+    File.WriteAllText(Path.Combine(results, "results.json"), JsonSerializer.Serialize(new
+    {
+        manifest = planned.GetProperty("manifest").GetString(),
+        revision = planned.TryGetProperty("revision", out JsonElement revision) ? revision.GetString() : null,
+        rows = new[]
+        {
+            CompositionRow("provider", [], limitContract, providerInterfaces),
+            CompositionRow("consumer", [limitContract], null, null)
+        }
+    }));
+    (int Code, string Output, string Stdout, string Stderr) required =
+        Execute([.. cli, "gates", compositionGates, "--require-results", results, "--plan", compositionPlanPath]);
+    if (required.Code != 0) throw new InvalidOperationException("The results check failed: " + required.Output);
+    return required.Output;
+}
+if (!RequireComposition("Control", null).Contains("COMPOSED consumer/scalar/production", StringComparison.Ordinal))
+    throw new InvalidOperationException("The control rows did not compose.");
+string leaked = RequireComposition("Interface", ["InterfaceFixture.Spec::IReleaseSpec::get_MaxCodeSize()"]);
+if (leaked.Contains("COMPOSED", StringComparison.Ordinal) ||
+    !leaked.Contains("ASSUMING consumer/scalar/production", StringComparison.Ordinal) ||
+    !leaked.Contains("ASSUMING provider/scalar/production", StringComparison.Ordinal))
+    throw new InvalidOperationException("A provider assuming an interface contract discharged a consumer: " + leaked);
+Console.WriteLine("PASS a provider that assumes an interface contract discharges no consumer's assumption");

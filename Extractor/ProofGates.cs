@@ -65,7 +65,8 @@ partial class Program
         double elapsedSeconds, string gate, string profile, string variant, string? build, string? extraction,
         string? program, GateRefutationResult? refutation, GateStatement? statement,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? assumesInterfaces = null);
 
     /// <summary>
     /// A contract of one method of a pinned assembly under one profile: the method's scoped identity, the
@@ -1286,7 +1287,8 @@ partial class Program
     {
         var assumed = report?.assumedContracts;
         // An assumed interface contract is never proved by another row, so it keeps the row from composing.
-        var assumesInterfaces = report?.interfaceContracts is { Length: > 0 };
+        string[]? interfaces = report?.interfaceContracts is { Length: > 0 } contracts
+            ? [.. contracts.Select(contract => contract.identity)] : null;
         if (index is not { } requested)
         {
             var unchanged = row.Expect == "unchanged" && !row.Failed;
@@ -1304,16 +1306,17 @@ partial class Program
         var mismatch = passed && statement.Error is not null;
         var expect = checkOnly ? "checked" : row.Expect;
         var status = !passed || mismatch ? "failed"
-            : expect == "verified" && (assumed is { Length: > 0 } || assumesInterfaces) ? VerifiedAssuming : expect;
+            : expect == "verified" && (assumed is { Length: > 0 } || interfaces is not null) ? VerifiedAssuming : expect;
         return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
             mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
                 refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
-            status == VerifiedAssuming && !assumesInterfaces ? LocalAssumptions(proof.output, assumed!) : null,
-            status is "verified" or VerifiedAssuming && row.Variant == "production" && report is not null
-                ? ProvedContract(proof.output, report) : null);
+            status == VerifiedAssuming ? LocalAssumptions(proof.output, assumed ?? []) : null,
+            status is "verified" or VerifiedAssuming && row.Variant == "production" && report is not null &&
+                interfaces is null ? ProvedContract(proof.output, report) : null,
+            status == VerifiedAssuming ? interfaces : null);
     }
 
     /// <summary>
@@ -1430,20 +1433,22 @@ partial class Program
     /// <remarks>
     /// A contract is proved by a row that is `verified`, or already `verified-composed`, and proves the same
     /// contract of the same method, implementation and profile; starting from `verified` rows means a cycle of
-    /// assumptions is never discharged. The caller's theorem and each callee's theorem were checked separately:
-    /// `CIL.Safety.composed` is what makes them one proof, and no kernel term for the linked program is built.
+    /// assumptions is never discharged. A row that `assumesInterfaces` is neither composed nor a provider, since no
+    /// row proves a contract of every implementation of an interface member. The caller's theorem and each callee's
+    /// theorem were checked separately: `CIL.Safety.composed` is what makes them one proof, and no kernel term for the
+    /// linked program is built.
     /// </remarks>
     static GateResult[] Compose(GateResult[] rows)
     {
-        var proved = rows.Where(row => row.status == "verified" && row.proves is not null)
-            .Select(row => row.proves!).ToHashSet();
+        var proved = rows.Where(row => row.status == "verified" && row.proves is not null &&
+                row.assumesInterfaces is null).Select(row => row.proves!).ToHashSet();
         var composed = new HashSet<GateResult>();
         bool changed;
         do
         {
             changed = false;
             foreach (var row in rows.Where(row => row.status == VerifiedAssuming && row.assumes is not null &&
-                !composed.Contains(row) && row.assumes.All(proved.Contains)))
+                row.assumesInterfaces is null && !composed.Contains(row) && row.assumes.All(proved.Contains)))
             {
                 composed.Add(row);
                 if (row.proves is not null) proved.Add(row.proves);
