@@ -787,8 +787,9 @@ throw after its head leaves the raw `throw` as an opcode-tagged hole.
 `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` produces `false` for supported primitive
 integer, Boolean, character, integer-enum and integer-vector types and for reference-free
 aggregate layouts, including padded and closed generic ones, and feeds the same branch analysis.
-A validated byref-like aggregate without reference or byref fields is admitted; classes, arrays,
-spans, byref/pointer arguments and unsupported storage are rejected. What the query does and
+A validated byref-like aggregate without reference, byref or span fields is admitted; classes,
+arrays, spans, structs with span fields, byref/pointer arguments and unsupported storage are
+rejected. What the query does and
 does not establish is in [runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
 
 ## Implementation sources

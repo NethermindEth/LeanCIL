@@ -18,7 +18,8 @@ Hardware getter models read their named flag from the method's profile, includin
 integers, booleans, characters, integer enums and vectors, or a reference-free aggregate admitted
 by the layout validator. Closed generic and padded aggregates use that same validator. A byref-like
 aggregate is admissible when its validated fields contain neither references nor byrefs; spans,
-arrays, classes, open generic arguments and unsupported storage are rejected. The query establishes
+structs with span fields, arrays, classes, open generic arguments and unsupported storage are
+rejected. The query establishes
 neither initialized padding nor memory access, lifetime or escape authority.
 
 The call keeps its member reference. The runtime model checks the open declaration and closed
@@ -687,6 +688,7 @@ A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct
 
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; a generic owner's span elements must be primitive.
 A struct with span fields is used only through its address, since a span has no byte encoding.
+`RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Its local is reached only through `ldloca`, and it is refused as a parameter or return value and as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`.
 `var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
 Allocation renaming keeps both runs' assignment checks equal; it needs the initial memory's frame labels to be issued (`Memory.FrameLabelsBounded`), see [allocation renaming](PROOFS-BINDING.md).

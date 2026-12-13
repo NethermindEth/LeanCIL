@@ -153,16 +153,23 @@ public static class SpanFields
     public static byte FirstByte(byte[] digits) => new State<byte>(digits).First();
 
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
+
+    public static bool HolderReferences() => RuntimeHelpers.IsReferenceOrContainsReferences<SpanHolder>();
 }
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
 Run(["dotnet", "build", Path.Combine(source, "Fixture.csproj"), "-c", "Release"]);
 var assembly = Path.Combine(source, "bin/Fixture.dll");
-var readAfterWrite = Assembly.LoadFile(assembly).GetType("SpanFields", throwOnError: true)!
-    .GetMethod("ReadAfterWrite")!.CreateDelegate<Func<byte[], byte, byte>>();
+var spanFieldsType = Assembly.LoadFile(assembly).GetType("SpanFields", throwOnError: true)!;
+var readAfterWrite = spanFieldsType.GetMethod("ReadAfterWrite")!.CreateDelegate<Func<byte[], byte, byte>>();
 if (readAfterWrite([0, 1, 2], 57) != 57)
 {
     throw new InvalidOperationException("The compiled field reader lost the write through the array alias.");
+}
+// The runtime traces a span field's reference, so the query cannot fold to false for its owner.
+if (!spanFieldsType.GetMethod("HolderReferences")!.CreateDelegate<Func<bool>>()())
+{
+    throw new InvalidOperationException("The runtime no longer reports a span field owner as holding references.");
 }
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
@@ -175,7 +182,8 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
     {
         new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
-        new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" }
+        new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
+        new { signature = "SpanFields::HolderReferences()", profile = "scalar" }
     }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
@@ -185,10 +193,19 @@ var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
 // A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
 JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
     blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 2 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
     spanEntries[0].GetProperty("status").GetString() != "admitted")
 {
     throw new InvalidOperationException("A span field owner built in place must be admitted.");
+}
+
+// The query has no model for a span field owner, so the entry that asks it is blocked.
+var holderQuery = spanBlockers.Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported reference-content query type: SpanHolder");
+if (!spanEntries[3].GetProperty("blockers").EnumerateArray()
+        .Any(id => id.GetString() == holderQuery.GetProperty("id").GetString()))
+{
+    throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
 
 // The admitted owner's home reserves the span field, which its layout row tags by element width.
