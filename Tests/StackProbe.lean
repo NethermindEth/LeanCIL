@@ -32,8 +32,8 @@ theorem probe_entry :
 #print axioms probe_entry
 
 /-- A probe pushes `1` for a sufficient answer and `0` otherwise, and consumes the answer. -/
-theorem probe_answers (body : CIL.Method) (pc : Nat) (frame : Frame) (stack : List Value)
-    (sufficient : Bool) (remaining : List Bool) :
+theorem probe_answers (body : CIL.Method) (pc : Nat) (frame : CIL.Safety.Frame)
+    (stack : List CIL.Safety.Value) (sufficient : Bool) (remaining : List Bool) :
     modelStep (some .stackProbe) body pc frame stack (supplied (sufficient :: remaining)) =
       .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
         (supplied remaining)) := rfl
@@ -41,7 +41,8 @@ theorem probe_answers (body : CIL.Method) (pc : Nat) (frame : Frame) (stack : Li
 #print axioms probe_answers
 
 /-- With no answer supplied, a probe faults rather than inventing one. -/
-theorem probe_unsupplied (body : CIL.Method) (pc : Nat) (frame : Frame) (stack : List Value) :
+theorem probe_unsupplied (body : CIL.Method) (pc : Nat) (frame : CIL.Safety.Frame)
+    (stack : List CIL.Safety.Value) :
     modelStep (some .stackProbe) body pc frame stack (supplied []) =
       .error (.unsupported "Stack probe answer is not supplied") := rfl
 
@@ -49,8 +50,8 @@ theorem probe_unsupplied (body : CIL.Method) (pc : Nat) (frame : Frame) (stack :
 
 /-- A claim that the probe always reports a sufficient stack is false: the supplied answer
     `false` makes it push `0`. -/
-theorem assuming_sufficient_fails (body : CIL.Method) (pc : Nat) (frame : Frame)
-    (stack : List Value) :
+theorem assuming_sufficient_fails (body : CIL.Method) (pc : Nat) (frame : CIL.Safety.Frame)
+    (stack : List CIL.Safety.Value) :
     ¬ ∀ remaining : List Bool, ∀ sufficient : Bool,
       modelStep (some .stackProbe) body pc frame stack (supplied (sufficient :: remaining)) =
         .ok (.next (pc + 1) (.scalar (.i32 1) :: stack) frame (supplied remaining)) := by

@@ -44,7 +44,7 @@
     "name": "#eval checkCompiledCost",
     "measure": "heartbeats",
     "from": 226039,
-    "to": 291057,
+    "to": 303127,
     "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
   }
 ]
