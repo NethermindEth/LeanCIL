@@ -1250,6 +1250,14 @@ errors of the run follow. In a batch, an internal error printed while building o
 proof module fails that request, whether or not the build as a whole succeeded, and one printed while building a module the requests share
 fails each of them. The [failure report](#failure-reports) has kind `internal-error`.
 
+On Windows under load, desktop heap exhaustion or a pending restart can cause a child process
+(`git`, `lake`, `lean` or `leancil-audit`) to exit before initialization with `0xC0000142`
+(`STATUS_DLL_INIT_FAILED`, signed `-1073741502`, or `error: Lean exited with code 3221225794` from
+Lake). LeanCIL retries these exits up to twice with short backoff (removing any partial `git clone`
+target directory before retrying). If the failure persists, the run fails without counting a
+`rejected` gate as rejected, reports kind `process-init-failed`, and surfaces `, kind:
+process-init-failed` in `verify-batch`, `gates`, and `gates --require-results` summaries.
+
 Verification checks a copy of the proof, `Extracted.lean`, the PDB names and, under
 `--proof-root`, the package's sources and its proof module. A location in a copy cites the file it
 was copied from, at the same line and column, and Lake's module names the proof's own module, so
@@ -1324,6 +1332,7 @@ output (for the last request of an output, as with `verified.json`) and as the
 | `unsupported-extraction` | `check` rejected the method in metadata and CIL validation, or Lean rejected the extraction certificate |
 | `stale-input` | The assembly, extraction artifacts or proof inputs changed after extraction or during verification |
 | `internal-error` | Lean, Lake or the audit executable printed an [internal error](#diagnostics), such as a panic in a tactic. The run is rejected whatever its exit code, and the report says nothing about whether the proof holds |
+| `process-init-failed` | A child process exited on Windows with `0xC0000142` (`STATUS_DLL_INIT_FAILED`, `-1073741502` or Lake's `Lean exited with code 3221225794`) after bounded retries; an environment or resource-pressure failure rather than a proof failure |
 | `elaboration-error` | A Lean error other than an unsolved goal or a resource limit |
 | `unsolved-goal` | A Lean `unsolved goals` error, or a `verify --goals` run that stopped at the goals it found open |
 | `resource-limit` | Heartbeats (`(deterministic) timeout`, `(kernel) deterministic timeout`) or recursion depth; `resource` names which |
