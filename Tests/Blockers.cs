@@ -178,7 +178,9 @@ var fieldInstructions = SpanBlocker(digitsField).GetProperty("sites").EnumerateA
     .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
 // The constructor's stfld is admitted; the indexer's receiver address of the field is not.
 if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
-    spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString()!.Contains("stfld")) ||
+    spanBlockers.Any(blocker => blocker.GetProperty("sites").EnumerateArray().Any(site =>
+        site.TryGetProperty("instruction", out var instruction) &&
+        instruction.GetString()?.EndsWith("stfld " + digitsField, StringComparison.Ordinal) == true)) ||
     !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
 {
     throw new InvalidOperationException("The span field address must be identified at its reader.");

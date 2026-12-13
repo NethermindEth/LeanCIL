@@ -3,6 +3,7 @@ import CIL.Safety.StepComposition
 import CIL.Safety.FuelLemmas
 import CIL.Extraction.ReferenceContentModels
 import CIL.Extraction.LayoutUses
+import CIL.Safety.StackAllocation
 
 /-!
 # Span fields of byref-like structs
@@ -217,5 +218,26 @@ theorem data_address_faults (frame : Safety.Frame) (memory : Safety.Memory)
     List.any, Safety.Value.hasUnspecified, Bool.false_or, Bool.false_eq_true, ite_false]
   all_goals rfl
 #print axioms data_address_faults
+
+/-- A callee stores a view of its own `stackalloc` buffer into its caller's span field and
+    returns; the caller's `ldfld` then faults on the expired buffer. -/
+private def callerLoadAfterCalleeReturns : CIL.Safety.ExecutionResult Bool := do
+  let holder : CIL.Method :=
+    { code := [], locals := [.aggregate (List.replicate 16 0)],
+      localKinds := [.aggregate 16], returnsValue := false }
+  let (caller, memory) ←
+    CIL.Safety.enterFrame holder [] { CIL.Safety.Memory.empty with stackLimit := 16 }
+  let some (CIL.Safety.LocalSlot.bytes _ field) := caller.locals[0]? | .error .invalidState
+  let (callee, memory) ←
+    CIL.Safety.enterFrame { code := [], locals := [], returnsValue := false } [] memory
+  let (buffer, callee, memory) ← CIL.Safety.allocateStack memory callee 1 true
+  let (memory, _) ← storeSpanField 0 1 false
+    [.bufferSpan ⟨buffer, 1, 1, false⟩, .reference (.address field)] memory
+  return match loadSpanField 0 1 false [.reference (.address field)]
+      (CIL.Safety.leaveFrame callee memory) with
+    | .error (.memory .expiredLifetime _ _) => true
+    | _ => false
+
+example : callerLoadAfterCalleeReturns = .ok true := rfl
 
 end Tests.SpanFields
