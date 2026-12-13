@@ -1,4 +1,5 @@
 import CIL.Types
+import CIL.ArgumentGuards
 import CIL.IntegerArithmetic
 
 /-!
@@ -127,15 +128,6 @@ def reverseBytes (x : BitVec w) : BitVec w :=
   (List.range (w / 8)).foldl (fun result i =>
     (result <<< 8) ||| ((x >>> (8 * i)) &&& 255)) 0
 
-/-- The integer a `width`-bit operand holds, read as `signed`. A narrow operand is the low
-    `width` bits of its `i32` slot, as at a call boundary; another slot is ill-typed. -/
-def integerOperand (width : Nat) (signed : Bool) : Value → Option Int
-  | .i32 bits => if width == 8 || width == 16 || width == 32 then
-      let low := bits.setWidth width
-      some (if signed then low.toInt else low.toNat) else none
-  | .i64 bits => if width == 64 then some (if signed then bits.toInt else bits.toNat) else none
-  | _ => none
-
 /-- `number` modulo `2 ^ width` in the stack slot of a `width`-bit integer: a narrow result is
     sign- or zero-extended to `i32` as `signed` says. -/
 def wrapInteger (width : Nat) (signed : Bool) (number : Int) : Option Value :=
@@ -179,7 +171,7 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
   | .reverseEndianness 32 _, [.i32 x] => some (.i32 (reverseBytes x))
   | .reverseEndianness 64 _, [.i64 x] => some (.i64 (reverseBytes x))
   | .createTruncating source sourceSigned target targetSigned, [value] =>
-    (integerOperand source sourceSigned value).bind (wrapInteger target targetSigned)
+    (guardOperand source sourceSigned value).bind (wrapInteger target targetSigned)
   -- Narrow helper parameters truncate at the call boundary, even for noncanonical CIL inputs.
   | .isPow2 width signed, [.i32 bits] =>
     if width == 8 || width == 16 then
@@ -209,7 +201,7 @@ def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
 theorem createTruncating_word64 (sourceSigned targetSigned : Bool) (bits : W64) :
     evalScalarIntrinsic (.createTruncating 64 sourceSigned 64 targetSigned) [.i64 bits] =
       some (.i64 bits) := by
-  cases sourceSigned <;> simp [evalScalarIntrinsic, integerOperand, wrapInteger]
+  cases sourceSigned <;> simp [evalScalarIntrinsic, guardOperand, wrapInteger]
 
 #print axioms createTruncating_word64
 
