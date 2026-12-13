@@ -56,11 +56,27 @@
     "reason": "Int128 storage and its object and Unsafe refusals add a check on every runtime-scope atom."
   },
   {
-    "group": "Tests.MetadataBinding",
-    "name": "Tests.MetadataBinding.runtime_primitive_atoms_have_no_storage",
+    "group": "Tests.ResolutionFacts",
+    "name": "resolution_fixture foreign",
     "measure": "heartbeats",
-    "from": 1303516,
-    "to": 1378701,
-    "reason": "A runtime-scope atom is now checked against Int128 before it is refused storage."
+    "from": 1063805,
+    "to": 1403575,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.ExtractionGenerics",
+    "name": "example@2d6e1b0c",
+    "measure": "heartbeats",
+    "from": 490794,
+    "to": 684125,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "example@18b7862f",
+    "measure": "heartbeats",
+    "from": 729010,
+    "to": 898851,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
   }
 ]
