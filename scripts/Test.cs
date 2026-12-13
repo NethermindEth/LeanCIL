@@ -216,7 +216,7 @@ Run(["lake", "build", "Tests.Semantics", "Tests.Automation", "Tests.MethodBindin
     "Tests.ConstructContract", "Tests.OutcomeContract",
     "Tests.RuntimeExceptions", "Tests.Imports", "Tests.LoopOutcome", "Tests.ConfinedFootprints",
     "Tests.LocalSnapshots", "Tests.LocalSnapshotSteps", "Tests.AggregateFields", "Tests.LoopFrames",
-    "Tests.WeakestPrecondition", "Tests.LocalCalls", "Tests.CallingFields", "Tests.OperationFacts",
+    "Tests.RunCut", "Tests.WeakestPrecondition", "Tests.LocalCalls", "Tests.CallingFields", "Tests.OperationFacts",
     "Tests.VectorLocalCalls", "Tests.SimdCarryCalls", "Tests.OperationFactAdapters",
     "Tests.AggregateMemorySteps",
     "Tests.LoopDiagnostics", "Tests.ContractConsequence", "Tests.InvocationCertificates",
@@ -237,8 +237,8 @@ Run(["lake", "build", "Tests.Semantics", "Tests.Automation", "Tests.MethodBindin
     verification.CheckoutPackage(), streamOutput: true, progress: "Building semantics and automation tests");
 Passed("library, semantic, method-body binding, embedding, shared equation, method identity, structural label, "
     + "debug name, method contract, constructor contract, outcome contract, contract import, loop outcome, footprint, "
-    + "local snapshot, struct field view, loop frame, contract consequence, invocation certificate, call transport, "
-    + "buffer contents, linking, "
+    + "local snapshot, struct field view, loop frame, run cut, contract consequence, invocation certificate, "
+    + "call transport, buffer contents, linking, "
     + "store fact, profile contract, instruction equation, code placement, SIMD lane, typed identity, method body "
     + "decoding, declared narrowing, value opcode decoding, decoded method, decoded summary, decoded segment, "
     + "loop summary, span home, "

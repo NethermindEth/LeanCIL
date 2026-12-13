@@ -83,8 +83,10 @@ theorem broken_invariant_left_open {program : CIL.Program} {method : Nat}
 
 #print axioms broken_invariant_left_open
 
-/-- The arm that pushes `3` meets `onlyThree`. -/
-example {program : CIL.Program} {method : Nat}
+/-- The arm that pushes `3` meets `onlyThree`. The walk stops at the cut: `⟨rfl, rfl⟩` proves
+    its invariant, not the disjunction the return would leave, so this is the positive control
+    for `broken_invariant_left_open`. -/
+theorem three_meets_cut {program : CIL.Program} {method : Nat}
     (found : program[method]? = some selectBody) (flag : CIL.W32) (memory : Memory)
     (frame : Frame) :
     ∃ fuel result returned,
@@ -92,6 +94,8 @@ example {program : CIL.Program} {method : Nat}
         selected frame memory result returned := by
   cil_contract_steps [found] until (onlyThree found flag memory frame)
   exact ⟨rfl, rfl⟩
+
+#print axioms three_meets_cut
 
 /-- The join as a `WP` goal, from `2` on the stack. -/
 example {program : CIL.Program} {method : Nat} (found : program[method]? = some selectBody)
