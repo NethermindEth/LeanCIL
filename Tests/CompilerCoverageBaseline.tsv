@@ -288,6 +288,9 @@ Examples:System.Int32 Examples.Bits::ReverseI32(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::Trailing32(System.UInt32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::Trailing64(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::TrailingNative(System.UIntPtr)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.Bits::TrailingSigned32(System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.Bits::TrailingSigned64(System.Int64)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.Bits::TrailingSignedNative(System.IntPtr)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Bits::WrongLog64(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Capabilities::ArmCount(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.Capabilities::Endian()	A	A	A	A	A	A	A	A
