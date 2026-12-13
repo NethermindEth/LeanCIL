@@ -54,5 +54,29 @@
     "from": 768030,
     "to": 962035,
     "reason": "Every decoded method now checks its struct-field list against the checked layouts and its metadata."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 209787,
+    "to": 283040,
+    "reason": "A timing check: its loop runs until a wall-clock threshold, so its heartbeats follow the runner's speed, not the proof."
   }
 ]
