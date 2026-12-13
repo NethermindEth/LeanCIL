@@ -24,11 +24,6 @@ private def querySignature (method : MethodRef) : Bool :=
   !method.hasThis && method.genericArity == 1 && method.methodArguments.length == 1 &&
     method.signature 0x10 == queryDeclaration
 
-/-- Whether the struct declares a span field. Layout validation refuses a struct nested in
-    another one when it holds a span field, so the struct's own fields decide. -/
-private def holdsSpans (layout : RawLayout) : Bool :=
-  layout.fields.any (·.type matches .span ..)
-
 /-- Field storage binds a primitive, enum or aggregate. Vectors must have integer lanes. A struct
     holding a span field holds a managed reference, so .NET answers `true` and no constant here
     applies. -/
@@ -36,7 +31,7 @@ private def queryValue (layoutAt : Nat → Option RawLayout) (method : MethodRef
     Option W32 := do
   let [element] := method.methodArguments | none
   let referenceFree : Bool := match typeStorageAt layoutAt element with
-    | some (.field (.aggregate index)) => (layoutAt index).any (!holdsSpans ·)
+    | some (.field (.aggregate index)) => (layoutAt index).any (!·.holdsSpans)
     | some (.field _) => true
     | _ => (integerVectorWidth element).isSome
   guard referenceFree

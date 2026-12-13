@@ -200,6 +200,11 @@ structure RawLayout where
   genericArguments : Option LayoutArguments := none
   deriving DecidableEq, Repr
 
+/-- Whether the struct declares a span field. Layout validation refuses a struct nested in
+    another one when it holds a span field, so the struct's own fields decide. -/
+def RawLayout.holdsSpans (layout : RawLayout) : Bool :=
+  layout.fields.any (·.type matches .span ..)
+
 /-- The declarations and closed arguments in program layout order. -/
 def layoutDeclarations (rows : List RawLayout) : Array LayoutIdentity :=
   (rows.map fun row => ⟨row.identity, row.declaration, row.genericArguments⟩).toArray
