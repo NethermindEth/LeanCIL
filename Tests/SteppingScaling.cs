@@ -482,7 +482,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (left right : CIL.W64) :
                 WP (Execution (fun fuel => invoke [body] fuel 0
                   [.scalar (.i64 left), .scalar (.i64 right)] memory))
-                  (fun (final, values) => final = memory.enterActivation /\ values = [.scalar (.i64 ({{runningSum}}))]) := by
+                  (fun (final, values) => final = memory.enterActivation /\
+                    values = [.scalar (.i64 ({{runningSum}}))]) := by
             {{hypothesisLines}}
               {{(setup ? "sorry" : "cil_contract_steps []\n  exact And.intro rfl rfl")}}
             """,
@@ -571,7 +572,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (left right : CIL.W64) :
                 invoke [body] {{operations.Length + 1}} 0
                   [.scalar (.i64 left), .scalar (.i64 right)] memory =
-                  .ok (memory.enterActivation, [.scalar (.i64 (left{{string.Concat(Enumerable.Repeat(" + right", cycles))}}))]) := by
+                  .ok (memory.enterActivation,
+                    [.scalar (.i64 (left{{string.Concat(Enumerable.Repeat(" + right", cycles))}}))]) := by
               cil_checked_steps
             """,
         "contract" => $$"""
@@ -617,7 +619,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (left right : CIL.W64) :
                 invoke [body] {{operations.Length + 1}} 0
                   [.scalar (.i64 left), .scalar (.i64 right)] memory =
-                  .ok (memory.enterActivation, [.scalar (.i64 (left{{string.Concat(Enumerable.Repeat(" + right", cycles))}}))]) := by
+                  .ok (memory.enterActivation,
+                    [.scalar (.i64 (left{{string.Concat(Enumerable.Repeat(" + right", cycles))}}))]) := by
               cil_checked_steps [List.length_append]
             """,
         "depth" => $$"""
@@ -643,7 +646,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         "statics" => $$"""
             /-- Every static load reads the descriptor its pc's site binds and leaves memory unchanged. -/
             theorem checked (memory : Memory) :
-                invoke [body] {{operations.Length + 1}} 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by
+                invoke [body] {{operations.Length + 1}} 0 [] memory =
+                  .ok (memory.enterActivation, [.scalar (.i32 7)]) := by
               cil_checked_steps
               rfl
             """,
@@ -658,7 +662,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             /-- Every `newarr` resolves its class element and allocates by one fact that keeps the memory. -/
             theorem checked (memory : Memory) (array : Reference)
                 (allocated : newReferenceArray memory ({{NodeType}}) (.i32 2) = .ok (array, memory)) :
-                invoke [body] {{operations.Length + 1}} 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
+                invoke [body] {{operations.Length + 1}} 0 [] memory =
+                  .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
               cil_checked_steps [allocated]
             """,
         "constructions" => $$"""
@@ -667,7 +672,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
                 (allocated : allocateObject memory ⟨{{NodeType}}, []⟩ 8 = .ok (object, memory))
                 (formed : formObject memory (.address object) = .ok (.object (.address object))) :
                 invoke [body, constructor] {{operations.Length + 3}} 0 [] memory =
-                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}}, [.scalar (.i32 0)]) := by
+                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}},
+                    [.scalar (.i32 0)]) := by
               cil_checked_steps [allocated, formed]
             """,
         "objects" => $$"""
@@ -718,7 +724,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             theorem checked (memory : Memory) (object : Reference)
                 (formed : formObject memory (.address object) = .ok (.object (.address object))) :
                 invoke [body, instanceMethod] {{operations.Length + 3}} 0 [.object (.address object)] memory =
-                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}}, [.scalar (.i32 0)]) := by
+                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}},
+                    [.scalar (.i32 0)]) := by
               cil_checked_steps [formed]
             """,
         "virtual" => $$"""
@@ -728,7 +735,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
                 (typed : runtimeTypeOf memory object =
                   .ok { identity := {{VirtualClass(requested - 1)}}, bases := [] }) :
                 invoke [body, instanceMethod] {{operations.Length + 3}} 0 [.object (.address object)] memory =
-                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}}, [.scalar (.i32 0)]) := by
+                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}},
+                    [.scalar (.i32 0)]) := by
               cil_checked_steps [formed, typed]
             """,
         "elements" => $$"""
@@ -830,7 +838,8 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
             /-- Each call enters the callee, which returns its argument, so the value passes through. -/
             theorem checked (memory : Memory) (left : CIL.W64) :
                 invoke [body, callee] {{operations.Length + 3}} 0 [.scalar (.i64 left)] memory =
-                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}}, [.scalar (.i64 left)]) := by
+                  .ok (memory{{string.Concat(Enumerable.Repeat(".enterActivation", cycles + 1))}},
+                    [.scalar (.i64 left)]) := by
               cil_checked_steps
             """,
         "locals" => $$"""

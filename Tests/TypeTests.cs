@@ -132,7 +132,8 @@ void QueueRuntime(string name, string folder)
     var comparisonPath = name == "Other" ? """
         apply (firstComparison args frame [] parent.enterActivation 57).trans
         apply (run_next (fuel := 56) Extracted.program_method1 Extracted.method1_instruction5
-          (show step _ _ 5 args frame [.scalar (.i32 0)] parent.enterActivation = .ok (.next 10 [] frame parent.enterActivation) from rfl)).trans
+          (show step _ _ 5 args frame [.scalar (.i32 0)] parent.enterActivation =
+            .ok (.next 10 [] frame parent.enterActivation) from rfl)).trans
         exact (secondComparison args frame [] parent.enterActivation 51).trans (by rfl)
         """ : "exact (firstComparison args frame [] parent.enterActivation 57).trans (by rfl)";
     var general = name == "ReferenceCases" ? """
@@ -155,7 +156,8 @@ void QueueRuntime(string name, string folder)
             apply invoke_of_run (frame := frame) (entered := parent.enterActivation) Extracted.program_method1 rfl rfl
             {{comparisonPath.Replace("\n", "\n    ")}}
           have returned : invoke Extracted.program 64 0 args initial = .ok (parent.enterActivation, result) := by
-            apply invoke_of_run (frame := ⟨initial.nextIdentity, [], [], 0, []⟩) (entered := parent) Extracted.program_method0 rfl rfl
+            apply invoke_of_run (frame := ⟨initial.nextIdentity, [], [], 0, []⟩) (entered := parent)
+              Extracted.program_method0 rfl rfl
             apply Eq.trans (run_next (fuel := 63) Extracted.program_method0 Extracted.method0_instruction0
               (show step _ _ 0 args _ [] parent = .ok (.next 1 args _ parent) from rfl))
             exact run_call_of_invoke (fuel := 62) (rest := []) Extracted.program_method0

@@ -377,7 +377,8 @@ foreach (var (name, width, zero, highBit) in new (string, int, object, object)[]
             (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
           rw [run_next (fuel := 2) (op := .ldarg 1) (target := 2) (values := [rightValue, leftValue])
             (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
-          have call := step_call_intrinsic Extracted.method0 2 args frame memory.enterActivation (stack := [rightValue, leftValue])
+          have call := step_call_intrinsic Extracted.method0 2 args frame memory.enterActivation
+            (stack := [rightValue, leftValue])
             (prefixes := {}) rfl Extracted.method0_model2 rfl
           rw [run_next (fuel := 1) (target := 3) (values := [result]) (nextFrame := frame)
             (updated := memory.enterActivation) Extracted.program_method0 rfl (call.trans (by rfl))]

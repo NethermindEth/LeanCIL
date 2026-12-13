@@ -476,7 +476,8 @@ if (Selected("Countdown"))
         $"""
         def Postcondition (_ : ArrayView) (values1Elements : List {word}) (index : W32)
             (initial final : Memory) (result : {word}) : Prop :=
-          final = initial.enterActivation{(callsHelper ? ".enterActivation" : "")} ∧ values1Elements[index.toNat]? = some result
+          final = initial.enterActivation{(callsHelper ? ".enterActivation" : "")} ∧
+            values1Elements[index.toNat]? = some result
         """),
     ("      sorry -- Postcondition of `values1Elements[index.toNat]`", "      simp [Postcondition]"),
     ("    sorry -- Precondition excludes an index outside `values1`", "    exact values1Bound assumed")];
@@ -560,7 +561,8 @@ const string storedHole = "sorry -- Postcondition of the returned value, with `h
 // signed word, which each side of its test then proves, and its caller proves `pre` at the call.
 (string Hole, string Filled)[] SaturateStub(params int[] lines) => [
     ("  pre := fun (value, limit) memory => sorry", "  pre := fun (value, limit) memory => True"),
-    ("final = initial.enterActivation ∧ sorry", "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt"),
+    ("final = initial.enterActivation ∧ sorry",
+        "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt"),
     ("""
           -- what `saturateContract.post` states of the returned value where `value.toInt <
           -- limit.toInt`, from `permitted`, its `pre`
@@ -1982,7 +1984,8 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "    : Prop := sorry",
             "def Postcondition (samples : Reference) (initial final : Memory) (result : ArrayView) : Prop :=\n" +
             "  result.reference = Samples.Values.of initial samples ∧ final = initial.enterActivation"),
-        ("sorry -- Postcondition of the returned value", "exact ⟨samplesValuesHeld.symm.trans samplesValuesEntered.2, rfl⟩")]),
+        ("sorry -- Postcondition of the returned value",
+            "exact ⟨samplesValuesHeld.symm.trans samplesValuesEntered.2, rfl⟩")]),
     // The target's field holds what the source's held, whose length is read after the store.
     ("SampleShare", [
         ("def Precondition (source target1 : Reference) (initial : Memory) : Prop := sorry",
@@ -2167,7 +2170,8 @@ if (Selected("ReceiverArraySum"))
 // follow from fails at the caller.
 foreach (var (helper, label, stated, wrong) in new[]
 {
-    ("HelperResult", "a post its helper does not meet", "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt",
+    ("HelperResult", "a post its helper does not meet",
+        "final = initial.enterActivation ∧ result.toInt = min value.toInt limit.toInt",
         "final = initial.enterActivation ∧ result.toInt = max value.toInt limit.toInt"),
     ("HelperResult", "a postcondition its helper's post does not give", $"  result.toInt = {smallerLevel}",
         "  result = Gauge.Level.of initial gauge"),

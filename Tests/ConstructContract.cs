@@ -145,7 +145,8 @@ theorem word_holds : wordContract.Holds Extracted.program word := by
     fun written inside => Confined.write_within written ⟨_, List.mem_singleton_self _, rfl, by simp, by simp; omega⟩
   cil_contract_steps [checkedValue, numericValue, formValue, checkedAt, instruction, memoryInstruction,
     f0, f1, f2, f3, a1, a2, a3, a4, w1, w2, w3, w4', Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
-  refine ⟨(Confined.enterActivation _ m).trans ((covered w1 (by simp [length])).trans ((covered w2 (by simp [length])).trans
+  refine ⟨(Confined.enterActivation _ m).trans ((covered w1 (by simp [length])).trans
+    ((covered w2 (by simp [length])).trans
     ((covered w3 (by simp [length])).trans (covered (start := 0) w4 (by simp [length]))))), (), rfl, ?_⟩
   simpa [wordBytes, List.append_assoc] using readback
 

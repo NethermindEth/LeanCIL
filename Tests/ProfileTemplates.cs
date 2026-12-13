@@ -147,7 +147,8 @@ open CIL
 /-- The extracted helper returns the value selected by its actual feature profile. -/
 theorem selected_result (memory : Safety.Memory) (left right : W32) :
     Safety.invoke Extracted.program 30 {{entry}} [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory.enterActivation{{(avx ? ".enterActivation" : "")}}, [.scalar (.i32 {{(index == 1 ? "right" : "left")}})]) :=
+      .ok (memory.enterActivation{{(avx ? ".enterActivation" : "")}},
+        [.scalar (.i32 {{(index == 1 ? "right" : "left")}})]) :=
   TemplateProof.choose_returns Extracted.program {{entry}} {{callee}} Extracted.profile Extracted.environment
     {{(sse ? "true" : "false")}} {{(avx ? "true" : "false")}} rfl rfl (by decide)
     TemplateBindings.method{{entry}}_template {{helper}} memory left right

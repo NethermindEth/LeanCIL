@@ -172,7 +172,8 @@ theorem correctness : PublishedTable.read.Holds Extracted.program 0 := by
   have enteredWorld := memory.enterActivation_setup.staticWorld _ formed world
   have transparent : descriptor.opaqueValue = false := by decide +kernel
   obtain ⟨result, reference, resolved, _, valid⟩ := staticReference_valid_result descriptor
-    [descriptor] memory.enterActivation enteredFormed enteredWorld (by simp) (fun flagged => nomatch transparent.symm.trans flagged)
+    [descriptor] memory.enterActivation enteredFormed enteredWorld (by simp)
+    (fun flagged => nomatch transparent.symm.trans flagged)
   have contents : descriptor.bytes = numberBytes (17#64).toNat 8 := by decide +kernel
   have loaded : read result reference 8 1 = .ok (numberBytes (17#64).toNat 8) := by
     obtain ⟨bytes, actual, fixed⟩ := valid.2.choose_spec.2.2.2.2.2
@@ -207,7 +208,8 @@ theorem correctness : PublishedTable.read.Holds Extracted.program 0 := by
   apply WP.step (by rfl) (by rfl) (first _)
   apply WP.step (by rfl) (by rfl) second
   apply WP.returned (by rfl) (by rfl) returned (by rfl)
-  exact ⟨(Confined.enterActivation _ memory).trans (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
+  exact ⟨(Confined.enterActivation _ memory).trans
+      (Confined.ofMemoryBelow (staticReference_preserves_memory_below _ _ _ _ resolved)
       (Nat.le_refl _) (staticReference_extends_allocations _ _ _ _ resolved).next),
     17, rfl, rfl, staticReference_preserves_wellFormed _ _ _ _ enteredFormed resolved, preserved⟩
 end LibraryProof
