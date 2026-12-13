@@ -135,6 +135,18 @@ public ref struct SpanHolder
     public System.ReadOnlySpan<int> Digits;
 }
 
+public enum Shade : byte { Light, Dark }
+
+public ref struct ShadeHolder
+{
+    public System.Span<Shade> Shades;
+}
+
+public ref struct PointHolder
+{
+    public System.Span<Point> Points;
+}
+
 public struct Raw16
 {
     public long Low;
@@ -161,6 +173,10 @@ public static class SpanFields
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
 
     public static bool HolderReferences() => RuntimeHelpers.IsReferenceOrContainsReferences<SpanHolder>();
+
+    public static int ShadeCount(ref ShadeHolder holder) => holder.Shades.Length;
+
+    public static int PointCount(ref PointHolder holder) => holder.Points.Length;
 
     public static Raw16 Forge(byte[] bytes) =>
         Unsafe.BitCast<SpanHolder, Raw16>(Unsafe.ReadUnaligned<SpanHolder>(ref bytes[0]));
@@ -199,6 +215,8 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
         new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
         new { signature = "SpanFields::HolderReferences()", profile = "scalar" },
+        new { signature = "SpanFields::ShadeCount(ShadeHolder&)", profile = "scalar" },
+        new { signature = "SpanFields::PointCount(PointHolder&)", profile = "scalar" },
         new { signature = "SpanFields::Forge(System.Byte[])", profile = "scalar" },
         new { signature = "SpanFields::Disguise(System.Byte[],Raw16)", profile = "scalar" },
         new { signature = "SpanFields::ReadAt(System.IntPtr)", profile = "scalar" }
@@ -222,10 +240,19 @@ if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetPrope
 {
     throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 6 ||
-    spanEntries[0].GetProperty("status").GetString() != "admitted")
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 7 ||
+    spanEntries[0].GetProperty("status").GetString() != "admitted" ||
+    spanEntries[4].GetProperty("status").GetString() != "admitted")
 {
     throw new InvalidOperationException("A span field owner built in place must be admitted.");
+}
+// Lean gives a span of structs no field type, so admission refuses the field instead of every access to it.
+var pointField = spanBlockers.FirstOrDefault(blocker => blocker.GetProperty("construct").GetString() ==
+    "Unsupported span field: System.Span`1<Point> PointHolder::Points");
+if (pointField.ValueKind == JsonValueKind.Undefined || !spanEntries[5].GetProperty("blockers").EnumerateArray()
+        .Any(id => id.GetString() == pointField.GetProperty("id").GetString()))
+{
+    throw new InvalidOperationException("A span field over a struct element must be refused at admission.");
 }
 
 // The admitted owner's home reserves the span field, which its layout row tags by element width.
@@ -237,6 +264,16 @@ if (!spanLean.Contains("#[⟨layout0, 8, [⟨0, 1, false⟩]⟩]", StringCompari
     !spanLean.Contains("{ type := (.span 1 false), offset := none }", StringComparison.Ordinal))
 {
     throw new InvalidOperationException("The span field must be a reserved slot of its owner's home.");
+}
+
+// An enum span field's address is the by-reference enum span kind that get_Length takes as receiver.
+var shadeExtraction = Path.Combine(directory, "span-field-enum");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::ShadeCount(ShadeHolder&)", shadeExtraction]);
+var shadeStates = File.ReadAllLines(Path.Combine(shadeExtraction, "Extracted.lean"))
+    .Single(line => line.StartsWith("def method0ScalarStates", StringComparison.Ordinal));
+if (!shadeStates.Contains("name := name!\"Shade\" } .unsigned8) true true]", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("An enum span field's address must carry its span's kind: " + shadeStates);
 }
 
 // Returning the field through a ref local emits ldflda followed by ldobj of the same span type.

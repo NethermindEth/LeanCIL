@@ -692,7 +692,8 @@ The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed
 `ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
 `storeSpanField_load` proves that loading a field after a successful assignment returns the assigned view, length included.
 
-The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; a generic owner's span elements must be primitive.
+The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
+Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
 A struct with span fields is used only through its address, since a span has no byte encoding.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
 Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.

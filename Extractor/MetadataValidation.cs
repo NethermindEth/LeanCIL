@@ -429,8 +429,10 @@ internal static class MetadataValidation
     {
         RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
         // A generic owner's layout row is checked against its open field types, which name primitive elements only.
+        // Lean gives a span of structs no field type, so every access to such a field would fail its layout check.
         var element = ((GenericInstanceType)fieldType).GenericArguments[0];
         if (owner.Resolve().IsExplicitLayout || Spans.Width(fieldType, architecture) is not int width ||
+            IsAggregate(element, module) ||
             owner is GenericInstanceType && element.MetadataType is not (MetadataType.Boolean or MetadataType.Char or
                 MetadataType.SByte or MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or
                 MetadataType.Int32 or MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64 or
