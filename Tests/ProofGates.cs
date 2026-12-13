@@ -15,6 +15,7 @@ extern alias IdentityExtractor;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -776,25 +777,33 @@ File.WriteAllText(importSidecar, importContract.ToJsonString());
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(package, "ImportCaller.lean"));
 var importManifest = Path.Combine(directory, "imports.json");
 var importResults = Path.Combine(directory, "imports-results.json");
-void ImportManifest(string implementationSha256) => File.WriteAllText(importManifest, JsonSerializer.Serialize(new
+// The adjacent gate names a copy of the sidecar beside the library and resolves the library from it implicitly.
+void ImportManifest(string implementationSha256, bool adjacentGate = false)
 {
-    schema = 1, proofRoot = "Package", outputRoot = "ImportOutputs",
-    gates = new object[] { new
+    var pins = new
     {
-        name = "import-caller", assembly = "Imports/App/bin/ImportFixture.App.dll",
-        method = "ImportFixture.Application::Entry(ulong)", profiles = scalar, proof = "ImportCaller.lean",
-        theorem = "ExampleProof.correctness", imports = new[] { "Imports/ImportFixture.Lib.leancil.contracts" },
-        importImplementations = new Dictionary<string, string>
-        {
-            ["ImportFixture.Lib"] = "Imports/Lib/bin/ImportFixture.Lib.dll"
-        },
         importSha256 = new Dictionary<string, string> { ["ImportFixture.Lib"] = implementationSha256 },
         importInterfaceSha256 = new Dictionary<string, string>
         {
             ["ImportFixture.Lib"] = importContract["interfaceDigest"]!.GetValue<string>()
         }
-    } }
-}));
+    };
+    object Gate(string name, string sidecar, Dictionary<string, string>? implementations) => new
+    {
+        name, assembly = "Imports/App/bin/ImportFixture.App.dll",
+        method = "ImportFixture.Application::Entry(ulong)", profiles = scalar, proof = "ImportCaller.lean",
+        theorem = "ExampleProof.correctness", imports = new[] { sidecar },
+        importImplementations = implementations, pins.importSha256, pins.importInterfaceSha256
+    };
+    object[] gates = [Gate("import-caller", "Imports/ImportFixture.Lib.leancil.contracts",
+        new() { ["ImportFixture.Lib"] = "Imports/Lib/bin/ImportFixture.Lib.dll" })];
+    if (adjacentGate)
+        gates = [.. gates, Gate("import-adjacent", "Imports/Lib/bin/ImportFixture.Lib.leancil.contracts", null)];
+    File.WriteAllText(importManifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "ImportOutputs", gates
+    }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
+}
 ImportManifest(Sha(importLibrary));
 var importRun = Execute([.. cli, "gates", importManifest, "--results", importResults]);
 Expect(importRun.Code == 0, "A gate with contract imports failed:\n" + importRun.Output);
@@ -810,6 +819,14 @@ var importPlan = Execute([.. cli, "gates", importManifest, "--plan", "1", "--cha
 Expect(importPlan.Code == 0 && JsonDocument.Parse(importPlan.Stdout).RootElement.GetProperty("selected")
         .EnumerateArray().Select(id => id.GetString()).SequenceEqual(["import-caller/scalar/production"]),
     "A changed sidecar did not select the gate that imports it:\n" + importPlan.Output);
+File.Copy(importSidecar, Path.Combine(importRoot, "Lib", "bin", Path.GetFileName(importSidecar)));
+ImportManifest(Sha(importLibrary), adjacentGate: true);
+var libraryPlan = Execute([.. cli, "gates", importManifest, "--plan", "1", "--changed", importLibrary,
+    "--format", "json"]);
+Expect(libraryPlan.Code == 0 && JsonDocument.Parse(libraryPlan.Stdout).RootElement.GetProperty("selected")
+        .EnumerateArray().Select(id => id.GetString())
+        .SequenceEqual(["import-caller/scalar/production", "import-adjacent/scalar/production"]),
+    "A changed library did not select a gate that resolves it beside its sidecar:\n" + libraryPlan.Output);
 ImportManifest(new string('0', 64));
 var mispinned = Execute([.. cli, "gates", importManifest, "--results", importResults]);
 var mispinnedRow = Row(JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
