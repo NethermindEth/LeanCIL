@@ -58,8 +58,8 @@ File.WriteAllText(proof, $$"""
     open CIL CIL.Vector
     /-- The host CPU's ZIP1, ZIP2 and Vector64 halves on {{Cases}} seeded random vectors. -/
     theorem hostAdvSimd :
-        {{string.Join(" ∧\n    ", claims)}} := by
-      decide +kernel
+        {{string.Join(" ∧\n    ", claims)}} :=
+      ⟨{{string.Join(", ", claims.Select(_ => "by decide +kernel"))}}⟩
     #print axioms hostAdvSimd
 
     """);
