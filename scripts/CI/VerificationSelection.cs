@@ -168,7 +168,7 @@ internal static class VerificationSelection
             "Tests/AllocationImports.cs", "Tests/JointReplay.cs", "Tests/BuildReuse.cs",
             "Tests/EnvironmentLimit.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs",
             "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs",
-            "Tests/StaticValueIndexes.cs", "Tests/DecodedOpcodes.cs",
+            "Tests/StaticValueIndexes.cs", "Tests/AddressOnlyLocalScaling.cs", "Tests/DecodedOpcodes.cs",
             "Tests/RuntimeExceptions.lean", "Tests/ProfileContract.lean",
             "Tests/InstructionEquations.lean", "Tests/CodeAt.lean", "Tests/SimdLanes.lean",
             "Tests/SegmentContract.lean",

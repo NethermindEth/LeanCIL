@@ -533,22 +533,33 @@ internal static class MetadataValidation
 
     // An imported local is sized storage whose address is passed on; copying it by value would
     // move external bytes through this assembly's evaluation stack.
-    static void ImportedLocal(MethodDefinition method, VariableDefinition local) =>
-        AddressedLocal(method, local, "Imported aggregate locals are admitted only by address: ");
+    static void ImportedLocal(VariableDefinition local, HashSet<VariableDefinition> copied) =>
+        AddressedLocal(local, copied, "Imported aggregate locals are admitted only by address: ");
 
     // A local whose value cannot be copied may only have its address taken.
-    static void AddressedLocal(MethodDefinition method, VariableDefinition local,
+    static void AddressedLocal(VariableDefinition local, HashSet<VariableDefinition> copied,
         string refusal = "Structs with span fields are admitted only by address: ")
     {
+        if (copied.Contains(local)) throw new InvalidDataException(refusal + local.VariableType.FullName);
+    }
+
+    // One pass over the body finds every local loaded or stored by value, so admitting the locals that may
+    // only be addressed stays linear in the method's size.
+    static HashSet<VariableDefinition> CopiedLocals(MethodDefinition method)
+    {
+        var variables = method.Body.Variables;
+        VariableDefinition? Numbered(int index) => index < variables.Count ? variables[index] : null;
+        HashSet<VariableDefinition> copied = [];
         foreach (Instruction instruction in method.Body.Instructions)
-            if (instruction.Operand == local ? instruction.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) :
-                instruction.OpCode.Code switch
+            if (instruction.OpCode.Code switch
                 {
-                    Code.Ldloc_0 or Code.Stloc_0 => local.Index == 0, Code.Ldloc_1 or Code.Stloc_1 => local.Index == 1,
-                    Code.Ldloc_2 or Code.Stloc_2 => local.Index == 2, Code.Ldloc_3 or Code.Stloc_3 => local.Index == 3,
-                    _ => false
-                })
-                throw new InvalidDataException(refusal + local.VariableType.FullName);
+                    Code.Ldloca or Code.Ldloca_S => null,
+                    Code.Ldloc_0 or Code.Stloc_0 => Numbered(0), Code.Ldloc_1 or Code.Stloc_1 => Numbered(1),
+                    Code.Ldloc_2 or Code.Stloc_2 => Numbered(2), Code.Ldloc_3 or Code.Stloc_3 => Numbered(3),
+                    _ => instruction.Operand as VariableDefinition
+                } is { } local)
+                copied.Add(local);
+        return copied;
     }
 
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
@@ -752,12 +763,15 @@ internal static class MetadataValidation
                         Type(type, module, architecture: profile.Architecture, strings: true);
                     ByValue(type, module, profile.Architecture);
                 }, named: true);
+            HashSet<VariableDefinition>? copiedLocals = null;
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
-                    if (imports?.ValidateLocal(local.VariableType, profile) == true) ImportedLocal(method, local);
+                    if (imports?.ValidateLocal(local.VariableType, profile) == true)
+                        ImportedLocal(local, copiedLocals ??= CopiedLocals(method));
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
-                    if (HoldsSpans(local.VariableType, module, profile.Architecture)) AddressedLocal(method, local);
+                    if (HoldsSpans(local.VariableType, module, profile.Architecture))
+                        AddressedLocal(local, copiedLocals ??= CopiedLocals(method));
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.
             var constructorSites = ManagedConstructorPackage.Sites(method, profile);
