@@ -1063,7 +1063,8 @@ equation for its `ldstr` site. The same proof then applies when the assembly cha
 [GuardIndex](../Examples/Proofs/GuardIndex.lean)).
 
 `CompareTo` on a primitive integer steps through `primitiveCompareValue`
-(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`). Unfold it with the `loadValue`
+(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`, and their `readOnly` siblings
+for an `in` receiver). Unfold it with the `loadValue`
 fact for the receiver's reference, `CIL.guardOperand` and `CIL.compareToResult`.
 
 A method that constructs an instance steps its `newobj` with `allocateObject_ok`, given
