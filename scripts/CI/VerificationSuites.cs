@@ -118,7 +118,7 @@ internal static class VerificationSuites
         new("conversions", "Tests/CheckedConversions.cs",
             "checked integer conversions runtime comparisons and proofs"),
         new("layout", "Tests/SequentialLayout.cs",
-            "sequential struct layout, runtime offsets and metadata validation"),
+            "sequential struct layout, span fields of byref-like structs, runtime offsets and metadata validation"),
         new("bits", "Tests/RuntimeBits.cs",
             "portable bit operations, endian reversal and runtime signature validation"),
         new("copy", "Tests/TypedCopy.cs", "typed copies, aliases, byte snapshots and rejection proofs"),

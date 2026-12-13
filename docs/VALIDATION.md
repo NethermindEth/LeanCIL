@@ -110,7 +110,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `division` | integer division and remainder runtime comparisons and proofs |
 | `checked` | checked integer arithmetic runtime comparisons and proofs |
 | `conversions` | checked integer conversions runtime comparisons and proofs |
-| `layout` | sequential struct layout, runtime offsets and metadata validation |
+| `layout` | sequential struct layout, span fields of byref-like structs, runtime offsets and metadata validation |
 | `bits` | portable bit operations, endian reversal and runtime signature validation |
 | `copy` | typed copies, aliases, byte snapshots and rejection proofs |
 | `arguments` | argument assignment, addressing, aliases and lifetime proofs |

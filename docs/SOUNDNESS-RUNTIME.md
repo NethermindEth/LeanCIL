@@ -678,7 +678,7 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 A byref-like struct may declare `Span<T>` and `ReadOnlySpan<T>` fields, and its local is a `.structWithSpans` home.
 Each span field reserves 16 bytes of the home at the offset sequential layout gives it: the field's slot holds the view's backing reference and its last bytes hold the length.
-CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's.
+CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's; the `layout` suite compares the extracted offsets, size and span slots of such structs, unpacked and under `Pack` 1 and 4, with the runtime's on x64.
 Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
 `stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame's label is at most the label of the frame that owns the struct home, so the buffer's frame is the home's own or one that outlives it.
 A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
