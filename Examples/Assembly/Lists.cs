@@ -49,6 +49,37 @@ public static class Lists
         return (int)(longs[0] >> 1) + chars[0] + (flags[0] ? 1000 : 0);
     }
 
+    public static int SignedElements(int value)
+    {
+        var bytes = new List<sbyte>();
+        bytes.Add((sbyte)value);
+        var shorts = new List<short>();
+        shorts.Add((short)value);
+        return bytes[0] + shorts[0] * 1000;
+    }
+
+    public static int NativeElements(int value)
+    {
+        var signed = new List<nint>();
+        signed.Add(value);
+        var unsigned = new List<nuint>();
+        unsigned.Add((nuint)(uint)value);
+        return (int)signed[0] + (int)(uint)unsigned[0];
+    }
+
+    public static int NullReceiver(int value)
+    {
+        List<int>? list = null;
+        if (value > 0) list = new List<int>();
+        return list!.Count;
+    }
+
+    public static int Capacity(int capacity)
+    {
+        var list = new List<int>(capacity);
+        return list.Count;
+    }
+
     public static int ReferenceElements(string value)
     {
         var list = new List<string>();
