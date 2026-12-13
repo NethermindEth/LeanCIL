@@ -135,6 +135,7 @@ private theorem outputs (p : Placement) (data : Nat → BitVec 8) (i : Nat) (bou
 
 theorem correctness : contract.Holds Extracted.program 0 := by
   rintro ⟨p, data⟩ _ rfl
-  exact ⟨19, (expire (lowWritten p data) 2, []), ran p data, confined p data, (), rfl, outputs p data⟩
+  exact ⟨19, (expire (lowWritten p data) 2, []), ran p data, confined p data, (), rfl,
+    outputs p data⟩
 #print axioms correctness
 end HalfSwapOverlap
