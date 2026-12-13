@@ -77,7 +77,9 @@ theorem WritableHomes.after_confined {before after : Memory} {lower : Nat} {kind
       ((framed.access_write reference (formed.access_bound writable) _ 1).trans writable) tail
   | skip notHome _ tail => exact .skip notHome tail
 
-/-- The home of each slot of `WritableHomes` is writable. -/
+/-- The home of each slot of `WritableHomes` is writable. The slot fixes the home and kind, so
+    the expected type is not unified before them: `localWidth ?kind` would unfold `access`. -/
+@[elab_without_expected_type]
 theorem WritableHomes.writable_at {memory : Memory} {lower : Nat} {kinds slots}
     (homes : WritableHomes memory lower kinds slots) {index : Nat} {kind : CIL.LocalKind}
     {home : Reference} (slot : slots[index]? = some (.bytes kind home)) :
