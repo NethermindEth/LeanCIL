@@ -529,12 +529,12 @@ theorem Memory.Renamed.transferHolder {indices : LocalIndexMap} {mapping : Alloc
       (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
         right.2 = left.2.map (indices.value mapping))
       (do
-        let bytes ← checkedAt (.address r) shape.size.val (read source r shape.size.val 1)
-        return (source, (← loadHolder source r shape bytes) :: rest))
+        let bytes ← checkedAt (.address r) shape.size.val (CIL.Safety.read source r shape.size.val 1)
+        return (source, (← CIL.Safety.loadHolder source r shape bytes) :: rest))
       (do
         let bytes ← checkedAt (.address (mapping.reference r)) shape.size.val
-          (read target (mapping.reference r) shape.size.val 1)
-        return (target, (← loadHolder target (mapping.reference r) shape bytes) ::
+          (CIL.Safety.read target (mapping.reference r) shape.size.val 1)
+        return (target, (← CIL.Safety.loadHolder target (mapping.reference r) shape bytes) ::
           rest.map (indices.value mapping))) := by
   apply (related.checkedRead r bound _ _ (.address r) _).bind
   intro bytes other same

@@ -399,9 +399,10 @@ theorem storeHolder_memory_below {m result : Memory} {home : Reference} {shape :
   obtain ⟨_, _, field, length, written, lengthWritten, -, fieldHome, lengthField, rfl⟩ :=
     storeHolder_cases h
   refine (write_preserves_memory_below _ _ _ _ _ _ above written).trans
-    ((write_preserves_memory_below _ _ _ _ _ _ (by omega) lengthWritten).trans
+    ((write_preserves_memory_below _ _ _ _ _ _ (by rw [lengthField, fieldHome]; exact above)
+      lengthWritten).trans
       ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun identity below offset => ?_⟩)
-  simp [CIL.Safety.setSlot, show identity ≠ field.allocation by omega]
+  simp [CIL.Safety.setSlot, show identity ≠ field.allocation by rw [fieldHome]; omega]
 
 theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {value : Value}
     {watermark : Nat} (above : slot.Above watermark)
