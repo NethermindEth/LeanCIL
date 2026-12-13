@@ -58,21 +58,27 @@ def CallLayouts.alignment? (reader : CallLayouts) (type : TypeExpr) : Option Nat
 
 #print axioms CallLayouts.prepare_eq
 
+/-- The indices of the raw layouts that declare span fields, in table order. -/
+def CallLayouts.spanHolders (reader : CallLayouts) : List Nat :=
+  (reader.rawLayouts.zipIdx.filter (·.1.holdsSpans)).map (·.2)
+
 /-- Whether `type` names a struct whose raw layout declares span fields. Such a struct holds
-    managed references, so its bytes are no value that a snapshot can copy or reinterpret. The
-    index alone decides, so object sites elaborate no identity comparison;
-    `holdsSpans_of_storage` gives the answer storage resolution would. -/
+    managed references, so its bytes are no value that a snapshot can copy or reinterpret. Every
+    object site of a method reads the one `spanHolders` list, so no site compares identities or
+    walks the table; `holdsSpans_of_storage` gives the answer storage resolution would. -/
 def CallLayouts.holdsSpans (reader : CallLayouts) : TypeExpr → Bool
-  | .aggregate _ index => (layoutAt? reader.indexedRaw index).any (·.holdsSpans)
+  | .aggregate _ index => reader.spanHolders.contains index
   | _ => false
 
 /-- Wherever storage resolves `type` to a struct, the check reads that struct's raw layout, so it
     refuses every type that a check through storage would refuse. -/
 theorem CallLayouts.holdsSpans_of_storage {reader : CallLayouts} {type : TypeExpr} {index : Nat}
     (resolved : reader.storage type = some (.field (.aggregate index))) :
-    reader.holdsSpans type = (layoutAt? reader.indexedRaw index).any (·.holdsSpans) := by
+    reader.holdsSpans type = (reader.rawLayouts[index]?).any (·.holdsSpans) := by
   obtain ⟨_, rfl⟩ := typeStorageAt_field_aggregate resolved
-  rfl
+  simp only [CallLayouts.holdsSpans, CallLayouts.spanHolders]
+  apply Bool.eq_iff_iff.mpr
+  simp [List.mem_zipIdx_iff_getElem?, Option.any_eq_true]
 
 #print axioms CallLayouts.holdsSpans_of_storage
 
