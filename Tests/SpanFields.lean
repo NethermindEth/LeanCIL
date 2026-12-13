@@ -81,6 +81,24 @@ theorem refuses_an_unstated_nested_span :
   decide +kernel
 #print axioms refuses_an_unstated_nested_span
 
+/-- `rawLayouts` with `T::Outer` explicit or packed at `packing`, its `Reader` at offset 0. -/
+private def outerWith (explicit : Bool) (packing : Int) : List RawLayout := [
+  { identity := "T::Reader", explicit := false, packing := 0, declaredSize := 0,
+    byRefLike := true, spanFields := true,
+    fields := [{ type := .span 1 false }, { type := .signed32 }] },
+  { identity := "T::Outer", explicit, packing, declaredSize := if explicit then 32 else 0,
+    byRefLike := true, spanFields := true,
+    fields := [{ type := .aggregate 0, offset := if explicit then some 0 else none },
+      { type := .signed32, offset := if explicit then some 24 else none }] }]
+
+-- The layout rule holds for every enclosing struct, so a nested span's slot stays aligned.
+theorem refuses_misplaced_nested_spans :
+    computeLayouts (outerWith false 1) .x64 = none ∧
+      computeLayouts (outerWith false 4) .x64 = none ∧
+      computeLayouts (outerWith true 0) .x64 = none := by
+  decide +kernel
+#print axioms refuses_misplaced_nested_spans
+
 /-- The environment every method of the test shares. -/
 @[cil_code] def environment : LayoutEnvironment :=
   { rawLayouts := rawLayouts, layouts := computedLayouts }

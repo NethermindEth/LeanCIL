@@ -144,6 +144,32 @@ public static class SpanFields
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
 
     public static byte NestedFirst(byte[] digits) => new Nested(new State<byte>(digits)).First();
+
+    public static int PackedCount()
+    {
+        PackedNested packed = default;
+        return packed.Count;
+    }
+
+    public static int ExplicitCount()
+    {
+        ExplicitNested placed = default;
+        return placed.Count;
+    }
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
+public ref struct PackedNested
+{
+    public State<byte> Inner;
+    public int Count;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 24)]
+public ref struct ExplicitNested
+{
+    [System.Runtime.InteropServices.FieldOffset(0)] public State<byte> Inner;
+    [System.Runtime.InteropServices.FieldOffset(16)] public int Count;
 }
 
 public readonly ref struct Nested
@@ -174,7 +200,9 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
         new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
         new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
-        new { signature = "SpanFields::NestedFirst(System.Byte[])", profile = "scalar" }
+        new { signature = "SpanFields::NestedFirst(System.Byte[])", profile = "scalar" },
+        new { signature = "SpanFields::PackedCount()", profile = "scalar" },
+        new { signature = "SpanFields::ExplicitCount()", profile = "scalar" }
     }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
@@ -184,12 +212,22 @@ var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
 // A span holder moves whole with its field's view, so constructing one and addressing its field are
 // admitted. A struct holding its span through a nested struct has no whole-value shape, so its
 // construction is refused at the entry that builds it.
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 1 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
     spanEntries.Take(3).Any(entry => entry.GetProperty("blockers").GetArrayLength() != 0) ||
     !spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString() ==
         "Unsupported construction of a struct holding span fields: Nested"))
 {
     throw new InvalidOperationException("Only a direct span holder may be constructed as a stack value.");
+}
+// A struct holding a span field through a nested struct keeps the span's slot aligned only under the same
+// layout rule: packing below eight bytes or explicit layout is refused at the enclosing struct.
+foreach (var (entry, owner) in new[] { (4, "PackedNested"), (5, "ExplicitNested") })
+{
+    var refused = "Unsupported span field layout: State`1<System.Byte> " + owner + "::Inner";
+    if (!spanEntries[entry].GetProperty("blockers").EnumerateArray().Any(id => spanBlockers.Any(blocker =>
+            blocker.GetProperty("id").GetString() == id.GetString() &&
+            blocker.GetProperty("construct").GetString()!.StartsWith(refused, StringComparison.Ordinal))))
+        throw new InvalidOperationException($"{owner} must be refused for its span field layout.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

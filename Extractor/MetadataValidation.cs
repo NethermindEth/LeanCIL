@@ -423,6 +423,10 @@ internal static class MetadataValidation
                 spanFields = true;
             }
             var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
+            // A nested span field's slot stays aligned only if every enclosing struct keeps the same layout rule.
+            if (nested?.SpanFields == true && (type.IsExplicitLayout || pack < 8))
+                throw new InvalidDataException("Unsupported span field layout: " + field.FullName +
+                    "\n  A struct holding a span field needs sequential layout packed at eight bytes or more.");
             spanFields |= nested?.SpanFields == true;
             nestedSpans |= nested?.SpanFields == true;
             int width = span ? SpanFieldSize : nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
