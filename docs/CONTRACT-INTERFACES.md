@@ -324,9 +324,12 @@ reject an extraction that relies on such an assumption.
 
 A gate manifest names the file with `assumptions`. A `verified-assuming` row becomes
 `verified-composed` when every contract it assumes is of a method of its own assemblies and
-another `verified` or `verified-composed` production row of the same results proves it. That row:
+another `verified` production row of the same results proves it. That row:
 
-- has the assumed method as its entry, with the same assembly SHA-256 and profile name;
+- has the assumed method as its entry, with the same assembly SHA-256 and the same recorded
+  feature profile, compared whole rather than by its name;
+- extracted no import slot and no method with an exception clause, since `CIL.Safety.composed`
+  needs each callee's program `Closed` and `HandlerFree`;
 - staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
   source hashes, so the contract constant has the same definition for both rows;
 - relies on no initialization or static-value assumption;
@@ -336,8 +339,9 @@ another `verified` or `verified-composed` production row of the same results pro
 
 A row whose `callvirt` of an assumed virtual method may reach an override (the method is neither
 final nor of a sealed type) is never composed: the callee's proof covers only its own body, and
-`identity.json` marks that binding `dispatched`. Rows are discharged from `verified` ones outward,
-so a cycle of assumptions stays `verified-assuming`. Each proof is checked by the kernel on its
+`identity.json` marks that binding `dispatched`. Only `verified` rows discharge, since a
+`verified-composed` row links import slots, so a chain or cycle of assumptions stays
+`verified-assuming`; `--require-results` recomposes the rows of every results file. Each proof is checked by the kernel on its
 own; `CIL.Safety.composed` is the theorem that joins them, and no single kernel term for the linked
 program is built.
 
