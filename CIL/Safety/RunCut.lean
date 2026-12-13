@@ -1,5 +1,4 @@
-import CIL.Safety.LocalSnapshots
-import CIL.Safety.LoopFrames
+import CIL.Safety.WeakestPrecondition
 
 /-!
 # Cuts inside a method
@@ -11,9 +10,8 @@ what running the method from one program counter achieves from every state an in
 only that path's invariant to prove, so the code after the join is proved once.
 
 The invariant of a cut over a frame with numeric locals is usually a `LoopFrame` with the
-locals' values: `LocalSnapshots.weaken` and `LoopFrame.weaken` forget the locals a path
-remembers that the cut does not name, and `cil_confined` proves the caller confinement a walk
-reached.
+locals' values: `LoopFrame.forget` drops the locals a path remembers that the cut does not name,
+and `cil_confined` proves the caller confinement a walk reached.
 -/
 
 namespace CIL.Safety
@@ -59,38 +57,8 @@ theorem RunCut.consequence {program : CIL.Program} {method pc : Nat} {args : Lis
     cut stack memory (admitted stack memory holds)
   exact ⟨fuel, result, returned, ran, implied result returned satisfied⟩
 
-/-- Snapshots keep every local of a smaller remembered map. -/
-theorem LocalSnapshots.weaken {memory : Memory} {slots : List LocalSlot}
-    {known fewer : Nat → Option CIL.Value} (snapshots : LocalSnapshots memory slots known)
-    (kept : ∀ index value, fewer index = some value → known index = some value) :
-    LocalSnapshots memory slots fewer :=
-  fun index value listed => snapshots index value (kept index value listed)
-
-/-- Frame facts keep every local of a smaller remembered map. -/
-theorem LoopFrame.weaken {footprint : List (Reference × Nat)} {caller current : Memory}
-    {kinds : List CIL.LocalKind} {slots : List LocalSlot} {known fewer : Nat → Option CIL.Value}
-    (frame : LoopFrame footprint caller current kinds slots known)
-    (kept : ∀ index value, fewer index = some value → known index = some value) :
-    LoopFrame footprint caller current kinds slots fewer :=
-  ⟨frame.confined, frame.wellFormed, frame.homes, frame.snapshots.weaken kept⟩
-
 #print axioms RunCut.apply
 #print axioms RunCut.wp
 #print axioms RunCut.consequence
-#print axioms LocalSnapshots.weaken
-#print axioms LoopFrame.weaken
-
-open Lean Elab Tactic in
-/-- Closes `Confined footprint caller current` from the stores, writes, calls and memory links a
-    contract walk left in context, as the walk proves `frameConfined` at a return. Fails when
-    those facts do not confine the changes to `footprint`. -/
-elab "cil_confined" : tactic => focus do
-  let goal ← getMainGoal
-  let saved ← saveState
-  exposeWalkTailNames 0 none none
-  unless ← goal.isAssigned do
-    saved.restore
-    throwError "cil_confined: the context does not confine the changes to the footprint"
-  setGoals []
 
 end CIL.Safety

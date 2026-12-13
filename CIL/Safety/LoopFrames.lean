@@ -423,4 +423,26 @@ theorem add_int_element {memory : Memory} {base : Reference} {width : Nat} {inde
 #print axioms toNat_succ
 #print axioms add_int_element
 
+/-- Frame facts keep every local of a smaller remembered map. -/
+theorem LoopFrame.forget {known fewer : Nat → Option CIL.Value}
+    (frame : LoopFrame footprint caller current kinds slots known)
+    (kept : ∀ index value, fewer index = some value → known index = some value) :
+    LoopFrame footprint caller current kinds slots fewer :=
+  ⟨frame.confined, frame.wellFormed, frame.homes, frame.snapshots.forget kept⟩
+
+#print axioms LoopFrame.forget
+
+open Lean Elab Tactic in
+/-- Closes `Confined footprint caller current` from the stores, writes, calls and memory links a
+    contract walk left in context, as the walk proves `frameConfined` at a return. Fails when
+    those facts do not confine the changes to `footprint`. -/
+elab "cil_confined" : tactic => focus do
+  let goal ← getMainGoal
+  let saved ← saveState
+  exposeWalkTailNames 0 none none
+  unless ← goal.isAssigned do
+    saved.restore
+    throwError "cil_confined: the context does not confine the changes to the footprint"
+  setGoals []
+
 end CIL.Safety

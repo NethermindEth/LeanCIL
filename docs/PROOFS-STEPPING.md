@@ -420,8 +420,9 @@ prove, and the cut applies nowhere but its own pc.
 
 Over a frame with numeric locals, state the invariant with a `LoopFrame` and the locals' values.
 At each path's arrival, `cil_confined` proves the caller confinement from the stores, writes
-and calls the walk left in context, and `LocalSnapshots.weaken` or `LoopFrame.weaken` forget
-the locals the path remembers that the cut does not name.
+and calls the walk left in context, and `LoopFrame.forget` or `LocalSnapshots.forget` drop
+the locals the path remembers that the cut does not name. `RunCut.wp` states the cut's run as a
+`WP` goal, and `RunCut.consequence` strengthens its invariant or weakens its postcondition.
 
 ### Place code and compose segments
 

@@ -12,6 +12,7 @@ import CIL.Safety.ExecutionInvariants
 import CIL.Safety.FrameInvariants
 import CIL.Safety.FrameStaticWorld
 import CIL.Safety.WeakestPrecondition
+import CIL.Safety.RunCut
 import CIL.Safety.UnknownHomes
 import CIL.TermAccess
 
@@ -7429,7 +7430,7 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
     let proof ← instantiateMVars proof
     if proof.hasMVar then throwError "The continuation requires its reached goal"
     let direct ← Term.exprToSyntax proof
-    if (← Meta.whnfUntil (← Meta.inferType proof) `CIL.Safety.RunCut).isSome then
+    if (← Meta.whnfUntil (← Meta.inferType proof) ``RunCut).isSome then
       return (direct, ← `(tactic| (refine CIL.Safety.RunCut.apply $direct _ _ ?_; cil_head_beta)))
     let suffix ← if (← Meta.whnfUntil (← Meta.inferType proof) ``WP).isSome then
       let adapted ← Term.withoutErrToSorry <| Term.withSynthesize <|
