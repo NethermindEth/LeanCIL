@@ -963,11 +963,18 @@ def walkTailCallIdx? (decl : LocalDecl) : Option Nat :=
   | _ => none
 
 open Lean in
-/-- `memory` without its outer `Memory.enterActivation` applications, and how many it had. -/
-partial def peelActivations (memory : Expr) (layers : Nat := 0) : Expr × Nat :=
+/-- `memory` followed by each memory it entered an activation from, innermost last. -/
+partial def enteredFrom (memory : Expr) (found : Array Expr := #[]) : Array Expr :=
+  let found := found.push memory.consumeMData
   match argumentsOf? memory.consumeMData ``CIL.Safety.Memory.enterActivation 1 with
-  | some #[inner] => peelActivations inner (layers + 1)
-  | _ => (memory.consumeMData, layers)
+  | some #[inner] => enteredFrom inner found
+  | _ => found
+
+open Lean in
+/-- `memory` without its outer `Memory.enterActivation` applications, and how many it had. -/
+def peelActivations (memory : Expr) : Expr × Nat :=
+  let chain := enteredFrom memory
+  (chain.back!, chain.size - 1)
 
 open Lean Meta in
 /-- Whether two memories provably differ without unfolding either: one enters more activations

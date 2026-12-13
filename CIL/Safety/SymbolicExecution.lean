@@ -3314,15 +3314,16 @@ def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext 
     if let some #[_, hd, tl] := argumentsOf? stackW ``List.cons 3 then
       if (← whnfD tl).isAppOf ``List.nil && (← whnfD hd).isAppOf ``Value.scalar then
         return #[]
-  -- Scan only declarations at or after `memory` when `memory` is a non-let free variable, avoiding
-  -- O(N) rescans over stale output facts from earlier memories across long call chains.
+  -- Scan only declarations after the non-let memory variable under `memory`'s activations, so
+  -- stale output facts of earlier memories are not rescanned at every step of a call chain.
   let lctx ← getLCtx
-  let startIdx := match memory.consumeMData with
+  let (base, _) := peelActivations memory
+  let startIdx := match base with
     | .fvar fid => match lctx.find? fid with
       | some d => if d.isLet then 0 else d.index + 1
       | none => 0
     | _ => 0
-  let memFVar? := match memory.consumeMData with | .fvar fid => some fid | _ => none
+  let memFVar? := match base with | .fvar fid => some fid | _ => none
   let mut retained := #[]
   let mut validRetained := #[]
   let mut readRetained := #[]
@@ -3342,11 +3343,16 @@ def cilOutputFacts (operation : Name) : TacticM (Array Term) := withMainContext 
     match memFVar? with
     | some fid => ty.containsFVar fid
     | none => true
+  -- Formation and span validity survive entering an activation, so a retained `cilOutputFact`
+  -- also applies when it was stated at a memory `memory` entered from.
+  let entered := enteredFrom memory
   let currentFacts (markers : Array LocalDecl) : TacticM (Array Term) := withMainContext do
     let mut facts := #[]
     for declaration in markers do
       if !mentionsActiveMem declaration.type then continue
-      if (← loopFactMemories declaration.type).contains memory then
+      let accepted := if declaration.userName.eraseMacroScopes == `cilOutputFact then entered
+        else #[memory]
+      if (← loopFactMemories declaration.type).any accepted.contains then
         facts := facts.push (← Term.exprToSyntax declaration.toExpr)
     return facts
   let validFacts ← currentFacts validRetained

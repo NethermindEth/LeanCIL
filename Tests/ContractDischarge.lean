@@ -5168,6 +5168,18 @@ run_meta do
       unless (← cilStartsAt alias entered) && (← exprMemEq alias entered) do
         throwError "a let-bound alias of the entered memory is rejected"
 
+-- A formation fact stated before frame entry still reaches a step from the entered activation.
+set_option linter.unusedVariables false in
+open CIL.Safety Lean Elab Tactic in
+example (program : CIL.Program) (frame : Frame) (memory : CIL.Safety.Memory)
+    (reference : Reference) (cilOutputFact : form memory reference = .ok reference) :
+    ∃ outcome, run program 1 0 0 [] frame [.reference (.address reference)]
+      memory.enterActivation = outcome := by
+  run_tac do
+    unless (← cilOutputFacts ``CIL.Instruction.ret).size == 1 do
+      throwError "a formation fact from before frame entry is not retained"
+  exact ⟨_, rfl⟩
+
 /-! ## ARM `AdvSimd` 6-local add-overflow performance & generalized SIMD `@[cil_eval]` -/
 
 private def advSimdExtract128Ref : CIL.Extraction.MethodRef := {
