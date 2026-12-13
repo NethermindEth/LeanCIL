@@ -1,4 +1,5 @@
 import CIL.Safety.ExecutionInvariants
+import CIL.Extraction.GateComparison
 import Tests.Support
 
 /-! # Span fields of byref-like structs
@@ -10,7 +11,9 @@ span value, so a copied field keeps its view when the original is reassigned. A 
 the default view. A callee's `localloc` buffer dies before its caller's struct, so assigning it to
 the caller's field fails at the store, while the callee may keep it in a struct of its own.
 Checks on the model functions pin that a load faults once the buffer or the home expires, and that
-an assignment needs write authority, a writable receiver and a view of the field's type. -/
+an assignment needs write authority, a writable receiver and a view of the field's type.
+Reinterpreting the struct through `Unsafe.As` reaches the reserved bytes and faults, and gate
+comparison keeps every span marker. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -315,5 +318,43 @@ theorem late_field_owner :
     lateField false = .ok (.error .expiredLifetime) ∧ lateField true = .ok (.ok ()) := by
   exact ⟨rfl, rfl⟩
 #print axioms late_field_owner
+
+/-- `Tests::Holder` as a type argument. -/
+private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
+
+/-- `Unsafe.As<Holder, long>(ref holder)`, which names the span field's first 8 bytes as a word. -/
+private def asWord : MethodRef := {
+  owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+  returnType := .byref (.primitive .int64), parameters := [.byref holderType],
+  methodArguments := [holderType, .primitive .int64] }
+
+/-- Reinterpreting the struct does not expose its span field: a word load or store through
+    `Unsafe.As<Holder, long>` at the field's reserved bytes faults, where the CLR would read or
+    overwrite the view's reference. -/
+theorem reinterpreted_field_faults :
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .call asWord {}, .ldind .i8,
+        .ret]] 16 0 [view 3] memory).map Prod.snd =
+      .error ⟨0, 5, .memory .unsupportedLayout (.address ⟨2, 0⟩) 8⟩ ∧
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .call asWord {}, .ldc_i8 0,
+        .stind .i8, .ldloca 0, .ldflda buffer, .call byteLength {}, .ret]] 16 0 [view 3]
+        memory).map Prod.snd =
+      .error ⟨0, 6, .memory .unsupportedLayout (.address ⟨2, 0⟩) 8⟩ := by
+  decide +kernel
+#print axioms reinterpreted_field_faults
+
+/-- Gate comparison keeps each span field's element width and access, its place among the
+    struct's fields and the span marker of a local, so two programs that differ only there do
+    not compare equal. -/
+theorem gate_keeps_span_fields :
+    let normalized := fun (fields : List RawField) =>
+      (GateComparison.normLayoutEnvironment []
+        { rawLayouts := [{ holder with fields }], layouts := environment.layouts }).rawLayouts
+    normalized holder.fields ≠ normalized [{ type := .span 1 true }, { type := .signed32 }] ∧
+    normalized holder.fields ≠
+      normalized [{ type := .signed64 }, { type := .signed64 }, { type := .signed32 }] ∧
+    GateComparison.normMethod [] [] 1 (method [.ret]) ≠
+      GateComparison.normMethod [] [] 1 { method [.ret] with localKinds := [.aggregate 24] } := by
+  decide +kernel
+#print axioms gate_keeps_span_fields
 
 end Tests.SpanFields
