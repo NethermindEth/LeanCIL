@@ -22,5 +22,45 @@
     "from": 301514,
     "to": 358435,
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "resolution_fixture misspelled",
+    "measure": "heartbeats",
+    "from": 1856516,
+    "to": 2503626,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.Objects",
+    "name": "Tests.Objects.narrowed_boolean_store",
+    "measure": "heartbeats",
+    "from": 2342221,
+    "to": 2674427,
+    "reason": "Int128 storage and its object and Unsafe refusals add a check on every runtime-scope atom."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "example@91759ee2",
+    "measure": "heartbeats",
+    "from": 887942,
+    "to": 1130289,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.MethodContract",
+    "name": "Tests.MethodContract.stobj_symbolic_numberBytes_fast",
+    "measure": "heartbeats",
+    "from": 853717,
+    "to": 1051483,
+    "reason": "Int128 storage and its object and Unsafe refusals add a check on every runtime-scope atom."
+  },
+  {
+    "group": "Tests.MetadataBinding",
+    "name": "Tests.MetadataBinding.runtime_primitive_atoms_have_no_storage",
+    "measure": "heartbeats",
+    "from": 1303516,
+    "to": 1378701,
+    "reason": "A runtime-scope atom is now checked against Int128 before it is refused storage."
   }
 ]

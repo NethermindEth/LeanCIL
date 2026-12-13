@@ -28,7 +28,7 @@ def unsafeOwner : TypeExpr :=
 def unsafeArgument (method : MethodRef) : Option TypeExpr :=
   if method.owner != unsafeOwner || method.hasThis || method.genericArity != 1 then none
   else match method.methodArguments with
-    | [element] => if element == int128Type then none else some element
+    | [element] => if isInt128 element then none else some element
     | _ => none
 
 /-- Whether `method` takes `parameters element` and returns `result element` for an element with a

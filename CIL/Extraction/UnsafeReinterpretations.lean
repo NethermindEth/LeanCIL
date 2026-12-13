@@ -16,7 +16,7 @@ private def unsafeTypePair (method : MethodRef) : Option (TypeExpr × TypeExpr) 
   if method.owner != unsafeOwner || method.hasThis || method.genericArity != 2 then none
   else match method.methodArguments with
     | [source, target] =>
-      if source == int128Type || target == int128Type then none else some (source, target)
+      if isInt128 source || isInt128 target then none else some (source, target)
     | _ => none
 
 /-- The reference cast between two closed types of field or vector storage. A span, array,

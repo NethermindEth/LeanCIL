@@ -15,7 +15,7 @@ namespace CIL.Extraction
 /-- The storage shapes that an object opcode admits. `Int128` has vector storage but no layout
     row, so no object instruction transfers or sizes it. -/
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=
-  objectApplicationAdmitted type && type != int128Type && match shape with
+  objectApplicationAdmitted type && !isInt128 type && match shape with
   | .span => opcode == 0x71
   | .unsupported _ => false
   | _ => objectOpcode opcode
