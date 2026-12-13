@@ -814,14 +814,17 @@ unsafe def main (args : List String) : IO UInt32 := do
         (fun entry => (entry.getObjVal? "allowedModules").isOk)
       if hasOwnerScopes && !unique then
         throw (IO.userError "Scoped theorem audit requires unique replay declarations")
+      let interfaceModules := names req "interfaces"
+      -- Telling a compiler's `_unsafe_rec` from a declared one needs the metadata replay drops.
+      let auxiliary := owners.fold (init := false) fun found name module =>
+        found || (interfaceModules.contains module && name matches .str _ "_unsafe_rec")
       let fused := unique && modules.all (fun m => targets.contains m.toString) &&
-        (names req "interfaces").all (fun m => targets.contains m.toString) &&
-        !needsTargetMetadata kernel req
+        interfaceModules.all (fun m => targets.contains m.toString) &&
+        !needsTargetMetadata kernel req && !auxiliary
       let env ← if fused then pure (Environment.ofKernelEnv kernel)
         else importModules (modules.map ({ module := · })) {} (loadExts := false)
       let closureOwnerOf := if fused then ownerOf
         else fun name => some (CIL.Interface.definingModule env name)
-      let interfaceModules := names req "interfaces"
       let replayedInterfaces := if fused then some <|
         owners.fold (init := []) fun declarations name module =>
           if interfaceModules.contains module then name :: declarations else declarations
