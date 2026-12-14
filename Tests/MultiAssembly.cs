@@ -15,6 +15,7 @@
 #:include StrictBindingDecoding.cs
 #:include StrictBindingScaling.cs
 #:include DeepBinding.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -571,11 +572,7 @@ if (repinnedKernel.Code == 0 || !repinnedKernel.Output.Contains("ConstrainedCall
 Console.WriteLine("PASS Lean rejected catalog entry attributed to another pin");
 // A well-formed sidecar for Lib: the explicit import is rejected because Lib is also a pinned reference.
 JsonObject contract = JsonNode.Parse(File.ReadAllText(At("Tests/ContractImports/Lib.leancil.contracts")))!.AsObject();
-IEnumerable<string> framework = Directory.EnumerateFiles(At("CIL"), "*.lean", SearchOption.AllDirectories)
-    .Append(At("CIL.lean")).Append(At("lean-toolchain"));
-contract["frameworkKey"] = ContentKey(string.Join("\n", framework
-    .Select(path => (Name: Path.GetRelativePath(Root, path).Replace('\\', '/'), Path: path))
-    .OrderBy(item => item.Name, StringComparer.Ordinal).Select(item => item.Name + "=" + Sha(item.Path))));
+contract["frameworkKey"] = ContractFrameworkKey();
 JsonElement libPin = JsonSerializer.Deserialize<JsonElement>(
     File.ReadAllText(Path.Combine(Artifact("Direct"), "identity.json"))).GetProperty("references")[0];
 string placeholder = new('0', 64);
@@ -590,13 +587,8 @@ contract["exports"]![0]!["closureDigest"] = placeholder;
 contract["certifications"]![0]!["identity"] = export;
 contract["certifications"]![0]!["closureDigest"] = placeholder;
 contract["certifications"]![0]!["implementationSha256"] = libSha;
-JsonObject descriptor = [];
-foreach (string field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-    "targetFramework", "interfaceModules", "exports", "dependencies" })
-    descriptor[field] = contract[field]!.DeepClone();
-string interfaceDigest = ContentKey(descriptor.ToJsonString());
-contract["interfaceDigest"] = interfaceDigest;
-contract["certifications"]![0]!["interfaceDigest"] = interfaceDigest;
+BindContractInterface(contract);
+string interfaceDigest = contract["interfaceDigest"]!.GetValue<string>();
 string libSidecar = Path.Combine(root, libName + ".leancil.contracts");
 File.WriteAllText(libSidecar, contract.ToJsonString());
 string[] import = ["--import", libSidecar, "--import-sha256", libName + "=" + libSha,
