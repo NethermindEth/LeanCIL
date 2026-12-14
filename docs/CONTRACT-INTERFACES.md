@@ -330,6 +330,8 @@ another `verified` production row of the same results proves it. That row:
   feature profile, compared whole rather than by its name;
 - extracted no import slot and no method with an exception clause, since `CIL.Safety.composed`
   needs each callee's program `Closed` and `HandlerFree`;
+- pinned only assemblies the caller also pins with the same SHA-256, its own and each `--reference`,
+  since its program may hold bodies, layouts and static values of any of them;
 - staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
   source hashes, so the contract constant has the same definition for both rows;
 - relies on no initialization or static-value assumption;

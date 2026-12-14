@@ -17,11 +17,28 @@ var root = At("artifacts/LocalAssumedContracts-" + Guid.NewGuid().ToString("N"))
 Directory.CreateDirectory(root);
 string[] cli = ["dotnet", ExtractorPath];
 var revision = Run(["git", "rev-parse", "HEAD"], Root).Trim();
+// Two builds of one assembly identity whose bodies differ, so their SHA-256 pins differ.
+string Dependency(string build, string body)
+{
+    var directory = Path.Combine(root, build);
+    Directory.CreateDirectory(directory);
+    File.WriteAllText(Path.Combine(directory, "LocalDep.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
+        "<AssemblyName>LocalDep</AssemblyName><Optimize>true</Optimize></PropertyGroup></Project>");
+    File.WriteAllText(Path.Combine(directory, "LocalDep.cs"),
+        "namespace LocalDep;\npublic static class Source\n{\n    public static ulong Read(ulong value) => " + body +
+        ";\n}\n");
+    Run(["dotnet", "build", Path.Combine(directory, "LocalDep.csproj"), "-c", "Release"]);
+    return Path.Combine(directory, "bin/LocalDep.dll");
+}
+var firstDependency = Dependency("DependencyOne", "value + 1");
+var secondDependency = Dependency("DependencyTwo", "value + 2");
 var project = Path.Combine(root, "Fixture");
 Directory.CreateDirectory(project);
 File.WriteAllText(Path.Combine(project, "Fixture.csproj"),
     "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
-    "<AssemblyName>LocalFixture</AssemblyName><Optimize>true</Optimize></PropertyGroup></Project>");
+    "<AssemblyName>LocalFixture</AssemblyName><Optimize>true</Optimize></PropertyGroup><ItemGroup>" +
+    "<Reference Include=\"LocalDep\"><HintPath>" + firstDependency + "</HintPath></Reference></ItemGroup></Project>");
 File.WriteAllText(Path.Combine(project, "Fixture.cs"), """
 namespace LocalFixture;
 public static class Ops
@@ -37,6 +54,8 @@ public class Counter
     public ulong Plain(ulong value) => value + 1;
     public ulong Step(ulong value) => Next(value);
     public ulong StepPlain(ulong value) => Plain(value);
+    public ulong ViaDependency(ulong value) => LocalDep.Source.Read(value);
+    public ulong StepDependency(ulong value) => ViaDependency(value);
 }
 """);
 Run(["dotnet", "build", Path.Combine(project, "Fixture.csproj"), "-c", "Release"]);
@@ -101,7 +120,7 @@ Assume(new { method = "LocalFixture.Ops::AddOne(ulong)", contract = "ImportFixtu
 Reject("Entry", "names a method, a contract constant, an assumption");
 Console.WriteLine("PASS a generic, a missing and an unexplained assumed method reject");
 
-Assume(Entry("LocalFixture.Ops::AddOne(ulong)"), Never("Next"), Never("Plain"));
+Assume(Entry("LocalFixture.Ops::AddOne(ulong)"), Never("Next"), Never("Plain"), Never("ViaDependency"));
 AssumeIn(Path.Combine(contracts, "Other", "assumed.json"), Entry("LocalFixture.Ops::AddOne(ulong)"),
     Never("Next"), Never("Plain"));
 var caller = Path.Combine(root, "CallerArtifact");
@@ -140,10 +159,12 @@ if (full.Code != 1 || !full.Output.Contains("cannot check an assumed contract im
 Console.WriteLine("PASS the caller verifies assuming the contract, its report names it, and full verification refuses");
 
 var gates = Path.Combine(root, "gates.json");
-object Gate(string name, string method, string proof, string theorem, string? file = null) => new
+object Gate(string name, string method, string proof, string theorem, string? file = null,
+    string? reference = null) => new
 {
     name, method = (method.Contains("::", StringComparison.Ordinal) ? method : "LocalFixture.Ops::" + method) +
-        "(ulong)", profiles = new[] { "scalar" }, proof, theorem, assumptions = file
+        "(ulong)", profiles = new[] { "scalar" }, proof, theorem, assumptions = file,
+    references = reference is null ? null : new[] { Path.GetRelativePath(root, reference) }
 };
 void Gates(params object[] entries) => File.WriteAllText(gates, JsonSerializer.Serialize(new
 {
@@ -234,3 +255,20 @@ Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.l
 RunGates(Path.Combine(root, "OtherContent", "results.json"), [VerifiedAssuming, "verified"],
     "ASSUMING plain-caller/scalar/production");
 Console.WriteLine("PASS a proof of a same-named contract declared by other source discharges nothing");
+
+// A callee that calls into a reference was proved against that reference's bytes: a caller that pins another
+// build of the same assembly identity is not discharged by it, while one that pins the same build is.
+var viaDependency = Gate("dependency", "LocalFixture.Counter::ViaDependency", "LocalNeverProof.lean",
+    "LocalNeverProof.correctness", reference: firstDependency);
+foreach (var (linked, status, marker) in new[]
+{
+    (secondDependency, VerifiedAssuming, "ASSUMING"),
+    (firstDependency, VerifiedComposed, "COMPOSED")
+})
+{
+    Gates(Gate("dependency-caller", "LocalFixture.Counter::StepDependency", "LocalTrivialCaller.lean",
+        "LocalTrivialCaller.correctness", reference: linked), viaDependency);
+    RunGates(Path.Combine(root, "Dependency-" + marker, "results.json"), [status, "verified"],
+        marker + " dependency-caller/scalar/production");
+}
+Console.WriteLine("PASS a callee proved against one build of a reference discharges only a caller pinning that build");
