@@ -196,6 +196,17 @@ theorem frame_confined (m entered home stored final : Memory) (frame : Frame) (s
   subst left
   exact (body.forget_fresh (by simpa using fresh)).after_leaveFrame owned
 
+-- A step that keeps memory below `m` stays confined when a frame home above `m` is still live.
+theorem frame_confined_since_home (m middle last : Memory) (footprint : List (Reference × Nat))
+    (kinds : List CIL.LocalKind) (slots : List LocalSlot) (home : Reference)
+    (framed : Confined footprint m middle) (preserved : MemoryBelow m.nextIdentity middle last)
+    (homes : WritableHomes last m.nextIdentity kinds slots) (formed : last.WellFormed)
+    (kind : kinds[0]? = some .word64) (slot : slots[0]? = some (.bytes .word64 home)) :
+    Confined footprint m last :=
+  framed.then_below_since preserved (homes.lower_le_nextIdentity formed 0 _ home kind slot)
+
+#print axioms frame_confined_since_home
+
 -- A callee that writes only its own frame cannot change what the caller reads after the call.
 theorem call_keeps_caller_read (body : CIL.Method) (args : List Value) (m entered home : Memory) (frame : Frame)
     (slot r : Reference) (bytes : List (BitVec 8)) (width alignment : Nat)

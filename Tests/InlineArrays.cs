@@ -28,6 +28,16 @@ static string LeanValue(object value) => value switch
     _ => throw new InvalidOperationException("Unexpected value: " + value)
 };
 
+// A returned value, or the exception an index outside the array throws.
+static string Expected(MethodInfo method, object[] arguments)
+{
+    try { return $".ok [{LeanValue(method.Invoke(null, arguments)!)}]"; }
+    catch (TargetInvocationException error) when (error.InnerException is IndexOutOfRangeException)
+    {
+        return ".error (.thrown .indexOutOfRange)";
+    }
+}
+
 static string Tuple(IEnumerable<string> sides) =>
     Balanced([.. sides.Select(side => $"({side})")], (left, right) => $"({left}, {right})");
 
@@ -39,7 +49,7 @@ var fixtures = new (string Name, string Parameters, object[][] Inputs)[]
         .Select(value => new object[] { value })]),
     ("WordsSize", "", [[]]),
     ("At", "System.Byte,System.Int32", [.. bytes.SelectMany(value =>
-        new[] { 0, 5, 19 }.Select(index => new[] { value, (object)index }))])
+        new[] { -1, 0, 5, 19, 20 }.Select(index => new[] { value, (object)index }))])
 };
 var queue = new GeneratedQueue(verification, assembly);
 var cases = 0;
@@ -47,9 +57,9 @@ foreach (var (name, parameters, inputs) in fixtures)
 {
     var method = runtime.GetMethod(name)!;
     var claims = inputs.Select(arguments => (
-        Left: $"(CIL.Safety.invoke Extracted.program 32 0 [{string.Join(", ", arguments.Select(LeanValue))}] " +
-            "CIL.Safety.Memory.empty).map Prod.snd",
-        Right: $".ok [{LeanValue(method.Invoke(null, arguments)!)}]")).ToList();
+        Left: $"((CIL.Safety.invoke Extracted.program 32 0 [{string.Join(", ", arguments.Select(LeanValue))}] " +
+            "CIL.Safety.Memory.empty).map Prod.snd).mapError CIL.Safety.LocatedFault.fault",
+        Right: Expected(method, arguments))).ToList();
     var output = Path.Combine(root, name);
     Directory.CreateDirectory(output);
     var proof = Path.Combine(output, "Comparisons.lean");
@@ -59,7 +69,7 @@ foreach (var (name, parameters, inputs) in fixtures)
         namespace ExampleProof
         {ComparisonResults(claims)}
 
-        /-- Each compiled method returns the result .NET returns. -/
+        /-- Each compiled method returns the result .NET returns, or faults with its exception. -/
         theorem correctness :
         {Tuple(claims.Select(claim => claim.Left))} =
         {Tuple(claims.Select(claim => claim.Right))} := results
@@ -80,7 +90,8 @@ queue.Flush();
 foreach (var (name, mutate, expected) in new (string, Action<ModuleDefinition, TypeDefinition>, string)[]
 {
     ("length", (module, type) => type.CustomAttributes.Single().ConstructorArguments[0] =
-        new CustomAttributeArgument(module.TypeSystem.Int32, 0), "Unsupported inline array attribute: Examples.Bytes20"),
+        new CustomAttributeArgument(module.TypeSystem.Int32, 0),
+        "Unsupported inline array attribute: Examples.Bytes20"),
     ("field", (module, type) => type.Fields.Add(new FieldDefinition("_extra", Mono.Cecil.FieldAttributes.Private,
         module.TypeSystem.Byte)), "Unsupported aggregate layout: Examples.Bytes20")
 })
