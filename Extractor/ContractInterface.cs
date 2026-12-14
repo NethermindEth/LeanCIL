@@ -151,10 +151,11 @@ internal sealed record ContractInterface(int Schema, int SemanticsVersion, int F
                 export.Assumption is not null && dependencies.Length != 0)
                 throw new InvalidDataException("Invalid assumed contract export: " + export.Identity);
         }
+        Dictionary<string, ContractExport> exportsByIdentity = value.Exports.ToDictionary(item => item.Identity);
         foreach (ContractCertification certification in value.Certifications)
         {
             // The interface digest covers the export's assumption, so a certification cannot change its kind.
-            ContractExport? export = value.Exports.FirstOrDefault(item => item.Identity == certification.Identity);
+            ContractExport? export = exportsByIdentity.GetValueOrDefault(certification.Identity);
             if (certification.Assumption != export?.Assumption)
                 throw new InvalidDataException(
                     "Contract certification and its pinned export disagree on whether it is assumed: " +

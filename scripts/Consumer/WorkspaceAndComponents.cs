@@ -58,7 +58,8 @@ partial class Program
             if (package.GetProperty("type").GetString() != "git" ||
                 !Regex.IsMatch(name, @"\A[A-Za-z_][A-Za-z0-9_-]*\z") || !Regex.IsMatch(revision, @"\A[0-9a-fA-F]{40}\z"))
                 throw new InvalidDataException("Consumer dependencies must be git packages pinned by a full revision in lake-manifest.json.");
-            var directory = Within(root, ".lake/packages/" + name);
+            // Lake follows a linked packages directory, which several packages may share.
+            var directory = Within(Path.Join(Path.GetFullPath(root), ".lake", "packages"), name);
             var source = Within(directory, package.TryGetProperty("subDir", out var sub) ? sub.GetString() ?? "." : ".");
             var actual = Run(["git", "rev-parse", "HEAD"], directory).Trim();
             if (actual != revision)
@@ -705,7 +706,11 @@ partial class Program
     // Git marks objects read-only on Windows. The session owns each copy and removes it after replay.
     static void CloneConsumerDependency(string source, string destination)
     {
-        try { Run(["git", "clone", "--no-hardlinks", "--no-checkout", source, destination]); }
+        try
+        {
+            Run(["git", "clone", "--no-hardlinks", "--no-checkout", source, destination],
+                beforeRetry: () => { if (Directory.Exists(destination)) DeleteTree(destination); });
+        }
         finally
         {
             string objects = Path.Combine(destination, ".git", "objects");
