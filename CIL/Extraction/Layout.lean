@@ -391,6 +391,12 @@ private def aggregateSize (raw : RawLayout) (size alignment : Nat) : Nat :=
     if raw.declaredSize > 0 then max size raw.declaredSize.toNat
     else if raw.auto then autoInstanceSize size else alignUp size alignment
 
+/-- The alignment a struct takes as a field. CoreCLR aligns an auto-layout value type to its
+    instance size capped at the pointer size (`MethodTable::GetFieldAlignmentRequirement`), so
+    `(byte, byte, byte)` aligns to 4, not to its widest field. -/
+private def aggregateAlignment (raw : RawLayout) (size alignment : Nat) : Nat :=
+  if raw.auto then min size 8 else alignment
+
 /-- Recompute CoreCLR reference-free 64-bit layout from ordered metadata fields; `previous`
     finds the computed layout of each nested struct. -/
 def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
@@ -407,7 +413,7 @@ def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
       raw.fields 0 1 []
     let finalSize := max 1 (aggregateSize raw size alignment)
     if finalSize > 65536 then none else
-      return ⟨⟨finalSize, fields⟩, alignment⟩
+      return ⟨⟨finalSize, fields⟩, aggregateAlignment raw finalSize alignment⟩
 /-- Distribute optional sequencing over a field-validation branch. -/
 private theorem bind_if (condition : Prop) [Decidable condition] (left right : Option α)
     (next : α → Option β) :
@@ -465,7 +471,7 @@ theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw 
               fields ++ [⟨offset, width, aggregate⟩])
     let finalSize := max 1 (aggregateSize raw size alignment)
     if finalSize > 65536 then none else
-      return ⟨⟨finalSize, fields⟩, alignment⟩ := by
+      return ⟨⟨finalSize, fields⟩, aggregateAlignment raw finalSize alignment⟩ := by
   simp only [computeLayout, layoutFields_eq_fold, List.reverse_nil, placeField_append]
 
 #print axioms computeLayout_eq_append

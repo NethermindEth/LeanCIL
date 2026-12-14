@@ -461,6 +461,22 @@ if (typeof(ValueTuple<,,>).IsAutoLayout != true || TripleOffset<uint, ulong, uin
 Console.WriteLine("PASS runtime equal-width ValueTuple triples at 0, w and 2w in 4, 8, 16 and 24 bytes for " +
     "1, 2, 4 and 8 byte items; (uint, ulong, uint) is reordered");
 
+// As a field, an auto-layout tuple aligns to its instance size capped at the pointer size, not to its item width.
+static long FieldOffset<T>() where T : struct
+{
+    var holder = new TupleAfterByte<T> { Lead = 1 };
+    return Unsafe.ByteOffset(ref Unsafe.As<TupleAfterByte<T>, byte>(ref holder), ref Unsafe.As<T, byte>(ref holder.Tuple));
+}
+foreach (var (offset, expected) in new (long, long)[]
+{
+    (FieldOffset<(byte, byte)>(), 2), (FieldOffset<(short, short)>(), 4), (FieldOffset<(int, int)>(), 8),
+    (FieldOffset<(long, long)>(), 8), (FieldOffset<(byte, byte, byte)>(), 4), (FieldOffset<(short, short, short)>(), 8),
+    (FieldOffset<(int, int, int)>(), 8), (FieldOffset<(long, long, long)>(), 8)
+})
+    if (offset != expected)
+        throw new InvalidOperationException($"Runtime ValueTuple field after a byte is at {offset}, not {expected}");
+Console.WriteLine("PASS runtime ValueTuple fields align to their instance size capped at 8");
+
 byte[] TupleBytes(Type tuple, object value) =>
     (byte[])runtimeBytes.MakeGenericMethod(tuple).Invoke(null, [value])!;
 var constructors = runtime.Assembly.GetType("Examples.ValueTuples")!;
@@ -541,4 +557,10 @@ foreach (var (mutation, method, marker) in new[]
     if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) || !result.Output.Contains(marker))
         throw new InvalidOperationException("Incorrect value tuple rejection: " + mutation + "\n" + result.Output);
     Console.WriteLine("PASS rejection: " + mutation);
+}
+
+struct TupleAfterByte<T>
+{
+    public byte Lead;
+    public T Tuple;
 }

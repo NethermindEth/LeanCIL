@@ -11,8 +11,8 @@ def integerTupleIdentity (arity : Nat) (element : String) : String :=
   s!"{runtimeScope}::System.ValueTuple`{arity}<{",".intercalate (List.replicate arity argument)}>"
 
 /-- A closed tuple of `arity` items of `element`, with item `i` at offset `i * width` and the
-    auto-layout instance size: the layout CoreCLR gives a value tuple whose items share one
-    width. -/
+    auto-layout instance size and field alignment: the layout CoreCLR gives a value tuple whose
+    items share one width. -/
 def integerTupleResult (environment : CallLayouts) (type : TypeExpr)
     (element : PrimitiveType) (width arity : Nat) : Bool :=
   match type with
@@ -22,7 +22,8 @@ def integerTupleResult (environment : CallLayouts) (type : TypeExpr)
         element.fieldType?.any fun kind => raw.fields.all (·.type == kind)
     identity == integerTupleIdentity arity element.display && validRaw &&
       (layoutAt? environment.layouts index).any fun entry =>
-        entry.alignment == width && entry.layout.size == autoInstanceSize (arity * width) &&
+        entry.alignment == min (autoInstanceSize (arity * width)) 8 &&
+          entry.layout.size == autoInstanceSize (arity * width) &&
           entry.layout.fields.length == arity &&
           entry.layout.fields.zipIdx.all fun (field, position) =>
             field.offset == position * width && field.width == width && !field.aggregate

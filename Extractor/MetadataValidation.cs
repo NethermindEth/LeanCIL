@@ -415,6 +415,7 @@ internal static class MetadataValidation
 
     // Equal-width primitive fields, where auto layout coincides with sequential placement. CoreCLR rounds an
     // auto-layout value type below the pointer size up to a power of two, and a larger one to a pointer multiple.
+    // As a field it aligns to that size capped at the pointer size (MethodTable::GetFieldAlignmentRequirement).
     static AggregateInfo TupleLayout(TypeReference reference, ModuleDefinition module, string architecture)
     {
         RuntimeModels.ValidateTypeIdentity(reference, module, architecture);
@@ -425,7 +426,7 @@ internal static class MetadataValidation
         var offsets = fields.Select((field, index) => (field.Definition.FullName, index * width)).ToDictionary();
         var end = fields.Length * width;
         var size = end <= 2 ? end : end <= 4 ? 4 : (end + 7) / 8 * 8;
-        return new AggregateInfo(size, width, offsets);
+        return new AggregateInfo(size, Math.Min(size, 8), offsets);
     }
 
     // `strings` admits System.String: a signature or local root may hold one, a generic argument or element not.
