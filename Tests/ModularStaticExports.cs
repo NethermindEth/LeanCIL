@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ../Extractor/StaticIdentity.cs
 #:include ImportReviewRegressions.cs
+#:include ContractSidecars.cs
 #:include PinnedMetadata.cs
 
 using System.Reflection;

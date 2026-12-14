@@ -85,7 +85,7 @@ def RuntimeModel.available (profile : FeatureProfile) : RuntimeModel → Bool
     opcode meanings. The match has no default, so each new operation is classified. -/
 def MemoryOp.callReached : MemoryOp → Bool
   -- Views, spans and their observations
-  | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanFill .. | .arrayFill ..
+  | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
   | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
   | .arraySpan .. => true
