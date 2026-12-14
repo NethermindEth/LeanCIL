@@ -6,6 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -44,6 +45,11 @@ public static partial class Accelerators
     public static void CopyGeneric<T>(System.ReadOnlySpan<T> source, System.Span<T> target) => source.CopyTo(target);
     static ulong _offset;
     static System.ReadOnlySpan<ulong> Ones => [1];
+    public static unsafe ulong AddressOnly(ulong value)
+    {
+        delegate*<ulong, ulong> native = &native_add_one;
+        return native == null ? 0 : value + 1;
+    }
     [DllImport("__Internal")] static extern ulong native_add_one(ulong value);
     [LibraryImport("__Internal")] private static partial ulong generated_add_one(ulong value);
 }
@@ -123,11 +129,14 @@ Manifest(Assumed("AssumedFixture.Accelerators::Stateful(ulong)"));
 RejectExport("Unsupported static field load");
 Manifest(Assumed("AssumedFixture.Accelerators::External(ulong)"));
 RejectExport("reaches a P/Invoke or is admitted under its profile");
+Manifest(Assumed("AssumedFixture.Accelerators::AddressOnly(ulong)"));
+RejectExport("reaches a P/Invoke or is admitted under its profile");
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)", artifact: "Artifact", theorem: "Proof.correctness"));
 RejectExport("cannot also specify artifact, theorem");
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)"));
 RejectExport("A source bundle cannot carry assumed exports", "--bundle", Path.Combine(root, "Bundles"));
-Console.WriteLine("PASS a managed method that reads statics or is not admitted, an assumption with a proof artifact and a bundled assumption reject");
+Console.WriteLine("PASS a managed method that reads statics, is not admitted or only takes a P/Invoke's address, an " +
+    "assumption with a proof artifact and a bundled assumption reject");
 
 Manifest(Assumed("AssumedFixture.Accelerators::AddOne(ulong)"),
     Assumed("AssumedFixture.Accelerators::AddOneGenerated(ulong)"), Assumed("AssumedFixture.Accelerators::Managed(ulong)"));
@@ -176,8 +185,8 @@ void RequireAssumedReport(string output, string? text, bool direct = true)
         item.GetProperty("assemblyIdentity").GetString() == libraryIdentity &&
         item.GetProperty("identity").GetString() == addOne && item.GetProperty("assumption").GetString() == Assumption;
     if (!NamesAddOne(report) || !NamesAddOne(import) || !NamesAddOne(node) ||
-        import.GetProperty("acceptedVia").GetString() != "assumption" ||
-        node.GetProperty("acceptedVia").GetString() != "assumption" ||
+        import.GetProperty("acceptedVia").GetString() != "assumed-contract" ||
+        node.GetProperty("acceptedVia").GetString() != "assumed-contract" ||
         !node.GetProperty("deploymentObligation").GetString()!.Contains("No proof covers", StringComparison.Ordinal) ||
         (direct ? import.GetProperty("assumption").GetString() != Assumption ||
             import.TryGetProperty("certificationTheorem", out var theorem) && theorem.ValueKind != JsonValueKind.Null
@@ -186,7 +195,7 @@ void RequireAssumedReport(string output, string? text, bool direct = true)
         !import.GetProperty("deploymentObligation").GetString()!.Contains("No proof covers",
             StringComparison.Ordinal) ||
         text is not null && (!text.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
-            !text.Contains("Imported contract accepted via assumption", StringComparison.Ordinal) ||
+            !text.Contains("Imported contract accepted via assumed-contract", StringComparison.Ordinal) ||
             !text.Contains("Assumed without proof: " + addOne, StringComparison.Ordinal) ||
             !text.Contains(Assumption, StringComparison.Ordinal)))
         throw new InvalidOperationException("The report did not name the assumed import: " + report + "\n" + text);
@@ -294,7 +303,8 @@ Console.WriteLine("PASS a transitive assumption reaches the proved export's pinn
 // Dropping the inherited assumption from Mid's export, even under a digest the caller pins, rejects on import.
 var laundered = JsonNode.Parse(File.ReadAllText(midSidecar))!.AsObject();
 laundered["exports"]![0]!.AsObject().Remove("assumedDependencies");
-var launderedDigest = Redigest(laundered);
+BindContractInterface(laundered);
+var launderedDigest = laundered["interfaceDigest"]!.GetValue<string>();
 var launderedSidecar = Path.Combine(root, "Laundered", "AssumedFixture.Mid.leancil.contracts");
 Directory.CreateDirectory(Path.GetDirectoryName(launderedSidecar)!);
 File.WriteAllText(launderedSidecar, laundered.ToJsonString());
@@ -307,20 +317,6 @@ if (launderedRun.Code != 1 ||
     throw new InvalidOperationException("A proved export hid its assumed dependency: " + launderedRun.Output);
 Console.WriteLine("PASS a proved export that omits its assumed dependency rejects on import");
 
-// The interface digest over schema, versions, identity, modules, exports and dependencies, as the extractor pins it.
-static string Redigest(JsonObject contract)
-{
-    JsonObject descriptor = [];
-    foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-        "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = contract[field]!.DeepClone();
-    var digest = ContentKey(descriptor.ToJsonString());
-    contract["interfaceDigest"] = digest;
-    foreach (var certification in contract["certifications"]!.AsArray())
-        certification!["interfaceDigest"] = digest;
-    return digest;
-}
-
 void Reject(Action<JsonObject> mutate, string marker, Action<JsonObject>? export = null)
 {
     var changed = JsonNode.Parse(original)!.AsObject();
@@ -329,7 +325,8 @@ void Reject(Action<JsonObject> mutate, string marker, Action<JsonObject>? export
     if (export is not null)
     {
         export(changed["exports"]![0]!.AsObject());
-        digest = Redigest(changed);
+        BindContractInterface(changed);
+        digest = changed["interfaceDigest"]!.GetValue<string>();
     }
     File.WriteAllText(sidecar, changed.ToJsonString());
     try

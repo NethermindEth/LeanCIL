@@ -38,9 +38,7 @@ def importPrimitive : TypeExpr → Bool
 /-- Whether a type is `Span<T>` or `ReadOnlySpan<T>` of a primitive `T`, which crosses the
     boundary as one span value. -/
 def importSpan : TypeExpr → Bool
-  | .apply (.constructor scope name) element =>
-    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1") &&
-      importPrimitive element
+  | .apply head element => head.isSpanHead && importPrimitive element
   | _ => false
 
 /-- Whether a parameter type may cross the import boundary: a primitive, a span of a
