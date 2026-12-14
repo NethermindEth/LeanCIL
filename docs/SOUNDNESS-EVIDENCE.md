@@ -678,7 +678,9 @@ pinned framework/toolchain identities.
 
 Ordinary caller verification accepts the implementation-to-contract assertion from published
 certification; it does not reprove the implementation. Sidecar/DLL hashes identify bytes, not
-publisher authenticity. Theorem/statement digests are provenance records. `--force-full-verify`
+publisher authenticity. Theorem/statement digests are provenance records. An
+[assumed](CONTRACT-INTERFACES.md#assumed-contracts) certification has no theorem or statement:
+the publisher's `assumption` text is the only evidence that the implementation meets the contract. `--force-full-verify`
 rechecks reachable proof bundles and composes them with the caller. Those sources execute Lean
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).

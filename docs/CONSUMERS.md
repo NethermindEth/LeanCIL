@@ -298,8 +298,10 @@ paths select by file kind:
 
 - A `.lean` file selects the variants whose proof or refutation imports it, directly or not.
 - A template selects the variants instantiated from it, a profile file the variants extracted
-  with it, a sidecar or implementation the gates that import it, a catalog or a catalog family's
-  template the gates generated from it, and the manifest selects every variant.
+  with it, a catalog or a catalog family's template the gates generated from it, and the
+  manifest selects every variant.
+- A sidecar or implementation selects the variants that name it or whose extraction imported it,
+  including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
@@ -377,7 +379,9 @@ The package must meet these requirements:
   `lake-manifest.json` (run `lake update`). `lakefile.toml` and `lakefile.lean` are both
   supported.
 - Its dependencies are resolved git packages pinned to full revisions, in the standard
-  `.lake/packages` directory.
+  `.lake/packages` directory. That directory may be a link to one shared by several packages
+  (for example `ln -s ../../.lake/packages .lake/packages`); each dependency must lie inside
+  the directory it links to.
 - Its CIL sources match the verifier's bundled framework, allowing LF/CRLF differences. A
   mismatch fails and names the revision to pin; [`leancil --version`](CLI.md#version) prints
   the `[[require]]` block that pins it.
@@ -1007,11 +1011,13 @@ its contract without an implementation proof when the manifest states the assump
 
 - `profiles` lists distinct built-in profiles; each gets an assumed certification.
 - The method must be exportable as above, and either it, or a method of its own module that its
-  body names transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
+  body calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
   a `[LibraryImport]` method calls, or its body must pass the admission `leancil extract` applies
   under each profile, with no imports or initialization assumptions, so it reads no mutable static
   state. Constant data it reads belongs to the pinned implementation. The assumption then replaces
-  only the proof, as for a hash function whose specification a proof elsewhere covers.
+  only the proof, as for a hash function whose specification a proof elsewhere covers. Taking a
+  P/Invoke's address is not a call. None of a P/Invoke-reaching body's IL is validated, so its
+  assumption must cover everything the method does, its managed code included.
 - The contract's interface is checked as for a proved export: the published module must match its
   `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
   digest is computed from it.
@@ -1090,6 +1096,10 @@ supplied to the consumer, and the full-verification locator is not fetched.
 [`leancil resolve-imports`](CONTRACT-INTERFACES.md#resolving-imports-from-sdk-assets) locates
 the sidecars and implementations in SDK output; the pins, caller audit, kernel replay and
 deployment obligations are required as without it.
+
+An imported method takes primitive integers, byrefs to them or to library structs, and
+`Span<T>` or `ReadOnlySpan<T>` of a primitive integer `T`; the caller passes a span as one
+`.bufferSpan` value, the argument shape the contract's `args` must give it.
 
 The interface stage rejects undeclared dependencies and forbidden declarations and checks each
 canonical exported-constant [closure](CONTRACT-INTERFACES.md#sidecar-schema-1), so a
