@@ -149,7 +149,7 @@ var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(caller, "verified.
 var named = report.GetProperty("assumedContracts").EnumerateArray().Single();
 if (verified.Code != 0 || named.GetProperty("identity").GetString() != addOne ||
     named.GetProperty("assumption").GetString() != Assumption ||
-    report.GetProperty("imports").EnumerateArray().Single().GetProperty("acceptedVia").GetString() != "assumption" ||
+    report.GetProperty("imports").EnumerateArray().Single().GetProperty("acceptedVia").GetString() != "assumed-contract" ||
     !verified.Output.Contains("Verified assuming unproved contracts", StringComparison.Ordinal))
     throw new InvalidOperationException("The caller did not verify assuming the contract: " + verified.Output);
 var full = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consumer, "CallerProof.lean"),
