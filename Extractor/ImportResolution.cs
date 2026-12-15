@@ -43,7 +43,18 @@ internal sealed class ImportResolution : IDisposable
     readonly Dictionary<string, int> bindingSlots = new(StringComparer.Ordinal);
     readonly Dictionary<Instruction, int> sites = [];
     readonly Dictionary<string, TypeDefinition> localLayouts = new(StringComparer.Ordinal);
+    readonly List<InterfaceAssumptions.Binding> interfaceBindings = [];
+    readonly Dictionary<string, int> interfaceSlots = new(StringComparer.Ordinal);
+    readonly Dictionary<Instruction, int> interfaceSites = [];
     internal IReadOnlyList<Binding> Bindings => bindings;
+    /// <summary>
+    /// The assumed interface contracts the extraction calls, in slot order after every published import.
+    /// </summary>
+    internal IReadOnlyList<InterfaceAssumptions.Binding> InterfaceBindings => interfaceBindings;
+    /// <summary>The number of import slots: published imports first, then assumed interface contracts.</summary>
+    internal int SlotCount => bindings.Count + interfaceBindings.Count;
+    /// <summary>The interface member contracts the caller assumes, from `--assume-interface-contract`.</summary>
+    internal InterfaceAssumptions Interfaces { get; init; } = new();
     internal Node[] Nodes => libraries.OrderBy(library => library.Interface.AssemblyIdentity, StringComparer.Ordinal)
         .Select(library => new Node(library.Interface.AssemblyIdentity, library.Interface.ImplementationSha256,
             library.Interface.InterfaceDigest, Path.GetFullPath(library.Source.SidecarPath),
@@ -303,7 +314,51 @@ internal sealed class ImportResolution : IDisposable
     static bool MetadataEqual<T>(T expected, T actual) => JsonElement.DeepEquals(
         JsonSerializer.SerializeToElement(expected, ContractInterface.Json), JsonSerializer.SerializeToElement(actual, ContractInterface.Json));
 
-    internal string? Identity(Instruction instruction) => sites.TryGetValue(instruction, out int slot) ? bindings[slot].Identity : null;
+    internal string? Identity(Instruction instruction) =>
+        sites.TryGetValue(instruction, out int slot) ? bindings[slot].Identity :
+        interfaceSites.TryGetValue(instruction, out int index) ? interfaceBindings[index].Identity : null;
+
+    /// <summary>
+    /// Binds an unprefixed `callvirt` of an interface member that has an assumed contract to its import slot, or
+    /// returns false for a prefixed call or a type without assumed contracts. Any other member of a type with an
+    /// assumed contract, and a named member outside the admitted shape, is rejected.
+    /// </summary>
+    internal bool AdmitInterface(MethodReference reference, Instruction instruction, ModuleDefinition module)
+    {
+        // A constrained call resolves its receiver's own method as before.
+        if (instruction.OpCode.Code != Code.Callvirt || instruction.Previous?.OpCode.OpCodeType == OpCodeType.Prefix)
+            return false;
+        if (Interfaces.ContractOf(reference) is not { } contract)
+            return Interfaces.Declares(reference.DeclaringType)
+                ? throw new InvalidDataException("No assumed interface contract names " + reference.FullName +
+                    "; supply --assume-interface-contract for every member the method calls.")
+                : false;
+        if (!External(reference, module) || PinnedAssemblies.Active?.ModuleOf(reference.DeclaringType) is not null ||
+            reference.DeclaringType.Scope is AssemblyNameReference scope &&
+            PinnedAssemblies.Active?.IsPlatform(scope) == true)
+            throw new InvalidDataException("Assumed interface contracts bind members of assemblies outside the " +
+                "extraction; this member's declaring assembly is selected, pinned with --reference or a platform " +
+                "assembly.");
+        if (reference is GenericInstanceMethod || reference.HasGenericParameters ||
+            reference.DeclaringType is TypeSpecification || reference.DeclaringType.HasGenericParameters ||
+            !reference.HasThis || reference.ExplicitThis ||
+            reference.CallingConvention != MethodCallingConvention.Default)
+            throw new InvalidDataException("An assumed interface contract needs a nongeneric instance member of a " +
+                "nongeneric interface.");
+        MetadataValidation.Type(reference.ReturnType, reference.Module, returns: true);
+        foreach (ParameterDefinition parameter in reference.Parameters)
+            MetadataValidation.Type(parameter.ParameterType, reference.Module);
+        string identity = LayoutEvidence.Scope(reference.DeclaringType) + "::" + reference.FullName;
+        if (!interfaceSlots.TryGetValue(identity, out int index))
+        {
+            index = interfaceBindings.Count;
+            interfaceSlots.Add(identity, index);
+            interfaceBindings.Add(new(identity, Interfaces.SelectorOf(reference)!, contract,
+                reference.Parameters.Count, reference.ReturnType.MetadataType != MetadataType.Void));
+        }
+        interfaceSites[instruction] = index;
+        return true;
+    }
 
     internal bool ValidateByref(TypeReference type, FeatureProfile profile)
     {
@@ -408,10 +463,27 @@ internal sealed class ImportResolution : IDisposable
         return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}} }""";
     }
 
-    internal int? Slot(Instruction instruction) => sites.TryGetValue(instruction, out var slot) ? slot : null;
+    // The slot stands for every implementation; its contract is the caller's premise, so it pins no closure digest.
+    internal static string LeanInterfaceSlot(InterfaceAssumptions.Binding binding, string identity) =>
+        $"{{ identity := {identity}, closureDigest := \"\", parameterCount := {binding.ParameterCount}, " +
+        "hasThis := true, " +
+        $"returnsValue := {LeanText.Bool(binding.ReturnsValue)}, interfaceDispatch := true }}";
 
-    // Bound libraries and their declared dependencies contribute modules to the extraction.
-    internal SortedDictionary<string, string> InterfaceModules() => Modules(libraries.Where(used.Contains));
+    internal int? Slot(Instruction instruction) => sites.TryGetValue(instruction, out var slot) ? slot :
+        interfaceSites.TryGetValue(instruction, out var index) ? bindings.Count + index : null;
+
+    // Bound libraries, their declared dependencies and the caller's assumed contract modules contribute modules.
+    internal SortedDictionary<string, string> InterfaceModules()
+    {
+        SortedDictionary<string, string> modules = Modules(libraries.Where(used.Contains));
+        if (interfaceBindings.Count == 0) return modules;
+        foreach ((string name, string source) in Interfaces.ReadModules())
+            if (modules.Keys.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)) ||
+                !modules.TryAdd(name, source))
+                throw new InvalidDataException(
+                    "Assumed interface contract module collides with a published one: " + name);
+        return modules;
+    }
 
     static SortedDictionary<string, string> Modules(IEnumerable<Library> selected)
     {
@@ -435,9 +507,19 @@ internal sealed class ImportResolution : IDisposable
     {
         StringBuilder lean = new("import Extracted\nimport CIL.Safety.Imports\nimport CIL.Safety.OutcomeContract\n");
         foreach (string module in InterfaceModules().Keys) lean.AppendLine("import " + module);
+        // The verifier does not check an interface contract's footprint, so only an empty one is admitted, and
+        // definitionally, so a contract needing a proof of emptiness fails here rather than being assumed.
+        foreach (InterfaceAssumptions.Binding binding in interfaceBindings)
+            lean.AppendLine($"example : \u2200 input, (_root_.{binding.ContractConstant}).footprint input = " +
+                "_root_.List.nil := fun _ => rfl");
         lean.AppendLine("\nnamespace Extracted\ndef ImportsHold (linked : _root_.CIL.Program) : Prop :=");
-        lean.AppendLine(bindings.Count == 0 ? "  True" : "  " + string.Join(" \u2227\n  ", bindings.Select(binding =>
-            $"@_root_.CIL.Safety.{(binding.ContractKind == "method" ? "MethodContract" : "OutcomeContract")}.Holds _ _ _root_.{binding.ContractConstant} linked {methodCount + binding.Slot}")));
+        var premises = bindings.Select(binding =>
+            $"@_root_.CIL.Safety.{(binding.ContractKind == "method" ? "MethodContract" : "OutcomeContract")}.Holds _ _ _root_.{binding.ContractConstant} linked {methodCount + binding.Slot}")
+            .Concat(interfaceBindings.Select((binding, index) =>
+                $"@_root_.CIL.Safety.MethodContract.Holds _ _ _root_.{binding.ContractConstant} linked " +
+                $"{methodCount + bindings.Count + index}"))
+            .ToArray();
+        lean.AppendLine(premises.Length == 0 ? "  True" : "  " + string.Join(" \u2227\n  ", premises));
         lean.AppendLine("end Extracted");
         return lean.ToString();
     }

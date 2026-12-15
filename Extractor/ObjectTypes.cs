@@ -41,7 +41,8 @@ internal static class ObjectTypes
         var definition = type.Resolve() ?? throw new InvalidDataException("Unresolved class: " + type.FullName);
         if (definition.IsInterface)
             throw new InvalidDataException(Unsupported + type.FullName +
-                "\n  Interface-typed values need interface dispatch, which is not modelled (#477).");
+                "\n  Interface-typed values need interface dispatch, which is not modelled (#477). A parameter of an " +
+                "interface outside the extraction can be called through --assume-interface-contract.");
         if (definition.HasGenericParameters)
             throw new InvalidDataException(Unsupported + type.FullName +
                 "\n  Generic classes are not modelled.");
@@ -111,12 +112,14 @@ internal static class ObjectTypes
     /// Object roots include admitted classes, CoreLib Object, strings and supported shared array pools.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
-        Is(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type);
+        Is(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
+        InterfaceAssumptions.Opaque(type);
 
     /// <summary>
-    /// Class, string and pool handles live in roots without addressable byte storage.
+    /// Class, string, pool and opaque receiver handles live in roots without addressable byte storage.
     /// </summary>
-    internal static bool Rooted(TypeReference type) => Candidate(type) || IsString(type) || ArrayPools.Reference(type);
+    internal static bool Rooted(TypeReference type) => Candidate(type) || IsString(type) || ArrayPools.Reference(type) ||
+        InterfaceAssumptions.Opaque(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:

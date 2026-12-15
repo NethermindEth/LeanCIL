@@ -606,6 +606,15 @@ def importSignatureMatches (slot : ImportSlot) (site : CallSite) : Bool :=
     signature.arguments == site.typeArguments && signature.returnType == site.returnType &&
     signature.parameters == site.parameterTypes && signature.supported slot.layouts.actual
 
+/-- An interface slot carries no published signature: its member is nongeneric, is declared by
+    the opaque object type of its receiver, and returns and takes only what an import may carry. -/
+def interfaceSignatureMatches (site : CallSite) : Bool :=
+  site.parameterTypes.length == site.parameterCount &&
+  (site.returnType != .void) == site.returnsValue && site.typeArguments.isEmpty &&
+  (match site.declaringType with | .object .. => true | _ => false) &&
+  (site.returnType == .void || importPrimitive site.returnType) &&
+  site.parameterTypes.all (importParameter [])
+
 /-- An external call must bind exact instance metadata as well as identity and arity. -/
 def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
     (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
@@ -616,6 +625,18 @@ def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportS
     slot.hasThis == site.hasThis && slot.returnsValue == site.returnsValue &&
     count == site.parameterCount + (if site.hasThis then 1 else 0) &&
       importSignatureMatches slot site
+
+/-- A `callvirt` of an external instance member must bind an interface slot with its exact
+    identity, signature and receiver arity; the slot's contract covers every implementation. -/
+def validateInterfaceCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
+    (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
+  opcode == 111 && site.hasThis && methodCount ≤ target &&
+  match imports (target - methodCount) with
+  | none => false
+  | some slot =>
+    slot.interfaceDispatch && slot.hasThis && slot.identity == identity &&
+    slot.parameterCount == site.parameterCount && slot.returnsValue == site.returnsValue &&
+    count == site.parameterCount + 1 && interfaceSignatureMatches site
 
 /-- A callable catalog entry binds stable metadata and its signature to one extracted body. -/
 def managedTargetMatches (methods : Nat → Option SpecializedMethod)
@@ -845,6 +866,10 @@ def validateManagedCallWith (methodCount : Nat)
       | .call method prefixes, some (.direct target) =>
         !prefixes.tail && prefixes.constrained.isNone && method == site.method &&
           validateImportCallWith methodCount imports raw.opcode site identity target
+            method.argumentCount
+      | .callvirt method, some (.direct target) =>
+        method == site.method &&
+          validateInterfaceCallWith methodCount imports raw.opcode site identity target
             method.argumentCount
       | .call .., _ | .callvirt .., _ => false
       | _, _ => true

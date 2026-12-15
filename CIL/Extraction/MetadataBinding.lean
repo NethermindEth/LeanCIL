@@ -490,14 +490,16 @@ def MetadataEnv.methodDefinition (env : MetadataEnv) (token : Nat) (owner : Name
     throw (.unresolvedMember token)
   .ok (some (position, definition))
 
-/-- Only a missing external TypeRef at the declaring position can name an opaque owner. -/
+/-- Only an external TypeRef at the declaring position with no platform definition, or one the
+    table states as an interface, can name an opaque owner. -/
 private def MetadataEnv.callOwner (env : MetadataEnv) (token : Nat) (linked : Bool) :
     Except MetadataError ResolvedType := do
   if !linked then return <- { env with publishedLayouts := #[] }.resolveToken 0 token
   if metadataTableOf token != Table.typeRef then throw (.unresolvedMember token)
   let (assembly, name, parts) <- typeRefQualified env 0 resolveFuel token
   if env.identities.contains assembly || env.pinned.contains assembly.name ||
-      (env.platform.kindOf assembly parts).isSome then throw (.unresolvedMember token)
+      !(env.platform.kindOf assembly parts).all (· == .interfaceType) then
+    throw (.unresolvedMember token)
   return .named { scope := assembly.spelling, name, parts, kind := .importedOwner, pinned := false,
                   assembly := some assembly }
 
@@ -742,14 +744,18 @@ theorem MethodSite.externalMatches_contract (site : MethodSite) (frame : Frame)
   simp [MethodSite.externalMatches, matched]
 #print axioms MethodSite.externalMatches_contract
 
-/-- A static import resolves only under the exact ordinary or closed generic export identity. -/
+/-- A static import resolves only under the exact ordinary or closed generic export identity. An
+    interface slot (`receiver`) resolves only a nongeneric instance member under its exact name. -/
 def MetadataEnv.importMethodSite (env : MetadataEnv) (token : Nat) (frame : Frame)
-    (identity : String) : Except MetadataError MethodSite := do
+    (identity : String) (receiver : Bool := false) : Except MetadataError MethodSite := do
   let site <- env.readMethodSite token true
   let .named owner := site.owner | throw (.unresolvedMember token)
   if owner.kind != .importedOwner || site.definition.isSome then throw (.unresolvedMember token)
-  let expected := if site.methodArguments.isSome then site.contractName frame
-    else if site.convention == 0 && site.genericArity == 0 then site.externalName else none
+  let convention := if receiver then hasThisFlag else 0
+  let expected := if site.methodArguments.isSome then
+      if receiver then none else site.contractName frame
+    else if site.convention == convention && site.genericArity == 0 then site.externalName
+    else none
   if expected != some (bytesOf identity) then throw (.operandMismatch token)
   return site
 
@@ -793,8 +799,14 @@ def checkCallReference (env : MetadataEnv) (frame : Frame) (token : Nat) (site :
     throw (.scopeMismatch token)
   let located := { frame with anchor := head.scope }
   if head.kind == .importedOwner then
-    let .atom scope name _ := call.declaringType | throw (.operandMismatch token)
-    if bytesOf scope != head.scope || bytesOf name != head.name then throw (.operandMismatch token)
+    match call.declaringType with
+    | .atom scope name _ =>
+      if bytesOf scope != head.scope || bytesOf name != head.name then throw (.operandMismatch token)
+    -- An instance member's owner is the opaque object type its receiver has.
+    | .object scope name =>
+      if !call.hasThis || bytesOf scope != head.scope || !declarationMatches name.levels head.parts
+      then throw (.operandMismatch token)
+    | _ => throw (.operandMismatch token)
   else if !(located.admits site.owner call.declaringType) then throw (.operandMismatch token)
   let declared := call.declared
   if declared.convention != site.convention ||
@@ -860,10 +872,12 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
   match slot, call.target with
     | some binding, .external identity => do
-      if binding.hasThis || binding.identity != identity || !importSignatureMatches binding call ||
+      if binding.hasThis != binding.interfaceDispatch || binding.identity != identity ||
+          !(if binding.interfaceDispatch then interfaceSignatureMatches call
+            else importSignatureMatches binding call) ||
           binding.parameterCount != call.parameterCount || binding.returnsValue != call.returnsValue then
         throw (.operandMismatch token)
-      env.importMethodSite token frame identity
+      env.importMethodSite token frame identity binding.interfaceDispatch
     | some _, _ => throw (.unresolvedMember token)
     | none, .external identity =>
       -- An unlinked call into an assembly the extraction neither carries nor describes, such
