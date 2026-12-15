@@ -1,4 +1,5 @@
 import CIL.Safety.LoopFrames
+import CIL.Safety.LocalCalls
 import CIL.Safety.SpanContents
 import CIL.Safety.ArrayViewLemmas
 
@@ -92,16 +93,8 @@ theorem LoopFrame.caller_form (frame : LoopFrame footprint caller current kinds 
 theorem LoopFrame.caller_add (frame : LoopFrame footprint caller current kinds slots known)
     (wellFormed : caller.WellFormed) {base result : Reference} {width : Nat}
     {offset : BitVec 64} (added : add caller base width offset = .ok result) :
-    add current base width offset = .ok result := by
-  have valid : CIL.Safety.form caller base = .ok base := by
-    unfold add at added
-    cases first : CIL.Safety.form caller base with
-    | error fault => simp [first, Bind.bind, Except.bind] at added
-    | ok formed => rw [← form_returns_input _ _ _ first]
-  have kept := frame.confined.allocations _ (wellFormed.form_bound valid)
-  unfold add at added ⊢
-  simp only [CIL.Safety.form, liveAllocation, kept] at added ⊢
-  exact added
+    add current base width offset = .ok result :=
+  frame.confined.add wellFormed added
 
 /-- The views of caller memory keep their validity, elements and slices in frame memory. -/
 theorem LoopFrame.view_congr (frame : LoopFrame footprint caller current kinds slots known)

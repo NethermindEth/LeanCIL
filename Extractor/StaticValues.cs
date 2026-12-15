@@ -31,6 +31,9 @@ internal static partial class StaticValues
             ? MetadataValidation.Layout(field.FieldType, field.Module, architecture)
             : MetadataValidation.PrimitiveWidth(field.FieldType);
 
+    static bool ThreadStatic(FieldDefinition field) =>
+        field.CustomAttributes.Any(attribute => attribute.AttributeType.FullName == "System.ThreadStaticAttribute");
+
     static string LeanWord(Word word) => word.Width == 8
         ? $".i64 {word.Bits.ToString(CultureInfo.InvariantCulture)}"
         : $".i32 {word.Bits.ToString(CultureInfo.InvariantCulture)}";
@@ -69,6 +72,9 @@ internal static partial class StaticValues
     internal static FieldDefinition Field(FieldReference reference, ModuleDefinition module, string architecture = "scalar")
     {
         FieldDefinition? field = reference.Resolve();
+        if (field is not null && ThreadStatic(field))
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  A [ThreadStatic] " +
+                "field holds a per-thread value that its static constructor does not initialize.");
         if (field is null || reference.DeclaringType.Scope != module || reference.DeclaringType is TypeSpecification ||
             field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||

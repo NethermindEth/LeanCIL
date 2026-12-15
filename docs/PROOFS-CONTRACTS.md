@@ -97,6 +97,8 @@ the stepping tactics use the same equation.
 
 A callee with locals writes its own frame too. List those slots in the footprint while executing,
 then drop them with `Confined.forget_fresh` and cover frame entry with `Confined.then_below`.
+`Confined.then_below_since` takes the growth from the first memory instead, which
+`WritableHomes.lower_le_nextIdentity` gives for a frame with a live home.
 `framed.after_leaveFrame owned` covers teardown, given that every identity the frame owns is at
 least the caller's `nextIdentity`. When a frame's locals were updated (for example by storing a
 `.root` slot), `leaveFrame_eq_of_owned_eq` identifies its teardown with the folded `enterFrame`
@@ -118,6 +120,7 @@ local pushes, or `none`.
 | Step a numeric store and get the updated snapshots | `LocalSnapshots.store` |
 | Keep snapshots across a call confined apart from the homes | `LocalSnapshots.after_confined` |
 | Keep snapshots across a write, or memory that keeps old allocations | `after_write_apart`, `after_below` |
+| Forget remembered locals, or narrow them to a loop state's literal list | `LocalSnapshots.forget`, `LocalSnapshots.forget_listed`, `LoopFrame.forget`, `LoopFrame.forget_listed`, closed by `cil_remembers [defs]` |
 | The typed read of a remembered local whose slot is known | `snapshots.read_at specified slot` |
 | That read for a 64-bit word or a vector | `read_word64`, `read_vector128`, `read_vector256`, `read_vector512` |
 
@@ -326,7 +329,10 @@ When a composed call returns a `CallResult` in snapshot mode:
   postcondition supplies a checked readback, preserves untouched homes by `WritableHomes.distinct`,
   and carries `WellFormed`, `CompleteWritableHomes`, `WritableHomes`, `StaticWorldValid`,
   `MemoryBelow`, `ValidCall`, `AccessBelow`, caller reads, and caller buffer facts to the new
-  memory.
+  memory. A word or vector readback `read after home w 1 = .ok (numberBytes n w)` may state `n` as
+  any natural number, such as a remainder `(high * 2^64 + low) % d`: the home then remembers the
+  word `BitVec.ofNat (8 * w) n` (`read_numberBytes_bitVec_ofNat`), so a later load of the home,
+  and a later call taking it as an argument, see that word.
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
@@ -620,6 +626,11 @@ instances](SOUNDNESS-RUNTIME.md#class-instances)). `call_frame_invariants` and
 `construct_frame_invariants` return the structure, and a formed continuation takes it whole. The
 two preservation names are abbreviations, so a function proves either directly.
 
+No step, frame entry or frame exit writes `Memory.stackLimit`, so a `localloc` after a call keeps
+the room facts it had before it: `CallResult.stackLimit` gives the limit of the callee's final
+memory, and `run_preserves_stackLimit` and `invoke_preserves_stackLimit` give it for a run or an
+invocation ([StackLimitPreservation](../CIL/Safety/StackLimitPreservation.lean)).
+
 For a helper specified by an arbitrary `WP` postcondition, use `WP.call_framed` with its checked
 call instruction and the caller's well-formed memory. Its continuation receives the helper
 postcondition, `FrameInvariants` and `AllocationExtension`; select `next` and `lookup` from the
@@ -772,7 +783,9 @@ to an in-range slice. For static byte spans constructed with `newobj ReadOnlySpa
 (which return `.bufferSpan` views whose `MemoryMarshal.GetReference` yields `.readOnlyReference`),
 `SpanView.validate_of_access`, `SpanView.validate_of_read`, `SpanView.validate_reference_valid`,
 `StaticBindingValid.spanView_validate`, and `MemoryBelow.spanView_validate` establish and transport
-span validity without opening memory internals. Vector `stobj`/`ldobj` round trips simplify
+span validity without opening memory internals. A typed span over a whole static field, as
+`RuntimeHelpers.CreateSpan<T>` builds it, steps by `StaticBindingValid.createSpan` when the element
+width divides the field's size and alignment. Vector `stobj`/`ldobj` round trips simplify
 directly through the `@[simp]`/`@[cil_checked]` `decode_word32`, `decode_word64`,
 `decode_vector128`, `decode_vector256`, and `decode_vector512` lemmas.
 
@@ -1575,7 +1588,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 | --- | --- | --- |
 | `OutcomeTrace` | Every execution, through catch and finally handlers, ending in a result or a fault state | [OutcomeTrace](../CIL/Safety/OutcomeTrace.lean) |
 | `RunTrace` | Successful execution of a `HandlerFree` program through next, return, call and construction cases | [ExecutionTrace](../CIL/Safety/ExecutionTrace.lean) |
-| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings and conditional validity | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
+| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, conditional validity and the unchanged `stackLimit` | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
 | `InstructionContract` | Memory effects and conditional output-value validity from one instruction analysis | [InstructionMemoryLemmas](../CIL/Safety/InstructionMemoryLemmas.lean) |
 | `StaticInstructionContract` | Corresponding contract for static-memory instructions | [StaticMemoryLemmas](../CIL/Safety/StaticMemoryLemmas.lean) |
 | `StepContract` | Memory/frame effects and conditional live-value validity for a checked action | [ExecutionInvariants](../CIL/Safety/ExecutionInvariants.lean) |

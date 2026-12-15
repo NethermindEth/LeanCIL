@@ -451,4 +451,14 @@ bind_entry longBodyEntry (memory : Memory) (formed : memory.WellFormed) :=
 
 #print axioms longBodyEntry.checked
 
+/-- Advancing a caller pointer before a confined call gives the same reference after it, even when
+    the call wrote the bytes the pointer names. -/
+theorem add_after_confined (before after : Memory) (base next : Reference)
+    (framed : Confined [(base, 16)] before after) (formed : before.WellFormed)
+    (added : CIL.Safety.add before base 8 1 = .ok next) :
+    CIL.Safety.add after base 8 1 = .ok next :=
+  framed.add formed added
+
+#print axioms add_after_confined
+
 end Tests.LocalCalls

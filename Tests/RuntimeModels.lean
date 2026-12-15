@@ -1,6 +1,7 @@
 import CIL.Safety.Execution
 import CIL.Safety.StepComposition
 import CIL.Safety.BoundaryStepRenaming
+import CIL.Safety.StaticReferences
 import CIL.Extraction.CallAgreement
 import CIL.Extraction.DecodedDefinition
 import CIL.Extraction.UnsafeCalls
@@ -34,6 +35,17 @@ private def staticMemory : Memory := {
 /-- A typed span over the whole field has one element per four bytes. -/
 example : memoryInstruction (.createSpan 4) [.reference (.address ⟨0, 0⟩)] staticMemory =
     .ok (staticMemory, [.span (.address ⟨0, 0⟩) 4]) := rfl
+
+/-- Over any memory, a valid static binding of 16 bytes aligned to 8 spans as two eight-byte
+    elements, the step a getter of a static `ReadOnlySpan<ulong>` takes. -/
+theorem createSpan_symbolic {memory : Memory} {descriptor : CIL.StaticDescriptor}
+    {reference : Reference} (valid : StaticBindingValid memory descriptor reference)
+    (sized : descriptor.bytes.length = 16) (alignment : descriptor.alignment = 8) :
+    memoryInstruction (.createSpan 8) [.reference (.address reference)] memory =
+      .ok (memory, [.span (.address reference) 2]) :=
+  StaticBindingValid.createSpan valid (by decide) (by simp [sized]) (by simp [alignment])
+    (by simp [sized]) []
+#print axioms createSpan_symbolic
 
 /-- A method with no code, on the scalar profile. -/
 private def body : CIL.Method := { code := [], locals := [], returnsValue := false }
@@ -171,6 +183,7 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
+    .spanIndexOfAnyExcept,
     .arrayFill element false, .bigMul64 false, .divRemOut 32,
     .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
@@ -794,6 +807,20 @@ theorem asSpan_result : run asSpanBody [.object .null] =
     .ok [.bufferSpan ⟨.null, 0, 1, true⟩] := rfl
 
 #print axioms asSpan_result
+
+cil_decoded_method searchBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"IndexOfAnyExcept"
+    (.primitive .int32) [span false, byte] [byte])
+
+/-- Every static byte is 7, so a search for 7 finds nothing and any other value stops at 0. -/
+theorem search_result :
+    run searchBody [.bufferSpan ⟨.address ⟨0, 0⟩, 16, 1, false⟩, .scalar (.i32 7)] staticMemory =
+      .ok [.scalar (.i32 (-1))] ∧
+    run searchBody [.bufferSpan ⟨.address ⟨0, 3⟩, 4, 1, false⟩, .scalar (.i32 0)] staticMemory =
+      .ok [.scalar (.i32 0)] := by
+  constructor <;> rfl
+
+#print axioms search_result
 
 cil_decoded_method fillArrayBody := wrapper FeatureProfile.scalar layouts
   (member (.atom runtimeScope "System.Array" .classType) name!"Fill" .void [.array byte,
