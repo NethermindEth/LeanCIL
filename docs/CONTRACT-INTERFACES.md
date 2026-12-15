@@ -340,9 +340,10 @@ another `verified` production row of the same results proves it. That row:
 - staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
   source hashes, so the contract constant has the same definition for both rows;
 - relies on no initialization or static-value assumption;
-- states `C.Holds Extracted.program 0`, or `HoldsGiven Extracted.program Extracted.ImportsHold
-  (fun linked => C.Holds linked 0)`, for the same constant `C`, declared by a module of the file.
-  The audit inlines constants of the proof module, so a contract declared there proves nothing.
+- states `C.Holds Extracted.program 0`, with the canonical numeral `0` and the generated
+  program, for the same constant `C`, declared by a module of the file. The audit inlines
+  constants of the proof module, so a contract declared there proves nothing. Such a row has no
+  generated `Extracted.ImportsHold`, so a `HoldsGiven` statement proves nothing either.
 
 A row whose `callvirt` of an assumed virtual method may reach an override (the method is neither
 final nor of a sealed type) is never composed: the callee's proof covers only its own body, and
