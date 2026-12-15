@@ -15,7 +15,7 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   have targetValid : target.validate memory = .ok () := permitted.2.2.2.2.2.2.2.1
   dsimp only [SpanImportFixture.copy, MethodContract.Returns]
   apply WP.enter found
-    (by simp [checkedValue_span memory source sourceValid, checkedValue_span memory target targetValid])
+    (by simp [checkedValue_span memory source sourceValid, checkedValue_span memory target targetValid] <;> rfl)
     (by rfl)
   apply WP.step found (by rfl) (by cil_checked_step [sourceValid])
   apply WP.step found (by rfl) (by cil_checked_step [targetValid])
