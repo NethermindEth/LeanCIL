@@ -388,13 +388,17 @@ specialization are unsupported. Unconstrained virtual calls on classes use
 [virtual dispatch](SOUNDNESS-EXECUTION.md#virtual-dispatch).
 
 A static Boolean getter used as a compile-time flag selects code the way the JIT does: when a
-plain `call` or the resolved target of `constrained. T; call` takes no parameters, returns
-`System.Boolean` and its own feature certificate shows the same 0 or 1 at every reachable `ret`,
-the pushed word feeds the [feature-flow analysis](#runtime-calls-and-simd) and the block it rules
-out is emitted as unsupported placeholders, so code there is never translated or validated. The
-getter may compute its word from other flag getters, type tests and feature tests, as in
-`=> A.IsActive && !B.IsActive` or `=> TFlag.IsActive || typeof(TFlag) == typeof(Forced)` in a
-closed generic type; a getter supplied by a derived interface folds the same way. The call itself
+plain `call` or the resolved target of `constrained. T; call` is static, returns `System.Boolean`
+and its own feature certificate shows the same 0 or 1 at every reachable `ret`, the pushed word
+feeds the [feature-flow analysis](#runtime-calls-and-simd) and the
+block it rules out is emitted as unsupported placeholders, so code there is never translated or
+validated. The getter may compute its word from other flag getters, type tests and feature
+tests, as in `=> A.IsActive && !B.IsActive` or
+`=> TFlag.IsActive || typeof(TFlag) == typeof(Forced)` in a closed generic type; a getter
+supplied by a derived interface folds the same way. A method with parameters folds when its word
+does not depend on them, as in a false `Flag` guarding
+`static bool CanUse(byte* data) => Flag.IsActive && ((nuint)data & 7) == 0`: its certificate
+treats every argument as unknown, and the call pops them. The call itself
 is still emitted and executed. Lean reads the word from the callee's certificate, which the
 callee's own obligation validates. A getter that reads a static field or an untracked value, a
 tail call, a call cycle and a call to an imported method leave both edges live.
@@ -497,6 +501,12 @@ binds for a writable receiver after converting it, compares the two views' bytes
 compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
 the comparer overloads are not modelled.
 
+`MemoryExtensions.IndexOfAnyExcept<byte>(ReadOnlySpan<byte>, byte)` and its `Span<byte>`
+overload return the index of the first byte other than the value, or -1. The model reads every
+byte of the span, so each must be readable and initialized even past the first mismatch; it
+needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
+element types and the multi-value and `SearchValues` overloads are unsupported.
+
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
 `ArgumentOutOfRangeException`. A short `TryRead` writes initialized `default(T)` to its out
@@ -556,9 +566,23 @@ ordinary reference, or the referenced view for an admitted span type (see
 specialization keys and constrained-slot matching keep the modifier. A method whose declaring
 type also has a modifier-only twin is rejected
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
-`modopt`, other `modreq` types, the modifier on a by-value parameter, inside the reference or on
-a return, and an `InAttribute` from any other scope are rejected. Imported and exported contract
-signatures admit no modifier.
+`modopt`, other `modreq` types, the modifier on a by-value parameter or inside the reference, and
+an `InAttribute` from any other scope are rejected. Imported and exported contract signatures admit
+no modifier.
+
+### `ref readonly` returns
+
+C# encodes a `ref readonly` return as `T& modreq(System.Runtime.InteropServices.InAttribute)`, the
+modifier of an `in` parameter, which is admitted on a return under the same rules when `T` names no
+generic parameter. The method returns the plain reference, as an entry or behind a call; selectors,
+recorded signatures and specialization keys keep the modifier. A generic method's open
+`ref readonly` return is rejected: call sites substitute around a modifier, so it has no closed
+reading, and the span indexers' `!0& modreq(InAttribute)` stays the spelling their models check.
+`modopt`, other `modreq` types, the modifier on a by-value return or inside the reference, and an
+`InAttribute` from any other scope are rejected with the modified type in the message.
+
+The modifier is a compile-time contract the CLR does not enforce, so a caller's store through the
+returned reference is an ordinary by-reference write, and the model runs it as one.
 
 ### `init` accessors
 
@@ -639,6 +663,8 @@ pair of seeds. Symbolic values stop evaluation, so such proofs use `with_unfoldi
 stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is rejected, as are
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
+
+A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
 
 ## Runtime calls and SIMD
 
@@ -831,6 +857,7 @@ every admitted hardware profile.
 | `System.UInt32`, `System.UInt64`, `System.UIntPtr` | Static `Log2` | Floor base-two logarithm in the input's integer type; zero input returns zero. |
 | `System.Numerics.BitOperations` | `RoundUpToPowerOf2` on `uint`, `ulong` or `nuint` | Least power of two at least the input; zero for zero input or overflow |
 | `System.Buffers.Binary.BinaryPrimitives` | `ReverseEndianness` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | Reverse bytes within the value; preserve signed return conventions; byte/sbyte are identity operations |
+| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
 | `System.ArgumentNullException` | `ThrowIfNull(object, string)` | The call runs a checked guard that raises `ArgumentNullException` for a null argument and otherwise pops both operands; the parameter name is never read |
 | `System.ArgumentOutOfRangeException` | `ThrowIfZero`, `ThrowIfNegative`, `ThrowIfNegativeOrZero`, `ThrowIfEqual`, `ThrowIfNotEqual`, `ThrowIfGreaterThan`, `ThrowIfGreaterThanOrEqual`, `ThrowIfLessThan`, `ThrowIfLessThanOrEqual` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | The call runs a checked guard that raises `ArgumentOutOfRangeException` exactly when the integer test holds, comparing unsigned types as unsigned, and otherwise pops its operands; see [argument guards](SOUNDNESS-RUNTIME.md#argument-guards) |
 | Primitive integer types | Instance `CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` | The receiver is read through its reference; the narrow types return the difference of the values and the wide types -1, 0 or 1; see [primitive comparison](SOUNDNESS-RUNTIME.md#primitive-comparison) |
@@ -882,7 +909,8 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
 Native-width overloads use the validated 64-bit target. The 128-bit (`Int128` and `UInt128`
-`BigMul`), generic-math and other unlisted helper overloads are unsupported. The extractor
+`BigMul`), generic-math helpers other than the integer `CreateTruncating` conversions and other
+unlisted helper overloads are unsupported. The extractor
 validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
 and signature. Correspondence to the runtime's implementation is an assumption; see
 [portable bit helpers](SOUNDNESS-RUNTIME.md#portable-bit-helpers).

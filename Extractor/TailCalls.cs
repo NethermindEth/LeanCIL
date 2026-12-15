@@ -19,13 +19,13 @@ internal static class TailCalls
         {
             ManagedPointers.Validate(indirect, method.Module, architecture);
             if (StructuralSignatures.Current.Type(indirect.ReturnType) !=
-                StructuralSignatures.Current.Type(InitAccessors.Return(method.ReturnType)))
+                StructuralSignatures.Current.Type(MethodReturns.Runtime(method.ReturnType)))
                 throw new InvalidDataException("Unsupported tail prefix: mismatched indirect return type");
             return;
         }
         if (prefix.Next is not { OpCode.Code: Code.Call, Operand: MethodReference target } ||
-            StructuralSignatures.Current.Type(InitAccessors.Return(CallReturnType.Resolve(target))) !=
-                StructuralSignatures.Current.Type(InitAccessors.Return(method.ReturnType)) ||
+            StructuralSignatures.Current.Type(MethodReturns.Runtime(CallReturnType.Resolve(target))) !=
+                StructuralSignatures.Current.Type(MethodReturns.Runtime(method.ReturnType)) ||
             target.DeclaringType.Scope != method.Module)
             throw new InvalidDataException(
                 "Unsupported tail prefix: requires same-assembly direct call with matching return type");

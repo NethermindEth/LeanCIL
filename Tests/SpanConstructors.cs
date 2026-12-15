@@ -187,7 +187,7 @@ foreach (var mutation in new[] { "reset-scope", "reset-unscoped", "reset-interio
         AssemblyNameReference? scope = null;
         if (mutation == "reset-scope")
         {
-            scope = new AssemblyNameReference("System.Runtime", new Version(9, 0, 0, 0));
+            scope = new AssemblyNameReference("System.Runtime", new Version(12, 0, 0, 0));
             altered.AssemblyReferences.Add(scope);
         }
         var owner = new TypeReference("System", "Span`1", altered, scope, true);
