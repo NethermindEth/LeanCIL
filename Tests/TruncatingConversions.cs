@@ -149,7 +149,7 @@ foreach (var mutation in new[] { "return", "owner", "argument", "parameter", "in
             case "instance": call.ElementMethod.HasThis = true; break;
             case "scope": call.ElementMethod.DeclaringType.Scope = module; break;
             case "version":
-                ((AssemblyNameReference)call.ElementMethod.DeclaringType.Scope).Version = new Version(9, 0, 0, 0);
+                ((AssemblyNameReference)call.ElementMethod.DeclaringType.Scope).Version = new Version(12, 0, 0, 0);
                 break;
         }
         module.Write(dll);
