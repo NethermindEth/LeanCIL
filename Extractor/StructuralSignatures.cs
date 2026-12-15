@@ -291,11 +291,11 @@ internal sealed class StructuralSignatures(PinnedAssemblies owner)
             .Concat(types.Skip(1).Select(id => (long)id))));
     }
 
-    /// <summary>A method signature erases only the separately validated in and init tags.</summary>
+    /// <summary>A method signature erases only the separately validated in, ref readonly and init tags.</summary>
     internal Signature ErasedMethod(MethodDefinition method)
     {
         RequireLive();
-        int[] types = Types([InitAccessors.Return(method.ReturnType),
+        int[] types = Types([MethodReturns.Runtime(method.ReturnType),
             .. method.Parameters.Select(parameter => InReferences.Parameter(parameter.ParameterType))]);
         return new(this, Intern(new long[] { 15, method.HasThis ? 1 : 0, method.ExplicitThis ? 1 : 0,
             (int)method.CallingConvention, method.GenericParameters.Count, types[0], types.Length - 1 }
