@@ -118,6 +118,54 @@ theorem checked (memory : Memory) (reference : ManagedReference) (view : SpanVie
 
 end Tests.SymbolicStorageEntry
 
+namespace Tests.ReferenceParameterHome
+open CIL.Safety
+
+/-- An addressed byref parameter ahead of an addressed scalar parameter, as a method that passes
+    one of its `ref` parameters on by address. -/
+def body : CIL.Method := {
+  code := [.ret], locals := [], returnsValue := false
+  parameterHomes := [(0, .reference), (1, .word32)] }
+
+/-- A null byref argument's root reduces first, so the scalar home after it allocates in
+    symbolic memory with no `simplifying` facts. -/
+bind_entry entry (memory : Memory) (value : CIL.W32) (wellFormed : memory.WellFormed) := body
+  with [.reference .null, .scalar (.i32 value)] from memory allocating wellFormed
+
+/-- The entered frame keeps the null root ahead of the scalar's home. -/
+theorem null_root_then_home (memory : Memory) (value : CIL.W32) (wellFormed : memory.WellFormed) :
+    ∃ home entered, enterFrame body [.reference .null, .scalar (.i32 value)] memory =
+      .ok (entry.frame memory home, entered) := by
+  obtain ⟨home, entered, enter⟩ := entry.checked memory value wellFormed
+  exact ⟨home, entered, enter.setup⟩
+#print axioms null_root_then_home
+
+/-- A byref parameter after an allocating local and ahead of a numeric home: its argument is
+    stored in the memory after the local's home, where the caller's `formed` fact is transported. -/
+def afterLocal : CIL.Method := {
+  code := [.ret], locals := [.i64 7], returnsValue := false
+  localKinds := [.word64], parameterHomes := [(0, .reference), (1, .word32)] }
+
+bind_entry afterLocalEntry (memory : Memory) (r : Reference) (wellFormed : memory.WellFormed)
+    (formed : form memory r = .ok r) := afterLocal
+  with [.reference (.address r), .scalar (.i32 9)] from memory allocating wellFormed
+  simplifying [formed]
+
+/-- The frame holds the local's home, the formed root and the numeric home, in that order. -/
+theorem formed_root_after_local (memory : Memory) (r : Reference)
+    (wellFormed : memory.WellFormed) (formed : form memory r = .ok r) :
+    ∃ first second entered,
+      enterFrame afterLocal [.reference (.address r), .scalar (.i32 9)] memory =
+        .ok (afterLocalEntry.frame memory r first second, entered) ∧
+      (afterLocalEntry.frame memory r first second).locals =
+        [.bytes .word64 first, .root (some (.address r)), .bytes .word32 second] := by
+  obtain ⟨first, second, entered, enter⟩ :=
+    afterLocalEntry.checked memory r wellFormed formed
+  exact ⟨first, second, entered, enter.setup, rfl⟩
+#print axioms formed_root_after_local
+
+end Tests.ReferenceParameterHome
+
 namespace Tests.TypedHomeFacts
 open CIL.Safety
 

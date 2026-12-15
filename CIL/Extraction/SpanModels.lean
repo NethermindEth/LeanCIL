@@ -33,6 +33,22 @@ private def spanName (writable : Bool) : String :=
 def spanHead (writable : Bool) : TypeExpr :=
   .constructor runtimeScope (spanName writable)
 
+/-- `System.MemoryExtensions`, the nongeneric System.Memory type of the span extension methods. -/
+def memoryExtensions : TypeExpr := .atom spanMemoryScope "System.MemoryExtensions" .classType
+
+/-- The external operand of a static `MemoryExtensions` method over one method type variable:
+    `signature` and the identity `target` retain that variable from the original MemberRef. -/
+def memoryExtensionsOperand (name : String) (signature : TypeExpr → OpenSignature)
+    (target : String) : ModelOperand :=
+  .external (fun _ => signature (.parameter 0)) name fun _ => some target
+
+/-- A static `MemoryExtensions` method named `name`, generic over one type variable, whose
+    closed signature is `signature`. -/
+def MethodRef.memoryExtension (method : MethodRef) (name : MetadataName)
+    (signature : OpenSignature) : Bool :=
+  !method.hasThis && method.genericArity == 1 && method.owner == memoryExtensions &&
+    method.name == name && method.signature 0x10 == signature
+
 /-- The runtime signature spelling of a checked span constructor. -/
 def spanOwnerName? (head : TypeExpr) : Option String :=
   if head == spanHead true then some (spanName true)

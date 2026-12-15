@@ -133,27 +133,41 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
       simp [hStore]
 #print axioms makeParameterHomes_cons_of_makeLocal
 
-/-- A span parameter home allocates nothing, so the homes after it start from the same memory
-    and a later byte-backed home's `makeLocal` equation still applies. -/
-theorem makeParameterHomes_cons_span {activation : Nat} (paramIndex : Nat) {width : Nat}
-    {writable : Bool} {rest : List (Nat × CIL.LocalKind)} {args : List Value} {value : Value}
-    {m : Memory} (argAt : args[paramIndex]? = some value) (positive : 0 < width)
-    (bounded : width < 2 ^ 64) :
-    makeParameterHomes activation ((paramIndex, .span width writable) :: rest) args m =
+/-- A store into a slot that is not a byte home keeps memory. -/
+theorem storeLocal_memory_of_not_bytes {memory after : Memory} {slot stored : LocalSlot}
+    {value : Value} (notBytes : ∀ kind reference, slot ≠ .bytes kind reference)
+    (result : storeLocal memory slot value = .ok (stored, after)) : after = memory := by
+  cases slot
+  case bytes kind reference => exact absurd rfl (notBytes kind reference)
+  all_goals
+    unfold storeLocal at result
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at result
+    repeat' (first | contradiction | split at result)
+    all_goals (cases result; simp_all)
+#print axioms storeLocal_memory_of_not_bytes
+
+/-- A parameter home that `makeLocal` creates without allocating, and whose store keeps memory,
+    leaves the homes after it to start from the same memory, so a later byte-backed home's
+    `makeLocal` equation still applies. -/
+theorem makeParameterHomes_cons_unallocated {activation : Nat} (paramIndex : Nat)
+    {kind : CIL.LocalKind} {rest : List (Nat × CIL.LocalKind)} {args : List Value}
+    {value : Value} {m : Memory} {empty : LocalSlot}
+    (argAt : args[paramIndex]? = some value)
+    (made : makeLocal activation kind .unmodeled m = .ok (empty, [], m))
+    (kept : ∀ {slot after}, storeLocal m empty value = .ok (slot, after) → after = m) :
+    makeParameterHomes activation ((paramIndex, kind) :: rest) args m =
       (do
-        let (slot, _) ← storeLocal m (.span width writable none) value
+        let (slot, _) ← storeLocal m empty value
         let (homes, other, memory) ← makeParameterHomes activation rest args m
         return ((paramIndex, slot) :: homes, other, memory)) := by
   conv => lhs; unfold makeParameterHomes
-  cases stored : storeLocal m (.span width writable none) value with
-  | error fault =>
-    simp [argAt, makeLocal, positive, bounded, stored, Bind.bind, Except.bind]
+  cases stored : storeLocal m empty value with
+  | error fault => simp [argAt, made, stored, Bind.bind, Except.bind]
   | ok pair =>
     obtain ⟨slot, after⟩ := pair
-    obtain rfl := (storeLocal_span_slot stored).2
-    simp [argAt, makeLocal, positive, bounded, stored, Bind.bind, Except.bind, Pure.pure,
-      Except.pure]
-#print axioms makeParameterHomes_cons_span
+    obtain rfl := kept stored
+    simp [argAt, made, stored, Bind.bind, Except.bind, Pure.pure, Except.pure]
+#print axioms makeParameterHomes_cons_unallocated
 
 /-- Frame setup through one more local home keeps the caller's memory below its watermark and
     does not lower that watermark. -/
@@ -167,6 +181,22 @@ theorem MemoryBelow.makeLocal_after {memory current allocated : Memory} {activat
   let setup := makeLocal_setup _ _ _ _ _ _ _ made
   ⟨below.1.trans (setup.below.weaken below.2), Nat.le_trans below.2 setup.fresh.1.next⟩
 #print axioms MemoryBelow.makeLocal_after
+
+/-- A reference formed in well-formed memory forms in any memory that keeps everything below that
+    memory's watermark. -/
+theorem form_of_below {before after : Memory} {reference : Reference}
+    (valid : form before reference = .ok reference) (wellFormed : before.WellFormed)
+    (kept : MemoryBelow before.nextIdentity before after) : form after reference = .ok reference :=
+  (kept.form reference (wellFormed.form_bound valid)).trans valid
+#print axioms form_of_below
+
+/-- A reference that forms is stored in a root as itself. -/
+theorem formValue_of_form {memory : Memory} {reference : Reference}
+    (formed : form memory reference = .ok reference) :
+    formValue memory (.address reference) = .ok (.reference (.address reference)) := by
+  simp [formValue, checkedAt, formed, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+    Except.pure]
+#print axioms formValue_of_form
 
 /-- Derive parameterized frames, memory and local homes from checked allocation; an
     allocating entry also proves `wellFormed`, `writableHomes`, `completeHomes` (when every slot
@@ -408,10 +438,17 @@ private def resolveKnownHome (kind value : Expr) (facts : Array Term) :
     if ok then return some (numberTerm, result, fitsProof)
     return none
 
+/-- A parameter home that allocates nothing: its parameter index, its kind, and how many
+    allocating homes precede it. -/
+private structure UnallocatedHome where
+  paramIndex : Nat
+  kind : Term
+  before : Nat
+
 /-- Find every allocating local and byte-backed parameter home of `body`, retaining an
-    initializer only when it fits its kind. -/
+    initializer only when it fits its kind, and every parameter home that allocates nothing. -/
 private def allocatedLocals (body args : Term) (facts : Array Term) :
-    TermElabM (Array AllocatedLocal × Array (Nat × Nat)) := do
+    TermElabM (Array AllocatedLocal × Array UnallocatedHome) := do
   let kinds ← Term.elabTerm (← `(CIL.Method.localKinds $body)) none
   let values ← Term.elabTerm (← `(CIL.Method.locals $body)) none
   Term.synthesizeSyntheticMVarsNoPostponing
@@ -440,20 +477,18 @@ private def allocatedLocals (body args : Term) (facts : Array Term) :
   let params ← Term.elabTerm (← `(CIL.Method.parameterHomes $body)) none
   Term.synthesizeSyntheticMVarsNoPostponing
   let mut params ← instantiateMVars params
-  let mut spans := #[]
+  let mut unallocated : Array UnallocatedHome := #[]
   repeat
     match (← Meta.whnf params).getAppFnArgs with
     | (``List.cons, #[_, pair, paramTail]) =>
       let (``Prod.mk, #[_, _, paramIdxExpr, kind]) := (← Meta.whnf pair).getAppFnArgs
         | throwError "Parameter home entry must reduce to an index-kind pair"
       let storage ← Meta.whnf kind
-      if storage.isAppOf ``CIL.LocalKind.span then
-        let some paramIdx ← (Meta.evalNat (← Meta.reduce paramIdxExpr)).run
-          | throwError "Parameter home index must reduce to a natural number"
-        spans := spans.push (paramIdx, found.size)
-      unless unallocatedKinds.any storage.isAppOf do
-        let some paramIdx ← (Meta.evalNat (← Meta.reduce paramIdxExpr)).run
-          | throwError "Parameter home index must reduce to a natural number"
+      let some paramIdx ← (Meta.evalNat (← Meta.reduce paramIdxExpr)).run
+        | throwError "Parameter home index must reduce to a natural number"
+      if unallocatedKinds.any storage.isAppOf then
+        unallocated := unallocated.push ⟨paramIdx, ← PrettyPrinter.delab kind, found.size⟩
+      else
         let argEntry ← Term.elabTerm (← `(($args : List Value)[$(quote paramIdx)]?)) none
         Term.synthesizeSyntheticMVarsNoPostponing
         let argEntry ← Meta.whnf (← instantiateMVars argEntry)
@@ -472,7 +507,7 @@ private def allocatedLocals (body args : Term) (facts : Array Term) :
       index := index + 1
     | (``List.nil, _) => break
     | _ => throwError "Parameter homes must reduce to a list"
-  return (found, spans)
+  return (found, unallocated)
 
 /-- The kind of each slot of the entered frame of `body`: its declared locals, then its parameter
     homes, as `enterFrame` appends them. -/
@@ -573,7 +608,11 @@ private def elabAllocatingEntry (name : Ident)
   let setupName := (← getCurrNamespace) ++ name.getId ++ `setup
   let (homes, frameBinders, frameParameters, frameValue, parameters) ←
       liftTermElabM <| Term.elabBinders binders fun variables => do
-    let (homes, spans) ← allocatedLocals body args facts
+    let (homes, unallocated) ← allocatedLocals body args facts
+    -- A home that allocates nothing must reduce before a later byte-backed parameter home's
+    -- `makeLocal` equation can apply.
+    let unallocated := unallocated.filter fun home =>
+      homes[home.before:].any (·.paramIndex.isSome)
     withAllocatedHomes memory homes 0 memory #[] fun introduced final => do
       let references ← (List.range homes.size).toArray.mapM fun position =>
         entryAt "bind_entry" introduced (3 * position)
@@ -594,11 +633,11 @@ private def elabAllocatingEntry (name : Ident)
             catch _ => pure false
           saved.restore
           if accepted then transported := transported.push candidate
-        -- A span parameter home stores its argument in the memory after the homes before it.
+        -- Such a home stores its argument in the memory after the homes before it, so the caller's
+        -- facts are also transported there along the `madeN` equations.
         let mut stops : Array Nat := #[]
-        for (_, before) in spans do
-          if 0 < before && before < homes.size && !stops.contains before then
-            stops := stops.push before
+        for home in unallocated do
+          unless stops.contains home.before do stops := stops.push home.before
         for before in stops do
           let mut below ← `((⟨MemoryBelow.refl _ _, Nat.le_refl _⟩ :
             MemoryBelow ($memory).nextIdentity $memory $memory ∧
@@ -606,19 +645,22 @@ private def elabAllocatingEntry (name : Ident)
           for home in homes[:before] do
             below ← `(MemoryBelow.makeLocal_after $below $(indexed "made" home.index))
           for fact in facts do
-            let candidate ← `(SpanView.validate_below _ $fact $wellFormed ($below).1)
-            let saved ← saveState
-            let accepted ← try
-                let _ ← Term.withoutErrToSorry <| Term.elabTerm candidate none
-                Term.synthesizeSyntheticMVarsNoPostponing
-                pure true
-              catch _ => pure false
-            saved.restore
-            if accepted then transported := transported.push candidate
+            for candidate in #[← `(SpanView.validate_below _ $fact $wellFormed ($below).1),
+                ← `(formValue_of_form (form_of_below $fact $wellFormed ($below).1))] do
+              let saved ← saveState
+              let accepted ← try
+                  let _ ← Term.withoutErrToSorry <| Term.elabTerm candidate none
+                  Term.synthesizeSyntheticMVarsNoPostponing
+                  pure true
+                catch _ => pure false
+              saved.restore
+              if accepted then transported := transported.push candidate
         let mut made : Array Term := #[]
-        for (paramIdx, _) in spans.filter (fun span => span.2 < homes.size) do
-          made := made.push (← `(makeParameterHomes_cons_span $(quote paramIdx)
-            (args := $args) (by rfl)))
+        unless unallocated.isEmpty do made := made.push (← `(formValue_null))
+        for home in unallocated do
+          made := made.push (← `(makeParameterHomes_cons_unallocated $(quote home.paramIndex)
+            (kind := $(home.kind)) (args := $args) rfl rfl
+            fun stored => storeLocal_memory_of_not_bytes (by intro _ _ e; cases e) stored))
         for home in homes do
           let madeId := indexed "made" home.index
           match home.paramIndex with
