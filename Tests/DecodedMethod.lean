@@ -19,7 +19,8 @@ is the decoder's method, written as literals its facts and stepping read, with a
 struct local written as `List.replicate size 0` so frame entry gives the term a caller's
 hypothesis about making that local names. A call decodes to the method its operand names, with
 the target the supplied link table gives its pc, and the call check rejects a link that names
-another method.
+another method. A compiled interpolated string folds only with the literal length and hole count
+the compiler emits, and an emitted use of its handler local refuses object admission.
 -/
 
 namespace Tests.DecodedMethod
@@ -161,7 +162,9 @@ theorem ordinaryStaticStoreRefused :
 
 #print axioms ordinaryStaticStoreRefused
 
-/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. -/
+/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. A
+    framework scope's field is refused here; another assembly's field is bound to a pinned slice
+    by `StaticIdentitiesValid` instead. -/
 theorem ordinaryStaticRefusals :
     let field := bias.field
     let descriptor := bias
@@ -169,7 +172,7 @@ theorem ordinaryStaticRefusals :
     let changed := { init with literal := some (.i32 8) }
     let wrongLiteral := { descriptor with initializer := some changed }
     let wrongCallee := { descriptor with initializer := some { init with method := 1 } }
-    let other := { field with owner := .object "Foreign" "Statics" }
+    let other := { field with owner := .object Extraction.runtimeScope "Statics" }
     [126, 127, 128].all (fun opcode =>
       let pc := if opcode == 128 then 1 else 0
       let wrong := [{ field with name := name!"Other" }, { field with index := 0 },
@@ -1052,5 +1055,78 @@ def failedRaw : Extraction.RawMethod := sorry
   not evaluated -/
 #guard_msgs (whitespace := lax) in
 cil_evaluated failedCopy : Extraction.RawMethod := failedRaw
+
+/-- A direct call of an instance method of the interpolated string handler. -/
+private def handlerSite (name : MetadataName) (parameters : List TypeExpr) (result : TypeExpr) :
+    RawOperand :=
+  let method : MethodRef :=
+    { owner := interpolationHandler, name, hasThis := true, genericArity := 0,
+      returnType := result, parameters }
+  .call
+    { method, declared := method.signature 0x20, target := .external "handler",
+      typeArguments := [], parameterCount := parameters.length,
+      returnsValue := result != .void }
+
+/-- The handler's `AppendFormatted<int>(int)`. -/
+private def formattedSite : RawOperand :=
+  let int := TypeExpr.primitive .int32
+  let method : MethodRef :=
+    { owner := interpolationHandler, name := name!"AppendFormatted", hasThis := true,
+      genericArity := 1, returnType := .void, parameters := [int], methodArguments := [int] }
+  .call
+    { method,
+      declared := { convention := 0x30, returnType := .void, parameters := [.parameter 0] },
+      target := .external "handler", typeArguments := [int], parameterCount := 1,
+      returnsValue := false }
+
+/-- `$"ab{x}"` over the handler local 0 and argument 0, with the stated literal length and hole
+    count, ending in `ToStringAndClear`; `hole` false drops the formatted value. -/
+private def interpolated (literalLength holeCount : RawOperand) (hole := true) :
+    List RawInstruction :=
+  let int := TypeExpr.primitive .int32
+  [instr 0 18 (.local 0), instr 2 32 literalLength, instr 7 32 holeCount,
+    instr 12 40 (handlerSite name!".ctor" [int, int] .void),
+    instr 17 18 (.local 0), instr 19 114 (.text "ab"),
+    instr 24 40 (handlerSite name!"AppendLiteral" [messageParameter] .void)] ++
+  (if hole then [instr 29 18 (.local 0), instr 31 2, instr 32 40 formattedSite] else []) ++
+  [instr 37 18 (.local 0), instr 39 40 (handlerSite name!"ToStringAndClear" [] messageParameter)]
+
+/-- The roles of `interpolated` with a hole: the construction, the literal's segment, the hole's
+    segment with its live argument, and the closing address that drops it. -/
+private def interpolatedRoles : List FoldRole :=
+  [.interpolation true, .interpolation false, .interpolation false, .interpolation false,
+    .interpolation false, .interpolation false, .interpolation false,
+    .interpolation false, .argument, .interpolation false, .consumed, .freshString]
+
+/-- The fold assigns each role of a literal then a hole: the handler instructions emit nothing,
+    the formatted argument stays live, the next address drops it, and `ToStringAndClear` makes
+    the fresh string. A branch may enter at the construction but not inside, which blocks every
+    role. A literal length or hole count other than the compiler's, an oversized length, and a
+    string with no formatted value give no fold. -/
+theorem interpolation_roles :
+    interpolationFold (interpolated (.integer 2) (.integer 1)) = some interpolatedRoles ∧
+      foldRoles (interpolated (.integer 2) (.integer 1)) = interpolatedRoles.map some ∧
+      foldRoles (interpolated (.integer 2) (.integer 1) ++ [instr 44 43 (.target 0)]) =
+        interpolatedRoles.map some ++ [none] ∧
+      foldRoles (interpolated (.integer 2) (.integer 1) ++ [instr 44 43 (.target 5)]) =
+        List.replicate 12 (some .blocked) ++ [none] ∧
+      interpolationFold (interpolated (.integer 3) (.integer 1)) = none ∧
+      interpolationFold (interpolated (.integer 2) (.integer 2)) = none ∧
+      interpolationFold (interpolated (.integer 0x7FFFFFF0) (.integer 1)) = none ∧
+      interpolationFold (interpolated (.integer 2) (.integer 0) (hole := false)) = none := by
+  decide +kernel
+#print axioms interpolation_roles
+
+/-- An emitted load of an interpolated string handler local refuses object admission, as long as
+    it names the handler; the same load of an `int` local, or the handler's `ldloca` folded to
+    `nop`, is admitted. -/
+theorem handler_local_refused :
+    let source := method 8 false [interpolationHandler] [instr 0 6, instr 1 0x26, instr 2 0x2A]
+    objectSites source [true, true, true] (frame [.ldloc 0, .pop, .ret]) = none ∧
+      objectSites { source with locals := [.primitive .int32] } [true, true, true]
+        (frame [.ldloc 0, .pop, .ret]) = some [] ∧
+      objectSites source [true, true, true] (frame [.nop, .pop, .ret]) = some [] := by
+  exact ⟨rfl, rfl, rfl⟩
+#print axioms handler_local_refused
 
 end Tests.DecodedMethod

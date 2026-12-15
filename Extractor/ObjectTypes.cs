@@ -33,7 +33,8 @@ internal static class ObjectTypes
 
     /// <summary>
     /// Rejects a candidate class whose instances the heap model cannot represent, naming why. A class derives from
-    /// System.Object directly or through admitted classes; an abstract class is admitted as a type, never constructed.
+    /// System.Object or System.Exception directly or through admitted classes; an abstract class is admitted as a
+    /// type, never constructed.
     /// </summary>
     internal static TypeDefinition Validate(TypeReference type)
     {
@@ -54,12 +55,12 @@ internal static class ObjectTypes
                 "\n  A finalizer runs outside the extracted call graph.");
         var parent = definition.BaseType ?? throw new InvalidDataException(Unsupported + type.FullName);
         if (parent.FullName == "System.Object" &&
-            RuntimeModels.ExactScope(parent, PlatformAssemblies.SystemRuntime))
+            RuntimeModels.ExactScope(parent, PlatformAssemblies.SystemRuntime) || IsExceptionRoot(parent))
             return definition;
         if (!Candidate(parent))
             throw new InvalidDataException(Unsupported + type.FullName +
-                "\n  Only classes deriving from System.Object through admitted classes are modelled; " +
-                parent.FullName + " is not one.");
+                "\n  Only classes deriving from System.Object or System.Exception through admitted classes are " +
+                "modelled; " + parent.FullName + " is not one.");
         try { Validate(parent); }
         catch (InvalidDataException error)
         {
@@ -69,25 +70,58 @@ internal static class ObjectTypes
         return definition;
     }
 
-    /// <summary>The admitted base classes of an admitted class, nearest first, excluding System.Object.</summary>
+    /// <summary>
+    /// The admitted base classes of an admitted class, nearest first, excluding System.Object. A lineage rooted at
+    /// System.Exception ends with its System.Runtime reference.
+    /// </summary>
     internal static TypeReference[] Bases(TypeReference type)
     {
         if (IsStringDefinition(type)) return [];
         var bases = new List<TypeReference>();
         // Validate checks the entire lineage, including the assembly identity of its root.
         for (var parent = Validate(type).BaseType; parent is not null && parent.FullName != "System.Object";
-            parent = parent.Resolve().BaseType)
+            parent = IsExceptionRoot(parent) ? null : parent.Resolve().BaseType)
             bases.Add(parent);
         return [.. bases];
     }
 
     /// <summary>
-    /// The instance fields of an admitted class in model order: its bases' fields first, farthest base first, then
-    /// its own in declaration order. Each takes one 8-byte slot, so a derived instance extends its base's layout.
+    /// The System.Exception reference a pinned class's lineage may end at. Its fields are CoreLib's, which the bound
+    /// <c>Exception(string)</c> constructor rows carry, so only a base call to that constructor initialises them.
+    /// </summary>
+    internal static bool IsExceptionRoot(TypeReference type) =>
+        type is not TypeSpecification && type.FullName == "System.Exception" &&
+        RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>
+    /// The instance fields CoreLib's System.Exception declares before a derived class's own; the kernel recounts them
+    /// from the carried CoreLib rows.
+    /// </summary>
+    internal const int ExceptionFieldCount = 14;
+
+    /// <summary>The slots of an admitted class's lineage that no pinned field definition names.</summary>
+    internal static int InheritedSlots(TypeReference type) =>
+        Bases(type) is [.., var root] && IsExceptionRoot(root) ? ExceptionFieldCount : 0;
+
+    /// <summary>
+    /// The pinned instance fields of an admitted class in model order: its bases' fields first, farthest base
+    /// first, then its own in declaration order. Each takes one 8-byte slot after <see cref="InheritedSlots"/>, so a
+    /// derived instance extends its base's layout.
     /// </summary>
     internal static FieldDefinition[] Fields(TypeReference type) =>
-        [.. Bases(type).Reverse().Append(type).SelectMany(owner =>
+        [.. Bases(type).Where(owner => !IsExceptionRoot(owner)).Reverse().Append(type).SelectMany(owner =>
             MetadataValidation.Fields(owner).Select(field => field.Definition))];
+
+    /// <summary>
+    /// The class expression of an admitted base: System.Exception as the CoreLib definition its carried rows name.
+    /// </summary>
+    internal static string BaseType(TypeReference type) => IsExceptionRoot(type)
+        ? $".object {GenericEvidence.Quote(BaseScope(type))} {GenericEvidence.ClassName(type)}"
+        : GenericEvidence.ObjectType(type);
+
+    /// <summary>The assembly a base's class name is scoped by: CoreLib for System.Exception.</summary>
+    internal static string BaseScope(TypeReference type) =>
+        IsExceptionRoot(type) ? PlatformAssemblies.CoreLibrary.ToDisplay() : LayoutEvidence.Scope(type);
 
     /// <summary>
     /// The string class referenced through System.Runtime or defined in its pinned CoreLib image.
@@ -171,7 +205,7 @@ internal static class ObjectTypes
 
     /// <summary>The emitted list of an admitted class's base classes, nearest first.</summary>
     internal static string BaseList(TypeReference type) =>
-        LeanText.ClassList(Bases(type).Select(GenericEvidence.ObjectType));
+        LeanText.ClassList(Bases(type).Select(BaseType));
 
     /// <summary>
     /// A concrete class allocation includes its base classes and one slot per inherited or declared instance field.
@@ -182,8 +216,8 @@ internal static class ObjectTypes
         if (owner.IsAbstract)
             throw new InvalidDataException("Unsupported construction of an abstract class: " + owner.FullName +
                 "\n  newobj of an abstract class fails at run time; only its derived classes have instances.");
-        var size = FieldSlot * Fields(owner).Length;
-        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], size);
+        var size = FieldSlot * (InheritedSlots(owner) + Fields(owner).Length);
+        return ([.. Bases(owner).Select(BaseType)], size);
     }
 
     /// <summary>

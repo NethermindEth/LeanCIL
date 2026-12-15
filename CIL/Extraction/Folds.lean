@@ -220,6 +220,73 @@ theorem throwFold_map_literals (translate : Nat → String → String) (code : L
 
 #print axioms throwFold_map_literals
 
+/-- The local whose address an `ldloca` (18 or 65037) takes. -/
+def addressedLocal (instruction : RawInstruction) : Option Nat :=
+  if instruction.opcode == 18 || instruction.opcode == 65037 then localIndex instruction
+  else none
+
+/-- The local an `ldloca` names, when its encoding carries it. -/
+private def encodedAddressedLocal (instruction : RawInstruction) : Option Nat :=
+  (addressedLocal instruction).filter (· < operandIndexBound instruction.opcode)
+
+/-- The value an `ldc.i4` of any form pushes, when its operand fits its encoding. -/
+def int32Constant? (instruction : RawInstruction) : Option Int :=
+  match instruction.opcode, instruction.operand with
+  | 31, .integer value => if -128 ≤ value ∧ value < 128 then some value else none
+  | 32, .integer value => if -(2 ^ 31) ≤ value ∧ value < 2 ^ 31 then some value else none
+  | opcode, .none => if 21 ≤ opcode ∧ opcode ≤ 30 then some ((opcode : Int) - 22) else none
+  | _, _ => none
+
+/-- The value an `AppendFormatted` call formats: a constant, an argument, or a local other than
+    `handler`. Formatting an integer writes only the handler's buffer; a negative value reads
+    the current culture's sign, which `docs/SOUNDNESS-RUNTIME.md` assumes runs no user code. -/
+private def formattedOperand (handler : Nat) (instruction : RawInstruction) : Bool :=
+  (int32Constant? instruction).isSome ||
+    (instruction.opcode == 33 && instruction.operand matches .integer _) ||
+    (argumentOperation instruction matches some (.load _)) ||
+    ([6, 7, 8, 9, 17, 65036].contains instruction.opcode &&
+      (encodedLocal instruction).any (· != handler))
+
+/-- The integer primitives `AppendFormatted<T>` formats without running user code, given the
+    current-culture assumption of `docs/SOUNDNESS-RUNTIME.md` for a negative signed value. -/
+private def formattedInteger : TypeExpr → Bool
+  | .primitive type =>
+    ([.sbyte, .byte, .int16, .uint16, .int32, .uint32, .int64, .uint64] : List PrimitiveType)
+      |>.contains type
+  | _ => false
+
+/-- A direct call of the nongeneric handler instance method `name` with these parameters and
+    result. Metadata binding has checked the site against the member it names. -/
+private def handlerCall (name : MetadataName) (parameters : List TypeExpr) (result : TypeExpr)
+    (instruction : RawInstruction) : Bool :=
+  match instruction.opcode, instruction.operand with
+  | 40, .call site =>
+    site.declaringType == interpolationHandler && site.method.name == name && site.hasThis &&
+      site.method.genericArity == 0 && site.method.methodArguments.isEmpty &&
+      site.typeArguments.isEmpty && site.ownerArgumentCount == 0 &&
+      !site.staticVirtualInterfaceSlot && (site.target matches .external _) &&
+      site.parameterTypes == parameters && site.parameterCount == parameters.length &&
+      site.returnType == result && site.returnsValue == (result != .void) &&
+      site.declared == site.method.signature 0x20
+  | _, _ => false
+
+/-- A direct call of the handler's `AppendFormatted<T>(T)` for an integer `T`. -/
+private def formattedCall (instruction : RawInstruction) : Bool :=
+  match instruction.opcode, instruction.operand with
+  | 40, .call site =>
+    site.declaringType == interpolationHandler && site.method.name == name!"AppendFormatted" &&
+      site.hasThis && site.method.genericArity == 1 && site.ownerArgumentCount == 0 &&
+      !site.staticVirtualInterfaceSlot && (site.target matches .external _) &&
+      (match site.method.methodArguments, site.typeArguments, site.parameterTypes with
+        | [argument], [type], [parameter] =>
+          formattedInteger argument && type == argument && parameter == argument
+        | _, _, _ => false) &&
+      site.parameterCount == 1 && site.returnType == .void && !site.returnsValue &&
+      site.declared ==
+        ({ convention := 0x30, returnType := .void, parameters := [.parameter 0] } : OpenSignature)
+  | _, _ => false
+
+
 /-- An instruction's part in a folded sequence. -/
 inductive FoldRole where
   /-- The first instruction of the sequence, which may be a branch target. -/
@@ -240,6 +307,15 @@ inductive FoldRole where
   | argument
   /-- A direct managed call whose prefix requests frame retirement before transfer. -/
   | tailCall
+  /-- A handler instruction of a compiled interpolated string, which emits nothing; only the
+      first, its `entry`, may be a branch target. -/
+  | interpolation (entry : Bool)
+  /-- The handler address after a formatted value of a compiled interpolated string: an `ldloca`
+      that drops the value the folded `AppendFormatted` call left. -/
+  | consumed
+  /-- The `ToStringAndClear` call ending a compiled interpolated string, which pushes a fresh
+      string. -/
+  | freshString
   /-- A branch enters this candidate after its head, so none of its roles may execute. -/
   | blocked
   deriving DecidableEq, Repr
@@ -257,6 +333,9 @@ def Instruction.ofRole? (role : FoldRole) (previous : Option RawInstruction)
   | .argument => Instruction.ofRaw? previous raw
   | .tailCall => if raw.opcode == 40 || raw.opcode == 41 then Instruction.ofRaw? previous raw
       else none
+  | .interpolation _ => some .nop
+  | .consumed => if raw.opcode == 18 || raw.opcode == 65037 then some .pop else none
+  | .freshString => some .newString
   | .blocked => none
 
 /-- No fold role turns a call-family opcode into `.pop`. -/
@@ -269,6 +348,7 @@ theorem Instruction.ofRole?_ne_pop_of_call {role : FoldRole} {previous : Option 
   all_goals repeat' first
     | exact Instruction.ofRaw?_ne_pop_of_call isCall decoded
     | split at decoded
+    | (simp only [Bool.or_eq_true, beq_iff_eq] at *; omega)
     | cases decoded
 
 #print axioms Instruction.ofRole?_ne_pop_of_call
@@ -280,7 +360,7 @@ def boundSite (raw : RawInstruction) : Bool :=
 
 /-- These roles determine the entire instruction, including a call inside a fold. -/
 def foldOwnsSite : Option FoldRole → Bool
-  | some .head | some .interior => true
+  | some .head | some .interior | some (.interpolation _) | some .freshString => true
   | _ => false
 
 /-- Bound operands outside a recognized fold use their site decoder. -/
@@ -297,15 +377,63 @@ def Instruction.withSiteDecoder (roles : Array (Option FoldRole))
       if raw.opcode == 122 then .unadmitted raw.opcode else Instruction.ofClosedValue previous raw
     | some role => (Instruction.ofRole? role previous raw).getD (.unadmitted raw.opcode)
 
+/-- The roles after a handler's construction through `ToStringAndClear`, the UTF-16 length of
+    the appended literals and the number of formatted values. Each segment addresses `handler`
+    and appends a literal or a formatted value; the last addresses it and takes the string. A
+    formatted value is pushed as itself and dropped at the next address, as the folded
+    `AppendFormatted` call leaves it; `pending` holds one. -/
+private def interpolationSegments (handler : Nat) (pending : Bool) :
+    List RawInstruction → Option (List FoldRole × Nat × Nat)
+  | address :: load :: call :: rest =>
+    let entered := if pending then FoldRole.consumed else .interpolation false
+    if encodedAddressedLocal address != some handler then none
+    else if handlerCall name!"ToStringAndClear" [] messageParameter load then
+      some ([entered, .freshString], 0, 0)
+    else if load.opcode == 114 &&
+        handlerCall name!"AppendLiteral" [messageParameter] .void call then
+      (match load.operand with
+        | .text text => (interpolationSegments handler false rest).map fun (roles, units, holes) =>
+            (entered :: .interpolation false :: .interpolation false :: roles,
+              (CIL.utf16Units text).length + units, holes)
+        | _ => none)
+    else if formattedOperand handler load && formattedCall call then
+      (interpolationSegments handler true rest).map fun (roles, units, holes) =>
+        (entered :: .argument :: .interpolation false :: roles, units, holes + 1)
+    else none
+  | [address, call] =>
+    if encodedAddressedLocal address == some handler &&
+        handlerCall name!"ToStringAndClear" [] messageParameter call then
+      some ([if pending then .consumed else .interpolation false, .freshString], 0, 0)
+    else none
+  | _ => none
+
+/-- A compiled interpolated string: `ldloca h; ldc.i4; ldc.i4; call .ctor(int32, int32)` builds
+    the handler local `h`, its segments append to it, and `ToStringAndClear` takes the string.
+    At least one value is formatted, so the string is fresh and never `String.Empty`. Gives the
+    role of each instruction. -/
+def interpolationFold : List RawInstruction → Option (List FoldRole)
+  | address :: literalLength :: holeCount :: constructor :: rest => do
+    let handler ← encodedAddressedLocal address
+    guard (handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
+    let (roles, units, holes) ← interpolationSegments handler false rest
+    -- The constructor rents a buffer sized from both counts, so only the pair the compiler
+    -- emits is admitted; any other pair could request more than an array can hold.
+    guard (holes != 0 && int32Constant? literalLength == some (Int.ofNat units) &&
+      int32Constant? holeCount == some (Int.ofNat holes))
+    return .interpolation true :: .interpolation false :: .interpolation false ::
+      .interpolation false :: roles
+  | _ => none
+
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where
-  | exception | tailPrefix | typeHandle
+  | exception | tailPrefix | typeHandle | handler
 
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
   | 20 | 114 | 115 => some .exception
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
+  | 18 | 65037 => some .handler
   | _ => none
 
 /-- The roles of a fold starting at `a`. -/
@@ -327,11 +455,13 @@ private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
       [some .typeHead, some .typeOperand, some .typeOperand, some .typeOperand,
         some (if e.opcode == 40 || e.opcode == 65025 then .result value else .typeBranch value)]
     | _ => none
+  | some .handler => (interpolationFold (a :: tail)).map (·.map some)
   | _ => none
 
 /-- A non-fallthrough edge may enter ordinary code or the head of a fold. -/
 def foldEntry : Option (Option FoldRole) → Bool
-  | some none | some (some .head) | some (some .typeHead) => true
+  | some none | some (some .head) | some (some .typeHead) | some (some (.interpolation true)) =>
+    true
   | _ => false
 
 /-- Assign all roles of a candidate together, using every encoded target in the body. -/
@@ -353,11 +483,31 @@ def foldRoles (code : List RawInstruction) : List (Option FoldRole) :=
   let targets := Std.TreeSet.ofList (branchTargets code) compare
   foldRolesFrom targets.contains 0 [] code
 
+/-- An instruction that starts no fold: its opcode cannot head one, or it is an `ldloca` that
+    starts no interpolated string. -/
+private def plainHead (first : RawInstruction) (rest : List RawInstruction) : Bool :=
+  match foldHead? first.opcode with
+  | none => true
+  | some .handler => (foldAt first rest).isNone
+  | some _ => false
+
+/-- A plain head starts no fold. -/
+private theorem foldAt_none_of_plainHead {first : RawInstruction} {rest : List RawInstruction}
+    (plain : plainHead first rest = true) : foldAt first rest = none := by
+  unfold plainHead at plain
+  split at plain
+  · rename_i head
+    simp only [foldAt, head]
+  · exact Option.isNone_iff_eq_none.mp plain
+  · cases plain
+
+#print axioms foldAt_none_of_plainHead
+
 /-- Every raw instruction is live and independent of call claims and folded sequences. -/
 def plainBody : List RawInstruction → List Bool → Bool
   | [], _ => true
   | first :: rest, true :: live =>
-    !boundSite first && (foldHead? first.opcode).isNone && plainBody rest live
+    !boundSite first && plainHead first rest && plainBody rest live
   | _, _ => false
 
 /-- At each plain site the mask is live, the role is absent, and no call claim applies. -/
@@ -383,9 +533,8 @@ theorem plainBody_at {closed : RawMethod} {reachable : List Bool}
       cases head with
       | false => cases checked
       | true =>
-        simp only [plainBody, Bool.and_eq_true, Bool.not_eq_true',
-          Option.isNone_iff_eq_none] at checked
-        simp only [foldRolesFrom, foldAt, checked.1.2]
+        simp only [plainBody, Bool.and_eq_true, Bool.not_eq_true'] at checked
+        simp only [foldRolesFrom, foldAt_none_of_plainHead checked.1.2]
         cases index with
         | zero =>
           obtain rfl := Option.some.inj atIndex

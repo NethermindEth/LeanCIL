@@ -248,6 +248,11 @@ def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :
     FieldType.vector256 <$> element.fieldType?.bind VectorLane.ofField?
   | _, _ => none
 
+/-- `System.Runtime.CompilerServices.DefaultInterpolatedStringHandler`, the value type a compiled
+    interpolated string builds its text in. Only a folded interpolation names a local of it. -/
+def interpolationHandler : TypeExpr :=
+  .atom runtimeScope "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler" .valueType
+
 /-- Storage accepted by Unsafe reference casts and element offsets. -/
 def StorageType.isFieldOrVector : StorageType → Bool
   | .field _ | .vector128 | .vector256 | .vector512 => true

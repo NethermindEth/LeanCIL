@@ -654,4 +654,64 @@ theorem Memory.Renamed.stepNewarr {indices : LocalIndexMap} {mapping : Allocatio
 
 #print axioms Memory.Renamed.stepNewarr
 
+/-- `newString` transports its fresh heap identity and retains the current frame; both memories
+    have the same heap budget, so both refuse or both allocate. -/
+theorem Memory.Renamed.stepNewString {indices : LocalIndexMap} {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
+    (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
+    (sourceBody targetBody : CIL.Method) (pc : Nat)
+    (arguments stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow
+      (step sourceBody .newString pc arguments sourceFrame stack source)) :
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later (FrameAction.Renamed indices later scopes)
+        (step sourceBody .newString pc arguments sourceFrame stack source)
+        (step targetBody .newString pc (arguments.map mapping.value)
+          targetFrame (stack.map (indices.value mapping)) target) := by
+  change SuccessOrThrow (do
+    let (object, memory) ← newString source
+    return FrameAction.next (pc + 1) (.object (.address object) :: stack) sourceFrame memory)
+    at observable
+  change ∃ later, mapping.Extends later ∧
+    ResultRenamed later (FrameAction.Renamed indices later scopes)
+      (do
+        let (object, memory) ← newString source
+        return FrameAction.next (pc + 1) (.object (.address object) :: stack) sourceFrame memory)
+      (do
+        let (object, memory) ← newString target
+        return FrameAction.next (pc + 1)
+          (.object (.address object) :: stack.map (indices.value mapping)) targetFrame memory)
+  unfold newString at observable ⊢
+  rw [related.heapBudget]
+  cases budget : source.heapBudget with
+  | some _ =>
+    simp only [Bind.bind, Except.bind]
+    exact ⟨mapping, .refl mapping, .error _⟩
+  | none =>
+    simp only [budget] at observable
+    cases allocated : CIL.Safety.allocateObject source stringObjectType 0 with
+    | error fault =>
+      simp only [allocated, Bind.bind, Except.bind] at observable
+      cases fault <;> simp only [SuccessOrThrow] at observable
+      rename_i exception
+      exact False.elim (allocateObject_not_thrown source _ _ exception allocated)
+    | ok result =>
+      obtain ⟨object, sourceAfter⟩ := result
+      obtain ⟨targetAfter, targetAllocated, memories⟩ := related.allocateObject sourceFormed
+        targetFormed staticBounds _ _ object sourceAfter allocated
+      refine ⟨mapping.allocate, mapping.allocate_extends, ?_⟩
+      simp only [targetAllocated, Bind.bind, Except.bind]
+      rw [← indices.values_extends mapping.allocate_extends stack bounds]
+      simpa only [List.map_cons, AllocationRenaming.value, LocalIndexMap.value,
+        AllocationRenaming.managedReference, Pure.pure, Except.pure] using
+        ResultRenamed.ok (FrameAction.Renamed.next (pc := pc + 1)
+          (stack := .object (.address object) :: stack) memories
+          (frames.extend mapping.allocate_extends (fun _ _ scope => scope)))
+
+#print axioms Memory.Renamed.stepNewString
+
 end CIL.Safety

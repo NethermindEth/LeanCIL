@@ -61,6 +61,9 @@ inductive ExecutionFault where
   | unsupported (description : String)
   /-- The method raised the CLR exception named `exception`. -/
   | thrown (exception : ExceptionType)
+  /-- The method raised an object of class `identity`, outside `ExceptionType`, whose lineage
+      includes `System.Exception`, such as an exception class an extracted assembly declares. -/
+  | thrownClass (identity : CIL.Extraction.TypeExpr)
   /-- `run` ran out of fuel before the method returned. -/
   | fuelExhausted
   /-- Dynamic stack demand exceeded the caller-supplied per-activation quota.
@@ -124,7 +127,7 @@ def observerCount : CIL.Instruction → Nat
   | .ldftn .. => 0
   -- Internal forwarders preserve unspecified bits; stores and intrinsic consumers guard them.
   | .nop | .ldarg _ | .starg _ | .ldarga _ | .ldloc .. | .ldloca _ | .stloc .. | .ldc_i4 _
-  | .ldc_i8 _ | .ldnull | .ldstr _ | .dup | .pop | .br _
+  | .ldc_i8 _ | .ldnull | .ldstr _ | .newString | .dup | .pop | .br _
   | .throw _ | .leave _ | .endfinally | .unadmitted _ => 0
   -- A linked call checks its method's arguments, and a call's model the operands it observes.
   | .call .. => 0

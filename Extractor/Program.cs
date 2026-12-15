@@ -411,10 +411,8 @@ internal static partial class Program
             string source = emitted.Source;
             var loadedValues = methods.SelectMany(m => Reachability.Analyze(m, profile)).Where(StaticValues.IsLoad)
                 .Select(i => StaticValues.Resolve((FieldReference)i.Operand, module, profile.Architecture)).ToArray();
-            var staticValues = new SortedSet<string>(loadedValues.Select(value => value.Field.FullName),
-                StringComparer.Ordinal);
-            var opaqueStaticValues = new SortedSet<string>(loadedValues.Where(value => value.Opaque)
-                .Select(value => value.Field.FullName), StringComparer.Ordinal);
+            var staticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: false);
+            var opaqueStaticValues = StaticValues.DisplayNames(loadedValues, module, opaqueOnly: true);
             if (initializedTypes.Count > 0)
                 source += $"""
 
@@ -422,8 +420,11 @@ internal static partial class Program
                     def Extracted.initializedTypes : List String := {IdentityText.QuoteList(initializedTypes)}
 
                     """;
-            var initializationAssumptions = InitializationAssumption.Normalize(initializedTypes.Select(type =>
-                new InitializationAssumption(assemblyIdentity, type)).Concat(imports.InitializationAssumptions()));
+            InitializationNames.Home[] initializationHomes = MetadataValidation.InitializationHomes(module);
+            var ownInitialization = initializedTypes.Select(type => InitializationNames.Resolve(type, initializationHomes))
+                .Select(target => new InitializationAssumption(target.Identity, target.TypeName)).ToArray();
+            var initializationAssumptions = InitializationAssumption.Normalize(
+                ownInitialization.Concat(imports.InitializationAssumptions()));
             if (initializationAssumptions.Length > 0)
                 source += "\n-- Named runtime premises inherited from this assembly and its contract imports.\n" +
                     "def Extracted.initializationAssumptions : List (String × String) := " +
@@ -550,7 +551,7 @@ internal static partial class Program
             if (symbolNotice is not null) report.WriteLine("  " + symbolNotice);
             foreach (var name in initializedTypes)
                 report.WriteLine($"  Caller assumption: {name} initialization completed successfully before invocation.");
-            foreach (var assumption in initializationAssumptions.Where(item => item.AssemblyIdentity != assemblyIdentity))
+            foreach (var assumption in initializationAssumptions.Except(ownInitialization))
                 report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
                     "initialization completed successfully before invocation.");
             foreach (var name in staticValues)

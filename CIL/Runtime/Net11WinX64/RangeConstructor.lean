@@ -6,8 +6,9 @@ import CIL.Runtime.Net11WinX64.MessageCtor
 
 /-! Managed execution of the bound exception constructors in the .NET 11.0.0 Windows x64 runtime:
 the two range constructors, the ArgumentException constructors with a parameter name and with an
-inner exception, and the InvalidOperationException constructors with a message and with an inner
-exception. A resource getter reached only by a null message is declared in the slot after the
+inner exception, the InvalidOperationException constructors with a message and with an inner
+exception, and the System.Exception constructor with a message called as the base constructor of
+a pinned class. A resource getter reached only by a null message is declared in the slot after the
 executable methods. -/
 
 namespace CIL.Runtime.Net11WinX64
@@ -240,6 +241,16 @@ private def argumentNameDependencies : List MetadataSlice := [{
     corlib := 0,
     links := [⟨1, 100666596, 2, 33554673⟩] }]
 
+/-- Forwarder and CoreLib rows for the System.Exception constructor with a message, called as
+the base constructor of a pinned class. The CoreLib rows carry System.Exception with all of its
+fields and System.Object, so the derived class's lineage and instance field count resolve. Their
+declaring-type links name the slot the CoreLib slice takes after the caller's own slice and the
+facade. -/
+private def exceptionMessageDependencies : List MetadataSlice :=
+  let core := ExceptionMessageCtor.rows.own
+  argumentInnerDependencies.take 1 ++
+    [{ core with links := core.links.map fun link => { link with slice := 2 } }]
+
 /-- Physical bodies reached by the constructor with a non-null message argument. -/
 def coreBytes : List (BodyEvidence × RawMethod) := [
     ({ RangeCtor.body with names := RangeCtor.names }, RangeCtor.definition),
@@ -426,7 +437,8 @@ private def boundOverloads : List (ExceptionType × List TypeExpr × BoundOverlo
         some invalidOperationResource, [loadString]⟩),
     (.invalidOperation, [message, innerParameter],
       ⟨invalidOperationInnerDependencies, invalidOperationInnerMethods,
-        some invalidOperationResource, [loadString, loadNull]⟩)]
+        some invalidOperationResource, [loadString, loadNull]⟩),
+    (.baseException, [message], ⟨exceptionMessageDependencies, coreBytes.drop 3, none, []⟩)]
 
 /-- Select the bound overload from the exception owner and its exact parameter types, as the
 extractor's selector does. Binding then checks that the MemberRef resolves to the head method's
@@ -468,11 +480,13 @@ def ConstructorImage.of? (overloads : List (ExceptionType × List TypeExpr)) :
 
 /-- Bind the live exception constructions at `pcs` in a caller whose program places the image's
 methods from slot `base`. Each site selects an overload of the image, and every entry to its
-`newobj` runs that overload's literal loads, so a declared getter is never reached. -/
+`newobj` runs that overload's literal loads, so a declared getter is never reached. A `call` site
+is a base-constructor call, linked directly to the overload's head definition. -/
 def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body : BodyEvidence)
     (source : RawMethod) (pcs : List Nat) : Option BoundCaller := do
   let sites ← pcs.mapM fun pc => do
     let site ← source.code[pc]?
+    guard (site.opcode == 0x73 || site.opcode == 0x28)
     let .call constructor := site.operand | none
     let overload ← boundOverload? constructor
     guard (overload.methods.all fun (_, method) =>
@@ -480,23 +494,24 @@ def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body :
     guard (overload.getter.all fun getter => image.getters.any (·.token == getter.token))
     let (_, callee) ← overload.methods.head?
     let ordinal ← image.methods.findIdx? (·.2.token == callee.token)
-    return (pc, overload.loads, callee, base + ordinal)
+    return (pc, site.opcode, overload.loads, callee, base + ordinal)
   let bound ← body.bindConstructors? source
-    (sites.map fun (pc, _, callee, _) => (pc, ⟨[], callee, ⟨coreLibraryAssembly⟩⟩))
+    (sites.map fun (pc, _, _, callee, _) => (pc, ⟨[], callee, ⟨coreLibraryAssembly⟩⟩))
     image.dependencies
   let code ← (checkBody bound source []).toOption
   let raw := { source with
     code := code.code, initLocals := code.initLocals, handlers := code.handlers }
   let targets := branchTargets raw.code
   -- Every entry to each newobj runs its loads, so the message is a string literal.
-  guard (sites.all fun (pc, loads, _, _) =>
+  guard (sites.all fun (pc, _, loads, _, _) =>
     let start := pc - loads.length
     pc ≥ loads.length && !targets.contains pc &&
       loads.zipIdx.all fun (opcode, offset) =>
         (raw.code[start + offset]?.map (·.opcode)) == some opcode &&
           !targets.contains (start + offset + 1))
-  let links := sites.map fun (pc, _, callee, ordinal) =>
-    (pc, Link.object ordinal callee.objectBases (objectFieldOffset callee.objectFieldCount))
+  let links := sites.map fun (pc, opcode, _, callee, ordinal) =>
+    (pc, if opcode == 0x28 then Link.direct ordinal
+      else Link.object ordinal callee.objectBases (objectFieldOffset callee.objectFieldCount))
   return ⟨bound, raw, links⟩
 
 /-- The call table of a program that places `locals` first, then the image's definitions and

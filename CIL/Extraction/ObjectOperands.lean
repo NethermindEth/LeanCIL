@@ -53,8 +53,15 @@ private def spanConstructorWindow (parameter localAt : Nat → Option TypeExpr)
     (recent[count]?).bind (addressedType parameter localAt) == some site.declaringType &&
     (List.range (count + 1)).all fun offset => !targeted (pc - offset)
 
+/-- The local an emitted local load, address or store names. -/
+private def namedLocal : Instruction → Option Nat
+  | .ldloc index | .ldloca index | .stloc index => some index
+  | _ => none
+
 /-- The live opcode and type pairs in instruction order, after checking span copies, resets and
-    constructor calls. -/
+    constructor calls. No emitted instruction names an interpolated string handler local: only the
+    `ldloca`s of a folded interpolation address it, and they emit `nop` or `pop`, so its object
+    slot never stands for the handler. -/
 def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
     Option (List (Nat × TypeExpr)) := do
   let targets := Std.TreeSet.ofList (branchTargets raw.code) compare
@@ -66,7 +73,9 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
   let mut previous := none
   let mut recent := []
   let mut pc := 0
-  for (current, live, _) in raw.code.zip (reachable.zip method.code) do
+  for (current, live, emitted) in raw.code.zip (reachable.zip method.code) do
+    if live then
+      if (namedLocal emitted).bind locals.get? == some interpolationHandler then return ← none
     if live && current.opcode == 40 then
       if let .call site := current.operand then
         if site.name == ".ctor" && spanLocal site.declaringType then

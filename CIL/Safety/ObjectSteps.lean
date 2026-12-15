@@ -328,6 +328,12 @@ theorem virtualCall_outside (targets : List (CIL.Extraction.TypeExpr × Nat))
   simp only [step, stringLiteralInstruction, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases literalObject memory text <;> rfl
 
+/-- `newString` pushes a fresh string instance onto the unchanged stack. -/
+@[cil_step high] theorem step_newString_eq (stack : List Value) :
+    step body .newString pc args frame stack memory = do
+      let (object, allocated) ← newString memory
+      return .next (pc + 1) (.object (.address object) :: stack) frame allocated := id rfl
+
 /-- `ThrowIfNull` throws `ArgumentNullException` for a null argument; otherwise it pops the
     argument and the parameter name and leaves memory unchanged. -/
 @[cil_step high] theorem step_throwIfNull_eq (name argument : ManagedReference)
@@ -1027,6 +1033,7 @@ simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expr
 #print axioms allocateElements_value
 #print axioms allocateElements_reference
 #print axioms step_ldstr_eq
+#print axioms step_newString_eq
 #print axioms step_ldlen_object_eq
 #print axioms step_ldlen_object_null_eq
 #print axioms step_ldelem_ref_i32_eq

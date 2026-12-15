@@ -23,9 +23,18 @@ internal static partial class StaticValues
             return instances.Instantiate(reference);
         }
 
+        readonly Dictionary<ModuleDefinition, Context> references = new();
+
         internal Value Resolve(FieldReference reference, string architecture = "scalar")
         {
             var field = Field(reference, module, architecture);
+            // A referenced field's initializer and stores are read in its own pinned module.
+            if (field.Module != module)
+            {
+                if (!references.TryGetValue(field.Module, out var home))
+                    references.Add(field.Module, home = new Context(field.Module));
+                return home.Resolve(reference, architecture);
+            }
             var values = cache.GetValue(field, _ => new());
             return values.GetOrAdd(architecture, selected => Compute(field, module, selected, this));
         }

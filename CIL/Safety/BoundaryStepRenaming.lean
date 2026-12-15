@@ -129,7 +129,11 @@ private theorem Memory.Renamed.throwFault {mapping : AllocationRenaming} {indice
           by_cases away : (receiver.offset != 0) = true
           · simp only [away, ite_true]; rfl
           · simp only [away, ite_false]
-            cases CIL.Extraction.runtimeException? runtime.identity <;> rfl
+            cases CIL.Extraction.runtimeException? runtime.identity with
+            | some => rfl
+            | none =>
+              cases runtime.lineage.any fun base =>
+                CIL.Safety.exceptionClasses.any (CIL.Safety.sameClass base · == some true) <;> rfl
 
 #print axioms Memory.Renamed.throwFault
 

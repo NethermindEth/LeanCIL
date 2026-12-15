@@ -176,7 +176,14 @@ internal static class NativeOperands
             }
 
             var code = instruction.OpCode.Code;
-            if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
+            var interpolations = Interpolations.Analyze(method);
+            if (interpolations.Folded.Contains(instruction))
+            {
+                // A folded handler instruction emits a nop, the pop of a formatted value or the fresh string.
+                if (interpolations.Consumed.Contains(instruction)) Pop();
+                if (interpolations.Results.Contains(instruction)) stack.Add(Kind.Object);
+            }
+            else if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
                 Code.Stloc_3 && dispatch.Kind(method.Body.Variables[FeatureConstants.Local(instruction)].VariableType,
                     FeatureConstants.Local(instruction)) is not null)
             {
