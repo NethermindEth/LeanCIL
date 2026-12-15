@@ -288,9 +288,9 @@ The admitted shape is narrow:
   element of the type remains unsupported.
 - Every member a method calls on such a type needs a contract; the extraction fails at the first
   call of a member without one.
-- A contract must be a `MethodContract`. Only contracts with an empty footprint, for members
-  that change no memory the caller can see, are supported; the verifier does not check the
-  footprint, so a contract with a footprint is an assumption no example covers.
+- A contract must be a `MethodContract` whose footprint is empty for every input, for members
+  that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
+  verification fails for a contract whose footprint is not definitionally `[]`.
 
 Each member gets an import slot after the published imports' slots. The `callvirt` checks its
 receiver: a null receiver throws `NullReferenceException` before any implementation runs.

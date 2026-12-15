@@ -79,6 +79,22 @@ if (report.GetProperty("contractImports").GetArrayLength() != 2 || assumed.Lengt
     throw new InvalidOperationException("Verification report omitted its assumed interface contracts: " + report);
 Console.WriteLine("PASS caller proof certified conditionally on the assumed interface contracts");
 
+// The generated premise module admits only an empty footprint: a getter contract naming memory fails to build.
+string footprinted = Path.Combine(directory, "footprinted");
+string footprintSource = Path.Combine(directory, "Footprinted", "Contracts.lean");
+Directory.CreateDirectory(Path.GetDirectoryName(footprintSource)!);
+string contracts = File.ReadAllText(source);
+int enabledFootprint = contracts.IndexOf("  footprint _ := []", StringComparison.Ordinal);
+File.WriteAllText(footprintSource, contracts[..enabledFootprint] + "  footprint receiver := [(receiver, 1)]" +
+    contracts[(enabledFootprint + "  footprint _ := []".Length)..]);
+Run(Extract(method, footprinted, "--assume-interface-contract", enabled, "--assume-interface-contract", size,
+    "--assume-interface-source", "InterfaceFixture.Contracts=" + footprintSource));
+(int Code, string Output, string Stdout, string Stderr) footprintVerify = Execute([.. cli, "verify", footprinted,
+    "--proof", proof, "--theorem", "InterfaceFixture.SizeLimit.correctness", "--fresh"]);
+if (footprintVerify.Code == 0 || !footprintVerify.Output.Contains("ExtractedImports", StringComparison.Ordinal))
+    throw new InvalidOperationException("An interface contract with a footprint verified: " + footprintVerify.Output);
+Console.WriteLine("PASS an assumed interface contract with a footprint fails the generated premise module");
+
 string rejected = Path.Combine(directory, "rejected");
 Reject(Extract("Unstated(InterfaceFixture.ILimits)", rejected, Assumed(enabled)),
     "No assumed interface contract names System.Int64 InterfaceFixture.ILimits::Unstated()");

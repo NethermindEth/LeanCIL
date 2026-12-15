@@ -507,6 +507,11 @@ internal sealed class ImportResolution : IDisposable
     {
         StringBuilder lean = new("import Extracted\nimport CIL.Safety.Imports\nimport CIL.Safety.OutcomeContract\n");
         foreach (string module in InterfaceModules().Keys) lean.AppendLine("import " + module);
+        // The verifier does not check an interface contract's footprint, so only an empty one is admitted, and
+        // definitionally, so a contract needing a proof of emptiness fails here rather than being assumed.
+        foreach (InterfaceAssumptions.Binding binding in interfaceBindings)
+            lean.AppendLine($"example : \u2200 input, (_root_.{binding.ContractConstant}).footprint input = " +
+                "_root_.List.nil := fun _ => rfl");
         lean.AppendLine("\nnamespace Extracted\ndef ImportsHold (linked : _root_.CIL.Program) : Prop :=");
         var premises = bindings.Select(binding =>
             $"@_root_.CIL.Safety.{(binding.ContractKind == "method" ? "MethodContract" : "OutcomeContract")}.Holds _ _ _root_.{binding.ContractConstant} linked {methodCount + binding.Slot}")
