@@ -305,7 +305,8 @@ internal sealed record AssemblyName(MetadataName Name, AssemblyVersion Version, 
         var handle = MetadataTokens.AssemblyReferenceHandle((int)(token & 0xFFFFFF));
         var reference = reader.GetAssemblyReference(handle);
         return FromRow(reference.Name, reference.Version, reference.Culture, reference.PublicKeyOrToken,
-            (reference.Flags & System.Reflection.AssemblyFlags.PublicKey) != 0);
+            (reference.Flags & System.Reflection.AssemblyFlags.PublicKey) != 0) is { } columns
+            ? PlatformAssemblies.Bound(columns, image) : null;
 
         Columns? FromRow(Srm.StringHandle name, Version version, Srm.StringHandle culture,
             Srm.BlobHandle key, bool fullKey)
@@ -599,6 +600,27 @@ internal static class PlatformAssemblies
     /// <summary>The version every platform assembly carries.</summary>
     internal static readonly AssemblyVersion Version = new(11, 0, 0, 0);
 
+    /// <summary>The columns a reference binds to (<c>CIL.Extraction.boundVersion</c>): a modelled platform
+    /// assembly named at an earlier major version binds to the platform's version, as the runtime binds a
+    /// reference of an assembly built for an earlier .NET; any other reference keeps its own.</summary>
+    internal static AssemblyName.Columns Bound(AssemblyName.Columns columns, MetadataImage image) =>
+        columns.Version.Major < Version.Major && columns.PublicKeyToken is not null &&
+        Bindable.Any(platform => platform.PublicKeyToken == columns.PublicKeyToken &&
+            platform.Name == image.Name(columns.Name) && platform.Culture == image.Name(columns.Culture))
+            ? columns with { Version = Version } : columns;
+
+    /// <summary>Binds each reference of <paramref name="module"/> that <see cref="Bound"/> binds, so the names
+    /// Cecil spells agree with the columns read from the image.</summary>
+    internal static void Bind(ModuleDefinition module)
+    {
+        foreach (var reference in module.AssemblyReferences)
+            if (reference.Version.Major < Version.Major && string.IsNullOrEmpty(reference.Culture) &&
+                reference.PublicKeyToken is { Length: 8 } token &&
+                Bindable.Any(platform => platform.PublicKeyToken == BinaryPrimitives.ReadUInt64BigEndian(token) &&
+                    platform.Name == MetadataName.OfText(reference.Name)))
+                reference.Version = new(Version.Major, Version.Minor, Version.Build, Version.Revision);
+    }
+
     /// <summary>The token of the key that signs System.Runtime.</summary>
     internal const ulong MicrosoftKeyToken = 0xb03f5f7f11d50a3a;
 
@@ -638,6 +660,10 @@ internal static class PlatformAssemblies
     /// <summary>The modelled platform assemblies a reference's simple name can claim.</summary>
     internal static readonly ImmutableArray<AssemblyName> Modelled =
         [SystemRuntime, SystemMemory, SystemRuntimeIntrinsics, SystemCollections];
+
+    /// <summary>The platform assemblies an earlier framework reference binds to.</summary>
+    static readonly ImmutableArray<AssemblyName> Bindable = [SystemRuntime, CoreLibrary, SystemMemory,
+        SystemRuntimeIntrinsics];
 
     /// <summary>The modelled platform assembly whose simple name a scope carries, or null.</summary>
     internal static AssemblyName? Claimed(AssemblyName? scope)
