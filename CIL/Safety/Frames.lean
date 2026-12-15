@@ -23,6 +23,7 @@ def localWidth : CIL.LocalKind → Nat
   | .vector128 => 16
   | .vector256 => 32
   | .vector512 => 64
+  | .holder shape => shape.size
   | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object => 0
 
 @[simp] theorem localWidth_narrow (kind : CIL.NarrowKind) :
@@ -45,6 +46,9 @@ def localWidth : CIL.LocalKind → Nat
 @[simp] theorem localWidth_vector256 : localWidth .vector256 = 32 := rfl
 
 @[simp] theorem localWidth_vector512 : localWidth .vector512 = 64 := rfl
+
+@[simp] theorem localWidth_holder (shape : CIL.SpanHolder) :
+    localWidth (.holder shape) = shape.size.val := rfl
 
 /-- The contents of an opaque 128-bit vector local: fully known bits, or only the low 64
     bits known. -/
@@ -150,7 +154,8 @@ def localSnapshotShape : CIL.LocalKind → Option CIL.SnapshotShape
   | _ => none
 
 /-- Stores `value` into a local slot. A byte home takes a scalar of its kind or a snapshot
-    of its exact shape; a root takes a reference that forms in memory. -/
+    of its exact shape, and a holder's home a holder of its shape; a root takes a reference
+    that forms in memory. -/
 def storeLocal (m : Memory) (slot : LocalSlot) (value : Value) :
     ExecutionResult (LocalSlot × Memory) := do
   let selectedOpaque := match slot with | .opaque128 _ => true | _ => false
@@ -202,10 +207,14 @@ def storeLocal (m : Memory) (slot : LocalSlot) (value : Value) :
     let memory ← checkedAt (.address reference) (localWidth kind)
       (write m reference (numberBytes number (localWidth kind)) 1)
     return (slot, memory)
+  | .bytes kind reference, .holder bytes view => match kind with
+    | .holder shape => return (slot, ← storeHolder m reference shape bytes view)
+    | _ => .error .invalidState
   | _, _ => .error .invalidState
 
-/-- Loads a local slot. A fully initialized byte home decodes as its kind; an aggregate or
-    vector home with uninitialized bytes loads as a snapshot instead. -/
+/-- Loads a local slot. A fully initialized byte home decodes as its kind, a span holder's with
+    the view its field holds; an aggregate or vector home with uninitialized bytes loads as a
+    snapshot instead. -/
 def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
   match slot with
   | .methodPointer _ none | .methodTable _ none | .object none => .error .invalidState
@@ -246,6 +255,7 @@ def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
     | .vector128 => return .scalar (.v128 (BitVec.ofNat 128 number))
     | .vector256 => return .scalar (.v256 (BitVec.ofNat 256 number))
     | .vector512 => return .scalar (.v512 (BitVec.ofNat 512 number))
+    | .holder shape => loadHolder m reference shape bytes
     | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object =>
       .error .invalidState
 
@@ -276,6 +286,7 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
       | .vector128 => .ok (.scalar (.v128 (BitVec.ofNat 128 (byteNumber bytes))))
       | .vector256 => .ok (.scalar (.v256 (BitVec.ofNat 256 (byteNumber bytes))))
       | .vector512 => .ok (.scalar (.v512 (BitVec.ofNat 512 (byteNumber bytes))))
+      | .holder shape => loadHolder m reference shape bytes
       | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object =>
         .error .invalidState) := by
   simp only [loadLocal, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind,
@@ -292,7 +303,8 @@ theorem loadLocal_of_read {m : Memory} {reference : Reference} {kind : CIL.Local
   | .vector128 => .v128 (BitVec.ofNat 128 (byteNumber bytes))
   | .vector256 => .v256 (BitVec.ofNat 256 (byteNumber bytes))
   | .vector512 => .v512 (BitVec.ofNat 512 (byteNumber bytes))
-  | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object => .unmodeled
+  | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object
+  | .holder _ => .unmodeled
 
 /-- A scalar decoded from a byte-backed local carries no unspecified vector bytes. -/
 theorem localScalar_hasUnspecified {kind : CIL.LocalKind} {bytes : List (BitVec 8)}
@@ -320,10 +332,11 @@ theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : C
     (notArray : ∀ element, kind ≠ .array element)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
-    (notObject : kind ≠ .object) :
+    (notObject : kind ≠ .object) (notHolder : ∀ shape, kind ≠ .holder shape) :
     loadLocal m (.bytes kind reference) = .ok (.scalar (localScalar kind bytes)) := by
   rw [loadLocal_of_read loaded]
   cases kind with
+  | holder shape => exact (notHolder shape rfl).elim
   | reference => exact (numeric rfl).elim
   | span width writable => exact (notSpan width writable rfl).elim
   | array element => exact (notArray element rfl).elim
@@ -334,6 +347,34 @@ theorem loadLocal_of_read_numeric {m : Memory} {reference : Reference} {kind : C
 
 #print axioms localScalar_hasUnspecified
 #print axioms loadLocal_of_read_numeric
+
+/-- The value `makeLocal` stores in a byte home of `kind` for `initial`: for a span holder, the
+    zero-initialization marker `.nullRef` stands for zero bytes and the empty view in its span
+    field; any other initializer is stored as a scalar. -/
+@[simp] def initialHome : CIL.LocalKind → CIL.Value → Value
+  | .holder shape, .nullRef =>
+    .holder (List.replicate shape.size.val 0) ⟨.null, 0, shape.width, shape.writable⟩
+  | _, initial => .scalar initial
+
+theorem initialHome_of_ne_nullRef {kind : CIL.LocalKind} {initial : CIL.Value}
+    (notNull : initial ≠ .nullRef) : initialHome kind initial = .scalar initial := by
+  cases kind <;> cases initial <;> first | rfl | exact (notNull rfl).elim
+
+theorem initialHome_of_not_holder {kind : CIL.LocalKind} {initial : CIL.Value}
+    (notHolder : ∀ shape, kind ≠ .holder shape) : initialHome kind initial = .scalar initial := by
+  cases kind <;> first | exact (notHolder _ rfl).elim | (cases initial <;> rfl)
+
+/-- An initializer a byte home encodes is stored as a scalar. -/
+theorem initialHome_of_number {kind : CIL.LocalKind} {initial : CIL.Value} {number : Nat}
+    (encoded : localNumber kind initial = .ok number) :
+    initialHome kind initial = .scalar initial :=
+  initialHome_of_ne_nullRef (by
+    rintro rfl
+    cases kind <;> simp [localNumber, CIL.Value.hasUnspecified] at encoded)
+
+#print axioms initialHome_of_ne_nullRef
+#print axioms initialHome_of_not_holder
+#print axioms initialHome_of_number
 
 /-- Create one typed local without treating unknown bytes as initialized. -/
 def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m : Memory) :
@@ -373,7 +414,7 @@ def makeLocal (activation : Nat) (kind : CIL.LocalKind) (initial : CIL.Value) (m
     let slot := LocalSlot.bytes kind reference
     if initial = .unmodeled then return (slot, [reference.allocation], memory)
     else
-      let (slot, memory) ← storeLocal memory slot (.scalar initial)
+      let (slot, memory) ← storeLocal memory slot (initialHome kind initial)
       return (slot, [reference.allocation], memory)
 
 /-- Metadata and initializer lists must agree exactly. In particular an

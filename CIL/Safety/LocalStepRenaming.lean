@@ -16,7 +16,7 @@ namespace CIL.Safety
 /-- A local load reads the same bounded slot through its relocated operand. -/
 theorem Frame.Renamed.stepLdloc {indices : LocalIndexMap} {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
-    (memories : Memory.Renamed mapping scopes source target)
+    (memories : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
     (sourceBody targetBody : CIL.Method) (position pc : Nat) (arguments stack : List Value) :
     ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
@@ -32,7 +32,7 @@ theorem Frame.Renamed.stepLdloc {indices : LocalIndexMap} {mapping : AllocationR
   | none => exact .error .invalidState
   | @some slot otherSlot slots =>
     rcases slots with ⟨bounded, rfl⟩
-    apply (memories.loadLocal slot bounded).bindWithSuccess
+    apply (memories.loadLocal formed slot bounded).bindWithSuccess
     intro value otherValue loaded same
     subst otherValue
     rw [indices.push_of_not_home mapping stack (loadLocal_not_spanHome loaded)]

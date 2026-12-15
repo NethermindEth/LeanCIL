@@ -181,6 +181,7 @@ private def normLink (localScopes : List String) (programLength : Nat) : Link â†
   | .virtual targets =>
     .virtual (targets.map fun (type, target) => (normTypeExpr localScopes type, target))
   | .aggregate constructor size => .aggregate constructor size
+  | .holder constructor shape => .holder constructor shape
   | .object constructor bases size =>
     .object constructor (bases.map (normTypeExpr localScopes)) size
   | .address method => .address method

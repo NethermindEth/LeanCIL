@@ -73,7 +73,8 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
     · simp [makeLocal, widthOK, AllocationRenaming.localSlot]
     · intro view member; cases member
     · intro identity member; cases member
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨sourceAfter, targetAfter, sourceHome, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.allocate, .bytes slotKind ⟨source.nextIdentity, 0⟩, [source.nextIdentity],
       sourceAfter, targetAfter, mapping.allocate_extends, ?_, ?_, homes, freshBound, ?_⟩
@@ -86,6 +87,20 @@ theorem Memory.Renamed.makeLocalUnmodeled {mapping : AllocationRenaming}
       have equal := List.mem_singleton.mp member
       exact equal.symm ▸ freshBound
 #print axioms Memory.Renamed.makeLocalUnmodeled
+
+/-- An initial home value carries no allocation. -/
+private theorem initialHome_below (kind : CIL.LocalKind) (initial : CIL.Value) (limit : Nat) :
+    (initialHome kind initial).Below limit := by
+  cases kind <;> cases initial <;> first | trivial | simp [initialHome, Value.Below,
+    ManagedReference.Below]
+#print axioms initialHome_below
+
+/-- Renaming leaves an initial home value unchanged. -/
+private theorem initialHome_renamed (indices : LocalIndexMap) (mapping : AllocationRenaming)
+    (kind : CIL.LocalKind) (initial : CIL.Value) :
+    indices.value mapping (initialHome kind initial) = initialHome kind initial := by
+  cases kind <;> cases initial <;> rfl
+#print axioms initialHome_renamed
 
 /-- A retained initializer performs the same checked store in its corresponding fresh home. -/
 theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
@@ -151,7 +166,8 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
     all_goals simp [CIL.Safety.makeLocal, widthOK, AllocationRenaming.localSlot,
       AllocationRenaming.managedReference, AllocationRenaming.spanView,
       LocalSlot.Below, ManagedReference.Below]
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨sourceHome, targetHome, sourceAllocated, targetAllocated, homes⟩ := bytes _ bounded
     simp only [CIL.Safety.makeLocal, sourceAllocated, unmodeled, ite_false,
       Bind.bind, Except.bind] at made
@@ -164,16 +180,18 @@ theorem Memory.Renamed.makeLocalInitialized {mapping : AllocationRenaming}
       obtain ⟨rfl, rfl, rfl⟩ := made
       have stores := homes.storeLocal (indices := .nil)
         (.bytes retainedKind ⟨source.nextIdentity, 0⟩)
-        (.scalar initial) freshBound (by trivial)
+        (initialHome retainedKind initial) freshBound (initialHome_below _ _ _)
       rw [sourceStored] at stores
       obtain ⟨⟨targetSlot, targetMemory⟩, targetStored, slots, remains⟩ := stores.success
       dsimp only at slots remains
       subst targetSlot
       refine ⟨mapping.allocate, targetMemory, mapping.allocate_extends, ?_, remains,
         storeLocal_below (slot := .bytes retainedKind ⟨source.nextIdentity, 0⟩)
-          (value := .scalar initial) freshBound (by trivial) sourceStored, ?_⟩
+          (value := initialHome retainedKind initial) freshBound (initialHome_below _ _ _)
+          sourceStored, ?_⟩
       · simp only [CIL.Safety.makeLocal, targetAllocated, unmodeled, ite_false,
           Bind.bind, Except.bind]
+        rw [initialHome_renamed] at targetStored
         simp only [AllocationRenaming.localSlot, AllocationRenaming.reference,
           LocalIndexMap.value, freshImage, retainedKind] at targetStored
         simp only [targetStored, List.map_cons, List.map_nil, freshImage,
@@ -222,7 +240,8 @@ theorem Memory.Renamed.skipLocalUnmodeled {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable none, [], target, .refl mapping, ?_, related, ?_⟩
     · simp [makeLocal, spanWidth width writable rfl]
     · intro identity member; cases member
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨targetAfter, targetHome, homes⟩ := bytes _ bounded
     refine ⟨mapping.skipTarget, .bytes slotKind ⟨target.nextIdentity, 0⟩,
       [target.nextIdentity], targetAfter, mapping.skipTarget_extends, ?_, homes, ?_⟩
@@ -316,7 +335,8 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     refine ⟨mapping, .span width writable (some ⟨.null, 0, width, writable⟩), [], target,
       .refl mapping, ?_, related, ?_⟩
     all_goals simp_all [makeLocal]
-  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512 =>
+  | byte | word32 | word64 | narrow _ | aggregate _ | vector128 | vector256 | vector512
+  | holder _ =>
     obtain ⟨home, allocated, homes⟩ := related.skipHome targetFormed activation
       (localWidth retainedKind) (localAlignment retainedKind) bounded (localAlignment_pos _)
     obtain ⟨number, encoded⟩ := initializer_numeric_number fits (by simp)
@@ -326,7 +346,7 @@ theorem Memory.Renamed.skipLocalInitialized {mapping : AllocationRenaming}
     refine ⟨mapping.skipTarget, slot, [target.nextIdentity], after,
       mapping.skipTarget_extends, ?_, remains, ?_⟩
     · simp only [makeLocal, retainedKind, allocated, unknown, ite_false, Bind.bind,
-        Except.bind, stored, Pure.pure, Except.pure]
+        Except.bind, initialHome_of_number encoded, stored, Pure.pure, Except.pure]
     · intro identity member
       have equal := List.mem_singleton.mp member
       subst identity

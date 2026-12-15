@@ -177,6 +177,42 @@ theorem storeLocal_scalar_not_thrown (memory : Memory) (kind : CIL.LocalKind)
         · intro value failed; cases failed
 #print axioms storeLocal_scalar_not_thrown
 
+/-- Storing a span holder reports checked memory faults, not named CLR exceptions. -/
+private theorem storeHolder_not_thrown (memory : Memory) (home : Reference)
+    (shape : CIL.SpanHolder) (bytes : List (BitVec 8)) (view : SpanView)
+    (exception : ExceptionType) :
+    storeHolder memory home shape bytes view ≠ .error (.thrown exception) := by
+  unfold storeHolder storeSpanSlot
+  split
+  · intro failed; cases failed
+  · iterate 6
+      apply bind_not_thrown
+      · exact checkedAt_not_thrown _ _ _ _
+      intro _
+    intro failed
+    cases failed
+#print axioms storeHolder_not_thrown
+
+/-- Initializing a byte home as `makeLocal` does cannot raise a named CLR exception. -/
+theorem storeLocal_initialHome_not_thrown (memory : Memory) (kind : CIL.LocalKind)
+    (reference : Reference) (initial : CIL.Value) (exception : ExceptionType) :
+    storeLocal memory (.bytes kind reference) (initialHome kind initial) ≠
+      .error (.thrown exception) := by
+  by_cases holder : ∃ shape, kind = .holder shape ∧ initial = .nullRef
+  · obtain ⟨shape, rfl, rfl⟩ := holder
+    dsimp only [initialHome, storeLocal]
+    try split
+    all_goals first
+      | (intro failed; cases failed)
+      | (apply bind_not_thrown
+         · exact storeHolder_not_thrown _ _ _ _ _ _
+         · intro value failed; cases failed)
+  · have scalar : initialHome kind initial = .scalar initial := by
+      cases kind <;> cases initial <;> first | rfl | exact (holder ⟨_, rfl, rfl⟩).elim
+    rw [scalar]
+    exact storeLocal_scalar_not_thrown memory kind reference initial exception
+#print axioms storeLocal_initialHome_not_thrown
+
 /-- Fresh home allocation reports checked memory faults rather than CLR exceptions. -/
 theorem allocateHome_not_thrown (memory : Memory) (activation width alignment : Nat)
     (exception : ExceptionType) :
@@ -198,7 +234,7 @@ theorem makeLocal_not_thrown (activation : Nat) (kind : CIL.LocalKind) (initial 
   have homes := allocateHome_not_thrown memory activation (localWidth kind)
     (localAlignment kind) exception
   have stores (memory : Memory) (reference : Reference) :=
-    storeLocal_scalar_not_thrown memory kind reference initial exception
+    storeLocal_initialHome_not_thrown memory kind reference initial exception
   unfold makeLocal at failed
   repeat' first
     | (solve | cases failed)

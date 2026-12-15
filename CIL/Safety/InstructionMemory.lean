@@ -46,6 +46,13 @@ inductive Value where
   /-- The address of span local `slot` of the running frame, as `ldloca` or `ldarga` takes it.
       Only a call reads the slot through it, when it passes the home; it never leaves the frame. -/
   | spanHome (slot : Nat)
+  /-- A span holder by value: all its bytes, and the view its one span field holds. The bytes of
+      that field carry no reference, so only `view` names the elements. -/
+  | holder (bytes : List (BitVec 8)) (view : SpanView)
+  /-- The address `ldflda` takes of a span field at `field`, over elements of `width` bytes and
+      writable for `Span<T>`. Like a home, only a call reads the field through it, when it passes
+      the address, and it never leaves the frame. -/
+  | spanField (field : Reference) (width : Nat) (writable : Bool)
   deriving DecidableEq, Repr
 
 /-- Why the checked interpreter stopped. -/
@@ -82,9 +89,10 @@ def Value.hasUnspecified : Value → Bool
   | .scalar value => value.hasUnspecified
   | _ => false
 
-/-- Whether a stack value is a span local's home, which names a slot of the running frame. -/
+/-- Whether a stack value is a span local's home, which names a slot of the running frame, or a
+    span field's address, which the frame reads the same way. -/
 def Value.isHome : Value → Bool
-  | .spanHome _ => true
+  | .spanHome _ | .spanField .. => true
   | _ => false
 
 /-- Whether any of the top `count` stack entries has unspecified bits. -/
@@ -1587,6 +1595,24 @@ def storeSpanSlot (memory : Memory) (field : Reference) (view : SpanView) :
   let _ ← checkedAt view.reference 0 (view.validate written)
   return setSlot written field view.reference
 
+/-- The span holder of `shape` at `home`, whose `bytes` have been read, as a value: those bytes
+    and the view its span field holds, revalidated against `memory`. -/
+def loadHolder (memory : Memory) (home : Reference) (shape : CIL.SpanHolder)
+    (bytes : List (BitVec 8)) : ExecutionResult Value := do
+  let field ← checkedAt (.address home) 0 (add memory home 1 (BitVec.ofNat 64 shape.offset))
+  return .holder bytes (← loadSpanSlot memory field shape.width shape.writable)
+
+/-- Stores a span holder of `shape` at `home`: all its `bytes`, then `view` into its span field
+    as `storeSpanSlot` does. The bytes must fill the holder, and the view must be over the
+    field's elements, writable when the field is a `Span<T>`. -/
+def storeHolder (memory : Memory) (home : Reference) (shape : CIL.SpanHolder)
+    (bytes : List (BitVec 8)) (view : SpanView) : ExecutionResult Memory := do
+  if bytes.length != shape.size.val || view.width != shape.width ||
+      (shape.writable && !view.writable) then .error .invalidState else
+  let memory ← checkedAt (.address home) shape.size.val (write memory home bytes 1)
+  let field ← checkedAt (.address home) 0 (add memory home 1 (BitVec.ofNat 64 shape.offset))
+  storeSpanSlot memory field view
+
 /-- `ldfld` of a span field at byte `offset` of a byref-like struct through a reference to the
     struct: the view the field keeps, writable for `Span<T>` even through a read-only receiver. -/
 def loadSpanField (offset width : Nat) (writable : Bool) (stack : List Value) (m : Memory) :
@@ -1679,6 +1705,13 @@ def transferObject (shape : ValueShape) (store : Bool) (stack : List Value) (mem
   | .vector 64, true => memoryInstruction .store512 stack memory
   | .span, false => match stack with
     | .bufferSpan _ :: _ | .span .. :: _ => .ok (memory, stack)
+    | .reference .null :: _ | .readOnlyReference .null :: _ =>
+      .error (.memory .nullDereference .null 0)
+    | _ => .error .invalidState
+  | .holder shape, false => match stack with
+    | .reference (.address r) :: rest | .readOnlyReference (.address r) :: rest => do
+      let bytes ← checkedAt (.address r) shape.size.val (read memory r shape.size.val 1)
+      return (memory, (← loadHolder memory r shape bytes) :: rest)
     | .reference .null :: _ | .readOnlyReference .null :: _ =>
       .error (.memory .nullDereference .null 0)
     | _ => .error .invalidState

@@ -29,6 +29,13 @@ namespace CIL.Safety
 @[cil_guard] theorem guard_spanHome (slot : Nat) :
     Value.hasUnspecified (.spanHome slot) = false := rfl
 #print axioms guard_spanHome
+/-- A span holder and a span field's address carry no unspecified vector bits. -/
+@[cil_guard] theorem guard_holder (bytes : List (BitVec 8)) (view : SpanView) :
+    Value.hasUnspecified (.holder bytes view) = false := rfl
+@[cil_guard] theorem guard_spanField (field : Reference) (width : Nat) (writable : Bool) :
+    Value.hasUnspecified (.spanField field width writable) = false := rfl
+#print axioms guard_holder
+#print axioms guard_spanField
 
 @[cil_guard] theorem guard_snapshot (shape : CIL.SnapshotShape) (bytes : List (BitVec 8 × Bool)) :
     CIL.Value.hasUnspecified (.snapshot shape bytes) = false := rfl

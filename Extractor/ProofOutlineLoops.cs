@@ -777,7 +777,8 @@ internal static partial class ProofOutline
 
         /// <summary>Each slot's frame entry at the loop head, from the state values at `root`.</summary>
         string[] SlotTerms(string root) => slots.Select(slot => slot.Home is { } home
-            ? $".bytes {(slot.Kind is LocalKind.Aggregate ? $"({slot.Kind.ToLean()})" : slot.Kind.ToLean())} {home}"
+            ? $".bytes {(slot.Kind is LocalKind.Aggregate or LocalKind.Holder
+                ? $"({slot.Kind.ToLean()})" : slot.Kind.ToLean())} {home}"
             : slot.Components[0].Part == Part.Object
             ? $".object (some {Projection(root, components.IndexOf(slot.Components[0]), components.Count)})"
             : $"{slot.Kind.ToLean()} " +

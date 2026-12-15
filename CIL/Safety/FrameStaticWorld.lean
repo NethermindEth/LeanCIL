@@ -45,6 +45,7 @@ theorem storeLocal_preserves_static_world (descriptors : List CIL.StaticDescript
       | solve | exact writeSnapshot_preserves_static_world _ _ _ _ _ _ world
                     (checkedAt_ok (by assumption))
       | solve | apply checked_write_preserves_static_world _ _ _ _ _ _ _ _ world; assumption
+      | solve | exact (storeHolder_effect (by assumption)).staticWorld descriptors world
       | cases h
       | split at h
 

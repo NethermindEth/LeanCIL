@@ -142,6 +142,43 @@ public static class SpanFields
     public static byte FirstByte(byte[] digits) => new State<byte>(digits).First();
 
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
+
+    public static byte NestedFirst(byte[] digits) => new Nested(new State<byte>(digits)).First();
+
+    public static int PackedCount()
+    {
+        PackedNested packed = default;
+        return packed.Count;
+    }
+
+    public static int ExplicitCount()
+    {
+        ExplicitNested placed = default;
+        return placed.Count;
+    }
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
+public ref struct PackedNested
+{
+    public State<byte> Inner;
+    public int Count;
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 24)]
+public ref struct ExplicitNested
+{
+    [System.Runtime.InteropServices.FieldOffset(0)] public State<byte> Inner;
+    [System.Runtime.InteropServices.FieldOffset(16)] public int Count;
+}
+
+public readonly ref struct Nested
+{
+    public readonly State<byte> Inner;
+
+    public Nested(State<byte> inner) => Inner = inner;
+
+    public byte First() => Inner.First();
 }
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
@@ -156,50 +193,41 @@ if (readAfterWrite([0, 1, 2], 57) != 57)
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
 var spanReport = Path.Combine(directory, "span-field-report.json");
-const string digitsField = "System.ReadOnlySpan`1<System.Byte> DigitState::Digits";
-const string byteStateField = "System.ReadOnlySpan`1<System.Byte> State`1<System.Byte>::Digits";
-const string intStateField = "System.ReadOnlySpan`1<System.Int32> State`1<System.Int32>::Digits";
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
     entries = new[]
     {
         new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
-        new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" }
+        new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
+        new { signature = "SpanFields::NestedFirst(System.Byte[])", profile = "scalar" },
+        new { signature = "SpanFields::PackedCount()", profile = "scalar" },
+        new { signature = "SpanFields::ExplicitCount()", profile = "scalar" }
     }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
-JsonElement SpanBlocker(string field) => spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Unsupported address of a span field: " + field);
-var fieldInstructions = SpanBlocker(digitsField).GetProperty("sites").EnumerateArray()
-    .Where(site => site.TryGetProperty("instruction", out _))
-    .Select(site => site.GetProperty("instruction").GetString()).OfType<string>().ToArray();
-// The constructor's stfld is admitted; the indexer's receiver address of the field is not.
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
-    spanBlockers.Any(blocker => blocker.GetProperty("sites").EnumerateArray().Any(site =>
-        site.TryGetProperty("instruction", out var instruction) &&
-        instruction.GetString()?.EndsWith("stfld " + digitsField, StringComparison.Ordinal) == true)) ||
-    !fieldInstructions.Any(instruction => instruction.EndsWith("ldflda " + digitsField, StringComparison.Ordinal)))
-{
-    throw new InvalidOperationException("The span field address must be identified at its reader.");
-}
-// A struct holding a span field moves only by address, so its construction onto the stack is refused.
-if (!spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString() ==
-    "Unsupported construction of a struct holding span fields: State`1<System.Byte>"))
-{
-    throw new InvalidOperationException("A span-holding struct must not be constructed as a stack value.");
-}
-
-// Each closed instantiation of a generic owner is its own blocker, named by its substituted field type.
 var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
-bool Reaches(int entry, string field) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
-    .Any(id => id.GetString() == SpanBlocker(field).GetProperty("id").GetString());
-var ownBlockers = Reaches(1, byteStateField) && Reaches(2, intStateField);
-if (!ownBlockers || Reaches(1, intStateField) || Reaches(2, byteStateField))
+// A span holder moves whole with its field's view, so constructing one and addressing its field are
+// admitted. A struct holding its span through a nested struct has no whole-value shape, so its
+// construction is refused at the entry that builds it.
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
+    spanEntries.Take(3).Any(entry => entry.GetProperty("blockers").GetArrayLength() != 0) ||
+    !spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString() ==
+        "Unsupported construction of a struct holding span fields: Nested"))
 {
-    throw new InvalidOperationException("Each closed span field owner must be reported by the entry that reads it.");
+    throw new InvalidOperationException("Only a direct span holder may be constructed as a stack value.");
+}
+// A struct holding a span field through a nested struct keeps the span's slot aligned only under the same
+// layout rule: packing below eight bytes or explicit layout is refused at the enclosing struct.
+foreach (var (entry, owner) in new[] { (4, "PackedNested"), (5, "ExplicitNested") })
+{
+    var refused = "Unsupported span field layout: State`1<System.Byte> " + owner + "::Inner";
+    if (!spanEntries[entry].GetProperty("blockers").EnumerateArray().Any(id => spanBlockers.Any(blocker =>
+            blocker.GetProperty("id").GetString() == id.GetString() &&
+            blocker.GetProperty("construct").GetString()!.StartsWith(refused, StringComparison.Ordinal))))
+        throw new InvalidOperationException($"{owner} must be refused for its span field layout.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

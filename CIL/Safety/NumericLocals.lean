@@ -46,6 +46,7 @@ theorem make_numeric_local (memory : Memory) (activation : Nat)
   have ready := allocateHome_write_access _ _ _ _ _ home
   obtain ⟨result, written, stored, readback⟩ :=
     store_numeric_local kind value number fits ready.access
+  have scalarHome := initialHome_of_number fits
   have created : makeLocal activation kind value memory =
       .ok (.bytes kind reference, [reference.allocation], result) := by
     cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]

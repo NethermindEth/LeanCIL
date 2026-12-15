@@ -74,7 +74,8 @@ section ObjectEquations
 variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (memory : Memory)
 
 /-- `newobj` checks its constructor's arguments for unspecified bits and then builds what the
-    link at its pc states: a zeroed value-type temporary owned by the frame and passed by address,
+    link at its pc states: a zeroed value-type temporary, or span holder with an empty view, owned
+    by the frame and passed by address,
     or an instance of the constructor's class with the link's bases, passed as the receiver and
     left under the rest of the stack. An unlinked constructor runs its runtime model. -/
 @[cil_step] theorem step_newobj_eq (constructor : CIL.Extraction.MethodRef)
@@ -84,7 +85,7 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
         .error (.unsupported "Instruction observes unspecified vector bits")
       else match body.linkAt pc with
         | some (.aggregate callee size) =>
-          if size = 0 || stack.length < constructor.parameters.length then .error .invalidState
+          if size.val = 0 || stack.length < constructor.parameters.length then .error .invalidState
           else do
             let arguments ←
               (stack.take constructor.parameters.length).reverse.mapM (callArgument frame memory)
@@ -95,6 +96,19 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
               (stack.drop constructor.parameters.length)
               { frame with owned := temporary.allocation :: frame.owned } temporary
               (.aggregate size) stored
+        | some (.holder callee shape) =>
+          if shape.size.val = 0 || stack.length < constructor.parameters.length then
+            .error .invalidState
+          else do
+            let arguments ←
+              (stack.take constructor.parameters.length).reverse.mapM (callArgument frame memory)
+            let (temporary, allocated) ← allocateHome memory frame.activation shape.size
+            let (_, stored) ← storeLocal allocated (.bytes (.holder shape) temporary)
+              (.holder (List.replicate shape.size 0) ⟨.null, 0, shape.width, shape.writable⟩)
+            return FrameAction.construct callee (.reference (.address temporary) :: arguments)
+              (stack.drop constructor.parameters.length)
+              { frame with owned := temporary.allocation :: frame.owned } temporary
+              (.holder shape) stored
         | some (.object callee bases size) =>
           if stack.length < constructor.parameters.length then .error .invalidState
           else do

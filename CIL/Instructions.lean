@@ -86,6 +86,16 @@ def narrowValue (kind : Option NarrowKind) (value : Value) : Option Value :=
   | some kind, .i32 bits => some (.i32 (kind.extend bits))
   | _, _ => none
 
+/-- A byref-like struct of `size` bytes holding exactly one span field directly, at byte
+    `offset` over elements of `width` bytes and writable for `Span<T>`. The field's reference
+    lives in the memory slot at `offset` and its length in the four bytes after the slot. -/
+structure SpanHolder where
+  size : Fin (2^64)
+  offset : Nat
+  width : Nat
+  writable : Bool
+  deriving DecidableEq, Repr
+
 /-- Physical local storage, retained even when InitLocals is false. Reference
     slots retain managed-reference values rather than numerical addresses. -/
 inductive LocalKind where
@@ -101,6 +111,8 @@ inductive LocalKind where
   /-- An object reference root holds a heap identity, never bytes. -/
   | object
   | byte | word32 | word64 | vector128 | vector256 | vector512 | reference
+  /-- A span holder's home: its bytes, with the span field's reference in a memory slot. -/
+  | holder (shape : SpanHolder)
   deriving DecidableEq, Repr
 
 /-- The span constructor overloads, each building a checked view from its explicit arguments
@@ -402,6 +414,8 @@ inductive Link where
   | virtual (targets : List (Extraction.TypeExpr × Nat))
   /-- `newobj` of a value type: its constructor and the instance size from the layout table. -/
   | aggregate (constructor : Nat) (size : Fin (2^64))
+  /-- `newobj` of a span holder: its constructor and the holder's shape from the layout table. -/
+  | holder (constructor : Nat) (shape : SpanHolder)
   /-- `newobj` of a class: its constructor, admitted bases nearest first, and field bytes. -/
   | object (constructor : Nat) (bases : List Extraction.TypeExpr) (size : Nat)
   /-- The body whose managed identity an `ldftn` pushes. Taking its address enters no body. -/
@@ -412,7 +426,7 @@ inductive Link where
 
 /-- Every method index a link may enter. -/
 def Link.callees : Link → List Nat
-  | .direct method | .aggregate method _ | .object method _ _ => [method]
+  | .direct method | .aggregate method _ | .holder method _ | .object method _ _ => [method]
   | .virtual targets => targets.map Prod.snd
   | .address _ => []
   | .indirect catalog => catalog.map ManagedTarget.method

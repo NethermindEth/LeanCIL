@@ -1,4 +1,5 @@
 import CIL.Safety.Frames
+import CIL.Safety.InstructionMemoryLemmas
 
 /-!
 # Frame exit and well-formedness
@@ -78,6 +79,7 @@ theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalS
     | solve | exact write_preserves_wellFormed _ _ _ _ _ hm (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_preserves_wellFormed _ _ _ _ _ hm
                   (checkedAt_ok (by assumption))
+    | solve | exact (storeHolder_effect (by assumption)).wellFormed hm
     | cases h
     | split at h
 #print axioms storeLocal_preserves_wellFormed

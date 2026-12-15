@@ -26,6 +26,18 @@ private theorem renamed_failure {mapping : AllocationRenaming} {relation : α �
     target = .error (mapping.fault fault) := by cases related; rfl
 #print axioms renamed_failure
 
+/-- A temporary's zero value carries no allocation, so renaming leaves it unchanged. -/
+theorem zeroTemporary_renamed (indices : LocalIndexMap) (mapping : AllocationRenaming)
+    (kind : CIL.LocalKind) : indices.value mapping (zeroTemporary kind) = zeroTemporary kind := by
+  cases kind <;> rfl
+#print axioms zeroTemporary_renamed
+
+/-- A temporary's zero value lies below every allocation limit. -/
+theorem zeroTemporary_below (kind : CIL.LocalKind) (limit : Nat) :
+    (zeroTemporary kind).Below limit := by
+  cases kind <;> first | trivial | simp [zeroTemporary, Value.Below, ManagedReference.Below]
+#print axioms zeroTemporary_below
+
 /-- A value-type construction reserves corresponding initialized storage owned by the caller. -/
 theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
@@ -34,19 +46,19 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
     (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
-    (callee argc : Nat) (size : Fin (2 ^ 64)) (stack : List Value)
+    (callee argc : Nat) (kind : CIL.LocalKind) (stack : List Value)
     (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
     ∃ later, mapping.Extends later ∧
       ResultRenamed later (FrameAction.Renamed indices later scopes)
-        (CIL.Safety.constructAggregate callee argc size sourceFrame stack source)
-        (CIL.Safety.constructAggregate callee argc size targetFrame
+        (CIL.Safety.constructAggregate callee argc kind sourceFrame stack source)
+        (CIL.Safety.constructAggregate callee argc kind targetFrame
           (stack.map (indices.value mapping))
           target) := by
   unfold CIL.Safety.constructAggregate
   simp only [List.length_map, ← List.map_take, ← List.map_drop, ← List.map_reverse]
   split
   · exact ⟨mapping, .refl mapping, .error _⟩
-  · have checks := frames.callArguments related (stack.take argc).reverse (by
+  · have checks := frames.callArguments related sourceFormed (stack.take argc).reverse (by
       intro value member
       exact bounds value (List.mem_of_mem_take (List.mem_reverse.mp member)))
     cases checked :
@@ -64,7 +76,8 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
       obtain ⟨targetOperands, targetChecked, rfl⟩ := checks.success
       obtain ⟨sourceHome, targetHome, sourceMade, targetMade, homes⟩ :=
         related.allocateHome sourceFormed targetFormed staticBounds sourceFrame.activation
-          targetFrame.activation size 1 frames.activation size.isLt (by decide)
+          targetFrame.activation (localWidth kind) 1 frames.activation (localWidth_bounded kind)
+          (by decide)
       have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
         rw [← related.sourceLimit]
         exact Nat.lt_succ_self _
@@ -74,9 +87,9 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
         source.nextIdentity freshBound 0
       simp only [Nat.add_zero, freshImage] at owned
       have stored := homes.storeLocal (indices := .nil)
-        (.bytes (.aggregate size) ⟨source.nextIdentity, 0⟩)
-        (.scalar (.aggregate (List.replicate size 0))) freshBound (by trivial)
-      simp only [AllocationRenaming.localSlot, LocalIndexMap.value,
+        (.bytes kind ⟨source.nextIdentity, 0⟩) (zeroTemporary kind) freshBound
+        (zeroTemporary_below kind _)
+      simp only [AllocationRenaming.localSlot, zeroTemporary_renamed,
         AllocationRenaming.reference, freshImage] at stored
       refine ⟨mapping.allocate, mapping.allocate_extends, ?_⟩
       simp only [targetChecked, sourceMade, targetMade, Bind.bind, Except.bind]
@@ -96,7 +109,7 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
         ResultRenamed.ok (FrameAction.Renamed.construct (callee := callee)
           (arguments := .reference (.address ⟨source.nextIdentity, 0⟩) :: operands)
           (rest := stack.drop argc) (temporary := ⟨source.nextIdentity, 0⟩)
-          (kind := .aggregate size) memories owned freshBound)
+          (kind := kind) memories owned freshBound)
 #print axioms Memory.Renamed.constructAggregate
 
 /-- Related bodies construct with the same link or runtime model and retain earlier mappings. -/
@@ -133,6 +146,8 @@ theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : Allocatio
         exact runtimeModel_stepRenamed found related frames sourceFormed targetFormed staticBounds
           sourceBody targetBody metadata pc stack bounds observable
     cases link <;> try exact ⟨mapping, .refl mapping, .error _⟩
+    · exact related.constructAggregate frames sourceFormed targetFormed staticBounds _ _ _ stack
+        bounds
     · exact related.constructAggregate frames sourceFormed targetFormed staticBounds _ _ _ stack
         bounds
     · exact related.constructObject frames sourceFormed targetFormed staticBounds _ _ _ _ stack

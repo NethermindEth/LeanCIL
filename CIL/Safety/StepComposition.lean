@@ -992,9 +992,29 @@ theorem spanView_home_view {frame : Frame} {memory : Memory} {slot : Nat} {resul
     rfl
 #print axioms step_ldobj_span_home
 
+/-- A decoded ldobj of span storage reads a span field's address as the view the field holds when
+    the load runs. -/
+@[cil_step high] theorem step_ldobj_span_field {type : Extraction.TypeExpr}
+    (shape : body.valueShape type = .span) (field : Reference) (width : Nat) (writable : Bool)
+    (rest : List Value) :
+    step body (.ldobj type) pc args frame (.spanField field width writable :: rest) memory =
+      match loadSpanSlot memory field width writable with
+      | .ok view => step body .nop pc args frame (.bufferSpan view :: rest) memory
+      | .error fault => .error fault := by
+  cases loaded : loadSpanSlot memory field width writable with
+  | error fault =>
+    simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands, spanView,
+      loaded, unspecifiedOperands, List.take, List.any, Bool.false_eq_true, ite_false, ite_true,
+      Bind.bind, Except.bind] <;> rfl
+  | ok view =>
+    simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
+      viewOperands, spanView, loaded, unspecifiedOperands, List.take, List.any, Bool.false_eq_true,
+      ite_false, ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure, pureArity] <;> rfl
+#print axioms step_ldobj_span_field
+
 /-- A decoded ldobj of span storage forwards a span view or span value, reads a home as the view
-    its slot holds, faults on a null reference as a null dereference, and raises an invalid state
-    on any other stack. -/
+    its slot holds and a span field's address as the view the field holds, faults on a null
+    reference as a null dereference, and raises an invalid state on any other stack. -/
 theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .span) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory = match stack with
@@ -1002,6 +1022,10 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
       | .spanHome slot :: rest => match spanView frame memory (.spanHome slot) with
         | .ok (.bufferSpan view) => step body .nop pc args frame (.bufferSpan view :: rest) memory
         | .ok _ => .error .invalidState
+        | .error fault => .error fault
+      | .spanField field width writable :: rest =>
+        match loadSpanSlot memory field width writable with
+        | .ok view => step body .nop pc args frame (.bufferSpan view :: rest) memory
         | .error fault => .error fault
       | .reference .null :: _ | .readOnlyReference .null :: _ =>
         .error (.memory .nullDereference .null 0)
@@ -1015,6 +1039,9 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     case spanHome slot =>
       exact step_ldobj_span_home (body := body) (pc := pc) (args := args) (frame := frame)
         (memory := memory) shape slot rest
+    case spanField field width writable =>
+      exact step_ldobj_span_field (body := body) (pc := pc) (args := args) (frame := frame)
+        (memory := memory) shape field width writable rest
     all_goals
       simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
         pureArity]

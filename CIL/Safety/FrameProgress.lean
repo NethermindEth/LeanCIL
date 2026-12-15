@@ -78,6 +78,7 @@ theorem makeLocal_succeeds (m : Memory) (activation : Nat) (kind : CIL.LocalKind
     · obtain ⟨number, value⟩ :=
         initializer_numeric_number fits root notSpan notArray notPointer notTable object unknown
       obtain ⟨slot, result, stored⟩ := fresh_home_storeLocal_succeeds _ _ _ _ _ _ _ home value
+      have scalarHome := initialHome_of_number value
       refine ⟨slot, [reference.allocation], result, ?_⟩
       cases kind <;> simp_all [makeLocal, Bind.bind, Except.bind, Pure.pure, Except.pure]
 
@@ -119,7 +120,7 @@ def ParameterFits (kind : CIL.LocalKind) : Value → Prop
   | .readOnlyReference _ => kind = .reference
   | .bufferSpan view => kind = .span view.width view.writable ∧ (0 < view.width ∧ view.width < 2^64)
   | .array view => kind = .array view.elementType
-  | .spanHome _ => False
+  | .spanHome _ | .spanField .. | .holder .. => False
 
 /-- Every parameter home names an existing argument that fits its kind. -/
 def ParameterArgumentsFit (parameters : List (Nat × CIL.LocalKind)) (args : List Value) :
@@ -133,7 +134,7 @@ theorem initializeParameter_succeeds (m : Memory) (activation : Nat) (kind : CIL
       makeLocal activation kind .unmodeled m = .ok (slot, owned, home) ∧
       storeLocal home slot value = .ok (final, result) := by
   cases value with
-  | typeHandle _ | runtimeType _ | spanHome _ => exact fits.elim
+  | typeHandle _ | runtimeType _ | spanHome _ | spanField _ _ _ | holder _ _ => exact fits.elim
   | methodPointer pointer =>
     change kind = .methodPointer pointer.signature at fits
     subst kind

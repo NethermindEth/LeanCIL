@@ -60,7 +60,10 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         if (throws.Raises.ContainsKey(site)) return;
         if (throws.Operands.Contains(site)) return;
         if (MovedValue(site) is { } moved)
-            MetadataValidation.RequireMovable(moved, method.Module, profile.Architecture, site.OpCode.Name);
+            MetadataValidation.RequireMovable(moved, method.Module, profile.Architecture, site.OpCode.Name,
+                holderMoves: site.OpCode.Code is Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3 or
+                    Code.Ldloc or Code.Ldloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3 or
+                    Code.Stloc or Code.Stloc_S);
         switch (code)
         {
             case Code.Call or Code.Callvirt or Code.Newobj:
@@ -216,7 +219,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         {
             var owner = MethodSpecialization.DeclaringType(target);
             layouts.Size(owner);
-            MetadataValidation.RequireMovable(owner, method.Module, profile.Architecture, "construction");
+            MetadataValidation.RequireMovable(owner, method.Module, profile.Architecture, "construction",
+                holderMoves: true);
         }
     }
 }

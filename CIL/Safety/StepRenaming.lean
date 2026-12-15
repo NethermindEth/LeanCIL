@@ -90,7 +90,7 @@ theorem stepTransport : StepTransport := by
                 observable.bind_left).bind
            rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
            exact .ok (.next related frames))
-        | (apply (frames.viewOperands memories _ stack bounds).bindWithSuccess
+        | (apply (frames.viewOperands memories sourceFormed _ stack bounds).bindWithSuccess
            intro viewed otherViewed sourceViewed operandsRelated
            obtain ⟨rfl, viewedBounds⟩ := operandsRelated
            apply (memories.transferObjectResult _ _ sourceFormed viewed viewedBounds
@@ -172,7 +172,7 @@ theorem stepTransport : StepTransport := by
     | exact memories.stepLocalloc frames sourceFormed targetFormed staticBounds
         sourceBody targetBody metadata.declared pc arguments stack observable
     | exact ⟨mapping, .refl mapping,
-        frames.stepLdloc memories sourceBody targetBody _ pc arguments stack⟩
+        frames.stepLdloc memories sourceFormed sourceBody targetBody _ pc arguments stack⟩
     | exact ⟨mapping, .refl mapping,
         frames.stepLdloca memories sourceBody targetBody _ pc arguments stack⟩
     | (cases stack with

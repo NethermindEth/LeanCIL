@@ -15,7 +15,7 @@ namespace CIL.Extraction
 /-- The storage shapes that an object opcode admits. -/
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=
   objectApplicationAdmitted type && match shape with
-  | .span => opcode == 0x71
+  | .span | .holder _ => opcode == 0x71
   | .unsupported _ => false
   | _ => objectOpcode opcode
 

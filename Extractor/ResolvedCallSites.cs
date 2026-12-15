@@ -111,7 +111,7 @@ internal sealed class ResolvedCallSites
                     Code.Ldftn => $".address {index}",
                     Code.Newobj when ObjectTypes.Candidate(target.DeclaringType) =>
                         InstanceLink(target, index),
-                    Code.Newobj => $".aggregate {index} {layouts.Size(MethodSpecialization.DeclaringType(target))}",
+                    Code.Newobj => ValueLink(MethodSpecialization.DeclaringType(target), index, layouts),
                     _ => $".direct {index}"
                 };
                 entries.Add((pc, link));
@@ -119,6 +119,12 @@ internal sealed class ResolvedCallSites
         }
         return entries;
     }
+
+    /// <summary>The link of a struct construction: a span holder builds with its field's empty view.</summary>
+    static string ValueLink(TypeReference owner, int index, MetadataValidation.LayoutContext layouts) =>
+        layouts.AggregateLayout(owner) is { SpanFields: true, Holder: { } holder } layout
+            ? $".holder {index} ⟨{layout.Size}, {holder.Offset}, {holder.Width}, {LeanText.Bool(holder.Writable)}⟩"
+            : $".aggregate {index} {layouts.Size(owner)}";
 
     string InstanceLink(MethodDefinition constructor, int index)
     {

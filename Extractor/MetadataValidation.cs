@@ -88,9 +88,14 @@ internal static class MetadataValidation
         16 => 16, 32 => 32, _ => null
     };
 
-    // SpanFields: a span field is held directly or through a nested struct, so the struct moves only by address.
+    // SpanFields: a span field is held directly or through a nested struct, so its bytes alone never move it.
+    // Holder: the struct holds exactly one span field directly and no nested one, so it moves with that field's view.
     internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets,
-        bool SpanFields = false);
+        bool SpanFields = false, SpanHolder? Holder = null);
+
+    /// <summary>The span field of a struct that holds exactly one directly: its offset, element width and
+    /// access.</summary>
+    internal sealed record SpanHolder(int Offset, int Width, bool Writable);
 
     // Type is the field's type as seen from the owner, after substituting a tuple's type arguments.
     internal sealed record InstanceField(string Name, TypeReference Type, FieldDefinition Definition);
@@ -268,12 +273,20 @@ internal static class MetadataValidation
     internal static bool HoldsSpanFields(TypeReference type, ModuleDefinition module, string architecture) =>
         IsAggregate(type, module) && IsByRefLike(type) && AggregateLayout(type, module, architecture).SpanFields;
 
-    /// <summary>Refuses an operation that would move a struct holding span fields as a whole value.</summary>
-    /// <exception cref="InvalidDataException">The type holds span fields.</exception>
+    /// <summary>The span field of a struct that holds exactly one directly and no nested one, or
+    /// <c>null</c>.</summary>
+    internal static SpanHolder? HolderOf(TypeReference type, ModuleDefinition module, string architecture) =>
+        HoldsSpanFields(type, module, architecture) ? AggregateLayout(type, module, architecture).Holder : null;
+
+    /// <summary>Refuses an operation that would move a struct holding span fields as a whole value. A span
+    /// holder may move when <paramref name="holderMoves"/> is set, since its value carries its one field's
+    /// view.</summary>
+    /// <exception cref="InvalidDataException">The type holds span fields and may not move.</exception>
     internal static void RequireMovable(TypeReference type, ModuleDefinition module, string architecture,
-        string operation)
+        string operation, bool holderMoves = false)
     {
-        if (HoldsSpanFields(type, module, architecture))
+        if (HoldsSpanFields(type, module, architecture) &&
+            !(holderMoves && HolderOf(type, module, architecture) is not null))
             throw new InvalidDataException($"Unsupported {operation} of a struct holding span fields: " +
                 type.FullName + "\n  Its span references live in memory slots, so it moves only by address.");
     }
@@ -387,6 +400,8 @@ internal static class MetadataValidation
         var alignment = 1;
         var byRefLike = IsByRefLike(reference);
         var spanFields = false;
+        var nestedSpans = false;
+        var holders = new List<SpanHolder>();
         foreach (var actual in Fields(reference))
         {
             var field = actual.Definition;
@@ -408,7 +423,12 @@ internal static class MetadataValidation
                 spanFields = true;
             }
             var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
+            // A nested span field's slot stays aligned only if every enclosing struct keeps the same layout rule.
+            if (nested?.SpanFields == true && (type.IsExplicitLayout || pack < 8))
+                throw new InvalidDataException("Unsupported span field layout: " + field.FullName +
+                    "\n  A struct holding a span field needs sequential layout packed at eight bytes or more.");
             spanFields |= nested?.SpanFields == true;
+            nestedSpans |= nested?.SpanFields == true;
             int width = span ? SpanFieldSize : nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
             if (vectorWidth == 32 && pack > 16 && architecture is not ("x64" or "arm64"))
                 throw new InvalidDataException($"Unsupported vector field packing: {field.FullName}");
@@ -422,6 +442,7 @@ internal static class MetadataValidation
                 (type.IsSequentialLayout && field.Offset >= 0) || fieldCounts[field.Name] != 1)
                 throw new InvalidDataException($"Invalid field layout: {field.FullName}");
             offsets.Add(field.FullName, offset);
+            if (span) holders.Add(new(offset, SpanFieldWidth(fieldType)!.Value, Spans.Writable(fieldType)));
             end = Math.Max(end, offset + width);
         }
 
@@ -431,7 +452,8 @@ internal static class MetadataValidation
         size = Math.Max(1, size);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
         walk.Active.Remove(signature);
-        var result = new AggregateInfo(size, alignment, offsets, spanFields);
+        var result = new AggregateInfo(size, alignment, offsets, spanFields,
+            holders is [var holder] && !nestedSpans ? holder : null);
         walk.Computed.Add(signature, result);
         return result;
     }

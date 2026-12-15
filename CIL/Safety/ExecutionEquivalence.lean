@@ -76,7 +76,7 @@ theorem Memory.Equivalent.checkedValues {m n : Memory} (same : m.Equivalent n)
 /-- A home reads the same view from equivalent memories, and other values are unchanged. -/
 theorem Memory.Equivalent.spanView {m n : Memory} (same : m.Equivalent n) (frame : Frame)
     (value : Value) : spanView frame m value = spanView frame n value := by
-  cases value <;> simp only [CIL.Safety.spanView, same.loadLocal]
+  cases value <;> simp only [CIL.Safety.spanView, same.loadLocal, same.loadSpanSlot]
 
 /-- A call argument reads and checks the same in equivalent memories. -/
 theorem Memory.Equivalent.callArgument {m n : Memory} (same : m.Equivalent n) (frame : Frame)
@@ -366,6 +366,20 @@ theorem Memory.Equivalent.structFieldAddress {m n : Memory} (same : m.Equivalent
          exact .ok ⟨same, rfl⟩)
 #print axioms Memory.Equivalent.structFieldAddress
 
+/-- Equivalent memories validate the same span field address and push the same one. -/
+theorem Memory.Equivalent.spanFieldAddress {m n : Memory} (same : m.Equivalent n)
+    (offset width : Nat) (writable : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanFieldAddress offset width writable stack m)
+      (spanFieldAddress offset width writable stack n) := by
+  unfold CIL.Safety.spanFieldAddress
+  split <;> first
+    | exact .error _
+    | (rw [same.add]
+       apply ResultEquivalent.bind_same
+       intro address
+       exact .ok ⟨same, rfl⟩)
+#print axioms Memory.Equivalent.spanFieldAddress
+
 /-- Equivalent memories give an instance field address equivalent results. -/
 theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value) :
@@ -376,7 +390,7 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
   · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
   · exact .error _
-  · exact .error _
+  · exact same.spanFieldAddress _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldReference
 

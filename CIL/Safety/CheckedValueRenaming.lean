@@ -59,7 +59,7 @@ theorem Memory.Renamed.checkedValue {mapping : AllocationRenaming}
       (checkedValue source value) (checkedValue target (mapping.value value)) := by
   cases value with
   | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ => exact .ok rfl
-  | spanHome _ => exact .error .invalidState
+  | spanHome _ | spanField _ _ _ => exact .error .invalidState
   | scalar value =>
     dsimp only [AllocationRenaming.value, CIL.Safety.checkedValue]
     split <;> first | exact .ok rfl | exact .error .invalidState
@@ -75,7 +75,7 @@ theorem Memory.Renamed.checkedValue {mapping : AllocationRenaming}
     apply (related.formValue reference bound).bind
     intro left right same
     exact .ok rfl
-  | bufferSpan view =>
+  | bufferSpan view | holder _ view =>
     dsimp only [CIL.Safety.checkedValue, AllocationRenaming.value]
     have validation : ResultEquivalent Eq (view.validate source)
         ((mapping.spanView view).validate target) := by

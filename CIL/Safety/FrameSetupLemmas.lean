@@ -43,6 +43,7 @@ theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSl
     | exact .refl m
     | solve | exact write_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
+    | solve | exact (storeHolder_effect (by assumption)).allocations
     | cases h
     | split at h
 
@@ -212,6 +213,14 @@ theorem writeSnapshot_staticBindings {m result : Memory} {r : Reference}
     have registry := write_staticBindings hw
     exact registry
 
+/-- A span holder store changes bytes and a field slot, never the static registry. -/
+theorem storeHolder_staticBindings {m result : Memory} {home : Reference}
+    {shape : CIL.SpanHolder} {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) :
+    result.staticBindings = m.staticBindings := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_staticBindings lengthWritten).trans (write_staticBindings written)
+
 theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.staticBindings = m.staticBindings := by
@@ -220,6 +229,7 @@ theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {
     | rfl
     | solve | exact write_staticBindings (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_staticBindings (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_staticBindings (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -247,6 +257,13 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     have kept := write_stackLimit hw
     exact kept
 
+/-- A span holder store leaves the stack allocation quota unchanged. -/
+theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) : result.stackLimit = m.stackLimit := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_stackLimit lengthWritten).trans (write_stackLimit written)
+
 /-- Storing a local leaves the stack allocation quota unchanged. -/
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -256,6 +273,7 @@ theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {valu
     | rfl
     | solve | exact write_stackLimit (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_stackLimit (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -305,6 +323,13 @@ theorem writeSnapshot_heapBudget {m result : Memory} {r : Reference}
     have budget := write_heapBudget hw
     exact budget
 
+/-- A span holder store charges nothing to the object heap budget. -/
+theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) : result.heapBudget = m.heapBudget := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_heapBudget lengthWritten).trans (write_heapBudget written)
+
 /-- Storing a local charges nothing to the object heap budget. -/
 theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -314,6 +339,7 @@ theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {valu
     | rfl
     | solve | exact write_heapBudget (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_heapBudget (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_heapBudget (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -341,6 +367,13 @@ theorem writeSnapshot_literals {m result : Memory} {r : Reference}
     have literals := write_literals hw
     exact literals
 
+/-- A span holder store never rebinds a string literal. -/
+theorem storeHolder_literals {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) : result.literals = m.literals := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_literals lengthWritten).trans (write_literals written)
+
 /-- Storing a local never rebinds a string literal. -/
 theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -350,6 +383,7 @@ theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value 
     | rfl
     | solve | exact write_literals (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_literals (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_literals (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -378,6 +412,14 @@ theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}
     have kept := write_objectsKept hw
     exact kept
 
+/-- A span holder store creates no class instance. -/
+theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) : ObjectsKept m result := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_objectsKept written).trans
+    ((write_objectsKept lengthWritten).trans (.of_allocations rfl))
+
 /-- Storing a local creates no class instance. -/
 theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) : ObjectsKept m result := by
@@ -386,6 +428,7 @@ theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {val
     | exact .refl _
     | solve | exact write_objectsKept (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_objectsKept (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_objectsKept (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -419,6 +462,19 @@ theorem storeLocal_above {m result : Memory} {slot final : LocalSlot} {value : V
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- A span holder store into a home at or above `watermark` keeps all memory below it. -/
+theorem storeHolder_memory_below {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView} {watermark : Nat}
+    (above : watermark ≤ home.allocation)
+    (h : storeHolder m home shape bytes view = .ok result) : MemoryBelow watermark m result := by
+  obtain ⟨_, _, field, length, written, lengthWritten, -, fieldHome, lengthField, rfl⟩ :=
+    storeHolder_cases h
+  refine (write_preserves_memory_below _ _ _ _ _ _ above written).trans
+    ((write_preserves_memory_below _ _ _ _ _ _ (by rw [lengthField, fieldHome]; exact above)
+      lengthWritten).trans
+      ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun identity below offset => ?_⟩)
+  simp [CIL.Safety.setSlot, show identity ≠ field.allocation by rw [fieldHome]; omega]
+
 theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {value : Value}
     {watermark : Nat} (above : slot.Above watermark)
     (h : storeLocal m slot value = .ok (final, result)) : MemoryBelow watermark m result := by
@@ -429,6 +485,7 @@ theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {va
     | solve | exact write_preserves_memory_below _ _ _ _ _ _ above (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_preserves_memory_below _ _ _ _ _ _ above
                   (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_memory_below above (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -688,7 +745,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       split at h
       · simp only [Pure.pure, Except.pure] at h
         cases h; exact setup
-      · cases hs : storeLocal memory (.bytes kind reference) (.scalar initial) <;>
+      · cases hs : storeLocal memory (.bytes kind reference) (initialHome kind initial) <;>
           simp only [hs, Pure.pure, Except.pure] at h
         · cases h
         · cases h; exact setup.store hs
