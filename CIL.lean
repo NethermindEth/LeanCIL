@@ -120,7 +120,8 @@ import CIL.Safety.NumericLocals
 import CIL.Safety.ProfileCertificate
 import CIL.Safety.ProfileContract
 import CIL.Safety.ProfileEquivalence
-import CIL.Safety.ReadOnlySpanField
+import CIL.Safety.SpanFields
+import CIL.Safety.SpanFieldLemmas
 import CIL.Safety.Relocation
 import CIL.Safety.RelocationAddress
 import CIL.Safety.RelocationExecution

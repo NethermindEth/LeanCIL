@@ -27,7 +27,8 @@ namespace ProofGuide
 theorem checked_arithmetic (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [arithmeticMethod] 9 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
   cil_checked_steps
 #print axioms checked_arithmetic
 
@@ -682,6 +683,7 @@ tactic only continues, such as the loop path after `cil_loop_advance` or the con
 | `measure` | the measure's decrease at a back edge | `cil_loop_recurse`, `cil_loop_continue` |
 | `precondition.<callee>` | the callee contract's precondition | `cil_loop_call`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_contract_call`, `cil_formed_call`, `cil_certified_call`, `cil_contract_certified_call`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise`, `cil_contract_steps`, `cil_contract_construct` |
 | `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
+| `issued` | the current frame's activation is at most the caller memory's `nextIdentity` (when not discharged from context) | `cil_contract_construct` |
 | `staticWorld` | the caller memory's static world | `cil_contract_certified_call` |
 | `raises` | the callee's `raises` equation | `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise` |
 | `postcondition`, `postcondition.part<n>` | the postcondition at a return, or its `n`th conjunct | `cil_loop_finish`, `cil_contract_steps` |

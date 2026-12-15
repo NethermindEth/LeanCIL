@@ -30,15 +30,8 @@ def addInternal : MethodContract DerivedInterface.AddInput where
 theorem add_internal : addInternal.Holds Extracted.program 0 := by
   rintro ⟨left, right, sum, region, leftValue, rightValue⟩ memory ⟨readLeft, readRight, writable⟩
   dsimp only [addInternal, DerivedInterface.addArguments] at *
-  have width : (numberBytes (leftValue + rightValue).toNat 8).length = 8 := by
-    simp [numberBytes]
-  obtain ⟨stored, wrote⟩ := write_succeeds (bytes := numberBytes (leftValue + rightValue).toNat 8)
-    (by simpa only [width] using writable)
-  have readback := write_readback _ _ _ _ _ wrote
-  rw [width] at readback
-  have store : storeValue memory (.address sum) (.i64 (leftValue + rightValue)) = .ok stored := by
-    simp only [storeValue, CIL.Value.hasUnspecified, Bool.false_eq_true, ↓reduceIte,
-      referenceAt, checkedAt, wrote, Except.mapError, Bind.bind, Except.bind]
+  obtain ⟨stored, wrote, store, readback⟩ :=
+    store_word64 (memory := memory.enterActivation) (leftValue + rightValue) writable
   have leftForm := access_reference_valid _ _ _ _ _ (read_access readLeft)
   have rightForm := access_reference_valid _ _ _ _ _ (read_access readRight)
   have sumForm := access_reference_valid _ _ _ _ _ writable
@@ -46,7 +39,8 @@ theorem add_internal : addInternal.Holds Extracted.program 0 := by
   have rightLoad := load_word64_of_read readRight
   refine MethodContract.Holds.intro (c := addInternal)
     (input := ⟨left, right, sum, region, leftValue, rightValue⟩) stored [] ?_
-    (Confined.write wrote (by simp [addInternal, numberBytes])) ⟨rfl, readback⟩
+    ((Confined.enterActivation _ memory).trans
+      (Confined.write wrote (by simp [addInternal, numberBytes]))) ⟨rfl, readback⟩
   dsimp only [addInternal, DerivedInterface.addArguments]
   cil_checked_steps [checkedValue, numericValue, formValue, checkedAt, instruction,
     memoryInstruction, observerCount, unspecifiedOperands, Value.hasUnspecified,

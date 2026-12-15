@@ -25,10 +25,13 @@ def dog : RuntimeType :=
     instance. -/
 theorem correctness (memory : CIL.Safety.Memory) (formed : memory.WellFormed) :
     ∃ fuel, invoke Extracted.program fuel 0 [] memory =
-      .ok (objectMemory memory dog 0, [.scalar (.i64 4)]) := by
-  have allocated := allocateObject_ok formed dog (Nat.zero_le _) (by decide)
-  have created := objectMemory_formObject memory dog 0
-  have typed := objectMemory_runtimeTypeOf memory dog 0
+      .ok
+      ((objectMemory memory.enterActivation dog 0).enterActivation.enterActivation.enterActivation,
+          [.scalar (.i64 4)]) := by
+  have allocated := allocateObject_ok
+    (memory.enterActivation_setup.wellFormed formed) dog (Nat.zero_le _) (by decide)
+  have created := objectMemory_formObject memory.enterActivation dog 0
+  have typed := objectMemory_runtimeTypeOf memory.enterActivation dog 0
   cil_checked_steps [allocated, created, typed, dog, scope]
 
 #print axioms correctness

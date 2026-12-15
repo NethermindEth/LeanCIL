@@ -187,13 +187,13 @@ proof.
 import Extracted
 import CIL.Safety.MethodContract
 open CIL.Safety
-/-- Production's contract: the wrapping sum, with caller memory unchanged. -/
+/-- Production's contract: the wrapping sum, preserving caller storage. -/
 def Witness.contract : MethodContract (CIL.W64 × CIL.W64) where
   args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
   pre _ _ := True
   footprint _ := []
   post input initial final values :=
-    final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
+    final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
 /-- The witness inputs make the extracted method return other than their wrapping sum. -/
 theorem Witness.refuted : Witness.contract.Refuted Extracted.program 0 :=
   .of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial
@@ -1182,7 +1182,8 @@ boilerplate and name clashes:
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
   `precondition` goals automatically when derivable from context, leaving unproved side goals
-  untouched; `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
+  untouched, and its `issued` activation bound from the context's `nextIdentity` growth;
+  `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
   `cil_contract_steps (snapshots := ..)` carry `LocalSnapshots`, `LoopFrame.homes`,
   `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access across a hand
   `enterFrame` and `newobj`, and `ConstructStorage.after_write_leaveFrame`,
@@ -1239,7 +1240,9 @@ boilerplate and name clashes:
   allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), sparse
   `(offset, byte)` layouts (`sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`), and symbolic
   payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
-  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`),
+  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`;
+  frame allocations must carry labels below the allocation count, `Allocation.labelBelow`, which
+  `cil_fixture_labels` checks),
   and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
   `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
   `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,

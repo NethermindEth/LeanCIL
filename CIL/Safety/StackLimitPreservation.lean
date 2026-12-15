@@ -81,6 +81,9 @@ theorem InstructionEffect.stackLimit {m result : Memory} (effect : InstructionEf
   | snapshot h => exact writeSnapshot_stackLimit h
   | slot h => exact storeSlot_stackLimit h
   | arraySlot h => exact storeArraySlot_stackLimit h
+  | spanField h =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok h
+    rfl
 
 /-- A static-memory instruction's effect leaves the stack limit unchanged. -/
 theorem StaticInstructionEffect.stackLimit {body : CIL.Method} {m result : Memory}

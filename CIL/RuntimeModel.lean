@@ -92,7 +92,7 @@ def MemoryOp.callReached : MemoryOp → Bool
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
   | .spanIndexOfAnyExcept
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
-  | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
+  | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => true
   -- Transfers and wide arithmetic
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..

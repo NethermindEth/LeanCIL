@@ -91,6 +91,9 @@ def narrowValue (kind : Option NarrowKind) (value : Value) : Option Value :=
 inductive LocalKind where
   | narrow (kind : NarrowKind)
   | aggregate (size : Fin (2^64))
+  /-- A byref-like struct of `size` bytes holding the span fields `spans`. Byte access to a span
+      field faults, so only field instructions reach it. -/
+  | structWithSpans (size : Fin (2^64)) (spans : List SpanField)
   /-- A span root stores provenance rather than serializing a managed pointer into bytes. -/
   | span (width : Nat) (writable : Bool)
   /-- A typed array root keeps its shape and reference without encoding object headers. -/

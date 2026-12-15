@@ -66,7 +66,8 @@ theorem ArrayAllocationEffect.wellFormed {memory result : Memory} {view : ArrayV
       allocations := ready.allocations
       views := ?_
       slots := ready.slots
-      pools := ready.pools }
+      pools := ready.pools
+      frameLabels := ready.frameLabels }
     intro permission member
     rcases List.mem_cons.mp member with rfl | member
     · have found := allocation_lookup _ _ _ _ allocation

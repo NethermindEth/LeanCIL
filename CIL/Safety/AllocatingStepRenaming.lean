@@ -5,6 +5,7 @@ import CIL.Safety.StackAllocationRenaming
 import CIL.Safety.ArrayAllocationRenaming
 import CIL.Safety.InstructionRenaming
 import CIL.Safety.SpanHomeRenaming
+import CIL.Safety.SpanFieldRenaming
 
 /-!
 # Checked allocating instruction steps
@@ -50,8 +51,13 @@ theorem Memory.Renamed.memoryModelStep {indices : LocalIndexMap} {mapping : Allo
     apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindExtending
     intro viewed otherViewed sourceViewed operandsRelated
     obtain ⟨rfl, viewedBounds⟩ := operandsRelated
+    apply (related.spanFieldOperandsResult (indices := indices) sourceFormed
+      (spanFieldOperandCount operation) viewed viewedBounds).bindExtending
+    intro fielded otherFielded sourceFielded fieldedRelated
+    obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
     obtain ⟨later, extension, operations⟩ := related.staticInstructionResult sourceFormed
-      sourceBody pc operation viewed viewedBounds (observable.bind_right sourceViewed).bind_left
+      sourceBody pc operation fielded fieldedBounds
+      ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left
     refine ⟨later, extension, ?_⟩
     apply operations.bind
     intro first second result
@@ -311,6 +317,8 @@ theorem Memory.Renamed.stepFieldLoad {indices : LocalIndexMap} {mapping : Alloca
       | apply (related.loadAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.loadValueFieldResult sourceFormed _ _ _ stack bounds observable.bind_left).bind
+      | apply (related.loadSpanFieldValueResult sourceFormed _ _ _ stack bounds
+          observable.bind_left).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩
@@ -354,6 +362,8 @@ theorem Memory.Renamed.stepFieldStore {indices : LocalIndexMap} {mapping : Alloc
       | apply (related.storeAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.storeValueFieldResult sourceFormed _ _ stack bounds observable.bind_left).bind
+      | apply (related.storeSpanFieldValueResult sourceFormed _ _ _ stack bounds
+          observable.bind_left).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩
@@ -392,6 +402,13 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
+      | (apply (related.spanFieldReferenceResult sourceFormed _ _ _ stack bounds
+           observable.bind_left).bind
+         intro first second result
+         rcases first with ⟨sourceAfter, values⟩
+         rcases second with ⟨targetAfter, targetValues⟩
+         rcases result with ⟨memories, rfl⟩
+         exact .ok (.next memories frames))
       | (apply (related.structFieldAddressResult sourceFormed _ stack bounds observable.bind_left).bind
          intro first second result
          rcases first with ⟨sourceAfter, values⟩

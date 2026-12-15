@@ -93,8 +93,12 @@ theorem stepTransport : StepTransport := by
         | (apply (frames.viewOperands memories _ stack bounds).bindWithSuccess
            intro viewed otherViewed sourceViewed operandsRelated
            obtain ⟨rfl, viewedBounds⟩ := operandsRelated
-           apply (memories.transferObjectResult _ _ sourceFormed viewed viewedBounds
-             (observable.bind_right sourceViewed).bind_left).bind
+           apply (memories.spanFieldOperandsResult (indices := indices) sourceFormed _ viewed
+             viewedBounds).bindWithSuccess
+           intro fielded otherFielded sourceFielded fieldedRelated
+           obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
+           apply (memories.transferObjectResult _ _ sourceFormed fielded fieldedBounds
+             ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left).bind
            rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
            exact .ok (.next related frames))
     case ldelem_any.refl element =>

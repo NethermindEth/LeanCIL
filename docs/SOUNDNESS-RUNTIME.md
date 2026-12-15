@@ -18,7 +18,8 @@ Hardware getter models read their named flag from the method's profile, includin
 integers, booleans, characters, integer enums and vectors, or a reference-free aggregate admitted
 by the layout validator. Closed generic and padded aggregates use that same validator. A byref-like
 aggregate is admissible when its validated fields contain neither references nor byrefs; spans,
-arrays, classes, open generic arguments and unsupported storage are rejected. The query establishes
+structs with span fields, arrays, classes, open generic arguments and unsupported storage are
+rejected. The query establishes
 neither initialized padding nor memory access, lifetime or escape authority.
 
 The call keeps its member reference. The runtime model checks the open declaration and closed
@@ -155,7 +156,8 @@ faults on some spans the runtime searches successfully, but never returns a diff
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
 the method parameters. The closed reference fixes their types. `transferKind?` reads the
-scalar width and signedness, integer-vector width or aggregate size from the layout environment.
+scalar width and signedness, integer-vector width or aggregate size from the layout environment;
+a struct with span fields has no transfer.
 `step_call_model` executes the memory operation bound to the resolved method.
 
 The decoder reads the checked fold role before resolving a call. An exact runtime
@@ -468,8 +470,10 @@ References held by fields are kept apart from bytes: `Memory.slots` records, by 
 field offset, the object reference a field holds, and fresh storage holds null. No byte encodes
 a reference, so no byte access can forge or observe one. `Memory.WellFormed` requires every
 held reference to name an identity already issued, so a later allocation can never make a
-dangling reference live; `Confined`, `MemoryBelow`, `Memory.Equivalent` and `Memory.Renamed`
-each relate field references alongside bytes, the last through the allocation map.
+dangling reference live. It also requires every frame allocation's activation label to be issued
+(`frameLabels`), so a frame may allocate a home only once its activation is at most
+`nextIdentity`, as frame entry guarantees. `Confined`, `MemoryBelow`, `Memory.Equivalent` and
+`Memory.Renamed` each relate field references alongside bytes, the last through the allocation map.
 
 `ldfld` and `stfld` of a field whose type is an admitted class (a `.reference` slot) locate the
 field like a scalar one, so a null receiver throws
@@ -722,20 +726,27 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 ## Span fields in ref structs
 
-A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
-Each instantiation of a generic owner is therefore a separate blocker.
-For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
-The extractor rejects these layouts.
+A byref-like struct may declare `Span<T>` and `ReadOnlySpan<T>` fields, and its local is a `.structWithSpans` home.
+Each span field reserves 16 bytes of the home at the offset sequential layout gives it: the field's slot holds the view's backing reference and its last bytes hold the length.
+CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's; the `layout` suite compares the extracted offsets, size and span slots of such structs, unpacked and under `Pack` 1 and 4, with the runtime's on x64.
+Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
+The home records each span field's element width and access when it is created, and a span operation reads the field's view at that width.
+`ldflda` therefore faults unless the home's record matches the field's declared type: a struct reinterpreted through `Unsafe.As` as one whose span field has another element type, another access or another offset cannot hand a span operation a view of the wrong width.
+`Slice`, whose element offsets depend on the width, also faults unless the receiver's view has the element width and access of the call's span type, so IL that passes a struct home or a span local of another span type as the receiver cannot shift the slice.
+`stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame's label is at most the label of the frame that owns the struct home, so the buffer's frame is the home's own or one that outlives it.
+A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
+The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed caller memory carries a label below `nextIdentity`, the activation the callee receives. From memory holding a home labelled with that activation, the store succeeds and the field outlives its buffer.
+`ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
+`storeSpanField_load` proves that loading a field after a successful assignment returns the assigned view, length included.
 
-The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
-Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
-`ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
-Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
-Assignment and copy compare frame storage labels, so they assume the field is reserved for the innermost frame, as the interpreter creates every frame-owned allocation.
-A suspended frame that owns no storage shares its label with its callee, so a field reserved for it would accept the callee's buffer and only the load would reject it ([#748](https://github.com/NethermindEth/LeanCIL/issues/748)).
-Ordinary byte operations cannot read or overwrite the home.
-Mapping CLI field tokens and struct locals to these homes remains open.
+The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
+Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
+A struct with span fields is used only through its address, since a span has no byte encoding.
+`RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
+Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.
+The checker refuses these by-value uses too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, `ObjectOperandsValid` admits only `sizeof` among the object opcodes naming such a struct, and `transferKind?` gives it no snapshot, so a transfer or cast of one decodes to the call hole.
+`var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
+Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
 ## Value tuples
 

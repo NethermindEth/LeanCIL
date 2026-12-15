@@ -29,7 +29,7 @@ theorem correctness (memory : CIL.Safety.Memory) (shape : ManagedReference) (fie
     (located : objectFieldAddress memory shape shapeType 0 = .ok field)
     (loaded : loadValue memory (.address field) 8 = .ok (.i64 id)) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object shape] memory =
-      .ok (memory, [.scalar (.i64 id)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 id)]) := by
   cil_checked_steps [formed, located, loaded, shapeType]
 
 #print axioms correctness

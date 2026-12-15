@@ -970,12 +970,13 @@ def equalPostContract : MethodContract (BitVec 64) (BitVec 64) where
   results w := [.scalar (.i64 w)]
   pre _ _ := True
   footprint _ := []
-  post w before after result := after = before ∧ result = w
+  post w before after result := after = before.enterActivation ∧ result = w
 
 theorem equalPostContract_holds :
     equalPostContract.Holds [callEqualPostCaller, equalPostHelper] 1 := by
   intro w memory _
-  refine ⟨3, (memory, [.scalar (.i64 w)]), ?_, Confined.refl [] memory, w, rfl, rfl, rfl⟩
+  refine ⟨3, (memory.enterActivation, [.scalar (.i64 w)]), ?_, Confined.enterActivation [] memory,
+    w, rfl, rfl, rfl⟩
   cil_checked_steps []
 
 #print axioms equalPostContract_holds
@@ -992,7 +993,9 @@ theorem equality_post_call_in_snapshot_mode (memory : Memory) (slots : List Loca
       (fun result => result.2 = [.scalar (.i64 word)] ∧
         StaticWorldValid descriptors result.1) := by
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [equalPostContract_holds]
-  exact ⟨rfl, world⟩
+  refine ⟨rfl, ?_⟩
+  rw [lastCall.post.1]
+  exact storedLocal.enterActivation_setup.staticWorld _ (by cil_well_formed_side) world
 
 #print axioms equality_post_call_in_snapshot_mode
 
@@ -1028,7 +1031,8 @@ theorem writeHomeContract_holds :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true =
+      .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
@@ -1036,6 +1040,7 @@ theorem writeHomeContract_holds :
   have confined : Confined [(target, 8)] memory after := by
     have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
       (by simp)
+    apply (Confined.enterActivation _ memory).trans
     simpa [numberBytes_length] using c
   have refFormed := access_reference_valid _ _ _ _ _ ready
   refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
@@ -1071,7 +1076,8 @@ theorem writeHomeContract_holds_apart :
   intro input memory pre
   rcases input with ⟨target, w⟩
   rcases pre with ⟨formed, ready⟩
-  have readyBytes : access memory target (numberBytes w.toNat 8).length 1 true = .ok () := by
+  have readyBytes : access memory.enterActivation target (numberBytes w.toNat 8).length 1 true =
+      .ok () := by
     simpa [numberBytes_length] using ready
   obtain ⟨after, written⟩ := write_succeeds readyBytes
   have loaded : read after target 8 1 = .ok (numberBytes w.toNat 8) := by
@@ -1079,6 +1085,7 @@ theorem writeHomeContract_holds_apart :
   have confined : Confined [(target, 8)] memory after := by
     have c := Confined.write (footprint := [(target, (numberBytes w.toNat 8).length)]) written
       (by simp)
+    apply (Confined.enterActivation _ memory).trans
     simpa [numberBytes_length] using c
   have refFormed := access_reference_valid _ _ _ _ _ ready
   refine ⟨5, (after, []), ?_, confined, (), rfl, loaded⟩
@@ -1644,6 +1651,45 @@ theorem prepare_entry_carries_static_world
   exact cont frame entered entrySetup world
 
 #print axioms prepare_entry_carries_static_world
+
+/-- `constructAndCompareForwarder` with a second local initialized from a variable, so its
+    initializer compatibility cannot be closed by evaluation. -/
+@[cil_code] def initializedForwarder (initial : BitVec 64) : CIL.Method :=
+  { constructAndCompareForwarder with
+    locals := [.aggregate (List.replicate 16 0), .i64 initial],
+    localKinds := [.aggregate 16, .word64] }
+
+/-- Entry still discharges initializer compatibility through `simp` when a local's initializer
+    is a variable. -/
+theorem prepare_entry_symbolic_initializer
+    (descriptors : List CIL.StaticDescriptor) (memory : Memory) (thisRef : Reference)
+    (word initial : BitVec 64)
+    (valid : ValidCall memory [pair thisRef] [])
+    (world : StaticWorldValid descriptors memory) :
+    (∀ frame entered,
+      enterFrame (initializedForwarder initial)
+        [.reference (.address thisRef), .scalar (.i64 word)] memory = .ok (frame, entered) →
+      StaticWorldValid descriptors entered →
+      ∃ fuel result returned,
+        run [initializedForwarder initial, stubHelper, stubHelper] fuel 0 0
+          [.reference (.address thisRef), .scalar (.i64 word)] frame [] entered =
+          .ok (result, returned) ∧
+        True) →
+    WP (Execution (fun fuel => invoke [initializedForwarder initial, stubHelper, stubHelper] fuel 0
+      [.reference (.address thisRef), .scalar (.i64 word)] memory))
+      (fun _ => True) := by
+  intro cont
+  have thisFormed : form memory thisRef = .ok thisRef :=
+    valid.input_formed (input := pair thisRef) (by simp)
+  cil_contract_prepare [thisFormed]
+  exact cont frame entered entrySetup world
+
+#print axioms prepare_entry_symbolic_initializer
+
+-- Concrete initializer compatibility is decided by evaluation, which entry relies on to avoid
+-- unfolding the match for each local; a wrong aggregate length is rejected.
+example : InitializerFits (.aggregate 16) (.aggregate (List.replicate 16 0)) := by decide
+example : ¬ InitializerFits (.aggregate 16) (.aggregate (List.replicate 15 0)) := by decide
 
 /-- Constructing a temporary into an aggregate local via `cil_contract_construct (snapshots := ..)`
     carries `LocalSnapshots`, `CompleteWritableHomes`, `ValidCall`, `StaticWorldValid`, and
