@@ -4,11 +4,11 @@ import Tests.BodyEncoding
 /-!
 # Constant-return calls in feature flow
 
-A static, parameterless Boolean method whose own feature certificate shows the same 0 or 1 at
-every reachable `ret` decides the branch that tests a call to it. These checks pin which program
-methods `evidenceConstants` reads as constant, that computed getters fold through their callees'
-certificates, and that the whole-program obligation rejects a certificate claiming a word its
-body does not compute.
+A static Boolean method whose own feature certificate shows the same 0 or 1 at every reachable
+`ret` decides the branch that tests a call to it, for every argument. These checks pin which
+program methods `evidenceConstants` reads as constant, that computed getters fold through their
+callees' certificates, that a call pops its arguments before pushing the word, and that the
+whole-program obligation rejects a certificate claiming a word its body does not compute.
 -/
 
 namespace Tests.ConstantCalls
@@ -64,23 +64,37 @@ private def andCode : List Instruction :=
 private def linkedAt (index : Nat) (pcs : List Nat) (pc : Nat) : Option Link :=
   if pcs.contains pc then some (.direct index) else none
 
-/-- Bodies that never fold: a static read, an `Int32` constant, a parameterized constant, two
-    `ret`s with different words, a `ret`-free body, and a Boolean slot returning 2. -/
+/-- `=> Off.IsActive && x > 0`, as Roslyn compiles it; the flag prunes the comparison, so the
+    only reachable `ret` returns 0 whatever `x` is. -/
+private def gateBody := raw [i 40 (.call slot), i 44 (.target 6), i 2, i 22, i 65026, i 42,
+  i 22, i 42] boolean [integer]
+private def gateStates : FeatureCertificate :=
+  [state [], state [some 0], none, none, none, none, state [], state [some 0]]
+
+/-- `if (x != 0) return true; return false;`: an argument decides which word is returned. -/
+private def splitBody := raw [i 2, i 44 (.target 4), i 23, i 42, i 22, i 42] boolean [integer]
+private def splitStates : FeatureCertificate :=
+  [state [], state [none], state [], state [some 1], state [], state [some 0]]
+
+/-- Bodies that never fold: a static read, an `Int32` constant, two `ret`s with different
+    words, an argument choosing between them, a `ret`-free body, and a Boolean slot
+    returning 2. -/
 private def staticLoad :=
   i 126 (.field (.atom "Fixture" "Fixture.Flags" .valueType) 0 boolean name!"Enabled" true)
 private def staticBody := raw [staticLoad, i 42] boolean
 private def ignored : List MethodEvidence := [
   method staticBody [state [], state [none]],
   method (raw [i 22, i 42]) offStates,
-  method (raw [i 22, i 42] boolean [integer]) offStates,
+  method splitBody splitStates,
   method (raw [staticLoad, i 44 (.target 4), i 22, i 42, i 23, i 42] boolean)
     [state [], state [none], state [], state [some 0], state [], state [some 1]],
   method (raw [i 20, i 122] boolean) [state [], state [none]],
   method (raw [i 24, i 42] boolean) [state [], state [some 2]]]
 
-/-- The program: off, on, the computed conjunction, then every non-folding body. -/
+/-- The program: off, on, the computed conjunction, the gate, then every non-folding body. -/
 private def program : List MethodEvidence :=
-  [method offBody offStates, method onBody onStates, method andBody andStates] ++ ignored
+  [method offBody offStates, method onBody onStates, method andBody andStates,
+    method gateBody gateStates] ++ ignored
 
 /-- `call IFlag::get_IsActive(); brfalse 4; ldc.i4.7; ret; ldc.i4.1; ret`. -/
 private def caller := raw [i 40 (.call slot), i 44 (.target 4), i 29, i 42, i 23, i 42]
@@ -102,8 +116,8 @@ private def callerOnCode : List Instruction :=
 /-- The table reads the off, on and computed getters, and nothing else, including any index past
     the program, where a contract import would be. -/
 theorem evidenceConstants_exact :
-    (List.range 10).map (evidenceConstants program) =
-      [some 0, some 1, some 1, none, none, none, none, none, none, none] := by decide
+    (List.range 11).map (evidenceConstants program) =
+      [some 0, some 1, some 1, some 0, none, none, none, none, none, none, none] := by decide
 
 #print axioms evidenceConstants_exact
 
@@ -125,6 +139,42 @@ theorem constant_calls_prune :
 
 #print axioms constant_calls_prune
 
+/-- The gate with a parameter, as a `static bool Gate(int x)` slot names it. -/
+private def gateSlot : CallSite := { slot with
+  method := { slot.method with name := name!"Gate", parameters := [integer] },
+  name := "Gate", parameterCount := 1 }
+
+/-- `ldc.i4.5; call Gate(int); brfalse 5; ldc.i4.7; ret; ldc.i4.1; ret`. -/
+private def gateCaller :=
+  raw [i 27, i 40 (.call gateSlot), i 44 (.target 5), i 29, i 42, i 23, i 42]
+
+/-- The certificate that pops the argument and prunes the block the gate's 0 rules out. -/
+private def gateCallerOff : FeatureCertificate :=
+  [state [], state [some 5], state [some 0], none, none, state [], state [some 1]]
+
+private def gateCallerOffCode : List Instruction :=
+  [.ldc_i4 5, .call gateSlot.method, .brfalse 5, .unadmitted 29, .unadmitted 42, .ldc_i4 1,
+    .ret]
+
+/-- The gate folds under its own obligation, and a call to it with an argument prunes the block
+    its word rules out; leaving the argument on the stack, or linking the call to a body whose
+    word depends on the argument, is rejected. -/
+theorem argument_call_prunes :
+    FeatureFlowValid #[] (evidenceConstants program) (linkedAt 0 [0]) gateBody .scalar
+      gateStates (gateStates.map Option.isSome)
+      [.call slot.method, .brfalse 6, .unadmitted 2, .unadmitted 22, .unadmitted 65026,
+        .unadmitted 42, .ldc_i4 0, .ret] ∧
+    FeatureFlowValid #[] (evidenceConstants program) (linkedAt 3 [1]) gateCaller .scalar
+      gateCallerOff (gateCallerOff.map Option.isSome) gateCallerOffCode ∧
+    ¬ FeatureFlowValid #[] (evidenceConstants program) (linkedAt 3 [1]) gateCaller .scalar
+      [state [], state [some 5], state [some 0, some 5], none, none, state [some 5],
+        state [some 1, some 5]]
+      [true, true, true, false, false, true, true] gateCallerOffCode ∧
+    ¬ FeatureFlowValid #[] (evidenceConstants program) (linkedAt 6 [1]) gateCaller .scalar
+      gateCallerOff (gateCallerOff.map Option.isSome) gateCallerOffCode := by decide
+
+#print axioms argument_call_prunes
+
 /-- Linking the call to the other getter rejects either pruned certificate. -/
 theorem constant_swap_rejected :
     ¬ FeatureFlowValid #[] (evidenceConstants program) (linkedAt 1 [0]) caller .scalar
@@ -137,7 +187,7 @@ theorem constant_swap_rejected :
 /-- No non-folding body or import prunes the guarded block. -/
 theorem constant_body_rejected :
     (List.range 7).all (fun index => !decide (FeatureFlowValid #[] (evidenceConstants program)
-      (linkedAt (index + 3) [0]) caller .scalar callerOff (callerOff.map Option.isSome)
+      (linkedAt (index + 4) [0]) caller .scalar callerOff (callerOff.map Option.isSome)
       callerOffCode)) := by
   decide
 
@@ -159,13 +209,15 @@ theorem forged_constant_rejected :
 
 #print axioms forged_constant_rejected
 
-/-- Only a parameterless emitted call reads the table, at the callee its link names; a tail call,
-    an argument or a pc without a direct link does not. -/
+/-- Only a static emitted call reads the table, at the callee its link names, whatever its
+    arguments; a call with `this`, a tail call or a pc without a direct link does not. -/
 theorem calleeConstant_exact :
     calleeConstant (evidenceConstants program) (some (.direct 0)) (.call slot.method) = some 0 ∧
     calleeConstant (evidenceConstants program) (some (.direct 2)) (.call slot.method) = some 1 ∧
     calleeConstant (evidenceConstants program) (some (.direct 0))
-      (.call { slot.method with parameters := [integer] }) = none ∧
+      (.call { slot.method with parameters := [integer] }) = some 0 ∧
+    calleeConstant (evidenceConstants program) (some (.direct 0))
+      (.call { slot.method with hasThis := true }) = none ∧
     calleeConstant (evidenceConstants program) (some (.direct 0))
       (.call slot.method { tail := true }) = none ∧
     calleeConstant (evidenceConstants program) none (.call slot.method) = none := by decide
@@ -174,7 +226,7 @@ theorem calleeConstant_exact :
 
 /-- With the guarded block live, the unknown answer accepts both successors. -/
 theorem constant_unknown_keeps_both :
-    FeatureFlowValid #[] (evidenceConstants program) (linkedAt 3 [0]) caller .scalar
+    FeatureFlowValid #[] (evidenceConstants program) (linkedAt 4 [0]) caller .scalar
       [state [], state [none], state [], state [some 7], state [], state [some 1]]
       (List.replicate 6 true)
       [.call slot.method, .brfalse 4, .ldc_i4 7, .ret, .ldc_i4 1, .ret] := by decide

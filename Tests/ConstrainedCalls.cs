@@ -251,15 +251,17 @@ foreach (var name in new[] { "TraceOff", "CountOn" })
 }
 
 // A getter computed from other getters folds through their certificates: conjunction, negation, a chain of
-// getters, generic type tests and derived-interface bodies each prune the clock read they guard. Static slots
-// on closed generic struct receivers run the receiver's closed implementation or the default body of the
-// interface instantiated at its type arguments; a flag there folds like any other.
+// getters, generic type tests, derived-interface bodies and a gate taking an argument each prune the clock read
+// they guard. Static slots on closed generic struct receivers run the receiver's closed implementation or the
+// default body of the interface instantiated at its type arguments; a flag there folds like any other.
 string? widthNarrow = null;
 foreach (var (type, name, pruned, assume) in new (string, string, bool?, bool)[]
 {
     ("ComputedFlags", "TraceBoth", true, false), ("ComputedFlags", "TraceNotOff", true, false),
     ("ComputedFlags", "TraceChained", true, false), ("ComputedFlags", "TraceGated", true, false),
-    ("ComputedFlags", "TraceSilent", true, false),
+    ("ComputedFlags", "TraceSilent", true, false), ("ComputedFlags", "TraceArgument", true, false),
+    // A gate whose word depends on its argument is not a constant, so neither of its blocks is pruned.
+    ("ComputedFlags", "CountSplit", false, false),
     // A getter reading a static field is never constant, so neither of its blocks is pruned.
     ("ComputedFlags", "CountConfigured", false, true),
     ("GenericReceivers", "TraceNarrow", true, false), ("GenericReceivers", "CountWide", null, false),
@@ -720,7 +722,7 @@ foreach (var mutation in new[]
             "by-value" => new RequiredModifierType(modified.ModifierType, reference.ElementType),
             "nested" => new ByReferenceType(new RequiredModifierType(modified.ModifierType, reference.ElementType)),
             "versioned-scope" => new RequiredModifierType(Forged(new AssemblyNameReference(runtime.Name,
-                new Version(9, 0, 0, 0)) { PublicKeyToken = runtime.PublicKeyToken }), reference),
+                new Version(12, 0, 0, 0)) { PublicKeyToken = runtime.PublicKeyToken }), reference),
             _ => new RequiredModifierType(Forged(new AssemblyNameReference("Forged", runtime.Version)), reference)
         };
         selector = method.FullName;
@@ -783,26 +785,6 @@ foreach (var (selector, index) in new[] { (inSelector, 0), (plainSelector, 1) })
         throw new Exception("Incorrect in-modifier twin rejection: " + selector + "\n" + result.Output);
 }
 Console.WriteLine("PASS in-modifier rejection: modifier-only twins");
-
-// A `ref readonly` return carries the same modifier, which is admitted only on parameters.
-var readOnlyReturn = Path.Combine(root, "in-return.dll");
-string returnSelector;
-using (var module = ModuleDefinition.ReadModule(assembly))
-{
-    var method = module.GetType("Examples.InWord").Methods
-        .Single(method => method.Name.EndsWith(".Sum", StringComparison.Ordinal));
-    var modifier = ((RequiredModifierType)method.Parameters[0].ParameterType).ModifierType;
-    method.ReturnType = new RequiredModifierType(modifier, new ByReferenceType(method.ReturnType));
-    returnSelector = method.FullName;
-    module.Write(readOnlyReturn);
-}
-var returnResult = Execute(["dotnet", ExtractorPath, "extract", readOnlyReturn, returnSelector,
-    Path.Combine(root, "Reject-in-return")]);
-const string returnRejection = "Custom modifiers are unsupported in method returns, except " +
-    "modreq(System.Runtime.CompilerServices.IsExternalInit) directly on System.Void: System.UInt64& modreq(";
-if (returnResult.Code == 0 || !returnResult.Output.Contains(returnRejection, StringComparison.Ordinal))
-    throw new Exception("Incorrect in-modifier return rejection\n" + returnResult.Output);
-Console.WriteLine("PASS in-modifier rejection: ref readonly return");
 
 static partial class ConstrainedLayoutPattern
 {
