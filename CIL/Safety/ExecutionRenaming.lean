@@ -931,8 +931,10 @@ theorem AllocationRenaming.identity_value (limit : Nat) (value : Value) :
   have managed (reference : ManagedReference) :
       (AllocationRenaming.identity limit).managedReference reference = reference := by
     cases reference <;> rfl
+  have plain (reference : Reference) :
+      (AllocationRenaming.identity limit).reference reference = reference := rfl
   cases value <;> simp only [AllocationRenaming.value, AllocationRenaming.spanView,
-    AllocationRenaming.arrayView, managed]
+    AllocationRenaming.arrayView, managed, plain]
 #print axioms AllocationRenaming.identity_value
 
 /-- The initial identity map leaves a complete caller argument list unchanged. -/
