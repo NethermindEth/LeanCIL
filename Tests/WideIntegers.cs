@@ -97,7 +97,7 @@ foreach (var (mutation, fixture) in new[]
             case "parameter": call.Parameters[1].ParameterType = module.TypeSystem.Int64; break;
             case "instance": call.HasThis = true; break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
             case "unsigned": call.Parameters[0].ParameterType = module.TypeSystem.UInt64; break;
         }
         module.Write(dll);
