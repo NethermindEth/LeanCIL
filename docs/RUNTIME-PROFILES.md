@@ -39,7 +39,9 @@ The .NET 11.0.0 runtime sources pin this policy:
 Fresh-process observations are checked in:
 
 - [Windows x64, .NET 11.0.0, AMD Ryzen 9 9950X](evidence/runtime-profiles/windows-x64-net11.json).
-- [macOS ARM64, .NET 11.0.0, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json).
+  Its `armSha3` and `armSha364` fields predate the SHA3 probe and are not observed: they are
+  `false` because x64 has no ARM64 SHA3 group, and the file lacks an `EnableArm64Sha3=0` case.
+- [macOS ARM64, .NET 11.0.1, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json).
 
 Each record includes the actual runtime version, process architecture, OS, switch
 and observed flags. Reproduce with:
@@ -106,8 +108,8 @@ theorems. The runtime-profile drift workflow probes Linux x64 and ARM64 weekly,
 on demand and on policy changes, using the installed .NET 11 servicing runtime.
 Its artifacts record the actual runtime version and architecture; a successful
 job validates only those observations, not every possible deployment.
-The [ARM64 AES workflow](CI.md#other-workflows) checks the AES model and the runtime groups on
-Apple silicon, and the ARM64 SHA3 workflow checks the SHA3 model there.
+The [ARM64 hardware workflow](CI.md#other-workflows) checks the AES and SHA3 models and the runtime
+groups on Apple silicon.
 
 Evidence field `bmi2` is `Bmi2.X64.IsSupported`, `x86Base64` is
 `X86Base.X64.IsSupported`, and `armBase64` is `ArmBase.Arm64.IsSupported`.

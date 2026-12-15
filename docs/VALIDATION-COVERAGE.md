@@ -126,9 +126,9 @@ Vector64 transfers are rejected, and forged evidence substituting ZIP2 for ZIP1 
 `Tests/AdvSimdHardware.cs` compares the same operations with an ARM64 host's instructions.
 
 `Tests/AesHardware.cs` checks the host's own AES instructions against the Lean model on sixteen
-seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 AES
+seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 hardware
 workflow. `Tests/Sha3Hardware.cs` likewise checks ARM64 EOR3, BCAX and RAX1 on sixteen seeded
-vector triples and XAR at all 64 rotations, in the ARM64 SHA3 workflow and in the `intrinsics`
+vector triples and XAR at all 64 rotations, in the ARM64 hardware workflow and in the `intrinsics`
 suite on ARM64 SHA3 hosts.
 
 ### Evidence batches

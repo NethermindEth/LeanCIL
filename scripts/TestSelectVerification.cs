@@ -289,9 +289,9 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
 });
 Test("other workflows do not rerun suites", () =>
 {
-    Equal(Select([".github/workflows/arm64-aes.yml", ".github/workflows/runtime-profiles.yml"]),
+    Equal(Select([".github/workflows/arm64-hardware.yml", ".github/workflows/runtime-profiles.yml"]),
         []);
-    Equal(Select([".github/workflows/arm64-aes.yml", "Tests/Loops.cs"]), ["loops"]);
+    Equal(Select([".github/workflows/arm64-hardware.yml", "Tests/Loops.cs"]), ["loops"]);
 });
 Test("multiple changes and deleted paths", () =>
 {

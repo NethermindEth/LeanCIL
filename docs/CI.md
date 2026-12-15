@@ -472,20 +472,17 @@ the generated `Countdown` proof outline.
 
 ## Other workflows
 
-The ARM64 AES workflow runs only `Tests/AesHardware.cs` and the runtime probe on a macOS Apple
-silicon runner, for changes to the AES model, its hardware check, the probe or the macOS evidence.
-The hardware check compares the runner's AESE and AESMC with the Lean model; the probe then
+The ARM64 hardware workflow runs only `Tests/AesHardware.cs`, `Tests/Sha3Hardware.cs` and the
+runtime probe on a macOS Apple silicon runner, for changes to the AES or SHA3 model, their hardware
+checks, the probe or the macOS evidence. The hardware checks compare the runner's AESE and AESMC,
+and its EOR3, BCAX, RAX1 and XAR, the last at every rotation, with the Lean model; the probe then
 validates the runner's runtime groups against the [profile constraints](RUNTIME-PROFILES.md) and
-uploads the observation. The x64 suites check x86 AESENC.
+uploads the observation. The x64 suites check x86 AESENC and skip the SHA3 comparison.
 
 The ARM64 AdvSimd lane workflow runs only `Tests/AdvSimdHardware.cs` on a macOS Apple silicon
 runner, for changes to the AdvSimd or intrinsic models or that check. It compares the runner's ZIP1,
 ZIP2, `GetLower`, two-half `Vector128.Create` and the defined lane of `ToVector128Unsafe` with the
 Lean model; the x64 suites check the same lanes against portable references.
-
-The ARM64 SHA3 workflow runs only `Tests/Sha3Hardware.cs` on a macOS Apple silicon runner, for
-changes to the SHA3 model or its hardware check. It compares the runner's EOR3, BCAX, RAX1 and XAR,
-the last at every rotation, with the Lean model; the x64 suites skip that comparison.
 
 The self-admission Lean check workflow (`.github/workflows/self-admission.yml`) runs weekly and on
 manual dispatch across six parallel shards. Each shard prepares the certified `CIL` library, builds

@@ -2,10 +2,10 @@
   {
     "configuration": "default",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -37,10 +37,10 @@
   {
     "configuration": "EnableHWIntrinsic=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": false,
       "advSimd64": false,
       "armBase64": false,
@@ -72,10 +72,10 @@
   {
     "configuration": "EnableSSE2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -107,10 +107,10 @@
   {
     "configuration": "EnableSSSE3=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -142,10 +142,10 @@
   {
     "configuration": "EnableSSE41=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -177,10 +177,10 @@
   {
     "configuration": "EnableSSE42=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -212,10 +212,10 @@
   {
     "configuration": "EnableAVX=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -247,10 +247,10 @@
   {
     "configuration": "EnableAVX2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -282,10 +282,10 @@
   {
     "configuration": "EnableBMI1=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -317,10 +317,10 @@
   {
     "configuration": "EnableBMI2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -352,10 +352,10 @@
   {
     "configuration": "EnableAVX512=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -387,10 +387,10 @@
   {
     "configuration": "EnableAVX512DQ=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -422,10 +422,10 @@
   {
     "configuration": "EnableAVX512v2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -457,10 +457,10 @@
   {
     "configuration": "EnableAVX512F_VL=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -492,10 +492,10 @@
   {
     "configuration": "EnableAES=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -527,10 +527,10 @@
   {
     "configuration": "EnableArm64AdvSimd=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -562,10 +562,10 @@
   {
     "configuration": "EnableArm64Aes=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -597,10 +597,10 @@
   {
     "configuration": "EnableArm64Sha3=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -632,10 +632,10 @@
   {
     "configuration": "EnableArm64=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -667,10 +667,10 @@
   {
     "configuration": "PreferredVectorBitWidth=128",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -702,10 +702,10 @@
   {
     "configuration": "PreferredVectorBitWidth=64",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
