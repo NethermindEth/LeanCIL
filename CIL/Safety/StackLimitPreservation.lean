@@ -142,6 +142,8 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
   | localHome allocated stored =>
     exact (storeLocal_stackLimit stored).trans (allocateHome_stackLimit allocated)
   | resume => rfl
+  | collection _ => rfl
+  | collectionAllocation effect _ => exact effect.stackLimit
 
 /-- A successful step leaves the stack limit unchanged. -/
 theorem step_preserves_stackLimit (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
