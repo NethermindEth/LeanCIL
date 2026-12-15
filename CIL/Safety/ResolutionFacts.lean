@@ -899,21 +899,33 @@ def structFieldProof? (owner : Body) (field : Expr) : TermElabM (Option Expr) :=
   let declaredType := mkApp (mkConst ``CIL.Extraction.RawField.type) declared
   let declaredKind := mkApp2 (mkConst ``Option.some [.zero])
     (mkConst ``CIL.Extraction.FieldType) declaredType
-  -- A held struct is decoded through its own entry; other held types do not read the layouts.
-  let heldKind ← match (← whnf held).getAppFnArgs with
+  let noSpan := mkConst ``Bool.false
+  -- A held struct is decoded through its own entry, which also states it holds no span field;
+  -- other held types do not read the layouts.
+  let (heldKind, heldPlain) ← match (← whnf held).getAppFnArgs with
     | (``CIL.Extraction.TypeExpr.aggregate, #[heldIdentity, heldIndexExpr]) => do
       let some heldIndex ← (Meta.evalNat heldIndexExpr).run | return none
       let some (heldMetadata, heldFound) ← layoutEntry? owner rawLayoutStem heldIndex
         | return none
+      let spanFields ← whnf (mkApp (mkConst ``CIL.Extraction.RawLayout.spanFields) heldMetadata)
+      unless spanFields.isConstOf ``Bool.false do return none
+      let heldStorage := mkAppN (mkConst ``CIL.Extraction.typeStorage_aggregate)
+        #[raw, heldMetadata, heldIdentity, heldIndexExpr, heldFound, ← mkEqRefl heldIdentity]
       pure (mkAppN (mkConst ``CIL.Extraction.fieldKind?_aggregate)
-        #[raw, heldMetadata, heldIdentity, heldIndexExpr, heldFound, ← mkEqRefl heldIdentity])
-    | _ => mkEqRefl declaredKind
+          #[raw, heldMetadata, heldIdentity, heldIndexExpr, heldFound, ← mkEqRefl heldIdentity],
+        mkAppN (mkConst ``CIL.LayoutEnvironment.holdsSpan_aggregate)
+          #[environment, heldIdentity, heldIndexExpr, heldMetadata, heldStorage, heldFound,
+            ← mkEqRefl noSpan])
+    | _ => do
+      let holds ← whnf (mkApp2 (mkConst ``CIL.LayoutEnvironment.holdsSpan) environment held)
+      unless holds.isConstOf ``Bool.false do return none
+      pure (← mkEqRefl declaredKind, ← mkEqRefl noSpan)
   let structFound := mkAppN (mkConst ``CIL.LayoutEnvironment.structField?_eq)
     #[environment, parentExpr, indexExpr, held, metadata, declared, layout, computed, rawFound,
       fieldFound, heldKind, checked, entryFound]
   let signed := mkApp (mkConst ``CIL.Extraction.signedField) declaredType
   return mkAppN (mkConst ``CIL.LayoutEnvironment.fieldShape_struct)
-    #[environment, field, parentExpr, computed, signed, ownerStorage, structFound]
+    #[environment, field, parentExpr, computed, signed, ownerStorage, structFound, heldPlain]
 
 /-- A proof that `environment.fieldShape field` is the slot of a class field holding an array
     of an admitted struct, read through the layout suffixes; `none` for any other field. -/
@@ -955,9 +967,11 @@ def aggregateValueProof? (owner : Body) (type : Expr) : MetaM (Option Expr) := d
   let storage := mkAppN (mkConst ``CIL.Extraction.typeStorage_aggregate)
     #[raw, metadata, identity, indexExpr, found, ← mkEqRefl identity]
   let noWidth := mkApp (mkConst ``Option.none [.zero]) (mkConst ``Nat)
+  let spanFields ← whnf (mkApp (mkConst ``CIL.Extraction.RawLayout.spanFields) metadata)
+  unless spanFields.isConstOf ``Bool.false do return none
   return mkAppN (mkConst ``CIL.LayoutEnvironment.valueShape_aggregate)
-    #[environment, type, indexExpr, layout, ← mkEqRefl (mkConst ``Bool.false),
-      ← mkEqRefl noWidth, storage, checked]
+    #[environment, type, indexExpr, layout, metadata, ← mkEqRefl (mkConst ``Bool.false),
+      ← mkEqRefl noWidth, storage, found, ← mkEqRefl (mkConst ``Bool.false), checked]
 
 /-- The operand kinds that have shape facts. -/
 inductive ShapeOperand where

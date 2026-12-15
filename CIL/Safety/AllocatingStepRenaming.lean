@@ -299,6 +299,7 @@ theorem Memory.Renamed.stepFieldLoad {indices : LocalIndexMap} {mapping : Alloca
       | apply (related.loadAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.loadValueFieldResult sourceFormed _ _ _ stack bounds observable.bind_left).bind
+      | apply (related.loadSpanFieldResult sourceFormed _ _ _ stack bounds).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩
@@ -342,6 +343,7 @@ theorem Memory.Renamed.stepFieldStore {indices : LocalIndexMap} {mapping : Alloc
       | apply (related.storeAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.storeValueFieldResult sourceFormed _ _ stack bounds observable.bind_left).bind
+      | apply (related.storeSpanFieldResult sourceFormed _ _ _ stack bounds).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩

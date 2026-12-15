@@ -59,6 +59,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         }
         if (throws.Raises.ContainsKey(site)) return;
         if (throws.Operands.Contains(site)) return;
+        if (MovedValue(site) is { } moved)
+            MetadataValidation.RequireMovable(moved, method.Module, profile.Architecture, site.OpCode.Name);
         switch (code)
         {
             case Code.Call or Code.Callvirt or Code.Newobj:
@@ -127,6 +129,30 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         throw new InvalidDataException($"Unsupported instruction: {site}");
     }
 
+    // The local or argument whose whole value this instruction loads, stores or homes.
+    TypeReference? MovedValue(Instruction site)
+    {
+        TypeReference Argument(int index) => method.HasThis
+            ? index == 0 ? method.Body.ThisParameter.ParameterType : method.Parameters[index - 1].ParameterType
+            : method.Parameters[index].ParameterType;
+        var variables = method.Body.Variables;
+        return site.OpCode.Code switch
+        {
+            Code.Ldloc_0 or Code.Stloc_0 => variables[0].VariableType,
+            Code.Ldloc_1 or Code.Stloc_1 => variables[1].VariableType,
+            Code.Ldloc_2 or Code.Stloc_2 => variables[2].VariableType,
+            Code.Ldloc_3 or Code.Stloc_3 => variables[3].VariableType,
+            Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S => ((VariableDefinition)site.Operand).VariableType,
+            Code.Ldarg_0 => Argument(0),
+            Code.Ldarg_1 => Argument(1),
+            Code.Ldarg_2 => Argument(2),
+            Code.Ldarg_3 => Argument(3),
+            Code.Ldarg or Code.Ldarg_S or Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S =>
+                ((ParameterDefinition)site.Operand).ParameterType,
+            _ => null
+        };
+    }
+
     void CheckField(Instruction site)
     {
         var operand = (FieldReference)site.Operand;
@@ -186,6 +212,11 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             methods[method], methods);
         if (code != Code.Newobj) return;
         if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
-        else layouts.Size(MethodSpecialization.DeclaringType(target));
+        else
+        {
+            var owner = MethodSpecialization.DeclaringType(target);
+            layouts.Size(owner);
+            MetadataValidation.RequireMovable(owner, method.Module, profile.Architecture, "construction");
+        }
     }
 }

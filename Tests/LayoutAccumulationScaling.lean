@@ -13,6 +13,7 @@ private def fieldStorage (previous : Array ComputedLayout) (architecture : Archi
   | .signed64 | .unsigned64 | .nativeInt | .nativeUInt => some (8, 8, false)
   | .vector128 _ => some (16, 16, false)
   | .vector256 _ => some (32, if architecture == .arm64 then 16 else 32, false)
+  | .span _ _ => some (16, 8, false)
   | .aggregate index => do
     let child ← previous[index]?
     return (child.layout.size, child.alignment, true)

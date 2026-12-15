@@ -19,11 +19,12 @@ private def unsafeTypePair (method : MethodRef) : Option (TypeExpr × TypeExpr) 
 
 /-- The reference cast between two closed types of field or vector storage. A span, array,
     class, byref, pointer or type variable has none, and its reference is not the address of
-    bytes the target can name, so such a site decodes to the hole of its opcode. -/
+    bytes the target can name, so such a site decodes to the hole of its opcode. Nor has a struct
+    with a span field, whose span references are not in its bytes. -/
 private def asOperation (reader : CallLayouts) (method : MethodRef) : Option MemoryOp := do
   let (source, target) ← unsafeTypePair method
   _root_.guard ([source, target].all (fun type =>
-      (reader.storage type).any StorageType.isFieldOrVector) &&
+      (reader.storage type).any StorageType.isFieldOrVector && !reader.spanFields type) &&
     method.parameters == [.byref source] && method.returnType == .byref target)
   return .asRef
 
@@ -65,7 +66,9 @@ theorem unsafeReinterpretEntries_yields {property : RuntimeModel → Prop}
 
 #print axioms unsafeReinterpretEntries_yields
 
-/-- A stored reference helper binds the same signature at the open and closed type arguments. -/
+/-- A stored reference helper binds the same signature at the open and closed type arguments.
+    A struct with a span field is refused, since a reference formed from a pointer would name
+    bytes without the memory slots its span references live in. -/
 private def referenceOverload (name result parameters : String)
     (signature : TypeExpr → OpenSignature) (admitted : StorageType → Bool)
     (operation : MemoryOp) : ModelOverload :=
@@ -73,7 +76,8 @@ private def referenceOverload (name result parameters : String)
     accepts := fun method => (unsafeArgument method).any fun element =>
       method.signature 0x10 == signature element
     resolve := fun reader method => unsafeGuarded
-      (method.methodArguments.any fun type => (reader.storage type).any admitted)
+      (method.methodArguments.any fun type =>
+        (reader.storage type).any admitted && !reader.spanFields type)
       (.memory operation) }
 
 /-- Both AsRef overloads form the reference supplied by the caller. -/

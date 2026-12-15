@@ -65,7 +65,7 @@ theorem Memory.ClassesConsistent.kept {catalog : List RuntimeType} {before after
 /-- An ordinary memory instruction creates no instance. -/
 theorem InstructionEffect.objectsKept {before after : Memory}
     (effect : InstructionEffect before after) : ObjectsKept before after := by
-  cases effect with
+  induction effect with
   | unchanged => exact .refl _
   | write written => exact write_objectsKept written
   | snapshot written => exact writeSnapshot_objectsKept written
@@ -75,6 +75,8 @@ theorem InstructionEffect.objectsKept {before after : Memory}
   | arraySlot stored =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok stored
     exact .of_allocations rfl
+  | spanSlot => exact .of_allocations rfl
+  | trans _ _ first second => exact first.trans second
 
 /-- Resolving a static field binds its existing storage or allocates an immutable static. -/
 theorem staticReference_objectsKept {descriptor : CIL.StaticDescriptor} {before after : Memory}

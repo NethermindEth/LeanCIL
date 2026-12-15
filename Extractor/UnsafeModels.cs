@@ -112,6 +112,7 @@ internal static class UnsafeModels
         if (element is ByReferenceType || element is PointerType || element is GenericParameter)
             throw new InvalidDataException($"Unsupported Unsafe element type: {element.FullName}");
         MetadataValidation.Type(element, reference.Module, architecture: architecture);
+        MetadataValidation.RequireMovable(element, reference.Module, architecture, "Unsafe operation");
         RuntimeModels.ValidateSignature(reference, architecture);
         if (nullRef || isNullRef) return true;
         var width = ElementWidth(element, reference.Module, architecture);
@@ -177,6 +178,7 @@ internal static class UnsafeModels
             if (type is ByReferenceType or PointerType or GenericParameter)
                 throw new InvalidDataException($"Unsupported Unsafe reference element: {type.FullName}");
             MetadataValidation.Type(type, reference.Module, architecture: architecture);
+            MetadataValidation.RequireMovable(type, reference.Module, architecture, "reference reinterpretation");
             // A span, array or class reference is not the address of bytes the other type can name.
             _ = ElementWidth(type, reference.Module, architecture);
         }

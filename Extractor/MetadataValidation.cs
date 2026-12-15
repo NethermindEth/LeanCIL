@@ -88,7 +88,9 @@ internal static class MetadataValidation
         16 => 16, 32 => 32, _ => null
     };
 
-    internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets);
+    // SpanFields: a span field is held directly or through a nested struct, so the struct moves only by address.
+    internal sealed record AggregateInfo(int Size, int Alignment, IReadOnlyDictionary<string, int> Offsets,
+        bool SpanFields = false);
 
     // Type is the field's type as seen from the owner, after substituting a tuple's type arguments.
     internal sealed record InstanceField(string Name, TypeReference Type, FieldDefinition Definition);
@@ -247,9 +249,33 @@ internal static class MetadataValidation
 
         internal int Size(TypeReference reference) => AggregateLayout(reference).Size;
         internal int FieldSize(TypeReference type) => IsLayout(type)
-            ? Size(type) : VectorFieldWidth(type) ?? PrimitiveWidth(type);
+            ? Size(type) : SpanFieldWidth(type) is not null ? SpanFieldSize
+            : VectorFieldWidth(type) ?? PrimitiveWidth(type);
         internal int FieldOffset(TypeReference owner, FieldDefinition field) =>
             AggregateLayout(owner).Offsets[field.FullName];
+    }
+
+    /// <summary>The bytes of a span field: an eight-byte reference slot and an <c>int32</c> length, padded.</summary>
+    internal const int SpanFieldSize = 16;
+
+    /// <summary>The element width of a span field type, or <c>null</c> when it is no span over primitive or
+    /// integer vector elements.</summary>
+    internal static int? SpanFieldWidth(TypeReference type) =>
+        Spans.Is(type) && !IsAggregate(((GenericInstanceType)type).GenericArguments[0], type.Module)
+            ? Spans.ElementWidth(((GenericInstanceType)type).GenericArguments[0], "scalar") : null;
+
+    /// <summary>Whether a struct holds a span field directly or through a nested struct.</summary>
+    internal static bool HoldsSpanFields(TypeReference type, ModuleDefinition module, string architecture) =>
+        IsAggregate(type, module) && IsByRefLike(type) && AggregateLayout(type, module, architecture).SpanFields;
+
+    /// <summary>Refuses an operation that would move a struct holding span fields as a whole value.</summary>
+    /// <exception cref="InvalidDataException">The type holds span fields.</exception>
+    internal static void RequireMovable(TypeReference type, ModuleDefinition module, string architecture,
+        string operation)
+    {
+        if (HoldsSpanFields(type, module, architecture))
+            throw new InvalidDataException($"Unsupported {operation} of a struct holding span fields: " +
+                type.FullName + "\n  Its span references live in memory slots, so it moves only by address.");
     }
 
     internal static int Layout(TypeReference reference, ModuleDefinition module, string architecture = "scalar") =>
@@ -360,6 +386,7 @@ internal static class MetadataValidation
         var end = 0;
         var alignment = 1;
         var byRefLike = IsByRefLike(reference);
+        var spanFields = false;
         foreach (var actual in Fields(reference))
         {
             var field = actual.Definition;
@@ -368,23 +395,25 @@ internal static class MetadataValidation
             if (!byRefLike && aggregate && IsByRefLike(fieldType))
                 throw new InvalidDataException("Byref-like field in a heap-storable struct: " + field.FullName);
             int? vectorWidth = VectorFieldWidth(fieldType);
-            if (fieldType is TypeSpecification && vectorWidth is null && !aggregate)
+            var span = fieldType is TypeSpecification && vectorWidth is null && !aggregate;
+            if (span)
             {
-                if (byRefLike && Spans.Is(fieldType))
-                {
-                    RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
+                if (!byRefLike || SpanFieldWidth(fieldType) is null)
                     throw new InvalidDataException(
                         $"Unsupported span field: {fieldType.FullName} {reference.FullName}::{field.Name}");
-                }
-
-                throw new InvalidDataException($"Unsupported field type: {fieldType.FullName}");
+                // The span's reference occupies an aligned eight-byte slot, as CoreCLR lays out the runtime struct.
+                if (type.IsExplicitLayout || pack < 8)
+                    throw new InvalidDataException("Unsupported span field layout: " + field.FullName +
+                        "\n  A span field needs sequential layout packed at eight bytes or more.");
+                spanFields = true;
             }
             var nested = aggregate ? Nested(fieldType, module, architecture, walk, definitions) : null;
-            int width = nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
+            spanFields |= nested?.SpanFields == true;
+            int width = span ? SpanFieldSize : nested?.Size ?? vectorWidth ?? PrimitiveWidth(fieldType);
             if (vectorWidth == 32 && pack > 16 && architecture is not ("x64" or "arm64"))
                 throw new InvalidDataException($"Unsupported vector field packing: {field.FullName}");
             if (nested is null) RuntimeModels.ValidateTypeIdentity(fieldType, module, architecture);
-            int naturalAlignment = vectorWidth == 32 && architecture == "arm64" ? 16 : width;
+            int naturalAlignment = span ? 8 : vectorWidth == 32 && architecture == "arm64" ? 16 : width;
             int fieldAlignment = Math.Min(pack, nested?.Alignment ?? naturalAlignment);
             alignment = Math.Max(alignment, fieldAlignment);
             var offset = type.IsExplicitLayout ? field.Offset : (end + fieldAlignment - 1) / fieldAlignment * fieldAlignment;
@@ -402,7 +431,7 @@ internal static class MetadataValidation
         size = Math.Max(1, size);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
         walk.Active.Remove(signature);
-        var result = new AggregateInfo(size, alignment, offsets);
+        var result = new AggregateInfo(size, alignment, offsets, spanFields);
         walk.Computed.Add(signature, result);
         return result;
     }

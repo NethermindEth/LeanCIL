@@ -559,6 +559,7 @@ theorem fieldLoad_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef)
   · exact classFieldLoad_contract _ _ _ _ _ _ _ executed
   · exact loadValueField_contract _ _ _ _ _ _ _ executed
   · exact loadAggregateField_contract _ _ _ _ _ _ executed
+  · exact loadSpanField_contract _ _ _ _ _ _ _ executed
   · cases executed
 #print axioms fieldLoad_contract
 
@@ -572,6 +573,7 @@ theorem fieldStore_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef
   · exact classFieldStore_contract _ _ _ _ _ _ _ executed
   · exact storeValueField_contract _ _ _ _ _ _ executed
   · exact storeAggregateField_contract _ _ _ _ _ _ executed
+  · exact storeSpanField_contract _ _ _ _ _ _ _ executed
   · cases executed
 #print axioms fieldStore_contract
 
@@ -584,6 +586,7 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
   split at executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
   · exact structFieldAddress_contract _ _ _ _ _ executed
+  · cases executed
   · cases executed
   · cases executed
 #print axioms fieldReference_contract

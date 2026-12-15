@@ -45,7 +45,7 @@ theorem checked_write_preserves_static_world (descriptors : List CIL.StaticDescr
 theorem InstructionEffect.staticWorld {m result : Memory} (effect : InstructionEffect m result)
     (descriptors : List CIL.StaticDescriptor) (world : StaticWorldValid descriptors m) :
     StaticWorldValid descriptors result := by
-  cases effect with
+  induction effect with
   | unchanged => exact world
   | write h => exact write_preserves_static_world _ _ _ _ _ _ world h
   | snapshot h => exact writeSnapshot_preserves_static_world _ _ _ _ _ _ world h
@@ -55,6 +55,8 @@ theorem InstructionEffect.staticWorld {m result : Memory} (effect : InstructionE
   | arraySlot h =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok h
     exact world
+  | spanSlot => exact world
+  | trans _ _ first second => exact second (first world)
 
 theorem storeValue_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     (m result : Memory) (reference : ManagedReference) (value : CIL.Value)

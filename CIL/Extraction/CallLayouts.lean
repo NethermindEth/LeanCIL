@@ -25,6 +25,7 @@ def CallLayouts.storage (environment : CallLayouts) : TypeExpr → Option Storag
 /-- A value representation uses the same storage and computed layout as execution. -/
 def CallLayouts.valueShape (environment : CallLayouts) : TypeExpr → ValueShape :=
   valueShapeAt environment.layouts environment.storage
+    (fun index => (environment.rawLayouts[index]?).any (·.spanFields))
 
 /-- Indexed storage reads give the same result as reads from the declared metadata list. -/
 theorem CallLayouts.storage_eq (environment : CallLayouts) :
@@ -44,6 +45,13 @@ theorem CallLayouts.valueShape_eq (environment : LayoutEnvironment) (type : Type
   rfl
 
 #print axioms CallLayouts.valueShape_eq
+
+/-- Whether `type` is a struct holding a span field. Its span references live in memory slots,
+    which a reinterpreted byte access of the struct would not see. -/
+def CallLayouts.spanFields (reader : CallLayouts) (type : TypeExpr) : Bool :=
+  match reader.storage type with
+  | some (.field (.aggregate index)) => (reader.rawLayouts[index]?).any (·.spanFields)
+  | _ => false
 
 /-- The computed alignment of the aggregate with the given identity and index. -/
 def CallLayouts.alignment? (reader : CallLayouts) (type : TypeExpr) : Option Nat := do

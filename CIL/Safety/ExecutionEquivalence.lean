@@ -332,6 +332,7 @@ theorem Memory.Equivalent.fieldLoad {m n : Memory} (same : m.Equivalent n) (body
   · exact same.classFieldLoad _ _ _ _
   · exact same.loadValueField _ _ _ _
   · exact same.loadAggregateField _ _ _
+  · exact same.loadSpanField _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldLoad
 
@@ -345,6 +346,7 @@ theorem Memory.Equivalent.fieldStore {m n : Memory} (same : m.Equivalent n) (bod
   · exact same.classFieldStore _ _ _ _
   · exact same.storeValueField _ _ _
   · exact same.storeAggregateField _ _ _
+  · exact same.storeSpanField _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldStore
 
@@ -373,6 +375,7 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
   split
   · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
+  · exact .error _
   · exact .error _
   · exact .error _
 #print axioms Memory.Equivalent.fieldReference

@@ -86,6 +86,7 @@ internal static class InstructionOperands
         MetadataValidation.LayoutContext layouts, FeatureProfile profile)
     {
         RuntimeModels.ValidateTypeIdentity(operand, method.Module, profile.Architecture);
+        MetadataValidation.RequireMovable(operand, method.Module, profile.Architecture, site.OpCode.Name);
         if (Spans.Is(operand))
         {
             if (site.OpCode.Code == Code.Initobj) SpanReferences.ValidateReset(site, instructions);
@@ -117,6 +118,12 @@ internal static class InstructionOperands
         var type = MetadataValidation.InstanceFieldOf(operand).Type;
         RuntimeModels.ValidateTypeIdentity(type, method.Module, profile.Architecture);
         var aggregate = MetadataValidation.IsAggregate(type, method.Module);
+        if (opcode == Code.Ldflda && MetadataValidation.SpanFieldWidth(type) is not null)
+            throw new InvalidDataException(
+                $"Unsupported address of a span field: {type.FullName} {operand.DeclaringType.FullName}::{operand.Name}" +
+                "\n  A span field's reference lives in a memory slot, so it is read and written only whole.");
+        if (aggregate)
+            MetadataValidation.RequireMovable(type, method.Module, profile.Architecture, "nested field access");
         var width = layouts.FieldSize(type);
         var offset = layouts.FieldOffset(operand.DeclaringType, field);
         var signed = !aggregate && opcode == Code.Ldfld &&
