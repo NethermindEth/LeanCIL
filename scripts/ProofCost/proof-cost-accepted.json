@@ -24,6 +24,14 @@
     "reason": "Unlinked virtual calls now check exact ArrayPool runtime models before rejecting a missing target."
   },
   {
+    "group": "Tests.ConstantCalls",
+    "name": "Tests.ConstantCalls.evidenceConstants_exact",
+    "measure": "heartbeats",
+    "from": 346164,
+    "to": 406349,
+    "reason": "The constant table gains the argument-taking gate and one more index; every program method plus one past it must be decided."
+  },
+  {
     "group": "Tests.Objects",
     "name": "example@e4a79d27",
     "measure": "heartbeats",

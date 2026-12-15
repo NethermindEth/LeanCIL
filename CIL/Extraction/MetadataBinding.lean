@@ -893,6 +893,17 @@ theorem checkCallReference_scope {env : MetadataEnv} {frame : Frame} {token : Na
   repeat first | contradiction | split at checked
 #print axioms checkCallReference_scope
 
+/-- Whether `missing` is the TypeRef that owns the MemberRef `token` and its assembly has no
+    definition in the platform table, so the extraction describes nothing of it. -/
+private def MetadataEnv.undescribedOwner (env : MetadataEnv) (token missing : Nat) :
+    Except MetadataError Bool := do
+  if metadataTableOf token != Table.memberRef || metadataTableOf missing != Table.typeRef then
+    return false
+  let row ← (← env.slice 0 token).memberRef token
+  if row.parent != missing then return false
+  let (assembly, _, _) ← typeRefQualified env 0 resolveFuel missing
+  return !env.platform.definitions.any (·.assembly == assembly)
+
 /-- Resolve the token through the selected import, or through the ordinary metadata environment. -/
 def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : CallSite)
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
@@ -903,6 +914,16 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
         throw (.operandMismatch token)
       env.importMethodSite token frame identity
     | some _, _ => throw (.unresolvedMember token)
+    | none, .external identity =>
+      -- An unlinked call into an assembly the extraction neither carries nor describes, such
+      -- as one in dead code, names an opaque owner: its spelled identity is still checked, and
+      -- with no link it can only fault if it runs. A type missing from a described assembly is
+      -- still refused.
+      match env.methodSite token with
+      | .error (.missingPlatformDefinition missing) => do
+        if ← env.undescribedOwner token missing then env.importMethodSite token frame identity
+        else throw (.missingPlatformDefinition missing)
+      | result => result
     | none, _ => env.methodSite token
 
 /-- The operand target and typed reference both name the method at the token. -/
@@ -931,7 +952,7 @@ theorem checkCallOperand_managed {env : MetadataEnv} {frame : Frame} {token targ
       checkCallReference env frame token site call = .ok () ∧
       site.definition = some (position, target) := by
   unfold checkCallOperand at checked
-  simp only [resolveCallMember] at checked
+  simp only [resolveCallMember, managed] at checked
   cases resolved : env.methodSite token with
   | error fault => simp [resolved, bind, Except.bind] at checked
   | ok site =>
@@ -1183,7 +1204,8 @@ def instanceSignature (owner name : List Nat) (constructor : Bool) (arity : Nat)
     admit the corresponding type in `arguments`. The row's relative virtual
     address, which the extractor zeroes in the rows it carries, and its parameter list are not
     read: where a body sits in the image is the strict audit's to confirm. A modified return or
-    parameter is refused, except an `init` accessor's void and an `in` reference. -/
+    parameter is refused, except an `init` accessor's void, a closed `ref readonly` return and an
+    `in` reference. -/
 def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     (sources : List InstanceArgument) (arguments : List TypeExpr) :
     Except MetadataError MethodNames := do
