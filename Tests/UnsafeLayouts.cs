@@ -131,7 +131,7 @@ foreach (var mutation in new[] { "class", "float", "void", "byref", "pointer", "
             case "offset": call.Parameters[1].ParameterType = module.TypeSystem.Int64; break;
             case "return": call.ReturnType = new ByReferenceType(module.TypeSystem.Int32); break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
         }
         expectedDiagnostic = mutation switch
         {
@@ -172,6 +172,7 @@ RunFixturesConcurrently(
     ("Tests/SpanSequenceEqual.cs", "Span comparison checks"),
     ("Tests/ViewAccessors.cs", "View accessor checks"),
     ("Tests/BinarySpans.cs", "Endian span checks"),
+    ("Tests/SpanSearch.cs", "Span search checks"),
     ("Tests/AggregateSpans.cs", "Aggregate span checks"),
     ("Tests/SpanConstructors.cs", "Span constructor checks"),
     ("Tests/AggregateSpanFill.cs", "Aggregate fill checks"),

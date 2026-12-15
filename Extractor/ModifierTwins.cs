@@ -2,8 +2,8 @@ using Mono.Cecil;
 
 namespace Nethermind.LeanCIL;
 
-// Lean records an `in` reference as a plain one and an `init` accessor as a plain void method, so a
-// sibling equal once those modifiers are erased would be indistinguishable in the certificate.
+// Lean records an `in` reference or a `ref readonly` return as a plain reference and an `init` accessor as a
+// plain void method, so a sibling equal once those modifiers are erased would be indistinguishable in the certificate.
 // C# never emits such modifier-only overloads.
 internal static class ModifierTwins
 {
@@ -21,6 +21,7 @@ internal static class ModifierTwins
     }
 
     static bool Modified(MethodDefinition method) => InitAccessors.Is(method.ReturnType) ||
+        InReferences.ReadOnlyReturn(method.ReturnType) is not null ||
         method.Parameters.Any(parameter => InReferences.Is(parameter.ParameterType));
 
     static StructuralSignatures.Signature Erased(MethodDefinition method) =>

@@ -32,6 +32,7 @@ internal static class StaticData
                 ReadingMode = ReadingMode.Deferred,
                 ReadSymbols = false
             });
+            PlatformAssemblies.Bind(module);
             sections.AddOrUpdate(module, headers);
             retainStream?.Invoke(stream);
             return module;

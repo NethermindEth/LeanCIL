@@ -4,8 +4,9 @@ using Mono.Cecil.Cil;
 
 namespace Nethermind.LeanCIL;
 
-// The Boolean a parameterless static call returns, read from its program callee's own feature certificate: the same
-// 0 or 1 at every reachable `ret`. Lean reads that certificate (`constantReturn`), so this must never be broader.
+// The Boolean a static call returns, read from its program callee's own feature certificate: the same 0 or 1 at every
+// reachable `ret`, certified with the arguments unknown. Lean reads that certificate (`constantReturn`), so this must
+// never be broader.
 internal static class ConstantReturns
 {
     // Callees being certified on this thread; one reached again is on a call cycle and stays unknown.
@@ -14,9 +15,9 @@ internal static class ConstantReturns
     internal static bool? Of(MethodDefinition caller, Instruction call, Func<InstructionIndex> positions,
         FeatureProfile profile)
     {
-        // Lean folds neither a tail call nor any call with `this`, arguments or a non-Boolean result.
+        // Lean folds neither a tail call nor any call with `this` or a non-Boolean result.
         if (call.OpCode.Code != Code.Call || call.Previous?.OpCode.Code == Code.Tail ||
-            call.Operand is not MethodReference { HasThis: false, Parameters.Count: 0 } reference ||
+            call.Operand is not MethodReference { HasThis: false } reference ||
             reference.ReturnType.FullName != "System.Boolean")
             return null;
         var callee = call.Previous?.OpCode.Code == Code.Constrained
@@ -97,7 +98,7 @@ internal static class ConstantReturns
 
     static bool? Returned(MethodDefinition callee, FeatureProfile profile)
     {
-        if (callee.HasThis || callee.Parameters.Count != 0 || !callee.HasBody ||
+        if (callee.HasThis || !callee.HasBody ||
             callee.ReturnType.FullName != "System.Boolean" ||
             LayoutEvidence.Scope(callee.ReturnType) != TypeTests.RuntimeScope)
             return null;
