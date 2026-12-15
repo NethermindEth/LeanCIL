@@ -169,7 +169,7 @@ void Reject(string name, string dll, string method, string marker, bool assume =
 }
 
 Reject("unassumed", assembly, "ReadByte", "Unsupported static initialisation", assume: false);
-foreach (var name in new[] { "mutable", "twice", "branch", "address" })
+foreach (var name in new[] { "mutable", "threadStatic", "twice", "branch", "address" })
 {
     var dll = Path.Combine(root, name + ".dll");
     using (var module = ModuleDefinition.ReadModule(assembly))
@@ -181,6 +181,8 @@ foreach (var name in new[] { "mutable", "twice", "branch", "address" })
             ((FieldReference)instruction.Operand).Name == "Byte");
         var il = code.GetILProcessor();
         if (name == "mutable") field.IsInitOnly = false;
+        else if (name == "threadStatic") field.CustomAttributes.Add(new CustomAttribute(
+            module.ImportReference(typeof(ThreadStaticAttribute).GetConstructor(Type.EmptyTypes))));
         else if (name == "twice")
         {
             il.InsertBefore(store, Instruction.Create(OpCodes.Dup));
@@ -198,6 +200,7 @@ foreach (var name in new[] { "mutable", "twice", "branch", "address" })
     Reject(name, dll, "ReadByte", name switch
     {
         "mutable" => "Unsupported static field load",
+        "threadStatic" => "A [ThreadStatic] field holds a per-thread value",
         "twice" => "stores it 2 times",
         "branch" => "Control flow precedes its store",
         _ => "Its address is taken during initialization"
