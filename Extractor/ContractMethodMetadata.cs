@@ -118,14 +118,16 @@ internal static class ContractMethodMetadata
     // Imported and exported signatures admit no modifier: their methods are static and non-virtual.
     internal static void RejectModifiers(MethodReference method) => RejectModifiers(method, selected: false);
 
-    // A selected method may carry `modreq(InAttribute)` on a by-reference parameter and
-    // `modreq(IsExternalInit)` on a void return, and nowhere else.
+    // A selected method may carry `modreq(InAttribute)` on a by-reference parameter or a closed by-reference
+    // return and `modreq(IsExternalInit)` on a void return, and nowhere else.
     static void RejectModifiers(MethodReference method, bool selected)
     {
         RejectModifiers(method.DeclaringType);
-        if (selected && !InitAccessors.Is(method.ReturnType) && InReferences.Modified(method.ReturnType))
+        if (selected && !InitAccessors.Is(method.ReturnType) &&
+            InReferences.ReadOnlyReturn(method.ReturnType) is null && InReferences.Modified(method.ReturnType))
             throw Shape("Custom modifiers are unsupported in method returns, except " +
-                "modreq(System.Runtime.CompilerServices.IsExternalInit) directly on System.Void: " +
+                "modreq(System.Runtime.CompilerServices.IsExternalInit) directly on System.Void and System.Runtime's " +
+                "modreq(InAttribute) directly on a closed by-reference return: " +
                 method.ReturnType.FullName, ModifiedTypeKey, method.ReturnType.FullName);
         if (!selected) RejectModifiers(method.ReturnType);
         foreach (ParameterDefinition parameter in method.Parameters)
@@ -312,7 +314,7 @@ internal static class ContractMethodMetadata
     static string DefinitionKey(MethodDefinition definition, bool entry)
     {
         Func<TypeReference, string> parameterKey = entry ? EntryParameter : OpenParameter;
-        Func<TypeReference, string> returnKey = entry ? EntryType : OpenType;
+        Func<TypeReference, string> returnKey = entry ? EntryReturn : OpenReturn;
         StringBuilder key = new("contract-definition-v1:");
         string owner = Part(LayoutEvidence.Scope(definition.DeclaringType)) + Part(definition.DeclaringType.FullName);
         key.Append(Part(owner)).Append(Part(definition.Name))
@@ -332,6 +334,13 @@ internal static class ContractMethodMetadata
     // The `in:` tag keeps an `in` reference distinct from a plain one; plain parameters keep their encoding.
     static string OpenParameter(TypeReference type) =>
         InReferences.Unwrap(type) is { } reference ? "in:" + Part(OpenType(reference)) : OpenType(type);
+
+    // The `readonly:` tag keeps a `ref readonly` return distinct from a plain one.
+    static string OpenReturn(TypeReference type) =>
+        InReferences.ReadOnlyReturn(type) is { } reference ? "readonly:" + Part(OpenType(reference)) : OpenType(type);
+
+    static string EntryReturn(TypeReference type) =>
+        InReferences.ReadOnlyReturn(type) is { } reference ? "readonly:" + Part(EntryType(reference)) : EntryType(type);
 
     // Entry identities describe specialization inputs; metadata validation still checks supported shapes.
     // Imported signatures keep the stricter encoding below.

@@ -419,8 +419,8 @@ What `MetadataResolution` and `MetadataBinding` check:
   `N.Value` in the empty namespace (#610).
 - A table or signature form the checker does not read is an explicit error: tables other than
   those the checker names, general arrays, `typedref`, pinned locals and vararg conventions,
-  modifiers other than `modreq(InAttribute)` on an `in` parameter and `modreq(IsExternalInit)` on a
-  `void` return, module references and `AssemblyRef` rows with a public key flag.
+  modifiers other than `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return
+  and `modreq(IsExternalInit)` on a `void` return, module references and `AssemblyRef` rows with a public key flag.
 - A public top-level or nested type can be forwarded through one pinned facade. Lean checks the
   caller's TypeRef name and scope at each level. In the facade, each nested ExportedType must name
   its enclosing export. The outer forwarder names the defining assembly through its AssemblyRef.
