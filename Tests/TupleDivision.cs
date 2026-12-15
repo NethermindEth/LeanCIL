@@ -190,7 +190,7 @@ foreach (var (mutation, method, marker) in new[]
         switch (mutation)
         {
             case "scope": call.DeclaringType.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
             case "signed":
                 call.Parameters[1].ParameterType = module.TypeSystem.Int64;
                 call.Parameters[2].ParameterType = module.TypeSystem.Int64;
@@ -199,7 +199,7 @@ foreach (var (mutation, method, marker) in new[]
             case "return": call.ReturnType = Tuple(module.TypeSystem.UInt64, module.TypeSystem.Int64); break;
             case "mixed": body.Variables[0].VariableType = Tuple(module.TypeSystem.UInt32, module.TypeSystem.UInt64); break;
             case "tuple-version":
-                var forged = new AssemblyNameReference("System.Runtime", new Version(9, 0, 0, 0)) { PublicKeyToken = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a] };
+                var forged = new AssemblyNameReference("System.Runtime", new Version(12, 0, 0, 0)) { PublicKeyToken = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a] };
                 module.AssemblyReferences.Add(forged);
                 ((GenericInstanceType)body.Variables[0].VariableType).ElementType.Scope = forged;
                 break;

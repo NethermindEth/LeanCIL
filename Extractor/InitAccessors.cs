@@ -16,7 +16,4 @@ internal static class InitAccessors
         element is not TypeSpecification && element.MetadataType == MetadataType.Void ? element : null;
 
     internal static bool Is(TypeReference type) => Unwrap(type) is not null;
-
-    // The type a method returns at run time; identity spellings keep the modifier, evidence does not.
-    internal static TypeReference Return(TypeReference type) => Unwrap(type) ?? type;
 }

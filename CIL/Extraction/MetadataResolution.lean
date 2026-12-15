@@ -1293,11 +1293,27 @@ def declaredParameter (type : ResolvedType) : ResolvedType :=
   | some element => .byref element
   | none => type
 
-/-- The type a method returns at run time: an `init` accessor's `void` loses its modifier. -/
-def declaredReturn : ResolvedType → ResolvedType
-  | .modified true modifier (.primitive 1) =>
-    if isInitModifier modifier then .primitive 1 else .modified true modifier (.primitive 1)
-  | type => type
+/-- Whether a type names no generic parameter outside a modifier or a function pointer, which
+    substitution leaves as written. -/
+def closedResolved (type : ResolvedType) : Bool :=
+  (substituteResolved (some []) (some []) resolveFuel type).isSome
+
+/-- The reference a `ref readonly` return's `modreq(InAttribute)` wraps, when it names no generic
+    parameter. An open one keeps its modifier: call sites substitute around it, and the span
+    indexers' `!0& modreq(InAttribute)` spelling is checked as written. -/
+def readOnlyReturn (type : ResolvedType) : Option ResolvedType :=
+  match inReference type with
+  | some element => if closedResolved element then some element else none
+  | none => none
+
+/-- The type a method returns at run time: an `init` accessor's `void` and a closed `ref readonly`
+    reference lose their modifiers. -/
+def declaredReturn (type : ResolvedType) : ResolvedType :=
+  match readOnlyReturn type, type with
+  | some element, _ => .byref element
+  | none, .modified true modifier (.primitive 1) =>
+    if isInitModifier modifier then .primitive 1 else type
+  | none, _ => type
 
 /-- A call site's parameter type: substituted inside an `in` reference, which then loses its
     modifier, and substituted whole otherwise. -/
@@ -1308,8 +1324,8 @@ def siteParameter (methodArguments ownerArguments : Option (List ResolvedType))
     .byref <$> substituteResolved methodArguments ownerArguments resolveFuel element
   | none => substituteResolved methodArguments ownerArguments resolveFuel type
 
-/-- A call site's return type: substituted, then an `init` accessor's `void` loses its
-    modifier. -/
+/-- A call site's return type: substituted, then an `init` accessor's `void` and a closed
+    `ref readonly` reference lose their modifiers. -/
 def siteReturn (methodArguments ownerArguments : Option (List ResolvedType))
     (type : ResolvedType) : Option ResolvedType :=
   declaredReturn <$> substituteResolved methodArguments ownerArguments resolveFuel type
