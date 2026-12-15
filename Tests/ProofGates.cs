@@ -61,8 +61,19 @@ File.WriteAllText(Path.Combine(second, "Second.csproj"), """
       <PropertyGroup><TargetFramework>net11.0</TargetFramework><Optimize>true</Optimize></PropertyGroup>
     </Project>
     """);
-File.WriteAllText(Path.Combine(second, "Second.cs"),
-    "public static class Methods { public static ulong Second(ulong x, ulong y) => unchecked(x - y); }");
+// Second inlines a constant of Switches.cs, whose change leaves no sequence point in Second's own source.
+File.WriteAllText(Path.Combine(second, "Second.cs"), "public static class Methods { public static ulong Second(" +
+    "ulong x, ulong y) { if (Switches.Subtract) return unchecked(x - y); return x; } }");
+File.WriteAllText(Path.Combine(second, "Switches.cs"),
+    "public static class Switches { public const bool Subtract = true; }");
+// Defaults.cs declares an optional default, behind an attribute argument, whose implementation is in Reads.cs, so
+// Defaults.cs has no sequence point; Callers.cs omits the argument, so the default is copied into its IL.
+File.WriteAllText(Path.Combine(second, "Defaults.cs"), "using System.ComponentModel;\npublic static partial class " +
+    "Defaults { public static partial int Read([Description(\"n\")] int n = 3); }");
+File.WriteAllText(Path.Combine(second, "Reads.cs"),
+    "public static partial class Defaults { public static partial int Read(int n) => n; }");
+File.WriteAllText(Path.Combine(second, "Callers.cs"),
+    "public static class Callers { public static int Defaulted() => Defaults.Read(); }");
 // Spare.cs holds a method of the same assembly that no gate reaches, so changing it selects nothing.
 File.WriteAllText(Path.Combine(second, "Spare.cs"),
     "public static class Spare { public static ulong Unused(ulong x) => x; }");
@@ -443,6 +454,32 @@ var spareChanged = Execute([.. cli, "gates", manifest, "--changed", Path.Combine
 Expect(spareChanged.Code != 0 &&
     spareChanged.Output.Contains("No gates depend on the changed paths.", StringComparison.Ordinal),
     "A source no extracted method reaches selected its assembly's gates");
+var constantChanged = Gates(0, "--changed", Path.Combine(second, "Switches.cs"));
+Expect(constantChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
+    constantChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
+    "A changed constant did not select exactly the gates of the assembly beside its source");
+var defaults = Path.Combine(second, "Defaults.cs");
+var builtDefaults = File.ReadAllText(defaults);
+// A comment before the default, or a semicolon in an attribute argument, must not hide the default.
+foreach (var parameter in new[] { "[Description(\"n\")] int n = 3", "int n /* units */ = 4",
+    "[Description(\"a;b\")] int n = 4" })
+{
+    File.WriteAllText(defaults, builtDefaults.Replace("[Description(\"n\")] int n = 3", parameter,
+        StringComparison.Ordinal));
+    var defaultChanged = Gates(0, "--changed", defaults);
+    Expect(defaultChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
+        defaultChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
+        $"A changed optional default `{parameter}` declared apart from its implementation did not select the " +
+        "gates beside its source");
+}
+File.WriteAllText(defaults, builtDefaults);
+var unbuilt = Path.Combine(directory, "Unbuilt", "Switches.cs");
+Directory.CreateDirectory(Path.GetDirectoryName(unbuilt)!);
+File.Copy(Path.Combine(second, "Switches.cs"), unbuilt);
+var unbuiltChanged = Execute([.. cli, "gates", manifest, "--changed", unbuilt]);
+Expect(unbuiltChanged.Code != 0 &&
+    unbuiltChanged.Output.Contains("No gates depend on the changed paths.", StringComparison.Ordinal),
+    "A changed constant no gate's assembly was compiled from selected gates");
 var templateChanged = Gates(0, "--changed", template, "--profile", "scalar");
 Expect(templateChanged.Select(row => Text(row, "variant")).Order().SequenceEqual(["wrong-sub", "wrong-xor"]),
     "A changed template did not select exactly the variants instantiated from it");
