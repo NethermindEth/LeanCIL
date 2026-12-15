@@ -61,6 +61,13 @@ def SpanView.read (view : SpanView) (memory : Memory) (index : Nat) : Checked (L
   let reference ← view.element memory index
   Safety.read memory reference view.width 1
 
+/-- Every byte of the view's extent, each of which must be readable and initialized. A null
+    view is empty and reads nothing. -/
+def SpanView.bytes (view : SpanView) (memory : Memory) : Checked (List (BitVec 8)) :=
+  match view.reference with
+  | .null => pure []
+  | .address reference => Safety.read memory reference (view.length * view.width) 1
+
 /-- Writing requires both a writable span and existing authority over its element bytes. -/
 def SpanView.write (view : SpanView) (memory : Memory) (index : Nat)
     (bytes : List (BitVec 8)) : Checked Memory := do
