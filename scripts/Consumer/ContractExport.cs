@@ -305,7 +305,8 @@ partial class Program
             .Select(pair => pair.Value).FirstOrDefault();
     }
 
-    // The published text is the proofRoot module the export proof compiled against, byte for byte.
+    // The published text is the proofRoot module the export proof compiled against. Lean reads CRLF as LF, so
+    // the text is published with LF and the interface digest does not depend on the checkout's line endings.
     static string ProofRootInterface(ContractExportManifest manifest, ContractSource source,
         SortedDictionary<string, string> before)
     {
@@ -317,7 +318,7 @@ partial class Program
             throw new InvalidDataException(
                 "Published contract interface source must be byte-identical to its proofRoot module: " + source.Module);
         using StreamReader reader = new(new MemoryStream(bytes));
-        return reader.ReadToEnd();
+        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     static PreparedContractExport PrepareContractExport(ContractExportManifest manifest, ModuleDefinition module,

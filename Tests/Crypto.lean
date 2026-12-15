@@ -39,15 +39,12 @@ def checkHashCost : IO Unit := do
     (512, 0xdbe649daba340bce7a44b809016d914839b99f10),
     (4096, 0xe9dded8c84614e894501965af60c2525794a8c7d)]
   let mut baseline := 0
-  let mut iterations := 16
-  let minimumNanos := 25000000
+  -- A fixed count keeps the heartbeats proof cost measures independent of the runner's speed.
+  let iterations := 32
   for (count, expected) in cases do
     let bytes := (List.range count).map (fun value => value % 256)
-    let mut elapsed <- measureHash bytes expected iterations
+    let elapsed <- measureHash bytes expected iterations
     if count == 64 then
-      while elapsed < minimumNanos do
-        iterations := iterations * 2
-        elapsed <- measureHash bytes expected iterations
       baseline := elapsed
     -- A quadratic hash costs 4096x at 64x bytes, above the 256x bound.
     if count == 4096 && elapsed > baseline * 256 then

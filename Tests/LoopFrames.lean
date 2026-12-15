@@ -463,3 +463,35 @@ theorem span_sum_by_default (view : SpanView) (values : List W64) : Ensures span
 #print axioms span_sum_by_default
 
 end Tests.LoopFrames.StoredSpan
+
+namespace Tests.LoopFrames.Forget
+
+open CIL.Safety
+
+/-- After stores to locals 1 and 3, the snapshots narrow to a loop state's literal list, which
+    lists local 3's new value and forgets local 0; `cil_remembers` checks each listed value. -/
+theorem forget_to_listed {memory : Memory} {slots : List LocalSlot} (a b c d : CIL.W32)
+    (snapshots : LocalSnapshots memory slots
+      (rememberLocal (rememberLocal (knownLocals [some (.i32 a), none, some (.i32 b), none]) 1
+        (.i32 c)) 3 (.i32 d))) :
+    LocalSnapshots memory slots (knownLocals [none, some (.i32 c), some (.i32 b), some (.i32 d)]) :=
+  LocalSnapshots.forget_listed snapshots (by cil_remembers)
+
+#print axioms forget_to_listed
+
+/-- The loop frame narrows the same way, keeping its other facts. -/
+theorem frame_forget_to_listed {footprint : List (Reference × Nat)} {caller current : Memory}
+    {kinds : List CIL.LocalKind} {slots : List LocalSlot} (a b : CIL.W32)
+    (frame : LoopFrame footprint caller current kinds slots
+      (rememberLocal (knownLocals [some (.i32 a), none]) 1 (.i32 b))) :
+    LoopFrame footprint caller current kinds slots (knownLocals [none, some (.i32 b)]) :=
+  frame.forget_listed (by cil_remembers)
+
+#print axioms frame_forget_to_listed
+
+-- A listed value the snapshots do not hold is not remembered.
+example (a b : CIL.W32) (differ : a ≠ b) :
+    ¬ Remembers (knownLocals [some (.i32 a)]) 0 [some (.i32 b)] := by
+  simpa [Remembers, knownLocals] using differ
+
+end Tests.LoopFrames.Forget
