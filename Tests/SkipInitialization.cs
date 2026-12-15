@@ -74,7 +74,7 @@ foreach (var mutation in new[] { "class", "float", "void", "byref", "pointer", "
             case "return": call.ReturnType = module.TypeSystem.Int32; break;
             case "instance": call.ElementMethod.HasThis = true; break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
         }
         expectedDiagnostic = mutation switch
         {
@@ -86,7 +86,7 @@ foreach (var mutation in new[] { "class", "float", "void", "byref", "pointer", "
             "arity" or "parameter" or "return" => "External managed dependency: " + call.FullName,
             "instance" => "Invalid evaluation stack during reachability",
             "scope" => "Unsupported generic call: " + call.FullName,
-            "version" => "Unsupported type identity: System.Void [System.Runtime, Version=9.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a]",
+            "version" => "Unsupported type identity: System.Void [System.Runtime, Version=12.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a]",
             _ => throw new InvalidOperationException("Unknown SkipInit rejection fixture: " + mutation)
         };
         module.Write(dll);

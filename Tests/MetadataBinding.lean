@@ -242,15 +242,16 @@ private def blobOffset (slice : MetadataSlice) (payload : List Nat) : Nat :=
   | some (offset, _) => offset
   | none => 0
 
-/-- Both assemblies declare Int32 Get(Object). Lib uses a different core AssemblyRef version. -/
+/-- Both assemblies declare Int32 Get(Object). Lib uses a later core AssemblyRef version, which
+    does not bind to the platform's. -/
 private def getWithObject (slice : MetadataSlice) : MetadataSlice :=
   mutateBlob slice (blobOffset slice [0, 0, 8]) fun _ => [4, 0, 1, 8, 0x1C]
 
 /-- Primitive results and parameters bind separately to the MemberRef and MethodDef scopes. -/
 theorem managed_call_binds_both_primitive_scopes :
     let caller := getWithObject own.1
-    let callee := mutateRow (getWithObject lib) 0x23000001 fun row => row.set 0 10
-    let scope := "System.Runtime, Version=10.0.0.0, Culture=neutral, " ++
+    let callee := mutateRow (getWithObject lib) 0x23000001 fun row => row.set 0 12
+    let scope := "System.Runtime, Version=12.0.0.0, Culture=neutral, " ++
       "PublicKeyToken=b03f5f7f11d50a3a"
     let declaredObject := TypeExpr.object runtimeScope "System.Object"
     let closedObject := TypeExpr.object scope "System.Object"

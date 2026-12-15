@@ -227,7 +227,7 @@ foreach (var mutation in new[] { "scope", "version", "instance", "return", "argu
         switch (mutation)
         {
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
             case "instance": call.HasThis = true; break;
             case "return": call.ReturnType = module.TypeSystem.Int64; break;
             case "argument": call.Parameters[1].ParameterType = module.TypeSystem.Int64; break;
@@ -239,7 +239,7 @@ foreach (var mutation in new[] { "scope", "version", "instance", "return", "argu
     string diagnostic = mutation switch
     {
         "scope" => "Unresolved call: System.Int32 System.Int32::Min(System.Int32,System.Int32)",
-        "version" => "Unsupported type identity: System.Int32 [System.Runtime, Version=9.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a]",
+        "version" => "Unsupported type identity: System.Int32 [System.Runtime, Version=12.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a]",
         "instance" => "Invalid evaluation stack during reachability",
         "return" => "External managed dependency: System.Int64 System.Int32::Min(System.Int32,System.Int32)",
         "argument" => "External managed dependency: System.Int32 System.Int32::Min(System.Int32,System.Int64)",

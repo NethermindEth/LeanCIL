@@ -59,7 +59,7 @@ void CheckMarkers(bool initialization)
         var genuine = new TypeReference(space, name, module, runtime);
         Field("Genuine", genuine);
         Field("Flattened", new TypeReference("", space + "." + name, module, runtime));
-        Field("WrongVersion", new TypeReference(space, name, module, Runtime(module, 9)));
+        Field("WrongVersion", new TypeReference(space, name, module, Runtime(module, 12)));
         var foreign = new AssemblyNameReference("Other", new(1, 0));
         module.AssemblyReferences.Add(foreign);
         Field("Foreign", new TypeReference(space, name, module, foreign));

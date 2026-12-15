@@ -101,7 +101,7 @@ foreach (bool forged in new[] { false, true })
     var pinned = fixture.Context;
     using var source = ModuleDefinition.ReadModule(At("Examples/Assembly/bin/Examples.dll"));
     source.Assembly.Name.Name = "IdentityOnly";
-    if (forged) source.AssemblyReferences.Single(reference => reference.Name == "System.Runtime").Version = new(1, 0);
+    if (forged) source.AssemblyReferences.Single(reference => reference.Name == "System.Runtime").Version = new(12, 0);
     using var stream = new MemoryStream();
     source.Write(stream);
     byte[] bytes = stream.ToArray();

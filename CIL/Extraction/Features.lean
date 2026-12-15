@@ -24,10 +24,11 @@ flow, locals and feature tests, and by stack effect for everything else. A fold 
 fixes the decoded instruction (`fixedRoleSite`) skips that comparison, which
 `FeatureFlowValid.instruction_checked` recovers from the decoded code equation.
 
-A parameterless static Boolean call pushes the word `constantReturn` reads from the callee's own
-certificate, which the whole-program obligation validates alongside the caller's. Known words
-only decide which pcs are live, and every pc they rule out is emitted as a hole, whose step
-faults. A wrong claim, cyclic or not, therefore sends execution into a hole that faults:
+A static Boolean call pops its arguments and pushes the word `constantReturn` reads from the
+callee's own certificate, which the whole-program obligation validates alongside the caller's.
+That certificate is computed with the arguments unknown, so its word holds for every argument.
+Known words only decide which pcs are live, and every pc they rule out is emitted as a hole,
+whose step faults. A wrong claim, cyclic or not, therefore sends execution into a hole that faults:
 it cannot make a successful outcome provable, only unreachable.
 -/
 
@@ -127,12 +128,11 @@ private def constant32 (instruction : RawInstruction) : Option W32 :=
   | n, .none => if 22 <= n && n <= 30 then some (BitVec.ofNat 32 (n - 22)) else none
   | _, _ => none
 
-/-- The word a static, parameterless Boolean method returns, read from its own feature
+/-- The word a static Boolean method returns for every argument, read from its own feature
     certificate: every reachable `ret` sees the same 0 or 1 on top of the stack, and at least one
     `ret` is reachable. Any other method, or a certificate without a reachable `ret`, has none. -/
 def constantReturn (closed : RawMethod) (certificate : FeatureCertificate) : Option W32 :=
-  if closed.hasThis || !closed.parameters.isEmpty ||
-      closed.returnType != .primitive .boolean then none else
+  if closed.hasThis || closed.returnType != .primitive .boolean then none else
   match (closed.code.zip certificate).filterMap returned with
   | some word :: rest =>
     if (word == 0 || word == 1) && rest.all (· == some word) then some word else none
@@ -143,14 +143,14 @@ where
     | (⟨_, 42, _⟩, some state) => some state.stack.head?.join
     | _ => none
 
-/-- The word an emitted parameterless call, not a tail call, pushes when `constants` knows the
+/-- The word an emitted static call, not a tail call, pushes when `constants` knows the
     return of the callee that `link`, the link of its pc, names. `constants` reads each callee's
     own certificate, which its own obligation validates. -/
 def calleeConstant (constants : Nat → Option W32) (link : Option Link) :
     Instruction → Option W32
   | .call method prefixes => match link with
     | some (.direct index) =>
-      if method.argumentCount = 0 && !prefixes.tail then constants index else none
+      if !method.hasThis && !prefixes.tail then constants index else none
     | _ => none
   | _ => none
 
@@ -278,8 +278,8 @@ def knownLocals (raw : RawMethod) : LocalFacts (List (Nat × W32)) :=
 def featureTransfer (layouts : Array RawLayout) (raw : RawMethod) :=
   featureTransferWith layouts raw (knownLocals raw)
 
-/-- A decided type test replaces the raw comparison result by its exact word, and a
-    parameterless static call pushes `constant`, the word its emitted callee is known to return. -/
+/-- A decided type test replaces the raw comparison result by its exact word, and a static call
+    pops its arguments and pushes `constant`, the word its emitted callee is known to return. -/
 private def featureTransferAtWith {Locals : Type} (layouts : Array RawLayout) (raw : RawMethod)
     (facts : LocalFacts Locals)
     (profile : FeatureProfile) (constant : Option W32) (role : Option FoldRole)
@@ -302,8 +302,9 @@ private def featureTransferAtWith {Locals : Type} (layouts : Array RawLayout) (r
     | ⟨_, 221, .target _⟩ | ⟨_, 222, .target _⟩ => some { state with stack := [] }
     | ⟨_, 220, .none⟩ => some state
     | ⟨_, 40, .call site⟩ =>
-      match site.parameterCount == 0 && !site.hasThis && site.returnsValue, constant with
-      | true, some word => some { state with stack := some word :: state.stack }
+      match !site.hasThis && site.returnsValue, constant with
+      | true, some word => (forget state.stack site.parameterCount 0).map fun stack =>
+        { state with stack := some word :: stack }
       | _, _ => featureTransferWith layouts raw facts profile instruction state
     | _ => featureTransferWith layouts raw facts profile instruction state
 
@@ -688,7 +689,7 @@ private def checkFeatureSiteWith {Locals : Type} (layouts : Array RawLayout)
 
 /-- No optional sites: entry, every raw PC, the entire parameter-reachability mask,
     every successor, and all holes are covered. The entry state has no known fact.
-    `constants` gives, by emitted method index, the word a parameterless call to that method
+    `constants` gives, by emitted method index, the word a static call to that method
     pushes. -/
 def FeatureFlowValid (layouts : Array RawLayout) (constants : Nat → Option W32)
     (linkAt : Nat → Option Link) (raw : RawMethod) (profile : FeatureProfile)
@@ -865,7 +866,7 @@ private theorem featureTransferAtWith_expand (layouts : Array RawLayout) (raw : 
   · split
     all_goals first
       | exact base
-      | (split <;> simp_all [FeatureState.expand])
+      | (split <;> simp_all [FeatureState.expand] <;> rfl)
       | simp_all [FeatureState.expand]
 
 #print axioms featureTransferAtWith_expand
