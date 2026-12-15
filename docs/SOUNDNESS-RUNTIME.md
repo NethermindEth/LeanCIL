@@ -27,6 +27,11 @@ validation uses the same storage test to propagate zero. An aggregate must match
 layout identity at its index. The deployment's runtime helper must agree with this classification of
 references and byrefs.
 
+`RuntimeHelpers.TryEnsureSufficientExecutionStack()` asks whether the thread has stack to spare.
+The model has no stack depth, so each call takes the next answer the caller supplies in the pool
+state and pushes `1` or `0`. A proof about a method that probes therefore holds for both answers,
+and a call with no answer supplied faults as unsupported. The call has no other effect.
+
 | Area | Model convention / deployment premise | Excluded claim |
 | --- | --- | --- |
 | Numeric operations | Bit-vector wrapping; checked arithmetic/conversions use mathematical bounds; signed division truncates toward zero | Floating-point conversion and arbitrary CLI/runtime behavior |

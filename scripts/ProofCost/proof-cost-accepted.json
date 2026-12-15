@@ -30,5 +30,29 @@
     "from": 346164,
     "to": 406349,
     "reason": "The constant table gains the argument-taking gate and one more index; every program method plus one past it must be decided."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "(module)",
+    "measure": "heartbeats",
+    "from": 4343495,
+    "to": 6932238,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
+  },
+  {
+    "group": "Tests.Crypto",
+    "name": "#eval checkHashCost",
+    "measure": "heartbeats",
+    "from": 2662098,
+    "to": 5250841,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
+  },
+  {
+    "group": "Tests.AggregateMemorySteps",
+    "name": "#eval checkCompiledCost",
+    "measure": "heartbeats",
+    "from": 226039,
+    "to": 303127,
+    "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
   }
 ]

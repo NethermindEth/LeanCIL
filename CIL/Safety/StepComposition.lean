@@ -665,6 +665,18 @@ theorem step_call_direct_of_checked {method : Extraction.MethodRef}
 
 #print axioms modelStep_objectConstructor
 
+/-- A stack probe pushes the next supplied answer, `1` when the stack suffices, and consumes it;
+    with no answer supplied it faults. -/
+@[cil_step] theorem modelStep_stackProbe (stack : List Value) :
+    modelStep (some .stackProbe) body pc frame stack memory =
+      match memory.pools.stackProbes with
+      | sufficient :: remaining =>
+        .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
+          (probedMemory memory remaining))
+      | [] => .error (.unsupported "Stack probe answer is not supplied") := rfl
+
+#print axioms modelStep_stackProbe
+
 /-- `localloc` allocates frame storage, zeroed as the body's declared localsinit flag says. -/
 @[cil_step] theorem step_localloc_eq (stack : List Value) :
     step body .localloc pc args frame stack memory =
