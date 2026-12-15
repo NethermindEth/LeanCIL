@@ -77,7 +77,8 @@ File.WriteAllText(Path.Combine(package, "lakefile.toml"),
     "name = \"gates-fixture\"\n[[require]]\nname = \"leancil\"\ngit = " +
     JsonSerializer.Serialize(Root.Replace('\\', '/')) + "\nrev = " +
     JsonSerializer.Serialize(Run(["git", "rev-parse", "HEAD"]).Trim()) +
-    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n");
+    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n" +
+    "[[lean_lib]]\nname = \"ExtractedImports\"\n");
 Run(["lake", "update"], package);
 // This tactic reads past the end of an array; Lean prints a panic and the proof continues.
 const string PastEnd = """
@@ -872,11 +873,43 @@ File.WriteAllText(Path.Combine(package, "PairClaims.lean"), """
     end PairClaims
 
     """);
+// A consumer module that declares the premise the generated `ExtractedImports` would, for an extraction with no
+// imports, so that only the extraction's import count can refuse a claim made under it.
+File.WriteAllText(Path.Combine(package, "ExtractedImports.lean"), """
+    import CIL.Instructions
+    def Extracted.ImportsHold (_ : CIL.Program) : Prop := False
+
+    """);
+File.WriteAllText(Path.Combine(package, "PairForgedClaims.lean"), """
+    import Extracted
+    import ExtractedImports
+    import CIL.MethodIdentity
+    import CIL.Safety.MethodContract
+    import CIL.Safety.Imports
+    open CIL.Safety
+    namespace PairForgedClaims
+    bind_method combine combineBody := "System.UInt64 Pair::Combine(Pair&)"
+    /-- A contract whose postcondition no method meets. -/
+    def contract : MethodContract Unit where
+      args _ := []
+      pre _ _ := True
+      footprint _ := []
+      post _ _ _ _ := False
+    /-- The entry method under the consumer's unsatisfiable premise. -/
+    theorem givenForged : HoldsGiven Extracted.program Extracted.ImportsHold
+        (fun linked => contract.Holds linked combine) := by
+      intro linked links premise
+      exact False.elim premise
+    #print axioms givenForged
+    end PairForgedClaims
+
+    """);
 (string Theorem, string? Refusal)[] claims =
 [
     ("entry", null), ("callee", "of method 1, System.UInt64 Pair::SetSum"), ("givenEntry", null),
     ("givenCallee", "of method 1, System.UInt64 Pair::SetSum"), ("givenBase", "does not state a contract's Holds"),
-    ("givenFalse", "does not state a contract's Holds")
+    ("givenFalse", "does not state a contract's Holds"),
+    ("givenForged", "requires an import premise but the extraction has no imports")
 ];
 var semanticManifest = Path.Combine(directory, "semantic-gates.json");
 var semanticResults = Path.Combine(directory, "semantic-results.json");
@@ -915,7 +948,8 @@ File.WriteAllText(semanticManifest, JsonSerializer.Serialize(new
     }.Concat(claims.Select(claim => new
     {
         name = "claim-" + claim.Theorem, build = new { project = "prod" }, method = "Pair::Combine(Pair&)",
-        profiles = scalar, proof = "PairClaims.lean", theorem = "PairClaims." + claim.Theorem
+        profiles = scalar, proof = claim.Theorem == "givenForged" ? "PairForgedClaims.lean" : "PairClaims.lean",
+        theorem = (claim.Theorem == "givenForged" ? "PairForgedClaims." : "PairClaims.") + claim.Theorem
     })).ToArray()
 }));
 // Only the unchanged variants run: production's placeholder theorem states no contract and would fail its gate.
@@ -1067,9 +1101,18 @@ static void CheckGateClaims()
         (Problem("Extracted.program", 2), "names none of the extraction's 2 methods"),
         (Problem("Extracted.program", null), "of method that is not a numeral"),
         (Problem("Other.program", 0), "of Other.program"),
-        (Problem(null, 0), "of a program that is not a constant")
+        (Problem(null, 0), "of a program that is not a constant"),
+        (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", new IdentityExtractor::Program.AuditClaim(
+            "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, usesImports: true), identity),
+            "requires an import premise but the extraction has no imports")
     })
         if (problem?.Contains(expected, StringComparison.Ordinal) != true)
             throw new InvalidOperationException($"A gate claim was not refused with \"{expected}\": {problem}");
+    var imported = JsonDocument.Parse("""
+        { "entry": "Entry()", "methods": [ { "signature": "Entry()" } ], "imports": [ { "slot": 1 } ] }
+        """).RootElement;
+    if (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", new IdentityExtractor::Program.AuditClaim(
+        "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, usesImports: true), imported) is { } refused)
+        throw new InvalidOperationException("A Holds under the generated import premise was refused: " + refused);
     Console.WriteLine("PASS gate theorems state a contract's Holds of the entry method they name");
 }

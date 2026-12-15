@@ -71,7 +71,7 @@ RESULT (JSON):
                     "refutes": { "contract": N, "program": N?, "method": n?, "line": n,
                                  "column": n }?,
                     "term": T?, "termError": string?,
-                    "holds": { "contract": N, "program": N?, "method": n? }?,
+                    "holds": { "contract": N, "usesImports": b, "program": N?, "method": n? }?,
                     "matches": bool?, "mismatch": string? }],
     "constants": [{ "name": N, "error": string?, "axioms": [N, ...] }],
     "interfaces": { "error": string? },
@@ -403,13 +403,17 @@ def givenClaim (env : Environment) (ownerOf : Name → Option Name) (claim : Exp
 
 /-- When `type`, read through `unfoldAliases`, is a library contract's `Holds` applied to
     arguments, directly or as the claim of a `HoldsGiven`, that contract and the program and
-    method it names, read as `refutation` reads them; otherwise `none`. -/
+    method it names, read as `refutation` reads them, and whether its premise is
+    `Extracted.ImportsHold`, which only an extraction with imports generates; otherwise `none`. -/
 def holdsClaim (env : Environment) (ownerOf : Name → Option Name) (type : Expr) : Option Json := do
-  let (claim, program) ← givenClaim env ownerOf (unfoldAliases env.find? aliasDepth type)
+  let statement := unfoldAliases env.find? aliasDepth type
+  let (claim, program) ← givenClaim env ownerOf statement
   let contract ← contractAt ownerOf (·.holds) claim
   let program := programConstant? env aliasDepth (stripMData program)
   let method := claim.getAppArgs[4]?.bind (methodIndex? env methodIndexDepth ∘ stripMData)
-  return Json.mkObj [("contract", toJson contract.holds.toString),
+  let usesImports := statement.getAppFn.isConstOf `CIL.Safety.HoldsGiven &&
+    statement.getAppArgs[1]?.any (fun arg => (stripMData arg).isConstOf `Extracted.ImportsHold)
+  return Json.mkObj [("contract", toJson contract.holds.toString), ("usesImports", toJson usesImports),
     ("program", toJson (program.map toString)), ("method", toJson method)]
 
 /-- `holds`, a library contract's `Holds` applied to arguments, as that contract's counterexample

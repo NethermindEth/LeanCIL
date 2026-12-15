@@ -1272,6 +1272,11 @@ partial class Program
         var subject = $"a gate's theorem states the Holds of a contract ({ContractPredicateNames}) of {
             ExtractedProgram} at the index of {entry}";
         if (claim is null) return $"{theorem} does not state a contract's Holds; {subject}.";
+        // Only an extraction with imports generates `Extracted.ImportsHold`; any other premise of that name is the
+        // proof author's own and may be unsatisfiable.
+        if (claim.usesImports && (!identity.TryGetProperty("imports", out var imports) ||
+            imports.GetArrayLength() == 0))
+            return $"{theorem} requires an import premise but the extraction has no imports.";
         if (claim.program != ExtractedProgram)
             return $"{theorem} states {claim.contract} of {
                 claim.program ?? "a program that is not a constant"}; {subject}.";
