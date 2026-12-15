@@ -4,7 +4,8 @@ import Tests.MetadataBuilder
 # Metadata signature restrictions
 
 Method definitions reject modified returns and modified parameters even when the claimed type is an
-admissible opaque atom; an `in` reference's own modifier is the one a parameter may carry.
+admissible opaque atom; an `in` reference's own modifier is the one a parameter or a `ref readonly`
+return may carry.
 -/
 
 namespace Tests.ReturnMetadataBinding
@@ -95,6 +96,39 @@ theorem rejects_other_modified_returns :
       "IsExternalInit" = false := by decide +kernel
 
 #print axioms rejects_other_modified_returns
+
+/-- Bind a parameterless method's declared return, modified by `modifierNamespace.modifierName`. -/
+private def acceptsModifiedReturn (result : List Nat) (claimed : TypeExpr)
+    (modifierNamespace modifierName : String) : Bool :=
+  acceptsSignature result claimed [] [] modifierNamespace modifierName
+
+/-- A `ref readonly` return, `int32& modreq(InAttribute)`, runs as the plain reference. -/
+theorem accepts_readonly_return :
+    acceptsModifiedReturn [0x1F, 9, 0x10, 8] (.byref (.primitive .int32))
+      "System.Runtime.InteropServices" "InAttribute" = true := by decide +kernel
+
+#print axioms accepts_readonly_return
+
+/-- The plain reference is admitted only under exactly `modreq(InAttribute)` directly on the
+    reference: `modopt`, another `modreq`, a by-value return and a modifier inside the reference
+    are refused, as is the modified spelling claimed whole. -/
+theorem rejects_other_readonly_returns :
+    acceptsModifiedReturn [0x20, 9, 0x10, 8] (.byref (.primitive .int32))
+      "System.Runtime.InteropServices" "InAttribute" = false ∧
+    acceptsModifiedReturn [0x1F, 9, 0x10, 8] (.byref (.primitive .int32))
+      "System.Runtime.InteropServices" "OtherModifier" = false ∧
+    acceptsModifiedReturn [0x1F, 9, 0x10, 8] (.byref (.primitive .int32))
+      "System.Runtime.CompilerServices" "InAttribute" = false ∧
+    acceptsModifiedReturn [0x1F, 9, 8] (.primitive .int32)
+      "System.Runtime.InteropServices" "InAttribute" = false ∧
+    acceptsModifiedReturn [0x10, 0x1F, 9, 8] (.byref (.primitive .int32))
+      "System.Runtime.InteropServices" "InAttribute" = false ∧
+    acceptsModifiedReturn [0x1F, 9, 0x10, 8]
+      (.spelledModified runtimeScope
+        "System.Int32& modreq(System.Runtime.InteropServices.InAttribute)")
+      "System.Runtime.InteropServices" "InAttribute" = false := by decide +kernel
+
+#print axioms rejects_other_readonly_returns
 
 /-- A modified parameter is refused: the argument read narrows by the declared type, which an
     opaque atom would hide. -/

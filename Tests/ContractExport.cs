@@ -433,8 +433,28 @@ File.WriteAllText(commentedCopy, File.ReadAllText(contractSource) + "\n-- Same c
 JsonObject commentedPublication = ProducerManifest();
 commentedPublication["interface"]![0]!["source"] = commentedCopy;
 RejectExport(commentedPublication, "byte-identical to its proofRoot module: PublishedArithmetic", pinnedSidecar);
-completed.CompleteCase("core.interface-text");
 Console.WriteLine("PASS a published interface must be the proofRoot module the export proof compiled against");
+
+// A CRLF checkout of the interface, which Lean reads as LF, publishes the same text and interface digest.
+byte[] checkedOutContract = File.ReadAllBytes(contractSource);
+byte[] pinnedSidecarBytes = File.ReadAllBytes(sidecar);
+string lfContract = File.ReadAllText(contractSource).Replace("\r\n", "\n", StringComparison.Ordinal);
+try
+{
+    File.WriteAllText(contractSource, lfContract.Replace("\n", "\r\n", StringComparison.Ordinal));
+    Export(ProducerManifest());
+    JsonObject crlf = JsonNode.Parse(File.ReadAllText(sidecar))!.AsObject();
+    if (crlf["interfaceDigest"]!.GetValue<string>() != interfaceDigest ||
+        crlf["interfaceModules"]![0]!["source"]!.GetValue<string>() != lfContract)
+        throw new InvalidOperationException("A CRLF checkout changed the published contract interface.");
+}
+finally
+{
+    File.WriteAllBytes(contractSource, checkedOutContract);
+    File.WriteAllBytes(sidecar, pinnedSidecarBytes);
+}
+completed.CompleteCase("core.interface-text");
+Console.WriteLine("PASS a CRLF checkout of an interface publishes its LF text and the same interface digest");
 
 JsonObject two = ProducerManifest();
 JsonObject invalid = two["exports"]![0]!.DeepClone().AsObject();
