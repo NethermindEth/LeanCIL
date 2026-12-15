@@ -19,6 +19,11 @@ internal static class InReferences
 
     internal static bool Is(TypeReference type) => Unwrap(type) is not null;
 
+    // A `ref readonly` return carries the same modifier. Only a closed one is admitted: call sites substitute around
+    // modifiers, so an open one keeps the `!0& modreq(InAttribute)` spelling the span models check.
+    internal static ByReferenceType? ReadOnlyReturn(TypeReference type) =>
+        Unwrap(type) is { ContainsGenericParameter: false } reference ? reference : null;
+
     // The type a parameter has at run time; other modifiers are left for their consumer to reject.
     internal static TypeReference Parameter(TypeReference type) => Unwrap(type) ?? type;
 

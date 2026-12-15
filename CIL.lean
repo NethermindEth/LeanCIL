@@ -138,6 +138,7 @@ import CIL.Safety.StaticMemoryBelow
 import CIL.Safety.StaticMemoryLemmas
 import CIL.Safety.StaticReferences
 import CIL.Safety.StaticSpanAlignment
+import CIL.Safety.StackLimitPreservation
 import CIL.Safety.StaticWorld
 import CIL.Safety.StepAttribute
 import CIL.Safety.StepComposition
