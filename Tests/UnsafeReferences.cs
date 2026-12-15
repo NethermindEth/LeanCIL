@@ -321,7 +321,7 @@ foreach (var mutation in new[] { "reference-field", "class", "pointer", "arity",
             case "return": call.ReturnType = new ByReferenceType(call.ElementMethod.GenericParameters[0]); break;
             case "instance": call.ElementMethod.HasThis = true; break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
         }
         module.Write(dll);
     }

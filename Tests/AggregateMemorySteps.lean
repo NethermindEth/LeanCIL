@@ -299,22 +299,24 @@ run_cmd do
     sum := sum + (stored.cells 0 (offset + 1)).bits.toNat
   return sum
 
+/-- Cell reads per measurement: a fixed count keeps the heartbeats proof cost measures
+    independent of the runner's speed. -/
+private def cellReads : Nat := 1 <<< 22
+
 /-- Nanoseconds per compiled cell read over repeated sweeps of one checked store. -/
 private def nanosPerCell (width : Nat) : IO Nat := do
   let bytes := payload width
   let .ok stored := write (memory width) ⟨0, 1⟩ bytes 1
     | throw (IO.userError "aggregate write failed")
   let expected := bytes.foldl (fun sum bits => sum + bits.toNat) 0
+  let sweeps := cellReads / width
   let start ← IO.monoNanosNow
-  let mut sweeps := 0
   let mut total := 0
-  repeat
+  for _ in [:sweeps] do
     total := total + sumCells stored width
-    sweeps := sweeps + 1
-    let elapsed := (← IO.monoNanosNow) - start
-    if elapsed >= 20_000_000 then
-      unless total == sweeps * expected do throw (IO.userError "aggregate readback failed")
-      return elapsed / (width * sweeps)
+  let elapsed := (← IO.monoNanosNow) - start
+  unless total == sweeps * expected do throw (IO.userError "aggregate readback failed")
+  return elapsed / (width * sweeps)
 
 /-- Two of three paired measurements must stay within twice the small store's cost per byte. -/
 private def checkCompiledCost : IO Unit := do

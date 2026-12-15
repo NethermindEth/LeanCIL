@@ -230,6 +230,64 @@ theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- A byte write leaves the stack allocation quota unchanged. -/
+theorem write_stackLimit {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
+    {alignment : Nat} (h : write m r bytes alignment = .ok result) :
+    result.stackLimit = m.stackLimit := by
+  unfold write at h
+  cases ha : access m r bytes.length alignment true <;>
+    simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  · cases h
+  · cases h; rfl
+
+/-- A snapshot write leaves the stack allocation quota unchanged. -/
+theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
+    {bytes : List (BitVec 8 × Bool)} {alignment : Nat}
+    (h : writeSnapshot m r bytes alignment = .ok result) :
+    result.stackLimit = m.stackLimit := by
+  unfold writeSnapshot at h
+  cases hw : write m r (bytes.map Prod.fst) alignment <;>
+    simp only [hw, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  · cases h
+  · cases h
+    have kept := write_stackLimit hw
+    exact kept
+
+/-- Storing a local leaves the stack allocation quota unchanged. -/
+theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
+    (h : storeLocal m slot value = .ok (final, result)) :
+    result.stackLimit = m.stackLimit := by
+  unfold storeLocal at h
+  repeat' first
+    | rfl
+    | solve | exact write_stackLimit (checkedAt_ok (by assumption))
+    | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
+    | cases h
+    | split at h
+    | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+
+/-- An allocation leaves the stack allocation quota unchanged. -/
+theorem allocate_stackLimit {source target : Memory} {descriptor : Allocation}
+    {identity : AllocationId} (allocated : allocate source descriptor = .ok (identity, target)) :
+    target.stackLimit = source.stackLimit := by
+  unfold allocate at allocated
+  repeat' first | cases allocated | split at allocated
+  rfl
+
+/-- Allocating a frame home leaves the stack allocation quota unchanged. -/
+theorem allocateHome_stackLimit {source target : Memory} {activation width alignment : Nat}
+    {reserved : List (Nat × Nat)} {reference : Reference}
+    (allocated : allocateHome source activation width alignment reserved = .ok (reference, target)) :
+    target.stackLimit = source.stackLimit := by
+  unfold allocateHome at allocated
+  cases ha : allocate source ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
+    simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+      Except.pure] at allocated
+  · cases allocated
+  · cases allocated
+    have kept := allocate_stackLimit ha
+    exact kept
+
 /-- A byte write charges nothing to the object heap budget. -/
 theorem write_heapBudget {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
     {alignment : Nat} (h : write m r bytes alignment = .ok result) :
@@ -308,6 +366,11 @@ theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value 
 #print axioms write_heapBudget
 #print axioms writeSnapshot_heapBudget
 #print axioms storeLocal_heapBudget
+#print axioms write_stackLimit
+#print axioms writeSnapshot_stackLimit
+#print axioms storeLocal_stackLimit
+#print axioms allocate_stackLimit
+#print axioms allocateHome_stackLimit
 
 /-- A snapshot write creates no class instance. -/
 theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}
@@ -456,10 +519,12 @@ structure FrameSetup (activation : Nat) (before after : Memory)
   budget : after.heapBudget = before.heapBudget
   /-- Frame homes are not objects, so setup creates no class instance. -/
   objects : ObjectsKept before after
+  /-- Frame setup never changes the stack allocation quota. -/
+  stackLimit : after.stackLimit = before.stackLimit
 
 theorem FrameSetup.empty (activation : Nat) (m : Memory) : FrameSetup activation m m [] [] :=
   ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
-    by simp [SlotsReferencesValid], by simp, rfl, .refl _⟩
+    by simp [SlotsReferencesValid], by simp, rfl, .refl _, rfl⟩
 
 /-- Compose effects once; clients project their required invariant. -/
 theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
@@ -473,7 +538,7 @@ theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
     a.below.trans (b.below.weaken a.fresh.1.next), b.registry.trans a.registry,
     b.literals.trans a.literals,
     fun hm issued => b.wellFormed (a.wellFormed hm issued) (Nat.le_trans issued a.fresh.1.next),
-    ?_, ?_, b.budget.trans a.budget, a.objects.trans b.objects⟩
+    ?_, ?_, b.budget.trans a.budget, a.objects.trans b.objects, b.stackLimit.trans a.stackLimit⟩
   · intro hm issued slot member
     rcases List.mem_append.mp member with member | member
     · exact (a.references hm issued slot member).preserve (a.wellFormed hm issued) b.fresh.1
@@ -500,7 +565,7 @@ theorem allocateHome_setup {alignment : Nat} {reserved : List (Nat × Nat)}
   refine ⟨⟨fresh.1, ?_⟩, allocateHome_owned _ _ _ _ _ h,
     allocateHome_preserves_caller_memory _ _ _ _ _ h, ?_, ?_,
     fun hm issued => allocateHome_preserves_wellFormed _ _ _ _ _ hm h issued, ?_, ?_, ?_,
-    allocateHome_objectsKept h⟩
+    allocateHome_objectsKept h, allocateHome_stackLimit h⟩
   · intro id member
     obtain rfl := List.mem_singleton.mp member
     exact ⟨Nat.le_of_eq fresh.2.1.symm, fresh.2.2⟩
@@ -554,7 +619,7 @@ theorem FrameSetup.store {activation : Nat} {before home result : Memory}
     fun hm issued => storeLocal_preserves_wellFormed _ _ _ _ _ (setup.wellFormed hm issued) h,
     ?_, ?_,
     (storeLocal_heapBudget h).trans setup.budget,
-    setup.objects.trans (storeLocal_objectsKept h)⟩
+    setup.objects.trans (storeLocal_objectsKept h), (storeLocal_stackLimit h).trans setup.stackLimit⟩
   · intro hm issued slot member
     obtain rfl := List.mem_singleton.mp member
     exact storeLocal_preserves_reference_validity _ _ _ _ _ (setup.wellFormed hm issued)
@@ -580,7 +645,8 @@ theorem FrameSetup.initStructHome {activation : Nat} {before home : Memory}
     fun formed issued slot member => (setup.references formed issued slot member).preserve
       (setup.wellFormed formed issued) extended,
     setup.above, setup.budget,
-    fun id allocation type found isObject => setup.objects id allocation type found isObject⟩
+    (fun id allocation type found isObject => setup.objects id allocation type found isObject),
+    setup.stackLimit⟩
 #print axioms FrameSetup.initStructHome
 
 /-- A struct home's setup facts are those of a byte home at the same reference. -/
@@ -602,7 +668,7 @@ theorem FrameSetup.root (activation : Nat) (m : Memory) (r : Option ManagedRefer
     (valid : (LocalSlot.root r).ReferencesValid m) : FrameSetup activation m m [.root r] [] :=
   ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
     fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
-    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
+    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 /-- An object local owns no bytes and holds a reference checked against `m`. -/
 theorem FrameSetup.object (activation : Nat) (m : Memory) (r : Option ManagedReference)
@@ -610,7 +676,7 @@ theorem FrameSetup.object (activation : Nat) (m : Memory) (r : Option ManagedRef
     FrameSetup activation m m [.object r] [] :=
   ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
     fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
-    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
+    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.LocalKind)
     (initial : CIL.Value) (slot : LocalSlot) (owned : List AllocationId)
@@ -622,12 +688,12 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       | (solve | cases h)
       | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
           fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
-          by simp [LocalSlot.Above], rfl, .refl _⟩)
+          by simp [LocalSlot.Above], rfl, .refl _, rfl⟩)
   · split at h <;> first
       | (solve | cases h)
       | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
           fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
-          by simp [LocalSlot.Above], rfl, .refl _⟩)
+          by simp [LocalSlot.Above], rfl, .refl _, rfl⟩)
   · rename_i element
     split at h
     · split at h
@@ -635,7 +701,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       rename_i width
       cases h
       refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
-        ?_, ?_, rfl, .refl _⟩
+        ?_, ?_, rfl, .refl _, rfl⟩
       · intro _ _ entry member
         obtain rfl := List.mem_singleton.mp member
         exact ArrayView.null_valid element m (by simpa using width)
@@ -645,7 +711,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
     · cases h
       exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
         by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
-        by simp [LocalSlot.Above], rfl, .refl _⟩
+        by simp [LocalSlot.Above], rfl, .refl _, rfl⟩
     · cases h
   · rename_i width writable
     split at h
@@ -654,7 +720,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       split at h
       · cases h
         refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
-          fun hm _ => hm, ?_, ?_, rfl, .refl _⟩
+          fun hm _ => hm, ?_, ?_, rfl, .refl _, rfl⟩
         · intro _ _ entry member
           obtain rfl := List.mem_singleton.mp member
           simp_all [LocalSlot.ReferencesValid, SpanView.validate, Bind.bind, Except.bind,
@@ -665,7 +731,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       · cases h
         exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
           by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
-          by simp [LocalSlot.Above], rfl, .refl _⟩
+          by simp [LocalSlot.Above], rfl, .refl _, rfl⟩
       · cases h
   · split at h
     · cases h; exact .root _ _ _ True.intro
@@ -734,7 +800,7 @@ theorem FrameSetup.opaque128 (activation : Nat) (m : Memory) (value : Option Opa
     FrameSetup activation m m [.opaque128 value] [] :=
   ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
     fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; trivial,
-    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _⟩
+    fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 theorem makeOpaque128_setup (m result : Memory) (activation : Nat) (initial : CIL.Value)
     (slot : LocalSlot) (owned : List AllocationId)
@@ -850,7 +916,7 @@ theorem Memory.enterActivation_setup (m : Memory) :
   have grows := Nat.le_succ m.nextIdentity
   refine ⟨⟨⟨grows, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
     ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_⟩, rfl, rfl, ?_,
-    by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩⟩
+    by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩, rfl⟩
   · intro id bound offset
     simp [Memory.enterActivation, Nat.ne_of_lt bound]
   · intro id bound offset

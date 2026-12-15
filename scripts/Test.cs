@@ -214,41 +214,9 @@ Passed("certified equality and bitwise binding families with rejected binding an
 RunFixture("Tests/MethodSelectors.cs", [], streamOutput: true, progress: "Method selector checks");
 Passed("method selector aliases, overloads and actionable diagnostics");
 
-Run(["lake", "build", "Tests.Semantics", "Tests.Automation", "Tests.MethodBinding", "Tests.MethodEmbedding",
-    "Tests.OutcomeEmbedding", "Tests.InterpreterEquations", "Tests.MethodIdentity", "Tests.StructuralLabels",
-    "Tests.DebugNames", "Tests.MethodContract", "Tests.ContractCalls", "Tests.ContractDischarge",
-    "Tests.ConstructContract", "Tests.OutcomeContract",
-    "Tests.RuntimeExceptions", "Tests.Imports", "Tests.LoopOutcome", "Tests.ConfinedFootprints",
-    "Tests.LocalSnapshots", "Tests.LocalSnapshotSteps", "Tests.AggregateFields", "Tests.LoopFrames",
-    "Tests.WeakestPrecondition", "Tests.LocalCalls", "Tests.CallingFields", "Tests.OperationFacts",
-    "Tests.VectorLocalCalls", "Tests.SimdCarryCalls", "Tests.OperationFactAdapters",
-    "Tests.AggregateMemorySteps",
-    "Tests.LoopDiagnostics", "Tests.ContractConsequence", "Tests.InvocationCertificates",
-    "Tests.ValidCallTransport", "Tests.BufferContents", "Tests.Linking",
-    "Tests.ModularStatics", "Tests.StepFlow", "Tests.RegionRun", "Tests.StoreFacts",
-    "Tests.ProfileContract", "Tests.InstructionEquations", "Tests.CodeAt", "Tests.Segment", "Tests.SimdLanes",
-    "Tests.SegmentContract",
-    "Tests.LiteralDisplay", "Tests.Identity", "Tests.PublicProofSurface", "Tests.BodyDecoding",
-    "Tests.MetadataDecoding", "Tests.MetadataBinding", "Tests.KernelEquation",
-    "Tests.ResolutionFacts", "Tests.ValueDecoding", "Tests.DecodedMethod", "Tests.ReplayDiagnostics",
-    "Tests.BodyLiteral", "Tests.DecodedSummary", "Tests.DecodedSegment", "Tests.LoopSummary", "Tests.SpanHomes",
-    "Tests.ReturnOpcode", "Tests.ReturnMetadataBinding", "Tests.ReferenceArrays", "Tests.ArrayFields",
-    "Tests.RetainedNumericLocals", "Tests.ProfileEmbedding", "Tests.FullTransfer", "Tests.Crypto",
-    "Tests.MetadataAssemblies", "Tests.PinnedIndexScaling", "Tests.FieldRef", "Tests.FieldShape",
-    "Tests.RuntimeModels", "Tests.PlatformDefinitions", "Tests.BitModels", "Tests.UnsafeModels", "Tests.UnsafeOffsets",
-    "Tests.UnsafeTransferModels", "Tests.UnsafeBlocks", "Tests.UnsafeReinterpretations", "Tests.SpanModels",
-    "Tests.MarshalModels", "Tests.ImportedFieldIndex", "Tests.OpaqueClassFields", "Tests.StaticFieldSites"],
-    verification.CheckoutPackage(), streamOutput: true, progress: "Building semantics and automation tests");
-Passed("library, semantic, method-body binding, embedding, shared equation, method identity, structural label, "
-    + "debug name, method contract, constructor contract, outcome contract, contract import, loop outcome, footprint, "
-    + "local snapshot, struct field view, loop frame, contract consequence, invocation certificate, call transport, "
-    + "buffer contents, linking, "
-    + "store fact, profile contract, instruction equation, code placement, SIMD lane, typed identity, method body "
-    + "decoding, declared narrowing, value opcode decoding, decoded method, decoded summary, decoded segment, "
-    + "loop summary, span home, "
-    + "replay diagnostic, literal body evidence, return metadata, object array, embedding retention and profile, "
-    + "full transfer, SHA-1, assembly index, pin index scaling, field reference, runtime model and bit helper model "
-    + "tests");
+Run(["lake", "build", "Tests"], verification.CheckoutPackage(), streamOutput: true,
+    progress: "Building the standalone Lean test library");
+Passed("every standalone Lean test module imported by Tests.lean");
 
 verification.VerifyCoreExamples(At("artifacts"), Passed);
 RunFixture("Tests/SummaryCalls.cs", [], streamOutput: true, progress: "Byref calls through a decoded summary");

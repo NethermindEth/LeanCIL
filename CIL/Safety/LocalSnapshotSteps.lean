@@ -2408,23 +2408,27 @@ private def extractReadback? (conjuncts : Array (Expr × Expr))
       let widthVal := mkProj ``Fin 0 (← whnf widthExpr)
       if rWidth == widthVal || (← withNewMCtxDepth (isDefEq rWidth widthVal)) then
         return some (.aggregate cProof widthExpr bytesVal)
-    let bytesR ← whnfR bytesVal
-    if let some #[numExpr, _] := argumentsOf? bytesR ``numberBytes 2 then
-      let numR ← whnfR numExpr
-      let storedVal? : Option Expr ← match kindW.getAppFnArgs, numR.getAppFnArgs with
-        | (``CIL.LocalKind.word64, #[]), (``BitVec.toNat, #[_, w]) =>
-          pure (some (mkApp (mkConst ``CIL.Value.i64) w))
-        | (``CIL.LocalKind.word32, #[]), (``BitVec.toNat, #[_, w]) =>
-          pure (some (mkApp (mkConst ``CIL.Value.i32) w))
-        | (``CIL.LocalKind.vector128, #[]), (``BitVec.toNat, #[_, w]) =>
-          pure (some (mkApp (mkConst ``CIL.Value.v128) w))
-        | (``CIL.LocalKind.vector256, #[]), (``BitVec.toNat, #[_, w]) =>
-          pure (some (mkApp (mkConst ``CIL.Value.v256) w))
-        | (``CIL.LocalKind.vector512, #[]), (``BitVec.toNat, #[_, w]) =>
-          pure (some (mkApp (mkConst ``CIL.Value.v512) w))
-        | _, _ => pure none
-      if let some storedVal := storedVal? then
-        return some (.numeric cProof storedVal numExpr)
+    let some #[numExpr, encodedWidth] := argumentsOf? (← whnfR bytesVal) ``numberBytes 2
+      | continue
+    let word? : Option (Nat × Name) := match kindW.getAppFnArgs with
+      | (``CIL.LocalKind.word64, #[]) => some (64, ``CIL.Value.i64)
+      | (``CIL.LocalKind.word32, #[]) => some (32, ``CIL.Value.i32)
+      | (``CIL.LocalKind.vector128, #[]) => some (128, ``CIL.Value.v128)
+      | (``CIL.LocalKind.vector256, #[]) => some (256, ``CIL.Value.v256)
+      | (``CIL.LocalKind.vector512, #[]) => some (512, ``CIL.Value.v512)
+      | _ => none
+    let some (bits, constructor) := word? | continue
+    if let (``BitVec.toNat, #[_, word]) := (← whnfR numExpr).getAppFnArgs then
+      return some (.numeric cProof (mkApp (mkConst constructor) word) numExpr)
+    -- A readback over any other number is restated over its word, which the home stores.
+    let bitsExpr := mkNatLit bits
+    let sizedType ← mkEq bitsExpr (mkNatMul (mkNatLit 8) encodedWidth)
+    unless ← withNewMCtxDepth (isDefEq bitsExpr (sizedType.getArg! 2)) do continue
+    let sized ← mkExpectedTypeHint (← mkEqRefl bitsExpr) sizedType
+    let word := mkApp2 (mkConst ``BitVec.ofNat) bitsExpr numExpr
+    let readProof ← mkAppM ``read_numberBytes_bitVec_ofNat #[sized, cProof]
+    return some (.numeric readProof (mkApp (mkConst constructor) word)
+      (mkApp2 (mkConst ``BitVec.toNat) bitsExpr word))
   return none
 
 /-- Reduce `localResult` inside the newest `rememberLocal` updates of a snapshot chain. -/

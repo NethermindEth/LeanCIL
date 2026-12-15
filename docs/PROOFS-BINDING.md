@@ -132,6 +132,12 @@ generates no `entry.result`,
 after the homes through [`SpanView.validate_below`](../CIL/Safety/FrameMemoryBelow.lean), so an
 assigned span parameter stores without restating its validity. A local that allocates a home
 needs a fitting initializer or `.unmodeled`, and a numeric parameter home is rejected.
+A parameter home that allocates nothing (a span, byref, array, method pointer, method table or
+object home) and precedes a byte-backed parameter home is reduced first by
+`makeParameterHomes_cons_unallocated`, so the later home's `madeN` equation still applies. Its
+argument is stored in the memory after the homes allocated before it, so each `validate` or
+`form memory r = .ok r` fact is also transported there along the `madeN` equations by
+`MemoryBelow.makeLocal_after`.
 [SpanSum](../Examples/Proofs/SpanSum.lean), [FillWords](../Examples/Proofs/FillWords.lean),
 [Struct](../Examples/Proofs/Struct.lean), [Countdown](../Examples/Proofs/Countdown.lean),
 [CountCalls](../Examples/Proofs/CountCalls.lean) and

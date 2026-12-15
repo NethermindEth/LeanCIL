@@ -86,6 +86,7 @@ def RuntimeModel.available (profile : FeatureProfile) : RuntimeModel → Bool
 def MemoryOp.callReached : MemoryOp → Bool
   -- Views, spans and their observations
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
+  | .spanIndexOfAnyExcept
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
   | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => true

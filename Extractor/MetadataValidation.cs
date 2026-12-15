@@ -749,9 +749,13 @@ internal static class MetadataValidation
                 if (method.IsConstructor && !method.IsStatic &&
                     (method.Name != ".ctor" || !method.HasThis || method.ReturnType.MetadataType != MetadataType.Void))
                     throw new InvalidDataException($"Unsupported constructor signature: {method.FullName}");
-                Type(InitAccessors.Return(method.ReturnType), module, returns: true,
-                    architecture: profile.Architecture, strings: true);
-                ByValue(InitAccessors.Return(method.ReturnType), module, profile.Architecture);
+                // Call sites substitute around a modifier, so an open `ref readonly` return has no closed reading.
+                if (InReferences.Unwrap(MethodSpecialization.Definition(method).ReturnType) is
+                    { ContainsGenericParameter: true })
+                    throw new InvalidDataException("Unsupported generic `ref readonly` return: " + method.FullName);
+                var returnType = MethodReturns.Runtime(method.ReturnType);
+                Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
+                ByValue(returnType, module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
                 Check(method, null, () =>
