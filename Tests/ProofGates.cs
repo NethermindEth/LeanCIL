@@ -1090,7 +1090,7 @@ static void CheckGateClaims()
         { "entry": "Entry()", "methods": [ { "signature": "Entry()" }, { "signature": "Callee()" } ] }
         """).RootElement;
     string? Problem(string? program, int? method) => IdentityExtractor::Program.GateClaimProblem("Gate.correctness",
-        new IdentityExtractor::Program.AuditClaim("CIL.Safety.MethodContract.Holds", program, method), identity);
+        new IdentityExtractor::Program.AuditClaim("CIL.Safety.MethodContract.Holds", program, method, false), identity);
     if (Problem("Extracted.program", 0) is { } accepted)
         throw new InvalidOperationException("A Holds of the entry method was refused: " + accepted);
     foreach (var (problem, expected) in new[]
@@ -1104,7 +1104,10 @@ static void CheckGateClaims()
         (Problem(null, 0), "of a program that is not a constant"),
         (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", new IdentityExtractor::Program.AuditClaim(
             "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, usesImports: true), identity),
-            "requires an import premise but the extraction has no imports")
+            "requires an import premise but the extraction has no imports"),
+        (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", new IdentityExtractor::Program.AuditClaim(
+            "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, null), identity),
+            "did not report whether it holds under an import premise")
     })
         if (problem?.Contains(expected, StringComparison.Ordinal) != true)
             throw new InvalidOperationException($"A gate claim was not refused with \"{expected}\": {problem}");

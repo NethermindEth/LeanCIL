@@ -458,9 +458,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     /// <summary>
     /// The contract whose <c>Holds</c> a theorem states, and the program constant and method index it names when the
-    /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise.
+    /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise, null when the audit
+    /// did not report it.
     /// </summary>
-    internal sealed record AuditClaim(string contract, string? program, int? method, bool usesImports = false);
+    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports);
 
     /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.

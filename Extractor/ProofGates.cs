@@ -1274,7 +1274,9 @@ partial class Program
         if (claim is null) return $"{theorem} does not state a contract's Holds; {subject}.";
         // Only an extraction with imports generates `Extracted.ImportsHold`; any other premise of that name is the
         // proof author's own and may be unsatisfiable.
-        if (claim.usesImports && (!identity.TryGetProperty("imports", out var imports) ||
+        if (claim.usesImports is not { } usesImports)
+            return $"{theorem}'s audit did not report whether it holds under an import premise.";
+        if (usesImports && (!identity.TryGetProperty("imports", out var imports) ||
             imports.GetArrayLength() == 0))
             return $"{theorem} requires an import premise but the extraction has no imports.";
         if (claim.program != ExtractedProgram)
