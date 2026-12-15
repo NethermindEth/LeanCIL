@@ -449,6 +449,94 @@ void CheckFusedReplay()
     Console.WriteLine("PASS fused scopes preserve target/external owners and reject duplicate proof bodies");
 }
 
+// Staged contract interfaces and the consumer's proofs may share a root in different search-path entries.
+// Lean's own lookup reads a module only under the first entry holding its root, so it misses the others.
+string[]? sharedRootPaths = null;
+string[] SharedRootPaths()
+{
+    if (sharedRootPaths is not null) return sharedRootPaths;
+    var interfaces = Path.Combine(root, "SharedRoot", "Interfaces");
+    var proofs = Path.Combine(root, "SharedRoot", "Proofs");
+    Directory.CreateDirectory(Path.Combine(interfaces, "JointRoot"));
+    Directory.CreateDirectory(Path.Combine(proofs, "JointRoot"));
+    foreach (var (module, source) in new[]
+    {
+        ("Interface", "def JointRoot.Interface.value : Nat := 7\n"),
+        ("ModuleInterface", "module\npublic def JointRoot.ModuleInterface.value : Nat := 7\n"),
+        ("Proof", "import JointRoot.Interface\nimport JointRoot.ModuleInterface\n" +
+            "theorem JointRoot.Proof.same : JointRoot.Interface.value = JointRoot.ModuleInterface.value := rfl\n")
+    })
+    {
+        var path = Path.Combine(proofs, "JointRoot", module + ".lean");
+        File.WriteAllText(path, source);
+        Run([verification.LeanExecutable, "--root=" + proofs, "-o", Path.ChangeExtension(path, ".olean"), path],
+            root, proofs, environment: environment);
+    }
+    foreach (var artifact in Directory.EnumerateFiles(Path.Combine(proofs, "JointRoot"), "*Interface.*"))
+        if (Path.GetExtension(artifact) != ".lean")
+            File.Move(artifact, Path.Combine(interfaces, "JointRoot", Path.GetFileName(artifact)));
+    // Either entry may come first: the proof is then missed, or the interfaces it imports are.
+    return sharedRootPaths = [interfaces + Path.PathSeparator + proofs, proofs + Path.PathSeparator + interfaces];
+}
+
+void CheckSharedModuleRoot(bool native)
+{
+    foreach (var leanPath in SharedRootPaths())
+        CheckSharedModuleRootReplay(native, leanPath);
+    Console.WriteLine("PASS replay reads modules whose root an earlier search-path entry also holds");
+}
+
+void CheckSharedModuleRootReplay(bool native, string leanPath)
+{
+    foreach (var targets in new[] { new[] { "JointRoot.Proof" },
+        new[] { "JointRoot.Interface", "JointRoot.ModuleInterface", "JointRoot.Proof" } })
+        if (!verification.ReplayModulesJointly(root, targets, leanPath, "Shared module root replay check"))
+            throw new InvalidOperationException("Joint replay missed a module beside an earlier entry with its root");
+    if (native)
+    {
+        var failures = verification.ReplayConsumerModulesSeparately(root, ["JointRoot.Proof"], leanPath,
+            profile: false);
+        if (failures.Count != 0)
+            throw new InvalidOperationException("Isolated replay missed a module beside an earlier entry with its root: "
+                + string.Join(", ", failures.Values));
+        var input = Path.Combine(root, "shared-root-diagnostics.json");
+        File.WriteAllText(input, JsonSerializer.Serialize(new[] { "JointRoot.Proof" }));
+        var diagnosed = Execute([verification.CheckedAuditExecutable(), "--diagnose-replay", input], root, leanPath,
+            environment: environment);
+        if (diagnosed.Code != 0 || !diagnosed.Stdout.Contains("\"outcome\":\"accepted\"", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                "Replay diagnostics missed a module beside an earlier entry with its root: " + diagnosed.Output);
+    }
+}
+
+void CheckSharedRootAudit()
+{
+    var proof = Path.Combine(root, "SharedRoot", "Proofs", "JointRoot", "Proof.olean");
+    foreach (var leanPath in SharedRootPaths())
+        foreach (var (replay, metadata) in new[] { (false, false), (true, false), (true, true) })
+            AuditSharedRoot(leanPath, proof, replay, metadata);
+    Console.WriteLine("PASS audit imports and reports modules whose root an earlier search-path entry also holds");
+}
+
+void AuditSharedRoot(string leanPath, string proof, bool replay, bool metadata)
+{
+    var request = new Dictionary<string, object>
+    {
+        ["modules"] = new[] { "JointRoot.Proof" },
+        ["theorems"] = new[] { new { name = "JointRoot.Proof.same", axioms = Array.Empty<string>() } }
+    };
+    if (replay) request["replayTargets"] = new[] { "JointRoot.Proof" };
+    if (metadata)
+        request["namespaces"] = new { prefixes = new[] { "JointRoot.Proof" }, axioms = Array.Empty<string>() };
+    var input = Path.Combine(root, "shared-root-request.json");
+    var output = Path.Combine(root, "shared-root-result.json");
+    File.WriteAllText(input, JsonSerializer.Serialize(request));
+    Run([verification.CheckedAuditExecutable(), input, output], root, leanPath, environment: environment);
+    var audited = JsonSerializer.Deserialize<AuditedOleans>(File.ReadAllText(output))!;
+    RequireAuditedModule(audited, "JointRoot.Proof", proof);
+    if (audited.theorems.Single().error is { } error) throw new InvalidOperationException(error);
+}
+
 void CheckReplays(bool native)
 {
     if (native) verification.Library(Inputs(At("CIL.lean")));
@@ -527,6 +615,7 @@ void CheckReplays(bool native)
     if (verification.ReplayModulesJointly(root, ["JointForged", "JointForgedChain"], root, "Joint replay check"))
         throw new InvalidOperationException("Joint replay accepted a valid theorem resting on a forged one");
     Console.WriteLine("PASS concurrent checks reject forged definitions and forged theorem dependencies");
+    CheckSharedModuleRoot(native);
 }
 
 void CheckReplayedClosures()
@@ -673,3 +762,4 @@ CheckIsolatedDiagnostics();
 CheckFusedReplay();
 CheckReplayedClosures();
 CheckReplayedInterfaces();
+CheckSharedRootAudit();
