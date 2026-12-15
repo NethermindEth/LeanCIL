@@ -640,6 +640,8 @@ stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is re
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
 
+A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
+
 ## Runtime calls and SIMD
 
 Hardware intrinsics keep their CIL `call`. The runtime model table selects the operation and

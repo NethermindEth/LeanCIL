@@ -503,7 +503,7 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
 - `Tests/StaticScalarValues.cs` compares 16 compiled readonly-field loads with the runtime,
   covering integer widths, Boolean/Char, native integers, signed/unsigned enums, helper
   initialization and copies. It rejects missing initialization assumptions, mutable fields,
-  repeated stores, branches and address-taking during initialization. Independent Lean checks
+  `[ThreadStatic]` fields, repeated stores, branches and address-taking during initialization. Independent Lean checks
   reject forged scalar signedness, width and literal evidence. For `SeededHash`, whose seeds come
   from `RandomNumberGenerator`, it verifies `OpaqueSeeds.lean` for every seed, checks the reported
   `opaqueStaticValues`, and rejects a proof that reads a seed without a caller binding, a value
