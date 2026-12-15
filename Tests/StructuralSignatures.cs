@@ -68,7 +68,7 @@ using (var assembly = AssemblyDefinition.CreateAssembly(new("Collision", new(1, 
         new TypeReference("System", "Int32", module, foreign)));
     foreach (var (label, scope) in new[]
     {
-        ("RuntimeVersion", new AssemblyNameReference("System.Runtime", new(9, 0, 0, 0))
+        ("RuntimeVersion", new AssemblyNameReference("System.Runtime", new(12, 0, 0, 0))
             { PublicKeyToken = runtime.PublicKeyToken }),
         ("CoreLibrary", new AssemblyNameReference("System.Private.CoreLib", new(11, 0, 0, 0))
             { PublicKeyToken = runtime.PublicKeyToken }),

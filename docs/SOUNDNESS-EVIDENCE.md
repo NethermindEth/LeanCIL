@@ -296,7 +296,11 @@ What `MetadataResolution` and `MetadataBinding` check:
   with a form its kind allows. An `atom` states a head kind, value, class or interface, and Lean
   accepts it only at the kind the type's definition row or platform definition states. The owner
   of an imported call is matched by scope and name, and a typed import also requires the head its
-  export's signature states. A call site's modified type is named by its Cecil spelling
+  export's signature states. An unlinked external call with no import slot names such an opaque
+  owner only when its owner is the MemberRef's own TypeRef, in an assembly the extraction neither
+  pins nor carries and of which the platform table has no definition; it is checked by scope and
+  name and can only fault if it runs. A type missing from an assembly the table does describe is
+  refused with `missingPlatformDefinition`. A call site's modified type is named by its Cecil spelling
   (`spelledModified`) and compared with the modifiers Lean reads. A `System.Runtime` primitive has only the `primitive` form: Lean
   selects it by its namespace and name columns and refuses the `System.Runtime` atom of a
   primitive's name (`runtimePrimitiveAtom`). For a closed generic aggregate, the identity must
@@ -419,8 +423,8 @@ What `MetadataResolution` and `MetadataBinding` check:
   `N.Value` in the empty namespace (#610).
 - A table or signature form the checker does not read is an explicit error: tables other than
   those the checker names, general arrays, `typedref`, pinned locals and vararg conventions,
-  modifiers other than `modreq(InAttribute)` on an `in` parameter and `modreq(IsExternalInit)` on a
-  `void` return, module references and `AssemblyRef` rows with a public key flag.
+  modifiers other than `modreq(InAttribute)` on an `in` parameter or a closed `ref readonly` return
+  and `modreq(IsExternalInit)` on a `void` return, module references and `AssemblyRef` rows with a public key flag.
 - A public top-level or nested type can be forwarded through one pinned facade. Lean checks the
   caller's TypeRef name and scope at each level. In the facade, each nested ExportedType must name
   its enclosing export. The outer forwarder names the defining assembly through its AssemblyRef.
@@ -719,6 +723,12 @@ trusted inputs on the same terms as the selected one; no other assembly can cont
   ([test](../Tests/MultiAssemblyGenerics.cs)). Specialized generic methods and static methods
   of generic classes keep their definition's module, so `AttributionValid` binds them to their
   defining pin.
+- A reference built for an earlier .NET, such as a package compiled for `net10.0`, names the
+  framework at that version. An `AssemblyRef` row naming System.Runtime, System.Private.CoreLib,
+  System.Memory or System.Runtime.Intrinsics with that assembly's key token, a neutral culture
+  and an earlier major version is read as the .NET 11 assembly, as the runtime binds it
+  (`boundVersion`); the extractor reads the row the same way, so its primitives, value-type bases
+  and platform types are the platform's ([test](../Tests/MultiAssembly.cs)).
 
 Resolution never searches directories. A pinned full name resolves to its pinned module, the
 four framework public-key tokens resolve to the runtime's trusted platform list as runtime

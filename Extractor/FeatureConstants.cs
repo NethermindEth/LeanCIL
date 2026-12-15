@@ -166,11 +166,11 @@ internal sealed class FeatureConstants
                 else if (FeatureProfile.Getter(callee) is Feature feature)
                     _stack.Add(profile.Get(feature) ? 1 : 0);
                 else if (code == Code.Newobj ||
-                    InitAccessors.Return(callee.ReturnType).MetadataType != MetadataType.Void)
+                    MethodReturns.Runtime(callee.ReturnType).MetadataType != MetadataType.Void)
                     _stack.Add(null);
                 return;
             case Code.Ret:
-                if (InitAccessors.Return(method.ReturnType).MetadataType != MetadataType.Void) Pop();
+                if (MethodReturns.Runtime(method.ReturnType).MetadataType != MetadataType.Void) Pop();
                 return;
             case Code.Leave: case Code.Leave_S:
                 _stack.Clear();
