@@ -70,7 +70,7 @@ foreach (var mutation in new[] { "signed", "return", "out", "instance", "generic
             case "instance": call.HasThis = true; break;
             case "generic": call.GenericParameters.Add(new GenericParameter(call)); break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
         }
         module.Write(dll);
     }

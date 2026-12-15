@@ -36,8 +36,8 @@ internal static class InstructionPrefixes
                 var returns = next?.Next is { OpCode.Code: Code.Ret, Operand: null };
                 if (instruction.Operand is not null || result is null || !returns)
                     throw new InvalidDataException("Unsupported tail prefix: requires an adjacent call and return");
-                if (StructuralSignatures.Current.Type(InitAccessors.Return(result)) !=
-                    StructuralSignatures.Current.Type(InitAccessors.Return(method.ReturnType)))
+                if (StructuralSignatures.Current.Type(MethodReturns.Runtime(result)) !=
+                    StructuralSignatures.Current.Type(MethodReturns.Runtime(method.ReturnType)))
                     throw new InvalidDataException("Unsupported tail prefix: mismatched return type");
                 break;
             case Code.Constrained:
