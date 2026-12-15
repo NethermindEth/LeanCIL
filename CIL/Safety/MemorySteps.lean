@@ -24,7 +24,7 @@ local macro "memory_step_proof" : tactic => `(tactic| (
     spanIndexOfAnyExceptInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
     vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
-    observerCount, viewOperandCount, viewOperands,
+    binaryTransferInstruction, observerCount, viewOperandCount, viewOperands,
     spanView, CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take, List.any,
     Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, ite_true, CIL.offsetValue,
     cil_guard, bind_ite, bind_assoc, pure_bind]
@@ -196,6 +196,39 @@ theorem memoryInstruction_marshalRead_of_valid {memory : Memory} {kind : CIL.Tra
     Nat.not_lt.mpr enough, loaded, Except.mapError, Bind.bind, Except.bind, Pure.pure,
     Except.pure]
 #print axioms memoryInstruction_marshalRead_of_valid
+
+/-- `BinaryPrimitives.Read*Endian` on a byte span validates the span, checks its element width
+    and byte length, loads the integer and orders its bytes with `endianValue`. -/
+@[cil_step high] theorem step_memory_binaryRead_eq (width : Nat) (signed bigEndian : Bool)
+    (view : SpanView) (rest : List Value) :
+    modelStep (some (.memory (.binaryRead width signed bigEndian false))) body pc frame
+      (.bufferSpan view :: rest) memory = do
+      let _ ← checkedAt view.reference 0 (view.validate memory)
+      if view.width != 1 then .error .invalidState else
+      if view.length < width then .error (.thrown .argumentOutOfRange) else
+      let value ← loadTransfer memory view.reference (.scalar width false)
+      let ordered ← endianValue width signed bigEndian value
+      return .next (pc + 1) (.scalar ordered :: rest) frame memory := by
+  memory_step_proof
+#print axioms step_memory_binaryRead_eq
+
+/-- `BinaryPrimitives.TryRead*Endian` stores the ordered integer through `destination`, or the
+    zero default when the span is short, and pushes whether the span covered `width` bytes. -/
+@[cil_step high] theorem step_memory_tryBinaryRead_eq (width : Nat) (signed bigEndian : Bool)
+    (destination : ManagedReference) (view : SpanView) (rest : List Value) :
+    modelStep (some (.memory (.binaryRead width signed bigEndian true))) body pc frame
+      (.reference destination :: .bufferSpan view :: rest) memory = do
+      let _ ← checkedAt view.reference 0 (view.validate memory)
+      if view.width != 1 then .error .invalidState else
+      let value ← if width ≤ view.length then
+          loadTransfer memory view.reference (.scalar width false)
+        else .ok (defaultTransfer (.scalar width false))
+      let ordered ← endianValue width signed bigEndian value
+      let result ← storeTransfer memory destination (.scalar width signed) ordered
+      return .next (pc + 1) (.scalar (.i32 (if width ≤ view.length then 1 else 0)) :: rest)
+        frame result := by
+  memory_step_proof
+#print axioms step_memory_tryBinaryRead_eq
 
 /-- `IndexOfAnyExcept` on a byte span validates the view, reads every byte of it with read
     authority and pushes the index of the first byte other than the low byte of `value`, or -1. -/

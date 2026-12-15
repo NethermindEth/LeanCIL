@@ -326,6 +326,14 @@ checked `read`, `write`, `add` and formation equations instead of evaluator defi
   `add` fact on a known address needs no extra reference-conversion fact.
 - Manual proofs can apply the matching opcode or operation equation directly.
 
+A `BinaryPrimitives` read on a byte span steps by `step_memory_binaryRead_eq` to the span's
+validation, its width and length checks, a `loadTransfer` of the integer and `endianValue`, for
+every width, signedness and byte order. `step_memory_tryBinaryRead_eq` steps the `TryRead` form
+to the same load, or the zero default on a short span, stored through its output reference.
+Supply the span's `SpanView.validate` fact and a `loadTransfer` fact, which
+`loadTransfer_scalar_of_loadValue` builds from a `loadValue` fact, and pass `endianValue` to
+reduce the byte order of a known width.
+
 A decoded call to a hardware feature getter pushes `1` or `0` according to `body.profile.evaluate f`. For a known feature,
 `cil_step` reduces that expression to the profile field; a symbolic `f` stays
 `body.profile.evaluate f`, so a fact about it applies as stated. `cil_step` unfolds a method
