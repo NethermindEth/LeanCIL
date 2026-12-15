@@ -815,6 +815,26 @@ private def MetadataIndex.assemblyRefParts (index : MetadataIndex) (token : Nat)
                              revision := row.revision }
   return { name, version, culture, publicKeyToken := publicToken }
 
+/-- The version of every modelled platform assembly. -/
+def platformVersion : Version := ⟨11, 0, 0, 0⟩
+
+/-- The publisher token of each modelled platform assembly, by name. -/
+def platformPublisher? (name : MetadataName) : Option Nat :=
+  if name == name!"System.Runtime" then some 0xb03f5f7f11d50a3a
+  else if name == name!"System.Private.CoreLib" then some 0x7cec85d7bea7798e
+  else if name == name!"System.Memory" || name == name!"System.Runtime.Intrinsics" then
+    some 0xcc7b13ffcd2ddd51
+  else none
+
+/-- The version a reference binds to: a modelled platform assembly named at an earlier major
+    version, as by an assembly built for an earlier .NET, binds to the platform's, as the runtime
+    binds it; any other reference keeps its own. -/
+def boundVersion (name culture : MetadataName) (version : Version) (publicKeyToken : Option Nat) :
+    Version :=
+  if version.major < platformVersion.major && culture == name!"" && publicKeyToken.isSome &&
+      platformPublisher? name == publicKeyToken then platformVersion
+  else version
+
 /-- The assembly the columns of a reference name; heap entries are bytes, so the names read. -/
 private def AssemblyRefParts.assembly (parts : AssemblyRefParts) (token : Nat) :
     Except MetadataError AssemblyName := do
@@ -822,7 +842,8 @@ private def AssemblyRefParts.assembly (parts : AssemblyRefParts) (token : Nat) :
   let some culture := MetadataName.ofBytes? parts.culture | throw (.unsupportedAssemblyRef token)
   let some key := radixCode? 256 parts.publicKeyToken 0 | throw (.unsupportedAssemblyRef token)
   let publicKeyToken := if parts.publicKeyToken.isEmpty then none else some key
-  return { name, version := parts.version, culture, publicKeyToken }
+  return { name, version := boundVersion name culture parts.version publicKeyToken, culture,
+           publicKeyToken }
 
 /-- The publisher token of each assembly family used for CLI primitive and base types. -/
 def coreLibraryKey? (name : MetadataName) : Option Nat :=
