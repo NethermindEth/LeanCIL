@@ -624,7 +624,7 @@ static void CheckTypedPredicates(ModuleDefinition examples, ModuleDefinition unu
     }
     var variants = new (string Name, AssemblyNameReference Reference)[]
     {
-        ("version", Variant(reference => reference.Version = new Version(10, 0, 0, 0))),
+        ("version", Variant(reference => reference.Version = new Version(12, 0, 0, 0))),
         ("zero token", Variant(reference => reference.PublicKeyToken = new byte[8])),
         ("no token", Variant(reference => reference.PublicKeyToken = [])),
         ("culture", Variant(reference => reference.Culture = "en-US")),
@@ -633,6 +633,9 @@ static void CheckTypedPredicates(ModuleDefinition examples, ModuleDefinition unu
     foreach (var (name, reference) in variants)
         if (ReadVariant(reference) is not { } variant || variant == PlatformAssemblies.SystemRuntime)
             throw new InvalidOperationException("The platform identity accepts a changed " + name);
+    if (ReadVariant(Variant(reference => reference.Version = new Version(10, 0, 0, 0))) !=
+        PlatformAssemblies.SystemRuntime)
+        throw new InvalidOperationException("An earlier framework version does not bind to the platform");
     if (ReadVariant(Variant(reference => reference.PublicKeyToken = [1, 2, 3, 4])) is not null)
         throw new InvalidOperationException("A four-byte public key token has an assembly name");
     if (ReadVariant(Variant(reference => reference.PublicKeyToken = new byte[8]))!.PublicKeyToken != 0 ||
