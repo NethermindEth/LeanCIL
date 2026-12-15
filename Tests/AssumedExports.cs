@@ -405,7 +405,8 @@ foreach (var entry in new[] { "CopyEntry", "CopyGenericEntry" })
         .. Import(spanSidecar, dll, spanContract["interfaceDigest"]!.GetValue<string>())]);
     Run([.. cli, "check", spanCaller]);
     var verifiedSpan = Execute([.. cli, "verify", spanCaller, "--proof",
-        Path.Combine(consumer, "SpanCallerProof.lean"), "--proof-root", consumer]);
+        Path.Combine(consumer, "SpanCallerProof.lean"), "--proof-root", consumer,
+        "--theorem", "SpanCallerProof.correctness"]);
     var assumption = entry[..^"Entry".Length] + " copies its source span to its target span.";
     if (verifiedSpan.Code != 0 ||
         !verifiedSpan.Output.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
