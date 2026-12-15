@@ -339,7 +339,7 @@ theorem LoopFrame.caller_form (frame : LoopFrame footprint caller current kinds 
 theorem LoopFrame.caller_add (frame : LoopFrame footprint caller current kinds slots known)
     (wellFormed : caller.WellFormed) {base result : Reference} {width : Nat}
     {offset : BitVec 64} (added : add caller base width offset = .ok result) :
-    add current base width offset = .ok result := by
+    add current base width offset = .ok result :=
 ```
 
 ```lean excerpt CIL/Safety/LoopCallerFacts.lean
