@@ -5,9 +5,72 @@ import Lean.Replay
 
 namespace CIL.Replay
 
+/-- The compiled file of `module` on the search path: the first entry that holds it.
+Lean's own lookup reads a module only under the first entry holding its root, so where several
+entries share a root, such as a consumer's own namespace beside a staged contract interface,
+it misses every module of the later entries. -/
+def findModuleOLean (module : Lean.Name) : IO System.FilePath := do
+  let found ← Lean.findOLean module
+  if (← found.pathExists) then return found
+  for entry in ← Lean.searchPathRef.get do
+    let path := Lean.modToFilePath entry module "olean"
+    if (← path.pathExists) then return path
+  return found
+
+/-- The parts of the compiled module at `olean` that `readReplayParts` and Lean's importer read. -/
+def moduleArtifacts (olean : System.FilePath) : IO Lean.ImportArtifacts := do
+  let mut data := #[olean]
+  let serverPath := Lean.OLeanLevel.server.adjustFileName olean
+  if (← serverPath.pathExists) then
+    data := data.push serverPath
+    let privatePath := Lean.OLeanLevel.private.adjustFileName olean
+    if (← privatePath.pathExists) then data := data.push privatePath
+  let signature := olean.withExtension "ir.sig"
+  let ir := if (← signature.pathExists) then #[signature, olean.withExtension "ir"] else #[]
+  return .ofArrays #[data, ir]
+
+/-- Every compiled module below `directory`, the directory of `module`'s components. -/
+private partial def compiledModules (directory : System.FilePath) (module : Lean.Name) :
+    IO (Array (Lean.Name × System.FilePath)) := do
+  let mut found : Array (Lean.Name × System.FilePath) := #[]
+  for item in ← directory.readDir do
+    if (← item.path.isDir) then
+      found := found ++ (← compiledModules item.path (module.str item.fileName))
+    else if item.path.extension == some "olean" then
+      if let some stem := item.path.fileStem then found := found.push (module.str stem, item.path)
+  return found
+
+/-- Artifacts of the modules that only `findModuleOLean`, not Lean's own lookup, finds, for the
+importer to read in its place. Only roots that several search-path entries hold are scanned. -/
+def sharedRootArtifacts : IO (Lean.NameMap Lean.ImportArtifacts) := do
+  let entries ← Lean.searchPathRef.get
+  let mut holders : Std.HashMap String Nat := {}
+  for entry in entries do
+    unless (← entry.isDir) do continue
+    let mut roots : Std.HashSet String := {}
+    for item in ← entry.readDir do
+      if (← item.path.isDir) then roots := roots.insert item.fileName
+      else if item.path.extension == some "olean" then
+        if let some stem := item.path.fileStem then roots := roots.insert stem
+    for root in roots do holders := holders.insert root (holders.getD root 0 + 1)
+  let mut arts : Lean.NameMap Lean.ImportArtifacts := {}
+  for entry in entries do
+    for (root, count) in holders do
+      if count < 2 then continue
+      let mut modules : Array (Lean.Name × System.FilePath) := #[]
+      let rootFile := Lean.modToFilePath entry (.mkSimple root) "olean"
+      if (← rootFile.pathExists) then modules := modules.push (.mkSimple root, rootFile)
+      let directory := entry / root
+      if (← directory.isDir) then
+        modules := modules ++ (← compiledModules directory (.mkSimple root))
+      for (module, path) in modules do
+        if arts.contains module || (← (← Lean.findOLean module).pathExists) then continue
+        arts := arts.insert module (← moduleArtifacts path)
+  return arts
+
 /-- Reads exported imports and complete declarations from every available module part. -/
 unsafe def readReplayParts (module : Lean.Name) : IO (Lean.ModuleData × Lean.ModuleData) := do
-  let modulePath ← Lean.findOLean module
+  let modulePath ← findModuleOLean module
   unless (← modulePath.pathExists) do
     throw <| IO.userError s!"object file '{modulePath}' of module {module} does not exist"
   let mut paths := #[modulePath]
@@ -297,7 +360,7 @@ unsafe def withReplayedModules (args : List String)
         constants := constants.insert name ci
         owners := owners.insert name module
   let external := imports.toArray.map (·.2) |>.qsort (·.module.toString < ·.module.toString)
-  let (_, s) ← Lean.importModulesCore external |>.run
+  let (_, s) ← Lean.importModulesCore external (arts := (← sharedRootArtifacts)) |>.run
   let env ← Lean.finalizeImport s external {} 0 false false (isModule := true)
   try
     let imported := env.allImportedModuleNames
@@ -359,12 +422,13 @@ private unsafe structure SharedImports where
 
 /-- Checks every target declaration against its own ordered imports. -/
 @[noinline] private unsafe def replayPartsSeparately (exported complete : Lean.ModuleData)
-    (common : Option SharedImports) : IO (Except IO.Error Unit × Array Lean.CompactedRegion) := do
+    (common : Option SharedImports) (arts : Lean.NameMap Lean.ImportArtifacts) :
+    IO (Except IO.Error Unit × Array Lean.CompactedRegion) := do
   let (_, state) ← match common with
     | some group =>
       let rest := exported.imports.extract group.entries.size exported.imports.size
-      (Lean.importModulesCore rest).run group.state
-    | none => (Lean.importModulesCore exported.imports).run
+      (Lean.importModulesCore rest (arts := arts)).run group.state
+    | none => (Lean.importModulesCore exported.imports (arts := arts)).run
   let env ← Lean.finalizeImport state exported.imports {} 0 false false (isModule := true)
   let check : IO Unit := do
     let mut constants := {}
@@ -380,8 +444,8 @@ private unsafe structure SharedImports where
 
 /-- Releases the module's private imports after its dependent environment has gone out of scope. -/
 private unsafe def checkSeparateParts (exported complete : Lean.ModuleData)
-    (common : Option SharedImports) : IO Unit := do
-  let (verdict, regions) ← replayPartsSeparately exported complete common
+    (common : Option SharedImports) (arts : Lean.NameMap Lean.ImportArtifacts) : IO Unit := do
+  let (verdict, regions) ← replayPartsSeparately exported complete common arts
   regions.forM Lean.CompactedRegion.free
   if let .error error := verdict then throw error
 
@@ -389,7 +453,7 @@ private unsafe def checkSeparateParts (exported complete : Lean.ModuleData)
 unsafe def replayModuleSeparately (name : String) : IO Nat := do
   let started ← IO.monoMsNow
   let (exported, complete) ← readReplayParts name.toName
-  checkSeparateParts exported complete none
+  checkSeparateParts exported complete none (← sharedRootArtifacts)
   return (← IO.monoMsNow) - started
 
 /-- Retains a read failure for the corresponding verdict in the original request order. -/
@@ -400,7 +464,8 @@ private structure SeparateTarget where
 
 /-- Checks one group and retains each verdict at its request index. -/
 private unsafe def checkGroup (targets : Array (Nat × SeparateTarget))
-    (common : Option SharedImports) (results : Array (Option (Except IO.Error Nat))) :
+    (common : Option SharedImports) (arts : Lean.NameMap Lean.ImportArtifacts)
+    (results : Array (Option (Except IO.Error Nat))) :
     IO (Array (Option (Except IO.Error Nat))) := do
   let tasks ← IO.mkRef #[]
   try
@@ -410,7 +475,7 @@ private unsafe def checkGroup (targets : Array (Nat × SeparateTarget))
         let (exported, complete) ← match target.parts with
           | .ok data => pure data
           | .error error => throw error
-        checkSeparateParts exported complete common
+        checkSeparateParts exported complete common arts
         let checkMs := (← IO.monoMsNow) - started
         return target.readMilliseconds + (common.map (·.milliseconds)).getD 0 + checkMs
       let task ← IO.asTask check
@@ -440,10 +505,11 @@ private def writeSeparateResults (targets : Array SeparateTarget)
   return if failed then 1 else 0
 
 /-- Fully loads an exact prefix through the same toolchain importer used for every target. -/
-private unsafe def loadSharedImports (entries : Array Lean.Import) :
+private unsafe def loadSharedImports (entries : Array Lean.Import)
+    (arts : Lean.NameMap Lean.ImportArtifacts) :
     IO (SharedImports × Lean.Environment) := do
   let started ← IO.monoMsNow
-  let (_, state) ← (Lean.importModulesCore entries).run
+  let (_, state) ← (Lean.importModulesCore entries (arts := arts)).run
   let owner ← Lean.finalizeImport state entries {} 0 false false (isModule := true)
   let regions := owner.header.regions.foldl (·.insert ·) Lean.mkPtrSet
   return (⟨entries, state, regions, (← IO.monoMsNow) - started⟩, owner)
@@ -451,6 +517,7 @@ private unsafe def loadSharedImports (entries : Array Lean.Import) :
 /-- Reports every independent module's kernel verdict in request order. -/
 unsafe def replayModulesSeparately (args : List String) : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
+  let arts ← sharedRootArtifacts
   let targets : Array SeparateTarget ← args.toArray.mapM fun name => do
     let started ← IO.monoMsNow
     let parts ← (readReplayParts name.toName).toBaseIO
@@ -461,14 +528,14 @@ unsafe def replayModulesSeparately (args : List String) : IO UInt32 := do
     fun (_, target) => !common.isEmpty && target.parts.toOption.any fun (exported, _) =>
       common == exported.imports.extract 0 common.size
   -- Finish independent imports before reserving the common regions.
-  let results ← checkGroup others none (.replicate targets.size none)
+  let results ← checkGroup others none arts (.replicate targets.size none)
   if members.isEmpty then return ← writeSeparateResults targets results
-  let shared ← (loadSharedImports common).toBaseIO
+  let shared ← (loadSharedImports common arts).toBaseIO
   let results ← match shared with
     | .ok (group, owner) =>
-      try checkGroup members (some group) results
+      try checkGroup members (some group) arts results
       finally owner.freeRegions
-    | .error _ => checkGroup members none results
+    | .error _ => checkGroup members none arts results
   writeSeparateResults targets results
 
 /-- Stable protocol spellings for checking-boundary rejection kinds. -/
@@ -522,10 +589,11 @@ unsafe def diagnosticConstants (complete : Lean.ModuleData) (env : Lean.Environm
   return constants
 
 /-- Diagnoses one module against precisely its exported imports and complete declaration part. -/
-unsafe def diagnoseModule (name : String) : IO ReplayDiagnostic := do
+unsafe def diagnoseModule (name : String) (arts : Lean.NameMap Lean.ImportArtifacts) :
+    IO ReplayDiagnostic := do
   let operation : IO ReplayDiagnostic := do
     let (exported, complete) ← readReplayParts name.toName
-    let (_, state) ← Lean.importModulesCore exported.imports |>.run
+    let (_, state) ← Lean.importModulesCore exported.imports (arts := arts) |>.run
     let env ← Lean.finalizeImport state exported.imports {} 0 false false (isModule := true)
     let check : IO ReplayDiagnostic := do
       let constants ← diagnosticConstants complete env
@@ -550,8 +618,9 @@ unsafe def diagnoseModules (targets : List String) : IO UInt32 := do
     if target.isEmpty || seen.contains target then
       throw <| IO.userError "Diagnostic targets must be unique nonempty names"
     seen := seen.insert target
+  let arts ← sharedRootArtifacts
   for target in targets do
-    let outcome ← diagnoseModule target
+    let outcome ← diagnoseModule target arts
     let fields := [("module", Lean.toJson target)]
     let result := match outcome with
       | .accepted => [("outcome", Lean.toJson "accepted")]

@@ -136,6 +136,8 @@ non-certified module built in a workspace is replayed before its outputs are sha
 Lean proof/publisher source can execute macros, elaborators, instances, `run_cmd` and initializers.
 `leancil-audit`, built before proof elaboration, imports replayed oleans with extensions disabled.
 It executes no proof-source code and places pinned toolchain modules ahead of proof search paths.
+Replay and the audit read each module from the first search-path entry that holds it, so a staged
+contract interface may share its root namespace with the consumer's own modules.
 It requires theorem declarations, structurally compares explicitly required types/values without
 unfolding or instance resolution, and computes axiom closure by walking declaration bodies rather
 than trusting stored summaries. Namespace audit requests must match at least one theorem.
