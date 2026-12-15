@@ -500,10 +500,16 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   flag or element type, a final `readonly.`, a second `readonly.`, a `nop` or an `ldelem` after
   `readonly.`, and `ldelema` after `unaligned.`, and that a call after `readonly.` has no
   decoding and the `readonly.` before it is refused at its own site. Both run in the `evidence` suite.
+- `Tests/ReadOnlyReturns.cs` gives a compiled array-element accessor the `ref readonly` return
+  signature and proves that it returns the element's address and that a caller reading through it
+  returns the element, and that a caller storing through it writes the element as through a plain
+  reference. It rejects `modopt`, other `modreq`, by-value, nested, foreign-scope and
+  flattened-name return modifiers both at the entry and behind its caller. It runs in the `evidence` suite; `Tests/ReturnMetadataBinding.lean`
+  checks the same modifier forms against the metadata row in the `core` suite.
 - `Tests/StaticScalarValues.cs` compares 16 compiled readonly-field loads with the runtime,
   covering integer widths, Boolean/Char, native integers, signed/unsigned enums, helper
   initialization and copies. It rejects missing initialization assumptions, mutable fields,
-  repeated stores, branches and address-taking during initialization. Independent Lean checks
+  `[ThreadStatic]` fields, repeated stores, branches and address-taking during initialization. Independent Lean checks
   reject forged scalar signedness, width and literal evidence. For `SeededHash`, whose seeds come
   from `RandomNumberGenerator`, it verifies `OpaqueSeeds.lean` for every seed, checks the reported
   `opaqueStaticValues`, and rejects a proof that reads a seed without a caller binding, a value
@@ -648,6 +654,7 @@ These tests cover preparation:
 | Supplied aggregate/vector arrays (`AggregateArrays`, `AggregateArrayStorage`) | Typed element addresses, writable and after an inserted `readonly.`, loads/stores, lengths, span conversions and data references cover reference-free structs and integer vectors over existing storage. Kernel fixtures check masks, authority, bounds, lifetime and readonly views; independent evidence mutations reject changed element descriptors and operations and a readonly struct address whose raw prefix is removed. |
 | Closed generic structs (`GenericLayouts`) | Sequential same-assembly reference-free instantiations cover nested layouts, fields, direct instance methods and constructors through checked owner substitution and ordinary aggregate storage. An extracted table of 512 generic rows, each holding the struct before it, compiles. Unsupported reference-bearing, open, non-sequential and interface/reference-constrained generic layouts remain rejected. |
 | Byte-order span transfers (`BinarySpans`) | Compiled wrappers exercise all 64 signed/unsigned 16-, 32-, 64-bit and native integer read/write/try endian overloads, short spans, read/write authority and uninitialized reads. Evidence mutations reject altered widths, endian choices, signedness and try behavior. |
+| Byte span searches (`SpanSearch`) | Compiled wrappers call `IndexOfAnyExcept` on readonly and writable byte spans and on a slice, and compare results with the runtime for found, absent and empty cases, a null span and a short slice. Unreadable bytes and uninitialized bytes, including bytes after the first mismatch, fault. Evidence mutations reject altered owners, names, arities, signatures, type arguments and targets. |
 | No-read view observations (`ViewAccessors`) | Span emptiness, pinnable references, `MemoryMarshal.GetReference` of writable and readonly spans and array data references cover empty/default/readonly views, empty and null arrays and observations without readable bytes or byte authority. Evidence mutations reject mismatched accessors and capabilities. |
 | Closed generic owners (`GenericOwners`) | Static helpers on closed same-assembly generic owners, nested owners and combined owner/method arguments certify through structural substitution; evidence mutations reject incorrect owner and argument bindings. Span indexer, `Length` and `Slice` calls on owners built from method (`!!0`), owner (`!0`) and nested owner (`!1`) parameters execute against caller views; unsubstituted, wrongly instantiated, swapped-member, wrong-owner and misspelled open targets fail instantiation. |
 | Native managed dispatch (`NativeManagedDispatch`, `NativeMethodTables`) | Supplied immutable native tables cover checked byte-offset loads, authenticated native target locals, separate numeric locals and tail dispatch. Fault and certificate controls reject invalid storage, target provenance and signature changes. |
@@ -865,12 +872,14 @@ These fixtures cover constrained and constant calls, all in the `dispatch` suite
   a chain, a body for a base abstract slot, the receiver's own override over all), diamond,
   re-abstraction and incomplete-closure rejection, a forged less specific target, a struct
   implementing another pin's interface and catalog entries outside their pin.
-- `Tests/ConstantCalls.lean` checks that constant and computed flag getters prune only the block
-  their word rules out, and rejects a swapped getter, a forged word, non-constant bodies and a
-  callee certificate claiming a word its body does not compute.
+- `Tests/ConstantCalls.lean` checks that constant and computed flag getters, and a gate taking an
+  argument, prune only the block their word rules out, and rejects a swapped getter, a forged
+  word, a call that leaves its argument, non-constant bodies and a callee certificate claiming a
+  word its body does not compute.
 - `Tests/ConstrainedCalls.cs` proves the pruned `ConstantFlags` and `ComputedFlags` entry points
-  (conjunction, negation, a getter chain, generic type tests and derived-interface bodies) against
-  the runtime, keeps a static-field getter live, rejects live, swapped and untracked flags, forged
+  (conjunction, negation, a getter chain, generic type tests, derived-interface bodies and a gate
+  taking an argument) against the runtime, keeps a static-field getter and an argument-dependent
+  gate live, rejects live, swapped and untracked flags, forged
   caller and callee certificates and a recursive getter pair, and prunes a getter computing false.
 - `Tests/ConstrainedCalls.cs` also proves, against the runtime, compiled most specific bodies
   (`MostSpecificBodies`, the derived generic `SpendRefunding` and derived flag getters in
