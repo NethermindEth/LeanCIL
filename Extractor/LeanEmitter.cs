@@ -127,9 +127,14 @@ internal static class LeanEmitter
             .Concat(m.Body.Instructions.Where(i => i.Operand is GenericInstanceMethod).SelectMany(i => ((GenericInstanceMethod)i.Operand).GenericArguments))
             .Concat(m.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>()
                 .Select(field => field.DeclaringType))
-            // A class field holding an array of structs needs the struct's layout for its element width.
+            // A class field holding a struct or an array of structs needs the struct's layout for its size.
             .Concat(m.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>()
-                .Where(field => field.FieldType is ArrayType).Select(field => field.FieldType)))
+                .Where(field => field.FieldType is ArrayType || ObjectTypes.Candidate(field.DeclaringType) &&
+                    ObjectTypes.StructField(field.FieldType, metadata))
+                .Select(field => field.FieldType))
+            // A constructor lists every field of its class that has storage of its own, each sized by its layout.
+            .Concat(m.IsConstructor && !m.IsStatic && ObjectTypes.Is(m.DeclaringType)
+                ? ObjectTypes.StructFields(m.DeclaringType, metadata).Select(entry => entry.Type) : []))
             .Select(t => t is ByReferenceType r ? r.ElementType : t)
             .Select(t => t is ArrayType array ? array.ElementType : t)
             .Select(t => Spans.Is(t) ? ((GenericInstanceType)t).GenericArguments[0] : t)

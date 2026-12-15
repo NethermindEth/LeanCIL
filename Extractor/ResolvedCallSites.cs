@@ -110,7 +110,7 @@ internal sealed class ResolvedCallSites
                 {
                     Code.Ldftn => $".address {index}",
                     Code.Newobj when ObjectTypes.Candidate(target.DeclaringType) =>
-                        InstanceLink(target, index),
+                        InstanceLink(target, index, layouts),
                     Code.Newobj => $".aggregate {index} {layouts.Size(MethodSpecialization.DeclaringType(target))}",
                     _ => $".direct {index}"
                 };
@@ -120,11 +120,12 @@ internal sealed class ResolvedCallSites
         return entries;
     }
 
-    string InstanceLink(MethodDefinition constructor, int index)
+    string InstanceLink(MethodDefinition constructor, int index, MetadataValidation.LayoutContext layouts)
     {
         if (instanceLinks.TryGetValue(constructor, out var link)) return link;
-        var allocation = ObjectTypes.AllocationOf(constructor);
-        link = $".object {index} {LeanText.ClassList(allocation.Bases)} {allocation.Size}";
+        var allocation = ObjectTypes.AllocationOf(constructor, layouts);
+        var structs = string.Join(", ", allocation.Structs.Select(field => $"({field.Index}, {field.Size})"));
+        link = $".object {index} {LeanText.ClassList(allocation.Bases)} {allocation.Size} [{structs}]";
         instanceLinks.Add(constructor, link);
         return link;
     }

@@ -7,13 +7,16 @@ import CIL.Safety.MemoryBelow
 
 What a successful `allocateObject` leaves behind: one new live allocation of object kind, every
 older allocation, byte and authority unchanged, and the heap budget reduced by the instance's
-size. `CIL/Safety/ExecutionInvariants.lean` classifies the `newobj` step by this effect.
+size. `allocateStructFields` then adds one heap allocation per struct-typed field, which the
+field's slot holds. `CIL/Safety/ExecutionInvariants.lean` classifies the `newobj` step by this
+effect.
 -/
 
 namespace CIL.Safety
 
 /-- Object creation adds one live object allocation with zeroed bytes and authority over them,
-    charges its size to the heap budget, and changes no frame. -/
+    then one zeroed heap allocation per struct-typed field, which the field's slot holds; it
+    charges each size to the heap budget and changes no frame. -/
 inductive ObjectAllocationEffect (memory : Memory) (type : RuntimeType) :
     Reference → Memory → Prop where
   | fresh {size identity allocated}
@@ -22,6 +25,17 @@ inductive ObjectAllocationEffect (memory : Memory) (type : RuntimeType) :
         .ok (identity, allocated)) :
       ObjectAllocationEffect memory type ⟨identity, 0⟩
         { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) }
+  | field {object : Reference} {middle : Memory} {size identity : Nat} {allocated : Memory}
+      {offset : Nat}
+      (created : ObjectAllocationEffect memory type object middle)
+      (affordable : size ≤ middle.heapBudget.getD size)
+      (allocation : allocate middle ⟨.managedHeap, ⟨size, objectAlignment, []⟩, true, [size]⟩ =
+        .ok (identity, allocated)) :
+      ObjectAllocationEffect memory type object
+        (setSlot
+          { arrayMemory allocated identity size with
+            heapBudget := middle.heapBudget.map (· - size) }
+          ⟨object.allocation, offset⟩ (.address ⟨identity, 0⟩))
 
 /-- A successful allocation retains its checked allocation evidence and budget. -/
 theorem allocateObject_effect {memory result : Memory} {type : RuntimeType} {size : Nat}
@@ -36,17 +50,98 @@ theorem allocateObject_effect {memory result : Memory} {type : RuntimeType} {siz
 
 #print axioms allocateObject_effect
 
+/-- One struct field's storage, once the instance's slot at `offset` holds it, extends the
+    instance's effect. -/
+theorem allocateFieldStorage_effect {memory middle after : Memory} {type : RuntimeType}
+    {object storage : Reference} {size : Nat}
+    (created : ObjectAllocationEffect memory type object middle)
+    (allocated : allocateFieldStorage middle size = .ok (storage, after)) (offset : Nat) :
+    ObjectAllocationEffect memory type object
+      (setSlot after ⟨object.allocation, offset⟩ (.address storage)) := by
+  unfold allocateFieldStorage at allocated
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at allocated
+  repeat' first
+    | solve | exact .field created (by omega) (checkedAt_ok (by assumption))
+    | cases allocated
+    | split at allocated
+
+#print axioms allocateFieldStorage_effect
+
+/-- Giving the struct-typed fields of a new instance their own allocations extends its effect. -/
+theorem allocateStructFields_effect {memory middle result : Memory} {type : RuntimeType}
+    {object : Reference} {fields : List (Nat × Nat)}
+    (created : ObjectAllocationEffect memory type object middle)
+    (stored : allocateStructFields object fields middle = .ok result) :
+    ObjectAllocationEffect memory type object result := by
+  induction fields generalizing middle with
+  | nil =>
+    change Except.ok middle = Except.ok result at stored
+    cases stored
+    exact created
+  | cons field rest ih =>
+    obtain ⟨index, size⟩ := field
+    cases allocated : allocateFieldStorage middle size with
+    | error fault => simp [allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+    | ok pair =>
+      obtain ⟨storage, after⟩ := pair
+      simp only [allocateStructFields, allocated, Bind.bind, Except.bind] at stored
+      exact ih (allocateFieldStorage_effect created allocated _) stored
+
+#print axioms allocateStructFields_effect
+
+/-- Allocation keeps every allocation the memory already had. -/
+theorem allocate_keeps {memory result : Memory} {descriptor : Allocation} {identity : AllocationId}
+    (allocation : allocate memory descriptor = .ok (identity, result)) {id : AllocationId}
+    {held : Allocation} (present : memory.allocations id = some held) :
+    result.allocations id = some held := by
+  unfold allocate at allocation
+  split at allocation
+  · cases allocation
+  split at allocation
+  · cases allocation
+  rename_i _ unused
+  cases allocation
+  by_cases same : id = memory.nextIdentity
+  · subst same
+    simp [present] at unused
+  · simp [same, present]
+
+#print axioms allocate_keeps
+
+/-- Storing into a slot of an allocation at or above `watermark` keeps the memory below it. -/
+theorem setSlot_memory_below {watermark : Nat} (memory : Memory) {field : Reference}
+    (above : watermark ≤ field.allocation) (value : ManagedReference) :
+    MemoryBelow watermark memory (setSlot memory field value) := by
+  refine ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, ?_⟩
+  intro id old offset
+  simp only [setSlot, Nat.ne_of_lt (Nat.lt_of_lt_of_le old above), ite_false]
+
+#print axioms setSlot_memory_below
+
 /-- The old allocation table is preserved and the new identity is fresh. -/
 theorem ObjectAllocationEffect.allocations {memory result : Memory} {type : RuntimeType}
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) :
     AllocationExtension memory result := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     have extension := allocate_extends_allocations _ _ _ _ allocation
     exact ⟨extension.next, extension.lookup⟩
+  | field _ _ allocation ih =>
+    have extension := allocate_extends_allocations _ _ _ _ allocation
+    exact ih.trans ⟨extension.next, extension.lookup⟩
 
 #print axioms ObjectAllocationEffect.allocations
+
+/-- The instance object creation returns is the start of its first fresh allocation. -/
+theorem ObjectAllocationEffect.start {memory result : Memory} {type : RuntimeType}
+    {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
+    object = ⟨memory.nextIdentity, 0⟩ := by
+  induction effect with
+  | fresh _ allocation => rw [(allocation_identity_fresh _ _ _ _ allocation).1]
+  | field _ _ _ ih => exact ih
+
+#print axioms ObjectAllocationEffect.start
 
 /-- The one instance object creation adds is of `type`; every other instance was already there
     with the same runtime type. -/
@@ -57,7 +152,7 @@ theorem ObjectAllocationEffect.objects {memory result : Memory} {type : RuntimeT
     (kind : allocation.kind = .object created) :
     created = type ∨
       ∃ earlier, memory.allocations id = some earlier ∧ earlier.kind = .object created := by
-  cases effect with
+  induction effect with
   | fresh _ allocated =>
     unfold allocate at allocated
     split at allocated
@@ -72,6 +167,19 @@ theorem ObjectAllocationEffect.objects {memory result : Memory} {type : RuntimeT
       exact Or.inl rfl
     · simp only [arrayMemory, fresh, ite_false] at present
       exact Or.inr ⟨allocation, present, kind⟩
+  | @field _ middle _ _ _ _ _ _ allocated ih =>
+    unfold allocate at allocated
+    split at allocated
+    · cases allocated
+    split at allocated
+    · cases allocated
+    cases allocated
+    by_cases fresh : id = middle.nextIdentity
+    · simp only [setSlot, arrayMemory, fresh, ite_true, Option.some.injEq] at present
+      subst present
+      cases kind
+    · simp only [setSlot, arrayMemory, fresh, ite_false] at present
+      exact ih present
 
 #print axioms ObjectAllocationEffect.objects
 
@@ -80,7 +188,7 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) (valid : memory.WellFormed) :
     result.WellFormed := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     have ready := allocate_preserves_wellFormed _ _ _ _ valid allocation
     refine {
@@ -93,6 +201,25 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
     · have found := allocation_lookup _ _ _ _ allocation
       exact ⟨_, found, by simp⟩
     · exact ready.views permission member
+  | @field _ middle _ identity allocated _ _ _ allocation ih =>
+    have ready := allocate_preserves_wellFormed _ _ _ _ ih allocation
+    obtain ⟨same, next⟩ := allocation_identity_fresh _ _ _ _ allocation
+    apply setSlot_preserves_wellFormed
+    · refine {
+        allocations := ready.allocations
+        views := ?_
+        slots := ready.slots
+        pools := ready.pools }
+      intro permission member
+      rcases List.mem_cons.mp member with rfl | member
+      · have found := allocation_lookup _ _ _ _ allocation
+        exact ⟨_, found, by simp⟩
+      · exact ready.views permission member
+    · intro reference held
+      cases held
+      show identity < allocated.nextIdentity
+      rw [next, same]
+      exact Nat.lt_succ_self _
 
 #print axioms ObjectAllocationEffect.wellFormed
 
@@ -101,20 +228,30 @@ theorem ObjectAllocationEffect.object_valid {memory result : Memory} {type : Run
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) :
     formObject result (.address object) = .ok (.object (.address object)) := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     have found := allocation_lookup _ _ _ _ allocation
     simp [formObject, liveAllocation, arrayMemory, found, checkedAt, Except.mapError,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
+  | @field object middle _ _ _ _ _ _ allocation ih =>
+    rw [← ih]
+    obtain ⟨held, found⟩ : ∃ held, middle.allocations object.allocation = some held := by
+      cases present : middle.allocations object.allocation with
+      | none =>
+        simp [formObject, liveAllocation, present, checkedAt, Except.mapError, Bind.bind,
+          Except.bind] at ih
+      | some held => exact ⟨held, rfl⟩
+    simp only [formObject, liveAllocation, setSlot, arrayMemory, allocate_keeps allocation found,
+      found]
 
 #print axioms ObjectAllocationEffect.object_valid
 
 /-- Object creation retains every pre-existing byte, authority and allocation descriptor. -/
-theorem ObjectAllocationEffect.below {memory result : Memory} {type : RuntimeType}
+theorem ObjectAllocationEffect.memoryBelow {memory result : Memory} {type : RuntimeType}
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) :
     MemoryBelow memory.nextIdentity memory result := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     have before := allocate_preserves_memory_below _ _ _ _ allocation
     have fresh := (allocation_identity_fresh _ _ _ _ allocation).1
@@ -123,20 +260,40 @@ theorem ObjectAllocationEffect.below {memory result : Memory} {type : RuntimeTyp
       simp only [arrayMemory, fresh, beq_iff_eq, Nat.ne_of_lt old, ite_false]
     · intro identity old offset writing
       simp [arrayMemory, permitted, viewContains, fresh, Ne.symm (Nat.ne_of_lt old)]
+  | @field object middle size identity allocated offset created _ allocation ih =>
+    have before := allocate_preserves_memory_below _ _ _ _ allocation
+    have fresh := (allocation_identity_fresh _ _ _ _ allocation).1
+    have charged : MemoryBelow middle.nextIdentity middle
+        { arrayMemory allocated identity size with
+          heapBudget := middle.heapBudget.map (· - size) } := by
+      refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl⟩
+      · intro other old position
+        simp only [arrayMemory, fresh, beq_iff_eq, Nat.ne_of_lt old, ite_false]
+      · intro other old position writing
+        simp [arrayMemory, permitted, viewContains, fresh, Ne.symm (Nat.ne_of_lt old)]
+    have above : memory.nextIdentity ≤ object.allocation :=
+      Nat.le_of_eq (congrArg Reference.allocation created.start).symm
+    exact ih.trans ((charged.weaken created.allocations.next).trans
+      (setSlot_memory_below (field := ⟨object.allocation, offset⟩) _ above _))
 
-#print axioms ObjectAllocationEffect.below
+#print axioms ObjectAllocationEffect.memoryBelow
 
 /-- Object creation never changes the static field registry. -/
 theorem ObjectAllocationEffect.registry {memory result : Memory} {type : RuntimeType}
     {object : Reference}
     (effect : ObjectAllocationEffect memory type object result) :
     result.staticBindings = memory.staticBindings := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     unfold allocate at allocation
     split at allocation <;> try cases allocation
     split at allocation <;> cases allocation
     rfl
+  | field _ _ allocation ih =>
+    unfold allocate at allocation
+    split at allocation <;> try cases allocation
+    split at allocation <;> cases allocation
+    exact ih
 
 #print axioms ObjectAllocationEffect.registry
 

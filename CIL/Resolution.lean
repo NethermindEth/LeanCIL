@@ -667,6 +667,8 @@ inductive ClassSlot where
   | reference
   /-- A reference to an array of the value type `element`. -/
   | array (element : ArrayElement)
+  /-- A reference to the field's own zeroed allocation of a `size`-byte struct. -/
+  | aggregate (size : Nat)
   deriving DecidableEq, Repr
 
 /-- How `ldfld`, `stfld` and `ldflda` of one field operand reach memory. -/
@@ -676,7 +678,8 @@ inductive FieldShape where
   | value (offset width : Nat) (signed : Bool)
   /-- A nested struct field of a value type: `size` bytes at byte `offset` of the owner. -/
   | aggregate (offset size : Nat)
-  /-- A class instance field at model offset `offset`; its address is never formed. -/
+  /-- A class instance field at model offset `offset`; only a struct-typed one has an address,
+      the start of its own allocation. -/
   | classSlot (offset : Nat) (slot : ClassSlot)
   /-- A field outside the checked layouts and class slots; an access faults with `reason`. -/
   | unsupported (reason : String)
@@ -703,8 +706,8 @@ def classSlotOf (type : Extraction.TypeExpr) : Option ClassSlot :=
     if Extraction.referenceFieldType type then some .reference
     else (Extraction.valueArrayFieldElement type).map .array
 
-/-- The slot of a class instance field typed `type`. A struct array element is an admitted
-    struct that is not byref-like, sized by its checked layout. -/
+/-- The slot of a class instance field typed `type`. A struct, held directly or as an array
+    element, is an admitted struct that is not byref-like, sized by its checked layout. -/
 def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extraction.TypeExpr) :
     Option ClassSlot :=
   match type with
@@ -712,6 +715,12 @@ def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extrac
     let .aggregateArray .. ← Extraction.typeStorage environment.rawLayouts type | none
     let layout ← environment.layouts[index]?
     return .array (.aggregate identity layout.layout.size)
+  | .aggregate identity index => do
+    let metadata ← environment.rawLayouts[index]?
+    if metadata.identity == identity && !metadata.byRefLike then
+      let layout ← environment.layouts[index]?
+      return .aggregate layout.layout.size
+    else none
   | _ => classSlotOf type
 
 /-- The checked layout entry of field `index` of the struct at layout `parent`, with whether a

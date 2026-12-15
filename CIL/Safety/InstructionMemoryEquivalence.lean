@@ -675,6 +675,57 @@ theorem Memory.Equivalent.storeAggregateField {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.storeAggregateField
 
+/-- Locating a struct-typed class field's storage reads only the slot, authority and metadata
+    that equivalent memories share. -/
+theorem Memory.Equivalent.fieldStorage {m n : Memory} (same : m.Equivalent n) (field : Reference)
+    (size : Nat) :
+    CIL.Safety.fieldStorage m field size = CIL.Safety.fieldStorage n field size := by
+  simp only [CIL.Safety.fieldStorage, same.access, same.slots, liveAllocation, same.allocations,
+    same.form]
+#print axioms Memory.Equivalent.fieldStorage
+
+/-- Struct-typed class field loads locate the same storage and read it alike. -/
+theorem Memory.Equivalent.classStructLoad {m n : Memory} (same : m.Equivalent n)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (classStructLoad owner offset size stack m)
+      (classStructLoad owner offset size stack n) := by
+  unfold CIL.Safety.classStructLoad
+  simp only [same.objectFieldAddress, same.fieldStorage]
+  repeat first
+    | exact .error _
+    | exact same.loadAggregateField _ _ _
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.classStructLoad
+
+/-- Struct-typed class field stores locate the same storage and write it alike. -/
+theorem Memory.Equivalent.classStructStore {m n : Memory} (same : m.Equivalent n)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (classStructStore owner offset size stack m)
+      (classStructStore owner offset size stack n) := by
+  unfold CIL.Safety.classStructStore
+  simp only [same.objectFieldAddress, same.fieldStorage]
+  repeat first
+    | exact .error _
+    | exact same.storeAggregateField _ _ _
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.classStructStore
+
+/-- Struct-typed class field addresses locate the same storage in equivalent memories. -/
+theorem Memory.Equivalent.classStructAddress {m n : Memory} (same : m.Equivalent n)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (classStructAddress owner offset size stack m)
+      (classStructAddress owner offset size stack n) := by
+  unfold CIL.Safety.classStructAddress
+  simp only [same.objectFieldAddress, same.fieldStorage]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.classStructAddress
+
 /-- Equivalent memories give the same typed load and equivalent scalar, snapshot and vector stores. -/
 theorem Memory.Equivalent.transferValues {m n : Memory} (same : m.Equivalent n)
     (kind : CIL.TransferKind) (store : Bool) (stack : List Value) :

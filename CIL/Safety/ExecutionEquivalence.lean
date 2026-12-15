@@ -211,6 +211,61 @@ theorem Memory.Equivalent.allocateObject {m n : Memory} (same : m.Equivalent n)
     | split
 #print axioms Memory.Equivalent.allocateObject
 
+/-- Struct field storage allocation charges equal budgets and grants the same fresh zeroed
+    storage. -/
+theorem Memory.Equivalent.allocateFieldStorage {m n : Memory} (same : m.Equivalent n)
+    (size : Nat) :
+    ResultEquivalent MemoryLastEquivalent (allocateFieldStorage m size)
+      (allocateFieldStorage n size) := by
+  unfold CIL.Safety.allocateFieldStorage
+  rw [same.heapBudget]
+  repeat first
+    | exact .error _
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind ((same.allocate _).mapError _)
+       intro left right related
+       obtain ⟨identity, source⟩ := left
+       obtain ⟨otherIdentity, target⟩ := right
+       obtain ⟨rfl, equivalent⟩ := related
+       change source.Equivalent target at equivalent
+       apply ResultEquivalent.ok
+       refine ⟨rfl, ?_⟩
+       have initialized : Memory.Equivalent
+           { source with cells := fun other offset =>
+               if other == identity then ⟨0, true⟩ else source.cells other offset }
+           { target with cells := fun other offset =>
+               if other == identity then ⟨0, true⟩ else target.cells other offset } :=
+         ⟨equivalent.allocations, by simp only [equivalent.cells], equivalent.permissions,
+           equivalent.nextIdentity, equivalent.staticBindings,
+               equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
+               equivalent.pools⟩
+       exact (initialized.prependView _).withHeapBudget _)
+    | unfold checkedAt
+    | split
+#print axioms Memory.Equivalent.allocateFieldStorage
+
+/-- Equivalent memories give the struct-typed fields of an instance equivalent storage. -/
+theorem Memory.Equivalent.allocateStructFields {m n : Memory} (same : m.Equivalent n)
+    (object : Reference) (fields : List (Nat × Nat)) :
+    ResultEquivalent Memory.Equivalent (allocateStructFields object fields m)
+      (allocateStructFields object fields n) := by
+  induction fields generalizing m n with
+  | nil =>
+    simp only [CIL.Safety.allocateStructFields]
+    exact .ok same
+  | cons field rest ih =>
+    obtain ⟨index, size⟩ := field
+    simp only [CIL.Safety.allocateStructFields]
+    apply ResultEquivalent.bind (same.allocateFieldStorage size)
+    intro left right related
+    obtain ⟨storage, memory⟩ := left
+    obtain ⟨otherStorage, otherMemory⟩ := right
+    obtain ⟨rfl, equivalent⟩ := related
+    first
+      | exact ih (equivalent.setSlot _ _)
+      | exact ih _ _ (equivalent.setSlot _ _)
+#print axioms Memory.Equivalent.allocateStructFields
+
 /-- Array length decoding and allocation preserve exact outcomes over equivalent memories. -/
 theorem Memory.Equivalent.newArray {m n : Memory} (same : m.Equivalent n)
     (element : CIL.ArrayElement) (length : CIL.Value) :
@@ -329,10 +384,12 @@ theorem Memory.Equivalent.fieldLoad {m n : Memory} (same : m.Equivalent n) (body
       (fieldLoad body field stack n) := by
   unfold CIL.Safety.fieldLoad
   split
-  · exact same.classFieldLoad _ _ _ _
-  · exact same.loadValueField _ _ _ _
-  · exact same.loadAggregateField _ _ _
-  · exact .error _
+  all_goals first
+    | exact same.classStructLoad _ _ _ _
+    | exact same.classFieldLoad _ _ _ _
+    | exact same.loadValueField _ _ _ _
+    | exact same.loadAggregateField _ _ _
+    | exact .error _
 #print axioms Memory.Equivalent.fieldLoad
 
 /-- Equivalent memories give an instance field store equivalent results. -/
@@ -342,10 +399,12 @@ theorem Memory.Equivalent.fieldStore {m n : Memory} (same : m.Equivalent n) (bod
       (fieldStore body field stack n) := by
   unfold CIL.Safety.fieldStore
   split
-  · exact same.classFieldStore _ _ _ _
-  · exact same.storeValueField _ _ _
-  · exact same.storeAggregateField _ _ _
-  · exact .error _
+  all_goals first
+    | exact same.classStructStore _ _ _ _
+    | exact same.classFieldStore _ _ _ _
+    | exact same.storeValueField _ _ _
+    | exact same.storeAggregateField _ _ _
+    | exact .error _
 #print axioms Memory.Equivalent.fieldStore
 
 /-- Equivalent memories validate the same field displacement and return the same reference. -/
@@ -371,10 +430,10 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
       (fieldReference body field stack n) := by
   unfold CIL.Safety.fieldReference
   split
-  · exact same.structFieldAddress _ _
-  · exact same.structFieldAddress _ _
-  · exact .error _
-  · exact .error _
+  all_goals first
+    | exact same.structFieldAddress _ _
+    | exact same.classStructAddress _ _ _ _
+    | exact .error _
 #print axioms Memory.Equivalent.fieldReference
 
 /-- Equivalent memories give a span constructor run in place equivalent results. -/
@@ -611,7 +670,9 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨object, memory⟩ := left
        obtain ⟨otherObject, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
-       exact .ok (.call equivalent _ _ _))
+       apply ResultEquivalent.bind (equivalent.allocateStructFields _ _)
+       intro left right related
+       exact .ok (.call related _ _ _))
     | (apply ResultEquivalent.bind (same.allocateStack _ _ _)
        intro left right related
        obtain ⟨reference, owner, allocated⟩ := left

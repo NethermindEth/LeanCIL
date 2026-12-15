@@ -101,10 +101,13 @@ theorem ArrayAllocationEffect.stackLimit {memory result : Memory} {view : ArrayV
 theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : RuntimeType}
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.stackLimit = memory.stackLimit := by
-  cases effect with
+  induction effect with
   | fresh _ allocation =>
     have kept := allocate_stackLimit allocation
     exact kept
+  | field _ _ allocation ih =>
+    have kept := allocate_stackLimit allocation
+    exact kept.trans ih
 
 /-- An array pool rent or release leaves the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :
