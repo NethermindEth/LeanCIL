@@ -98,11 +98,12 @@ string Package(string name, params string[] modules)
     return directory;
 }
 var producer = Package("Producer", "PublishedAccelerators");
-var consumer = Package("Consumer", "CallerProof");
+var consumer = Package("Consumer", "CallerProof", "SpanCallerProof");
 var midPackage = Package("MidPackage", "MidPublished", "CallerProof");
 var contractSource = Path.Combine(producer, "PublishedAccelerators.lean");
 File.Copy(At("Tests/ContractImports/ImportFixture.lean"), contractSource);
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(consumer, "CallerProof.lean"));
+File.Copy(At("Tests/ContractImports/SpanCallerProof.lean"), Path.Combine(consumer, "SpanCallerProof.lean"));
 File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(midPackage, "CallerProof.lean"));
 File.WriteAllText(Path.Combine(midPackage, "MidPublished.lean"), "import PublishedAccelerators\n");
 
@@ -403,6 +404,13 @@ foreach (var entry in new[] { "CopyEntry", "CopyGenericEntry" })
     Run([.. cli, "extract", appDll, $"AssumedFixture.Application::{entry}({byteSpans})", spanCaller,
         .. Import(spanSidecar, dll, spanContract["interfaceDigest"]!.GetValue<string>())]);
     Run([.. cli, "check", spanCaller]);
+    var verifiedSpan = Execute([.. cli, "verify", spanCaller, "--proof",
+        Path.Combine(consumer, "SpanCallerProof.lean"), "--proof-root", consumer]);
+    var assumption = entry[..^"Entry".Length] + " copies its source span to its target span.";
+    if (verifiedSpan.Code != 0 ||
+        !verifiedSpan.Output.Contains("Verified assuming unproved contracts", StringComparison.Ordinal) ||
+        !verifiedSpan.Output.Contains(assumption, StringComparison.Ordinal))
+        throw new InvalidOperationException($"{entry} did not verify with its assumed copy: {verifiedSpan.Output}");
 }
 Console.WriteLine("PASS assumed exports over spans, one generic over the element, publish span parameters and " +
-    "their callers bind the imports");
+    "their callers verify against the assumed copy");
