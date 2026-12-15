@@ -109,7 +109,7 @@ internal static class NativeOperands
                     { ElementType.FullName: "System.Span`1" or "System.ReadOnlySpan`1" })
                 return Kind.Reference;
         }
-        return Type(result);
+        return Type(MethodReturns.Runtime(result));
     }
 
     static StackType PrimitiveType(TypeReference type) => type is ByReferenceType or PointerType
@@ -284,7 +284,7 @@ internal static class NativeOperands
                 if (ArgumentGuards.IsNullGuard(callee) && arguments[1].Kind is not (Kind.Object or Kind.NullObject))
                     throw new InvalidDataException(
                         $"Unsupported ThrowIfNull argument that is not a class instance: {method.FullName}");
-                if (code == Code.Newobj || InitAccessors.Return(callee.ReturnType).MetadataType != MetadataType.Void)
+                if (code == Code.Newobj || MethodReturns.Runtime(callee.ReturnType).MetadataType != MetadataType.Void)
                     stack.Add(boundConstructors?.Contains(instruction) == true ? Kind.Object :
                         code == Code.Newobj ? Type(callee.DeclaringType) : CallType(callee, profile));
             }
@@ -300,7 +300,7 @@ internal static class NativeOperands
                 stack.Clear();
             else if (code == Code.Ret)
             {
-                var returned = InitAccessors.Return(method.ReturnType);
+                var returned = MethodReturns.Runtime(method.ReturnType);
                 var actual = returned.MetadataType != MetadataType.Void ? Pop() : Kind.Other;
                 if (MethodSpecialization.Source(method) is not null &&
                     (stack.Count != 0 || (returned.MetadataType != MetadataType.Void && actual != Type(returned))))

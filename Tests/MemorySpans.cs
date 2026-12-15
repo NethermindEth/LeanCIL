@@ -32,7 +32,7 @@ foreach (var mutation in new[] { "scope", "version" })
             modifier.ModifierType.Scope is not AssemblyNameReference originalScope)
             throw new InvalidOperationException("Missing readonly span modifier fixture");
         var forgedScope = new AssemblyNameReference(mutation == "scope" ? "Forged.Runtime" : originalScope.Name,
-            mutation == "version" ? new Version(9, 0, 0, 0) : originalScope.Version)
+            mutation == "version" ? new Version(12, 0, 0, 0) : originalScope.Version)
         {
             PublicKeyToken = originalScope.PublicKeyToken,
             Culture = originalScope.Culture

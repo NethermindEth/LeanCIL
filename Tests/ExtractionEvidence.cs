@@ -31,6 +31,7 @@ RunFixturesConcurrently([("Tests/PreparedLeanFixturesTests.cs", "PreparedLeanFix
     ("Tests/PrimitiveArrays.cs", "Supplied primitive arrays"),
     ("Tests/ArrayElementReferences.cs", "Array element references"),
     ("Tests/ReadOnlyArrayReferences.cs", "Readonly array references"),
+    ("Tests/ReadOnlyReturns.cs", "Readonly returns"),
     ("Tests/SpanHomeReads.cs", "Span locals read through their addresses"),
     ("Tests/ReadOnlyMemories.cs", "Byte memories agree with the CLR"),
     ("Tests/ExternalIdentityEncoding.cs", "UTF-8 metadata identity certificates"),
