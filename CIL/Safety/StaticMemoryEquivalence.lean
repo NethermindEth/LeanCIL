@@ -74,7 +74,7 @@ theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
        obtain ⟨memory, reference⟩ := left
        obtain ⟨otherMemory, otherReference⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
-       simp only [checkedAt, equivalent.read]
+       simp only [checkedAt, equivalent.read, equivalent.loadArraySlot]
        repeat first
          | exact .ok ⟨equivalent, rfl⟩
          | exact .error _

@@ -52,7 +52,7 @@ theorem Memory.Renamed.staticInstructionResult {mapping : AllocationRenaming}
 /-- `ldsfld` allocates nothing, so it keeps the allocation map and renames its value with it. -/
 theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target)
+    (related : Memory.Renamed mapping scopes source target) (sourceFormed : source.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (body : CIL.Method) (pc : Nat) :
@@ -89,6 +89,14 @@ theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
     obtain ⟨memories, rfl⟩ := paired
     obtain ⟨rfl, rfl, _⟩ := cached_static_reference_checked _ _ _ _ _ _ cached sourceLoaded
     dsimp only
+    cases arrayed : descriptor.array with
+    | some element =>
+      apply (memories.loadArraySlot sourceFormed sourceReference bound element).bind
+      intro loaded other same
+      subst same
+      exact .ok ⟨memories, rfl⟩
+    | none =>
+    simp only
     rw [memories.read sourceReference bound]
     apply ((ResultEquivalent.eq_refl _).checkedAt (.address sourceReference) _).bind
     intro loaded other same

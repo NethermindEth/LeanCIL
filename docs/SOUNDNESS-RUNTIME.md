@@ -336,7 +336,11 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 `StaticValuesValid` checks literal bytes or executes the recorded initializer once per field
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
-caller's binding.
+caller's binding. An opaque array descriptor names the element of its field's primitive array type
+and spans one class slot. Its binding is still live immutable static storage, so the registry
+invariants are unchanged. A load reads the slot's reference through the array-field load, so a
+proof holds for every array the caller binds, including one that aliases another binding.
+
 
 A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
 new thread and is not set by the static constructor, so the constructor's value says nothing about
