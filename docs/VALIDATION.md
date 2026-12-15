@@ -62,6 +62,7 @@ on manual dispatch in `.github/workflows/self-admission.yml` across six parallel
 | Referenced assemblies and pins | `assemblies`, `evidence`, `dispatch`, `exportstyped` |
 | Class-instance proofs over linked objects | `pool`, `evidence` |
 | ArrayPool runtime calls and rental cleanup | `arraypool`, `evidence` |
+| `List<T>` runtime models and the collection table | `evidence` |
 | Loop contracts, runtime comparisons and control-flow validation | `loops` |
 | Generated proof outlines | `outlines`, `outlines-components` |
 | Shared stepping, return and contract tactics | `loops`, `outlines`, `outlines-components`, examples, and `Tests.Automation`, `Tests.StoreFacts`, `Tests.MethodContract`, `Tests.CodeAt`; compare [proof cost](#proof-cost) with the base |

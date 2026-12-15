@@ -24,6 +24,7 @@ theorem caller_formed : caller.WellFormed where
     · cases found
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   views view member := by
     simp only [caller, List.mem_singleton] at member
     subst view

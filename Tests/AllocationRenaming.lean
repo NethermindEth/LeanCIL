@@ -46,6 +46,7 @@ theorem caller_formed : caller.WellFormed := by
     exact ⟨_, rfl, by decide⟩
   case slots => exact fun _ _ _ held => nomatch held
   case pools => exact fun _ member => nomatch member
+  case collections => exact fun _ _ held => nomatch held
 #print axioms caller_formed
 
 /-- The caller binds no string literals. -/

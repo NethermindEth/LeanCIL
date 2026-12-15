@@ -62,6 +62,7 @@ theorem memoryOfAllocations_wellFormed (allocations : List Allocation) (views : 
       simp only [atId, decide_eq_true_eq] at checked
       exact ⟨allocation, by simp [memoryOfAllocations, atId], checked⟩
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
 
 /-- Decidable check that every input view is readable and every output view is writable at
     alignment `1` in `memory`. -/
@@ -505,6 +506,7 @@ theorem fixtureMemory_wellFormed (width : Nat) (buffers : List (List (BitVec 8))
     exact ⟨⟨.callerStack, ⟨width, 1, []⟩, true, [width]⟩,
       by simp [fixtureMemory, inBounds], by simp⟩
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
 
 /-- Any slice inside one of `buffers` has both read and write access at alignment `1`. -/
 theorem fixtureMemory_access (width : Nat) (buffers : List (List (BitVec 8)))

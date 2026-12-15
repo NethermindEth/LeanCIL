@@ -5,6 +5,7 @@ import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
 import CIL.Safety.ArrayPool
+import CIL.Safety.Collections
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -477,6 +478,9 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .spanInPlace constructor => spanInPlaceCall constructor pc frame stack memory
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
+    return .next (pc + 1) values frame memory
+  | .list operation owner element => do
+    let (memory, values) ← listInstruction operation owner element stack memory
     return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
