@@ -154,7 +154,7 @@ foreach (var mutation in new[] { "arity", "parameter", "return", "instance", "sc
             case "return": call.ReturnType = call.ElementMethod.GenericParameters[0]; break;
             case "instance": call.ElementMethod.HasThis = true; break;
             case "scope": call.DeclaringType.Scope = module; break;
-            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)call.DeclaringType.Scope).Version = new Version(12, 0, 0, 0); break;
             case "token": ((AssemblyNameReference)call.DeclaringType.Scope).PublicKeyToken = new byte[8]; break;
             case "vector-scope": ((GenericInstanceType)call.GenericArguments[1]).ElementType.Scope = module; break;
             case "vector-element":

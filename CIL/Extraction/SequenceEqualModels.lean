@@ -10,9 +10,6 @@ compare by value, not by bits.
 
 namespace CIL.Extraction
 
-/-- The overload belongs to a nongeneric type in System.Memory. -/
-private def owner : TypeExpr := .atom spanMemoryScope "System.MemoryExtensions" .classType
-
 /-- Both operands are read-only spans. C# 14 converts a writable receiver to a read-only span
     before the call, so the writable-receiver overload is not bound. -/
 private def signature (element : TypeExpr) : OpenSignature :=
@@ -20,9 +17,8 @@ private def signature (element : TypeExpr) : OpenSignature :=
 
 /-- The external identity retains the method type variable from the original MemberRef. -/
 private def operand : ModelOperand :=
-  .external (fun _ => signature (.parameter 0)) "SequenceEqual" fun _ =>
-    some s!"{spanMemoryScope}::System.Boolean System.MemoryExtensions::SequenceEqual\
-      (System.ReadOnlySpan`1<!!0>,System.ReadOnlySpan`1<!!0>)"
+  memoryExtensionsOperand "SequenceEqual" signature s!"{spanMemoryScope}::System.Boolean \
+    System.MemoryExtensions::SequenceEqual(System.ReadOnlySpan`1<!!0>,System.ReadOnlySpan`1<!!0>)"
 
 /-- The integer element types whose equality is the equality of their bytes. -/
 private def bitwiseEquatable : PrimitiveType → Bool
@@ -39,14 +35,13 @@ private def operation (method : MethodRef) : Option MemoryOp := do
 private def overload : ModelOverload :=
   { operand
     accepts := fun method => match method.methodArguments with
-      | [element] => !method.hasThis && method.genericArity == 1 && method.owner == owner &&
-          method.name == name!"SequenceEqual" && method.signature 0x10 == signature element
+      | [element] => method.memoryExtension name!"SequenceEqual" (signature element)
       | _ => false
     resolve := fun _ method => RuntimeModel.memory <$> operation method }
 
 /-- The reserved member admits the overload over two read-only spans. -/
 def sequenceEqualEntries : List ModelEntry :=
-  [{ opcode := .call, owner, name := name!"SequenceEqual", ownsName := true,
+  [{ opcode := .call, owner := memoryExtensions, name := name!"SequenceEqual", ownsName := true,
      overloads := [overload] }]
 
 /-- Each selected overload executes a checked memory operation. -/

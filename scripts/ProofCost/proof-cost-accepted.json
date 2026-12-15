@@ -54,5 +54,13 @@
     "from": 624061,
     "to": 676136,
     "reason": "A struct field shape now checks that the held type holds no span field, so a span holder never moves as a value."
+  },
+  {
+    "group": "Tests.ConstantCalls",
+    "name": "Tests.ConstantCalls.evidenceConstants_exact",
+    "measure": "heartbeats",
+    "from": 346164,
+    "to": 406349,
+    "reason": "The constant table gains the argument-taking gate and one more index; every program method plus one past it must be decided."
   }
 ]

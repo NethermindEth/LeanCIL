@@ -683,6 +683,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
   · exact binaryEntries_yields memory_stepRenamed entry member
   · exact bitEntries_yields intrinsic_stepRenamed entry member
+  · exact truncatingEntries_yields intrinsic_stepRenamed entry member
   · exact unsafeEntries_yields constant_stepRenamed referenceCompare_stepRenamed
       skipInit_stepRenamed entry member
   · exact platformEntries_yields feature_stepRenamed constant_stepRenamed entry member
@@ -701,6 +702,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
     exact staticSpanEntry_yields memory_stepRenamed
   · exact spanBulkEntries_yields memory_stepRenamed entry member
   · exact sequenceEqualEntries_yields memory_stepRenamed entry member
+  · exact spanSearchEntries_yields memory_stepRenamed entry member
   · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
 
 #print axioms runtimeModel_stepRenamed

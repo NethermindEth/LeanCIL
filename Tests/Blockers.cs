@@ -296,9 +296,6 @@ string[] Reached(JsonElement blocker, string[]? names = null) => blocker.GetProp
 string Id(JsonElement blocker) => blocker.GetProperty("id").GetString()!;
 Require(blockers.Select(b => b.GetProperty("construct").GetString()).Order(StringComparer.Ordinal)
     .SequenceEqual([
-        "Custom modifiers are unsupported in method returns, except " +
-            "modreq(System.Runtime.CompilerServices.IsExternalInit) directly on System.Void: " +
-            "System.Int32& modreq(System.Runtime.InteropServices.InAttribute)",
         "Rejected external call: System.Int32 System.Environment::get_ProcessorCount()",
         "Rejected external call: System.Int32 System.Environment::get_TickCount()",
         "Rejected external call: System.Int32 System.GC::GetGeneration(System.Object)",
@@ -381,13 +378,13 @@ Require(Constructs(12).Order(StringComparer.Ordinal).SequenceEqual(
 // A non-virtual method of an admitted class is blocked only by its body.
 Require(Constructs(11).SequenceEqual(["Unsupported instruction: newarr System.Decimal"]),
     "Class receiver was blocked or hid the body's blockers: " + string.Join("; ", Constructs(11)));
-// A resolved entry of rejected shape is blocked, not unchecked, and its definition is still analysed.
-// One condition is one blocker: the shape names the modifier, and the walk names the open generic owner.
-Require(Constructs(16).Single(c => c.Contains("InAttribute")).StartsWith("Custom modifiers are unsupported",
-        StringComparison.Ordinal) &&
-    Constructs(16).Contains("Unsupported instruction: newarr System.Decimal") &&
+// A `ref readonly` return is an admitted shape, so only the entry's body blocks it.
+Require(Constructs(16).Order(StringComparer.Ordinal).SequenceEqual([
+        "Unsupported instruction: newarr System.Decimal",
+        "Unsupported static field load: System.Int32 Views::value",
+        "Unsupported static field store: stsfld System.Int32 Views::value"]) &&
     entries[16].GetProperty("method").GetString()!.EndsWith("Views::Peek(System.Int32)", StringComparison.Ordinal),
-    "Modified return not analysed past its modifier: " + string.Join("; ", Constructs(16)));
+    "Readonly return blocked by more than its body: " + string.Join("; ", Constructs(16)));
 Require(Constructs(14).Contains("Unsupported method metadata: member of an open generic type") &&
     !Constructs(14).Contains("Contract method requires an exact closed generic instantiation.") &&
     Constructs(14).Contains("Unsupported instruction: newarr System.Decimal"),

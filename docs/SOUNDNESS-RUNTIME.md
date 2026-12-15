@@ -140,6 +140,13 @@ operation uses the closed element width for copies, fills and clears under every
 Both `Array.Fill<T>` overloads bind the method parameter in the open declaration and require
 a primitive or enum element. The range overload also requires two int32 bounds.
 
+The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads
+over `ReadOnlySpan<T>` and `Span<T>`, closed over `byte`, to their exact System.Memory targets.
+`.spanIndexOfAnyExcept` reads the span's whole extent through `SpanView.bytes`, with read
+authority and initialization required for every byte, and pushes the index the .NET method
+(`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
+faults on some spans the runtime searches successfully, but never returns a different index.
+
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
 the method parameters. The closed reference fixes their types. `transferKind?` reads the
@@ -239,6 +246,12 @@ signature string keeps it. The extractor admits the modifier only directly on `S
 naming `System.Runtime.CompilerServices.IsExternalInit` from any assembly, as C# does; and the
 same twin rejection covers a method equal to the accessor once the modifier is erased.
 
+A `ref readonly` return carries the `in` parameter's modifier on a closed reference. The CLR does
+not enforce it, so Lean records the plain reference return, from the method row and at each call
+site, and the signature string keeps it. A store through the returned reference is legal IL with
+ordinary by-reference semantics, and the model runs it as the write the CLR performs; a proof that
+memory is unchanged comes from the semantics, not from the modifier.
+
 The model of `Unsafe.As` forms a reference and preserves its address between field or vector
 storage. A span, array or class reference is not the address of bytes the other type can name,
 so an `As` site naming one decodes to the call hole.
@@ -324,6 +337,10 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
 caller's binding.
+
+A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
+new thread and is not set by the static constructor, so the constructor's value says nothing about
+it.
 Profile-dependent initialization must match deployment. Reflection and other unmodeled writers are
 excluded. Reports expose these assumptions; they do not establish that initialization occurred.
 
@@ -802,6 +819,15 @@ Correspondence to these primitive methods and the selected .NET BitOperations an
 overloads remains a runtime assumption backed by exact signature checks and boundary/runtime
 comparisons.
 See [SIMD](SIMD.md) and [OPCODES](OPCODES.md).
+
+`T.CreateTruncating<S>(S)` between the primitive integer types, native integers at 64 bits, is
+modelled from the pinned .NET 11 sources, such as
+[Int64.cs](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Int64.cs):
+the value itself when `S` is `T`, and otherwise the unchecked cast performed by the target's
+`TryConvertFromTruncating` or the source's `TryConvertToTruncating`. The model reads the source
+at its width and signedness and keeps that integer modulo `2^n` for the target's width `n`.
+Correspondence remains an assumption backed by exact signature checks and runtime comparisons of
+every pair.
 
 The runtime table owns the static `System.Math.DivRem` and `System.Math.BigMul` call entries.
 Each overload binds the raw MemberRef declaration to the selected closed signature and external
