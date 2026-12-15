@@ -94,6 +94,9 @@ internal static class LeanEmitter
         {
             var value = StaticValues.Resolve((FieldReference)i.Operand, method.Module, profile.Architecture);
             if (value.Opaque) return OpaqueSite(pc, reference, value);
+            if (value.ArrayElement is { } element)
+                return new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
+                    new StaticArrayValue(element, value.ArrayInitializer!));
             int? initializer = value.Initializer is null
                 ? null : methodIndices.GetValueOrDefault(value.Initializer, -1);
             if (initializer < 0)

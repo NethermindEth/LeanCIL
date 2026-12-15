@@ -338,6 +338,30 @@ without circular access to the values being justified. For an opaque scalar, it 
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
 caller's binding.
 
+A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
+when its static constructor stores a new array of constant length, zeroed, filled only from field
+data by `RuntimeHelpers.InitializeArray` or filled by constant element stores, and does not
+otherwise load the field. The descriptor carries every element's bytes and the constructor's
+allocation and element-store instructions, with the field data `InitializeArray` copies.
+`StaticValuesValid` checks the element type against the field type, reruns those instructions in
+the interpreter from empty memory, and requires the array they return to hold exactly the bytes,
+or the field data to be the array's size and equal the bytes. Recognizing that slice of the
+constructor is trusted, as recognizing a scalar's initializer is, and the field data is the PE
+image's, as for other RVA fields. A load pushes a view of the field's immutable storage, so an
+element store through it faults rather than being modelled.
+
+The runtime array is a heap object, so `readonly` protects only the reference. The extractor
+checks, and Lean does not, that its elements stay those the constructor stored: the field must be
+private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
+reaches it; the module declares no `[UnsafeAccessor]` method, which could reach it without a
+field instruction; no method of the module takes its address; and outside the static constructor
+every load reaches, in straight-line code, the array operand of `ldlen` or `ldelem` or the array
+parameter of a `ReadOnlySpan<T>` conversion or constructor, so no method of the module stores an
+element or lets the array escape. This covers other
+types' static constructors that run during initialization. Writes through a read-only span by
+`MemoryMarshal` or `Unsafe`, like reflection, are unmodeled writers the assumption above
+excludes.
+
 A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
 new thread and is not set by the static constructor, so the constructor's value says nothing about
 it.
