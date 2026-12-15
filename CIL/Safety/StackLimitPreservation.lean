@@ -75,12 +75,14 @@ theorem leaveFrame_stackLimit (frame : Frame) (m : Memory) :
 /-- An ordinary instruction's memory effect leaves the stack limit unchanged. -/
 theorem InstructionEffect.stackLimit {m result : Memory} (effect : InstructionEffect m result) :
     result.stackLimit = m.stackLimit := by
-  cases effect with
+  induction effect with
   | unchanged => rfl
   | write h => exact write_stackLimit h
   | snapshot h => exact writeSnapshot_stackLimit h
   | slot h => exact storeSlot_stackLimit h
   | arraySlot h => exact storeArraySlot_stackLimit h
+  | spanSlot _ => first | rfl | simp [setSlot]
+  | trans _ _ firstKept secondKept => exact secondKept.trans firstKept
 
 /-- A static-memory instruction's effect leaves the stack limit unchanged. -/
 theorem StaticInstructionEffect.stackLimit {body : CIL.Method} {m result : Memory}
