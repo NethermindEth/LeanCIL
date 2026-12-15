@@ -102,6 +102,10 @@ suite checks this by narrowing `chooseContract` to empty memory.
 - `StaticValues` loads `Word256.Zero`, `One` and `MinValue`, fixed by implicit conversions in the
   static constructor, proves their limbs and stores them through an out parameter; `MaxValue`,
   writes and stores outside the static constructor are rejected.
+- `StaticArrays` reads elements and lengths of private `static readonly` `byte[]`, `ulong[]`,
+  `short[]` and `int[]` tables filled from field data, constant stores or zeros; its
+  `[ThreadStatic]` fields and its `string`, struct, multidimensional and generic-type array fields
+  are rejected.
 - `SeededHash` mixes a value with two `static readonly ulong` seeds drawn from
   `RandomNumberGenerator`; `OpaqueSeeds.lean` proves the hash for every seed pair and that a fixed
   seed is not the contract.

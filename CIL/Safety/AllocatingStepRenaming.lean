@@ -199,20 +199,31 @@ theorem staticAddress_metadata {sourceBody targetBody : CIL.Method}
   rw [metadata.staticSites]
 #print axioms staticAddress_metadata
 
-/-- A checked `ldsfld` step keeps the allocation map. -/
+/-- A checked `ldsfld` step extends the map only when an array field's storage is allocated. -/
 theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceBody targetBody : CIL.Method) (metadata : StepMetadata sourceBody targetBody)
-    (field : CIL.Extraction.FieldRef) (pc : Nat) (arguments stack : List Value) :
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
-      (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)
-      (step targetBody (.ldsfld field) pc (arguments.map mapping.value) targetFrame
-        (stack.map (indices.value mapping)) target) := by
-  show ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+    (field : CIL.Extraction.FieldRef) (pc : Nat) (arguments stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow
+      (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)) :
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later (FrameAction.Renamed indices later scopes)
+        (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)
+        (step targetBody (.ldsfld field) pc (arguments.map mapping.value) targetFrame
+          (stack.map (indices.value mapping)) target) := by
+  change SuccessOrThrow (do
+      let (memory, value) ← staticLoad sourceBody pc source
+      return FrameAction.next (pc + 1) (value :: stack) sourceFrame memory) at observable
+  obtain ⟨later, extension, operations⟩ := related.staticLoadResult sourceFormed targetFormed
+    staticBounds sourceBody pc observable.bind_left
+  refine ⟨later, extension, ?_⟩
+  show ResultRenamed later (FrameAction.Renamed indices later scopes)
     (do
       let (memory, value) ← staticLoad sourceBody pc source
       return FrameAction.next (pc + 1) (value :: stack) sourceFrame memory)
@@ -221,14 +232,15 @@ theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : Allocatio
       return FrameAction.next (pc + 1) (value :: stack.map (indices.value mapping)) targetFrame
         memory)
   rw [staticLoad_metadata metadata]
-  apply (related.staticLoadResult staticBounds sourceBody pc).bindWithSuccess
+  apply operations.bindWithSuccess
   intro first second loaded result
   rcases first with ⟨sourceAfter, value⟩
   rcases second with ⟨targetAfter, targetValue⟩
   rcases result with ⟨memories, rfl⟩
   dsimp only
-  rw [indices.push_of_not_home mapping stack (staticLoad_not_spanHome loaded)]
-  exact .ok (.next memories frames)
+  rw [← indices.values_extends extension stack bounds,
+    indices.push_of_not_home later stack (staticLoad_not_spanHome loaded)]
+  exact .ok (.next memories (frames.extend extension (fun _ _ scope => scope)))
 #print axioms Memory.Renamed.stepLdsfld
 
 /-- A checked `ldsflda` or field `ldtoken` step extends the map only when the field's storage

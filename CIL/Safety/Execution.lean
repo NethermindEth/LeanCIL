@@ -485,6 +485,11 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
     return .next (pc + 1) values frame memory
+  | .stackProbe => match memory.pools.stackProbes with
+    | sufficient :: remaining =>
+      .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
+        (probedMemory memory remaining))
+    | [] => .error (.unsupported "Stack probe answer is not supplied")
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
     checking the operands the model observes; without one it faults with `unlinkedCall`. -/

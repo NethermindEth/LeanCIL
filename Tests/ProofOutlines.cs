@@ -37,7 +37,7 @@ if (group is not (null or "core" or "control" or "objects" or "buffers") || grou
 var catalog = new (string Name, string Selector, string Group)[]
 {
     ("Countdown", "Loops::Countdown(uint)", "control"),
-    ("WordByte", "Nethermind.LeanCIL.StaticValues/<>c__DisplayClass11_0::<Bytes>b__0(System.Int32)", "control"),
+    ("WordByte", "Nethermind.LeanCIL.StaticValues/<>c__DisplayClass24_0::<Bytes>b__0(System.Int32)", "control"),
     ("FillWords", "Loops::FillWords(ulong&,ulong,int)", "control"),
     ("CountUntil", "Loops::CountUntil(uint,uint)", "control"),
     ("CountCalls", "Loops::CountCalls(uint)", "control"),

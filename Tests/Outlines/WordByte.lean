@@ -40,7 +40,7 @@ def Precondition (_ : Reference) (_ : W32) (_ : Memory) : Prop := True
     the byte the static value's little-endian layout stores at offset `index`. -/
 def Postcondition (receiver : Reference) (index : W32) (initial _ : Memory) (result : W32)
     : Prop :=
-  ∀ word, «<>c__DisplayClass11_0».word.of initial receiver = .address word →
+  ∀ word, «<>c__DisplayClass24_0».word.of initial receiver = .address word →
     result = ((Word.Bits.of initial word >>> (8 * (index.toNat % 8))).setWidth 8).setWidth 32
 
 /-- The caller memory the method may write: the fields it stores of its object arguments. -/
@@ -51,8 +51,8 @@ theorem correctness (receiver : Reference) (index : W32) (receiverWordTarget : R
     : Ensures Extracted.program 0
     (fun args initial => args = [.object (.address receiver), .scalar (.i32 index)] ∧
       initial.WellFormed ∧ LiveObject initial receiver ∧
-      «<>c__DisplayClass11_0».word.Readable initial receiver ∧
-      «<>c__DisplayClass11_0».word.of initial receiver = .address receiverWordTarget ∧
+      «<>c__DisplayClass24_0».word.Readable initial receiver ∧
+      «<>c__DisplayClass24_0».word.of initial receiver = .address receiverWordTarget ∧
       LiveObject initial receiverWordTarget ∧ Word.Bits.Readable initial receiverWordTarget ∧
       Precondition receiver index initial)
     (fun _ initial final results => ∃ result : W32, results = [.scalar (.i32 result)] ∧

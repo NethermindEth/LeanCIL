@@ -6594,8 +6594,8 @@ private partial def proveListLength (listExpr : Expr) : MetaM (Option (Nat × Ex
       if let some val ← reduceProj? e then return ← unwrapHead val (fuel - 1)
     if let some #[arg] := argumentsOf? e ``CIL.StaticDescriptor.bytes 1 then
       let inner ← unwrapHead arg (fuel - 1)
-      if let some #[_, _, bytesArg, _, _, _, _] :=
-          argumentsOf? inner ``CIL.StaticDescriptor.mk 7 then
+      if let some #[_, _, bytesArg, _, _, _, _, _, _] :=
+          argumentsOf? inner ``CIL.StaticDescriptor.mk 9 then
         return ← unwrapHead bytesArg (fuel - 1)
       if let some val ← reduceProj? (mkApp (mkConst ``CIL.StaticDescriptor.bytes) inner) then
         return ← unwrapHead val (fuel - 1)
@@ -6832,7 +6832,8 @@ private def cilPrepareStaticAddress (program methodIdx pcExpr instruction memory
       for _ in [:4] do
         if d.isAppOf ``CIL.StaticDescriptor.mk then break
         if let some u ← unfoldDefinition? d then d := u.consumeMData else break
-      if let some #[_, _, bExpr, _, _, _, _] := argumentsOf? d ``CIL.StaticDescriptor.mk 7 then
+      if let some #[_, _, bExpr, _, _, _, _, _, _] :=
+          argumentsOf? d ``CIL.StaticDescriptor.mk 9 then
         pure (some bExpr)
       else pure none
     if isConcrete && env.contains `CIL.Safety.StaticBindingValid.read_of_length then

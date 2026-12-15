@@ -188,6 +188,8 @@ deriving instance ToExpr for TokenOperand
 deriving instance ToExpr for Instruction
 deriving instance ToExpr for SpanField
 deriving instance ToExpr for LocalKind
+deriving instance ToExpr for StaticArrayStep
+deriving instance ToExpr for StaticArrayInitializer
 deriving instance ToExpr for StaticDescriptor
 deriving instance ToExpr for DeclaredSignature
 deriving instance ToExpr for Link

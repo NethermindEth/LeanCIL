@@ -6,7 +6,8 @@ import CIL.Instructions
 A runtime model is the meaning the checked interpreter gives a call to a runtime library method
 whose body is not extracted: an intrinsic, a checked memory helper, a hardware feature test, a
 constant, a reference comparison or subtraction, an unaligned typed transfer, `Unsafe.SkipInit`,
-the `System.Object` constructor or a span constructor run in place on a span local.
+the `System.Object` constructor, a span constructor run in place on a span local, an array-pool
+operation or a stack probe answered by the caller.
 `CIL.Safety.runModel` executes a model, and `MemoryOp.callReached` names the memory operations
 no opcode emits.
 -/
@@ -58,12 +59,15 @@ inductive RuntimeModel where
   | spanInPlace (constructor : SpanConstructor)
   /-- An exact shared-array-pool operation on a supported reference-free element type. -/
   | arrayPool (operation : ArrayPoolOperation) (element : ArrayElement)
+  /-- `RuntimeHelpers.TryEnsureSufficientExecutionStack`: the next answer the caller supplies,
+      since the model has no stack depth to decide it. -/
+  | stackProbe
   deriving DecidableEq, Repr
 
 /-- Operands a model observes; the checked interpreter rejects the call when any of them has
     unspecified bits. Intrinsics count none, since they decide themselves which bits they read. -/
 def RuntimeModel.observerCount : RuntimeModel → Nat
-  | .intrinsic .. | .feature _ | .constant _ | .objectConstructor => 0
+  | .intrinsic .. | .feature _ | .constant _ | .objectConstructor | .stackProbe => 0
   | .memory operation => operation.argumentCount
   | .spanInPlace constructor => constructor.operation.argumentCount
   | .referenceCompare _ | .referenceSubtract => 2
