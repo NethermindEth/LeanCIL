@@ -50,7 +50,7 @@ internal static class LeanEmitter
 
     // An `init` accessor returns nothing, like a plain void method.
     static bool ReturnsValue(MethodDefinition method) =>
-        InitAccessors.Return(method.ReturnType).FullName != "System.Void";
+        MethodReturns.Runtime(method.ReturnType).FullName != "System.Void";
 
     // The kernel rechecks every decide; elaborator whnf costs grow superlinearly with body size.
     internal const string Decide = "by decide +kernel";
@@ -124,7 +124,7 @@ internal static class LeanEmitter
         var types = methods
             .SelectMany(m => m.Parameters.Select(p => InReferences.Parameter(p.ParameterType))
             .Concat(m.HasThis ? [MethodSpecialization.DeclaringType(m)] : [])
-            .Concat(m.Body.Variables.Select(v => v.VariableType)).Append(InitAccessors.Return(m.ReturnType))
+            .Concat(m.Body.Variables.Select(v => v.VariableType)).Append(MethodReturns.Runtime(m.ReturnType))
             .Concat(MethodSpecialization.Arguments(m))
             .Concat(m.Body.Instructions.Where(i => i.Operand is TypeReference).Select(i => (TypeReference)i.Operand))
             .Concat(m.Body.Instructions.Where(i => i.Operand is GenericInstanceMethod).SelectMany(i => ((GenericInstanceMethod)i.Operand).GenericArguments))

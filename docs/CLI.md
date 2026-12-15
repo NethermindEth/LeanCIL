@@ -69,6 +69,8 @@ Arithmetic::Add(ulong,ulong)
   implementation, is spelled `ulong& modreq(System.Runtime.InteropServices.InAttribute)`, as
   `list` prints it. The modifier is part of the selector and the recorded signature, so it never
   matches the unmodified `ulong&` overload.
+- A `ref readonly` return is spelled the same way, for example
+  `System.Int32& modreq(System.Runtime.InteropServices.InAttribute)` in an explicit return type.
 - An ambiguous selector fails with the full candidate signatures, ready to copy into the command.
 - Artifacts record the resolved canonical signature, so equivalent selectors check the same
   artifact. Selection never relaxes supported-type or instruction validation.
