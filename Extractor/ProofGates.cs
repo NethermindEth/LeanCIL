@@ -1328,12 +1328,12 @@ partial class Program
             .Any(path => SourceDocuments(path).Any(document => declaring.Contains(Path.GetFullPath(document))));
     }
 
-    /// <summary>A constant or enum declaration, or a parameter with a default value outside a `for` header.</summary>
+    /// <summary>A possible constant, enum or default assignment in a compiled source.</summary>
     /// <remarks>
-    /// A parameter list may hold nested parentheses, as an attribute argument does, so the scan stops only at a
-    /// semicolon or brace. This can select extra gates.
+    /// A default may follow a comment or an attribute argument holding any punctuation, so every assignment counts.
+    /// Ordinary assignments can also select the assembly's gates.
     /// </remarks>
-    [GeneratedRegex(@"\b(?:const|enum)\b|(?<!\bfor\s*)\([^;{}]*[\w\]>?]\s+@?\w+\s*=(?![=>])")]
+    [GeneratedRegex(@"\b(?:const|enum)\b|(?<![=!<>])=(?![=>])")]
     private static partial Regex InlinedConstantDeclaration { get; }
 
     /// <summary>The sources the portable PDB of the assembly at `path`, beside it or embedded, records.</summary>

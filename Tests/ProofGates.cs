@@ -458,10 +458,21 @@ var constantChanged = Gates(0, "--changed", Path.Combine(second, "Switches.cs"))
 Expect(constantChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
     constantChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
     "A changed constant did not select exactly the gates of the assembly beside its source");
-var defaultChanged = Gates(0, "--changed", Path.Combine(second, "Defaults.cs"));
-Expect(defaultChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
-    defaultChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
-    "A changed optional default declared apart from its implementation did not select the gates beside its source");
+var defaults = Path.Combine(second, "Defaults.cs");
+var builtDefaults = File.ReadAllText(defaults);
+// A comment before the default, or a semicolon in an attribute argument, must not hide the default.
+foreach (var parameter in new[] { "[Description(\"n\")] int n = 3", "int n /* units */ = 4",
+    "[Description(\"a;b\")] int n = 4" })
+{
+    File.WriteAllText(defaults, builtDefaults.Replace("[Description(\"n\")] int n = 3", parameter,
+        StringComparison.Ordinal));
+    var defaultChanged = Gates(0, "--changed", defaults);
+    Expect(defaultChanged.Count(row => Text(row, "theorem") == "Second.correctness") == 3 &&
+        defaultChanged.All(row => Assembly(row) == Assembly(sourceChanged[0])),
+        $"A changed optional default `{parameter}` declared apart from its implementation did not select the " +
+        "gates beside its source");
+}
+File.WriteAllText(defaults, builtDefaults);
 var unbuilt = Path.Combine(directory, "Unbuilt", "Switches.cs");
 Directory.CreateDirectory(Path.GetDirectoryName(unbuilt)!);
 File.Copy(Path.Combine(second, "Switches.cs"), unbuilt);
