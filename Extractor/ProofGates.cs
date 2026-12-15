@@ -1350,11 +1350,14 @@ partial class Program
     }
 
     /// <summary>
-    /// The contract a verified production row's theorem states of its entry: `C.Holds Extracted.program 0`, or
-    /// `HoldsGiven Extracted.program Extracted.ImportsHold (fun linked => C.Holds linked 0)` for a contract `C`
-    /// that the proof module does not declare. Null for any other statement, or a proof under an initialization
-    /// or static-value assumption the caller would not share.
+    /// The contract a verified production row's theorem states of its entry: `C.Holds Extracted.program 0` for a
+    /// contract `C` that the proof module does not declare. Null for any other statement, or a proof under an
+    /// initialization or static-value assumption the caller would not share.
     /// </summary>
+    /// <remarks>
+    /// A `HoldsGiven` statement is never credited: a composed callee extracted no import slot, so the generated
+    /// modules declare no `Extracted.ImportsHold` and any premise of that name is the proof author's own.
+    /// </remarks>
     static GateContract? ProvedContract(string output, Report report)
     {
         if (report.statementIdentity?.term is not { } term || report.initializedTypes is { Length: > 0 } ||
@@ -1370,21 +1373,43 @@ partial class Program
                 arguments.Insert(0, nodes[node[2].GetInt32()]);
                 node = nodes[node[1].GetInt32()];
             }
-            return (node[0].GetString() == "const" ? Dotted(node[2]) : null, arguments);
+            return (CheckedName(node), arguments);
         }
-        bool Constant(JsonElement node, string name) => node[0].GetString() == "const" && Dotted(node[2]) == name;
+        // A name component holding a dot would join to the same text as a different name, so it never matches.
+        static bool Plain(JsonElement name) => name.EnumerateArray().All(part =>
+            part.ValueKind == JsonValueKind.String && part.GetString() is { Length: > 0 } text &&
+            !text.Contains('.'));
+        static string? CheckedName(JsonElement node)
+        {
+            if (node[0].GetString() != "const" || !Plain(node[1]) || !Plain(node[2])) return null;
+            string name = Dotted(node[2]);
+            string? owner = name switch
+            {
+                "Extracted.program" => "Extracted",
+                "CIL.Safety.MethodContract.Holds" => "CIL.Safety.MethodContract",
+                "CIL.Safety.OutcomeContract.Holds" => "CIL.Safety.OutcomeContract",
+                _ => null
+            };
+            return owner is null || Dotted(node[1]) == owner ? name : null;
+        }
+        bool Constant(JsonElement node, string name) => CheckedName(node) == name;
         bool Zero(JsonElement node)
         {
             if (node[0].GetString() == "nat") return node[1].GetRawText() == "0";
             if (node[0].GetString() != "app") return false;
             var (head, arguments) = Spine(node);
-            return head == "OfNat.ofNat" && arguments.Count == 3 && Constant(arguments[0], "Nat") &&
-                arguments[1][0].GetString() == "nat" && arguments[1][1].GetRawText() == "0";
+            // The instance decides the value, so only `instOfNatNat 0`, as `canonicalNat` in OleanAudit builds it.
+            if (head != "OfNat.ofNat" || arguments.Count != 3 || !Constant(arguments[0], "Nat") ||
+                arguments[1][0].GetString() != "nat" || arguments[1][1].GetRawText() != "0")
+                return false;
+            var (instance, indices) = Spine(arguments[2]);
+            return instance == "instOfNatNat" && indices.Count == 1 &&
+                indices[0][0].GetString() == "nat" && indices[0][1].GetRawText() == "0";
         }
         var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
         if (AssumedModules(identity) is not { } staged) return null;
         var (sha256, modules, digest) = staged;
-        (string Contract, string Kind)? Holds(JsonElement claim, Func<JsonElement, bool> program)
+        (string Contract, string Kind)? Holds(JsonElement claim)
         {
             var (head, arguments) = Spine(claim);
             var kind = head switch
@@ -1395,21 +1420,13 @@ partial class Program
             };
             // The audit inlines constants of the proof module, so a named constant comes from an imported module,
             // which must be one the assumed-contracts file declares.
-            if (kind is null || arguments.Count < 3 || !program(arguments[^2]) || !Zero(arguments[^1]) ||
-                arguments[^3][0].GetString() != "const" || !modules.Contains(Dotted(arguments[^3][1])))
+            if (kind is null || arguments.Count < 3 || !Constant(arguments[^2], "Extracted.program") ||
+                !Zero(arguments[^1]) ||
+                CheckedName(arguments[^3]) is not { } contractName || !modules.Contains(Dotted(arguments[^3][1])))
                 return null;
-            return (Dotted(arguments[^3][2]), kind);
+            return (contractName, kind);
         }
-        var root = nodes[term.GetProperty("root").GetInt32()];
-        var (rootHead, rootArguments) = Spine(root);
-        var proved = rootHead == "CIL.Safety.HoldsGiven"
-            ? rootArguments.Count == 3 && Constant(rootArguments[0], "Extracted.program") &&
-                Constant(rootArguments[1], "Extracted.ImportsHold") && rootArguments[2][0].GetString() == "lam"
-                ? Holds(nodes[rootArguments[2][2].GetInt32()],
-                    node => node[0].GetString() == "bvar" && node[1].GetRawText() == "0")
-                : null
-            : Holds(root, node => Constant(node, "Extracted.program"));
-        if (proved is not { } contract) return null;
+        if (Holds(nodes[term.GetProperty("root").GetInt32()]) is not { } contract) return null;
         if (identity.TryGetProperty("entryTypeArguments", out var arguments) && arguments.GetArrayLength() > 0)
             return null;
         var entry = identity.TryGetProperty("entryDefinition", out var definition) ? definition

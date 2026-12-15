@@ -62,7 +62,8 @@ Run(["dotnet", "build", Path.Combine(project, "Fixture.csproj"), "-c", "Release"
 var dll = Path.Combine(project, "bin/LocalFixture.dll");
 
 string[] proofs = ["CallerProof", "LocalAddOneProof", "LocalNeverProof", "LocalInlineNeverProof",
-    "LocalTrivialCaller"];
+    "LocalTrivialCaller", "LocalOfNatNeverProof", "LocalShadowProgram", "LocalShadowNeverProof", "LocalFalseImports",
+    "LocalFalseImportsProof"];
 var consumer = Path.Combine(root, "Consumer");
 Directory.CreateDirectory(consumer);
 File.Copy(At("lean-toolchain"), Path.Combine(consumer, "lean-toolchain"));
@@ -255,6 +256,21 @@ Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.l
 RunGates(Path.Combine(root, "OtherContent", "results.json"), [VerifiedAssuming, "verified"],
     "ASSUMING plain-caller/scalar/production");
 Console.WriteLine("PASS a proof of a same-named contract declared by other source discharges nothing");
+
+// Against the composing `LocalNeverProof` control above: a numeral whose instance denotes another method, a
+// single-component name that prints as the generated program, and an import premise the proof declares itself
+// each leave the caller assuming.
+foreach (var (proof, marker) in new[]
+{
+    ("LocalOfNatNeverProof", "OfNat"), ("LocalShadowNeverProof", "Shadow"), ("LocalFalseImportsProof", "FalseImports")
+})
+{
+    Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", proof + ".lean", proof + ".correctness"));
+    RunGates(Path.Combine(root, marker, "results.json"), [VerifiedAssuming, "verified"],
+        "ASSUMING plain-caller/scalar/production");
+}
+Console.WriteLine("PASS a proof about another method index, another program named alike or under its own import " +
+    "premise discharges nothing");
 
 // A callee that calls into a reference was proved against that reference's bytes: a caller that pins another
 // build of the same assembly identity is not discharged by it, while one that pins the same build is.
