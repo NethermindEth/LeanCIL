@@ -64,6 +64,18 @@ theorem LocalSnapshots.after_singleton_helper_write {entered before after : Memo
 
 #print axioms LocalSnapshots.after_singleton_helper_write
 
+/-- A read of a number's `width`-byte encoding is a read of its `8 * width`-bit word, so a
+    callee's readback stated over any natural number fits a word or vector home. -/
+theorem read_numberBytes_bitVec_ofNat {memory : Memory} {reference : Reference}
+    {size alignment bits width number : Nat} (sized : bits = 8 * width)
+    (loaded : read memory reference size alignment = .ok (numberBytes number width)) :
+    read memory reference size alignment =
+      .ok (numberBytes (BitVec.ofNat bits number).toNat width) := by
+  rw [numberBytes_bitVec_ofNat number sized]
+  exact loaded
+
+#print axioms read_numberBytes_bitVec_ofNat
+
 /-- Forget snapshots for the slot indices listed in `written`, leaving every other slot intact.
     Uses `List.contains` so non-membership at a literal index reduces by `rfl`. -/
 def forgetLocals (written : List Nat) (known : Nat → Option CIL.Value) (index : Nat) :
