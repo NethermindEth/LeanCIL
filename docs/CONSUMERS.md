@@ -948,7 +948,9 @@ Paths are relative to the manifest. Unknown and duplicate JSON properties are re
 - One method may list several artifact entries for different profiles; duplicate method/profile
   pairs fail.
 - Each `interface` source must be byte-identical to the module of that name under `proofRoot`,
-  the module the author proof compiled against, so the published text is what was audited.
+  the module the author proof compiled against, so the published text is what was audited. The
+  text is published with CRLF read as LF, as Lean reads it, so the interface digest does not
+  depend on the checkout's line endings.
 
 The contract constant must have type `CIL.Safety.MethodContract` or
 `CIL.Safety.OutcomeContract`. The named author declaration must be a theorem with the exact

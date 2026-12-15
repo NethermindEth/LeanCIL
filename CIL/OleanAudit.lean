@@ -762,7 +762,8 @@ unsafe def writeAudit (req : Json) (output : String) (env : Environment)
   let modules := names req "modules"
   let replayed := (names req "replayTargets").foldl (·.insert ·) ({} : NameSet)
   let mut paths : List (String × Json) := []
-  for m in modules do paths := paths ++ [(m.toString, toJson (← findOLean m).toString)]
+  for m in modules do
+    paths := paths ++ [(m.toString, toJson (← CIL.Replay.findModuleOLean m).toString)]
   let cache ← IO.mkRef {}
   let theorems ← ((req.getObjValAs? (Array Json) "theorems").toOption.getD #[]).mapM
     (fun entry => theorem? env entry ownerOf replayed (cachedDependencies env.toKernelEnv cache))
@@ -817,8 +818,9 @@ unsafe def main (args : List String) : IO UInt32 := do
       let fused := unique && modules.all (fun m => targets.contains m.toString) &&
         (names req "interfaces").all (fun m => targets.contains m.toString) &&
         !needsTargetMetadata kernel req
+      let arts ← CIL.Replay.sharedRootArtifacts
       let env ← if fused then pure (Environment.ofKernelEnv kernel)
-        else importModules (modules.map ({ module := · })) {} (loadExts := false)
+        else importModules (modules.map ({ module := · })) {} (loadExts := false) (arts := arts)
       let closureOwnerOf := if fused then ownerOf
         else fun name => some (CIL.Interface.definingModule env name)
       let interfaceModules := names req "interfaces"
@@ -833,6 +835,7 @@ unsafe def main (args : List String) : IO UInt32 := do
           closureOwnerOf replayedInterfaces
       finally unless fused do env.freeRegions
     return 0
-  let env ← importModules (modules.map ({ module := · })) {} (loadExts := false)
+  let arts ← CIL.Replay.sharedRootArtifacts
+  let env ← importModules (modules.map ({ module := · })) {} (loadExts := false) (arts := arts)
   writeAudit req output env
   return 0
