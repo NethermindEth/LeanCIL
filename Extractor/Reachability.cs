@@ -50,9 +50,10 @@ internal static class Reachability
         // Facts only move from a constant to unknown, so this reaches a fixed point.
         var typeTests = TypeTests.Analyze(method);
         var throws = Throws.Analyze(method, boundConstructors);
+        var interpolations = Interpolations.Analyze(method);
         foreach (var handler in method.Body.ExceptionHandlers)
             if (typeTests.Interior.Contains(handler.HandlerStart) || throws.Interior.Contains(handler.HandlerStart) ||
-                TailCalls.IsInterior(handler.HandlerStart))
+                interpolations.Interior.Contains(handler.HandlerStart) || TailCalls.IsInterior(handler.HandlerStart))
                 throw new InvalidDataException(
                     $"Exception handler starts inside a folded sequence: {handler.HandlerStart}");
         InstructionIndex? positions = null;
@@ -67,8 +68,13 @@ internal static class Reachability
             if (conditional && folded) condition = same;
             var selector = i.OpCode.Code == Code.Switch && state.Stack.Count != 0 ? state.Stack[^1] : null;
             state = state.Copy();
-            var constant = ConstantReturns.Of(method, i, () => positions ??= new(method), profile);
-            state.Step(i, method, profile, addressed, folded && !conditional ? same : null, constant);
+            if (interpolations.Folded.Contains(i))
+                state.Interpolated(interpolations.Consumed.Contains(i), interpolations.Results.Contains(i));
+            else
+            {
+                var constant = ConstantReturns.Of(method, i, () => positions ??= new(method), profile);
+                state.Step(i, method, profile, addressed, folded && !conditional ? same : null, constant);
+            }
 
             void Successor(Instruction target)
             {
@@ -91,6 +97,8 @@ internal static class Reachability
                     throw new InvalidDataException($"Branch into a folded type comparison: {i}");
                 if (throws.Interior.Contains(target))
                     throw new InvalidDataException($"Branch into a folded throw: {i}");
+                if (interpolations.Interior.Contains(target))
+                    throw new InvalidDataException($"Branch into a folded interpolated string: {i}");
             }
 
             if (i.Operand is Instruction target)

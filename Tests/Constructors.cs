@@ -132,7 +132,7 @@ string Mutate(string mutation, string output)
         case "static": constructor.HasThis = false; constructor.IsStatic = true; break;
         case "class": type.BaseType = module.TypeSystem.Object; break;
         case "base":
-            type.BaseType = new TypeReference("System", "Exception", module, module.TypeSystem.CoreLibrary);
+            type.BaseType = new TypeReference("System", "Attribute", module, module.TypeSystem.CoreLibrary);
             break;
         case "return": constructor.ReturnType = module.TypeSystem.Int32; break;
         case "cycle":
@@ -156,7 +156,7 @@ foreach (var mutation in new[] { "not-constructor", "static", "base", "return", 
     var marker = mutation switch
     {
         "cycle" => "Recursive managed dependency",
-        "base" => "Only classes deriving from System.Object through admitted classes are modelled",
+        "base" => "Only classes deriving from System.Object or System.Exception through admitted classes are modelled",
         _ => "Unsupported",
     };
     if (result.Code == 0 || !result.Output.Contains(marker) || File.Exists(Path.Combine(output, "Extracted.lean")))

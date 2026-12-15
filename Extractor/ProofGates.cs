@@ -23,11 +23,13 @@ partial class Program
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
+        string[]? references = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null, string? assumptions = null,
+        string[]? references = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -61,7 +63,26 @@ partial class Program
     sealed record GateResult(string id, string output, string proof, string theorem, string expect, string status,
         string stage, string? error, string[]? axioms, string? libraryBuild, FailureReports.Report? failure,
         double elapsedSeconds, string gate, string profile, string variant, string? build, string? extraction,
-        string? program, GateRefutationResult? refutation, GateStatement? statement);
+        string? program, GateRefutationResult? refutation, GateStatement? statement,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null);
+
+    /// <summary>
+    /// A contract of one method of a pinned assembly under one profile: the method's scoped identity, the
+    /// implementation hash, the profile name, the contract constant and its kind, `method` or `outcome`.
+    /// </summary>
+    /// <remarks>
+    /// A row `assumes` the contracts its extraction assumes of methods of extracted assemblies, recorded only when
+    /// they are all it assumes and no `callvirt` of them may reach an override; a production row `proves` the
+    /// contract its theorem states of its entry, at index 0 of its own extraction, recorded only when it rests on no
+    /// initialization or static-value assumption and the contract is declared by a module of its assumed-contracts
+    /// file. `assumptionsSha256` and `modulesDigest` pin that file and the source of every module it declares, which
+    /// may import only one another and trusted modules, so equal records name the same contract by content.
+    /// `pins` lists, as sorted `identity=sha256` lines, every assembly the extraction pinned: the selected assembly
+    /// and each `--reference`. A proof's program may contain bodies, layouts and static values of any of them.
+    /// </remarks>
+    sealed record GateContract(string identity, string implementationSha256, string profile, string contract,
+        string kind, string assumptionsSha256, string modulesDigest, string profileDigest, string[] pins);
 
     /// <summary>
     /// The results of one run: the digest of the manifest and catalogs that defined the rows, the consumer's
@@ -95,6 +116,12 @@ partial class Program
     /// <summary>The status of a certifying row whose proof holds only under contracts assumed without proof.</summary>
     const string VerifiedAssuming = "verified-assuming";
 
+    /// <summary>
+    /// The status of a certifying row whose every assumed contract another row of the same results proves of the
+    /// same method, implementation and profile, with no cycle.
+    /// </summary>
+    const string VerifiedComposed = "verified-composed";
+
     /// <summary>One variant of a gate under one profile, and the first stage at which it failed.</summary>
     sealed class GateRow
     {
@@ -108,6 +135,8 @@ partial class Program
         internal required string[] Imports;
         /// <summary>The sidecars and implementations the gate names, whose change selects the row.</summary>
         internal required string[] ImportFiles;
+        /// <summary>The referenced assemblies whose bodies the gate extracts too, as full paths.</summary>
+        internal required string[] References;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
@@ -506,7 +535,9 @@ partial class Program
                 else (found.TryGetValue(row.id, out var list) ? list : found[row.id] = []).Add((file, row));
             }
         }
-        string[] passing = ["verified", VerifiedAssuming, "rejected", "unchanged"];
+        string[] passing = ["verified", VerifiedAssuming, VerifiedComposed, "rejected", "unchanged"];
+        // Rows of different plan groups discharge each other's assumptions only once all results are read.
+        var composed = Compose([.. found.Values.Where(list => list.Count == 1).Select(list => list[0].Row)]);
         foreach (var id in plan.selected)
         {
             if (!found.TryGetValue(id, out var results)) problems.Add("MISSING " + id);
@@ -523,6 +554,10 @@ partial class Program
             }
         }
         foreach (var problem in problems) Console.WriteLine(problem);
+        foreach (var row in composed.Where(row => row.status == VerifiedComposed))
+            Console.WriteLine($"COMPOSED {row.id}: every assumed contract is proved by another row");
+        foreach (var row in composed.Where(row => row.status == VerifiedAssuming))
+            Console.WriteLine($"ASSUMING {row.id}: verified only under contracts assumed without proof");
         Console.WriteLine(problems.Count == 0
             ? $"Results: all {plan.selected.Length} planned rows passed, from {files.Length} results files."
             : $"Results: {problems.Count} problems for {plan.selected.Length} planned rows in {files.Length} files.");
@@ -649,10 +684,10 @@ partial class Program
                 $"Production {origin.Name}", origin.Stage ?? (verified ? run.Results[at.Proof].stage : "build"),
                 verified ? Verified(at.Proof) : null, own);
         }
-        var results = selected.Select(row => GateOutcome(row, options.CheckOnly,
+        var results = Compose(selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
-            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof)?.assumedContracts : null,
-            gates.ProofRoot)).ToArray();
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof) : null,
+            gates.ProofRoot)).ToArray());
         var failed = results.Count(result => result.status == "failed");
         var processInitFailed = results.Count(result => result.status == "failed" &&
             (result.failure?.kind == FailureReports.ProcessInitFailed ||
@@ -672,6 +707,9 @@ partial class Program
         foreach (var result in results.Where(result => result.status == VerifiedAssuming && !options.Json))
             Console.WriteLine($"ASSUMING {result.id}: verified only under imported contracts assumed without proof; " +
                 $"see {CliPaths.Display(Path.Combine(result.output, "verified.json"))}");
+        foreach (var result in results.Where(result => result.status == VerifiedComposed && !options.Json))
+            Console.WriteLine($"COMPOSED {result.id}: every contract it assumes is proved by another row: " +
+                string.Join(", ", result.assumes!.Select(contract => contract.identity)));
         foreach (var result in results.Where(result => result.status == "failed" && result.error is null))
             if (!options.Json)
             {
@@ -698,7 +736,9 @@ partial class Program
         else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
             "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
             (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
-                ? $" {assuming} verified assuming unproved contracts." : ""));
+                ? $" {assuming} verified assuming unproved contracts." : "") +
+            (results.Count(result => result.status == VerifiedComposed) is > 0 and var composed
+                ? $" {composed} verified by composing proved contracts." : ""));
         return failed == 0 ? 0 : 1;
     }
 
@@ -832,7 +872,9 @@ partial class Program
                 imports = gate.imports ?? defaults.imports,
                 importImplementations = gate.importImplementations ?? defaults.importImplementations,
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
-                importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256
+                importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256,
+                assumptions = gate.assumptions ?? defaults.assumptions,
+                references = gate.references ?? defaults.references
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -843,6 +885,10 @@ partial class Program
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
             var imports = GateImports(gate, directory);
+            if (gate.references?.Any(string.IsNullOrWhiteSpace) == true ||
+                gate.references?.Distinct(StringComparer.Ordinal).Count() != gate.references?.Length)
+                throw new InvalidDataException("Gate " + gate.name + " lists an empty or duplicate reference.");
+            string[] references = [.. (gate.references ?? []).Select(path => Path.GetFullPath(path, directory))];
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -931,7 +977,9 @@ partial class Program
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
                     Imports = [.. imports.Arguments()],
-                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values],
+                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values,
+                        .. Nethermind.LeanCIL.AssumedContracts.Files(imports.AssumedContracts), .. references],
+                    References = references,
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -957,6 +1005,7 @@ partial class Program
                 ("--import-interface-sha256", gate.importInterfaceSha256)
             })
                 foreach (var (name, value) in values ?? []) options.Add(option, name + "=" + value, directory);
+            if (gate.assumptions is { } assumptions) options.Add("--assume-contracts", assumptions, directory);
         }
         catch (ArgumentException error)
         {
@@ -1100,7 +1149,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments, row.Imports);
+                row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
@@ -1231,9 +1280,10 @@ partial class Program
     /// at its own stage. An `unchanged` variant passes on its program comparison alone.
     /// </summary>
     static GateResult GateOutcome(GateRow row, bool checkOnly, (int? Refutation, int Proof)? index,
-        BatchResult[] results, (GateStatement? Statement, string? Error) statement, AssumedContract[]? assumed,
+        BatchResult[] results, (GateStatement? Statement, string? Error) statement, Report? report,
         string? proofRoot = null)
     {
+        var assumed = report?.assumedContracts;
         if (index is not { } requested)
         {
             var unchanged = row.Expect == "unchanged" && !row.Failed;
@@ -1257,8 +1307,208 @@ partial class Program
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
-                refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement);
+                refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
+            status == VerifiedAssuming ? LocalAssumptions(proof.output, assumed!) : null,
+            status is "verified" or VerifiedAssuming && row.Variant == "production" && report is not null
+                ? ProvedContract(proof.output, report) : null);
     }
+
+    /// <summary>
+    /// The contracts the extraction at <paramref name="output"/> assumes of methods of extracted assemblies, or
+    /// null when <paramref name="assumed"/> names any other assumption, which no gate proves.
+    /// </summary>
+    static GateContract[]? LocalAssumptions(string output, AssumedContract[] assumed)
+    {
+        var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
+        if (AssumedModules(identity) is not { } staged) return null;
+        var (sha256, _, digest) = staged;
+        var records = identity.GetProperty("imports").EnumerateArray()
+            .Where(import => import.TryGetProperty("local", out _)).ToArray();
+        // A callvirt that may dispatch to an override is not discharged by a proof of the method's own body.
+        if (records.Any(import => import.GetProperty("local").GetProperty("dispatched").GetBoolean())) return null;
+        GateContract[] local = [.. records.Select(import => new GateContract(
+            import.GetProperty("identity").GetString()!,
+            import.GetProperty("implementationSha256").GetString()!, import.GetProperty("profile").GetString()!,
+            import.GetProperty("contractConstant").GetString()!, import.GetProperty("contractKind").GetString()!,
+            sha256, digest, ProfileDigest(identity), Pins(identity)))];
+        return local.Length > 0 && assumed.All(contract => local.Any(own => own.identity == contract.Identity))
+            ? local : null;
+    }
+
+    /// <summary>
+    /// The SHA-256 of the assumed-contracts file an extraction staged, the modules it declares, and a digest of
+    /// their names and source hashes; null when it staged none.
+    /// </summary>
+    static (string Sha256, string[] Modules, string Digest)? AssumedModules(JsonElement identity)
+    {
+        if (!identity.TryGetProperty("assumedContractsFile", out var file)) return null;
+        string[] modules = [.. file.GetProperty("modules").EnumerateArray().Select(name => name.GetString()!)
+            .Order(StringComparer.Ordinal)];
+        var hashes = identity.GetProperty("importModules");
+        return (file.GetProperty("sha256").GetString()!, modules, ContentKey(string.Join("\n", modules.Select(name =>
+            name + "=" + hashes.GetProperty(name).GetString()))));
+    }
+
+    /// <summary>
+    /// The contract a verified production row's theorem states of its entry: `C.Holds Extracted.program 0` for a
+    /// contract `C` that the proof module does not declare. Null for any other statement, or a proof under an
+    /// initialization or static-value assumption the caller would not share.
+    /// </summary>
+    /// <remarks>
+    /// A `HoldsGiven` statement is never credited: a composed callee extracted no import slot, so the generated
+    /// modules declare no `Extracted.ImportsHold` and any premise of that name is the proof author's own.
+    /// </remarks>
+    static GateContract? ProvedContract(string output, Report report)
+    {
+        if (report.statementIdentity?.term is not { } term || report.initializedTypes is { Length: > 0 } ||
+            report.staticValues is { Length: > 0 } || report.opaqueStaticValues is { Length: > 0 } ||
+            report.initializationAssumptions is { Length: > 0 })
+            return null;
+        JsonElement[] nodes = [.. term.GetProperty("nodes").EnumerateArray()];
+        (string? Head, List<JsonElement> Arguments) Spine(JsonElement node)
+        {
+            List<JsonElement> arguments = [];
+            while (node[0].GetString() == "app")
+            {
+                arguments.Insert(0, nodes[node[2].GetInt32()]);
+                node = nodes[node[1].GetInt32()];
+            }
+            return (CheckedName(node), arguments);
+        }
+        // A name component holding a dot would join to the same text as a different name, so it never matches.
+        static bool Plain(JsonElement name) => name.EnumerateArray().All(part =>
+            part.ValueKind == JsonValueKind.String && part.GetString() is { Length: > 0 } text &&
+            !text.Contains('.'));
+        static string? CheckedName(JsonElement node)
+        {
+            if (node[0].GetString() != "const" || !Plain(node[1]) || !Plain(node[2])) return null;
+            string name = Dotted(node[2]);
+            string? owner = name switch
+            {
+                "Extracted.program" => "Extracted",
+                "CIL.Safety.MethodContract.Holds" => "CIL.Safety.MethodContract",
+                "CIL.Safety.OutcomeContract.Holds" => "CIL.Safety.OutcomeContract",
+                _ => null
+            };
+            return owner is null || Dotted(node[1]) == owner ? name : null;
+        }
+        bool Constant(JsonElement node, string name) => CheckedName(node) == name;
+        bool Zero(JsonElement node)
+        {
+            if (node[0].GetString() == "nat") return node[1].GetRawText() == "0";
+            if (node[0].GetString() != "app") return false;
+            var (head, arguments) = Spine(node);
+            // The instance decides the value, so only `instOfNatNat 0`, as `canonicalNat` in OleanAudit builds it.
+            if (head != "OfNat.ofNat" || arguments.Count != 3 || !Constant(arguments[0], "Nat") ||
+                arguments[1][0].GetString() != "nat" || arguments[1][1].GetRawText() != "0")
+                return false;
+            var (instance, indices) = Spine(arguments[2]);
+            return instance == "instOfNatNat" && indices.Count == 1 &&
+                indices[0][0].GetString() == "nat" && indices[0][1].GetRawText() == "0";
+        }
+        var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json"))).RootElement;
+        if (AssumedModules(identity) is not { } staged) return null;
+        var (sha256, modules, digest) = staged;
+        (string Contract, string Kind)? Holds(JsonElement claim)
+        {
+            var (head, arguments) = Spine(claim);
+            var kind = head switch
+            {
+                "CIL.Safety.MethodContract.Holds" => "method",
+                "CIL.Safety.OutcomeContract.Holds" => "outcome",
+                _ => null
+            };
+            // The audit inlines constants of the proof module, so a named constant comes from an imported module,
+            // which must be one the assumed-contracts file declares.
+            if (kind is null || arguments.Count < 3 || !Constant(arguments[^2], "Extracted.program") ||
+                !Zero(arguments[^1]) ||
+                CheckedName(arguments[^3]) is not { } contractName || !modules.Contains(Dotted(arguments[^3][1])))
+                return null;
+            return (contractName, kind);
+        }
+        if (Holds(nodes[term.GetProperty("root").GetInt32()]) is not { } contract) return null;
+        if (identity.TryGetProperty("entryTypeArguments", out var arguments) && arguments.GetArrayLength() > 0)
+            return null;
+        var entry = identity.TryGetProperty("entryDefinition", out var definition) ? definition
+            : identity.GetProperty("entry");
+        // `CIL.Safety.composed` joins only a closed, handler-free callee: no import slots, no exception clauses.
+        if (identity.GetProperty("imports").GetArrayLength() > 0 || HasHandlers(output, identity)) return null;
+        return new(identity.GetProperty("assemblyIdentity").GetString() + "::" + entry.GetString(),
+            identity.GetProperty("assemblySha256").GetString()!,
+            identity.GetProperty("profile").GetProperty("Name").GetString()!, contract.Contract, contract.Kind,
+            sha256, digest, ProfileDigest(identity), Pins(identity));
+    }
+
+    /// <summary>Every assembly an extraction pinned, the selected one and each reference, as sorted `identity=sha256`.</summary>
+    static string[] Pins(JsonElement identity) =>
+    [
+        .. identity.GetProperty("references").EnumerateArray()
+            .Select(reference => reference.GetProperty("assemblyIdentity").GetString() + "=" +
+                reference.GetProperty("sha256").GetString())
+            .Append(identity.GetProperty("assemblyIdentity").GetString() + "=" +
+                identity.GetProperty("assemblySha256").GetString())
+            .Order(StringComparer.Ordinal)
+    ];
+
+    /// <summary>A digest of the whole feature profile an extraction recorded, not only its free-text name.</summary>
+    static string ProfileDigest(JsonElement identity) =>
+        ContentKey(JsonSerializer.Serialize(identity.GetProperty("profile")));
+
+    /// <summary>Whether a method extracted at <paramref name="output"/> has an exception clause.</summary>
+    static bool HasHandlers(string output, JsonElement identity)
+    {
+        string[] paths = [identity.GetProperty("assemblyPath").GetString()!,
+            .. identity.GetProperty("references").EnumerateArray()
+                .Select(reference => reference.GetProperty("path").GetString()!)];
+        Dictionary<int, ModuleDefinition> modules = [];
+        try
+        {
+            foreach (var method in identity.GetProperty("methods").EnumerateArray())
+            {
+                int index = method.GetProperty("assembly").GetInt32();
+                if (!modules.TryGetValue(index, out var module))
+                    modules.Add(index, module = ModuleDefinition.ReadModule(Path.Combine(output, paths[index])));
+                if (module.LookupToken(method.GetProperty("token").GetInt32()) is not MethodDefinition
+                        { HasBody: true } definition || definition.Body.HasExceptionHandlers)
+                    return true;
+            }
+            return false;
+        }
+        finally
+        {
+            foreach (var module in modules.Values) module.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="rows"/> with every `verified-assuming` row whose assumed contracts are all proved by other
+    /// rows marked `verified-composed`.
+    /// </summary>
+    /// <remarks>
+    /// A contract is proved by a `verified` row that proves the same contract of the same method, implementation
+    /// and profile, extracted from assemblies the caller pins with the same SHA-256: a callee that reaches a
+    /// reference was proved against that reference's bytes, not whatever the caller links. The caller's theorem and each callee's theorem were checked separately: `CIL.Safety.composed`
+    /// is what makes them one proof, and it needs each callee's program closed and handler-free, which a
+    /// `verified-composed` row's program is not, since it links import slots. So composition is one pass over
+    /// rows read back from any results file, and a chain or cycle of assumptions stays `verified-assuming`.
+    /// </remarks>
+    static GateResult[] Compose(GateResult[] rows)
+    {
+        rows = [.. rows.Select(row => row.status == VerifiedComposed ? row with { status = VerifiedAssuming } : row)];
+        GateContract[] proved = [.. rows.Where(row => row.status == "verified" && row.proves is not null)
+            .Select(row => row.proves!)];
+        return [.. rows.Select(row => row.status == VerifiedAssuming && row.assumes is not null &&
+            row.assumes.All(assumed => proved.Any(proof => Discharges(proof, assumed)))
+                ? row with { status = VerifiedComposed } : row)];
+    }
+
+    /// <summary>
+    /// Whether <paramref name="proof"/> states the assumed contract of the same method and the caller pins every
+    /// assembly the proof was extracted from, with the same SHA-256.
+    /// </summary>
+    static bool Discharges(GateContract proof, GateContract assumed) =>
+        proof.pins is { } extracted && assumed.pins is { } linked &&
+        proof with { pins = linked } == assumed && extracted.All(linked.Contains);
 
     /// <summary>
     /// How the statement of `report`, a verified theorem, relates to the statement `T` of `originReport`, the

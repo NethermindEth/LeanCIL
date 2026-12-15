@@ -289,6 +289,70 @@ import also carries its `assumption` and no certification theorem or statement. 
 contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
 verification rejects an import that is assumed or relies on an assumed contract.
 
+## Assumed contracts of the extracted assembly's methods
+
+A caller can also assume the contract of a method of the assembly it is extracted from, or of a
+pinned `--reference` assembly, instead of extracting its body: `extract --assume-contracts
+assumed.json` names each such method and the Lean modules that declare the contracts.
+
+```json
+{
+  "schema": 1,
+  "modules": [{ "name": "Fixture.Contracts", "path": "Contracts.lean" }],
+  "contracts": [{
+    "method": "Fixture.Ops::AddOne(ulong)",
+    "contract": "Fixture.addOne",
+    "kind": "method",
+    "assumption": "AddOne is proved by its own gate."
+  }]
+}
+```
+
+`method` is a selector resolved in exactly one pinned assembly; constructors and generic methods
+are rejected. `kind` is `method` (the default) or `outcome`, `assumption` states why the contract is
+trusted, and module paths are relative to the file. A `call` or `callvirt` of the method, with no
+`tail.` or `constrained.` prefix, links to an import slot that records the method's definition
+token and receiver; the kernel certificate accepts a call naming that token, in that assembly,
+with that arity, at the slot. A `tail.` or `constrained.` call of it is rejected, while `ldftn`
+and the method as the entry extract its body as usual. A `callvirt` slot stands for whatever
+override the call dispatches to, so the contract must hold of each.
+
+The modules are staged as [contract interface](#generated-proof-interface-and-guarantees) sources,
+so they may import only one another and trusted `CIL` and toolchain modules, and must not also be
+sources of the proof root. They are staged for every extraction that names the file, also one with
+no assumed call, so the proof of the assumed method states the same constant. The binding is
+reported like an [assumed contract](#assumed-contracts): `acceptedVia` `assumption`,
+`assumedContracts` and a `verified-assuming` gate row. `identity.json` records the file's path and
+SHA-256 in `assumedContractsFile`, and each such import has `local` and an empty `closureDigest`;
+`check` re-reads the file and rejects any change. Contract export and forced full verification
+reject an extraction that relies on such an assumption.
+
+A gate manifest names the file with `assumptions`. A `verified-assuming` row becomes
+`verified-composed` when every contract it assumes is of a method of its own assemblies and
+another `verified` production row of the same results proves it. That row:
+
+- has the assumed method as its entry, with the same assembly SHA-256 and the same recorded
+  feature profile, compared whole rather than by its name;
+- extracted no import slot and no method with an exception clause, since `CIL.Safety.composed`
+  needs each callee's program `Closed` and `HandlerFree`;
+- pinned only assemblies the caller also pins with the same SHA-256, its own and each `--reference`,
+  since its program may hold bodies, layouts and static values of any of them;
+- staged an assumed-contracts file with the same SHA-256, whose modules have the same names and
+  source hashes, so the contract constant has the same definition for both rows;
+- relies on no initialization or static-value assumption;
+- states `C.Holds Extracted.program 0`, with the canonical numeral `0` and the generated
+  program, for the same constant `C`, declared by a module of the file. The audit inlines
+  constants of the proof module, so a contract declared there proves nothing. Such a row has no
+  generated `Extracted.ImportsHold`, so a `HoldsGiven` statement proves nothing either.
+
+A row whose `callvirt` of an assumed virtual method may reach an override (the method is neither
+final nor of a sealed type) is never composed: the callee's proof covers only its own body, and
+`identity.json` marks that binding `dispatched`. Only `verified` rows discharge, since a
+`verified-composed` row links import slots, so a chain or cycle of assumptions stays
+`verified-assuming`; `--require-results` recomposes the rows of every results file. Each proof is checked by the kernel on its
+own; `CIL.Safety.composed` is the theorem that joins them, and no single kernel term for the linked
+program is built.
+
 ## Transitive imports
 
 [Transitive contract imports](CONSUMERS.md#transitive-contract-imports) states how to supply and

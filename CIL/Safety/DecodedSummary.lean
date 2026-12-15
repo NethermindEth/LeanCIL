@@ -258,8 +258,10 @@ theorem DecodedSummary.site {Input Output : Type} {contract : MethodContract Inp
     (linked : caller.linkAt pc = some (.direct index)) :
     token = siteToken ∧ arguments = site.typeArguments := by
   obtain ⟨item, recorded, -, sameToken, sameArguments, instantiated, -⟩ := summary.bound
+  have extracted : index < (specializationTable evidence).length := by
+    simpa [specializationTable] using (List.getElem?_eq_some_iff.mp recorded).1
   obtain ⟨callee, selected, calleeToken, calleeArguments⟩ :=
-    (calls.direct_operand found live rawFound operand managed linked).2
+    (calls.direct_operand found live rawFound operand managed linked extracted).2
   simp only [specializationTable, List.getElem?_map, recorded, Option.map_some,
     Option.some.injEq] at selected
   subst selected
@@ -289,8 +291,10 @@ theorem DecodedAt.direct_site {program : Program} {evidence : List MethodEvidenc
     pin.identity.spelling = bytesOf scope ∧ token = siteToken ∧
       arguments = site.typeArguments := by
   obtain ⟨item, recorded, rfl, rfl, rfl, instantiated, _⟩ := bound
+  have extracted : index < (specializationTable evidence).length := by
+    simpa [specializationTable] using (List.getElem?_eq_some_iff.mp recorded).1
   obtain ⟨_, callee, selected, fits⟩ :=
-    calls.direct_callee found live rawFound operand managed linked
+    calls.direct_callee found live rawFound operand managed linked extracted
   simp only [specializationTable, List.getElem?_map, recorded, Option.map_some,
     Option.some.injEq] at selected
   subst selected

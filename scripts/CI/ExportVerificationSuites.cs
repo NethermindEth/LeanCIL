@@ -66,7 +66,16 @@ internal static class ExportVerificationSuites
             Standalone: true),
         new("exportsassumed", "assumed", "Tests/AssumedExports.cs", [],
             "assumed contracts of native-backed and managed methods through export, import, gates and reports", [],
-            ["Tests/AssumedExports.cs"], Standalone: true)
+            ["Tests/AssumedExports.cs"], Standalone: true),
+        new("exportslocal", "local", "Tests/LocalAssumedContracts.cs", [],
+            "assumed contracts of the extracted assembly's own methods, discharged by the gates that prove them", [],
+            ["Tests/LocalAssumedContracts.cs", "Tests/ContractImports/LocalAddOneProof.lean",
+             "Tests/ContractImports/LocalVacuous.lean", "Tests/ContractImports/LocalNeverProof.lean",
+             "Tests/ContractImports/LocalInlineNeverProof.lean", "Tests/ContractImports/LocalTrivialCaller.lean",
+             "Tests/ContractImports/LocalOfNatNeverProof.lean", "Tests/ContractImports/LocalShadowProgram.lean",
+             "Tests/ContractImports/LocalShadowNeverProof.lean", "Tests/ContractImports/LocalFalseImports.lean",
+             "Tests/ContractImports/LocalFalseImportsProof.lean"],
+            Standalone: true)
     ];
 
     static ExportSuite Entry(string name, string cohort, string description, string[] cases) =>

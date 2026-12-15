@@ -430,12 +430,14 @@ def nativeDispatchStorage (context : NativeDispatchContext) (type : TypeExpr)
   none
 
 /-- Closed argument and local storage, including typed span views, and argument accesses, where
-    `pointer` holds the locals a `calli` consumes. -/
+    `pointer` holds the locals a `calli` consumes. An interpolated string handler local holds one
+    object slot, which no emitted instruction names: `objectSites` refuses any that does. -/
 def closedArgumentsWith (layouts : List RawLayout) (closed : RawMethod)
     (context : NativeDispatchContext) (pointer : Nat → Bool) : Option RawArguments := do
   let parameters ← closed.parameters.mapM fun type =>
     nativeDispatchStorage context type <|> typeStorage layouts type
   let locals ← closed.locals.zipIdx.mapM fun (type, index) =>
+    if type == interpolationHandler then some .object else
     nativeDispatchStorage context type (some index) pointer <|> typeStorage layouts type
   let code ← closed.code.mapM argumentOperation
   let receiver := if closed.objectReceiver then StorageType.object else .reference
@@ -616,6 +618,24 @@ def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportS
     slot.hasThis == site.hasThis && slot.returnsValue == site.returnsValue &&
     count == site.parameterCount + (if site.hasThis then 1 else 0) &&
       importSignatureMatches slot site
+
+/-- A call of a method of an extracted assembly bound to an import slot whose assumed contract
+    stands in for its body: the slot names the site's definition token, its assembly and its
+    arity. Generic instances, tail calls and `constrained.` calls are never bound to a slot. -/
+def localSlotCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot) (site : CallSite)
+    (token target count : Nat) (emitted : Instruction) : Bool :=
+  methodCount ≤ target && site.typeArguments.isEmpty &&
+  (match emitted with
+    | .call _ prefixes => !prefixes.tail && prefixes.constrained.isNone
+    | .callvirt _ => true
+    | _ => false) &&
+  match imports (target - methodCount) with
+  | none => false
+  | some slot =>
+    slot.token == some token && site.declaringType.headScope.any (ownedBy · slot.identity) &&
+    slot.parameterCount == site.parameterCount && slot.hasThis == site.hasThis &&
+    slot.returnsValue == site.returnsValue &&
+    count == site.parameterCount + (if site.hasThis then 1 else 0)
 
 /-- A callable catalog entry binds stable metadata and its signature to one extracted body. -/
 def managedTargetMatches (methods : Nat → Option SpecializedMethod)
@@ -836,7 +856,8 @@ def validateManagedCallWith (methodCount : Nat)
     | .managed token => match managedCallTarget raw.opcode link emitted with
       | none => false
       | some (target, count) => match methods target with
-        | none => false
+        | none => localSlotCallWith methodCount imports site token target count emitted &&
+            callOperandMatches site emitted
         | some callee =>
           calleeMatchesSite site token callee &&
           count == site.parameterCount + (if site.hasThis then 1 else 0) &&
@@ -1058,7 +1079,7 @@ theorem ManagedCallsValid.direct_callee {methods : List SpecializedMethod}
     (found : emitted.code[pc]? = some (.call method prefixes))
     (live : reachable[pc]? = some true) (rawFound : raw.code[pc]? = some instruction)
     (operand : instruction.operand = .call site) (managed : site.target = .managed token)
-    (linked : emitted.linkAt pc = some (.direct target)) :
+    (linked : emitted.linkAt pc = some (.direct target)) (extracted : target < methods.length) :
     callOperandMatches site (.call method prefixes) = true ∧
     ∃ callee, methods[target]? = some callee ∧ calleeMatchesSite site token callee = true := by
   obtain ⟨_, _, _, _, checks⟩ := (ManagedCallsValid_iff_original _ _ _ _ _ _).mp valid
@@ -1074,13 +1095,55 @@ theorem ManagedCallsValid.direct_callee {methods : List SpecializedMethod}
   by_cases opcode : instruction.opcode = 40
   · simp only [opcode, ite_true] at checked
     cases selected : methods[target]? with
-    | none => simp [selected] at checked
+    | none => exact absurd (List.getElem?_eq_none_iff.mp selected) (Nat.not_le.mpr extracted)
     | some callee =>
       simp only [selected, Bool.and_eq_true] at checked
       exact ⟨checked.2, callee, rfl, checked.1.1.1⟩
   · simp [opcode] at checked
 
 #print axioms ManagedCallsValid.direct_callee
+
+/-- A live managed `call` linked past every extracted method is a plain call of an import slot
+    that names the site's definition token. -/
+theorem ManagedCallsValid.slot_call {methods : List SpecializedMethod}
+    {imports : List ImportSlot} {modelled : CallOpcode × MethodRef → Bool} {raw : RawMethod}
+    {reachable : List Bool} {emitted : Method}
+    (valid : ManagedCallsValid methods imports modelled raw reachable emitted)
+    {pc target token : Nat} {method : MethodRef} {prefixes : CallPrefixes}
+    {instruction : RawInstruction} {site : CallSite}
+    (found : emitted.code[pc]? = some (.call method prefixes))
+    (live : reachable[pc]? = some true) (rawFound : raw.code[pc]? = some instruction)
+    (operand : instruction.operand = .call site) (managed : site.target = .managed token)
+    (linked : emitted.linkAt pc = some (.direct target)) (outside : methods.length ≤ target) :
+    prefixes.tail = false ∧
+      ∃ slot, imports[target - methods.length]? = some slot ∧ slot.token = some token := by
+  obtain ⟨_, _, _, _, checks⟩ := (ManagedCallsValid_iff_original _ _ _ _ _ _).mp valid
+  have inside : pc < emitted.code.length := (List.getElem?_eq_some_iff.mp found).1
+  have paired : (reachable.zip ((List.range emitted.code.length).map emitted.linkAt))[pc]? =
+      some (true, some (.direct target)) := by
+    simp [List.getElem?_zip_eq_some, live, inside, linked]
+  have checked := all3_at checks rawFound paired found
+  simp only [validateLinkedCallWith, Instruction.constructor?, validateManagedCallWith,
+    managedCallTarget, operand, managed, Bool.not_true, Bool.false_eq_true, ite_false,
+    Bool.and_eq_true] at checked
+  obtain ⟨_, _, checked⟩ := checked
+  have missing : methods[target]? = none := List.getElem?_eq_none_iff.mpr outside
+  by_cases opcode : instruction.opcode = 40
+  · simp only [opcode, ite_true, missing, Bool.and_eq_true] at checked
+    have slotted := checked.1
+    refine ⟨?_, ?_⟩
+    · cases tail : prefixes.tail
+      · rfl
+      · simp [localSlotCallWith, tail] at slotted
+    · cases slot : imports[target - methods.length]? with
+      | none => simp [localSlotCallWith, slot] at slotted
+      | some entry =>
+        refine ⟨entry, rfl, ?_⟩
+        simp only [localSlotCallWith, slot, Bool.and_eq_true] at slotted
+        simpa using slotted.2.1.1.1.1.1
+  · simp [opcode] at checked
+
+#print axioms ManagedCallsValid.slot_call
 
 /-- At a live `call` whose raw operand names managed token `token`, the method its `.direct`
     link enters has that token and the site's type arguments. Its operand passes the name check. -/
@@ -1093,12 +1156,12 @@ theorem ManagedCallsValid.direct_operand {methods : List SpecializedMethod}
     (found : emitted.code[pc]? = some (.call method prefixes))
     (live : reachable[pc]? = some true) (rawFound : raw.code[pc]? = some instruction)
     (operand : instruction.operand = .call site) (managed : site.target = .managed token)
-    (linked : emitted.linkAt pc = some (.direct target)) :
+    (linked : emitted.linkAt pc = some (.direct target)) (extracted : target < methods.length) :
     callOperandMatches site (.call method prefixes) = true ∧
     ∃ callee, methods[target]? = some callee ∧ callee.closed.token = token ∧
       callee.arguments = site.typeArguments := by
   obtain ⟨reference, callee, selected, agrees⟩ := valid.direct_callee found live rawFound operand
-    managed linked
+    managed linked extracted
   simp only [calleeMatchesSite, Bool.and_eq_true, beq_iff_eq, and_assoc] at agrees
   exact ⟨reference, callee, selected, agrees.2.1, agrees.2.2.1⟩
 
@@ -1130,19 +1193,22 @@ theorem validated_managed_call {methods : List SpecializedMethod} {imports : Lis
     (List.getElem?_eq_getElem present)
   exact pass
 
-/-- An accepted live `call` linked past every extracted method is an external site calling a
-    slot with its identity and arity. -/
+/-- An accepted live `call` linked past every extracted method calls a slot with its arity: an
+    external site of the slot's identity, or a site of an extracted assembly naming the slot's
+    definition token. -/
 theorem validated_import_call {methods : List SpecializedMethod} {imports : List ImportSlot}
     {raw : RawInstruction} {method : MethodRef} {prefixes : CallPrefixes} {target : Nat}
     (valid : validateManagedCall methods imports raw true (some (.direct target))
       (.call method prefixes) = true)
     (outside : methods.length ≤ target) :
-    ∃ site identity slot, raw.operand = .call site ∧ site.target = .external identity ∧
-      raw.opcode = 40 ∧ importSignatureMatches slot site = true ∧
-      imports[target - methods.length]? = some slot ∧ slot.identity = identity ∧
+    ∃ site slot, raw.operand = .call site ∧ raw.opcode = 40 ∧
+      imports[target - methods.length]? = some slot ∧
       slot.parameterCount = site.parameterCount ∧ slot.hasThis = site.hasThis ∧
       slot.returnsValue = site.returnsValue ∧
-      method.argumentCount = site.parameterCount + (if site.hasThis then 1 else 0) := by
+      method.argumentCount = site.parameterCount + (if site.hasThis then 1 else 0) ∧
+      ((∃ identity, site.target = .external identity ∧ slot.identity = identity ∧
+          importSignatureMatches slot site = true) ∨
+        ∃ token, site.target = .managed token ∧ slot.token = some token) := by
   obtain ⟨offset, opcode, operand⟩ := raw
   cases operand with
   | call site =>
@@ -1154,7 +1220,21 @@ theorem validated_import_call {methods : List SpecializedMethod} {imports : List
       simp only [validateManagedCall, validateManagedCallWith, managedCallTarget,
         Bool.not_true, Bool.false_eq_true,
         ite_false] at valid
-      by_cases call : opcode = 40 <;> simp [call, missing] at valid
+      by_cases call : opcode = 40
+      · simp only [call, ite_true, missing, Bool.and_eq_true] at valid
+        have slotted := valid.1
+        cases found : imports[target - methods.length]? with
+        | none => simp [localSlotCallWith, found] at slotted
+        | some slot =>
+          simp only [localSlotCallWith, found, Bool.and_eq_true] at slotted
+          have bound := slotted.2
+          refine ⟨_, slot, rfl, call, rfl, ?_, ?_, ?_, ?_, .inr ⟨token, rfl, ?_⟩⟩
+          · simpa using bound.1.1.1.2
+          · simpa using bound.1.1.2
+          · simpa using bound.1.2
+          · simpa using bound.2
+          · simpa using bound.1.1.1.1.1
+      · simp [call] at valid
     | external identity =>
       simp only [validateManagedCall, validateManagedCallWith, validateImportCallWith,
         Bool.not_true, Bool.false_eq_true,
@@ -1165,8 +1245,8 @@ theorem validated_import_call {methods : List SpecializedMethod} {imports : List
         simp [found] at valid
         obtain ⟨_, ⟨opcode40, _⟩, ⟨⟨⟨⟨⟨same, arity⟩, receiver⟩, result⟩, argc⟩, typed⟩⟩ :=
           valid
-        exact ⟨_, identity, slot, rfl, rfl, opcode40, typed, rfl, same, arity, receiver, result,
-          argc⟩
+        exact ⟨_, slot, rfl, opcode40, rfl, arity, receiver, result, argc,
+          .inl ⟨identity, rfl, same, typed⟩⟩
   | _ => simp [validateManagedCall, validateManagedCallWith] at valid
 
 /-- Every accepted live `call` is linked to an extracted method or an existing import slot. -/
@@ -1177,7 +1257,7 @@ theorem validated_call_bound {methods : List SpecializedMethod} {imports : List 
     target < methods.length + imports.length := by
   by_cases inside : target < methods.length
   · exact Nat.lt_add_right _ inside
-  · obtain ⟨_, _, _, _, _, _, _, found, _⟩ := validated_import_call valid (Nat.le_of_not_lt inside)
+  · obtain ⟨_, _, _, _, found, -⟩ := validated_import_call valid (Nat.le_of_not_lt inside)
     have := (List.getElem?_eq_some_iff.mp found).1
     omega
 

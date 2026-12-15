@@ -16,10 +16,13 @@ internal sealed class ImportOptions
     internal Dictionary<string, string> Sha256 { get; } = new(StringComparer.Ordinal);
     /// <summary>Expected interface digests by assembly simple name, from `--import-interface-sha256`.</summary>
     internal Dictionary<string, string> InterfaceSha256 { get; } = new(StringComparer.Ordinal);
+    /// <summary>The assumed contracts file named by `--assume-contracts`, as a full path.</summary>
+    internal string? AssumedContracts { get; private set; }
 
     /// <summary>Whether <paramref name="option"/> is one of the import options this class reads.</summary>
     internal static bool Names(string option) =>
-        option is "--import" or "--import-implementation" or "--import-sha256" or "--import-interface-sha256";
+        option is "--import" or "--import-implementation" or "--import-sha256" or "--import-interface-sha256" or
+            "--assume-contracts";
 
     /// <summary>Records one import option; relative paths resolve against <paramref name="directory"/>.</summary>
     internal void Add(string option, string value, string? directory = null)
@@ -29,6 +32,12 @@ internal sealed class ImportOptions
         if (option == "--import")
         {
             Paths.Add(Path.GetFullPath(value, directory ?? Directory.GetCurrentDirectory()));
+            return;
+        }
+        if (option == "--assume-contracts")
+        {
+            if (AssumedContracts is not null) throw new ArgumentException("Duplicate --assume-contracts option.");
+            AssumedContracts = Path.GetFullPath(value, directory ?? Directory.GetCurrentDirectory());
             return;
         }
         int separator = value.IndexOf('=');
@@ -86,6 +95,7 @@ internal sealed class ImportOptions
             values.SelectMany(pair => new[] { option, pair.Key + "=" + pair.Value });
         return Paths.SelectMany(path => new[] { "--import", path })
             .Concat(Named("--import-implementation", Implementations)).Concat(Named("--import-sha256", Sha256))
-            .Concat(Named("--import-interface-sha256", InterfaceSha256));
+            .Concat(Named("--import-interface-sha256", InterfaceSha256))
+            .Concat(AssumedContracts is null ? [] : ["--assume-contracts", AssumedContracts]);
     }
 }

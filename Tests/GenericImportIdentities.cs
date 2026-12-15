@@ -63,7 +63,7 @@ partial class Program
 
                 /-- A linked slot resolves under its full identity and rejects an appended byte. -/
                 theorem indexed_import (call : CallSite) :
-                    let slot : ImportSlot := ⟨identity, "", 1, false, true, none, {}⟩
+                    let slot : ImportSlot := ⟨identity, "", 1, false, true, none, {}, none⟩
                     let imports := (BodyImports.mk [(0, slot)] #[]).byIdentity
                     (callImportSlot imports { call with target := .external identity }).isSome = true ∧
                       (callImportSlot imports { call with target := .external (identity ++ "x") }).isNone = true := by
