@@ -388,13 +388,17 @@ specialization are unsupported. Unconstrained virtual calls on classes use
 [virtual dispatch](SOUNDNESS-EXECUTION.md#virtual-dispatch).
 
 A static Boolean getter used as a compile-time flag selects code the way the JIT does: when a
-plain `call` or the resolved target of `constrained. T; call` takes no parameters, returns
-`System.Boolean` and its own feature certificate shows the same 0 or 1 at every reachable `ret`,
-the pushed word feeds the [feature-flow analysis](#runtime-calls-and-simd) and the block it rules
-out is emitted as unsupported placeholders, so code there is never translated or validated. The
-getter may compute its word from other flag getters, type tests and feature tests, as in
-`=> A.IsActive && !B.IsActive` or `=> TFlag.IsActive || typeof(TFlag) == typeof(Forced)` in a
-closed generic type; a getter supplied by a derived interface folds the same way. The call itself
+plain `call` or the resolved target of `constrained. T; call` is static, returns `System.Boolean`
+and its own feature certificate shows the same 0 or 1 at every reachable `ret`, the pushed word
+feeds the [feature-flow analysis](#runtime-calls-and-simd) and the
+block it rules out is emitted as unsupported placeholders, so code there is never translated or
+validated. The getter may compute its word from other flag getters, type tests and feature
+tests, as in `=> A.IsActive && !B.IsActive` or
+`=> TFlag.IsActive || typeof(TFlag) == typeof(Forced)` in a closed generic type; a getter
+supplied by a derived interface folds the same way. A method with parameters folds when its word
+does not depend on them, as in a false `Flag` guarding
+`static bool CanUse(byte* data) => Flag.IsActive && ((nuint)data & 7) == 0`: its certificate
+treats every argument as unknown, and the call pops them. The call itself
 is still emitted and executed. Lean reads the word from the callee's certificate, which the
 callee's own obligation validates. A getter that reads a static field or an untracked value, a
 tail call, a call cycle and a call to an imported method leave both edges live.

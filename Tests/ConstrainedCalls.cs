@@ -251,15 +251,17 @@ foreach (var name in new[] { "TraceOff", "CountOn" })
 }
 
 // A getter computed from other getters folds through their certificates: conjunction, negation, a chain of
-// getters, generic type tests and derived-interface bodies each prune the clock read they guard. Static slots
-// on closed generic struct receivers run the receiver's closed implementation or the default body of the
-// interface instantiated at its type arguments; a flag there folds like any other.
+// getters, generic type tests, derived-interface bodies and a gate taking an argument each prune the clock read
+// they guard. Static slots on closed generic struct receivers run the receiver's closed implementation or the
+// default body of the interface instantiated at its type arguments; a flag there folds like any other.
 string? widthNarrow = null;
 foreach (var (type, name, pruned, assume) in new (string, string, bool?, bool)[]
 {
     ("ComputedFlags", "TraceBoth", true, false), ("ComputedFlags", "TraceNotOff", true, false),
     ("ComputedFlags", "TraceChained", true, false), ("ComputedFlags", "TraceGated", true, false),
-    ("ComputedFlags", "TraceSilent", true, false),
+    ("ComputedFlags", "TraceSilent", true, false), ("ComputedFlags", "TraceArgument", true, false),
+    // A gate whose word depends on its argument is not a constant, so neither of its blocks is pruned.
+    ("ComputedFlags", "CountSplit", false, false),
     // A getter reading a static field is never constant, so neither of its blocks is pruned.
     ("ComputedFlags", "CountConfigured", false, true),
     ("GenericReceivers", "TraceNarrow", true, false), ("GenericReceivers", "CountWide", null, false),
