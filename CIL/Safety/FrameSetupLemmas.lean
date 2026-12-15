@@ -257,6 +257,13 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     have kept := write_stackLimit hw
     exact kept
 
+/-- A span holder store leaves the stack allocation quota unchanged. -/
+theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
+    {bytes : List (BitVec 8)} {view : SpanView}
+    (h : storeHolder m home shape bytes view = .ok result) : result.stackLimit = m.stackLimit := by
+  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
+  exact (write_stackLimit lengthWritten).trans (write_stackLimit written)
+
 /-- Storing a local leaves the stack allocation quota unchanged. -/
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -266,6 +273,7 @@ theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {valu
     | rfl
     | solve | exact write_stackLimit (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
+    | solve | exact storeHolder_stackLimit (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
