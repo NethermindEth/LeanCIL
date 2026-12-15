@@ -161,6 +161,7 @@ internal static class RuntimeModels
         if (ArgumentGuards.CallModel(reference, profile.Architecture)) return true;
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
         if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
+        if (Spans.Search(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;
@@ -176,6 +177,7 @@ internal static class RuntimeModels
                 ValueTuples.RequirePair(reference.ReturnType, reference.Module, profile.Architecture);
             return true;
         }
+        if (TruncatingConversions.Admits(reference, profile)) return true;
         if (BitModels.Admits(reference, profile)) return true;
         if (WideIntegers.Admits(reference, profile)) return true;
         if (UnsafeModels.CallModel(reference, profile.Architecture)) return true;
