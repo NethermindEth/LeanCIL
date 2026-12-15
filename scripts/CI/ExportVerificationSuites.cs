@@ -71,7 +71,10 @@ internal static class ExportVerificationSuites
             "assumed contracts of the extracted assembly's own methods, discharged by the gates that prove them", [],
             ["Tests/LocalAssumedContracts.cs", "Tests/ContractImports/LocalAddOneProof.lean",
              "Tests/ContractImports/LocalVacuous.lean", "Tests/ContractImports/LocalNeverProof.lean",
-             "Tests/ContractImports/LocalInlineNeverProof.lean", "Tests/ContractImports/LocalTrivialCaller.lean"],
+             "Tests/ContractImports/LocalInlineNeverProof.lean", "Tests/ContractImports/LocalTrivialCaller.lean",
+             "Tests/ContractImports/LocalOfNatNeverProof.lean", "Tests/ContractImports/LocalShadowProgram.lean",
+             "Tests/ContractImports/LocalShadowNeverProof.lean", "Tests/ContractImports/LocalFalseImports.lean",
+             "Tests/ContractImports/LocalFalseImportsProof.lean"],
             Standalone: true)
     ];
 

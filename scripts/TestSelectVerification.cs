@@ -489,7 +489,8 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
     Equal(Select(["Tests/LocalAssumedContracts.cs"]), ["exportslocal"]);
     foreach (var name in new[] { "LocalAddOneProof", "LocalVacuous", "LocalNeverProof", "LocalInlineNeverProof",
-        "LocalTrivialCaller" })
+        "LocalTrivialCaller", "LocalOfNatNeverProof", "LocalShadowProgram", "LocalShadowNeverProof",
+        "LocalFalseImports", "LocalFalseImportsProof" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportslocal"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
