@@ -169,6 +169,9 @@ Test("test entry points", () =>
     Equal(Select(["Tests/ExceptionLint.cs"]), []);
     foreach (var module in new[] { "OperationFacts", "VectorLocalCalls", "SimdCarryCalls" })
         Equal(Select([$"Tests/{module}.lean"]), ["core"]);
+    // Core builds the Tests library, so it owns the root and modules only the root imports.
+    foreach (var path in new[] { "Tests.lean", "Tests/ContractDischarge.lean", "Tests/FixtureMemory.lean" })
+        Equal(Select([path]), ["core"]);
     Equal(Select(["Tests/ProofOutlines.cs"]), ["outlines"]);
     Equal(Select(["Tests/StructOutlines.cs"]), ["outlines-components"]);
     Equal(Select(["Tests/ReceiverLoopOutlines.cs"]), ["outlines-components"]);
@@ -192,16 +195,16 @@ Test("test entry points", () =>
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
     Equal(Select(["Tests/NativeManagedDispatch.cs"]), ["dispatch"]);
-    Equal(Select(["Tests/NativeMethodTables.lean"]), ["dispatch"]);
-    Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["dispatch"]);
-    Equal(Select(["Tests/StackAllocationEvidence.lean"]), ["dispatch"]);
-    Equal(Select(["Tests/ManagedPointerValues.lean"]), ["evidence"]);
+    Equal(Select(["Tests/NativeMethodTables.lean"]), ["core", "dispatch"]);
+    Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["core", "dispatch"]);
+    Equal(Select(["Tests/StackAllocationEvidence.lean"]), ["core", "dispatch"]);
+    Equal(Select(["Tests/ManagedPointerValues.lean"]), ["core", "evidence"]);
     Equal(Select(["Tests/CompilerCorpusCoverage.cs"]), ["dispatch"]);
     foreach (var name in new[]
         { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanConstructors", "AggregateSpanFill", "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
-    Equal(Select(["Tests/VectorStorage.lean"]), ["unsafe"]);
+    Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);
     Equal(Select(["Tests/ExampleAdmissionBaseline.txt"]), ["blockers"]);
@@ -216,7 +219,7 @@ Test("proof and transitive imports", () =>
 {
     Equal(Select(["Examples/Proofs/Countdown.lean"]), ["cli", "contracts", "fsharp", "loops"]);
     Equal(Select(["Tests/Support.lean"]), allSuites);
-    Equal(Select(["Tests/UnsafeCallEvidence.lean"]), ["unsafe"]);
+    Equal(Select(["Tests/UnsafeCallEvidence.lean"]), ["core", "unsafe"]);
     // A proof a documented command verifies changes what that command prints.
     Require(Select(["Examples/Proofs/PastEnd.lean"]).Contains("docs"),
         "A proof the getting-started walkthrough verifies does not select the docs suite");
