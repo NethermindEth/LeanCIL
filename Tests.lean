@@ -139,6 +139,7 @@ import Tests.StrictBinding
 import Tests.StructuralLabels
 import Tests.Support
 import Tests.ThrowEvidence
+import Tests.TruncatingConversions
 import Tests.TypeTestEvidence
 import Tests.UnsafeBlocks
 import Tests.UnsafeCallEvidence

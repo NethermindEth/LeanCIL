@@ -108,9 +108,10 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     // The kernel sees an `in` reference as the reference it is; the extractor compares the modifier exactly.
     string Parameter(TypeReference type) => Type(InReferences.Parameter(type));
 
-    // The kernel sees an `init` accessor as the void method it is; its signature string keeps the modifier.
+    // The kernel sees an `init` accessor as the void method it is and a closed `ref readonly` return as the
+    // reference it is; the signature string keeps the modifier.
     static TypeReference Returned(MethodReference reference) =>
-        InitAccessors.Return(CallReturnType.Resolve(reference));
+        MethodReturns.Runtime(CallReturnType.Resolve(reference));
 
     string Type(TypeReference type, bool preserveGeneric, bool declared = false)
         => RenderType(type, preserveGeneric, declared, methodParameterCount, layouts);
@@ -554,7 +555,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         methodParameterCount = method.GenericParameters.Count;
         return (List(method.Parameters.Select(parameter => Parameter(parameter.ParameterType))),
-            Type(InitAccessors.Return(method.ReturnType)));
+            Type(MethodReturns.Runtime(method.ReturnType)));
     }
 
     /// <summary>
@@ -1083,7 +1084,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         $"hasBody := {Bool(method.HasBody)}, genericArity := {method.GenericParameters.Count}{constraints}, " +
         $"explicitThis := {Bool(method.ExplicitThis)}, callingConvention := {(byte)method.CallingConvention}, " +
         $"attributes := {(uint)method.Attributes}, implementation := {(uint)method.ImplAttributes}, " +
-        $"returnType := {Type(InitAccessors.Return(Closed(method.ReturnType)))}, " +
+        $"returnType := {Type(MethodReturns.Runtime(Closed(method.ReturnType)))}, " +
         $"parameters := {List(method.Parameters.Select(parameter => Parameter(Closed(parameter.ParameterType))))}, " +
         // A slot of any extracted assembly is recorded: dropping one would let a weaker candidate win in Lean.
         $"overrides := {List(method.Overrides

@@ -163,7 +163,7 @@ foreach (string mutation in new[] { "element", "width", "scope", "version", "tok
             case "element": vector.GenericArguments[0] = module.TypeSystem.SByte; break;
             case "width": vector.ElementType.Name = "Vector512`1"; break;
             case "scope": vector.ElementType.Scope = module; break;
-            case "version": ((AssemblyNameReference)vector.ElementType.Scope).Version = new Version(9, 0, 0, 0); break;
+            case "version": ((AssemblyNameReference)vector.ElementType.Scope).Version = new Version(12, 0, 0, 0); break;
             case "token": ((AssemblyNameReference)vector.ElementType.Scope).PublicKeyToken = new byte[8]; break;
             case "arity": vector.GenericArguments.Add(module.TypeSystem.UInt64); break;
             case "encoding": vector.IsValueType = false; break;
