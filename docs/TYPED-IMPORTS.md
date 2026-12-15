@@ -78,10 +78,12 @@ The typed signature boundary rejects open types, generic declaring types (an ext
 be a static method of a generic class, but such a method cannot be exported or imported),
 unsupported constraints, reference type arguments and recursively nested
 `modreq`/`modopt` nodes, including the `modreq(InAttribute)` that entry selection admits on
-`in` parameters of virtual members and the `modreq(IsExternalInit)` it admits on `init`
-accessor returns. Contract methods are static and non-virtual, and C# emits those modifiers only
-on virtual members, private explicit implementations and instance `init` accessors, so no
-exported or imported identity can differ from another only in a modifier. Ordinary in/out
+`in` parameters of virtual members and on `ref readonly` returns, and the
+`modreq(IsExternalInit)` it admits on `init` accessor returns. Contract methods are static and
+non-virtual, and C# emits the parameter and `init` modifiers only on virtual members, private
+explicit implementations and instance `init` accessors; a static `ref readonly` method is refused
+at the boundary. No exported or imported identity can therefore differ from another only in a
+modifier. Ordinary in/out
 definition flags are retained. A call-site
 MemberRef does not encode all definition parameter flags; the checker compares
 the actual call-site type encoding and the published flags with the selected

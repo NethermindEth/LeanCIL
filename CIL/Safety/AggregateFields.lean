@@ -222,12 +222,6 @@ end CIL
 
 namespace CIL.Safety
 
-/-- Reducing a number modulo `256^width` keeps its `width`-byte encoding. -/
-theorem numberBytes_mod (number width : Nat) :
-    numberBytes (number % 256 ^ width) width = numberBytes number width := by
-  conv => rhs; rw [← numberBytes_byteNumber (numberBytes number width), numberBytes_length]
-  rw [byteNumber_numberBytes]
-
 /-- The number a checked `stfld` of `value` writes in `width` bytes, reduced to that width:
     an int or word at 1, 2, 4 or 8 bytes, or a 16- or 32-byte vector. `none` where the store
     faults or the value is a snapshot. -/
@@ -913,7 +907,6 @@ theorem LocalSnapshots.load_aggregate_field {memory : Memory} {slots : List Loca
 #print axioms LocalSnapshots.load_signed_field
 #print axioms LocalSnapshots.load_aggregate_field
 
-#print axioms numberBytes_mod
 #print axioms fieldStoreNumber_lt
 #print axioms read_after_field_write
 

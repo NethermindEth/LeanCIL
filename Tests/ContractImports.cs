@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ../scripts/Consumer/ConsumerVerification.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
+#:include PreparedLeanFixtures.cs
 #:include GeneratedEvidence.cs
 #:include DeepImportChecks.cs
 
@@ -788,6 +789,24 @@ foreach ((Action<MethodDefinition> Mutation, string Diagnostic) test in new (Act
     MutateLibrary(module => test.Mutation(module.GetType("ImportFixture.Library").Methods.Single(method => method.Name == "AddOne")));
     Reject(Command(), test.Diagnostic);
 }
+// An overload whose signature the importer cannot express is another method, not a rival definition.
+Reset();
+MutateLibrary(module =>
+{
+    TypeReference span = new("System", "Span`1", module, module.TypeSystem.CoreLibrary, true);
+    span.GenericParameters.Add(new GenericParameter(span));
+    GenericInstanceType spanOfUInt64 = new(span);
+    spanOfUInt64.GenericArguments.Add(module.TypeSystem.UInt64);
+    MethodDefinition overload = new("AddOne", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+        module.TypeSystem.UInt64);
+    overload.Parameters.Add(new ParameterDefinition("values", ParameterAttributes.None, spanOfUInt64));
+    ILProcessor body = overload.Body.GetILProcessor();
+    body.Emit(OpCodes.Ldc_I4_0);
+    body.Emit(OpCodes.Conv_U8);
+    body.Emit(OpCodes.Ret);
+    module.GetType("ImportFixture.Library").Methods.Add(overload);
+});
+Run(Command());
 foreach ((OpCode opcode, string diagnostic) in new[]
 {
     (OpCodes.Callvirt, "callvirt requires an adjacent concrete constrained receiver"),
@@ -850,6 +869,106 @@ foreach (string? adjacentSidecar in new[] { "{ not a contract interface", null }
         throw new InvalidOperationException("An adjacent sidecar of an uncalled library entered the extraction.");
 }
 Console.WriteLine("PASS adjacent sidecars of uncalled libraries need no pins and stay out of the extraction");
+
+// A call into an undescribed assembly on a branch feature flow prunes has no link; it names an
+// opaque owner, and the method runs without reaching it.
+Reset();
+File.Delete(sidecar);
+using (ModuleDefinition module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(app))))
+{
+    TypeDefinition application = module.GetType("ImportFixture.Application");
+    MethodReference addOne = (MethodReference)application.Methods.Single(method => method.Name == "Entry")
+        .Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Call).Operand;
+    MethodAttributes attributes = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig;
+    MethodDefinition feature = new("DisabledFeature", attributes, module.TypeSystem.Boolean);
+    feature.Body.GetILProcessor().Emit(OpCodes.Ldc_I4_0);
+    feature.Body.GetILProcessor().Emit(OpCodes.Ret);
+    MethodDefinition disabled = new("Disabled", attributes, module.TypeSystem.UInt64);
+    disabled.Parameters.Add(new ParameterDefinition("value", ParameterAttributes.None, module.TypeSystem.UInt64));
+    ILProcessor body = disabled.Body.GetILProcessor();
+    Instruction skip = body.Create(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Call, feature);
+    body.Emit(OpCodes.Brfalse_S, skip);
+    body.Emit(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Call, addOne);
+    body.Emit(OpCodes.Ret);
+    body.Append(skip);
+    body.Emit(OpCodes.Ret);
+    application.Methods.Add(feature);
+    application.Methods.Add(disabled);
+    module.Write(app);
+}
+Run([.. cli, "extract", app, "ImportFixture.Application::Disabled(ulong)", output]);
+string disabledProof = Path.Combine(directory, "Disabled.lean");
+File.WriteAllText(disabledProof, """
+    import Extracted
+
+    namespace ExampleProof
+
+    theorem correctness (value : CIL.W64) (memory : CIL.Safety.Memory) :
+        (CIL.Safety.invoke Extracted.program 8 0 [.scalar (.i64 value)] memory).map Prod.snd =
+          .ok [.scalar (.i64 value)] := rfl
+    end ExampleProof
+    """);
+Run([.. cli, "verify", output, "--proof", disabledProof]);
+Console.WriteLine("PASS an unlinked call on a pruned branch names an opaque owner");
+
+// A modelled call into System.Runtime, which the platform table describes through another type, is refused when
+// its owner's definition is removed; only an assembly the table describes nothing of names an opaque owner.
+Reset();
+using (ModuleDefinition module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(app))))
+{
+    TypeDefinition application = module.GetType("ImportFixture.Application");
+    IMetadataScope runtime = module.TypeSystem.CoreLibrary;
+    MethodReference max = new("Max", module.TypeSystem.UInt64, new TypeReference("System", "Math", module, runtime));
+    max.Parameters.Add(new ParameterDefinition(module.TypeSystem.UInt64));
+    max.Parameters.Add(new ParameterDefinition(module.TypeSystem.UInt64));
+    MethodReference popCount = new("PopCount", module.TypeSystem.Int32,
+        new TypeReference("System.Numerics", "BitOperations", module, runtime));
+    popCount.Parameters.Add(new ParameterDefinition(module.TypeSystem.UInt64));
+    MethodDefinition platform = new("PlatformCalls",
+        MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, module.TypeSystem.UInt64);
+    platform.Parameters.Add(new ParameterDefinition("value", ParameterAttributes.None, module.TypeSystem.UInt64));
+    platform.Parameters.Add(new ParameterDefinition("other", ParameterAttributes.None, module.TypeSystem.UInt64));
+    ILProcessor body = platform.Body.GetILProcessor();
+    body.Emit(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Call, popCount);
+    body.Emit(OpCodes.Conv_U8);
+    body.Emit(OpCodes.Ldarg_0);
+    body.Emit(OpCodes.Ldarg_1);
+    body.Emit(OpCodes.Call, max);
+    body.Emit(OpCodes.Add);
+    body.Emit(OpCodes.Ret);
+    application.Methods.Add(platform);
+    module.Write(app);
+}
+string platformOutput = Path.Combine(directory, "PlatformCalls");
+Run([.. cli, "extract", app, "ImportFixture.Application::PlatformCalls(ulong,ulong)", platformOutput]);
+RequireLeanFixtures("CIL.Extraction.Translation");
+string platformEvidence = NarrowEvidence(File.ReadAllText(Path.Combine(platformOutput, "Extracted.lean")),
+    "method0_body_validated");
+string MathDefinition(string name) => $"0x{Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(name))})], kind := ";
+if (!platformEvidence.Contains(MathDefinition("BitOperations"), StringComparison.Ordinal))
+    throw new InvalidOperationException("The platform table does not describe System.Runtime through BitOperations.");
+System.Text.RegularExpressions.Regex mathEntry = new(
+    @"(,\s*)?\{ assembly := \{(?:[^{}]|\{[^{}]*\})*\}, parts := \[[^\]]*" + System.Text.RegularExpressions.Regex.Escape(MathDefinition("Math")) +
+    @"[^}]*\}(,\s*)?");
+if (mathEntry.Matches(platformEvidence).Count != 1)
+    throw new InvalidOperationException("Expected one System.Math platform definition.");
+string controlPath = Path.Combine(directory, "PlatformCalls-control.lean");
+File.WriteAllText(controlPath, platformEvidence);
+var control = Execute(["lake", "env", "lean", controlPath], cwd: FixturePackage());
+if (control.Code != 0)
+    throw new InvalidOperationException("The unmodified platform call evidence was rejected: " + control.Output);
+string forgedPath = Path.Combine(directory, "PlatformCalls-without-math.lean");
+File.WriteAllText(forgedPath, mathEntry.Replace(platformEvidence,
+    match => match.Groups[1].Success && match.Groups[2].Success ? match.Groups[2].Value : "", 1));
+var forged = Execute(["lake", "env", "lean", forgedPath], cwd: FixturePackage());
+if (forged.Code == 0 ||
+    !forged.Output.Contains("the decoded method does not match its body bytes or metadata", StringComparison.Ordinal))
+    throw new InvalidOperationException("A modelled call whose owner's definition was removed was accepted: " +
+        forged.Output);
+Console.WriteLine("PASS a modelled platform call whose owner's definition is removed is refused");
 
 Reset();
 Run(Command());
