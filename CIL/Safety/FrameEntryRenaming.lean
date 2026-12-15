@@ -185,11 +185,12 @@ private theorem storeHolder_not_thrown (memory : Memory) (home : Reference)
   unfold storeHolder storeSpanSlot
   split
   · intro failed; cases failed
-  · repeat' first
-      | exact checkedAt_not_thrown _ _ _ _
-      | (intro _ failed; cases failed)
-      | (intro _; apply bind_not_thrown)
-      | apply bind_not_thrown
+  · iterate 6
+      apply bind_not_thrown
+      · exact checkedAt_not_thrown _ _ _ _
+      intro _
+    intro failed
+    cases failed
 #print axioms storeHolder_not_thrown
 
 /-- Initializing a byte home as `makeLocal` does cannot raise a named CLR exception. -/
