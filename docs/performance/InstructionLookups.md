@@ -140,8 +140,9 @@ the cost per byte grows more than 1.15 times from one length to the next. Run th
 
 The suite also measures `decide +kernel` on runtime model lookups of the first, middle and last
 entry of a table of 16 and of 256 entries, less the same statements closed with `sorry`.
-`model_table%` writes the table as a literal balanced tree keyed by method name code, so a lookup
-walks at most four more levels in the larger table and compares one method reference at the leaf:
+`model_table%` writes a balanced tree keyed by method name code. Constructor keys also use the
+owner head, so a lookup skips unrelated tuple constructors. The larger table needs at most four
+more levels and compares one method reference at the leaf.
 66,364 and 68,298 heartbeats for the first entry, 64,693 and 64,700 for the middle entry (the
 root), and 66,319 and 68,478 for the last. The suite fails when any position costs more than
 1.05 times as much at 256 entries as at 16.

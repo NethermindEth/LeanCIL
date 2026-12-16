@@ -180,12 +180,18 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             return;
         }
         if (code == Code.Call && RuntimeModels.CallModel(reference, profile) ||
-            code == Code.Newobj && RuntimeModels.ConstructorModel(reference, profile.Architecture)) return;
+            code == Code.Newobj && RuntimeModels.NewobjModel(reference, profile.Architecture)) return;
         RuntimeModels.ValidateCallScope(reference);
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),
             methods[method], methods);
         if (code != Code.Newobj) return;
         if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
-        else layouts.Size(MethodSpecialization.DeclaringType(target));
+        else
+        {
+            var constructed = MethodSpecialization.DeclaringType(target);
+            if (layouts.AggregateLayout(constructed).Spans.Count > 0)
+                MetadataValidation.ByValue(constructed, method.Module, profile.Architecture);
+            layouts.Size(constructed);
+        }
     }
 }

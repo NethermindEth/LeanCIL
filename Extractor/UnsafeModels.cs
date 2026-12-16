@@ -221,8 +221,8 @@ internal static class ValueBitCasts
     {
         MetadataValidation.Type(type, module, architecture: architecture);
         RuntimeModels.ValidateTypeIdentity(type, module, architecture);
-        if (MetadataValidation.IsAggregate(type, module))
-            return MetadataValidation.Layout(type, module, architecture);
-        return MetadataValidation.IntegerVectorWidth(type);
+        if (!MetadataValidation.IsAggregate(type, module)) return MetadataValidation.IntegerVectorWidth(type);
+        MetadataValidation.ByValue(type, module, architecture);
+        return MetadataValidation.Layout(type, module, architecture);
     }
 }

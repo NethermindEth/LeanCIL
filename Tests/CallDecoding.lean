@@ -46,6 +46,33 @@ theorem virtualCall : withoutLink 111 name!"Run" "Run" = true := rfl
 theorem construction : withoutLink 115 name!".ctor" ".ctor" = true := rfl
 #print axioms construction
 
+/-- No tuple constructor shares its lookup bucket with any other constructor. -/
+theorem constructorBuckets :
+    valueTupleEntries.all (fun entry =>
+      ((runtimeModels.find? entry.key).map List.length) == some 1) = true := by
+  decide +kernel
+
+#print axioms constructorBuckets
+
+/-- A nonzero layout index selects the tuple's row. A size mismatch there refuses the model
+    even when the first row has the right size. -/
+theorem tupleConstructorSize :
+    let identity := integerTupleIdentity 3 "System.Byte"
+    let method : MethodRef := {
+      owner := .aggregate identity 1, name := name!".ctor", hasThis := true,
+      genericArity := 0, returnType := .void, parameters := List.replicate 3 (.primitive .byte) }
+    let raw : RawLayout := {
+      identity, explicit := false, auto := true, packing := 0, declaredSize := 0,
+      fields := List.replicate 3 ⟨.unsigned8, none⟩ }
+    let layout := fun size =>
+      (⟨⟨size, [⟨0, 1, false⟩, ⟨1, 1, false⟩, ⟨2, 1, false⟩]⟩, 4, []⟩ : ComputedLayout)
+    let resolve := fun size => runtimeModel
+      { rawLayouts := [raw, raw], layouts := #[layout 4, layout size] } .newobj method
+    resolve 4 = some (.intrinsic (.scalar (.valueTuple 8 3 4)) 3) ∧ resolve 3 = none := by
+  decide +kernel
+
+#print axioms tupleConstructorSize
+
 /-- Both helpers use the same scoped vector type in each occurrence of their type argument. -/
 private def vectorSite (read : Bool) (element : PrimitiveType) : RawInstruction := Id.run do
   let vector := fun name => TypeExpr.apply (.constructor intrinsicsScope
@@ -165,7 +192,7 @@ theorem divRemTupleLayout :
       identity, auto := true, explicit := false, declaredSize := 0,
       packing := 0, fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }
     let env := fun (raw : RawLayout) alignment =>
-      let computed := (⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, alignment⟩ : ComputedLayout)
+      let computed := (⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, alignment, []⟩ : ComputedLayout)
       ({ rawLayouts := [{ row with identity := "Fixture" }, raw],
          layouts := #[computed, computed] } : LayoutEnvironment)
     let refused := fun raw alignment =>

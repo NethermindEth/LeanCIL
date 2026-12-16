@@ -9,7 +9,8 @@ import CIL.Extraction.SearchTreeLiteral
 # Runtime model tables
 
 A model table resolves a typed `MethodRef` for `call`, `callvirt` or `newobj`.
-The method's name code selects a leaf. Its entry checks the name, opcode, owner and signature.
+The method name and, for constructors, the owner head select a bucket. Each entry checks the
+name, opcode, owner and signature.
 `model_table%` writes a table as a literal balanced tree, so a lookup costs the depth of the tree
 and the comparison of one reference. Modules that define entries import this one.
 `CIL.Extraction.RuntimeModels` gathers the entries into the runtime table.
@@ -118,20 +119,32 @@ def ModelEntry.exact (opcode : CallOpcode) (method : MethodRef) (declared : Open
   .single opcode method.owner.genericHead method.name (.declaration (· == declared))
     (fun _ reference => if reference = method then some model else none)
 
-/-- The search key of an entry: the code of its method name. -/
-def ModelEntry.key (entry : ModelEntry) : Nat := entry.name.code
+/-- Constructor buckets distinguish aggregate identities and generic type definitions.
+    A bucket match still requires equality of the full owner head, name and opcode. -/
+private def modelKey (name : MetadataName) (owner : TypeExpr) : Nat :=
+  if name == name!".ctor" then
+    match owner.genericHead with
+    | .aggregate identity _ =>
+      identity.toByteArray.data.toList.foldl (fun key byte => key * 256 + byte.toNat) name.code
+    | .constructor _ type | .objectConstructor _ type =>
+      type.levels.foldl (fun key level => key + level.name.code) name.code
+    | _ => name.code
+  else name.code
+
+/-- The insertion key uses the same owner normalization as lookup. -/
+def ModelEntry.key (entry : ModelEntry) : Nat := modelKey entry.name entry.owner
 
 /-- Whether two entries claim the same opcode, owner head and name, so one would hide the other. -/
 def ModelEntry.sameSlot (left right : ModelEntry) : Bool :=
-  left.key == right.key && left.opcode == right.opcode && left.owner == right.owner
+  left.name == right.name && left.opcode == right.opcode && left.owner == right.owner
 
-/-- Model entries by name code; the entries under one code are tried in order. -/
+/-- Model entries by search key. Entries in a bucket are tried in order. -/
 abbrev ModelTable := SearchTree (List ModelEntry)
 
 /-- The entry for the method's name, opcode and owner head. -/
 def ModelTable.entry? (table : ModelTable) (opcode : CallOpcode) (method : MethodRef) :
     Option ModelEntry := do
-  let entries ← table.find? method.name.code
+  let entries ← table.find? (modelKey method.name method.owner)
   entries.find? fun entry =>
     entry.name == method.name && entry.opcode == opcode &&
       entry.owner == (if entry.ownsName &&

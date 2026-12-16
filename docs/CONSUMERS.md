@@ -100,7 +100,7 @@ Gate, variant and project names use letters, digits, `_`, `.` and `-`; gate and 
 must be unique ignoring case. A variant cannot be named `production`, and `profiles` must not
 repeat a profile. Unknown manifest properties are rejected. A gate may also give
 `initializedTypes` and `typeArguments`, with the meaning of the `extract` options
-`--assume-initialized` and `--type-argument`.
+`--assume-initialized` and `--type-argument`, and the contract import keys below.
 
 | Key | Meaning |
 | --- | --- |
@@ -111,6 +111,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `variants[].expect` | `certifies`, `rejected` or `unchanged`; see the table of verdicts below. |
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
 | `variants[].statement` | `independent` lets a `certifies` variant verify a theorem other than production's statement, such as one that accepts a witness. It is never the default. |
+| `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | [Contract imports](CONTRACT-INTERFACES.md) of the gate, as the `extract` options `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256`: a list of sidecars and three objects keyed by assembly simple name. Paths are relative to the manifest. Every variant of the gate extracts with them. |
 | `variants[].initializedTypes` | Replaces the gate's list. |
 | `variants[].program` | `same`, `renamed` or `different`: how the variant's program must relate to production's. Required with `unchanged` or `programOf`. |
 | `variants[].programOf` | Another variant of the gate whose extraction `program` compares with instead of production's. It must run under the same profiles. |
@@ -118,7 +119,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes` and `typeArguments` for every gate that does not give its own. |
+| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -187,13 +188,13 @@ proof.
 import Extracted
 import CIL.Safety.MethodContract
 open CIL.Safety
-/-- Production's contract: the wrapping sum, with caller memory unchanged. -/
+/-- Production's contract: the wrapping sum, preserving caller storage. -/
 def Witness.contract : MethodContract (CIL.W64 × CIL.W64) where
   args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
   pre _ _ := True
   footprint _ := []
   post input initial final values :=
-    final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
+    final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
 /-- The witness inputs make the extracted method return other than their wrapping sum. -/
 theorem Witness.refuted : Witness.contract.Refuted Extracted.program 0 :=
   .of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial
@@ -276,7 +277,10 @@ that kind and status lines include `, kind: process-init-failed`.
 verify, and otherwise holds `status` (`same`, `different`, `unavailable` or `independent`) and
 the `production` and `variant` statements as the theorem audits print them. When a variant fails
 before its proof is checked, `stage` and `error` name that step. An `unchanged` variant's
-`status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. The JSON
+`status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. A certifying row
+whose caller relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts) passes with
+`status` `verified-assuming` in place of `verified`, and the text output prints an `ASSUMING` line
+for it and counts such rows in its summary. The JSON
 document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
 
@@ -289,6 +293,8 @@ paths select by file kind:
 - A template selects the variants instantiated from it, a profile file the variants extracted
   with it, a catalog or a catalog family's template the gates generated from it, and the
   manifest selects every variant.
+- A sidecar or implementation selects the variants that name it or whose extraction imported it,
+  including one resolved beside its sidecar or the extracted assembly.
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
@@ -331,8 +337,8 @@ seconds. The text form prints one group per line. An empty selection plans no gr
 `manifest` is the digest of the current manifest and catalogs; it takes no selection option.
 `--require-results directory --plan plan.json` reads every `*.json` file under the directory,
 each of which must be a results file. It fails unless each row the plan selected has exactly one
-result, with `status` `verified`, `rejected` or `unchanged`, and every file has the plan's
-`manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
+result, with `status` `verified`, `verified-assuming`, `rejected` or `unchanged`, and every file
+has the plan's `manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
 each row id that breaks a rule. A plan with no rows passes.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
@@ -981,6 +987,40 @@ methods and methods of generic types are rejected.
 - An extraction with recorded static-value assumptions cannot be exported. This restriction does
   not weaken the extractor's admission or profile rules.
 
+### Assumed contracts of native-backed methods
+
+An export whose method's body reaches a P/Invoke can publish its contract without an
+implementation proof when the manifest states the assumption it rests on. Such an export gives
+`assumption` and `profiles`, and no `artifact`, `theorem`, `program` or `referenceProfile`:
+
+```json
+{
+  "method": "Lib.Accelerators::KeccakF(ulong&)",
+  "contract": "Lib.Contracts.keccakF",
+  "profiles": [{ "profile": "scalar" }, { "profile": "arm64-advsimd" }],
+  "assumption": "KeccakF calls the zkVM keccak-f syscall, which permutes the 25-word state in place."
+}
+```
+
+- `profiles` lists distinct built-in profiles; each gets an assumed certification.
+- The method must be exportable as above, and it, or a method of its own module that its body
+  calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
+  `[LibraryImport]` method calls. None of the body's IL is validated, so the assumption must cover
+  everything the method does, its managed code included.
+- The contract's interface is checked as for a proved export: the published module must match its
+  `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
+  digest is computed from it.
+- The export records `assumption` under the interface digest, and the certification records it in
+  place of the theorem, statement and statement digest, with no static identities or initialization
+  assumptions. One method is assumed under all of its profiles or none.
+- `--bundle` is rejected, since an assumed export has no proof to bundle, and the command prints
+  the assumed exports.
+
+A caller imports the sidecar as for a proved export, and its report names the assumption. A proved
+export whose extraction relies on assumed contracts records them in `assumedDependencies` and the
+command prints them, so callers of that export see the same assumptions; see
+[assumed contracts](CONTRACT-INTERFACES.md#assumed-contracts).
+
 Static identities are stable across separate extractions and body-only rebuilds. They use the
 full assembly identity and full field name. `StaticWorldValid` describes the fields in its
 descriptor list and permits other loaded immutable fields in the same valid registry. Its
@@ -1182,7 +1222,8 @@ boilerplate and name clashes:
   (across `enterFrame`, `write`, `CallResult`, `EntryMemory`, `LoopFrame`, `FrameInvariants`,
   `ConstructStorage`, `And`, and `MethodContract.pre`) and standard storage/length/`ValidCall`
   `precondition` goals automatically when derivable from context, leaving unproved side goals
-  untouched; `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
+  untouched, and its `issued` activation bound from the context's `nextIdentity` growth;
+  `cil_contract_construct (snapshots := ..)`, `cil_carry_construct`, and a subsequent
   `cil_contract_steps (snapshots := ..)` carry `LocalSnapshots`, `LoopFrame.homes`,
   `Checked.completeHomes`, `FrameInvariants.formed`, and retained home access across a hand
   `enterFrame` and `newobj`, and `ConstructStorage.after_write_leaveFrame`,
@@ -1239,7 +1280,9 @@ boilerplate and name clashes:
   allocation), read-only/write-only views, uninitialized outputs (`bytes := none`), sparse
   `(offset, byte)` layouts (`sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`), and symbolic
   payloads (`bufferMemory_wellFormed`, `bufferMemory_access`, `bufferMemory_read`,
-  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`),
+  `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, `cil_fixture_check`;
+  frame allocations must carry labels below the allocation count, `Allocation.labelBelow`, which
+  `cil_fixture_labels` checks),
   and uniform read/write buffers (`fixtureRef`, `fixtureView`, `fixtureMemory`,
   `fixtureMemory_wellFormed`, `fixtureMemory_access`, `fixtureMemory_read`,
   `fixtureMemory_read_exact`, `fixtureMemory_validCall`, `fixtureMemory_staticWorld`,

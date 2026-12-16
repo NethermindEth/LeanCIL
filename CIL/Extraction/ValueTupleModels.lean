@@ -43,11 +43,14 @@ def valueTupleEntries : List ModelEntry :=
     { opcode := .newobj, owner := .aggregate (integerTupleIdentity arity element.display) 0,
       name := name!".ctor", overloads := [constructorRow arity element width] }
 
-/-- Every admitted tuple constructor runs a scalar intrinsic. -/
-theorem valueTupleEntries_yields {property : RuntimeModel → Prop}
-    (intrinsic : ∀ operation argc, property (.intrinsic operation argc)) :
-    ∀ entry ∈ valueTupleEntries, entry.Yields property := by
-  intro entry listed reader method model found
+/-- A tuple constructor emits the same size that its layout check requires. -/
+theorem valueTupleEntries_resolve {entry : ModelEntry} (listed : entry ∈ valueTupleEntries)
+    {reader : CallLayouts} {method : MethodRef} {model : RuntimeModel}
+    (found : entry.resolve reader method = some model) :
+    ∃ element width arity,
+      integerTupleResult reader method.owner element (width / 8) arity = true ∧
+      model = .intrinsic (.scalar (.valueTuple width arity
+        (autoInstanceSize (arity * (width / 8))))) arity := by
   obtain ⟨row, selected, resolved⟩ := Option.bind_eq_some_iff.mp found
   simp only [valueTupleEntries, List.mem_flatMap, List.mem_map] at listed
   obtain ⟨arity, _, ⟨element, width, signed⟩, _, rfl⟩ := listed
@@ -57,8 +60,18 @@ theorem valueTupleEntries_yields {property : RuntimeModel → Prop}
   simp only [constructorRow] at resolved
   split at resolved
   · cases resolved
-    exact intrinsic _ _
+    exact ⟨element, width, arity, by assumption, rfl⟩
   · contradiction
+
+#print axioms valueTupleEntries_resolve
+
+/-- Every admitted tuple constructor runs a scalar intrinsic. -/
+theorem valueTupleEntries_yields {property : RuntimeModel → Prop}
+    (intrinsic : ∀ operation argc, property (.intrinsic operation argc)) :
+    ∀ entry ∈ valueTupleEntries, entry.Yields property := by
+  intro entry listed reader method model found
+  obtain ⟨_, _, _, _, rfl⟩ := valueTupleEntries_resolve listed found
+  exact intrinsic _ _
 
 #print axioms valueTupleEntries_yields
 

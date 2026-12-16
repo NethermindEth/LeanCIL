@@ -720,7 +720,11 @@ private def pushedKind (raw : RawMethod)
         if (nativeDispatchStorage context type).isSome then none else
           return scalarType (.byref type)
       | _ => none
-    else if instruction.opcode ∈ [124, 127] then some .reference
+    -- `ldflda` of an enum span field pushes the kind its span members take as receiver.
+    else if instruction.opcode == 124 then
+      let .field _ _ type _ _ := instruction.operand | none
+      return scalarType (.byref type)
+    else if instruction.opcode == 127 then some .reference
     -- `ldfld` and `ldsfld`.
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none

@@ -32,14 +32,8 @@ internal static class ValueTuples
         var tuple = (GenericInstanceType)type;
         RequirePrimitiveArguments(tuple);
         var arity = tuple.GenericArguments.Count;
-        var definition = tuple.ElementType.Resolve() ?? throw new InvalidDataException($"Unresolved aggregate: {type.FullName}");
-        var fields = definition.Fields.Where(field => !field.IsStatic).ToArray();
-        if (!tuple.IsValueType || !tuple.ElementType.IsValueType || !definition.IsValueType || !definition.IsAutoLayout ||
-            definition.FullName != tuple.ElementType.FullName ||
-            definition.Module.Assembly.Name.Name != "System.Private.CoreLib" ||
-            definition.BaseType is not { FullName: "System.ValueType" } ||
-            definition.GenericParameters.Count != arity ||
-            definition.PackingSize > 0 || definition.ClassSize > 0 || fields.Length != arity ||
+        var fields = RuntimeModels.CoreLibraryStructFields(tuple, tuple.ElementType.FullName, arity, sequential: false);
+        if (fields.Length != arity ||
             fields.Select((field, index) => field.Name == $"Item{index + 1}" &&
                 field.FieldType is GenericParameter { Type: GenericParameterType.Type } parameter && parameter.Position == index).Contains(false))
             throw new InvalidDataException($"Unsupported aggregate layout: {type.FullName}");

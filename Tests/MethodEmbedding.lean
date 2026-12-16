@@ -79,7 +79,7 @@ theorem second_method : MethodEmbeds [{ code := [.ret], locals := [], returnsVal
 theorem inserted_invocation (memory : Safety.Memory) (condition value : W32) :
     Safety.invoke [inserted] (executionBound [body] 0) 0
       [.scalar (.i32 condition), .scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   apply dead_block_inserted.invoke
   show Safety.invoke [body] _ 0 _ memory = _
   by_cases zero : condition = 0
@@ -206,19 +206,19 @@ theorem stored_embeds : MethodEmbedsDeadLocals [stored] 0 stored := by cil_embed
 /-- One stepped proof about `stored`: it returns its argument and leaves memory alone. -/
 theorem stored_invocation (memory : Safety.Memory) (value : W32) :
     Safety.invoke [stored] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps
 
 /-- `stored_invocation` covers the extraction without dead locals. -/
 theorem stored_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [stored] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   stored_embeds.invoke (stored_invocation memory value)
 
 /-- The same `stored_invocation` covers the extraction with the dead locals. -/
 theorem stored_dead_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [storedDead] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   stored_dead_embeds.invoke (stored_invocation memory value)
 
 /-- Jumps to a throw. -/
@@ -271,7 +271,7 @@ theorem stored_dead_spans_embeds : MethodEmbedsDeadLocals [storedDeadSpans] 0 st
 /-- The original invocation proof transfers across both kinds of dead span slots. -/
 theorem stored_dead_spans_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [storedDeadSpans] (executionBound [stored] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   stored_dead_spans_embeds.invoke (stored_invocation memory value)
 
 #print axioms stored_dead_spans_returns
@@ -379,13 +379,13 @@ theorem vector_dead_embeds : MethodEmbedsDeadLocals [vectorDead] 0 vectorKept :=
 /-- `vectorKept` returns its argument; its opaque local allocates nothing. -/
 theorem vector_invocation (memory : Safety.Memory) (value : W32) :
     Safety.invoke [vectorKept] (executionBound [vectorKept] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps
 
 /-- Frame entry with opaque locals pads the same way, so the invocation transfers. -/
 theorem vector_dead_returns (memory : Safety.Memory) (value : W32) :
     Safety.invoke [vectorDead] (executionBound [vectorKept] 0) 0 [.scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) :=
   vector_dead_embeds.invoke (vector_invocation memory value)
 
 -- A live instruction that differs is still reported under dead locals.
@@ -559,7 +559,7 @@ theorem caller_embeds : MethodEmbeds [caller] 0 caller := by cil_embed
 private def otherSignature : Method := { caller with declared := instanceSignature }
 /-- caller with other layout tables. -/
 private def otherEnvironment : Method :=
-  { caller with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } }
+  { caller with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } }
 /-- caller with another link for its call. -/
 private def otherLink : Method :=
   { caller with links := [(1, .direct 9), (3, .virtual [(.void, 2)])] }

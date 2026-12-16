@@ -23,11 +23,12 @@ def unsafeOwner : TypeExpr :=
   .atom runtimeScope "System.Runtime.CompilerServices.Unsafe" .classType
 
 /-- The type argument of a static reference of generic arity one whose owner is exactly
-    `unsafeOwner`; an owner with type arguments of its own names no helper. -/
+    `unsafeOwner`; an owner with type arguments of its own names no helper. `Int128`, which has
+    no layout row, is none. -/
 def unsafeArgument (method : MethodRef) : Option TypeExpr :=
   if method.owner != unsafeOwner || method.hasThis || method.genericArity != 1 then none
   else match method.methodArguments with
-    | [element] => some element
+    | [element] => if isInt128 element then none else some element
     | _ => none
 
 /-- Whether `method` takes `parameters element` and returns `result element` for an element with a

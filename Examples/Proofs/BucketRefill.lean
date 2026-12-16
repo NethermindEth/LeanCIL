@@ -32,10 +32,12 @@ theorem correctness (memory : Memory) (bucket items : Reference) (length : Nat)
         [.object (.address bucket), .object (.address items)] memory = .ok (final, []) ∧
       Confined [Bucket.Items.entry bucket] memory final ∧
       Bucket.Items.Holds final bucket (.address items) := by
-  obtain ⟨stored, framed, held⟩ := owned.store live.object
+  have entered := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨stored, framed, held⟩ := entered.store enteredLive.object
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨_, ?_, framed, held⟩
+  refine ⟨_, ?_, (Confined.enterActivation _ _).trans framed, held⟩
   cil_checked_steps [stored]
 
 #print axioms correctness
