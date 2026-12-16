@@ -42,7 +42,8 @@ if (args is ["--child"])
         armSha3 = Sha3.IsSupported,
         armSha364 = Sha3.Arm64.IsSupported,
         vector128Accelerated = Vector128.IsHardwareAccelerated,
-        vector256Accelerated = Vector256.IsHardwareAccelerated
+        vector256Accelerated = Vector256.IsHardwareAccelerated,
+        vector512Accelerated = Vector512.IsHardwareAccelerated
     }));
     return;
 }
@@ -55,6 +56,7 @@ string[] switches = ["EnableHWIntrinsic", "EnableSSE2", "EnableSSSE3", "EnableSS
     "PreferredVectorBitWidth"];
 var configurations = new List<(string Name, string? Switch, string? Value)> { ("default", null, null) };
 configurations.AddRange(switches.Where(name => name != "PreferredVectorBitWidth").Select(name => (name + "=0", (string?)name, (string?)"0")));
+configurations.Add(("PreferredVectorBitWidth=256", "PreferredVectorBitWidth", "256"));
 configurations.Add(("PreferredVectorBitWidth=128", "PreferredVectorBitWidth", "128"));
 configurations.Add(("PreferredVectorBitWidth=64", "PreferredVectorBitWidth", "64"));
 var results = new List<object>();

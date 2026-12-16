@@ -78,6 +78,7 @@ modified output files.
 | x86 `Aes` and `Aes.X64` | Read `aes`. |
 | ARM64 `Aes` and `Aes.Arm64` | Read `armAes`. |
 | ARM64 `Sha3` and `Sha3.Arm64` | Read `armSha3`: false under the built-in profiles and an ARM64 AES profile, true under a custom ARM64 profile declaring SHA3. Observations that omit or split `armSha364` are rejected. |
+| `Vector512.IsHardwareAccelerated` | Reads `vector512Accelerated`: false under every built-in profile, scalar included, and true only under a custom v4 profile declaring it. Profiles that declare it without AVX-512 are rejected. |
 
 All four AES getters are false under the built-in profiles, and each architecture's pair is true
 only under a custom profile declaring its flag. `Pclmulqdq` stays unclassified, and observations
