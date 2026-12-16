@@ -123,12 +123,12 @@ verification.VerifyContractVariant(assembly, "Examples", "Enums::SetFlag(Example
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧ value = input ||| 1
+      post input before after value := after = before.enterActivation ∧ value = input ||| 1
     """, """
     theorem correctness : flags.Holds Extracted.program 0 := by
       intro input memory _
-      apply MethodContract.Holds.intro (c := flags) (input := input) memory
-        (input ||| 1) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := flags) (input := input) memory.enterActivation
+        (input ||| 1) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨8, rfl⟩
     """, """
     /-- Masking the high bit returns zero on a successful invocation. -/

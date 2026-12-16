@@ -23,9 +23,12 @@ theorem correctness (memory : Memory) (samples values : Reference) (length : Nat
     (held : Samples.Values.of memory samples = .address values)
     (whole : WholeArray memory .signed32 values length) :
     ∃ fuel, invoke Extracted.program fuel count [.object (.address samples)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
-  obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
-  cil_checked_steps [formed, located, loaded, whole.valid]
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 length))]) := by
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredWhole := whole.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨formed, located, loaded⟩ := entered.1.facts (entered.2.trans held) enteredWhole
+    (by decide)
+  cil_checked_steps [formed, located, loaded, enteredWhole.valid, whole.valid]
 
 #print axioms correctness
 
@@ -35,7 +38,8 @@ theorem null_values (memory : Memory) (samples : Reference)
     (held : Samples.Values.of memory samples = .null) :
     ∃ fuel, invoke Extracted.program fuel count [.object (.address samples)] memory =
       .error ⟨count, 2, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_null held rfl]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans held) rfl]
 
 #print axioms null_values
 

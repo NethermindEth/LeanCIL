@@ -194,7 +194,8 @@ private def targetFrame : Frame :=
 /-- `shift` relates the two frames under the identity allocation map of `memory`. -/
 private theorem shiftedFrames :
     Frame.Renamed shift (.identity memory.nextIdentity) Eq sourceFrame targetFrame :=
-  ⟨rfl, .skip _ (.keep ⟨fun _ held => by cases held; exact Nat.zero_lt_one, rfl⟩ .nil), .nil, rfl⟩
+  ⟨rfl, .skip _ (.keep ⟨fun _ held => by cases held; exact Nat.zero_lt_one, rfl⟩ .nil), .nil, rfl,
+    AllocationRenaming.identity_labelsOrdered (by decide)⟩
 
 /-- `Frame.Renamed.spanView` reads the home of source slot 0 and its relocation, the home of
     target slot 1, as one renamed view; both reads give the view the slot holds, and the shifted
@@ -212,7 +213,11 @@ theorem shifted_home_renamed :
     (invoke [passesHomeShifted, reader] 32 0 [view 2, view 1] memory).map Prod.snd =
       .ok [.scalar (.i32 1)] :=
   ⟨shiftedFrames.spanView (Memory.Renamed.refl memory Eq
-      (fun _ member => nomatch member) (fun _ member => nomatch member))
+      (fun _ member => nomatch member) (fun _ member => nomatch member)
+      (.of_unlabeled fun identity allocation found label equal => by
+        simp only [memory] at found
+        split at found <;> cases found
+        cases equal))
       (.spanHome 0) trivial, rfl, rfl, rfl, rfl⟩
 #print axioms shifted_home_renamed
 

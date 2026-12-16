@@ -119,7 +119,7 @@ internal static class VerificationSuites
         new("conversions", "Tests/CheckedConversions.cs",
             "checked and CreateTruncating integer conversions runtime comparisons and proofs"),
         new("layout", "Tests/SequentialLayout.cs",
-            "sequential struct layout, runtime offsets and metadata validation"),
+            "sequential struct layout, span fields of byref-like structs, runtime offsets and metadata validation"),
         new("bits", "Tests/RuntimeBits.cs",
             "portable bit operations, endian reversal and runtime signature validation"),
         new("copy", "Tests/TypedCopy.cs", "typed copies, aliases, byte snapshots and rejection proofs"),
@@ -186,8 +186,8 @@ internal static class VerificationSuites
             "grow with the body; and the certificate index, feature getter, layout projection and extraction " +
             "home index libraries"),
         new("gates", "Tests/ProofGates.cs",
-            "manifest project builds, extraction, named profiles, per-variant and templated proofs, " +
-            "witness refutations, kernel statement comparison, binding catalogs, planned groups, " +
+            "manifest project builds, extraction, named profiles, contract imports, per-variant and templated " +
+            "proofs, witness refutations, kernel statement comparison, binding catalogs, planned groups, " +
             "changed-source selection, mutation expectations and the program comparison and refutation of a " +
             "method bound to CoreLib constructor rows"),
         new("stepping", "Tests/SteppingScaling.cs",

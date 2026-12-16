@@ -258,6 +258,30 @@ theorem reference_content_boundary :
     query (.aggregate "missing" 0) = none := by decide +kernel
 #print axioms reference_content_boundary
 
+/-- The raw row of `Tests::Holder` with `fields`: by-ref-like, so it may declare a span field. -/
+private def holderRow (fields : List RawField) : RawLayout :=
+  { identity := "Tests::Holder", explicit := false, byRefLike := true, packing := 0,
+    declaredSize := 0, fields }
+
+/-- `Tests::Holder` at layout index 0. -/
+private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
+
+/-- A span field holds a managed reference, so .NET answers `true` for its struct and neither
+    the feature flow nor the runtime model may fold the query to `false`; the same struct with
+    16 plain bytes in place of the span still answers `false`. -/
+theorem reference_content_span_holder :
+    let spanHolder := holderRow [{ type := .span 1 false }, { type := .signed32 }]
+    let plainHolder := holderRow [{ type := .signed64 }, { type := .signed64 },
+      { type := .signed32 }]
+    let query := fun row => referenceContentFact #[row] (referenceQuery holderType)
+    let decode := fun row =>
+      Tests.ModelOperands.decoded (referenceQuery holderType) { rawLayouts := [row] }
+    query spanHolder = none ∧ query plainHolder = some 0 ∧
+      decode spanHolder = liveHoleAt 0 40 ∧
+      decode plainHolder = .ok [.call (referenceQuery holderType).method {}] := by
+  decide +kernel
+#print axioms reference_content_span_holder
+
 /-- A malformed query or an argument with managed references cannot acquire a model. -/
 theorem reference_decoding :
     let query := referenceQuery (.primitive .int32)

@@ -5,9 +5,13 @@ namespace Nethermind.LeanCIL;
 
 internal sealed record ContractSource(string Module, string Source);
 internal sealed record ContractExportProfile(string Profile, string Artifact);
+/// <summary>
+/// One export of a producer manifest: a method, its contract and the proof that the method meets it, or, with
+/// <see cref="Assumption"/>, the stated reason the contract of a native-backed method is trusted without one.
+/// </summary>
 internal sealed record ContractExportRequest(string Method, string Artifact, string Contract, string Theorem,
     string[]? TypeArguments = null, ContractExportProfile[]? Profiles = null, string? Program = null,
-    string? ReferenceProfile = null)
+    string? ReferenceProfile = null, string? Assumption = null)
 {
     [JsonIgnore] internal string? ReferenceArtifact { get; init; }
 }
@@ -51,9 +55,30 @@ internal sealed record ContractExportManifest(int Schema, string Assembly, strin
     internal static ContractExportRequest[] ExpandExports(ContractExportRequest[] exports, string root)
     {
         if (exports.Any(export => export is null || string.IsNullOrWhiteSpace(export.Method) ||
-            !ContractInterface.Constant(export.Contract) || !ContractInterface.Constant(export.Theorem)))
+            !ContractInterface.Constant(export.Contract) ||
+            export.Assumption is null && !ContractInterface.Constant(export.Theorem)))
             throw new InvalidDataException("Each contract export requires method, contract and theorem identifiers.");
-        return exports.SelectMany(export => Expand(export, root)).ToArray();
+        return exports.SelectMany(export => export.Assumption is null ? Expand(export, root) : ExpandAssumed(export))
+            .ToArray();
+    }
+
+    // An assumed export names built-in profiles and nothing that a proof would supply.
+    static IEnumerable<ContractExportRequest> ExpandAssumed(ContractExportRequest export)
+    {
+        if (string.IsNullOrWhiteSpace(export.Assumption) || export.Artifact is not null || export.Theorem is not null ||
+            export.Program is not null || export.ReferenceProfile is not null || export.Profiles is not { Length: > 0 } ||
+            export.Profiles.Any(profile => profile is null || string.IsNullOrWhiteSpace(profile.Profile) ||
+                profile.Artifact is not null) ||
+            export.Profiles.Select(profile => profile.Profile).Distinct(StringComparer.Ordinal).Count() !=
+                export.Profiles.Length)
+            throw new InvalidDataException("An assumed export requires an assumption and distinct profiles, " +
+                "and cannot also specify artifact, theorem, program or referenceProfile.");
+        foreach (var profile in export.Profiles)
+        {
+            if (profile.Profile.StartsWith('@')) throw new InvalidDataException("Assumed exports require built-in profiles.");
+            _ = FeatureProfile.Select(profile.Profile);
+            yield return export with { Profiles = [profile] };
+        }
     }
 
     // Expanded requests retain the family metadata while every artifact has its own ordinary export checks.

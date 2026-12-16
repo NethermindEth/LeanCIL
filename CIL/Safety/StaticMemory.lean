@@ -7,8 +7,8 @@ import CIL.Safety.InstructionMemory
 it on first use and revalidating a cached binding on every later use. An opaque field's value
 is not extracted, so it must already be bound by the caller and is never created. `staticLoad`
 and `staticAddress` run `ldsfld`, `ldsflda` and a field `ldtoken` through the descriptor
-bound to their pc. `staticInstruction` hands every memory instruction, static spans included, to
-`memoryInstruction`.
+bound to their pc; `staticArrayLoad` gives an array field's load. `staticInstruction` hands
+every memory instruction, static spans included, to `memoryInstruction`.
 -/
 
 namespace CIL.Safety
@@ -63,8 +63,17 @@ def staticReference (descriptor : CIL.StaticDescriptor) (m : Memory) :
       views := ⟨id, 0, descriptor.bytes.length, true, false⟩ :: memory.views
       staticBindings := (descriptor.identity, reference) :: memory.staticBindings }, reference)
 
-/-- `ldsfld` at `pc`: an opaque value read from the caller's binding, or the value an initializer
-    was checked to produce. RVA data has no extracted value to load. -/
+/-- `ldsfld` of an array field: a view of the field's read-only storage, which holds the elements
+    its static constructor stored. Element writes through the view fault. -/
+def staticArrayLoad (descriptor : CIL.StaticDescriptor) (element : CIL.ArrayElement)
+    (memory : Memory) : ExecutionResult (Memory × Value) := do
+  let (memory, reference) ← staticReference descriptor memory
+  let view : ArrayView := ⟨.address reference, descriptor.bytes.length / element.width, element⟩
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  return (memory, .array view)
+
+/-- `ldsfld` at `pc`: an opaque value read from the caller's binding, the value an initializer
+    was checked to produce, or a view of an array field. RVA data has no extracted value to load. -/
 def staticLoad (body : CIL.Method) (pc : Nat) (memory : Memory) :
     ExecutionResult (Memory × Value) := do
   let some descriptor := body.staticAt pc |
@@ -79,7 +88,9 @@ def staticLoad (body : CIL.Method) (pc : Nat) (memory : Memory) :
   else if descriptor.initializer.isSome then
     let some value := staticLoadedValue descriptor | .error .invalidState
     return (memory, .scalar value)
-  else .error (.unsupported "Static field value is not extracted")
+  else match descriptor.array with
+    | some element => staticArrayLoad descriptor element memory
+    | none => .error (.unsupported "Static field value is not extracted")
 
 /-- `ldsflda` or a field `ldtoken` at `pc`: the reference to the read-only storage of the
     descriptor bound there. -/

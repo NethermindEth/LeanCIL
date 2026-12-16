@@ -172,6 +172,13 @@ def TypeExpr.isSpanHead : TypeExpr → Bool
     scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1")
   | _ => false
 
+/-- The element of a runtime span application and whether the span is the mutable
+    `System.Span`1`. -/
+def TypeExpr.spanApplication? : TypeExpr → Option (TypeExpr × Bool)
+  | .apply head@(.constructor _ name) element =>
+    if head.isSpanHead then some (element, name == "System.Span`1") else none
+  | _ => none
+
 /-- A runtime span application retains its type when the element is specialized. -/
 def TypeExpr.isRuntimeSpan : TypeExpr → Bool
   | .apply owner _ => owner.isSpanHead

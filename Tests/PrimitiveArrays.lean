@@ -375,7 +375,7 @@ theorem allocation_token_mismatch :
 private def recordEnvironment : CIL.LayoutEnvironment :=
   { rawLayouts :=
       [{ identity := "Record", explicit := false, packing := 0, declaredSize := 0, fields := [] }]
-    layouts := #[⟨⟨5, []⟩, 1⟩] }
+    layouts := #[⟨⟨5, []⟩, 1, []⟩] }
 
 /-- `newarr` of two `Record` elements in a body over `recordEnvironment`. -/
 @[cil_code] def aggregating : CIL.Method :=
