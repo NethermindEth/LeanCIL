@@ -38,7 +38,8 @@ RunFixturesConcurrently([("Tests/PreparedLeanFixturesTests.cs", "PreparedLeanFix
     {
         "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests", "Throws",
         "SpanTables", "MemorySpans", "ReferenceInstructions", "PointerOperations", "Objects", "StaticValues",
-        "StaticArrays", "StaticScalarValues", "TranslationAudit", "MetadataDifferential", "Guards", "CallSiteAgreement"
+        "StaticArrays", "StaticScalarValues", "TranslationAudit", "MetadataDifferential", "Guards",
+        "PrimitiveCompare", "CallSiteAgreement"
     }.Select(name => ($"Tests/{name}.cs", name))
 ];
 RunFixturesConcurrently(fixturesToRun);

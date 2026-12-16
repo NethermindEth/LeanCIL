@@ -2431,4 +2431,19 @@ theorem tryBinaryRead_short_span_steps (body : CIL.Method) (frame : CIL.Safety.F
     CIL.Safety.endianValue]
 #print axioms tryBinaryRead_short_span_steps
 
+/-- `CompareTo` through a readonly receiver, as an `in` parameter passes it, steps by `cil_step`
+    at both argument widths. -/
+example (body : CIL.Method) (pc : Nat) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (receiver : CIL.Safety.ManagedReference) (small : CIL.W32)
+    (large : CIL.W64) (rest : List CIL.Safety.Value) :
+    CIL.Safety.modelStep (some (.memory (.primitiveCompare 8 false))) body pc frame
+        (.scalar (.i32 small) :: .readOnlyReference receiver :: rest) memory = (do
+      let result ← CIL.Safety.primitiveCompareValue 8 false memory receiver (.i32 small)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory) ∧
+    CIL.Safety.modelStep (some (.memory (.primitiveCompare 64 true))) body pc frame
+        (.scalar (.i64 large) :: .readOnlyReference receiver :: rest) memory = (do
+      let result ← CIL.Safety.primitiveCompareValue 64 true memory receiver (.i64 large)
+      return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory) := by
+  constructor <;> simp only [cil_step]
+
 end Tests.Automation
