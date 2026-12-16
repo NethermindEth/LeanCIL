@@ -1621,7 +1621,8 @@ void RunCosts()
             source.AppendLine(CultureInfo.InvariantCulture, $$"""
                 #heartbeat_mark "{{size}} {{position}} stepper start"
                 theorem {{name}}_invoke{{position}} (memory : Safety.Memory) :
-                    invoke {{name}} 5 {{caller}} [] memory = .ok (memory, [.scalar (.i32 {{position}})]) := by
+                    invoke {{name}} 5 {{caller}} [] memory =
+                      .ok (memory.enterActivation.enterActivation, [.scalar (.i32 {{position}})]) := by
                   cil_checked_steps
                 #heartbeat_mark "{{size}} {{position}} stepper end"
                 #print axioms {{name}}_invoke{{position}}
@@ -2677,7 +2678,8 @@ Action TemplateChoiceCosts()
             sse2 = true, ssse3 = true, sse41 = true, sse42 = true, avx = true, avx2 = true, x86Base64 = true,
             vector128Accelerated = true, vector256Accelerated = (mask & 4) != 0, bmi1 = true, bmi2 = true,
             avx512F = wide, avx512FVL = wide, avx512DQ = wide, avx512DQVL = wide, avx512Vbmi = (mask & 8) != 0,
-            aes = (mask & 2) != 0, armAes = false, advSimd = false, armBase64 = false };
+            aes = (mask & 2) != 0, armAes = false, armSha3 = false, advSimd = false, armBase64 = false,
+            vector512Accelerated = false };
         var json = System.Text.Json.JsonSerializer.Serialize(profile);
         File.WriteAllText(Path.Combine(root, $"profile{mask}.json"), json);
     }

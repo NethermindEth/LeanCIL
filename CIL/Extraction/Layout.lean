@@ -30,6 +30,9 @@ inductive FieldType where
   | signed32 | unsigned32 | signed64 | unsigned64 | nativeInt | nativeUInt
   | vector128 (lane : VectorLane) | vector256 (lane : VectorLane)
   | aggregate (index : Nat)
+  /-- A `Span<T>` or `ReadOnlySpan<T>` field with element width `width`, which only a byref-like
+      struct may declare. -/
+  | span (width : Nat) (writable : Bool)
   deriving DecidableEq, Repr
 
 /-- The field storage of a primitive; `none` for `Single` and `Double`, which no struct field of
@@ -197,15 +200,28 @@ structure RawLayout where
   genericArguments : Option LayoutArguments := none
   deriving DecidableEq, Repr
 
+/-- Whether the struct declares a span field. Layout validation refuses a struct nested in
+    another one when it holds a span field, so the struct's own fields decide. -/
+def RawLayout.holdsSpans (layout : RawLayout) : Bool :=
+  layout.fields.any (·.type matches .span ..)
+
 /-- The declarations and closed arguments in program layout order. -/
 def layoutDeclarations (rows : List RawLayout) : Array LayoutIdentity :=
   (rows.map fun row => ⟨row.identity, row.declaration, row.genericArguments⟩).toArray
 
-/-- A struct's field offsets and size, with the alignment it imposes when nested. -/
+/-- A struct's field offsets and size, with the alignment it imposes when nested and its span
+    fields. -/
 structure ComputedLayout where
   layout : AggregateLayout
   alignment : Nat
+  spans : List SpanField
   deriving DecidableEq, Repr
+
+/-- The span fields among `fields`, placed as `placed`. -/
+def spanFields (fields : List RawField) (placed : List FieldLayout) : List SpanField :=
+  (fields.zip placed).filterMap fun (field, layout) => match field.type with
+    | .span width writable => some ⟨layout.offset, width, writable⟩
+    | _ => none
 
 /-- Width, natural alignment and whether the field is a nested struct. A nested struct must be
     found by `previous`, which callers limit to earlier entries to rule out forward references. -/
@@ -219,7 +235,9 @@ private def fieldStorage (previous : Nat → Option ComputedLayout) (architectur
   | .vector256 _ => some (32, if architecture == .arm64 then 16 else 32, false)
   | .aggregate index => do
     let child ← previous index
+    guard child.spans.isEmpty
     return (child.layout.size, child.alignment, true)
+  | .span .. => some (16, 8, false)
 
 /-- Byte width of a primitive integer, `bool` or `char` field; vectors and structs have none. -/
 def primitiveFieldWidth : FieldType → Option Nat
@@ -385,7 +403,7 @@ def computeLayout (previous : Nat → Option ComputedLayout) (raw : RawLayout)
     let finalSize := max 1
       (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
     if finalSize > 65536 then none else
-      return ⟨⟨finalSize, fields⟩, alignment⟩
+      return ⟨⟨finalSize, fields⟩, alignment, spanFields raw.fields fields⟩
 /-- Distribute optional sequencing over a field-validation branch. -/
 private theorem bind_if (condition : Prop) [Decidable condition] (left right : Option α)
     (next : α → Option β) :
@@ -443,7 +461,7 @@ theorem computeLayout_eq_append (previous : Nat → Option ComputedLayout) (raw 
     let finalSize := max 1
       (if raw.declaredSize > 0 then max size raw.declaredSize.toNat else alignUp size alignment)
     if finalSize > 65536 then none else
-      return ⟨⟨finalSize, fields⟩, alignment⟩ := by
+      return ⟨⟨finalSize, fields⟩, alignment, spanFields raw.fields fields⟩ := by
   simp only [computeLayout, layoutFields_eq_fold, List.reverse_nil, placeField_append]
 
 #print axioms computeLayout_eq_append
@@ -593,6 +611,23 @@ private def genericFieldType (table : LayoutTable) (type : TypeExpr) : Option Fi
     else if name == "System.Runtime.Intrinsics.Vector256`1" then some (.vector256 lane) else none
   | _ => none
 
+/-- A runtime span of a primitive element, as a span field of a generic owner declares it, with
+    the element width and writability `spanStorage` gives it. A generic argument is never a
+    span. -/
+def genericSpanField (type : TypeExpr) : Option FieldType :=
+  match type.spanApplication? with
+  | some (.primitive element, writable) =>
+    element.arrayElement?.map fun array => .span array.width writable
+  | _ => none
+
+/-- A primitive's array element width is its field width, so a span field of a generic owner and
+    a field of that primitive agree on the element width. -/
+theorem arrayElement_width_eq_fieldWidth (element : PrimitiveType) :
+    element.arrayElement?.map ArrayElement.width =
+      element.fieldType?.bind primitiveFieldWidth := by
+  cases element <;> rfl
+#print axioms arrayElement_width_eq_fieldWidth
+
 /-- Closed generic identities retain the scope and ordering of every supported argument. -/
 def genericOwnerIdentity (owner : TypeExpr) (arguments : List TypeExpr) : Option String := do
       let (scope, name) ← match owner with
@@ -720,13 +755,17 @@ def genericLayoutValid (table : LayoutTable) (layout : RawLayout) : Bool :=
       generic.arguments.all (fun type => substituteType [] type == some type &&
         (genericFieldType table type).isSome) &&
       (generic.fields.mapM fun type => do
-        genericFieldType table (← substituteType generic.arguments type)) ==
+        let closed ← substituteType generic.arguments type
+        genericFieldType table closed <|> genericSpanField closed) ==
           some (layout.fields.map RawField.type)
 
-/-- A heap-storable struct cannot contain a byref-like struct, even with no reference fields. -/
+/-- A heap-storable struct cannot contain a byref-like struct or a span field, even with no
+    reference fields. -/
 def byRefLikeFieldsValid (table : LayoutTable) (layout : RawLayout) : Bool :=
-  layout.byRefLike || layout.fields.all (fun field => match field.type with
-    | .aggregate index => (table.entry index).any (fun child => !child.byRefLike)
+  layout.fields.all (fun field => match field.type with
+    | .aggregate index =>
+      layout.byRefLike || (table.entry index).any (fun child => !child.byRefLike)
+    | .span .. => layout.byRefLike && !layout.explicit
     | _ => true)
 
 /-- Reject forward references and cycles by computing strictly in metadata-table order. -/

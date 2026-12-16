@@ -38,41 +38,51 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
     ∃ fuel final, invoke Extracted.program fuel fresh [.scalar (.i32 step)] memory =
         .ok (final, [.scalar (.i64 (5 + step.zeroExtend 64))]) ∧
       MemoryBelow memory.nextIdentity memory final := by
+  let entered := memory.enterActivation
+  let allocatedMemory := objectMemory entered tally tallySize
+  let initialized := allocatedMemory.enterActivation
   have bounded : tallySize < nativeLimit := by decide
-  have allocated := allocateObject_ok formed tally budget bounded
-  have created := objectMemory_formObject memory tally tallySize
+  have allocated := allocateObject_ok
+    (memory.enterActivation_setup.wellFormed formed) tally budget bounded
+  have created := objectMemory_formObject entered tally tallySize
   have owned := tally.identity_mem_lineage
-  have stepField := objectMemory_field memory tally owned bounded (offset := 8) (by decide)
-  have countField := objectMemory_field memory tally owned bounded (offset := 0) (by decide)
+  have stepField := objectMemory_field entered tally owned bounded (offset := 8) (by decide)
+  have countField := objectMemory_field entered tally owned bounded (offset := 0) (by decide)
   -- The constructor writes `Step`, then `Fresh` writes `Count`; both in the fresh instance.
-  have stepReady := objectMemory_access memory tally bounded (offset := 8) (width := 4)
+  have stepAccess := objectMemory_access entered tally bounded (offset := 8) (width := 4)
     (by decide) (by decide) true
+  have stepReady : access initialized ⟨entered.nextIdentity, 8⟩ 4 1 true = .ok () :=
+    stepAccess
   obtain ⟨afterStep, stepWritten⟩ := write_succeeds (bytes := numberBytes step.toNat 4)
     (alignment := 1) (by simpa only [numberBytes_length] using stepReady)
-  have stepFramed : Confined [(⟨memory.nextIdentity, 8⟩, 4)] _ afterStep :=
+  have stepFramed : Confined [(⟨entered.nextIdentity, 8⟩, 4)] _ afterStep :=
     Confined.write stepWritten (by simp [numberBytes_length])
-  have unborn : memory.nextIdentity < (objectMemory memory tally tallySize).nextIdentity :=
-    by simp [objectMemory]
-  have countReady : access afterStep ⟨memory.nextIdentity, 0⟩ 8 1 true = .ok () := by
+  have unborn : entered.nextIdentity < initialized.nextIdentity :=
+    by simp [initialized, allocatedMemory, Memory.enterActivation, objectMemory] <;> omega
+  have countReady : access afterStep ⟨entered.nextIdentity, 0⟩ 8 1 true = .ok () := by
     rw [stepFramed.access_write _ unborn]
-    exact objectMemory_access memory tally bounded (by decide) (by decide) true
+    exact objectMemory_access entered tally bounded (by decide) (by decide) true
   obtain ⟨afterCount, countWritten, -, countRead⟩ := store_word64 5 countReady
   have stepAllocations := write_allocations _ _ _ _ _ stepWritten
   have countAllocations := write_allocations _ _ _ _ _ countWritten
-  have stepFormed := (formObject_of_allocations stepAllocations _).trans created
+  have createdIn : formObject initialized (.address ⟨entered.nextIdentity, 0⟩) =
+      .ok (.object (.address ⟨entered.nextIdentity, 0⟩)) := created
+  have stepFormed := (formObject_of_allocations stepAllocations _).trans createdIn
   have countFormed :=
-    (formObject_of_allocations (countAllocations.trans stepAllocations) _).trans created
-  have countFieldAfterStep : objectFieldAddress afterStep (.address ⟨memory.nextIdentity, 0⟩)
-      tallyType 0 = .ok ⟨memory.nextIdentity, 0⟩ :=
-    (objectFieldAddress_of_allocations stepAllocations _ _ _).trans countField
-  have stepFieldAfter : objectFieldAddress afterCount (.address ⟨memory.nextIdentity, 0⟩)
-      tallyType 8 = .ok ⟨memory.nextIdentity, 8⟩ := (objectFieldAddress_of_allocations
-    (countAllocations.trans stepAllocations) _ _ _).trans stepField
-  have countFieldAfter : objectFieldAddress afterCount (.address ⟨memory.nextIdentity, 0⟩)
-      tallyType 0 = .ok ⟨memory.nextIdentity, 0⟩ := (objectFieldAddress_of_allocations
+    (formObject_of_allocations (countAllocations.trans stepAllocations) _).trans createdIn
+  have countFieldAfterStep : objectFieldAddress afterStep (.address ⟨entered.nextIdentity, 0⟩)
+      tallyType 0 = .ok ⟨entered.nextIdentity, 0⟩ :=
+    (objectFieldAddress_of_allocations stepAllocations
+      (.address ⟨entered.nextIdentity, 0⟩) _ _).trans countField
+  have stepFieldAfter : objectFieldAddress afterCount (.address ⟨entered.nextIdentity, 0⟩)
+      tallyType 8 = .ok ⟨entered.nextIdentity, 8⟩ := (objectFieldAddress_of_allocations
+    (countAllocations.trans stepAllocations)
+      (.address ⟨entered.nextIdentity, 0⟩) _ _).trans stepField
+  have countFieldAfter : objectFieldAddress afterCount (.address ⟨entered.nextIdentity, 0⟩)
+      tallyType 0 = .ok ⟨entered.nextIdentity, 0⟩ := (objectFieldAddress_of_allocations
     (countAllocations.trans stepAllocations) _ _ _).trans countField
   -- The step writes with the ordinary alignment and the literal's byte encoding.
-  have countStored : write afterStep ⟨memory.nextIdentity, 0⟩ (numberBytes 5 8)
+  have countStored : write afterStep ⟨entered.nextIdentity, 0⟩ (numberBytes 5 8)
       ordinaryAccessAlignment = .ok afterCount := countWritten
   have stepStored := write_readback _ _ _ _ _ stepWritten
   rw [numberBytes_length] at stepStored
@@ -83,12 +93,21 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨afterCount, ?_, ?_⟩
-  · cil_checked_steps [allocated, created, stepField, stepWritten, stepFormed,
+  · dsimp only [initialized, allocatedMemory, entered, tally, tallyType, tallySize] at *
+    cil_checked_steps [allocated, created, stepField, stepWritten, stepFormed,
       countFieldAfterStep, countStored, countFormed, countFieldAfter, stepFieldAfter,
       countLoaded, stepLoaded, tally, tallyType, tallySize]
-  · exact (allocateObject_effect allocated).below.trans
-      ((write_preserves_memory_below _ _ _ _ _ _ (by simp) stepWritten).trans
-        (write_preserves_memory_below _ _ _ _ _ _ (by simp) countWritten))
+  · have entry := (Confined.enterActivation [] memory).nil_memoryBelow
+    have born := (allocateObject_effect allocated).below
+    have grows : memory.nextIdentity ≤ allocatedMemory.nextIdentity := by
+      simp [entered, allocatedMemory, objectMemory, Memory.enterActivation] <;> omega
+    have ctor := (Confined.enterActivation [] allocatedMemory).nil_memoryBelow.weaken grows
+    apply (entry.trans (born.weaken (Confined.enterActivation [] memory).grows)).trans
+    apply ctor.trans
+    apply MemoryBelow.weaken _ (Confined.enterActivation [] memory).grows
+    exact
+      ((write_preserves_memory_below _ _ _ _ _ _ (by simp [entered]) stepWritten).trans
+        (write_preserves_memory_below _ _ _ _ _ _ (by simp [entered]) countWritten))
 
 #print axioms correctness
 
@@ -98,7 +117,7 @@ theorem insufficient_budget (memory : Memory) (short : memory.heapBudget.getD ta
     (step : W32) :
     ∃ fuel, invoke Extracted.program fuel fresh [.scalar (.i32 step)] memory =
       .error ⟨fresh, 1, .allocationFailure tallySize (memory.heapBudget.getD tallySize)⟩ := by
-  have failed := allocateObject_insufficient tally short
+  have failed := allocateObject_insufficient (memory := memory.enterActivation) tally short
   cil_checked_steps [failed, tally, tallyType, tallySize]
 
 #print axioms insufficient_budget

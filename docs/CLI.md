@@ -151,7 +151,8 @@ constructor fixes (see [static readonly values](OPCODES.md#static-readonly-value
 field is recorded in `staticValues` and reported as a caller assumption that it keeps the value
 its static constructor stored. A field whose value extraction cannot compute is also listed in
 `opaqueStaticValues` and reported as `Unknown static value`; its loads read the caller's static
-binding.
+binding. A primitive array field is reported as keeping the array its static constructor stored,
+with unchanged elements.
 
 The generated Lean source and identity manifest retain the assumptions; `check` reuses them and
 rejects conflicting explicit assumptions. Verification binds the manifest hash, prints the
@@ -739,9 +740,9 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   from a reference field and stores nothing gets a `pre` asking that some object, such as
   `nodeNextTarget`, is held there with the facts it reads, and a `post` stating the result of
   whichever object the field holds; the caller names that object by its own fact that the field
-  holds it, from a store just before the call or a target of its statement. A loop
-  carries the object facts across its iterations, and a `callvirt` in it gets a contract like any
-  other call. A loop's statement assumes the same per-object facts, read from its body and callees
+  holds it, from a store before the call with only calls that store nothing between, or a target
+  of its statement. A loop carries the object facts across its iterations, and a `callvirt` in it
+  gets a contract like any other call. A loop's statement assumes the same per-object facts, read from its body and callees
   in order; when that reading stops, it assumes a fact of every named field of each object, `Owned`
   where the method or a callee stores the field.
 - A call in a straight-line body to a static helper over words gets a contract stub, since what
@@ -749,20 +750,23 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   that tests its arguments or throws, and in a body over words alone, one that only computes as
   well. The helper has 32- or 64-bit integer parameters and result and no locals, and its body
   only computes, tests and throws. The stub is a `MethodContract` whose `pre` is `sorry` and whose
-  `post` is `final = initial ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
+  `post` is `final = initial.enterActivation ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
   the helper's method index in `Extracted.program`, split with `by_cases` on each test. When
   `cil_loop_obligation` fails on a throwing side, its error says that the path is reached unless
   one of the definitions it unfolds rules it out. At the call the caller states `permitted1`,
-  the helper's `pre` of the values passed, as a hole to prove from `assumed`. `cil_contract_steps`
-  composes the call through the contract `with called1 output1 call1`, naming the memory after it,
-  the result and the call's `CallResult`. The proof reads what `post` states of the result as
+  the helper's `pre` of the values passed in the memory the call runs in, as a hole to prove from
+  `assumed`: in a body over words alone, `Memory.empty.enterActivation` for the first call and
+  the memory the previous call returned for each later one. `cil_contract_steps` composes the
+  call through the contract `with stored1 output1 call1`, naming the memory after it, the result
+  and the call's `CallResult`; `kept1` states that memory as the one before the call with the
+  helper's activation entered. The proof reads what `post` states of the result as
   `post1` from `call1.post`, which the postcondition hole's comment cites. A wrong `pre` or `post`
   fails in the `Holds` theorem or at the caller; neither error is silent.
 - A helper that takes an object or keeps integer locals, tests words it names from its arguments,
   fields and locals, and stores nothing gets the same kind of contract. Its `pre` states the facts
   its body needs before the `sorry`: of an object, such as
   `LiveObject memory gauge ∧ Gauge.Limit.Readable memory gauge`, or `memory.WellFormed` for a
-  frame of locals. Its `post` is `final = initial ∧ sorry`, or `sorry` alone when the helper keeps
+  frame of locals. Its `post` is `final = initial.enterActivation ∧ sorry`, or `sorry` alone when the helper keeps
   locals, whose homes are allocated in the memory. Its `Holds` theorem closes each returning side
   with `MethodContract.Holds.returns`. At the call, `permitted1` gives those facts from the
   caller's own and leaves the rest of `pre` as the hole. The helper's `post` reads fields in the
@@ -1472,8 +1476,9 @@ in [batch verification](CONSUMERS.md#batch-verification).
 `leancil export-contracts manifest.json [--output Lib.leancil.contracts] [--bundle directory]`
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
-the manifest, exact theorem guarantee, export restrictions and source bundle.
-All exports must pass before the sidecar is published.
+the manifest, exact theorem guarantee, export restrictions, source bundle and
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-methods) of native-backed
+methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 
@@ -1491,6 +1496,14 @@ certification theorem/statement/digest, `sidecarSha256`, `certificationAuthentic
 obligation. CLI output prints the certification as an unauthenticated sidecar
 record with its sidecar SHA-256, and the obligation. The caller theorem is
 conditional on those imported contracts.
+
+An import that relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts),
+directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to
+`assumed-contract` and lists them in `assumedContracts`; a directly assumed import carries the publisher's
+`assumption` in place of the certification theorem, statement and digest, which are `null`.
+`verified.json` lists every assumed contract in top-level `assumedContracts`, and the assumed
+`contractDependencies` nodes say so too. CLI output starts `Verified assuming unproved contracts`
+and prints each assumption, and `--format json` adds `assumedContracts` beside `result`.
 
 `--force-full-verify` freshly checks the selected library implementations and discharges those
 imports in a concrete linked CIL theorem; `--full-artifact Lib=directory`, repeatable, selects a

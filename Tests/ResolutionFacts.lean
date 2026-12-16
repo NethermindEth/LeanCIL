@@ -777,11 +777,11 @@ def spanLikeLayout : RawLayout :=
 /-- The checked layout of `pointLayout`: two bytes. -/
 def pointComputed : ComputedLayout :=
   { layout := { size := 2, fields := [{ offset := 0, width := 1 }, { offset := 1, width := 1 }] },
-    alignment := 1 }
+    alignment := 1, spans := [] }
 
 /-- The checked layout of `spanLikeLayout`: eight bytes. -/
 def spanLikeComputed : ComputedLayout :=
-  { layout := { size := 8, fields := [{ offset := 0, width := 8 }] }, alignment := 8 }
+  { layout := { size := 8, fields := [{ offset := 0, width := 8 }] }, alignment := 8, spans := [] }
 
 /-- The layouts every array method below shares. -/
 def arraysEnvironment : LayoutEnvironment :=
@@ -917,7 +917,8 @@ def manyLayoutsEnvironment : LayoutEnvironment :=
       { identity := s!"Examples.Cell{index}", explicit := false, packing := 0,
         declaredSize := 0, fields := [{ type := .signed32 }] }
     layouts := ((List.range 18).map fun index =>
-      { layout := { size := 4 * (index + 1), fields := [] }, alignment := 4 }).toArray }
+      { layout := { size := 4 * (index + 1), fields := [] }, alignment := 4,
+        spans := [] }).toArray }
 
 /-- A method whose arrays hold the structs on both sides of the block boundary. -/
 def manyLayouts : Method :=

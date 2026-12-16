@@ -367,7 +367,8 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.object name :: .scalar (.i32 bits) :: rest) memory = do
       zeroGuardOutcome guard width signed (.i32 bits)
       return .next (pc + 1) rest frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, pure_bind, Bool.or_false,
     staticInstruction, memoryInstruction,
     zeroGuardInstruction, zeroGuardOutcome, CIL.MemoryOp.argumentCount, unspecifiedOperands,
     List.take_succ_cons, List.take_zero, List.any_cons, List.any_nil, Value.hasUnspecified,
@@ -383,7 +384,8 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.object name :: .scalar (.i64 bits) :: rest) memory = do
       zeroGuardOutcome guard width signed (.i64 bits)
       return .next (pc + 1) rest frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, pure_bind, Bool.or_false,
     staticInstruction, memoryInstruction,
     zeroGuardInstruction, zeroGuardOutcome, CIL.MemoryOp.argumentCount, unspecifiedOperands,
     List.take_succ_cons, List.take_zero, List.any_cons, List.any_nil, Value.hasUnspecified,
@@ -399,7 +401,8 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.object name :: .scalar (.i32 other) :: .scalar (.i32 value) :: rest) memory = do
       comparisonGuardOutcome guard width signed (.i32 value) (.i32 other)
       return .next (pc + 1) rest frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, pure_bind, Bool.or_false,
     staticInstruction, memoryInstruction,
     comparisonGuardInstruction, comparisonGuardOutcome, CIL.MemoryOp.argumentCount,
     unspecifiedOperands, List.take_succ_cons, List.take_zero, List.any_cons, List.any_nil,
@@ -416,7 +419,8 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.object name :: .scalar (.i64 other) :: .scalar (.i64 value) :: rest) memory = do
       comparisonGuardOutcome guard width signed (.i64 value) (.i64 other)
       return .next (pc + 1) rest frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, pure_bind, Bool.or_false,
     staticInstruction, memoryInstruction,
     comparisonGuardInstruction, comparisonGuardOutcome, CIL.MemoryOp.argumentCount,
     unspecifiedOperands, List.take_succ_cons, List.take_zero, List.any_cons, List.any_nil,
@@ -434,8 +438,9 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.scalar (.i32 other) :: .reference receiver :: rest) memory = do
       let result ← primitiveCompareValue width signed memory receiver (.i32 other)
       return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
-    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+    spanFieldOperands, pure_bind, Bool.or_false, staticInstruction, memoryInstruction,
+    primitiveCompareInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
     List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
     Bool.false_eq_true, ite_false]
@@ -449,8 +454,9 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.scalar (.i64 other) :: .reference receiver :: rest) memory = do
       let result ← primitiveCompareValue width signed memory receiver (.i64 other)
       return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
-    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+    spanFieldOperands, pure_bind, Bool.or_false, staticInstruction, memoryInstruction,
+    primitiveCompareInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
     List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
     Bool.false_eq_true, ite_false]
@@ -463,8 +469,9 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.scalar (.i32 other) :: .readOnlyReference receiver :: rest) memory = do
       let result ← primitiveCompareValue width signed memory receiver (.i32 other)
       return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
-    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+    spanFieldOperands, pure_bind, Bool.or_false, staticInstruction, memoryInstruction,
+    primitiveCompareInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
     List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
     Bool.false_eq_true, ite_false]
@@ -477,8 +484,9 @@ def comparisonGuardOutcome (guard : ComparisonGuard) (width : Nat) (signed : Boo
         (.scalar (.i64 other) :: .readOnlyReference receiver :: rest) memory = do
       let result ← primitiveCompareValue width signed memory receiver (.i64 other)
       return .next (pc + 1) (.scalar (.i32 result) :: rest) frame memory := by
-  simp only [modelStep_memory, viewOperandCount, viewOperands, pure_bind, Bool.or_false,
-    staticInstruction, memoryInstruction, primitiveCompareInstruction,
+  simp only [modelStep_memory, viewOperandCount, viewOperands, spanFieldOperandCount,
+    spanFieldOperands, pure_bind, Bool.or_false, staticInstruction, memoryInstruction,
+    primitiveCompareInstruction,
     CIL.MemoryOp.argumentCount, unspecifiedOperands, List.take_succ_cons, List.take_zero,
     List.any_cons, List.any_nil, Value.hasUnspecified, CIL.Value.hasUnspecified,
     Bool.false_eq_true, ite_false]

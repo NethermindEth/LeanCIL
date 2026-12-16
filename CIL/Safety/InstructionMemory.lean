@@ -915,12 +915,15 @@ def otherMemoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memo
   | .spanReadOnly, .bufferSpan view :: rest =>
     let _ ← checkedAt view.reference 0 (view.validate memory)
     return (memory, .bufferSpan view.asReadOnly :: rest)
-  | .spanSlice true, .scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest =>
+  | .spanSlice width writable true,
+      .scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest =>
+    if view.width == width && view.writable == writable then pure () else .error .invalidState
     if start.toNat ≤ view.length && length.toNat ≤ view.length - start.toNat then pure ()
       else .error (.thrown .argumentOutOfRange)
     let sliced ← checkedAt view.reference 0 (view.slice memory start.toNat length.toNat)
     return (memory, .bufferSpan sliced :: rest)
-  | .spanSlice false, .scalar (.i32 start) :: .bufferSpan view :: rest =>
+  | .spanSlice width writable false, .scalar (.i32 start) :: .bufferSpan view :: rest =>
+    if view.width == width && view.writable == writable then pure () else .error .invalidState
     if start.toNat ≤ view.length then pure ()
       else .error (.thrown .argumentOutOfRange)
     let sliced ← checkedAt view.reference 0 (view.slice memory start.toNat (view.length - start.toNat))

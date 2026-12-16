@@ -64,6 +64,12 @@ attribute [cil_guard] viewOperandCount
     viewOperands frame memory 0 stack = .ok stack := rfl
 #print axioms viewOperands_zero
 
+attribute [cil_guard] spanFieldOperandCount
+/-- With no span operands, no span field is read. -/
+@[cil_guard] theorem spanFieldOperands_zero (memory : Memory) (stack : List Value) :
+    spanFieldOperands memory 0 stack = .ok stack := rfl
+#print axioms spanFieldOperands_zero
+
 -- The guard inspects only the top `count` stack operands.
 @[cil_guard] theorem guard_operands_zero (stack : List Value) :
     unspecifiedOperands 0 stack = false := rfl
@@ -266,10 +272,10 @@ dsimproc [cil_step, cil_guard] reduceArgumentCount (CIL.Extraction.MethodRef.arg
     (CIL.MemoryOp.spanFromReference width writable).argumentCount = 2 := rfl
 @[cil_guard] theorem guard_count_spanSingleReference (width : Nat) (writable : Bool) :
     (CIL.MemoryOp.spanSingleReference width writable).argumentCount = 1 := rfl
-@[cil_guard] theorem guard_count_spanSlice : (CIL.MemoryOp.spanSlice false).argumentCount = 2 :=
-  rfl
-@[cil_guard] theorem guard_count_spanSliceCount :
-    (CIL.MemoryOp.spanSlice true).argumentCount = 3 := rfl
+@[cil_guard] theorem guard_count_spanSlice (width : Nat) (writable : Bool) :
+    (CIL.MemoryOp.spanSlice width writable false).argumentCount = 2 := rfl
+@[cil_guard] theorem guard_count_spanSliceCount (width : Nat) (writable : Bool) :
+    (CIL.MemoryOp.spanSlice width writable true).argumentCount = 3 := rfl
 @[cil_guard] theorem guard_count_spanReadOnly : CIL.MemoryOp.spanReadOnly.argumentCount = 1 :=
   rfl
 @[cil_guard] theorem guard_count_arraySpan (element : CIL.ArrayElement) (writable : Bool) :

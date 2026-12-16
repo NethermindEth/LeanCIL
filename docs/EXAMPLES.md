@@ -21,15 +21,15 @@ the reference-array length contract requires a live array to return its length w
 unchanged and a null array to raise `NullReferenceException`. A compiled variant returns zero
 on null. Weakening the live-array clause also changes the statement and invalidates that pairing.
 
-`Add`, `Choose`, `GenericIdentity`, `Struct`, `Countdown` and `CountCalls` each name their
-contract (`addContract`, `chooseContract`, `identityContract`, `structContract`,
-`countdownContract`, `countCallsContract`) and prove its `Holds` as `holds`, alongside the
-`correctness` theorem described below. Each refutation of a mutant states that contract's
-`Refuted`: `WrongAdd.lean` restates `addContract`, and the suites build each other refutation
-from the definition in the example file. Verification accepts a refutation only when the kernel
-accepts it at the counterexample predicate of the example's `holds` statement. A contract
-changed in the example therefore rejects a refutation of the contract it replaced; the
-`contracts` suite checks this by narrowing `chooseContract` to empty memory.
+`Add`, `Choose`, `GenericIdentity`, `GenericIdentityTwoCalls`, `Struct`, `Countdown` and
+`CountCalls` each name their contract (`addContract`, `chooseContract`, `identityContract`,
+`structContract`, `countdownContract`, `countCallsContract`) and prove its `Holds` as `holds`,
+alongside the `correctness` theorem described below. Each refutation of a mutant states that
+contract's `Refuted`: `WrongAdd.lean` restates `addContract`, and the suites build each other
+refutation from the definition in the example file. Verification accepts a refutation only when the
+kernel accepts it at the counterexample predicate of the example's `holds` statement. A contract
+changed in the example therefore rejects a refutation of the contract it replaced; the `contracts`
+suite checks this by narrowing `chooseContract` to empty memory.
 
 ## Independent examples
 
@@ -45,9 +45,10 @@ changed in the example therefore rejects a refutation of the contract it replace
   In each width, replacing addition with subtraction returns one for inputs two and one. The
   verifier certifies that result as a counterexample to the contract, which requires three.
 - `Choose`: universal checked selection for both Boolean inputs and every pair of 64-bit values,
-  preserving arbitrary caller memory exactly.
-- `GenericIdentity`: universal identity through direct, repeated and nested generic calls in C#, and
-  a compiled F# identity wrapper, preserving arbitrary caller memory exactly.
+  leaving arbitrary caller memory as it was apart from its own frame entry.
+- `GenericIdentity` and `GenericIdentityTwoCalls`: universal identity through direct, repeated
+  and nested generic calls in C#, and a compiled F# identity wrapper. The final memory is the
+  caller's after exactly one frame entry per method invocation: two for one call, three for two.
 - `Loops.Countdown`: universal termination and a zero result for every `uint`, including zero and
   `uint.MaxValue`, using a decreasing natural-number measure over checked local storage.
 - `Loops.Drain`: universal termination of a reassigned `ReadOnlySpan<int>` parameter, returning
@@ -101,6 +102,10 @@ changed in the example therefore rejects a refutation of the contract it replace
 - `StaticValues` loads `Word256.Zero`, `One` and `MinValue`, fixed by implicit conversions in the
   static constructor, proves their limbs and stores them through an out parameter; `MaxValue`,
   writes and stores outside the static constructor are rejected.
+- `StaticArrays` reads elements and lengths of private `static readonly` `byte[]`, `ulong[]`,
+  `short[]` and `int[]` tables filled from field data, constant stores or zeros; its
+  `[ThreadStatic]` fields and its `string`, struct, multidimensional and generic-type array fields
+  are rejected.
 - `SeededHash` mixes a value with two `static readonly ulong` seeds drawn from
   `RandomNumberGenerator`; `OpaqueSeeds.lean` proves the hash for every seed pair and that a fixed
   seed is not the contract.
@@ -156,9 +161,10 @@ changed in the example therefore rejects a refutation of the contract it replace
   .NET returns on boundary values.
 
 Concrete example proofs establish their displayed inputs. Only explicitly universally quantified
-theorems claim arbitrary-input correctness. `CheckedAdd64`, `Choose` and `GenericIdentity` quantify
-caller memory and prove it unchanged. `Struct` quantifies well-formed caller memory and proves
-`MemoryBelow` preservation of the caller's storage. Other examples fix the caller memory to
+theorems claim arbitrary-input correctness. `CheckedAdd64`, `Choose`, `GenericIdentity` and
+`GenericIdentityTwoCalls` quantify caller memory and state the final memory exactly: the caller's
+after one frame entry per method invocation. `Struct` quantifies well-formed caller memory and
+proves `MemoryBelow` preservation of the caller's storage. Other examples fix the caller memory to
 `CIL.Safety.Memory.empty` or to the 8-byte `callerMemory` the file defines; argument quantification
 alone does not imply arbitrary caller memory. The allocating generic instance wrapper retains a
 separate fixed-memory check in `GenericInstance.lean`.
@@ -242,8 +248,8 @@ rejects builds that shift every store by one word or skip every other word.
 
 [The span predicate proof](../Examples/Proofs/SpanAllZero.lean) and [the span fold
 proof](../Examples/Proofs/SpanSum.lean) state their results over `SpanContents`, the library's
-description of what a span holds. `Loops.AllZero` returns whether `values.all (· == 0)` and leaves
-caller memory unchanged; `Loops.Sum` returns `values.sum` with wrapping `ulong` addition while a
+description of what a span holds. `Loops.AllZero` returns whether `values.all (· == 0)` and preserves
+all caller storage. `Loops.Sum` returns `values.sum` with wrapping `ulong` addition while a
 frame home holds the running total, and keeps all memory below the caller's allocation watermark.
 Both theorems hold for every length, including null empty spans. Each invariant relates the
 remaining suffix to the answer (`remaining.all (· == 0) = result`,

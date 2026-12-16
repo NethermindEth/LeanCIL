@@ -102,7 +102,7 @@ external enum dependencies are not supported.
 | `ldind.i8`, `stind.i8` | Partial | Eight-byte integer load/store through a checked reference. Allocation bounds, permissions, initialization and lifetime rules apply; arbitrary numeric addresses are not accepted. |
 | `ldind.i1`, `ldind.u1`, `ldind.i2`, `ldind.u2`, `ldind.i4`, `ldind.u4` | Partial | One-, two- or four-byte integer loads through a checked reference. Signed narrow loads sign-extend and unsigned loads zero-extend to `i32`; both four-byte forms return the same `i32` bits. Aggregate snapshots and numeric addresses are rejected. |
 | `stind.i1`, `stind.i2`, `stind.i4` | Partial | Store the low one, two or four bytes of an `i32` through a checked reference. Allocation bounds, write permissions and lifetime apply; adjacent bytes remain unchanged. |
-| `ldfld`, `ldflda`, `stfld` | Partial | Fields in same-assembly, validated explicit- or sequential-layout, reference-free value types, and `Item1`/`Item2` of an equal-width primitive `ValueTuple<T1, T2>` (see [value tuples](SOUNDNESS-RUNTIME.md#value-tuples)). Supported field storage is `sbyte`, byte/Boolean, `short`, `ushort`/`char`, 32-bit integer, 64-bit integer, native integer, integer-backed enum or nested reference-free aggregate. Nested snapshots and assignments copy all field bytes, including padding, and a nested struct loaded through a reference keeps uninitialized bytes such as padding as a snapshot with their flags. A scalar field of a snapshot loads when its own bytes are initialized and is `unsupported` otherwise. Narrow stores truncate; narrow loads sign- or zero-extend to `i32` according to field metadata. `ldfld` accepts an aggregate byte snapshot or reference, including a readonly reference; `ldflda` of a readonly reference yields a readonly field reference, and `stfld` through one faults as unwritable. On an admitted [class instance](SOUNDNESS-RUNTIME.md#class-instances), `ldfld` and `stfld` access integer, Boolean, Char and enum fields of its class or any base, fields typed as a class (opaque when the class is outside the model) or as an array of an admitted class or `string`, and [value-array fields](SOUNDNESS-RUNTIME.md#value-array-fields) typed as a single-dimensional array of integers, Booleans, chars, enums, reference-free structs or integer vectors; a null receiver throws `NullReferenceException`. `ldflda` on a class, and a class field of any other type, are refused at admission and fault as `unsupported` when stepped. No other managed objects, auto-layout structs or static fields through these opcodes. |
+| `ldfld`, `ldflda`, `stfld` | Partial | Fields in same-assembly, validated explicit- or sequential-layout, reference-free value types, and `Item1`/`Item2` of an equal-width primitive `ValueTuple<T1, T2>` (see [value tuples](SOUNDNESS-RUNTIME.md#value-tuples)). Supported field storage is `sbyte`, byte/Boolean, `short`, `ushort`/`char`, 32-bit integer, 64-bit integer, native integer, integer-backed enum or nested reference-free aggregate. Nested snapshots and assignments copy all field bytes, including padding, and a nested struct loaded through a reference keeps uninitialized bytes such as padding as a snapshot with their flags. A scalar field of a snapshot loads when its own bytes are initialized and is `unsupported` otherwise. Narrow stores truncate; narrow loads sign- or zero-extend to `i32` according to field metadata. `ldfld` accepts an aggregate byte snapshot or reference, including a readonly reference; `ldflda` of a readonly reference yields a readonly field reference, and `stfld` through one faults as unwritable. On an admitted [class instance](SOUNDNESS-RUNTIME.md#class-instances), `ldfld` and `stfld` access integer, Boolean, Char and enum fields of its class or any base, fields typed as a class (opaque when the class is outside the model) or as an array of an admitted class or `string`, and [value-array fields](SOUNDNESS-RUNTIME.md#value-array-fields) typed as a single-dimensional array of integers, Booleans, chars, enums, reference-free structs or integer vectors; a null receiver throws `NullReferenceException`. `ldflda` on a class, and a class field of any other type, are refused at admission and fault as `unsupported` when stepped. A byref-like struct reached by address may also declare `Span<T>` and `ReadOnlySpan<T>` fields: `stfld` assigns a view after checking that its storage outlives the struct, `ldfld`, `ldflda` and span operations on the field's address read the view the field holds, and `ldflda` faults unless the struct's home records the field's declared span type ([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)). No other managed objects, auto-layout structs or static fields through these opcodes. |
 | `ldobj`, `stobj` | Partial | Load/store admitted integer types through checked references, with narrow truncation/extension derived from the validated type token. Also copy validated aggregates of 1 to 65,536 bytes or admitted Vector128/256/512 integer values, retaining initialization masks. No general objects, reference-bearing storage or floating-point tokens. Native-integer tokens use eight-byte storage. `ldobj` of an admitted span type copies the view addressed by the immediately preceding argument, parameter-address or local-address load, reading a local or parameter home when the load runs; it faults on any operand other than a span view, a null reference with `nullDereference`; span `stobj` is rejected. |
 | `cpobj` | Partial | Copy validated integer, aggregate or admitted Vector128/256/512 integer storage through checked references. Requires initialized readable source and writable destination; self-copy is supported, partial overlap is rejected. No reference-bearing or floating-point tokens. |
 | `initobj` | Partial | Zero the validated width of an admitted integer type, same-assembly explicit- or sequential-layout aggregate, or admitted Vector128/256/512 integer value. A checked `ldloca; initobj` pair resets an admitted span local to its empty view. Byte initialization leaves neighboring storage unchanged. No managed-object initialization. |
@@ -414,13 +414,16 @@ Forming a view, or a reference from one, keeps the backing allocation, lifetime 
 capability, allocates nothing, neither reads nor initializes bytes and grants no byte-access
 authority; other writable aliases can still update a readonly view's memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)). Slicing
-checks signed input ranges and permits an empty view at the allocation end. General ref structs
-are outside this support; see [span reference parameters](#span-reference-parameters) for `in`
-and `ref readonly` spans.
+checks signed input ranges and permits an empty view at the allocation end. Ref structs other
+than spans are supported only as holders of span fields used by address
+([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)); see
+[span reference parameters](#span-reference-parameters) for `in` and `ref readonly` spans.
 
 Indexing, length, both `Slice` overloads, `IsEmpty`, `GetPinnableReference` and `Empty` keep their
 direct call. The same rule applies to conversions from an array to either span type and from
 a writable span to a readonly span. Each overload executes its corresponding memory operation.
+`Slice` faults when the receiver holds a view of another element width or access than the call's
+span type.
 
 Aggregate span widths come from the validated target-specific layout, including vector-field
 alignment; vectors use their exact storage width. Indexing yields a checked element reference
@@ -664,6 +667,24 @@ stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is re
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
 
+#### Readonly primitive arrays
+
+A private (or, in a single-module assembly without `InternalsVisibleTo`, internal) `static
+readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted when its
+static constructor stores `new T[n]` for a constant `n`, either filled only by
+`RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
+elements, and does not otherwise load the field. Its module may declare no `[UnsafeAccessor]`
+method and no method that takes its address, and every other load must reach, in straight-line
+code, the array operand of `ldlen` or `ldelem` or the array parameter of a `ReadOnlySpan<T>`
+conversion or constructor. Its static site has `array := some element`, no initializer,
+the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`, `dup` and
+element-store instructions, and the field data `InitializeArray` copies. `StaticValuesValid`
+reruns those instructions from empty memory and requires the resulting array, or the field data,
+to hold exactly the bytes. `ldsfld` pushes an array view of the field's immutable storage,
+allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored elements; `stelem`
+through it faults. `ldsflda` of an array field is rejected. The report names each such field with
+the assumption that its elements keep their initial values.
+
 A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
 
 ## Runtime calls and SIMD
@@ -748,9 +769,9 @@ translations into reference, memory or vector operations; they do not make those
 supported as a whole.
 
 Managed byte-reference and pointer `Unsafe.ReadUnaligned<T>` and `WriteUnaligned<T>` support
-admitted integer, aggregate and integer-vector storage. The calls run typed load and store models
-with byte alignment, keeping bounds, lifetime, access authority and snapshot initialization
-masks. Readonly source references are accepted; writes require writable references and byte
+admitted integer storage, aggregates without span fields and integer-vector storage. The calls
+run typed load and store models with byte alignment, keeping bounds, lifetime, access authority
+and snapshot initialization masks. Readonly source references are accepted; writes require writable references and byte
 authority. Pointer overloads require allocation-relative references, not numeric addresses.
 `Unsafe.Read<T>(void*)` and `Write<T>(void*, T)` reuse those checked transfers after an alignment
 check. Primitive integers require their storage width; aggregates require their computed layout
@@ -767,7 +788,8 @@ decoder emits the call hole for an `As` site whose arguments lack that storage.
 Both `AsRef` overloads keep their call. Each checks its own external target and open declaration
 and accepts field or vector storage for its element.
 
-`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates and
+`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates (a struct
+with [span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) has no byte value) and
 `Vector128`/`Vector256`/`Vector512` values with `byte`, `int`, `uint`, `long` or `ulong`
 elements, including struct/struct and vector/vector pairs of equal size under any profile.
 The Byte-to-Boolean overload accepts 0 and 1 and rejects other representations. Snapshots keep their
@@ -812,9 +834,14 @@ throw after its head leaves the raw `throw` as an opcode-tagged hole.
 `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` produces `false` for supported primitive
 integer, Boolean, character, integer-enum and integer-vector types and for reference-free
 aggregate layouts, including padded and closed generic ones, and feeds the same branch analysis.
-A validated byref-like aggregate without reference or byref fields is admitted; classes, arrays,
-spans, byref/pointer arguments and unsupported storage are rejected. What the query does and
+A validated byref-like aggregate without reference, byref or span fields is admitted; classes,
+arrays, spans, structs with span fields, byref/pointer arguments and unsupported storage are
+rejected. What the query does and
 does not establish is in [runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
+
+`RuntimeHelpers.TryEnsureSufficientExecutionStack()` pushes the next caller-supplied answer,
+`1` or `0`, since the model has no stack depth. See
+[runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
 
 ## Implementation sources
 
@@ -908,11 +935,12 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 `divRemBits_unsigned` and `divRemBits_narrow_signed` state the exact quotient and remainder,
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
-Native-width overloads use the validated 64-bit target. The 128-bit (`Int128` and `UInt128`
-`BigMul`), generic-math helpers other than the integer `CreateTruncating` conversions and other
-unlisted helper overloads are unsupported. The extractor
-validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
-and signature. Correspondence to the runtime's implementation is an assumption; see
+Native-width overloads use the validated 64-bit target. `Math.BigMul(long, long)` returns its
+exact product as an [`Int128`](#int128). `CreateTruncating` supports primitive integer types.
+`UInt128` `BigMul`, `long.CreateTruncating<Int128>` and other unlisted overloads are unsupported.
+The extractor validates the exact .NET 11 runtime assembly identity, declaring type, static
+calling convention and signature. Correspondence to the runtime's implementation is an assumption.
+See
 [portable bit helpers](SOUNDNESS-RUNTIME.md#portable-bit-helpers).
 
 `BinaryPrimitives.Read{Int,UInt}{16,32,64}{Little,Big}Endian`, their `TryRead` forms,
@@ -923,6 +951,24 @@ ordinary transfers raise `ArgumentOutOfRangeException`; short try-reads write ze
 and return false, and short try-writes return false without modifying memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
 Floating-point and 128-bit span overloads are not admitted.
+
+### Int128
+
+`System.Int128` is admitted as a parameter, local, return and evaluation stack value, held as the
+`v128` of its 16 little-endian bytes, which is how the runtime stores it on every admitted
+profile. It shares the storage of a 128-bit vector but has no layout, so `sizeof`, `cpobj`,
+`initobj`, `ldobj` and `stobj` of it, the `Unsafe` helpers on it, and `Int128` fields, arrays, spans and pointers, are rejected. The modelled calls are, from the pinned .NET runtime source:
+
+| Call | Result |
+| --- | --- |
+| `Math.BigMul(long, long)` | the exact signed product |
+| `+`, `-` (`op_Addition`, `op_Subtraction`) | the sum or difference modulo `2^128` |
+| `>>` (`op_RightShift(Int128, int)`) | an arithmetic shift by the count masked to 7 bits |
+| explicit conversion to `long` | the low 64 bits |
+| implicit conversion from `long` | sign extension |
+
+Each runs the `Int128` scalar intrinsic of `CIL.WideInteger`. Other `Int128` members, checked
+operators and `UInt128` are unsupported.
 
 ### Vector storage and fields
 

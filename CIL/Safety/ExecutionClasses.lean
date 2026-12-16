@@ -75,6 +75,9 @@ theorem InstructionEffect.objectsKept {before after : Memory}
   | arraySlot stored =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok stored
     exact .of_allocations rfl
+  | spanField stored =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok stored
+    exact .of_allocations rfl
 
 /-- Resolving a static field binds its existing storage or allocates an immutable static. -/
 theorem staticReference_objectsKept {descriptor : CIL.StaticDescriptor} {before after : Memory}

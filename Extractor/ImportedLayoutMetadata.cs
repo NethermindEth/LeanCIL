@@ -162,7 +162,7 @@ internal static class ImportedLayoutMetadata
                 "⟨" + computed.Offsets[field.Definition.FullName] + ", " +
                 MetadataValidation.FieldSize(field.Type, selected, architecture) + ", " +
                 LeanText.Bool(MetadataValidation.IsAggregate(field.Type, selected)) + "⟩")) + "]⟩, " +
-                computed.Alignment + "⟩";
+                computed.Alignment + ", [" + string.Join(", ", computed.Spans.Select(span => span.ToLean())) + "]⟩";
         })) + "]";
 
     internal static int[] Projection(ContractLayout[] layouts, IEnumerable<string> artifactIdentities)

@@ -104,7 +104,8 @@ if (suite is "all" or "core")
     projects.AddRange(["Examples/Hardware/Hardware.cs", "Examples/Verify.cs", "Tests/MetadataMutator.cs",
         "Tests/MethodSelectors.cs", "Tests/LibraryCache.cs", "Tests/BuildReuse.cs", "Tests/VerificationCache.cs",
         "Tests/VerificationReuse.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs", "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs", "Tests/StaticValueIndexes.cs",
-        "Tests/BatchVerification.cs", "Tests/JointReplay.cs", "Tests/AllocationImports.cs", "scripts/Verify.cs",
+        "Tests/AddressOnlyLocalScaling.cs", "Tests/BatchVerification.cs", "Tests/JointReplay.cs",
+        "Tests/AllocationImports.cs", "scripts/Verify.cs",
         "Tests/EnvironmentLimit.cs", "Tests/ConsumerSupportCandidates.cs", "Tests/DecodedOpcodes.cs",
         "Tests/SupportExtractionCache.cs", "Tests/SummaryCalls.cs"]);
 if (suite is "all" or "dispatch")
@@ -179,6 +180,9 @@ RunFixture("Tests/OutlineStops.cs", [], streamOutput: true, progress: "Outline s
 RunFixture("Tests/ImportIndexes.cs", [], streamOutput: true, progress: "Import index checks");
 RunFixture("Tests/StaticValueIndexes.cs", [], streamOutput: true, progress: "Static value index checks");
 Passed("instruction indexes and prefix target rejection");
+
+RunFixture("Tests/AddressOnlyLocalScaling.cs", [], streamOutput: true, progress: "Address-only local admission");
+Passed("address-only locals admitted in time linear in the method");
 
 RunFixture("Tests/ExtractionBatch.cs", [], streamOutput: true, progress: "Extraction batch checks");
 Passed("batched extraction identities, input freshness and failure isolation");
