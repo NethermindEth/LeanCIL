@@ -92,7 +92,7 @@ partial class Program
             }
             else if (name == "RefillRead")
                 source = source.Replace("sorry -- Postcondition of the returned value, with `held1` the stored fields",
-                    "exact ⟨values1Reference ▸ held1, by simp [numericOfWidth, BitVec.ofNat_toNat]⟩",
+                    "exact ⟨values1Reference ▸ held1, by simp⟩",
                     StringComparison.Ordinal);
             else if (name == "ReadAfterEcho")
                 source = source.Replace("sorry -- Postcondition of the returned value, with `held1` the stored fields",

@@ -242,6 +242,21 @@ private def armAesMixColumns : HardwareSlot :=
   ⟨"Arm.Aes", name!"MixColumns", "MixColumns",
     [signature (v128 u8) [v128 u8] (.armAes .mixColumns)], false⟩
 
+/-- The `ulong` declaration of `Arm.Sha3.Xor`. -/
+private def armSha3Xor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"Xor", "Xor",
+    [signature (v128 u64) [v128 u64, v128 u64, v128 u64] (.armSha3 .xor3)], false⟩
+
+/-- The `ulong` declaration of `Arm.Sha3.BitwiseClearXor`. -/
+private def armSha3BitwiseClearXor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"BitwiseClearXor", "BitwiseClearXor",
+    [signature (v128 u64) [v128 u64, v128 u64, v128 u64] (.armSha3 .bitwiseClearXor)], false⟩
+
+/-- The fixed declarations of `Arm.Sha3.BitwiseRotateLeftBy1AndXor`. -/
+private def armSha3BitwiseRotateLeftBy1AndXor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"BitwiseRotateLeftBy1AndXor", "BitwiseRotateLeftBy1AndXor",
+    [signature (v128 u64) [v128 u64, v128 u64] (.armSha3 .rotateLeftBy1AndXor)], false⟩
+
 /-- The fixed declarations of `X86.Avx512F/VL.PermuteVar4x64x2`. -/
 private def x86Avx512FVLPermuteVar4x64x2 : HardwareSlot :=
   ⟨"X86.Avx512F/VL", name!"PermuteVar4x64x2", "PermuteVar4x64x2",
@@ -265,6 +280,9 @@ private def exactMachineSlots : List HardwareSlot := [
   x86AesEncrypt,
   armAesEncrypt,
   armAesMixColumns,
+  armSha3Xor,
+  armSha3BitwiseClearXor,
+  armSha3BitwiseRotateLeftBy1AndXor,
   x86Avx512FVLPermuteVar4x64x2]
 
 
@@ -272,6 +290,11 @@ private def exactMachineSlots : List HardwareSlot := [
 private def armAdvSimdExtractVector128 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ExtractVector128", "ExtractVector128",
     [signature (v128 u64) [v128 u64, v128 u64, u8] (.advSimd .extract64)], false⟩
+
+/-- The fixed declarations of `Arm.Sha3.XorRotateRight`. -/
+private def armSha3XorRotateRight : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"XorRotateRight", "XorRotateRight",
+    [signature (v128 u64) [v128 u64, v128 u64, u8] (.armSha3 .xorRotateRight)], false⟩
 
 /-- The fixed declarations of `X86.Sse2.ShiftLeftLogical128BitLane`. -/
 private def x86Sse2ShiftLeftLogical128BitLane : HardwareSlot :=
@@ -383,6 +406,7 @@ private def x86X86BaseX64DivRem : HardwareSlot :=
 /-- The other machine hardware slots. -/
 private def otherMachineSlots : List HardwareSlot := [
   armAdvSimdExtractVector128,
+  armSha3XorRotateRight,
   x86Sse2ShiftLeftLogical128BitLane,
   x86Ssse3AlignRight,
   x86Avx2Permute4x64,

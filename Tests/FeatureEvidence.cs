@@ -34,11 +34,29 @@ object SelectProfile(string name) => selectProfile.Invoke(null, [name])!;
 var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 var sharedCases = RuntimeProfileValidation.Observations(
     Directory.GetFiles(At("docs/evidence/runtime-profiles"), "*.json")).ToList();
+void RejectObservation(JsonNode observations, string name, string getter)
+{
+    var observationPath = Path.Combine(output, $"{name}.json");
+    File.WriteAllText(observationPath, observations.ToJsonString());
+    try
+    {
+        _ = RuntimeProfileValidation.Observations([observationPath]).ToList();
+        throw new InvalidOperationException($"{getter} observation accepted: {name}");
+    }
+    catch (InvalidDataException error) when (error.Message.Contains(getter, StringComparison.Ordinal)) { }
+    Console.WriteLine($"PASS {getter} observation rejected: {name}");
+}
+
+var missingWidth = JsonNode.Parse(File.ReadAllText(At("docs/evidence/runtime-profiles/windows-x64-net11.json")))!;
+missingWidth[0]!["observed"]!.AsObject().Remove("vector512Accelerated");
+RejectObservation(missingWidth, "missing-vector-width", "vector512Accelerated");
+
 // Getters read each nested class, such as AdvSimd.Arm64 or Aes.X64, as its base class, so observations
 // that omit or split a nested flag are refused.
 foreach (var (nested, baseFlag, getter, _) in RuntimeProfileValidation.NestedGetters)
 {
-    var evidence = nested is "advSimd64" or "armAes64" ? "macos-arm64-net11.json" : "windows-x64-net11.json";
+    var evidence = nested is "advSimd64" or "armAes64" or "armSha364"
+        ? "macos-arm64-net11.json" : "windows-x64-net11.json";
     var recorded = JsonNode.Parse(File.ReadAllText(At($"docs/evidence/runtime-profiles/{evidence}")))!;
     foreach (var (name, mutate) in new (string, Action<JsonObject>)[]
     {
@@ -48,15 +66,7 @@ foreach (var (nested, baseFlag, getter, _) in RuntimeProfileValidation.NestedGet
     {
         var observations = recorded.DeepClone();
         mutate(observations[0]!["observed"]!.AsObject());
-        var observationPath = Path.Combine(output, $"{nested}-{name}.json");
-        File.WriteAllText(observationPath, observations.ToJsonString());
-        try
-        {
-            _ = RuntimeProfileValidation.Observations([observationPath]).ToList();
-            throw new InvalidOperationException($"{getter} observation accepted: {name}");
-        }
-        catch (InvalidDataException error) when (error.Message.Contains(getter, StringComparison.Ordinal)) { }
-        Console.WriteLine($"PASS {getter} observation rejected: {name}");
+        RejectObservation(observations, $"{nested}-{name}", getter);
     }
 }
 foreach (var name in new[] { "scalar", "x64-sse42", "x64-v3", "x64-v4", "arm64-advsimd" })
@@ -82,7 +92,12 @@ foreach (var (name, flag, value, accepted) in new[]
     // AES is an optional group on each architecture that needs only that architecture's base.
     ("x64-sse42", "aes", true, true), ("x64-v4", "aes", true, true), ("arm64-advsimd", "aes", true, false),
     ("arm64-advsimd", "armAes", true, true), ("x64-v4", "armAes", true, false), ("scalar", "aes", true, false),
-    ("scalar", "armAes", true, false)
+    ("scalar", "armAes", true, false),
+    // ARM64 SHA3 is likewise its own group, which needs only ArmBase.
+    ("arm64-advsimd", "armSha3", true, true), ("x64-v4", "armSha3", true, false), ("scalar", "armSha3", true, false),
+    // Vector512 acceleration needs AVX-512; x64-v4 may add it, but nothing below v4 may.
+    ("x64-v4", "vector512Accelerated", true, true), ("x64-v3", "vector512Accelerated", true, false),
+    ("arm64-advsimd", "vector512Accelerated", true, false), ("scalar", "vector512Accelerated", true, false)
 })
 {
     var profile = JsonSerializer.SerializeToNode(SelectProfile(name), jsonOptions)!;
@@ -98,6 +113,11 @@ foreach (var (name, flag, value, accepted) in new[]
     catch (TargetInvocationException exception) when (!accepted && exception.InnerException is InvalidDataException) { }
 }
 Console.WriteLine("PASS runtime profile groups, unknown profiles and reduced vector width");
+// One preferred vector width gates both, so Vector512 acceleration without Vector256 is rejected.
+var wideOnly = JsonSerializer.SerializeToNode(SelectProfile("x64-v4"), jsonOptions)!;
+wideOnly["vector256Accelerated"] = false;
+wideOnly["vector512Accelerated"] = true;
+sharedCases.Add((wideOnly.ToJsonString(), false));
 // No .NET 11 x64 process reports SSE2 without SSSE3, SSE4.1 and SSE4.2, so that set is rejected with the gap.
 var belowBaseline = JsonSerializer.SerializeToNode(SelectProfile("x64-sse42"), jsonOptions)!;
 foreach (var flag in new[] { "ssse3", "sse41", "sse42" }) belowBaseline[flag] = false;
@@ -271,6 +291,21 @@ foreach (var (profile, label, aesFlags) in new[]
         new("Capabilities::AesFlags()", aesProof, Path.Combine(aesFolder, "AesFlags"), Profile: profile),
         () => Console.WriteLine($"PASS Aes getters follow their architecture's flag under {label}: {aesFlags}"));
 }
+var armSha3Profile = CustomProfile("arm64-advsimd", "arm64-advsimd-sha3", "armSha3");
+foreach (var (profile, label, sha3Flags) in new[]
+{
+    ("scalar", "scalar", 0), ("x64-v4", "x64-v4", 0), ("arm64-advsimd", "arm64-advsimd", 0),
+    ($"@{armAesProfile}", "arm64-advsimd-aes", 0), ($"@{armSha3Profile}", "arm64-advsimd-sha3", 3)
+})
+{
+    var sha3Folder = Path.Combine(output, $"Sha3-{label}");
+    Directory.CreateDirectory(sha3Folder);
+    var sha3Proof = Path.Combine(sha3Folder, "Sha3Flags.lean");
+    WriteResultProof(sha3Proof, sha3Flags);
+    capabilitiesQueue.Add(
+        new("Capabilities::Sha3Flags()", sha3Proof, Path.Combine(sha3Folder, "Sha3Flags"), Profile: profile),
+        () => Console.WriteLine($"PASS Sha3 getters follow the armSha3 flag under {label}: {sha3Flags}"));
+}
 var carryless = Execute(Extract("extract", assembly, "Examples", "Capabilities::CarrylessMultiply()",
     Path.Combine(output, "Unclassified-Pclmulqdq"), $"@{aesProfile}"));
 if (carryless.Code == 0 || !carryless.Output.Contains(
@@ -278,6 +313,22 @@ if (carryless.Code == 0 || !carryless.Output.Contains(
         StringComparison.Ordinal))
     throw new InvalidOperationException($"Pclmulqdq getter was classified:\n{carryless.Output}");
 Console.WriteLine("PASS getter outside the modeled AES calls rejected: Pclmulqdq");
+// Built-ins leave Vector512 off, scalar included; a custom v4 profile that declares it reads it as true.
+var vector512Profile = CustomProfile("x64-v4", "x64-v4-vector512", "vector512Accelerated");
+foreach (var (profile, label, widths) in new[]
+{
+    ("scalar", "scalar", 0), ("x64-sse42", "x64-sse42", 0), ("x64-v3", "x64-v3", 1), ("x64-v4", "x64-v4", 1),
+    ("arm64-advsimd", "arm64-advsimd", 0), ($"@{vector512Profile}", "x64-v4-vector512", 3)
+})
+{
+    var widthFolder = Path.Combine(output, $"VectorWidths-{label}");
+    Directory.CreateDirectory(widthFolder);
+    var widthProof = Path.Combine(widthFolder, "VectorWidths.lean");
+    WriteResultProof(widthProof, widths);
+    capabilitiesQueue.Add(
+        new("Capabilities::VectorWidths()", widthProof, Path.Combine(widthFolder, "VectorWidths"), Profile: profile),
+        () => Console.WriteLine($"PASS Vector256 and Vector512 acceleration fold under {label}: {widths}"));
+}
 // The unmodeled ARM64 body is pruned without AdvSimd and blocks extraction with it.
 foreach (var profile in new[] { "scalar", "x64-v4", "arm64-advsimd" })
 {
@@ -584,7 +635,8 @@ File.WriteAllText(noBase, """
     { "name": "bmi2-only", "architecture": "x64", "nativeWidth": 64, "littleEndian": true, "advSimd": false, "sse2": false,
       "ssse3": false, "sse42": false, "avx": false, "avx2": false, "avx512F": false, "avx512FVL": false, "bmi1": false,
       "sse41": false, "avx512DQ": false, "avx512DQVL": false, "bmi2": true, "armBase64": false, "vector256Accelerated": false,
-      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false }
+      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false,
+      "armSha3": false, "vector512Accelerated": false }
     """);
 var invalid = Execute(Extract("extract", assembly, "Examples", "Capabilities::Flags()", Path.Combine(output, "Reject-profile"), "@" + noBase));
 if (invalid.Code == 0 || !invalid.Output.Contains("bmi2-only: x86 ISA flags require x86Base64"))

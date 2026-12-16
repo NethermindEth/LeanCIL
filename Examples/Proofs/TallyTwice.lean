@@ -28,7 +28,7 @@ def addTwoContract : MethodContract W32 W32 where
 
 theorem addTwo_holds : addTwoContract.Holds Extracted.program addTwo := by
   rintro x m -
-  refine MethodContract.Holds.intro m _ ?_ (Confined.refl _ m) rfl
+  refine MethodContract.Holds.intro m.enterActivation _ ?_ (Confined.enterActivation _ m) rfl
   cil_checked_steps
 
 bind_entry entry (memory : Memory) (value : W32) (wellFormed : memory.WellFormed) :=

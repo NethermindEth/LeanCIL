@@ -96,7 +96,8 @@ decodes to `nop`. Closed method construction requires the next raw instruction t
 `ldelema` with a type operand, even at a dead site. The scalar check also applies
 `readOnlyPrefixMatches` to every reachable prefix. Object loads, stores, initializations, copies
 and sizes decode with their type tokens.
-`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand.
+`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand, and
+refuses every object opcode but `sizeof` that names a struct with span fields.
 For methods with aggregate object instructions, the extractor supplies the named shape fact at
 each site in instruction order. `ObjectOperandsValid.of_sites` checks this sequence against the
 raw body and proves that it covers every distinct operand.
@@ -673,7 +674,9 @@ pinned framework/toolchain identities.
 
 Ordinary caller verification accepts the implementation-to-contract assertion from published
 certification; it does not reprove the implementation. Sidecar/DLL hashes identify bytes, not
-publisher authenticity. Theorem/statement digests are provenance records. `--force-full-verify`
+publisher authenticity. Theorem/statement digests are provenance records. An
+[assumed](CONTRACT-INTERFACES.md#assumed-contracts) certification has no theorem or statement:
+the publisher's `assumption` text is the only evidence that the implementation meets the contract. `--force-full-verify`
 rechecks reachable proof bundles and composes them with the caller. Those sources execute Lean
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).
@@ -787,6 +790,8 @@ opcode emits a literal, and inside a folded `throw` the load emits nothing.
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer
 width and signedness. The scalar certificate requires an object reference for the null guard.
+A primitive `CompareTo(T)` keeps its call the same way; its owner determines width and
+signedness, and the scalar certificate requires a managed reference for the receiver.
 
 ## Exception documentation lint
 

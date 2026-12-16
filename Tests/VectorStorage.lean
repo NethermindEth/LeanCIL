@@ -46,6 +46,17 @@ theorem altered_storage_rejected :
   decide +kernel
 #print axioms altered_storage_rejected
 
+/-- `Int128` reads as a 16-byte vector, yet no object instruction admits it, so a forged
+    `sizeof` or transfer of it is refused; a `long` operand is admitted. -/
+theorem int128_objects_rejected :
+    let shape := ({} : LayoutEnvironment).valueShape int128Type
+    let long := TypeExpr.primitive .int64
+    (shape == .vector 16 && (operations int128Type).all fun (opcode, _) =>
+      !objectShapeAdmitted opcode int128Type shape &&
+        objectShapeAdmitted opcode long (({} : LayoutEnvironment).valueShape long)) = true := by
+  decide +kernel
+#print axioms int128_objects_rejected
+
 /-- A different transfer with the same stack depth fails the literal site's encoding check. -/
 theorem changed_object_meaning_rejected :
     let type := vectorType 128 .uint32

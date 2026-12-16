@@ -105,18 +105,24 @@ private def lengthSlot : WordField 4 := ⟨owner, 0⟩
 theorem invoke_length (memory : Safety.Memory) (object : Reference)
     (readable : lengthSlot.Readable memory object) :
     invoke program 6 0 [.object (.address object)] memory =
-      .ok (memory, [.scalar (.i32 (lengthSlot.of memory object))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (lengthSlot.of memory object))]) := by
   obtain ⟨live, located, loaded⟩ := readable.facts
   change objectFieldAddress memory (.address object) owner 0 = _ at located
   change loadValue memory (.address (lengthSlot.address object)) 4 = .ok (.i32 _) at loaded
   have shape : getter.fieldShape lengthField = .classSlot 0 (.word 4 false) := by cil_kernel_rfl
   let frame : Safety.Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
-  apply invoke_of_run (body := getter) (frame := frame) (entered := memory) rfl
+  apply invoke_of_run (body := getter) (frame := frame) (entered := memory.enterActivation) rfl
   · simp [List.mapM_cons, List.mapM_nil, checkedValue_object memory _ live,
       bind, Except.bind, pure, Except.pure]
   · rfl
-  · cil_checked_steps [shape, live, located, loaded]
-    rfl
+  · have enteredLoad := (loadValue_enterActivation memory _ _ _).trans loaded
+    have fieldAddress := (objectFieldAddress_enterActivation memory _ _ _).trans located
+    have fieldStep := step_ldfld_word_4_eq getter 1 [.object (.address object)] frame
+      memory.enterActivation lengthField 0 false shape (.address object) []
+    rw [show lengthField.owner = owner from rfl, fieldAddress] at fieldStep
+    simp only [Bind.bind, Except.bind, enteredLoad, Pure.pure, Except.pure] at fieldStep
+    cil_checked_steps [shape, live, located, enteredLoad, fieldStep]
+    all_goals rfl
 
 #print axioms invoke_length
 

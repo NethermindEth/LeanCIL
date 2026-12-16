@@ -1,12 +1,15 @@
 import CIL.Extraction.ModelTable
 import CIL.Extraction.ObjectConstruction
 import CIL.Extraction.WideArithmetic
+import CIL.Extraction.WideIntegers
 import CIL.Extraction.VectorModels
 import CIL.Extraction.HardwareModels
 import CIL.Extraction.VectorHelpers
 import CIL.Extraction.PlatformModels
 import CIL.Extraction.ReferenceContentModels
 import CIL.Extraction.GuardModels
+import CIL.Extraction.CompareModels
+import CIL.Extraction.NullableModels
 import CIL.Extraction.MarshalModels
 import CIL.Extraction.BinaryModels
 import CIL.Extraction.BitModels
@@ -23,6 +26,7 @@ import CIL.Extraction.SpanSearchModels
 import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
+import CIL.Extraction.StackProbeModel
 
 /-!
 # Runtime model resolution
@@ -44,6 +48,7 @@ def modelFamilies : List (List ModelEntry) := [
   hardwareEntries,
   integerMathEntries,
   wideArithmeticEntries,
+  wideIntegerEntries,
   binaryEntries,
   bitEntries,
   truncatingEntries,
@@ -51,6 +56,8 @@ def modelFamilies : List (List ModelEntry) := [
   platformEntries,
   referenceContentEntries,
   guardEntries,
+  compareEntries,
+  nullableEntries,
   marshalEntries,
   unsafeReinterpretEntries,
   unsafeReferenceEntries,
@@ -64,6 +71,7 @@ def modelFamilies : List (List ModelEntry) := [
   sequenceEqualEntries,
   spanSearchEntries,
   spanConstructorEntries,
+  [stackProbeEntry],
 ]
 
 /-- The runtime methods with a model. -/

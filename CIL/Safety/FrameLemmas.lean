@@ -35,12 +35,14 @@ theorem formObject_leaveFrame (frame : Frame) (m : Memory) {object : Reference}
 #print axioms leaveFrame_expires_owned
 #print axioms formObject_leaveFrame
 
-theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
+theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory)
     (activation width : Nat) (reference : Reference) (hm : m.WellFormed)
-    (h : allocateHome m activation width alignment = .ok (reference, result)) :
-    result.WellFormed := by
+    (h : allocateHome m activation width alignment reserved = .ok (reference, result))
+    (issued : activation ≤ m.nextIdentity) : result.WellFormed := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ with
+  cases ha :
+      allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ with
   | error fault => simp [ha, checkedAt, Except.mapError, Bind.bind, Except.bind] at h
   | ok value =>
     obtain ⟨id, memory⟩ := value
@@ -48,13 +50,24 @@ theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
       Pure.pure, Except.pure] at h
     cases h
     have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
-    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools }
+      (by intro label kind; cases kind; exact issued)
+    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools
+             frameLabels := hw.frameLabels }
     intro view hv
     simp only [List.mem_cons] at hv
     rcases hv with rfl | hv
     · have lookup := allocation_lookup m _ id memory ha
       exact ⟨_, lookup, by simp⟩
     · exact hw.views view hv
+
+/-- Frame teardown changes lifetime flags, but never recycles an identity. -/
+theorem leaveFrame_nextIdentity (frame : Frame) (m : Memory) :
+    (leaveFrame frame m).nextIdentity = m.nextIdentity := by
+  unfold leaveFrame
+  generalize frame.owned = ids
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id rest ih => exact ih (expire m id)
 
 theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
     (hm : m.WellFormed) : (leaveFrame frame m).WellFormed := by
@@ -67,6 +80,7 @@ theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
 
 #print axioms allocateHome_preserves_wellFormed
 #print axioms leaveFrame_preserves_wellFormed
+#print axioms leaveFrame_nextIdentity
 
 theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalSlot)
     (value : Value) (hm : m.WellFormed)

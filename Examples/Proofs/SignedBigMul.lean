@@ -16,7 +16,8 @@ open CIL.Safety
     signed reading with the low limb is exactly `left * right` over `Int`. -/
 theorem correctness (memory result : Memory) (reference : Reference) (left right : CIL.W64)
     (formed : form memory reference = .ok reference)
-    (stored : write memory reference (numberBytes (left * right).toNat 8) 1 = .ok result) :
+    (stored : write memory.enterActivation reference (numberBytes (left * right).toNat 8) 1 =
+      .ok result) :
     invoke Extracted.program 8 0
         [.scalar (.i64 left), .scalar (.i64 right), .reference (.address reference)] memory =
       .ok (result, [.scalar (.i64 (CIL.WideMultiply.signedHigh64 left right))]) ∧

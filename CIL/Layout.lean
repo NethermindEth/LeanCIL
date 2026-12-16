@@ -10,8 +10,17 @@ width of each field. `AggregateLayout.Valid` is the well-formedness condition th
 
 namespace CIL
 
-/-- A reference-free field admitted by the initial extractor. Offsets are bytes,
-    independent of field order; explicit-layout overlaps are permitted. -/
+/-- A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct: its byte offset in the struct,
+    the width of `T` and whether the span is writable. -/
+structure SpanField where
+  offset : Nat
+  width : Nat
+  writable : Bool
+  deriving DecidableEq, Repr
+
+/-- The placement of one field: its byte offset, independent of field order, and its width.
+    Explicit-layout overlaps are permitted. A span field's entry covers its 16 reserved bytes;
+    its declared tag, not its entry, says it holds a reference. -/
 structure FieldLayout where
   offset : Nat
   width : Nat

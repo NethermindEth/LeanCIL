@@ -11,6 +11,7 @@ import CIL.SIMD.ArmBase
 import CIL.SIMD.AVX512DQ
 import CIL.SIMD.X86Base
 import CIL.SIMD.AES
+import CIL.SIMD.Sha3
 
 /-!
 # Intrinsics
@@ -100,6 +101,11 @@ inductive ArmAESIntrinsic where
   | encrypt | mixColumns
   deriving DecidableEq, Repr
 
+/-- ARM64 SHA3 intrinsics on 128-bit vectors of 64-bit lanes. -/
+inductive ArmSha3Intrinsic where
+  | xor3 | bitwiseClearXor | rotateLeftBy1AndXor | xorRotateRight
+  deriving DecidableEq, Repr
+
 /-- ISA families are explicit; the common family contains portable bit-pattern operations. -/
 inductive Intrinsic where
   | scalar (op : ScalarIntrinsic)
@@ -116,6 +122,7 @@ inductive Intrinsic where
   | x86Base (op : X86BaseIntrinsic)
   | aes (op : AESIntrinsic)
   | armAes (op : ArmAESIntrinsic)
+  | armSha3 (op : ArmSha3Intrinsic)
   deriving DecidableEq, Repr
 
 /-- A `bool` result as the `i32` the evaluation stack holds. -/
@@ -305,6 +312,17 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .armAes .encrypt, [.v128 state, .v128 roundKey] =>
     some (.v128 (Vector.armAesEncrypt state roundKey))
   | .armAes .mixColumns, [.v128 state] => some (.v128 (Vector.aesMixColumns state))
+  -- ARM64 SHA3: EOR3, BCAX, RAX1, and XAR, whose rotation the runtime limits to 0 through 63.
+  | .armSha3 .xor3, [.v128 value1, .v128 value2, .v128 value3] =>
+    some (.v128 (Vector.armSha3Xor value1 value2 value3))
+  | .armSha3 .bitwiseClearXor, [.v128 xor, .v128 value, .v128 mask] =>
+    some (.v128 (Vector.armSha3BitwiseClearXor xor value mask))
+  | .armSha3 .rotateLeftBy1AndXor, [.v128 xor, .v128 rol1] =>
+    some (.v128 (Vector.armSha3RotateLeftBy1AndXor xor rol1))
+  | .armSha3 .xorRotateRight, [.v128 left, .v128 right, i] =>
+    let count ← immediate i
+    if count.toNat < 64 then some (.v128 (Vector.armSha3XorRotateRight left right count.toNat))
+    else none
   | _, _ => none
 
 /-- The only consumers of unspecified upper lanes; each reads lane 0 alone, and every other
