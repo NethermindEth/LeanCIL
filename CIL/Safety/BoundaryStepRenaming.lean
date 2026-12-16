@@ -3,6 +3,7 @@ import CIL.Safety.NativeMethodTableRenaming
 import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
 import CIL.Safety.PoolRenaming
+import CIL.Safety.SpanFieldRenaming
 
 /-! Argument loads, calls and returns preserve checked values and control flow. -/
 
@@ -319,8 +320,12 @@ theorem memory_stepRenamed (operation : CIL.MemoryOp) :
   apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindWithSuccess
   intro viewed otherViewed sourceViewed operandsRelated
   obtain ⟨rfl, viewedBounds⟩ := operandsRelated
-  apply (related.memoryInstructionResult operation formed viewed viewedBounds
-    (observable.bind_right sourceViewed).bind_left).bind
+  apply (related.spanFieldOperandsResult (indices := indices) formed
+    (spanFieldOperandCount operation) viewed viewedBounds).bindWithSuccess
+  intro fielded otherFielded sourceFielded fieldedRelated
+  obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
+  apply (related.memoryInstructionResult operation formed fielded fieldedBounds
+    ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left).bind
   intro left right ⟨memories, values⟩
   rw [values]
   exact .ok (.next memories frames)
@@ -645,6 +650,40 @@ theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CI
 
 #print axioms arrayPool_stepRenamed
 
+/-- Related memories hold the same stack probe answers, since renaming keeps them. -/
+theorem Memory.Renamed.stackProbes {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target) :
+    target.pools.stackProbes = source.pools.stackProbes :=
+  (congrArg PoolState.stackProbes related.pools).trans rfl
+
+#print axioms Memory.Renamed.stackProbes
+
+/-- Consuming the same stack probe answers keeps memories related. -/
+theorem Memory.Renamed.probed {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target)
+    (remaining : List Bool) :
+    Memory.Renamed mapping scopes (probedMemory source remaining)
+      (probedMemory target remaining) :=
+  { related with
+    pools := (congrArg (fun pools : PoolState => ({ pools with stackProbes := remaining } :
+      PoolState)) related.pools).trans rfl }
+
+#print axioms Memory.Renamed.probed
+
+/-- A stack probe pushes the same supplied answer on both sides and consumes it alike. -/
+theorem stackProbe_stepRenamed : CIL.RuntimeModel.stackProbe.FixedStepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames _ _ _ _ pc
+    stack _ _
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    related.stackProbes]
+  split
+  · exact .error _
+  cases source.pools.stackProbes with
+  | nil => exact .error _
+  | cons _ remaining => exact .ok (.next (related.probed remaining) frames)
+
+#print axioms stackProbe_stepRenamed
+
 /-- A catalog entry whose calls do not allocate also preserves an extensible allocation map. -/
 private theorem fixedEntry_stepRenamed {entry : CIL.Extraction.ModelEntry}
     (fixed : entry.Yields CIL.RuntimeModel.FixedStepRenamed) :
@@ -678,6 +717,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact hardwareEntries_yields intrinsic_stepRenamed entry member
   · exact integerMathEntries_yields intrinsic_stepRenamed entry member
   · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
+  · exact wideIntegerEntries_yields intrinsic_stepRenamed entry member
   · exact binaryEntries_yields memory_stepRenamed entry member
   · exact bitEntries_yields intrinsic_stepRenamed entry member
   · exact truncatingEntries_yields intrinsic_stepRenamed entry member
@@ -701,6 +741,8 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact sequenceEqualEntries_yields memory_stepRenamed entry member
   · exact spanSearchEntries_yields memory_stepRenamed entry member
   · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · obtain rfl := List.mem_singleton.mp member
+    exact ModelEntry.exact_yields.mpr stackProbe_stepRenamed
 
 #print axioms runtimeModel_stepRenamed
 

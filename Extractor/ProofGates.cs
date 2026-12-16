@@ -21,9 +21,13 @@ partial class Program
         GateRefutation? refutation = null, string? statement = null);
     sealed record ProofGateEntry(string name, string method, string[] profiles, string proof, string theorem,
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
-        string[]? initializedTypes = null, string[]? typeArguments = null);
+        string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
+        Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
+        Dictionary<string, string>? importInterfaceSha256 = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
-        string[]? typeArguments = null);
+        string[]? typeArguments = null, string[]? imports = null,
+        Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
+        Dictionary<string, string>? importInterfaceSha256 = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -88,6 +92,9 @@ partial class Program
 
     const string StatementIdentityStage = "statement identity";
 
+    /// <summary>The status of a certifying row whose proof holds only under contracts assumed without proof.</summary>
+    const string VerifiedAssuming = "verified-assuming";
+
     /// <summary>One variant of a gate under one profile, and the first stage at which it failed.</summary>
     sealed class GateRow
     {
@@ -97,6 +104,10 @@ partial class Program
         internal required GateGenerated[] Generated;
         internal required string[]? InitializedTypes, TypeArguments;
         internal required string Method, ExtractionProfile;
+        /// <summary>The gate's contract imports as `extract` arguments, with paths resolved.</summary>
+        internal required string[] Imports;
+        /// <summary>The sidecars and implementations the gate names, whose change selects the row.</summary>
+        internal required string[] ImportFiles;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
@@ -315,11 +326,13 @@ partial class Program
                     .Any(path => changed.Contains(Path.GetFullPath(path, gates.ProofRoot)));
             return affected;
         }
+        // Import files are left out: a row can resolve a sidecar's implementation beside it or beside its
+        // assembly without naming it, so only its extraction tells whether a changed import affects it.
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
             .ToHashSet(GatePathComparer);
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
-            row.Inputs.Any(changed.Contains) ||
+            row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
             (row.ExtractionProfile.StartsWith('@') && changed.Contains(row.ExtractionProfile[1..])) ||
             (row.Expect != "unchanged" && ProofAffected(row.Proof)) ||
             (row.RefutationProof is not null && ProofAffected(row.RefutationProof));
@@ -493,7 +506,7 @@ partial class Program
                 else (found.TryGetValue(row.id, out var list) ? list : found[row.id] = []).Add((file, row));
             }
         }
-        string[] passing = ["verified", "rejected", "unchanged"];
+        string[] passing = ["verified", VerifiedAssuming, "rejected", "unchanged"];
         foreach (var id in plan.selected)
         {
             if (!found.TryGetValue(id, out var results)) problems.Add("MISSING " + id);
@@ -638,6 +651,7 @@ partial class Program
         }
         var results = selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof)?.assumedContracts : null,
             gates.ProofRoot)).ToArray();
         var failed = results.Count(result => result.status == "failed");
         var processInitFailed = results.Count(result => result.status == "failed" &&
@@ -655,6 +669,9 @@ partial class Program
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
                 StatementIdentityStage, invalid: true);
         }
+        foreach (var result in results.Where(result => result.status == VerifiedAssuming && !options.Json))
+            Console.WriteLine($"ASSUMING {result.id}: verified only under imported contracts assumed without proof; " +
+                $"see {CliPaths.Display(Path.Combine(result.output, "verified.json"))}");
         foreach (var result in results.Where(result => result.status == "failed" && result.error is null))
             if (!options.Json)
             {
@@ -679,7 +696,9 @@ partial class Program
                 ["requests"] = run.Reports,
             }));
         else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
-            "variant profiles." + (options.CheckOnly ? " No verification certificate." : ""));
+            "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
+            (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
+                ? $" {assuming} verified assuming unproved contracts." : ""));
         return failed == 0 ? 0 : 1;
     }
 
@@ -809,7 +828,11 @@ partial class Program
             gate = gate with
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
-                typeArguments = gate.typeArguments ?? defaults.typeArguments
+                typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                imports = gate.imports ?? defaults.imports,
+                importImplementations = gate.importImplementations ?? defaults.importImplementations,
+                importSha256 = gate.importSha256 ?? defaults.importSha256,
+                importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -819,6 +842,7 @@ partial class Program
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
+            var imports = GateImports(gate, directory);
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -906,6 +930,8 @@ partial class Program
                     ExpectedProgram = program, ProgramOf = programOf, RefutationProof = refutationProof,
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
+                    Imports = [.. imports.Arguments()],
+                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values],
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -913,6 +939,30 @@ partial class Program
             }
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The contract imports a gate names, as the `extract` options of the same names; sidecar and implementation
+    /// paths are relative to the manifest's directory.
+    /// </summary>
+    static ImportOptions GateImports(ProofGateEntry gate, string directory)
+    {
+        var options = new ImportOptions();
+        try
+        {
+            foreach (var sidecar in gate.imports ?? []) options.Add("--import", sidecar, directory);
+            foreach (var (option, values) in new[]
+            {
+                ("--import-implementation", gate.importImplementations), ("--import-sha256", gate.importSha256),
+                ("--import-interface-sha256", gate.importInterfaceSha256)
+            })
+                foreach (var (name, value) in values ?? []) options.Add(option, name + "=" + value, directory);
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidDataException("Invalid contract import of gate " + gate.name + ": " + error.Message);
+        }
+        return options;
     }
 
     /// <summary>Checks the variant chains and binds each comparison to its row in the same profile.</summary>
@@ -1050,7 +1100,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments);
+                row.TypeArguments, row.Imports);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
@@ -1181,7 +1231,8 @@ partial class Program
     /// at its own stage. An `unchanged` variant passes on its program comparison alone.
     /// </summary>
     static GateResult GateOutcome(GateRow row, bool checkOnly, (int? Refutation, int Proof)? index,
-        BatchResult[] results, (GateStatement? Statement, string? Error) statement, string? proofRoot = null)
+        BatchResult[] results, (GateStatement? Statement, string? Error) statement, AssumedContract[]? assumed,
+        string? proofRoot = null)
     {
         if (index is not { } requested)
         {
@@ -1199,8 +1250,10 @@ partial class Program
         var passed = proof.status != "failed" && refutation?.status is null or "verified";
         var mismatch = passed && statement.Error is not null;
         var expect = checkOnly ? "checked" : row.Expect;
-        return new(row.Name, proof.output, proof.proof, proof.theorem, expect,
-            passed && !mismatch ? expect : "failed", mismatch ? StatementIdentityStage : proof.stage,
+        var status = !passed || mismatch ? "failed" : expect == "verified" && assumed is { Length: > 0 }
+            ? VerifiedAssuming : expect;
+        return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
+            mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
@@ -1290,11 +1343,12 @@ partial class Program
     {
         if (changed.Contains(extraction.Assembly)) return true;
         if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return true;
+        var identityPath = Path.Combine(extraction.Output, "identity.json");
+        using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
+        if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
         if (!changed.Any(path => Path.GetExtension(path) == ".cs")) return false;
         using var module = ModuleDefinition.ReadModule(extraction.Assembly);
         if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
-        var identityPath = Path.Combine(extraction.Output, "identity.json");
-        using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
         if (identity.RootElement.GetProperty("references").GetArrayLength() > 0) return true;
         foreach (var method in identity.RootElement.GetProperty("methods").EnumerateArray())
         {
@@ -1305,4 +1359,11 @@ partial class Program
         }
         return false;
     }
+
+    /// <summary>The sidecars and implementations an extraction bound, directly or through other imports.</summary>
+    static IEnumerable<string> ImportFilesOf(JsonElement identity, string output) =>
+        new[] { "imports", "importGraph" }
+            .SelectMany(key => identity.TryGetProperty(key, out var records) ? records.EnumerateArray() : [])
+            .SelectMany(record => new[] { "sidecarPath", "implementationPath" }
+                .Select(field => Path.GetFullPath(record.GetProperty(field).GetString()!, output)));
 }

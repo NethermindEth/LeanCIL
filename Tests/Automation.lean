@@ -40,7 +40,7 @@ run_cmd do
 theorem checked_branch (memory : CIL.Safety.Memory) (condition value : CIL.W32) :
     CIL.Safety.invoke branchProgram (CIL.executionBound branchProgram 0) 0
       [.scalar (.i32 condition), .scalar (.i32 value)] memory =
-      .ok (memory, [.scalar (.i32 value)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   by_cases zero : condition = 0
   · have truth : CIL.truth (.i32 condition) = some false := by simp [CIL.truth, zero]
     cil_checked_steps [truth]
@@ -65,7 +65,8 @@ example : True := by
 theorem checked_arithmetic (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [arithmeticMethod] 9 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
   cil_checked_steps
 
 /-- info: 'Tests.Automation.checked_arithmetic' depends on axioms: [propext, Quot.sound] -/
@@ -215,7 +216,7 @@ theorem run_prefix_bounded_two_goals (memory : CIL.Safety.Memory) (frame : CIL.S
 theorem run_call_prefix_bounded (memory : CIL.Safety.Memory) (frame : CIL.Safety.Frame) (a : CIL.W64) :
     CIL.Safety.run [callPrefixMethod, identityCallee] 10 0 0 [.scalar (.i64 a)] frame [] memory =
       CIL.Safety.run [callPrefixMethod, identityCallee] 8 0 2 [.scalar (.i64 a)] frame
-        [.scalar (.i64 (a + 0))] memory := by
+        [.scalar (.i64 (a + 0))] memory.enterActivation := by
   -- Unbounded stepping runs through the caller's return, past the target state.
   fail_if_success (cil_checked_steps; simp; done)
   cil_checked_steps 2 []
@@ -285,7 +286,7 @@ def wordBody (profile : CIL.FeatureProfile) : CIL.Method :=
 theorem word_checked (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (found : program[index]? = some (wordBody profile)) (memory : CIL.Safety.Memory) (a b : BitVec 64) :
     CIL.Safety.invoke program 10 index [.scalar (.i64 a), .scalar (.i64 b)] memory =
-      .ok (memory, [.scalar (.i64 (~~~(~~~a ||| ~~~b)))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (~~~(~~~a ||| ~~~b)))]) := by
   cil_checked_steps
 
 /-- A profile-dependent body: its instructions are fetched only once the feature test is decided. -/
@@ -296,18 +297,36 @@ theorem word_checked (program : CIL.Program) (index : Nat) (profile : CIL.Featur
 theorem feature_checked (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (scalar : profile.avx2 = false) (found : program[index]? = some (featureBody profile))
     (memory : CIL.Safety.Memory) (a b : CIL.W32) :
-    CIL.Safety.invoke program 3 index [.scalar (.i32 a), .scalar (.i32 b)] memory = .ok (memory, [.scalar (.i32 a)]) := by
+    CIL.Safety.invoke program 3 index [.scalar (.i32 a), .scalar (.i32 b)] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 a)]) := by
   cil_checked_steps [scalar]
 
 -- Without the lookup hypothesis no instruction can be fetched, and the tactic says so instead of doing nothing.
 example (program : CIL.Program) (index : Nat) (memory : CIL.Safety.Memory) (a b : BitVec 64) (stop : False) :
     CIL.Safety.invoke program 10 index [.scalar (.i64 a), .scalar (.i64 b)] memory =
-      .ok (memory, [.scalar (.i64 (~~~(~~~a ||| ~~~b)))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (~~~(~~~a ||| ~~~b)))]) := by
   fail_if_success cil_checked_steps
   exact stop.elim
 
 /-- info: 'Tests.Automation.word_checked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms word_checked
+
+/-- Reads the length of its array argument, discards it and returns one. -/
+def arrayLengthBody : CIL.Method :=
+  { returnsValue := true, locals := [], code := [.ldarg 0, .ldlen, .pop, .ldc_i4 1, .ret] }
+
+/-- The callee validates its array argument in the entered memory; stepping derives that from the
+    caller's validation alone. -/
+theorem array_valid_entered (program : CIL.Program) (index : Nat)
+    (found : program[index]? = some arrayLengthBody) (memory : CIL.Safety.Memory)
+    (values : CIL.Safety.Reference) (length : Nat)
+    (valid : CIL.Safety.ArrayView.validate ⟨.address values, length, .signed32⟩ memory = .ok ()) :
+    CIL.Safety.invoke program 8 index [.array ⟨.address values, length, .signed32⟩] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+  cil_checked_steps [valid]
+
+/-- info: 'Tests.Automation.array_valid_entered' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms array_valid_entered
 
 /-- A 27-instruction read-only leaf over symbolic memory: each field load comes from a fact, every step from an
     equation, so no step unfolds the dispatcher. -/
@@ -329,8 +348,10 @@ theorem leaf_checked (program : CIL.Program) (index : Nat) (profile : CIL.Featur
     let difference := (limb left 0 ^^^ limb right 0) ||| (limb left 8 ^^^ limb right 8) |||
       (limb left 16 ^^^ limb right 16) ||| (limb left 24 ^^^ limb right 24)
     invoke program 28 index [.reference (.address left), .reference (.address right)] memory =
-      .ok (memory, [.scalar (.i32 (CIL.NarrowKind.unsigned8.extend (if difference = 0 then 1 else 0)))]) := by
-  cil_checked_steps [fl, fr, field]
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (CIL.NarrowKind.unsigned8.extend (if difference = 0 then 1 else 0)))]) := by
+  have enteredField := fun r offset rest => loadValueField_enterActivation (field r offset rest)
+  cil_checked_steps [fl, fr, enteredField]
 
 def boundBody (profile : CIL.FeatureProfile) : CIL.Method :=
   { profile, returnsValue := true, locals := [],
@@ -341,7 +362,7 @@ theorem bound_checked (program : CIL.Program) (index : Nat) (profile : CIL.Featu
     (found : program[index]? = some (boundBody profile)) (memory : CIL.Safety.Memory) (x y : CIL.W64)
     (above : ¬ x < y) :
     CIL.Safety.invoke program 8 index [.scalar (.i64 x), .scalar (.i64 y)] memory =
-      .ok (memory, [.scalar (.i64 x)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 x)]) := by
   cil_checked_steps [above]
 
 /-- A signed branch takes its fact in the interpreter's own form, so no linear-arithmetic restatement is needed. -/
@@ -350,7 +371,7 @@ theorem signed_bound_checked (program : CIL.Program) (index : Nat) (profile : CI
         .ldarg 0, .ret, .ldarg 1, .ret] })
     (memory : CIL.Safety.Memory) (x y : CIL.W64) (above : ¬ x.toInt < y.toInt) :
     CIL.Safety.invoke program 8 index [.scalar (.i64 x), .scalar (.i64 y)] memory =
-      .ok (memory, [.scalar (.i64 x)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 x)]) := by
   cil_checked_steps [above]
 
 -- The step equations alone rewrite a compare-branch; the dispatcher stays folded.
@@ -585,7 +606,8 @@ def featureTestBody (profile : CIL.FeatureProfile) : CIL.Method :=
 theorem feature_step_from_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_free_body (program : CIL.Program) (index : Nat) (body : CIL.Method)
@@ -600,7 +622,7 @@ theorem feature_step_free_body (program : CIL.Program) (index : Nat) (body : CIL
 -- A literal profile decides the test with no fact.
 theorem feature_step_literal_profile (memory : CIL.Safety.Memory) :
     CIL.Safety.invoke [{ permuteStoreMethod with code := [.call (Tests.supportedGetter "X86.Avx2"), .ret], returnsValue := true }] 3 0 []
-      memory = .ok (memory, [.scalar (.i32 1)]) := by
+      memory = .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps
 
 -- Each memory step rewrites by its own equation; no fact names `staticInstruction` or `memoryInstruction`.
@@ -677,7 +699,8 @@ example (body : CIL.Method) (frame : Frame) (memory : Memory) (value : CIL.Value
 theorem feature_step_evaluate_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.evaluate .avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_evaluate_free_body (program : CIL.Program) (index : Nat) (body : CIL.Method)
@@ -699,7 +722,8 @@ theorem feature_step_evaluate_term (body : CIL.Method) (frame : CIL.Safety.Frame
 theorem feature_steps_evaluate_term (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : profile.evaluate .avx2 = true) (found : program[index]? = some (featureTestBody profile))
     (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [(show profile.evaluate .avx2 = true from wide)]
 
 -- A fact over every feature is instantiated at each constructor, so it still decides the field test.
@@ -781,7 +805,8 @@ theorem feature_step_projection_fact (profile : CIL.FeatureProfile) (frame : CIL
 theorem feature_steps_projection_fact (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
     (wide : (featureTestBody profile).profile.evaluate .avx2 = true)
     (found : program[index]? = some (featureTestBody profile)) (memory : CIL.Safety.Memory) :
-    CIL.Safety.invoke program 3 index [] memory = .ok (memory, [.scalar (.i32 1)]) := by
+    CIL.Safety.invoke program 3 index [] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [wide]
 
 theorem feature_step_projection_field (profile : CIL.FeatureProfile) (frame : CIL.Safety.Frame)
@@ -828,8 +853,10 @@ open CIL.Safety in
 theorem add_run (memory : Memory) (source moved : Reference)
     (formed : form memory source = .ok source)
     (shifted : add memory source 8 (BitVec.ofInt 64 (BitVec.ofInt 32 8).toInt) = .ok moved) :
-    invoke [addBody] 6 0 [.reference (.address source)] memory = .ok (memory, [.scalar (.i32 1)]) := by
-  cil_checked_steps [formed, shifted]
+    invoke [addBody] 6 0 [.reference (.address source)] memory =
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
+  have enteredShift : add memory.enterActivation _ _ _ = .ok moved := shifted
+  cil_checked_steps [formed, enteredShift]
 
 -- A missing memory fact reports the per-shape goal, not the legacy `staticInstruction` match.
 open CIL.Safety in
@@ -1013,18 +1040,21 @@ theorem step_fact_after_have (frame stored : Frame) (memory written : Memory) (v
 -- A branch pc is decided from the condition's own fact, not only from a `CIL.truth` restatement.
 theorem branch_from_nonzero (memory : CIL.Safety.Memory) (condition value : CIL.W32) (nonzero : ¬ condition = 0) :
     CIL.Safety.invoke branchProgram (CIL.executionBound branchProgram 0) 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps [nonzero]
 
 theorem nonzero_branch_from_nonzero (memory : CIL.Safety.Memory) (condition value : CIL.W32)
     (nonzero : ¬ condition = 0) :
     CIL.Safety.invoke [nonzeroMethod] 9 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory, [.scalar (.i32 condition)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 condition)]) := by
   cil_checked_steps [nonzero]
 
 theorem branch_from_zero (memory : CIL.Safety.Memory) (condition value : CIL.W32) (zero : condition = 0) :
     CIL.Safety.invoke branchProgram (CIL.executionBound branchProgram 0) 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps [zero]
 
 -- A literal condition is decided by evaluation, with no fact at all.
@@ -1034,7 +1064,8 @@ theorem branch_from_zero (memory : CIL.Safety.Memory) (condition value : CIL.W32
 
 theorem literal_branch (memory : CIL.Safety.Memory) (condition value : CIL.W32) :
     CIL.Safety.invoke [literalBranchMethod] 9 0
-      [.scalar (.i32 condition), .scalar (.i32 value)] memory = .ok (memory, [.scalar (.i32 value)]) := by
+      [.scalar (.i32 condition), .scalar (.i32 value)] memory =
+        .ok (memory.enterActivation, [.scalar (.i32 value)]) := by
   cil_checked_steps []
 
 #print axioms branch_from_nonzero
@@ -1142,7 +1173,7 @@ open CIL CIL.Safety in
 theorem checked_add64_return (memory : CIL.Safety.Memory) (x y : W64) (fits : x.toNat + y.toNat < 2^64) :
     CIL.Safety.invoke checkedAdd64Program (executionBound checkedAdd64Program 0) 0
       [.scalar (.i64 x), .scalar (.i64 y)] memory =
-        .ok (memory, [.scalar (.i64 (BitVec.ofNat 64 (x.toNat + y.toNat)))]) := by
+        .ok (memory.enterActivation, [.scalar (.i64 (BitVec.ofNat 64 (x.toNat + y.toNat)))]) := by
   have calculation : checkedValues .add false (.i64 x) (.i64 y) =
       .ok (.i64 (BitVec.ofNat 64 (x.toNat + y.toNat))) := by
     have range : 0 ≤ (x.toNat : Int) + y.toNat ∧ (x.toNat : Int) + y.toNat < 2^64 := by omega
@@ -1219,7 +1250,7 @@ open CIL.Safety in
     steps without a fact; an arbitrary int32 would still need its bound. -/
 theorem compared_boolean_cast (left right : CIL.W64) (memory : Memory) :
     invoke [comparedBoolean] 6 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left = right then 1 else 0))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (if left = right then 1 else 0))]) := by
   cil_checked_steps []
 
 #print axioms compared_boolean_cast
@@ -1417,7 +1448,7 @@ end
 theorem childCallsKeepInputs (memory : Memory) (frame : Frame) (left right : CIL.W64) :
     run [twoCallInputs, identityCallee] 9 0 0
       [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
-        .ok (leaveFrame frame memory, [.scalar (.i64 right)]) := by
+        .ok (leaveFrame frame memory.enterActivation.enterActivation, [.scalar (.i64 right)]) := by
   run_tac sameGoal (← `(tactic| cil_checked_steps 5 []))
   cil_checked_steps
 
@@ -1773,7 +1804,8 @@ def sameGoals (steps : TSyntax `tactic) (mayClose := false) : TacticM Unit := do
 example (memory : Memory) (left right : CIL.W64) :
     WP (Execution (fun fuel => invoke [recordBody] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (left + right))]) := by
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left + right))]) := by
   run_tac sameGoals (← `(tactic| cil_contract_steps 2 []))
   cil_contract_steps []
   exact ⟨rfl, rfl⟩
@@ -1976,7 +2008,8 @@ elab "cil_reads_at_most_one_context_per_instruction " steps:tactic : tactic => d
 theorem running_sum_reads (memory : Memory) (left right : CIL.W64) (first : right + 1 = right + 1)
     (second : right + 2 = right + 2) (third : right + 3 = right + 3) :
     invoke [runningSum] 32 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 (left + right + right + right + right + right + right + right +
+      .ok (memory.enterActivation,
+        [.scalar (.i64 (left + right + right + right + right + right + right + right +
         right + right + right + right + right + right + right + right))]) := by
   cil_reads_at_most_one_context_per_instruction cil_checked_steps
 
@@ -1986,7 +2019,8 @@ theorem running_sum_contract_reads (memory : Memory) (left right : CIL.W64)
     (first : right + 1 = right + 1) (second : right + 2 = right + 2) :
     WP (Execution (fun fuel => invoke [runningSum] fuel 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory))
-      (fun (final, values) => final = memory ∧ values = [.scalar (.i64 (left + right + right +
+      (fun (final, values) => final = memory.enterActivation ∧
+        values = [.scalar (.i64 (left + right + right +
         right + right + right + right + right + right + right + right + right + right + right +
         right + right))]) := by
   cil_reads_at_most_one_context_per_instruction
@@ -2078,7 +2112,7 @@ theorem modelled_then_linked (memory : Memory) (object : Reference) (word : CIL.
     (formed : formObject memory (.address object) = .ok (.object (.address object))) :
     invoke [modelledConstructor, passThrough] 10 0
       [.object (.address object), .scalar (.i64 word)] memory =
-      .ok (memory, [.scalar (.i64 word)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 word)]) := by
   cil_checked_steps [formed]
 #print axioms modelled_then_linked
 
@@ -2114,7 +2148,8 @@ cil_instruction_equations fourWord
 /-- A linked site enters its callee although its method has a model, so the run returns the
     callee's 4 rather than the model's native size. -/
 theorem linked_model_site (memory : Memory) :
-    invoke [linkedModelCalls, fourWord] 10 0 [] memory = .ok (memory, [.scalar (.i32 4)]) := by
+    invoke [linkedModelCalls, fourWord] 10 0 [] memory =
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i32 4)]) := by
   cil_checked_steps []
 #print axioms linked_model_site
 
@@ -2171,7 +2206,7 @@ theorem returnProgram_leading (flag : Bool) :
 
 /-- A caller can supply the lookup that exposes the return. -/
 theorem supplied_return_steps (flag : Bool) (memory : Memory) :
-    invoke (returnProgram flag) 1 0 [] memory = .ok (memory, []) := by
+    invoke (returnProgram flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by
   cil_checked_steps [returnProgram_leading flag]
 #print axioms supplied_return_steps
 
@@ -2190,7 +2225,7 @@ attribute [local cil_code high] returnProgram_lookup
 
 /-- Stepping uses the partially applied lookup at method zero. -/
 theorem partial_lookup_return_steps (flag : Bool) (memory : Memory) :
-    invoke (returnProgram flag) 1 0 [] memory = .ok (memory, []) := by
+    invoke (returnProgram flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by
   cil_checked_steps
 #print axioms partial_lookup_return_steps
 end
@@ -2199,7 +2234,7 @@ attribute [cil_code high] returnProgram_leading
 
 /-- Stepping honors the higher-priority lookup with the flag still symbolic. -/
 theorem conditional_return_steps (flag : Bool) (memory : Memory) :
-    invoke (returnProgram flag) 1 0 [] memory = .ok (memory, []) := by
+    invoke (returnProgram flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by
   cil_checked_steps
 #print axioms conditional_return_steps
 
@@ -2219,7 +2254,8 @@ def prog (flag : Bool) : CIL.Program := if flag then [body] else [body, body]
 example (flag : Bool) : (prog flag)[0]? = some body := by cil_lookup [prog]
 
 example (flag : Bool) (memory : Memory) :
-    invoke (prog flag) 1 0 [] memory = .ok (memory, []) := by cil_checked_steps [prog]
+    invoke (prog flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by
+  cil_checked_steps [prog]
 
 section
 attribute [local cil_code] prog
@@ -2227,7 +2263,7 @@ attribute [local cil_code] prog
 example (flag : Bool) : (prog flag)[0]? = some body := by cil_lookup []
 
 example (flag : Bool) (memory : Memory) :
-    invoke (prog flag) 1 0 [] memory = .ok (memory, []) := by cil_checked_steps
+    invoke (prog flag) 1 0 [] memory = .ok (memory.enterActivation, []) := by cil_checked_steps
 end
 
 /-- A program with no method at position zero. -/
@@ -2266,5 +2302,133 @@ theorem spanFromReference_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
       .ok (.next 1 [.bufferSpan ⟨.address ref, 8, 1, false⟩] frame memory) := by
   constructor <;> cil_checked_step [valid]
 #print axioms spanFromReference_steps
+
+/-- `ReadUInt64LittleEndian` on a byte span steps to its ordered load from a `loadValue` fact,
+    with no `memoryInstruction` fact for the call. -/
+theorem binaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 8, 1, false⟩]
+      memory = .ok (.next 1 [.scalar (.i64 bits)] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_call_steps
+
+/-- `ReadUInt64BigEndian` on a byte span steps to the byte-reversed load. -/
+theorem binaryRead_big_endian_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false true false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 8, 1, false⟩]
+      memory = .ok (.next 1 [.scalar (.i64 (CIL.reverseBytes bits))] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_big_endian_steps
+
+/-- `ReadInt16BigEndian` on a byte span narrows the load to 16 bits, reverses its two bytes and
+    sign-extends the result. -/
+theorem binaryRead_signed_short_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 2 true true false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 2, 1, false⟩ memory = .ok ())
+    (bits : CIL.W32)
+    (loaded : CIL.Safety.loadValue memory (.address source) 2 false = .ok (.i32 bits)) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 2, 1, false⟩]
+      memory = .ok (.next 1
+        [.scalar (.i32 ((CIL.reverseBytes (bits.setWidth 16)).signExtend 32))] frame memory) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, CIL.Safety.endianValue]
+#print axioms binaryRead_signed_short_steps
+
+/-- `TryReadUInt64LittleEndian` on a covering byte span stores the load and pushes `1`. -/
+theorem tryBinaryRead_call_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory after : CIL.Safety.Memory) (source target : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false true)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits))
+    (stored : CIL.Safety.storeTransfer memory (.address target) (.scalar 8 false) (.i64 bits) =
+      .ok after) :
+    CIL.Safety.step body (.call reader) 0 [] frame
+      [.reference (.address target), .bufferSpan ⟨.address source, 8, 1, false⟩] memory =
+      .ok (.next 1 [.scalar (.i32 1)] frame after) := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_checked_step [unlinked, model, valid, transfer, stored, CIL.Safety.endianValue]
+#print axioms tryBinaryRead_call_steps
+
+/-- A method returning `ReadUInt64LittleEndian(span)` steps to its return under
+    `cil_contract_steps`, given only the span's validity and its loaded word. -/
+theorem binaryRead_contract_steps (program : CIL.Program) (index : Nat) (body : CIL.Method)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (code : body.code = [.call reader, .ret]) (returns : body.returnsValue = true)
+    (wide : body.returnNarrow = none) (found : program[index]? = some body)
+    (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 1, false⟩ memory = .ok ())
+    (bits : CIL.W64)
+    (loaded : CIL.Safety.loadValue memory (.address source) 8 false = .ok (.i64 bits)) :
+    ∃ fuel result returned, CIL.Safety.run program fuel index 0 [] frame
+      [.bufferSpan ⟨.address source, 8, 1, false⟩] memory = .ok (result, returned) ∧
+      returned = [.scalar (.i64 bits)] := by
+  have transfer := CIL.Safety.loadTransfer_scalar_of_loadValue (by decide) loaded
+  cil_contract_steps [unlinked, model, code, returns, wide, found, valid, transfer,
+    CIL.Safety.endianValue]
+  all_goals rfl
+#print axioms binaryRead_contract_steps
+
+/-- `ReadUInt64LittleEndian` on a four-byte span throws `ArgumentOutOfRangeException` without
+    loading, so the step equation keeps the length check. -/
+theorem binaryRead_short_span_throws (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 4, 1, false⟩ memory = .ok ()) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 4, 1, false⟩]
+      memory = .error (.thrown .argumentOutOfRange) := by
+  cil_checked_step [unlinked, model, valid]
+#print axioms binaryRead_short_span_throws
+
+/-- A span whose elements are not bytes is an ill-typed state for the endian read. -/
+theorem binaryRead_wide_elements_rejected (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (source : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false false)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 8, 2, false⟩ memory = .ok ()) :
+    CIL.Safety.step body (.call reader) 0 [] frame [.bufferSpan ⟨.address source, 8, 2, false⟩]
+      memory = .error .invalidState := by
+  cil_checked_step [unlinked, model, valid]
+#print axioms binaryRead_wide_elements_rejected
+
+/-- `TryReadUInt64LittleEndian` on a four-byte span stores zero, reads nothing and pushes `0`. -/
+theorem tryBinaryRead_short_span_steps (body : CIL.Method) (frame : CIL.Safety.Frame)
+    (memory after : CIL.Safety.Memory) (source target : CIL.Safety.Reference)
+    (reader : CIL.Extraction.MethodRef) (unlinked : body.linkAt 0 = none)
+    (model : CIL.Extraction.runtimeModel body.environment .call reader =
+      some (.memory (.binaryRead 8 false false true)))
+    (valid : CIL.Safety.SpanView.validate ⟨.address source, 4, 1, false⟩ memory = .ok ())
+    (stored : CIL.Safety.storeTransfer memory (.address target) (.scalar 8 false) (.i64 0) =
+      .ok after) :
+    CIL.Safety.step body (.call reader) 0 [] frame
+      [.reference (.address target), .bufferSpan ⟨.address source, 4, 1, false⟩] memory =
+      .ok (.next 1 [.scalar (.i32 0)] frame after) := by
+  cil_checked_step [unlinked, model, valid, stored, CIL.Safety.defaultTransfer,
+    CIL.Safety.endianValue]
+#print axioms tryBinaryRead_short_span_steps
 
 end Tests.Automation

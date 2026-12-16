@@ -245,14 +245,14 @@ theorem construct_frame_invariants {program : CIL.Program} {method pc callee fue
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory =
       .ok (.construct callee arguments rest constructedFrame temporary kind updated))
-    (formed : memory.WellFormed)
+    (formed : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity)
     (invoked : invoke program fuel callee arguments updated = .ok (final, values)) :
     FrameInvariants program memory final := by
   have constructed : ProgramStep program method pc args frame stack memory
       (.construct callee arguments rest constructedFrame temporary kind updated) :=
     ⟨body, op, methodFound, instructionFound, stepped⟩
   have entered : updated.WellFormed :=
-    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed constructed
+    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed constructed issued
   exact {
     formed := invoke_preserves_wellFormed _ _ _ _ _ _ _ entered invoked
     staticWorld := fun world => invoke_preserves_static_world _ _ _ _ _ _ _ entered
@@ -274,7 +274,7 @@ theorem run_construct_of_contract_formed {Input Output : Type} {c : MethodContra
       .ok (.construct callee arguments rest constructedFrame temporary (.aggregate size) updated))
     (located : this input = temporary) (encoded : arguments = c.args input)
     (permitted : c.pre input updated)
-    (formed : memory.WellFormed)
+    (formed : memory.WellFormed) (issued : frame.activation ≤ memory.nextIdentity)
     (continuation : ∀ final out,
       CallResult c program callee input updated final out →
       FrameInvariants program memory final →
@@ -289,7 +289,7 @@ theorem run_construct_of_contract_formed {Input Output : Type} {c : MethodContra
   exact run_construct_of_contract holds constructs input methodFound instructionFound stepped
     located rfl permitted fun final out call => call.invoked.elim fun _ invoked =>
       continuation final out call
-        (construct_frame_invariants methodFound instructionFound stepped formed invoked)
+        (construct_frame_invariants methodFound instructionFound stepped formed issued invoked)
 
 /-- Construct at a fetched `newobj` under an `.aggregate` link from its constructor's contract
     alone; `input` names the fresh storage `newobj` zeroes. -/
@@ -305,6 +305,7 @@ theorem run_newobj_aggregate_of_contract {Input Output : Type} {c : MethodContra
     (instructionFound : body.code[pc]? = some (.newobj constructor))
     (linked : body.linkAt pc = some (.aggregate callee size))
     (positive : 0 < size.val) (formed : memory.WellFormed)
+    (issued : frame.activation ≤ memory.nextIdentity)
     (enough : constructor.parameters.length ≤ stack.length)
     (checked : (stack.take constructor.parameters.length).reverse.mapM (checkedValue memory) =
       .ok arguments)
@@ -339,12 +340,12 @@ theorem run_newobj_aggregate_of_contract {Input Output : Type} {c : MethodContra
       length.symm (by rw [same]; exact checked) known
   rw [split] at stepped
   have entered : updated.WellFormed := programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed
-    ⟨body, _, methodFound, instructionFound, stepped⟩
+    ⟨body, _, methodFound, instructionFound, stepped⟩ issued
   have storage : ConstructStorage memory updated temporary size :=
     ⟨zeroed, writable, preserved, fresh, entered⟩
   refine run_construct_of_contract_formed holds constructs (input temporary) methodFound
     instructionFound stepped (located temporary) (encoded temporary).symm
-    (permitted temporary updated storage) formed ?_
+    (permitted temporary updated storage) formed issued ?_
   exact fun final out => continuation temporary updated final out storage
 
 #print axioms ConstructStorage.confined
@@ -629,7 +630,7 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
         simp [checkedValue, numericValue, ih, Bind.bind, Except.bind, Pure.pure, Except.pure]
     rw [scalarChecked]
   have setup : enterFrame body ((wordFieldsContract fields.length).args (this, words)) memory =
-      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory) := by
+      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory.enterActivation) := by
     simp only [enterFrame, witness.opaqueVectorLocals, makeSelectedLocals, List.isEmpty_nil,
       ite_true, witness.localKinds, witness.locals, makeLocals, witness.parameterHomes,
       makeParameterHomes, List.map_nil, Bind.bind, Except.bind, Pure.pure, Except.pure,
@@ -639,10 +640,12 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
       List.getElem?_append_right (by rw [wordFieldsStoreCode_length]; exact Nat.le_refl _),
       wordFieldsStoreCode_length, Nat.sub_self]
     rfl
+  have enteredReady : AccessRequirements memory.enterActivation this (8 * fields.length)
+      1 true allocation := { ready with }
   obtain ⟨fuel, final, ran, confined, readback⟩ :=
     run_wordFieldsStoreCode found rfl witness.plainThis retAt witness.returnsValue
-      witness.returnNarrow fields words 0 memory allocation witness.nonempty sameLen
-      (Nat.zero_add _) formed ready (fun i hi => by
+      witness.returnNarrow fields words 0 memory.enterActivation allocation witness.nonempty sameLen
+      (Nat.zero_add _) (memory.enterActivation_setup.wellFormed formed) enteredReady (fun i hi => by
         obtain ⟨c0, c1, c2⟩ := wordFieldsStoreCode_getElem? fields 1 i hi
         have lenStore := wordFieldsStoreCode_length fields 1
         have b0 : body.code[3 * (0 + i)]? = some (.ldarg 0) := by
@@ -668,7 +671,7 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
   apply WP.adequate.mpr
   refine invoke_exists_of_run found checkedArgs setup ?_
   refine ⟨fuel, final, [], by simpa using ran, ?_, (), rfl, ?_⟩
-  · simpa [wordFieldsContract, leaveFrame] using confined
+  · simpa [wordFieldsContract, leaveFrame] using (Confined.enterActivation _ memory).trans confined
   · simpa [wordFieldsContract, leaveFrame] using readback
 
 #print axioms sequentialWordBytes_length
@@ -709,6 +712,10 @@ elab "cil_construct_obligations_side" "[" facts:term,* "]" : tactic => do
     let tag ← goal.getTag
     if tag == `wellFormed || tag.getRoot == `wellFormed then
       let rem ← Tactic.run goal (evalTactic (← `(tactic| try cil_well_formed_side)))
+      remaining := remaining ++ rem
+    else if tag == `issued || tag.getRoot == `issued then
+      let rem ← Tactic.run goal (evalTactic
+        (← `(tactic| try first | cil_activation_issued | cil_activation_issued_side)))
       remaining := remaining ++ rem
     else if tag == `precondition || tag.getRoot == `precondition then
       let rem ← Tactic.run goal do
@@ -850,7 +857,7 @@ macro_rules
       (by cil_lookup [$[$facts:term],*])
       (by cil_lookup [$[$facts:term],*])
       (by first | rfl | simp only [cil_code, cil_step, $[$facts:term],*])
-      (by decide) ?wellFormed (by simp)
+      (by decide) ?wellFormed ?issued (by simp)
       (by first | rfl | (simp [CIL.Safety.checkedValue, CIL.Safety.numericValue,
           $[$facts:term],*] <;>
         (repeat constructor) <;> rfl))

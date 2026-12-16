@@ -178,6 +178,7 @@ deriving instance ToExpr for StaticInitializer
 deriving instance ToExpr for VectorIntrinsic
 deriving instance ToExpr for ScalarResultWidth
 deriving instance ToExpr for IntegerMath
+deriving instance ToExpr for WideInteger
 deriving instance ToExpr for ScalarIntrinsic
 deriving instance ToExpr for ManagedTarget
 deriving instance ToExpr for Receiver
@@ -187,7 +188,10 @@ deriving instance ToExpr for Feature
 deriving instance ToExpr for ConvTarget
 deriving instance ToExpr for TokenOperand
 deriving instance ToExpr for Instruction
+deriving instance ToExpr for SpanField
 deriving instance ToExpr for LocalKind
+deriving instance ToExpr for StaticArrayStep
+deriving instance ToExpr for StaticArrayInitializer
 deriving instance ToExpr for StaticDescriptor
 deriving instance ToExpr for DeclaredSignature
 deriving instance ToExpr for Link

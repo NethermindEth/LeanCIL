@@ -185,6 +185,7 @@ Test("test entry points", () =>
         Equal(Select([$"Tests/{name}.cs"]), ["core"]);
     Equal(Select(["Tests/PinnedIndexScaling/Construction.lean"]), ["core"]);
     Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence"]);
+    Equal(Select(["Tests/StaticArrays.cs"]), ["evidence"]);
     Equal(Select(["Tests/MetadataDifferential.cs"]), ["evidence"]);
     Equal(Select(["Tests/GeneratedEvidence.cs"]),
         ["arraypool", "assemblies", "core", "dispatch", "enums", "evidence", "generics",
@@ -230,6 +231,7 @@ Test("dynamic proof paths", () =>
     bool Owns(string path, string suite) => Select([path]).Contains(suite);
     Require(Owns("Examples/Proofs/Negate64.lean", "integer"), "Missing integer proof owner");
     Require(Owns("Examples/Proofs/GenericIdentity.lean", "contracts"), "Missing generic proof owner");
+    Require(Owns("Examples/Proofs/GenericIdentityTwoCalls.lean", "generics"), "Missing two-call generic proof owner");
     Require(Owns("Examples/Proofs/ConstructorValue.lean", "fsharp"), "Missing F# proof owner");
 });
 Test("shared unknown and workflow inputs", () =>
@@ -344,7 +346,8 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
         ["exportstyped"] = ("typed", []),
         ["exportsderived"] = ("derived", []),
         ["exportsinitialized"] = ("initialized", []),
-        ["exportsprofiles"] = ("profiles", [])
+        ["exportsprofiles"] = ("profiles", []),
+        ["exportsassumed"] = ("assumed", [])
     };
     void ExactPlan(IEnumerable<ExportSuite> plan)
     {
@@ -357,7 +360,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
             Equal(entry.Cases, expected[entry.Name].Cases);
             var standalone =
                 entry.Cohort is "statics" or "fullstatics" or "transitive" or "transitiveoutcomes" or "typed" or
-                    "derived" or "initialized" or "profiles";
+                    "derived" or "initialized" or "profiles" or "assumed";
 
             Require(entry.Standalone == standalone, "Wrong standalone fixture kind: " + entry.Name);
             Require(entry.ChildScript == (entry.Cohort == "core" ? "Tests/ContractDiscovery.cs" : null),
@@ -372,6 +375,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
                 "derived" => "Tests/DerivedContractExports.cs",
                 "initialized" => "Tests/InitializedExports.cs",
                 "profiles" => "Tests/ProfileFamilies.cs",
+                "assumed" => "Tests/AssumedExports.cs",
                 _ => "Tests/ContractExport.cs"
             };
             Require(entry.Script == script,
@@ -487,6 +491,7 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/DerivedContractExports.cs"]), ["exportsderived"]);
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
+    Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =

@@ -313,8 +313,8 @@ private def nullOrPlain : List CIL.Safety.Value :=
 /-- Every span member that takes its receiver by reference faults on a null or plain reference,
     so NullRef of a span type never yields a span value. -/
 theorem spanReceiversFault : [(MemoryOp.spanLength, ([] : List CIL.Safety.Value)),
-    (.spanItem 1, [.scalar (.i32 0)]), (.spanSlice false, [.scalar (.i32 0)]),
-    (.spanSlice true, [.scalar (.i32 0), .scalar (.i32 0)]), (.observeView .spanEmpty, []),
+    (.spanItem 1, [.scalar (.i32 0)]), (.spanSlice 1 false false, [.scalar (.i32 0)]),
+    (.spanSlice 1 false true, [.scalar (.i32 0), .scalar (.i32 0)]), (.observeView .spanEmpty, []),
     (.observeView .spanPinnable, []), (.spanReadOnly, []), (.spanReference, []),
     (.spanCopy 1 false, [.bufferSpan ⟨.address ⟨0, 0⟩, 8, 1, true⟩]),
     (.spanCopy 1 true, [.bufferSpan ⟨.address ⟨0, 0⟩, 8, 1, true⟩]),

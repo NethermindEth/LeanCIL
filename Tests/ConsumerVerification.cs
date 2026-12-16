@@ -79,7 +79,7 @@ import Client.Independent
 namespace Client
 theorem execution (x y : CIL.W64) (memory : CIL.Safety.Memory) :
     CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-      .ok (memory, [.scalar (.i64 (x + y))]) := by rfl
+      .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := by rfl
 end Client
 """;
 var sharedPath = Path.Combine(root, "Client", "Shared.lean");
@@ -90,7 +90,7 @@ import Client.Shared
 namespace ExampleProof
 theorem correctness (x y : CIL.W64) (memory : CIL.Safety.Memory) :
     CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-      .ok (memory, [.scalar (.i64 (x + y))]) := Client.execution x y memory
+      .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := Client.execution x y memory
 end ExampleProof
 """;
 var bindingGate = (Method: "InitializedTypes::Add(ulong,ulong)", Profile: "scalar",

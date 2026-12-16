@@ -156,7 +156,7 @@ static string Refutation(string width, string value, int left, int right) => $$"
       args input := [.scalar (.i{{width}} input.1), .scalar (.i{{width}} input.2)]
       pre _ _ := True
       footprint _ := []
-      post input initial final values := final = initial ∧ values = [.scalar ({{value}})]
+      post input initial final values := final = initial.enterActivation ∧ values = [.scalar ({{value}})]
     /-- The extracted method returns another value at `({{left}}, {{right}})`. -/
     theorem refuted : contract.Refuted Extracted.program 0 :=
       .of_return (input := ({{left}}, {{right}})) (initial := Memory.empty) trivial
