@@ -2,10 +2,10 @@
   {
     "configuration": "default",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -28,18 +28,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableHWIntrinsic=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": false,
       "advSimd64": false,
       "armBase64": false,
@@ -62,18 +63,19 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": false,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableSSE2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -96,18 +98,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableSSSE3=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -130,18 +133,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableSSE41=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -164,18 +168,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableSSE42=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -198,18 +203,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -232,18 +238,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -266,18 +273,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableBMI1=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -300,18 +308,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableBMI2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -334,18 +343,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX512=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -368,18 +378,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX512DQ=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -402,18 +413,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX512v2=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -436,18 +448,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAVX512F_VL=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -470,18 +483,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableAES=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -504,18 +518,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableArm64AdvSimd=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -538,18 +553,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableArm64Aes=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -572,18 +588,54 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
+    }
+  },
+  {
+    "configuration": "EnableArm64Sha3=0",
+    "observed": {
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
+      "architecture": "Arm64",
+      "os": "macOS 26.7.3",
+      "advSimd": true,
+      "advSimd64": true,
+      "armBase64": true,
+      "x86Base64": false,
+      "sse2": false,
+      "ssse3": false,
+      "sse41": false,
+      "sse42": false,
+      "avx": false,
+      "avx2": false,
+      "bmi1": false,
+      "bmi2": false,
+      "avx512F": false,
+      "avx512FVL": false,
+      "avx512DQ": false,
+      "avx512DQVL": false,
+      "avx512Vbmi": false,
+      "avx512VbmiVL": false,
+      "aes": false,
+      "aesX64": false,
+      "armAes": true,
+      "armAes64": true,
+      "armSha3": false,
+      "armSha364": false,
+      "vector128Accelerated": true,
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "EnableArm64=0",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -606,52 +658,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
-    }
-  },
-  {
-    "configuration": "PreferredVectorBitWidth=256",
-    "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
-      "architecture": "Arm64",
-      "os": "macOS 15.7.4",
-      "advSimd": true,
-      "advSimd64": true,
-      "armBase64": true,
-      "x86Base64": false,
-      "sse2": false,
-      "ssse3": false,
-      "sse41": false,
-      "sse42": false,
-      "avx": false,
-      "avx2": false,
-      "bmi1": false,
-      "bmi2": false,
-      "avx512F": false,
-      "avx512FVL": false,
-      "avx512DQ": false,
-      "avx512DQVL": false,
-      "avx512Vbmi": false,
-      "avx512VbmiVL": false,
-      "aes": false,
-      "aesX64": false,
-      "armAes": true,
-      "armAes64": true,
-      "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "PreferredVectorBitWidth=128",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -674,18 +693,19 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   },
   {
     "configuration": "PreferredVectorBitWidth=64",
     "observed": {
-      "runtime": ".NET 11.0.0",
-      "runtimeVersion": "11.0.0",
+      "runtime": ".NET 11.0.1",
+      "runtimeVersion": "11.0.1",
       "architecture": "Arm64",
-      "os": "macOS 15.7.4",
+      "os": "macOS 26.7.3",
       "advSimd": true,
       "advSimd64": true,
       "armBase64": true,
@@ -708,9 +728,10 @@
       "aesX64": false,
       "armAes": true,
       "armAes64": true,
+      "armSha3": true,
+      "armSha364": true,
       "vector128Accelerated": true,
-      "vector256Accelerated": false,
-      "vector512Accelerated": false
+      "vector256Accelerated": false
     }
   }
 ]

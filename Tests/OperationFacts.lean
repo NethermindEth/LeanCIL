@@ -90,8 +90,9 @@ theorem stored_short {memory after : Memory} {destination : Reference} {bits : C
     (formed : form memory destination = .ok destination)
     (written : write memory destination (numberBytes bits.toNat 2) 1 = .ok after) :
     invoke [storeShortMethod] 5 0 [.reference (.address destination), .scalar (.i32 bits)]
-        memory = .ok (after, []) := by
-  cil_checked_steps [formed, written]
+        memory = .ok (after.enterActivation, []) := by
+  have enteredWrite := write_enterActivation written
+  cil_checked_steps [formed, enteredWrite]
 #print axioms stored_short
 
 /-- A one-byte write of a one-byte literal, as an object's flag field stores it, gives no int
@@ -102,8 +103,9 @@ theorem stored_beside_flag_write {memory after other : Memory} {destination : Re
     (written : write memory destination (numberBytes bits.toNat 2) 1 = .ok after)
     (flagged : write memory destination (numberBytes (1 : BitVec (8 * 1)).toNat 1) 1 = .ok other) :
     invoke [storeShortMethod] 5 0 [.reference (.address destination), .scalar (.i32 bits)]
-        memory = .ok (after, []) := by
-  cil_checked_steps [formed, written, flagged]
+        memory = .ok (after.enterActivation, []) := by
+  have enteredWrite := write_enterActivation written
+  cil_checked_steps [formed, enteredWrite, flagged]
 #print axioms stored_beside_flag_write
 
 /-- A one-byte `stind` steps with its own write while a write of a narrowed int, as a narrow

@@ -2,31 +2,42 @@ import Extracted
 import CIL.Safety.SymbolicExecution
 import CIL.Safety.MethodContract
 
+/-!
+# Identity through one generic call
+
+`GenericMethods::Identity64` in C#, and the compiled F# wrapper of the same name, return
+`Identity<ulong>(value)`. Proved for every argument and caller memory: the result is the
+argument, and the final memory is the caller's after exactly two frame entries, the wrapper's
+and its callee's. [GenericIdentityTwoCalls](GenericIdentityTwoCalls.lean) proves the same for
+methods that reach the identity through two calls.
+-/
+
 namespace ExampleProof
-
-/-- The compiled generic specialization and its caller return every input unchanged,
-    preserving the entire caller memory. -/
-theorem correctness (memory : CIL.Safety.Memory) (x : CIL.W64) :
-    ∃ fuel, CIL.Safety.invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i64 x)]) := by
-  cil_checked_steps
-
-#print axioms correctness
-
 open CIL.Safety
 
-/-- Every word is returned unchanged, and caller memory is unchanged. -/
+/-- The method returns its argument, and two frame entries are its only effect on memory. -/
 def identityContract : MethodContract CIL.W64 where
   args input := [.scalar (.i64 input)]
   pre _ _ := True
   footprint _ := []
-  post input initial final values := final = initial ∧ values = [.scalar (.i64 input)]
+  post input initial final values := values = [.scalar (.i64 input)] ∧
+    final = Nat.repeat Memory.enterActivation 2 initial
 
-/-- Every caller memory meets `identityContract`. -/
+/-- Every caller memory meets the identity contract. -/
 theorem holds : identityContract.Holds Extracted.program 0 := by
-  rintro value memory -
-  exact MethodContract.Holds.intro memory _ (correctness memory value) (Confined.refl _ _)
-    ⟨rfl, rfl⟩
+  intro value memory _
+  dsimp only [identityContract, MethodContract.Returns]
+  refine ⟨32, (_, [.scalar (.i64 value)]), rfl, ?_, _, rfl, rfl, rfl⟩
+  exact (Confined.enterActivation [] _).trans (Confined.enterActivation [] _)
 
 #print axioms holds
+
+/-- The return value and the complete memory after the two frame entries. -/
+theorem correctness (memory : Memory) (x : CIL.W64) :
+    ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 x)] memory =
+      .ok (Nat.repeat Memory.enterActivation 2 memory, [.scalar (.i64 x)]) := by
+  obtain ⟨fuel, ⟨final, values⟩, ran, _, _, rfl, rfl, rfl⟩ := holds x memory trivial
+  exact ⟨fuel, ran⟩
+
+#print axioms correctness
 end ExampleProof

@@ -49,9 +49,9 @@ private def overloads (writable : Bool) (element : TypeExpr) (width : Nat) : Lis
    row "get_Length" name!"get_Length" 0x20 int32 [] ⟨0x20, int32, []⟩
       ⟨0x20, var, []⟩ .spanLength,
    row "Slice" name!"Slice" 0x20 owner [int32] ⟨0x20, openOwner, [int32]⟩
-      ⟨0x20, span (!writable) var, [int32]⟩ (.spanSlice false),
+      ⟨0x20, span (!writable) var, [int32]⟩ (.spanSlice width writable false),
    row "Slice" name!"Slice" 0x20 owner [int32, int32] ⟨0x20, openOwner, [int32, int32]⟩
-      ⟨0x20, openOwner, [int32, var]⟩ (.spanSlice true),
+      ⟨0x20, openOwner, [int32, var]⟩ (.spanSlice width writable true),
    row "get_IsEmpty" name!"get_IsEmpty" 0x20 boolean [] ⟨0x20, boolean, []⟩
       ⟨0x20, int32, []⟩ (.observeView .spanEmpty),
    row "GetPinnableReference" name!"GetPinnableReference" 0x20 closedRef [] ⟨0x20, openRef, []⟩

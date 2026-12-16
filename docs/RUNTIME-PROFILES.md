@@ -41,7 +41,10 @@ The .NET 11.0.0 runtime sources pin this policy:
 Fresh-process observations are checked in:
 
 - [Windows x64, .NET 11.0.0, AMD Ryzen 9 9950X](evidence/runtime-profiles/windows-x64-net11.json).
-- [macOS ARM64, .NET 11.0.0, Apple silicon on macOS 15.7.4](evidence/runtime-profiles/macos-arm64-net11.json).
+- [macOS ARM64, .NET 11.0.1, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json). The probe
+  records SHA3 but omits Vector512, which validation defaults to false on this capture.
+- [macOS ARM64, .NET 11.0.0, Apple silicon on macOS 15.7.4](evidence/macos-arm64-vector512-net11.json). This
+  separate Vector512 capture lacks the SHA3 pair required by the profile validator.
 
 Each record includes the actual runtime version, process architecture, OS, switch
 and observed flags. Reproduce with:
@@ -68,6 +71,7 @@ supported deployment boundary.
 | AVX-512 VBMI, VBMI.VL | Equal; require AVX-512; off in x64-v4 |
 | x86 AES, AES.X64 | Equal; require X86Base; off in every built-in |
 | ARM64 AES, AES.Arm64 | Equal; require ArmBase; off in every built-in |
+| ARM64 SHA3, SHA3.Arm64 | Equal; require ArmBase; off in every built-in |
 | ArmBase.Arm64, AdvSimd, AdvSimd.Arm64 | Equal; ARM64 only |
 | Vector128 acceleration | Equal to SSE2 or AdvSimd |
 | Vector256 acceleration | Requires AVX2; may be disabled independently |
@@ -83,7 +87,8 @@ Legacy individual switches such as
 EnableBMI2 and EnableAVX512DQ have no effect. PreferredVectorBitWidth=128 disables
 Vector256 acceleration without disabling AVX2. On the measured ARM64 runtime,
 EnableHWIntrinsic=0 disables ArmBase, AdvSimd, AdvSimd.Arm64 and Vector128 acceleration
-together; the tested individual ARM switches do not split that group.
+together; the tested individual ARM switches do not split that group. EnableArm64Aes=0 and
+EnableArm64Sha3=0 each disable their own group and its Arm64 class alone.
 
 ## Profile selection
 
@@ -107,8 +112,8 @@ theorems. The runtime-profile drift workflow probes Linux x64 and ARM64 weekly,
 on demand and on policy changes, using the installed .NET 11 servicing runtime.
 Its artifacts record the actual runtime version and architecture; a successful
 job validates only those observations, not every possible deployment.
-The [ARM64 AES workflow](CI.md#other-workflows) checks the AES model and the runtime groups on
-Apple silicon.
+The [ARM64 hardware workflow](CI.md#other-workflows) checks the AES and SHA3 models and the runtime
+groups on Apple silicon.
 
 Evidence field `bmi2` is `Bmi2.X64.IsSupported`, `x86Base64` is
 `X86Base.X64.IsSupported`, and `armBase64` is `ArmBase.Arm64.IsSupported`.
@@ -141,21 +146,25 @@ a custom profile with `aes: true` (x64) or `armAes: true` (ARM64); a proof of a 
 reads AES transfers to it through `Program.ProfileAgreement`. `Pclmulqdq`, which shares the x86
 AES group, is unclassified.
 
-Evidence field `vector512Accelerated` is `Vector512.IsHardwareAccelerated` and is a profile field.
-Every built-in profile, including x64-v4, sets it to false: .NET 11 lowers the default preferred
-vector width to 256 bits on some x86-64-v4 CPUs, and `DOTNET_PreferredVectorBitWidth=256` does so
-anywhere, so a constant true would be refuted by v4 deployments. Proofs of a method that reads it
-under x64-v4 therefore cover only deployments where .NET reports no Vector512 acceleration. For
-AVX-512 hardware the runtime does not throttle, such as Zen 4 and later, use a custom v4 profile
-with `vector512Accelerated: true`; a proof of a method that never reads it transfers to it through
-`Program.ProfileAgreement`. The ARM64 observation records this field. The x64 observation
-predates it, so validation reads its absence there as false, although .NET reports Vector512
-acceleration on that Zen 5 part by default.
+Evidence field `armSha3` is `Arm.Sha3.IsSupported` and is a profile field; `armSha364` is
+`Sha3.Arm64.IsSupported`, which extraction answers with `armSha3`, so validation rejects an
+observation that lacks it or records a different value. .NET 11 makes SHA3 its own group that
+implies only ArmBase, and FEAT_SHA3 is optional from ARMv8.2, so every built-in profile sets
+`armSha3` to false; use a custom ARM64 profile with `armSha3: true` for hosts that report it, such
+as Apple silicon. The Windows x64 observation records `armSha3` and `armSha364` as false, which
+every x64 process reports for an ARM64 class.
 
-Custom profiles must obey the same constraints and supply every capability field, including
-`avx512Vbmi`, `aes`, `armAes` and `vector512Accelerated`, each with the value the deployment
-reports. Set AVX2/BMI1/BMI2 together; set all four modeled AVX-512 flags together; set `avx512Vbmi` and
-`vector512Accelerated` only with them, the latter also with `vector256Accelerated`; set `aes` only on x64 and `armAes` only on ARM64; set `x86Base64`, `sse2`, `ssse3`,
+`Vector512.IsHardwareAccelerated` reads `vector512Accelerated`. Every built-in profile sets
+it to false, including x64-v4. The Windows probe reports true by default and false with
+`DOTNET_PreferredVectorBitWidth=256`. For hosts that report true, declare
+`vector512Accelerated: true` in a custom v4 profile. A proof of a method that never reads this
+getter transfers through `Program.ProfileAgreement`.
+
+Custom profiles must supply all capability fields with the values the deployment reports.
+Set AVX2/BMI1/BMI2 together and set all four modeled AVX-512 flags together. Both
+`avx512Vbmi` and `vector512Accelerated` require AVX-512. The latter also requires
+`vector256Accelerated`. Enable `aes` only on x64 and `armAes` and `armSha3` only on ARM64.
+Set `x86Base64`, `sse2`, `ssse3`,
 `sse41` and `sse42` together. ARM64 profiles must set ArmBase/AdvSimd/Vector128 together and cannot enable Vector256
 or Vector512 acceleration. A reduced-width x64 profile may set `vector256Accelerated: false` with the full
 AVX2 group enabled.

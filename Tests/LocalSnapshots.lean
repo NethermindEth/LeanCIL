@@ -33,9 +33,16 @@ theorem unknown_scalar_vector_homes (memory : Memory) (formed : memory.WellForme
       frame.locals[1]? = some (.bytes .vector256 vector) ∧
       access entered scalar 8 1 true = .ok () ∧
       access entered vector 32 1 true = .ok () := by
+  have kinds : ∀ kind ∈ unknownMixedBody.localKinds, kind = .word64 ∨ kind = .vector256 := by
+    simp [unknownMixedBody]
   obtain ⟨frame, entered, setup, homes, _, _⟩ := unknown_frame_setup unknownMixedBody rfl
-    (by simp [unknownMixedBody]) (by simp [unknownMixedBody]) (by simp [unknownMixedBody])
-    (by simp [unknownMixedBody]) (by simp [unknownMixedBody]) (by simp [unknownMixedBody])
+    (fun _ member equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member _ _ equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member _ equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member _ equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member _ equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
+    (fun _ member _ _ equal => by rcases kinds _ member with rfl | rfl <;> cases equal)
     rfl rfl memory [] formed
   obtain ⟨scalar, scalarSlot, _, scalarAccess⟩ := homes.home_at 0 .word64 rfl
   obtain ⟨vector, vectorSlot, _, vectorAccess⟩ := homes.home_at 1 .vector256 rfl

@@ -95,12 +95,13 @@ verification.VerifyContractVariant(assembly, "Examples.FSharp", "Arithmetic::Add
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post input initial final value := final = initial ∧ value = input.1 + input.2
+      post input initial final value := final = initial.enterActivation ∧ value = input.1 + input.2
     """, """
     /-- The compiled F# addition meets the contract for every pair of words. -/
     theorem correctness : addition.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      exact MethodContract.Holds.intro memory (left + right) ⟨4, rfl⟩ (Confined.refl _ _) ⟨rfl, rfl⟩
+      exact MethodContract.Holds.intro memory.enterActivation (left + right) ⟨4, rfl⟩
+        (Confined.enterActivation _ _) ⟨rfl, rfl⟩
     """, """
     /-- Subtraction at (0, 1) returns the largest word. The addition contract requires one. -/
     theorem correctness : addition.Refuted Extracted.program 0 :=

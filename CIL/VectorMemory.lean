@@ -141,7 +141,10 @@ inductive MemoryOp where
   | spanEmpty (width : Nat) (writable : Bool)
   | spanFromReference (width : Nat) (writable : Bool)
   | spanSingleReference (width : Nat) (writable : Bool)
-  | spanSlice (explicitLength : Bool) | spanReadOnly
+  /-- `Slice` of a span whose call names element width `width` and access `writable`; a view of
+      another type faults, since the element offset depends on the width. -/
+  | spanSlice (width : Nat) (writable : Bool) (explicitLength : Bool)
+  | spanReadOnly
   /-- A span view over supplied reference-free array storage, without allocation or copying. -/
   | arraySpan (element : ArrayElement) (writable : Bool) (range : ArraySpanRange)
   /-- `Unsafe.NullRef<T>` pushes the null reference; `Unsafe.IsNullRef<T>` tests for it. -/
@@ -181,7 +184,7 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .pointerTransfer _ _ store => if store then 2 else 1
   | .vectorUnsafe _ _ store offset => (if store then 2 else 1) + (if offset then 1 else 0)
   | .bigMul64 _ | .divRemOut _ | .copyBlock _ | .initBlock _ => 3
-  | .spanSlice explicitLength => if explicitLength then 3 else 2
+  | .spanSlice _ _ explicitLength => if explicitLength then 3 else 2
   | .spanFromReference .. | .byteOffset => 2
   | .spanSingleReference .. => 1
   | .arraySpan _ _ range => range.argumentCount

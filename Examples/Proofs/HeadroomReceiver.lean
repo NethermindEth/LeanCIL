@@ -20,7 +20,7 @@ theorem correctness (memory : CIL.Safety.Memory) (account : CIL.Safety.ManagedRe
     (balanceLoaded : CIL.Safety.loadValue memory (.address balanceField) 8 = .ok (.i64 balance))
     (limitLoaded : CIL.Safety.loadValue memory (.address limitField) 4 = .ok (.i32 limit)) :
     ∃ fuel, CIL.Safety.invoke Extracted.program fuel 0 [.object account] memory =
-      .ok (memory, [.scalar (.i64 (balance + limit.zeroExtend 64))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (balance + limit.zeroExtend 64))]) := by
   cil_checked_steps [formed, balanceLocated, limitLocated, balanceLoaded, limitLoaded,
     accountType]
 

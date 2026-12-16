@@ -142,7 +142,8 @@ theorem write_preserves_wellFormed (m result : Memory) (r : Reference)
     simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   · cases h
   · cases h
-    refine { allocations := hm.allocations, views := ?_, slots := hm.slots, pools := hm.pools }
+    refine { allocations := hm.allocations, views := ?_, slots := hm.slots, pools := hm.pools
+             frameLabels := hm.frameLabels }
     intro view hv
     have included :
         view ∈ ⟨r.allocation, r.offset, bytes.length, true, false⟩ :: m.views := by
@@ -166,6 +167,7 @@ theorem setSlot_preserves_wellFormed {m : Memory} {field : Reference} {value : M
   allocations := hm.allocations
   views := hm.views
   pools := hm.pools
+  frameLabels := hm.frameLabels
   slots id offset reference held := by
     simp only [setSlot] at held
     split at held
@@ -174,6 +176,71 @@ theorem setSlot_preserves_wellFormed {m : Memory} {field : Reference} {value : M
       · exact hm.slots _ _ _ held
     · exact hm.slots _ _ _ held
 #print axioms setSlot_preserves_wellFormed
+
+/-- An allocation has a frame label exactly when it is a frame allocation with that label. -/
+theorem Memory.frameLabel_eq_some {memory : Memory} {identity label : Nat} :
+    memory.frameLabel identity = some label ↔
+      ∃ allocation, memory.allocations identity = some allocation ∧
+        allocation.kind = .frame label := by
+  unfold Memory.frameLabel
+  cases memory.allocations identity with
+  | none => simp
+  | some allocation => cases kind : allocation.kind <;> simp [kind]
+#print axioms Memory.frameLabel_eq_some
+
+/-- Memory holding no frame allocation bounds its frame labels vacuously. -/
+theorem Memory.FrameLabelsBounded.of_unlabeled {memory : Memory}
+    (unlabeled : ∀ identity allocation, memory.allocations identity = some allocation →
+      ∀ label, allocation.kind ≠ .frame label) : memory.FrameLabelsBounded := by
+  intro identity label found
+  obtain ⟨allocation, present, kind⟩ := Memory.frameLabel_eq_some.mp found
+  exact absurd kind (unlabeled identity allocation present label)
+#print axioms Memory.FrameLabelsBounded.of_unlabeled
+
+/-- Expiring an allocation keeps every frame label. -/
+@[simp] theorem Memory.frameLabel_expire (memory : Memory) (identity other : AllocationId) :
+    (expire memory identity).frameLabel other = memory.frameLabel other := by
+  unfold Memory.frameLabel expire
+  dsimp only
+  by_cases same : other = identity
+  · simp only [same, ite_true]
+    cases memory.allocations identity <;> rfl
+  · simp only [same, ite_false]
+#print axioms Memory.frameLabel_expire
+
+/-- Allocation keeps frame labels issued when a new frame allocation names an activation at
+    most the identity it receives. -/
+theorem allocate_frameLabelsBounded {memory result : Memory} {allocation : Allocation}
+    {identity : AllocationId} (bounded : memory.FrameLabelsBounded)
+    (issued : ∀ label, allocation.kind = .frame label → label ≤ memory.nextIdentity)
+    (allocated : allocate memory allocation = .ok (identity, result)) :
+    result.FrameLabelsBounded := by
+  simp only [allocate] at allocated
+  split at allocated
+  · cases allocated
+  · split at allocated
+    · cases allocated
+    · cases allocated
+      intro other label found
+      obtain ⟨found, present, kind⟩ := Memory.frameLabel_eq_some.mp found
+      by_cases fresh : other = memory.nextIdentity
+      · simp only [fresh, ite_true, Option.some.injEq] at present
+        subst present
+        exact Nat.lt_succ_of_le (issued label kind)
+      · simp only [fresh, ite_false] at present
+        exact Nat.lt_succ_of_lt
+          (bounded other label (Memory.frameLabel_eq_some.mpr ⟨_, present, kind⟩))
+#print axioms allocate_frameLabelsBounded
+
+/-- A change that keeps every allocation's frame label and does not lower the counter keeps
+    frame labels issued. -/
+theorem Memory.FrameLabelsBounded.mono {source target : Memory}
+    (bounded : source.FrameLabelsBounded)
+    (labels : ∀ identity, target.frameLabel identity = source.frameLabel identity)
+    (grown : source.nextIdentity ≤ target.nextIdentity) : target.FrameLabelsBounded :=
+  fun identity label found =>
+    Nat.lt_of_lt_of_le (bounded identity label ((labels identity).symm.trans found)) grown
+#print axioms Memory.FrameLabelsBounded.mono
 
 theorem expire_preserves_wellFormed (m : Memory) (id : AllocationId)
     (hm : m.WellFormed) : (expire m id).WellFormed := by
@@ -202,10 +269,16 @@ theorem expire_preserves_wellFormed (m : Memory) (id : AllocationId)
     · exact ⟨a, by simp [expire, he, ha], bounds⟩
   case slots => exact hm.slots
   case pools => exact hm.pools
+  case frameLabels => exact hm.frameLabels.mono (Memory.frameLabel_expire m id) (Nat.le_refl _)
 
+/-- Allocation keeps memory well formed; a frame allocation needs an issued activation label,
+    which the default closes for every other kind. -/
 theorem allocate_preserves_wellFormed (m result : Memory) (a : Allocation)
-    (id : AllocationId) (hm : m.WellFormed) (h : allocate m a = .ok (id, result)) :
+    (id : AllocationId) (hm : m.WellFormed) (h : allocate m a = .ok (id, result))
+    (issued : ∀ label, a.kind = .frame label → label ≤ m.nextIdentity := by
+      intro _ kind; cases kind) :
     result.WellFormed := by
+  have labels := allocate_frameLabelsBounded hm.frameLabels issued h
   simp only [allocate] at h
   split at h
   · cases h
@@ -239,6 +312,7 @@ theorem allocate_preserves_wellFormed (m result : Memory) (a : Allocation)
         · simp only [he, ite_false] at held
           exact Nat.lt_succ_of_lt (hm.slots other offset reference held)
       case pools => exact hm.pools.mono (Nat.le_succ _)
+      case frameLabels => exact labels
 
 /-- Allocation leaves the references held by existing allocations unchanged. -/
 theorem allocate_preserves_slots (m result : Memory) (a : Allocation) (id : AllocationId)

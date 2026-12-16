@@ -66,15 +66,19 @@ internal static class LeanEmitter
         if (Arrays.Of(type, architecture) is { } element) return new LocalKind.Array(element);
         if (Spans.Width(type, architecture) is { } width) return new LocalKind.Span(width, Spans.Writable(type));
         if (MetadataValidation.IsAggregate(type, module) || layouts?.IsImported(type) == true)
-            return new LocalKind.Aggregate(
-                layouts?.Size(type) ?? MetadataValidation.Layout(type, module, architecture));
+        {
+            var aggregate = layouts?.AggregateLayout(type) ??
+                MetadataValidation.AggregateLayout(type, module, architecture);
+            return aggregate.Spans.Count == 0 ? new LocalKind.Aggregate(aggregate.Size)
+                : new LocalKind.StructWithSpans(aggregate.Size, [.. aggregate.Spans]);
+        }
         if (Narrow(type) is { } narrow) return new LocalKind.Narrow(narrow);
         return EnumTypes.Storage(type).FullName switch
         {
             "System.Int32" or "System.UInt32" => new LocalKind.Word32(),
             "System.Int64" or "System.UInt64" or "System.IntPtr" or "System.UIntPtr" => new LocalKind.Word64(),
-            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) =>
-                new LocalKind.Vector(128),
+            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) ||
+                WideIntegers.Is(type) => new LocalKind.Vector(128),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector256`1<", StringComparison.Ordinal) =>
                 new LocalKind.Vector(256),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector512`1<", StringComparison.Ordinal) =>
@@ -94,6 +98,9 @@ internal static class LeanEmitter
         {
             var value = StaticValues.Resolve((FieldReference)i.Operand, method.Module, profile.Architecture);
             if (value.Opaque) return OpaqueSite(pc, reference, value);
+            if (value.ArrayElement is { } element)
+                return new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
+                    new StaticArrayValue(element, value.ArrayInitializer!));
             int? initializer = value.Initializer is null
                 ? null : methodIndices.GetValueOrDefault(value.Initializer, -1);
             if (initializer < 0)

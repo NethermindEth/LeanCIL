@@ -60,7 +60,7 @@ theorem invoke_broadcastBinary {declared : DeclaredSignature} {environment : Lay
         .v256 (Vector.pack256 right right right right)] = .ok (.v256 bits)) :
     invoke [broadcastBinaryMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 (Vector.lane64 bits lane.toNat))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (Vector.lane64 bits lane.toNat))]) := by
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     leftStorage, rightStorage, available, evaluated, checked_broadcast256,
     checked_extract256 bits lane bound]
@@ -94,7 +94,7 @@ theorem invoke_broadcastBinary_word {declared : DeclaredSignature}
         .ok (.v256 (Vector.pack256 word word word word))) :
     invoke [broadcastBinaryMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 word)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
   simpa only [lane_broadcast256 word lane.toNat bound] using
     invoke_broadcastBinary profile operation lane left right _ memory returnStorage leftStorage
       rightStorage resolved available bound evaluated
@@ -186,7 +186,7 @@ theorem invoke_broadcastShift {declared : DeclaredSignature} {environment : Layo
         .ok (.v256 (Vector.pack256 word word word word))) :
     invoke [broadcastShiftMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 value), .scalar (.i64 count)] memory =
-      .ok (memory, [.scalar (.i64 word)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     valueStorage, countStorage, available, evaluated, checked_broadcast256, checked_scalarUnsafe,
     checked_extract256, lane_broadcast256, bound, Opaque128Value.value]

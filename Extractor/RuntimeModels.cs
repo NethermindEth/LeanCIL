@@ -116,7 +116,7 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2";
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or WideIntegers.Name;
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -147,6 +147,18 @@ internal static class RuntimeModels
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
     /// <summary>
+    /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers
+    /// with the next outcome the caller supplies.
+    /// </summary>
+    internal static bool StackProbe(MethodReference reference) =>
+        reference is { Name: "TryEnsureSufficientExecutionStack", HasThis: false, ExplicitThis: false,
+            HasGenericParameters: false, Parameters.Count: 0 } &&
+        reference is not GenericInstanceMethod && reference.CallingConvention == MethodCallingConvention.Default &&
+        reference.ReturnType.MetadataType == MetadataType.Boolean &&
+        reference.DeclaringType is { FullName: "System.Runtime.CompilerServices.RuntimeHelpers" } owner &&
+        ExactScope(owner, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
@@ -170,6 +182,7 @@ internal static class RuntimeModels
         if (MarshalModels.CallModel(reference, profile.Architecture)) return true;
         if (BinaryModels.CallModel(reference, profile.Architecture)) return true;
         if (ObjectConstructor(reference)) return true;
+        if (StackProbe(reference)) return true;
         if (VectorModel(reference, profile))
         {
             ValidateSignature(reference, profile.Architecture);
@@ -179,6 +192,7 @@ internal static class RuntimeModels
         }
         if (TruncatingConversions.Admits(reference, profile)) return true;
         if (BitModels.Admits(reference, profile)) return true;
+        if (WideIntegers.Admits(reference, profile)) return true;
         if (UnsafeModels.CallModel(reference, profile.Architecture)) return true;
         if (reference.HasThis || reference.ExplicitThis || reference.HasGenericParameters ||
             reference is GenericInstanceMethod ||
@@ -468,6 +482,14 @@ internal static class RuntimeModels
                 Require(Feature.ArmAes),
             $"{V128Byte} {Intrinsics}.Arm.Aes::MixColumns({V128Byte})" =>
                 Require(Feature.ArmAes),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::Xor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseClearXor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseRotateLeftBy1AndXor({V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::XorRotateRight({V128UInt64},{V128UInt64},System.Byte)" =>
+                Require(Feature.ArmSha3),
             $"{V256UInt64} {Avx2}::Permute4x64({V256UInt64},System.Byte)" =>
                 Require(Feature.Avx2),
             $"{V256UInt32} {Avx2}::Blend({V256UInt32},{V256UInt32},System.Byte)" =>
