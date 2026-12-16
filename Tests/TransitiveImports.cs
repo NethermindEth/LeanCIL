@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ImportReviewRegressions.cs
+#:include ContractSidecars.cs
 #:include PinnedMetadata.cs
 #:include StagedBundleMutation.cs
 
@@ -194,12 +195,7 @@ Console.WriteLine("PASS App -> A -> B and App's direct B entry with one B identi
 
 void Save(string path, JsonObject contract)
 {
-    JsonObject descriptor = new();
-    foreach (string field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity", "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = contract[field]!.DeepClone();
-    contract["interfaceDigest"] = ContentKey(descriptor.ToJsonString());
-    foreach (JsonNode? certification in contract["certifications"]!.AsArray())
-        certification!["interfaceDigest"] = contract["interfaceDigest"]!.DeepClone();
+    BindContractInterface(contract);
     File.WriteAllText(path, contract.ToJsonString());
 }
 void Reject(string diagnostic, bool includeB = true)

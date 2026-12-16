@@ -96,17 +96,9 @@ internal static class ImportReviewRegressions
             second["mvid"] = module.Mvid.ToString();
         }
         second["implementationSha256"] = Hash(secondAssembly);
-        JsonObject descriptor = new();
-        foreach (string field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-            "targetFramework", "interfaceModules", "exports", "dependencies" })
-            descriptor[field] = second[field]!.DeepClone();
-        second["interfaceDigest"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(descriptor.ToJsonString())));
         foreach (JsonNode? certification in second["certifications"]!.AsArray())
-        {
             certification!["implementationSha256"] = second["implementationSha256"]!.DeepClone();
-            certification["interfaceDigest"] = second["interfaceDigest"]!.DeepClone();
-        }
+        Program.BindContractInterface(second);
         File.WriteAllText(secondSidecar, second.ToJsonString());
         Assembly assembly = Assembly.LoadFrom(extractor);
         Type resolutionType = RequiredType(assembly, "Nethermind.LeanCIL.ImportResolution");
