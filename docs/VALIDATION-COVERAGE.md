@@ -901,6 +901,8 @@ These fixtures cover constrained and constant calls, all in the `dispatch` suite
   a chain, a body for a base abstract slot, the receiver's own override over all), diamond,
   re-abstraction and incomplete-closure rejection, a forged less specific target, a struct
   implementing another pin's interface and catalog entries outside their pin.
+- `Tests/ConstrainedEvidence.lean` also checks the generic-math slot: a `constrained. byte` call of `INumberBase<byte>.CreateTruncating` decodes to an unlinked call that the runtime table models, and the window accepts it. No prefix, another receiver, a `callvirt`, a link, a kept prefix, another method or owner, and constraints a primitive does not satisfy are rejected.
+- `Tests/ConstrainedCalls.cs` proves five `GenericMath` entry points, which narrow and widen through `T.CreateTruncating` with `T : IBinaryInteger<T>`, against the runtime's results for six inputs.
 - `Tests/ConstantCalls.lean` checks that constant and computed flag getters, and a gate taking an
   argument, prune only the block their word rules out, and rejects a swapped getter, a forged
   word, a call that leaves its argument, non-constant bodies and a callee certificate claiming a

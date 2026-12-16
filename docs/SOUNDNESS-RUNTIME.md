@@ -164,6 +164,11 @@ The decoder reads the checked fold role before resolving a call. An exact runtim
 `System.Type` comparison supplies its Boolean result. The constructor of an allowlisted
 exception emits `nop` inside the matching throw sequence.
 
+The runtime table also models `INumberBase<P>.CreateTruncating<Q>(Q)` for integer primitives `P` and `Q`, a static virtual slot with no body in the extracted assemblies.
+`modelSite` lets the decoder take that call from the table only after an adjacent `constrained. P` prefix, where the slot binds `P`'s own member.
+The same call without the prefix, or after a prefix on another type, is a hole.
+The constrained-call check accepts the unlinked call only in that window, and a call of any other owner only with no prefix.
+
 At other unlinked sites, `siteClaim` refuses a call that no model claims, and the decoder emits
 a hole tagged with the raw opcode, which closed method construction refuses at a live site. An
 unknown member or unsupported overload therefore cannot occur at a live site.
@@ -827,6 +832,10 @@ the value itself when `S` is `T`, and otherwise the unchecked cast performed by 
 at its width and signedness and keeps that integer modulo `2^n` for the target's width `n`.
 Correspondence remains an assumption backed by exact signature checks and runtime comparisons of
 every pair.
+`char` converts as a 16-bit unsigned integer, as [Char.cs](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) and the integer types' conversions to and from it do.
+A call of `INumberBase<T>.CreateTruncating<S>` under `constrained. T` runs the same model.
+That rests on a second assumption: the runtime binds the slot to `T`'s own `CreateTruncating`, which each integer type declares publicly and `char` implements explicitly.
+`Tests.TruncatingConversions.slot_runs_declared_conversion` states that the slot and the declared method resolve to one model, and the `char` slot is compared with the runtime from every source.
 
 The runtime table owns the static `System.Math.DivRem` and `System.Math.BigMul` call entries.
 Each overload binds the raw MemberRef declaration to the selected closed signature and external

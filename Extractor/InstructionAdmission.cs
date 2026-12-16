@@ -44,9 +44,18 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         if (code == Code.Constrained)
         {
             var next = site.Next ?? throw new InvalidDataException("Constrained prefix has no call");
+            if (GenericMath.TruncatingCall(next))
+            {
+                if (instructions.IsTarget(next))
+                {
+                    throw new InvalidDataException("Branch bypasses constrained receiver prefix");
+                }
+                return;
+            }
             ConstrainedCalls.Resolve(method, next, instructions, profile.Architecture);
             return;
         }
+        if (GenericMath.TruncatingCall(site)) return;
         if (site.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, code))
         {
             return;
