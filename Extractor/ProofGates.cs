@@ -92,6 +92,9 @@ partial class Program
 
     const string StatementIdentityStage = "statement identity";
 
+    /// <summary>The status of a certifying row whose proof holds only under contracts assumed without proof.</summary>
+    const string VerifiedAssuming = "verified-assuming";
+
     /// <summary>One variant of a gate under one profile, and the first stage at which it failed.</summary>
     sealed class GateRow
     {
@@ -503,7 +506,7 @@ partial class Program
                 else (found.TryGetValue(row.id, out var list) ? list : found[row.id] = []).Add((file, row));
             }
         }
-        string[] passing = ["verified", "rejected", "unchanged"];
+        string[] passing = ["verified", VerifiedAssuming, "rejected", "unchanged"];
         foreach (var id in plan.selected)
         {
             if (!found.TryGetValue(id, out var results)) problems.Add("MISSING " + id);
@@ -648,6 +651,7 @@ partial class Program
         }
         var results = selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof)?.assumedContracts : null,
             gates.ProofRoot)).ToArray();
         var failed = results.Count(result => result.status == "failed");
         var processInitFailed = results.Count(result => result.status == "failed" &&
@@ -665,6 +669,9 @@ partial class Program
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
                 StatementIdentityStage, invalid: true);
         }
+        foreach (var result in results.Where(result => result.status == VerifiedAssuming && !options.Json))
+            Console.WriteLine($"ASSUMING {result.id}: verified only under imported contracts assumed without proof; " +
+                $"see {CliPaths.Display(Path.Combine(result.output, "verified.json"))}");
         foreach (var result in results.Where(result => result.status == "failed" && result.error is null))
             if (!options.Json)
             {
@@ -689,7 +696,9 @@ partial class Program
                 ["requests"] = run.Reports,
             }));
         else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
-            "variant profiles." + (options.CheckOnly ? " No verification certificate." : ""));
+            "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
+            (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
+                ? $" {assuming} verified assuming unproved contracts." : ""));
         return failed == 0 ? 0 : 1;
     }
 
@@ -1222,7 +1231,8 @@ partial class Program
     /// at its own stage. An `unchanged` variant passes on its program comparison alone.
     /// </summary>
     static GateResult GateOutcome(GateRow row, bool checkOnly, (int? Refutation, int Proof)? index,
-        BatchResult[] results, (GateStatement? Statement, string? Error) statement, string? proofRoot = null)
+        BatchResult[] results, (GateStatement? Statement, string? Error) statement, AssumedContract[]? assumed,
+        string? proofRoot = null)
     {
         if (index is not { } requested)
         {
@@ -1240,8 +1250,10 @@ partial class Program
         var passed = proof.status != "failed" && refutation?.status is null or "verified";
         var mismatch = passed && statement.Error is not null;
         var expect = checkOnly ? "checked" : row.Expect;
-        return new(row.Name, proof.output, proof.proof, proof.theorem, expect,
-            passed && !mismatch ? expect : "failed", mismatch ? StatementIdentityStage : proof.stage,
+        var status = !passed || mismatch ? "failed" : expect == "verified" && assumed is { Length: > 0 }
+            ? VerifiedAssuming : expect;
+        return new(row.Name, proof.output, proof.proof, proof.theorem, expect, status,
+            mismatch ? StatementIdentityStage : proof.stage,
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,

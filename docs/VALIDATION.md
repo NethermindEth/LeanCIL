@@ -146,6 +146,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `exportsderived` | derived public contracts through DLL export and import |
 | `exportsinitialized` | scoped initialization assumptions in exported and imported contracts |
 | `exportsprofiles` | one contract family across independently checked profile extractions |
+| `exportsassumed` | assumed contracts of native-backed methods through export, import, gates and reports |
 
 The [export page](VALIDATION-EXPORTS.md#export-suite-selection) lists the cases of each `exports`
 partition.
