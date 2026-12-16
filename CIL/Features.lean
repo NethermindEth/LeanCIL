@@ -15,7 +15,7 @@ POPCNT, so SSE2 is never reported without SSSE3, SSE4.1 and SSE4.2.
 The runtime enables AVX2/BMI and AVX-512 capabilities in whole groups;
 AVX-512 VBMI is its own group, which requires AVX-512 and lies outside x86-64-v4.
 AES is its own group on each architecture, requiring only X86Base or ArmBase; no x86-64 level
-includes it.
+includes it. ARM64 SHA3 is likewise its own group, requiring only ArmBase.
 ARM64 enables ArmBase and AdvSimd together. Vector128 acceleration follows the
 baseline SIMD group; Vector256 acceleration requires AVX2 but may be disabled
 independently by the preferred vector width.
@@ -33,7 +33,7 @@ namespace CIL
 inductive Feature where
   | advSimd | sse2 | ssse3 | sse42 | avx | avx2 | avx512F | avx512FVL | bmi1
   | sse41 | avx512DQ | avx512DQVL | bmi2 | armBase64 | vector256Accelerated
-  | x86Base64 | vector128Accelerated | avx512Vbmi | aes | armAes
+  | x86Base64 | vector128Accelerated | avx512Vbmi | aes | armAes | armSha3
   deriving DecidableEq, Repr
 
 /-- The target instruction set; `scalar` is a profile with no ISA-specific capability. -/
@@ -67,6 +67,7 @@ structure FeatureProfile where
   avx512Vbmi : Bool := false
   aes : Bool := false
   armAes : Bool := false
+  armSha3 : Bool := false
   deriving DecidableEq, Repr
 
 /-- The profile with every capability off, so only portable code paths run. -/
@@ -94,6 +95,7 @@ def FeatureProfile.evaluate (p : FeatureProfile) : Feature → Bool
   | .avx512Vbmi => p.avx512Vbmi
   | .aes => p.aes
   | .armAes => p.armAes
+  | .armSha3 => p.armSha3
 
 -- One equation per `Feature`: a known feature test reduces to the profile field a caller's
 -- fact names, and a symbolic `evaluate id` stays folded so a fact about it still applies.
@@ -119,6 +121,8 @@ def FeatureProfile.Valid (p : FeatureProfile) : Prop :=
   (p.avx512Vbmi = true → p.avx512F = true) ∧
   -- AES is a separate group on each architecture, but some hosts and switches disable it.
   (p.aes = true → p.x86Base64 = true) ∧ (p.armAes = true → p.armBase64 = true) ∧
+  -- ARM64 SHA3 is a separate group too, optional in ARMv8.2 and above.
+  (p.armSha3 = true → p.armBase64 = true) ∧
   -- The .NET 11 X86Base group: a process has all of SSE2 through SSE4.2 or none of them.
   p.sse2 = p.x86Base64 ∧ p.ssse3 = p.x86Base64 ∧ p.sse41 = p.x86Base64 ∧ p.sse42 = p.x86Base64 ∧
   -- CoreCLR runtime groups; see docs/RUNTIME-PROFILES.md.
@@ -157,6 +161,7 @@ theorem FeatureProfile.valid_iff_prerequisites (p : FeatureProfile) : p.Valid �
     (p.armBase64 = true → p.architecture = .arm64) ∧
     (p.advSimd = true → p.armBase64 = true) ∧
     (p.armAes = true → p.armBase64 = true) ∧
+    (p.armSha3 = true → p.armBase64 = true) ∧
     -- The .NET 11 X86Base group and the other CoreCLR runtime groups.
     p.sse2 = p.x86Base64 ∧ p.ssse3 = p.x86Base64 ∧ p.sse41 = p.x86Base64 ∧ p.sse42 = p.x86Base64 ∧
     p.avx2 = p.bmi1 ∧ p.avx2 = p.bmi2 ∧

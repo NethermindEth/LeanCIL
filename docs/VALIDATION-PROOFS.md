@@ -271,6 +271,9 @@ every case; the prefix theorem checks the widened value.
   reversal, which mutants that ignore bit 7 or cross halves fail.
 - The AES round steps reproduce round 1 of the FIPS-197 example cipher, which a reversed
   ShiftRows, an unreduced MixColumns and an AESE that adds its key after SubBytes fail.
+- The ARM64 SHA3 steps evaluate lanewise on vectors with both edge bits of each lane set, which a
+  BCAX with value and mask swapped, an RAX1 rotating its first operand, and an XAR that rotates the
+  whole vector or rotates left fail; XAR rotations above 63 are stuck.
 - REV64, the two-table quadword permutation, signed lane comparison and 32-bit lane creation are
   pinned on vectors that a whole-vector byte reversal, a bit-3 table select, an unsigned
   comparison and a reversed lane order fail.

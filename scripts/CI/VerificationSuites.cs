@@ -95,8 +95,8 @@ internal static class VerificationSuites
         new("math", "Tests/IntegerMath.cs",
             "integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum"),
         new("intrinsics", "Tests/ExactIntrinsics.cs",
-            "exact SIMD call signatures, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile " +
-            "rejection and the library of generated runtime comparisons"),
+            "exact SIMD call signatures, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, " +
+            "profile rejection and the library of generated runtime comparisons"),
         new("divrem", "Tests/TupleDivision.cs",
             "X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection"),
         new("fsharp", "Tests/FSharp.cs", "F# arithmetic, branches, calls, references and struct construction"),

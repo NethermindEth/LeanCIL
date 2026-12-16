@@ -263,6 +263,7 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
     var aes = Select(["CIL/SIMD/AES.lean"]);
     Equal(aes, ["core", "dispatch", "divrem", "docs", "evidence", "exportsprofiles",
         "gates", "intrinsics", "templates", "unsafe"]);
+    Equal(Select(["CIL/SIMD/Sha3.lean"]), aes);
     var strict = Select(["StrictBinding/Bind.lean"]);
     foreach (var expected in new[] { "assemblies", "audit", "cli", "core", "docs", "imports", "workspace",
         "exports", "exportsfull", "exportsprofiles" })
@@ -290,9 +291,9 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
 });
 Test("other workflows do not rerun suites", () =>
 {
-    Equal(Select([".github/workflows/arm64-aes.yml", ".github/workflows/runtime-profiles.yml"]),
+    Equal(Select([".github/workflows/arm64-hardware.yml", ".github/workflows/runtime-profiles.yml"]),
         []);
-    Equal(Select([".github/workflows/arm64-aes.yml", "Tests/Loops.cs"]), ["loops"]);
+    Equal(Select([".github/workflows/arm64-hardware.yml", "Tests/Loops.cs"]), ["loops"]);
 });
 Test("multiple changes and deleted paths", () =>
 {

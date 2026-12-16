@@ -38,7 +38,8 @@ var sharedCases = RuntimeProfileValidation.Observations(
 // that omit or split a nested flag are refused.
 foreach (var (nested, baseFlag, getter, _) in RuntimeProfileValidation.NestedGetters)
 {
-    var evidence = nested is "advSimd64" or "armAes64" ? "macos-arm64-net11.json" : "windows-x64-net11.json";
+    var evidence = nested is "advSimd64" or "armAes64" or "armSha364"
+        ? "macos-arm64-net11.json" : "windows-x64-net11.json";
     var recorded = JsonNode.Parse(File.ReadAllText(At($"docs/evidence/runtime-profiles/{evidence}")))!;
     foreach (var (name, mutate) in new (string, Action<JsonObject>)[]
     {
@@ -82,7 +83,9 @@ foreach (var (name, flag, value, accepted) in new[]
     // AES is an optional group on each architecture that needs only that architecture's base.
     ("x64-sse42", "aes", true, true), ("x64-v4", "aes", true, true), ("arm64-advsimd", "aes", true, false),
     ("arm64-advsimd", "armAes", true, true), ("x64-v4", "armAes", true, false), ("scalar", "aes", true, false),
-    ("scalar", "armAes", true, false)
+    ("scalar", "armAes", true, false),
+    // ARM64 SHA3 is likewise its own group, which needs only ArmBase.
+    ("arm64-advsimd", "armSha3", true, true), ("x64-v4", "armSha3", true, false), ("scalar", "armSha3", true, false)
 })
 {
     var profile = JsonSerializer.SerializeToNode(SelectProfile(name), jsonOptions)!;
@@ -270,6 +273,21 @@ foreach (var (profile, label, aesFlags) in new[]
     capabilitiesQueue.Add(
         new("Capabilities::AesFlags()", aesProof, Path.Combine(aesFolder, "AesFlags"), Profile: profile),
         () => Console.WriteLine($"PASS Aes getters follow their architecture's flag under {label}: {aesFlags}"));
+}
+var armSha3Profile = CustomProfile("arm64-advsimd", "arm64-advsimd-sha3", "armSha3");
+foreach (var (profile, label, sha3Flags) in new[]
+{
+    ("scalar", "scalar", 0), ("x64-v4", "x64-v4", 0), ("arm64-advsimd", "arm64-advsimd", 0),
+    ($"@{armAesProfile}", "arm64-advsimd-aes", 0), ($"@{armSha3Profile}", "arm64-advsimd-sha3", 3)
+})
+{
+    var sha3Folder = Path.Combine(output, $"Sha3-{label}");
+    Directory.CreateDirectory(sha3Folder);
+    var sha3Proof = Path.Combine(sha3Folder, "Sha3Flags.lean");
+    WriteResultProof(sha3Proof, sha3Flags);
+    capabilitiesQueue.Add(
+        new("Capabilities::Sha3Flags()", sha3Proof, Path.Combine(sha3Folder, "Sha3Flags"), Profile: profile),
+        () => Console.WriteLine($"PASS Sha3 getters follow the armSha3 flag under {label}: {sha3Flags}"));
 }
 var carryless = Execute(Extract("extract", assembly, "Examples", "Capabilities::CarrylessMultiply()",
     Path.Combine(output, "Unclassified-Pclmulqdq"), $"@{aesProfile}"));
@@ -584,7 +602,8 @@ File.WriteAllText(noBase, """
     { "name": "bmi2-only", "architecture": "x64", "nativeWidth": 64, "littleEndian": true, "advSimd": false, "sse2": false,
       "ssse3": false, "sse42": false, "avx": false, "avx2": false, "avx512F": false, "avx512FVL": false, "bmi1": false,
       "sse41": false, "avx512DQ": false, "avx512DQVL": false, "bmi2": true, "armBase64": false, "vector256Accelerated": false,
-      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false }
+      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false,
+      "armSha3": false }
     """);
 var invalid = Execute(Extract("extract", assembly, "Examples", "Capabilities::Flags()", Path.Combine(output, "Reject-profile"), "@" + noBase));
 if (invalid.Code == 0 || !invalid.Output.Contains("bmi2-only: x86 ISA flags require x86Base64"))
