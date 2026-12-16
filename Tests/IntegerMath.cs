@@ -288,3 +288,4 @@ verification.VerifyContractVariant(assembly, "Examples", "IntegerMath::MinInt64(
 
 Console.WriteLine($"PASS {cases} Math/primitive comparisons, universal signed minimum and verified maximum counterexample");
 Run(["dotnet", "run", "--file", "Tests/WideProduct.cs"], streamOutput: true, progress: "BigMul checked output tests");
+Run(["dotnet", "run", "--file", "Tests/WideIntegers.cs"], streamOutput: true, progress: "Int128 operator tests");

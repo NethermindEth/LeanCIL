@@ -717,6 +717,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact hardwareEntries_yields intrinsic_stepRenamed entry member
   · exact integerMathEntries_yields intrinsic_stepRenamed entry member
   · exact wideArithmeticEntries_yields intrinsic_stepRenamed memory_stepRenamed entry member
+  · exact wideIntegerEntries_yields intrinsic_stepRenamed entry member
   · exact binaryEntries_yields memory_stepRenamed entry member
   · exact bitEntries_yields intrinsic_stepRenamed entry member
   · exact truncatingEntries_yields intrinsic_stepRenamed entry member

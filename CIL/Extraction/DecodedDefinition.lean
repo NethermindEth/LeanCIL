@@ -177,6 +177,7 @@ deriving instance ToExpr for StaticInitializer
 deriving instance ToExpr for VectorIntrinsic
 deriving instance ToExpr for ScalarResultWidth
 deriving instance ToExpr for IntegerMath
+deriving instance ToExpr for WideInteger
 deriving instance ToExpr for ScalarIntrinsic
 deriving instance ToExpr for ManagedTarget
 deriving instance ToExpr for Receiver

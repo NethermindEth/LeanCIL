@@ -178,14 +178,27 @@ private def identityEq (left right : String) : Decidable (left = right) :=
 
 #print axioms identityEq_eq
 
+/-- `System.Int128`, which the runtime models hold as the `v128` of its two's-complement bits. -/
+def int128Type : TypeExpr := .atom runtimeScope "System.Int128" .valueType
+
+/-- Whether `type` is `int128Type`. The name is compared before the whole type: it differs early
+    for every other atom, while a runtime-scope atom shares the long scope string. -/
+def isInt128 (type : TypeExpr) : Bool :=
+  match type with
+  | .atom _ name _ => name == "System.Int128" && type == int128Type
+  | _ => false
+
 /-- Decode storage independently from the exact metadata type identity. -/
 def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option StorageType
   | type@(.apply (.objectConstructor ..) _) =>
     if (arrayPoolElement type).isSome then some .object else none
   | .primitive type => .field <$> type.fieldType?
-  -- CoreLib defines its own primitives; a runtime-scope atom has no storage.
-  | .atom scope name _ =>
-    if scope = coreLibraryScope then .field <$> primitiveField name else none
+  -- CoreLib defines its own primitives. Of the runtime-scope atoms only `Int128` has storage:
+  -- its 16 little-endian bytes, as a 128-bit vector holds them.
+  | type@(.atom scope name _) =>
+    if scope = coreLibraryScope then .field <$> primitiveField name
+    else if isInt128 type then some .vector128
+    else none
   | .object _ _ => some .object
   | .aggregate identity index => do
     let metadata ← layoutAt index

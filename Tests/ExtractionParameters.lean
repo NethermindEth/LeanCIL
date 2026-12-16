@@ -211,7 +211,7 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     split at stored
     · obtain ⟨field, -, rfl⟩ := Option.map_eq_some_iff.mp stored
       rfl
-    · cases stored
+    · split at stored <;> cases stored <;> rfl
   case aggregate identity index =>
     simp only [typeStorage, typeStorageAt] at stored
     obtain ⟨metadata, -, found⟩ := Option.bind_eq_some_iff.mp stored

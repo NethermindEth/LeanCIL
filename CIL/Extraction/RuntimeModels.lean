@@ -1,6 +1,7 @@
 import CIL.Extraction.ModelTable
 import CIL.Extraction.ObjectConstruction
 import CIL.Extraction.WideArithmetic
+import CIL.Extraction.WideIntegers
 import CIL.Extraction.VectorModels
 import CIL.Extraction.HardwareModels
 import CIL.Extraction.VectorHelpers
@@ -45,6 +46,7 @@ def modelFamilies : List (List ModelEntry) := [
   hardwareEntries,
   integerMathEntries,
   wideArithmeticEntries,
+  wideIntegerEntries,
   binaryEntries,
   bitEntries,
   truncatingEntries,

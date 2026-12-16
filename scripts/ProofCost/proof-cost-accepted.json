@@ -526,5 +526,61 @@
     "from": 226039,
     "to": 303127,
     "reason": "Runner timing noise in the cost check; this change does not touch the measured code."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "resolution_fixture misspelled",
+    "measure": "heartbeats",
+    "from": 1856516,
+    "to": 2503626,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.Objects",
+    "name": "Tests.Objects.narrowed_boolean_store",
+    "measure": "heartbeats",
+    "from": 2342221,
+    "to": 2674427,
+    "reason": "Int128 storage and its object and Unsafe refusals add a check on every runtime-scope atom."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "example@91759ee2",
+    "measure": "heartbeats",
+    "from": 887942,
+    "to": 1130289,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.MethodContract",
+    "name": "Tests.MethodContract.stobj_symbolic_numberBytes_fast",
+    "measure": "heartbeats",
+    "from": 853717,
+    "to": 1051483,
+    "reason": "Int128 storage and its object and Unsafe refusals add a check on every runtime-scope atom."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "resolution_fixture foreign",
+    "measure": "heartbeats",
+    "from": 1063805,
+    "to": 1403575,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.ExtractionGenerics",
+    "name": "example@2d6e1b0c",
+    "measure": "heartbeats",
+    "from": 490794,
+    "to": 684125,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
+  },
+  {
+    "group": "Tests.ResolutionFacts",
+    "name": "example@18b7862f",
+    "measure": "heartbeats",
+    "from": 729010,
+    "to": 898851,
+    "reason": "The runtime model table gains the five Int128 entries and the BigMul overload, and runtime-scope atoms are checked against Int128 storage."
   }
 ]
