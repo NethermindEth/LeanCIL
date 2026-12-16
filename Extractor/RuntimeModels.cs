@@ -47,6 +47,26 @@ internal static class RuntimeModels
         PinnedAssemblies.Active is { } pins &&
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
 
+    /// <summary>
+    /// The instance fields of the CoreLib generic struct that <paramref name="instance"/> closes, after checking the
+    /// resolved definition's name, CoreLib identity, layout kind, arity and missing packing and size.
+    /// </summary>
+    internal static FieldDefinition[] CoreLibraryStructFields(GenericInstanceType instance, string fullName,
+        int arity, bool sequential)
+    {
+        var definition = instance.ElementType.Resolve() ??
+            throw new InvalidDataException($"Unresolved aggregate: {instance.FullName}");
+        if (!instance.IsValueType || !instance.ElementType.IsValueType || !definition.IsValueType ||
+            (sequential ? !definition.IsSequentialLayout : !definition.IsAutoLayout) ||
+            definition.FullName != fullName || PinnedAssemblies.Active is not { } pins ||
+            AssemblyName.OfScope(definition, pins.IdentityMetadata(definition.Module)) !=
+                PlatformAssemblies.CoreLibrary ||
+            definition.BaseType is not { FullName: "System.ValueType" } ||
+            definition.GenericParameters.Count != arity || definition.PackingSize > 0 || definition.ClassSize > 0)
+            throw new InvalidDataException($"Unsupported aggregate layout: {instance.FullName}");
+        return [.. definition.Fields.Where(field => !field.IsStatic)];
+    }
+
     static MetadataImage IdentityImage(TypeReference type) =>
         (PinnedAssemblies.Active ?? throw new InvalidDataException("Type identity without a pinned module image"))
         .IdentityMetadata(type.Module);
@@ -116,7 +136,7 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or WideIntegers.Name;
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.Nullable`1" or WideIntegers.Name;
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -145,6 +165,10 @@ internal static class RuntimeModels
         reference.ReturnType.MetadataType == MetadataType.Void &&
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>A modelled <c>newobj</c>: a span or an integer <c>Nullable&lt;T&gt;</c> constructor.</summary>
+    internal static bool NewobjModel(MethodReference reference, string architecture) =>
+        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture);
 
     /// <summary>
     /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers
@@ -182,6 +206,7 @@ internal static class RuntimeModels
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (Nullables.Member(reference, false, profile.Architecture)) return true;
         if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
         {
             return true;
