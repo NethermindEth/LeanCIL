@@ -60,7 +60,7 @@ const string countContract = """
       pre _ memory := ∃ literal, memory.literals.lookup parameterName = some literal ∧
         formObject memory (.address literal) = .ok (.object (.address literal))
       footprint _ := []
-      post count before after values := after = before ∧ values = [.scalar (.i32 count)]
+      post count before after values := after = before.enterActivation ∧ values = [.scalar (.i32 count)]
       raises count _ := if count.toInt < 0 then some .argumentOutOfRange else none
     """;
 const string positive = """
@@ -74,7 +74,7 @@ const string positive = """
           (RaisesCLR.of_invoke ran (exception := .argumentOutOfRange) rfl)
       · simp only [negative, ite_false] at ran
         simp only [contract, negative, ite_false]
-        exact ⟨fuel, _, _, ran, Confined.refl _ _, _, rfl, rfl, rfl⟩
+        exact ⟨fuel, _, _, ran, Confined.enterActivation _ _, _, rfl, rfl, rfl⟩
     """;
 const string counterexample = """
     /-- The caller binds the parameter name to a live string object at allocation zero. -/

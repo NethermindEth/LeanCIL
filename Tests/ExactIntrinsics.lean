@@ -661,7 +661,7 @@ private def wordSignature : DeclaredSignature :=
     returnType := .primitive .uint64 }
 
 /-- A layout environment with one entry, as an extraction that reads a struct records. -/
-private def emittedEnvironment : LayoutEnvironment := { layouts := #[⟨⟨4, []⟩, 4⟩] }
+private def emittedEnvironment : LayoutEnvironment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] }
 
 /-- `Avx2.And` of two broadcasts, then a call for lane 0, in the form an extraction emits. -/
 private def emittedAnd : Method :=

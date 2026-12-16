@@ -33,7 +33,7 @@ theorem correctness (lower upper divisor : W64) :
       divRem_fields (lower := lower) fits [] Memory.empty
     refine ⟨quotient, ?_, exact⟩
     have returned : invoke Extracted.program 8 0 (inputs lower upper divisor) Memory.empty =
-        .ok (Memory.empty, [.scalar (.i64 quotient)]) := by
+        .ok (Memory.empty.enterActivation, [.scalar (.i64 quotient)]) := by
       cil_checked_steps [inputs, evaluated, item1_of_tuple]
     rw [returned]
     rfl

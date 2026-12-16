@@ -84,6 +84,16 @@ public static class DivisionIntrinsics
             ? X86Aes.Encrypt(state, roundKey)
             : ArmAes.MixColumns(ArmAes.Encrypt(state, Vector128<byte>.Zero)) ^ roundKey;
     }
+    // A Keccak theta, rho and chi slice on two lanes: EOR3 and RAX1, then XAR, then BCAX.
+    public static Vector128<ulong> Sha3Round(ulong a0, ulong a1, ulong b0, ulong b1, ulong c0, ulong c1)
+    {
+        Vector128<ulong> a = Vector128.Create(a0, a1);
+        Vector128<ulong> b = Vector128.Create(b0, b1);
+        Vector128<ulong> c = Vector128.Create(c0, c1);
+        Vector128<ulong> theta = Sha3.BitwiseRotateLeftBy1AndXor(Sha3.Xor(a, b, c), a);
+        Vector128<ulong> rotated = Sha3.XorRotateRight(b, theta, 20);
+        return Sha3.BitwiseClearXor(rotated, c, theta);
+    }
     // A 256-bit arithmetic shift window: index k takes limb k below 4 and a lane of the sign fill above it.
     public static Vector256<ulong> SignWindow(ulong v0, ulong v1, ulong v2, ulong v3,
         ulong index0, ulong index1, ulong index2, ulong index3)

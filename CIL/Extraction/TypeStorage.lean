@@ -58,16 +58,6 @@ def _root_.CIL.PrimitiveType.enumStorage : PrimitiveType → Option EnumStorage
   | .int64 => some .signed64 | .uint64 => some .unsigned64
   | .boolean | .char | .single | .double | .intPtr | .uintPtr => none
 
-/-- The array element storage of a primitive; `none` for `Single` and `Double`. -/
-def _root_.CIL.PrimitiveType.arrayElement? : PrimitiveType → Option ArrayElement
-  | .sbyte => some .signed8 | .byte => some .unsigned8
-  | .int16 => some .signed16 | .uint16 => some .unsigned16
-  | .int32 => some .signed32 | .uint32 => some .unsigned32
-  | .int64 => some .signed64 | .uint64 => some .unsigned64
-  | .intPtr => some .nativeInt | .uintPtr => some .nativeUInt
-  | .boolean => some .boolean | .char => some .character
-  | .single | .double => none
-
 /-- Whether a pointer to the primitive has reference storage: the integers and `Char`, not
     `Boolean` or the floating types. -/
 def _root_.CIL.PrimitiveType.pointerStorage : PrimitiveType → Bool
@@ -92,12 +82,21 @@ def spanElementWidth (type : TypeExpr) (aggregateWidth : Nat := 0) : Option Nat 
 
 /-- Exact span metadata, including element width and write capability. -/
 def spanStorage (type : TypeExpr) (aggregateWidth : Nat := 0) : Option StorageType :=
-  match type with
-  | .apply head@(.constructor _ name) elementType => do
-    if !head.isSpanHead then none else
-    let width ← spanElementWidth elementType aggregateWidth
-    return .span width (name == "System.Span`1")
-  | _ => none
+  match type.spanApplication? with
+  | some (elementType, writable) => do
+    return .span (← spanElementWidth elementType aggregateWidth) writable
+  | none => none
+
+/-- A span of a primitive element has the same element width and writability as a span field of
+    a generic owner and as span storage, so the generic layout check and local storage agree. -/
+theorem genericSpanField_spanStorage {type : TypeExpr} {element : PrimitiveType} {writable : Bool}
+    (application : type.spanApplication? = some (.primitive element, writable)) :
+    genericSpanField type = element.arrayElement?.map (fun array => .span array.width writable) ∧
+    spanStorage type = element.arrayElement?.map (fun array => .span array.width writable) := by
+  simp only [genericSpanField, spanStorage, application, spanElementWidth, arrayElementType,
+    integerVectorWidth, true_and]
+  cases element <;> rfl
+#print axioms genericSpanField_spanStorage
 
 /-- Whether a local has a supported span metadata shape; layouts are validated separately. -/
 def spanLocal (type : TypeExpr) : Bool := (spanStorage type).isSome
@@ -179,14 +178,27 @@ private def identityEq (left right : String) : Decidable (left = right) :=
 
 #print axioms identityEq_eq
 
+/-- `System.Int128`, which the runtime models hold as the `v128` of its two's-complement bits. -/
+def int128Type : TypeExpr := .atom runtimeScope "System.Int128" .valueType
+
+/-- Whether `type` is `int128Type`. The name is compared before the whole type: it differs early
+    for every other atom, while a runtime-scope atom shares the long scope string. -/
+def isInt128 (type : TypeExpr) : Bool :=
+  match type with
+  | .atom _ name _ => name == "System.Int128" && type == int128Type
+  | _ => false
+
 /-- Decode storage independently from the exact metadata type identity. -/
 def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option StorageType
   | type@(.apply (.objectConstructor ..) _) =>
     if (arrayPoolElement type).isSome then some .object else none
   | .primitive type => .field <$> type.fieldType?
-  -- CoreLib defines its own primitives; a runtime-scope atom has no storage.
-  | .atom scope name _ =>
-    if scope = coreLibraryScope then .field <$> primitiveField name else none
+  -- CoreLib defines its own primitives. Of the runtime-scope atoms only `Int128` has storage:
+  -- its 16 little-endian bytes, as a 128-bit vector holds them.
+  | type@(.atom scope name _) =>
+    if scope = coreLibraryScope then .field <$> primitiveField name
+    else if isInt128 type then some .vector128
+    else none
   | .object _ _ => some .object
   | .aggregate identity index => do
     let metadata ← layoutAt index
@@ -232,15 +244,46 @@ def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option St
     else if name = "System.Runtime.Intrinsics.Vector512`1" then some .vector512 else none
   | _ => none
 
+/-- No primitive name selects a struct field kind. -/
+theorem primitiveField_ne_aggregate (name : String) (index : Nat) :
+    primitiveField name ≠ some (.aggregate index) := by
+  intro found
+  simp only [primitiveField, Option.map_eq_some_iff] at found
+  obtain ⟨entry, found, aggregate⟩ := found
+  have listed := (List.of_mem_zip (List.mem_of_find?_eq_some found)).2
+  rw [aggregate] at listed
+  repeat' (rcases listed with _ | ⟨_, listed⟩)
+
+#print axioms primitiveField_ne_aggregate
+
+/-- Only a struct type resolves to the field storage of a struct, and of its own index. -/
+theorem typeStorageAt_field_aggregate {layoutAt : Nat → Option RawLayout} {type : TypeExpr}
+    {index : Nat} (resolved : typeStorageAt layoutAt type = some (.field (.aggregate index))) :
+    ∃ identity, type = .aggregate identity index := by
+  have notSpan (type : TypeExpr) : spanStorage type ≠ some (.field (.aggregate index)) := by
+    unfold spanStorage
+    split <;> simp [bind, Option.bind_eq_some_iff]
+  unfold typeStorageAt at resolved
+  split at resolved <;> (repeat' split at resolved) <;>
+    simp_all [Functor.map, Option.map_eq_some_iff, Option.bind_eq_some_iff,
+      PrimitiveType.fieldType?_eq_primitiveField, primitiveField_ne_aggregate]
+  · obtain ⟨_, _, _, same⟩ := resolved
+    exact same
+  · cases ‹EnumStorage› <;> cases resolved
+
+#print axioms typeStorageAt_field_aggregate
+
 /-- Storage of a type under the supplied raw metadata. -/
 def typeStorage (layouts : List RawLayout) : TypeExpr → Option StorageType :=
   typeStorageAt (layouts[·]?)
 
 /-- The struct field tag a field holding `type` is declared with: a primitive's kind, an enum's
-    underlying kind, a checked struct's index, or an integer vector's width and element lane. -/
+    underlying kind, a checked struct's index, an integer vector's width and element lane, or a
+    span's element width and access. -/
 def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :=
   match typeStorage layouts type, type with
   | some (.field kind), _ => some kind
+  | some (.span width writable), _ => some (.span width writable)
   -- `typeStorage` has decided the vector's scope; the element primitive decides the lane.
   | some .vector128, .apply _ (.primitive element) =>
     FieldType.vector128 <$> element.fieldType?.bind VectorLane.ofField?

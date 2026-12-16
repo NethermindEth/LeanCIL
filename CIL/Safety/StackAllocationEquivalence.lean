@@ -20,7 +20,7 @@ theorem Memory.Equivalent.allocateStack {memory other : Memory} (same : memory.E
     | exact .ok ⟨rfl, rfl, same⟩
     | split
   all_goals
-    apply ResultEquivalent.bind (same.allocateHome _ _ _)
+    apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
     intro left right related
     obtain ⟨reference, allocated⟩ := left
     obtain ⟨otherReference, otherAllocated⟩ := right

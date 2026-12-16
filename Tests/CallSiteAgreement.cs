@@ -126,7 +126,8 @@ CallWitness[] witnesses =
 ];
 string[] extraOwners = [
     "Arm.ArmBase.Arm64", "X86.Sse2", "X86.Ssse3", "X86.Sse41", "X86.Sse42", "X86.Avx",
-    "X86.Avx512F", "X86.Avx512F.VL", "X86.Avx512DQ", "X86.Avx512DQ.VL", "X86.Bmi1", "X86.Bmi2.X64", "Vector256"
+    "X86.Avx512F", "X86.Avx512F.VL", "X86.Avx512DQ", "X86.Avx512DQ.VL", "X86.Bmi1", "X86.Bmi2.X64", "Vector256",
+    "Vector512"
 ];
 var fixture = Path.Combine(output, "Fixture");
 Directory.CreateDirectory(fixture);
@@ -140,7 +141,7 @@ var extraSites = new List<CallWitness>();
 foreach (var owner in extraOwners)
 {
     var method = owner.Replace(".", "", StringComparison.Ordinal);
-    var getter = owner == "Vector256" ? "IsHardwareAccelerated" : "IsSupported";
+    var getter = owner is "Vector256" or "Vector512" ? "IsHardwareAccelerated" : "IsSupported";
     extraMethods.Add($"public static bool {method}() => System.Runtime.Intrinsics.{owner}.{getter};");
     extraSites.Add(new(method, $"Queries::{method}()", 0, 0, ".model"));
 }

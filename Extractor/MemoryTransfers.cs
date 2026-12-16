@@ -10,6 +10,7 @@ internal static class MemoryTransfers
     {
         if (MetadataValidation.IsAggregate(type, module))
         {
+            MetadataValidation.ByValue(type, module, architecture);
             MetadataValidation.AggregateLayout(type, module, architecture);
             return;
         }
@@ -48,6 +49,7 @@ internal static class MemoryTransfers
         MetadataValidation.Type(type, reference.Module, architecture: architecture);
         if (MetadataValidation.IsAggregate(type, reference.Module))
         {
+            MetadataValidation.ByValue(type, reference.Module, architecture);
             MetadataValidation.Layout(type, reference.Module, architecture);
             return true;
         }

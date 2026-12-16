@@ -31,7 +31,7 @@ theorem dog_loud (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok dog) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i64 10)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 10)]) := by
   cil_checked_steps [formed, typed, dog, scope]
 
 #print axioms dog_loud
@@ -41,7 +41,7 @@ theorem bird_quiet (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok bird) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i64 1)]) := by
+      .ok (memory.enterActivation.enterActivation, [.scalar (.i64 1)]) := by
   cil_checked_steps [formed, typed, bird, scope]
 
 #print axioms bird_quiet
@@ -52,10 +52,10 @@ theorem correctness (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal))) :
     (runtimeTypeOf memory animal = .ok dog → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i64 10)])) ∧
+        .ok (memory.enterActivation.enterActivation, [.scalar (.i64 10)])) ∧
     (runtimeTypeOf memory animal = .ok bird → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i64 1)])) :=
+        .ok (memory.enterActivation.enterActivation, [.scalar (.i64 1)])) :=
   ⟨dog_loud memory animal formed, bird_quiet memory animal formed⟩
 
 #print axioms correctness

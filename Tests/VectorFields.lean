@@ -43,7 +43,7 @@ example : storeValueField 3 32 [.scalar (.v256 0), .reference .null] memory =
 example : computeLayouts [{
     explicit := true, packing := 1, declaredSize := 35,
     fields := [⟨.vector256 .unsigned64, some 3⟩] }] =
-    some #[⟨⟨35, [⟨3, 32, false⟩]⟩, 1⟩] := by decide
+    some #[⟨⟨35, [⟨3, 32, false⟩]⟩, 1, []⟩] := by decide
 
 example : computeLayouts [{
     explicit := true, packing := 1, declaredSize := 34,
@@ -64,14 +64,14 @@ example : computeLayouts [{
 example : computeLayouts [{
     explicit := false, packing := 0, declaredSize := -1,
     fields := [⟨.unsigned8, none⟩, ⟨.vector128 .unsigned64, none⟩] }] =
-    some #[⟨⟨32, [⟨0, 1, false⟩, ⟨16, 16, false⟩]⟩, 16⟩] := by decide
+    some #[⟨⟨32, [⟨0, 1, false⟩, ⟨16, 16, false⟩]⟩, 16, []⟩] := by decide
 
 def defaultVector256 : List RawLayout := [{
   identity := "VectorHolder", explicit := false, packing := 0, declaredSize := -1,
   fields := [⟨.unsigned8, none⟩, ⟨.vector256 .unsigned64, none⟩] }]
 
-def x64Layout : Array ComputedLayout := #[⟨⟨64, [⟨0, 1, false⟩, ⟨32, 32, false⟩]⟩, 32⟩]
-def arm64Layout : Array ComputedLayout := #[⟨⟨48, [⟨0, 1, false⟩, ⟨16, 32, false⟩]⟩, 16⟩]
+def x64Layout : Array ComputedLayout := #[⟨⟨64, [⟨0, 1, false⟩, ⟨32, 32, false⟩]⟩, 32, []⟩]
+def arm64Layout : Array ComputedLayout := #[⟨⟨48, [⟨0, 1, false⟩, ⟨16, 32, false⟩]⟩, 16, []⟩]
 
 example : LayoutsValid defaultVector256 x64Layout .x64 := by decide
 example : LayoutsValid defaultVector256 arm64Layout .arm64 := by decide
@@ -105,10 +105,10 @@ def nestedVector256 : List RawLayout := defaultVector256 ++
   [{ explicit := false, packing := 0, declaredSize := -1, fields := [⟨.unsigned8, none⟩, ⟨.aggregate 0, none⟩] }]
 
 example : computeLayouts nestedVector256 .x64 =
-    some (x64Layout.push ⟨⟨96, [⟨0, 1, false⟩, ⟨32, 64, true⟩]⟩, 32⟩) := by decide
+    some (x64Layout.push ⟨⟨96, [⟨0, 1, false⟩, ⟨32, 64, true⟩]⟩, 32, []⟩) := by decide
 
 example : computeLayouts nestedVector256 .arm64 =
-    some (arm64Layout.push ⟨⟨64, [⟨0, 1, false⟩, ⟨16, 48, true⟩]⟩, 16⟩) := by decide
+    some (arm64Layout.push ⟨⟨64, [⟨0, 1, false⟩, ⟨16, 48, true⟩]⟩, 16, []⟩) := by decide
 
 def raw : List RawLayout := [{
   identity := "VectorHolder", explicit := true, packing := 1,

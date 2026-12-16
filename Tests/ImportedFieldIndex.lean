@@ -220,7 +220,7 @@ private def evidence (owner : TypeExpr) (opcode index : Nat) (flagged := false) 
     signature := (spelled? (body owner opcode index flagged).names.signature).getD "" }
 
 private def layouts : Array ComputedLayout :=
-  #[⟨{ size := 8, fields := [{ offset := 0, width := 4 }, { offset := 4, width := 4 }] }, 4⟩]
+  #[⟨{ size := 8, fields := [{ offset := 0, width := 4 }, { offset := 4, width := 4 }] }, 4, []⟩]
 
 /-- The emitted struct method, accessing `Y` at the claimed index. -/
 private def structMethod (opcode index : Nat) : Method :=

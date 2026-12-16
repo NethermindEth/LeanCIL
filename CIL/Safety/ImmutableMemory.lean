@@ -90,6 +90,21 @@ theorem write_preserves_immutable (m result : Memory) (r : Reference)
       rw [writeViews_permitted]
       simp [permitted, viewContains, different]
 
+/-- A span field assignment writes mutable storage only. -/
+theorem storeSpanField_preserves_immutable {m result : Memory} {field : Reference}
+    {view : SpanView} (h : storeSpanField m field view = .ok result) :
+    PreservesImmutable m result := by
+  obtain ⟨assignable, rfl⟩ := storeSpanField_ok h
+  obtain ⟨storage, found, mutable, -, -⟩ := spanFieldAssignable_ok assignable
+  intro id a present kind
+  have different : id ≠ field.allocation := by
+    rintro rfl
+    rw [found] at present
+    cases present
+    exact mutable kind
+  obtain ⟨cells, -, permissions⟩ := spanFieldWrite_other (view := view) different
+  exact ⟨present, fun offset => by rw [cells], fun offset => permissions false offset⟩
+
 theorem writeSnapshot_preserves_immutable (m result : Memory) (r : Reference)
     (bytes : List (BitVec 8 × Bool)) (alignment : Nat)
     (h : writeSnapshot m r bytes alignment = .ok result) : PreservesImmutable m result := by

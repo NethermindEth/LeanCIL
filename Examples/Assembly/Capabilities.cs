@@ -27,6 +27,9 @@ public static class Capabilities
     // Each getter folds to the selected profile's flag.
     public static uint Flags() => (X86Base.X64.IsSupported ? 1u : 0u) | (Vector128.IsHardwareAccelerated ? 2u : 0u);
 
+    public static uint VectorWidths() =>
+        (Vector256.IsHardwareAccelerated ? 1u : 0u) | (Vector512.IsHardwareAccelerated ? 2u : 0u);
+
     // AdvSimd.Arm64 folds with AdvSimd, so the two flags always agree.
     public static uint ArmFlags() => (AdvSimd.Arm64.IsSupported ? 1u : 0u) | (AdvSimd.IsSupported ? 2u : 0u);
 
@@ -42,6 +45,9 @@ public static class Capabilities
     public static uint AesFlags() =>
         (X86Aes.IsSupported ? 1u : 0u) | (X86Aes.X64.IsSupported ? 2u : 0u) |
         (ArmAes.IsSupported ? 4u : 0u) | (ArmAes.Arm64.IsSupported ? 8u : 0u);
+
+    // Sha3.Arm64 folds with Sha3, so the two flags always agree.
+    public static uint Sha3Flags() => (Sha3.IsSupported ? 1u : 0u) | (Sha3.Arm64.IsSupported ? 2u : 0u);
 
     // Pclmulqdq shares .NET's AES group but stays unclassified until a modeled call needs it.
     public static bool CarrylessMultiply() => Pclmulqdq.IsSupported;

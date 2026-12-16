@@ -480,7 +480,7 @@ theorem decoded_span_reset_returns :
       identity, explicit := false, packing := 0, declaredSize := 0,
       fields := [⟨.unsigned64, none⟩] }
     let environment : LayoutEnvironment := {
-      rawLayouts := [row], layouts := #[⟨⟨8, [⟨0, 8, false⟩]⟩, 8⟩] }
+      rawLayouts := [row], layouts := #[⟨⟨8, [⟨0, 8, false⟩]⟩, 8, []⟩] }
     let source := { raw [spanType] [i 18 (.local 0), i 65045 (.type spanType), i 42] with
       parameters := [], returnType := .void }
     let method := Method.ofRaw? .scalar environment [] [true, true, true] source []

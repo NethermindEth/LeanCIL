@@ -44,42 +44,51 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
         [.scalar (.i64 id), .scalar (.i64 radius)] memory =
         .ok (final, [.scalar (.i64 (id + radius))]) ∧
       MemoryBelow memory.nextIdentity memory final := by
+  let entered := memory.enterActivation
+  let allocatedMemory := objectMemory entered circle circleSize
+  let initialized := allocatedMemory.enterActivation.enterActivation
   have bounded : circleSize < nativeLimit := by decide
-  have allocated := allocateObject_ok formed circle budget bounded
-  have created := objectMemory_formObject memory circle circleSize
+  have allocated := allocateObject_ok
+    (memory.enterActivation_setup.wellFormed formed) circle budget bounded
+  have created := objectMemory_formObject entered circle circleSize
   have shaped : shapeType ∈ circle.lineage := by simp [circle, RuntimeType.lineage]
-  have idField := objectMemory_field memory circle shaped bounded (offset := 0) (by decide)
-  have radiusField := objectMemory_field memory circle (circle.identity_mem_lineage) bounded
+  have idField := objectMemory_field entered circle shaped bounded (offset := 0) (by decide)
+  have radiusField := objectMemory_field entered circle (circle.identity_mem_lineage) bounded
     (offset := 8) (by decide)
   -- `Shape`'s constructor writes `Id`, then `Circle`'s writes `Radius`; both in the instance.
-  have idReady := objectMemory_access memory circle bounded (offset := 0) (width := 8)
+  have idAccess := objectMemory_access entered circle bounded (offset := 0) (width := 8)
     (by decide) (by decide) true
+  have idReady : access initialized ⟨entered.nextIdentity, 0⟩ 8 1 true = .ok () :=
+    idAccess
   obtain ⟨afterId, idWritten, -, idRead⟩ := store_word64 id idReady
-  have idFramed : Confined [(⟨memory.nextIdentity, 0⟩, 8)] _ afterId :=
+  have idFramed : Confined [(⟨entered.nextIdentity, 0⟩, 8)] _ afterId :=
     Confined.write idWritten (by simp [numberBytes_length])
-  have unborn : memory.nextIdentity < (objectMemory memory circle circleSize).nextIdentity :=
-    by simp [objectMemory]
-  have radiusReady : access afterId ⟨memory.nextIdentity, 8⟩ 8 1 true = .ok () := by
+  have unborn : entered.nextIdentity < initialized.nextIdentity :=
+    by simp [initialized, allocatedMemory, Memory.enterActivation, objectMemory] <;> omega
+  have radiusReady : access afterId ⟨entered.nextIdentity, 8⟩ 8 1 true = .ok () := by
     rw [idFramed.access_write _ unborn]
-    exact objectMemory_access memory circle bounded (by decide) (by decide) true
+    exact objectMemory_access entered circle bounded (by decide) (by decide) true
   obtain ⟨afterRadius, radiusWritten, -, radiusRead⟩ := store_word64 radius radiusReady
   have idAllocations := write_allocations _ _ _ _ _ idWritten
   have radiusAllocations := write_allocations _ _ _ _ _ radiusWritten
-  have idFormed := (formObject_of_allocations idAllocations _).trans created
+  have createdIn : formObject initialized (.address ⟨entered.nextIdentity, 0⟩) =
+      .ok (.object (.address ⟨entered.nextIdentity, 0⟩)) := created
+  have idFormed := (formObject_of_allocations idAllocations _).trans createdIn
   have radiusFormed :=
-    (formObject_of_allocations (radiusAllocations.trans idAllocations) _).trans created
-  have radiusFieldAfterId : objectFieldAddress afterId (.address ⟨memory.nextIdentity, 0⟩)
-      circleType 8 = .ok ⟨memory.nextIdentity, 8⟩ :=
-    (objectFieldAddress_of_allocations idAllocations _ _ _).trans radiusField
-  have idFieldAfter : objectFieldAddress afterRadius (.address ⟨memory.nextIdentity, 0⟩)
-      shapeType 0 = .ok ⟨memory.nextIdentity, 0⟩ := (objectFieldAddress_of_allocations
-    (radiusAllocations.trans idAllocations) _ _ _).trans idField
-  have radiusFieldAfter : objectFieldAddress afterRadius (.address ⟨memory.nextIdentity, 0⟩)
-      circleType 8 = .ok ⟨memory.nextIdentity, 8⟩ := (objectFieldAddress_of_allocations
+    (formObject_of_allocations (radiusAllocations.trans idAllocations) _).trans createdIn
+  have radiusFieldAfterId : objectFieldAddress afterId (.address ⟨entered.nextIdentity, 0⟩)
+      circleType 8 = .ok ⟨entered.nextIdentity, 8⟩ :=
+    (objectFieldAddress_of_allocations idAllocations
+      (.address ⟨entered.nextIdentity, 0⟩) _ _).trans radiusField
+  have idFieldAfter : objectFieldAddress afterRadius (.address ⟨entered.nextIdentity, 0⟩)
+      shapeType 0 = .ok ⟨entered.nextIdentity, 0⟩ := (objectFieldAddress_of_allocations
+    (radiusAllocations.trans idAllocations) (.address ⟨entered.nextIdentity, 0⟩) _ _).trans idField
+  have radiusFieldAfter : objectFieldAddress afterRadius (.address ⟨entered.nextIdentity, 0⟩)
+      circleType 8 = .ok ⟨entered.nextIdentity, 8⟩ := (objectFieldAddress_of_allocations
     (radiusAllocations.trans idAllocations) _ _ _).trans radiusField
-  have idStored : write (objectMemory memory circle circleSize) ⟨memory.nextIdentity, 0⟩
+  have idStored : write initialized ⟨entered.nextIdentity, 0⟩
       (numberBytes id.toNat 8) ordinaryAccessAlignment = .ok afterId := idWritten
-  have radiusStored : write afterId ⟨memory.nextIdentity, 8⟩ (numberBytes radius.toNat 8)
+  have radiusStored : write afterId ⟨entered.nextIdentity, 8⟩ (numberBytes radius.toNat 8)
       ordinaryAccessAlignment = .ok afterRadius := radiusWritten
   have idKept := write_preserves_disjoint_read radiusWritten idRead
     (Or.inr (Or.inl (by simp)))
@@ -88,12 +97,25 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨afterRadius, ?_, ?_⟩
-  · cil_checked_steps [allocated, created, idField, idStored, idFormed, radiusFieldAfterId,
+  · dsimp only [initialized, allocatedMemory, entered, circle,
+        circleType, shapeType, circleSize] at *
+    cil_checked_steps [allocated, created, idField, idStored, idFormed, radiusFieldAfterId,
       radiusStored, radiusFormed, idFieldAfter, radiusFieldAfter, idLoaded, radiusLoaded,
       circle, circleType, shapeType, circleSize]
-  · exact (allocateObject_effect allocated).below.trans
-      ((write_preserves_memory_below _ _ _ _ _ _ (by simp) idWritten).trans
-        (write_preserves_memory_below _ _ _ _ _ _ (by simp) radiusWritten))
+  · have entry := (Confined.enterActivation [] memory).nil_memoryBelow
+    have born := (allocateObject_effect allocated).below
+    have grows : memory.nextIdentity ≤ allocatedMemory.nextIdentity := by
+      simp [entered, allocatedMemory, objectMemory, Memory.enterActivation] <;> omega
+    have ctor := (Confined.enterActivation [] allocatedMemory).nil_memoryBelow.weaken grows
+    have base :=
+      (Confined.enterActivation [] allocatedMemory.enterActivation).nil_memoryBelow.weaken
+      (Nat.le_trans grows (Confined.enterActivation [] allocatedMemory).grows)
+    apply (entry.trans (born.weaken (Confined.enterActivation [] memory).grows)).trans
+    apply (ctor.trans base).trans
+    apply MemoryBelow.weaken _ (Confined.enterActivation [] memory).grows
+    exact
+      ((write_preserves_memory_below _ _ _ _ _ _ (by simp [entered]) idWritten).trans
+        (write_preserves_memory_below _ _ _ _ _ _ (by simp [entered]) radiusWritten))
 
 #print axioms correctness
 

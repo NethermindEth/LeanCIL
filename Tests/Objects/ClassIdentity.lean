@@ -36,9 +36,9 @@ theorem swapsRejected : rejectsSwap qualified dotted = true ∧ rejectsSwap dott
     the dotted simple name sets bit 0, in agreement with both CLR executions. -/
 theorem correctness :
     invoke Extracted.program 16 0 [.object (.address ⟨0, 0⟩)] heap =
-      .ok (heap, [.scalar (.i32 2)]) ∧
+      .ok (heap.enterActivation, [.scalar (.i32 2)]) ∧
     invoke Extracted.program 16 0 [.object (.address ⟨1, 0⟩)] heap =
-      .ok (heap, [.scalar (.i32 1)]) := ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+      .ok (heap.enterActivation, [.scalar (.i32 1)]) := ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms correctness
 
 end ExampleProof
