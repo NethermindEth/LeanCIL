@@ -41,13 +41,11 @@ The .NET 11.0.0 runtime sources pin this policy:
 Fresh-process observations are checked in:
 
 - [Windows x64, .NET 11.0.0, AMD Ryzen 9 9950X](evidence/runtime-profiles/windows-x64-net11.json).
-- [macOS ARM64, .NET 11.0.1, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json). The probe
-  records SHA3 but omits Vector512, which validation defaults to false on this capture.
-- [macOS ARM64, .NET 11.0.0, Apple silicon on macOS 15.7.4](evidence/macos-arm64-vector512-net11.json). This
-  separate Vector512 capture lacks the SHA3 pair required by the profile validator.
+- [macOS ARM64, .NET 11.0.1, GitHub `macos-26` runner](evidence/runtime-profiles/macos-arm64-net11.json).
 
-Each record includes the actual runtime version, process architecture, OS, switch
-and observed flags. Reproduce with:
+Each record includes the runtime version, process architecture, OS, switch and observed flags.
+The validator requires a Boolean `vector512Accelerated` measurement in every record.
+Run the probe with the following command.
 
 ```sh
 dotnet run --file scripts/ProbeRuntimeProfiles.cs -- observations.json
@@ -79,9 +77,9 @@ supported deployment boundary.
 
 On the measured x64 runtime, EnableAVX, EnableAVX2 and EnableAVX512 disable whole groups and
 their dependents, and EnableSSE2, EnableSSSE3, EnableSSE41 and EnableSSE42 have no effect. EnableAVX512v2=0 disables VBMI and VBMI.VL
-and leaves AVX-512 F/DQ/VL enabled, which is exactly x64-v4; EnableAVX512=0 disables both.
-The default configuration on the measured Ryzen 9 9950X reports VBMI, so it matches x64-v4
-plus `avx512Vbmi`, not x64-v4. It also reports AES by default; EnableAES=0 disables AES and
+and leaves AVX-512 F/DQ/VL enabled. EnableAVX512=0 disables both.
+The Ryzen 9 9950X reports VBMI, AES and Vector512 acceleration by default, in addition to
+the x64-v4 capabilities. EnableAES=0 disables AES and
 AES.X64 alone, leaving SSE4.2, AVX2 and AVX-512 enabled.
 Legacy individual switches such as
 EnableBMI2 and EnableAVX512DQ have no effect. PreferredVectorBitWidth=128 disables

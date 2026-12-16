@@ -34,6 +34,23 @@ object SelectProfile(string name) => selectProfile.Invoke(null, [name])!;
 var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 var sharedCases = RuntimeProfileValidation.Observations(
     Directory.GetFiles(At("docs/evidence/runtime-profiles"), "*.json")).ToList();
+void RejectObservation(JsonNode observations, string name, string getter)
+{
+    var observationPath = Path.Combine(output, $"{name}.json");
+    File.WriteAllText(observationPath, observations.ToJsonString());
+    try
+    {
+        _ = RuntimeProfileValidation.Observations([observationPath]).ToList();
+        throw new InvalidOperationException($"{getter} observation accepted: {name}");
+    }
+    catch (InvalidDataException error) when (error.Message.Contains(getter, StringComparison.Ordinal)) { }
+    Console.WriteLine($"PASS {getter} observation rejected: {name}");
+}
+
+var missingWidth = JsonNode.Parse(File.ReadAllText(At("docs/evidence/runtime-profiles/windows-x64-net11.json")))!;
+missingWidth[0]!["observed"]!.AsObject().Remove("vector512Accelerated");
+RejectObservation(missingWidth, "missing-vector-width", "vector512Accelerated");
+
 // Getters read each nested class, such as AdvSimd.Arm64 or Aes.X64, as its base class, so observations
 // that omit or split a nested flag are refused.
 foreach (var (nested, baseFlag, getter, _) in RuntimeProfileValidation.NestedGetters)
@@ -49,15 +66,7 @@ foreach (var (nested, baseFlag, getter, _) in RuntimeProfileValidation.NestedGet
     {
         var observations = recorded.DeepClone();
         mutate(observations[0]!["observed"]!.AsObject());
-        var observationPath = Path.Combine(output, $"{nested}-{name}.json");
-        File.WriteAllText(observationPath, observations.ToJsonString());
-        try
-        {
-            _ = RuntimeProfileValidation.Observations([observationPath]).ToList();
-            throw new InvalidOperationException($"{getter} observation accepted: {name}");
-        }
-        catch (InvalidDataException error) when (error.Message.Contains(getter, StringComparison.Ordinal)) { }
-        Console.WriteLine($"PASS {getter} observation rejected: {name}");
+        RejectObservation(observations, $"{nested}-{name}", getter);
     }
 }
 foreach (var name in new[] { "scalar", "x64-sse42", "x64-v3", "x64-v4", "arm64-advsimd" })
