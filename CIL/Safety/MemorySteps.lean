@@ -21,7 +21,7 @@ private theorem bind_ite {α β : Type} (c : Prop) [Decidable c] (a b : Executio
     dispatchers check the same operands, so a decided guard leaves one arm and no `if`. -/
 local macro "memory_step_proof" : tactic => `(tactic| (
   simp only [modelStep_memory, step, staticInstruction, memoryInstruction, spanFillInstruction, spanCopyInstruction, spanEqualInstruction,
-    spanIndexOfAnyExceptInstruction,
+    spanIndexOfAnyExceptInstruction, spanReverseInstruction,
     copyBlockBytes, initBlockBytes, otherMemoryInstruction, wideArithmeticInstruction, referenceAddInstruction,
     vectorUnsafeInstruction, CIL.UnsafeVectorWidth.bytes, displaceReference,
     binaryTransferInstruction,
@@ -313,6 +313,40 @@ theorem indexOfAnyExcept_toInt_neg_iff_of_bytes {memory : Memory} {view : SpanVi
   split at valid <;> try contradiction
   split at valid <;> first | contradiction | assumption
 #print axioms indexOfAnyExcept_toInt_neg_iff_of_bytes
+
+/-- `Reverse` on a byte span validates the view and leaves a span of at most one byte untouched.
+    It reads a longer span whole and writes the bytes back in reverse order. -/
+@[cil_step high] theorem step_memory_spanReverse_eq (view : SpanView) (rest : List Value) :
+    modelStep (some (.memory .spanReverse)) body pc frame (.bufferSpan view :: rest) memory = do
+      let _ ← checkedAt view.reference 0 (view.validate memory)
+      if view.width != 1 || !view.writable then .error .invalidState else
+      if view.length ≤ 1 then return .next (pc + 1) rest frame memory else
+      let .address target := view.reference | .error .invalidState
+      let bytes ← checkedAt view.reference view.length (read memory target view.length 1)
+      let result ← checkedAt view.reference view.length
+        (writeIndexed memory target bytes.reverse 1)
+      return .next (pc + 1) rest frame result := by
+  obtain ⟨reference, length, width, writable⟩ := view
+  cases reference <;> memory_step_proof
+#print axioms step_memory_spanReverse_eq
+
+/-- A validated writable byte span of two or more bytes steps to its bytes in reverse order.
+    `loaded` reads the span whole and `stored` writes the reversed bytes over it. -/
+theorem step_memory_spanReverse_of_bytes {view : SpanView} {target : Reference}
+    {bytes : List (BitVec 8)} {result : Memory}
+    (valid : view.validate memory = .ok ()) (byteWidth : view.width = 1)
+    (writable : view.writable = true) (long : 1 < view.length)
+    (located : view.reference = .address target)
+    (loaded : read memory target view.length 1 = .ok bytes)
+    (stored : writeIndexed memory target bytes.reverse 1 = .ok result) (rest : List Value) :
+    modelStep (some (.memory .spanReverse)) body pc frame (.bufferSpan view :: rest) memory =
+      .ok (.next (pc + 1) rest frame result) := by
+  have short : ¬ view.length ≤ 1 := by omega
+  rw [step_memory_spanReverse_eq]
+  simp only [valid, byteWidth, writable, short, located, loaded, stored, checkedAt,
+    bne_self_eq_false, Bool.not_true, Bool.or_self, Except.mapError, Bind.bind, Except.bind,
+    Pure.pure, Except.pure, Bool.false_eq_true, ite_false]
+#print axioms step_memory_spanReverse_of_bytes
 
 /-- `bigMul64` stores the low 64 bits of the product through `low` and pushes the high 64. -/
 @[cil_step high] theorem step_memory_bigMul64_eq (low : ManagedReference) (right left : CIL.W64)
@@ -1536,6 +1570,17 @@ local macro "home_slice_proof" homeView:ident bufferView:ident : tactic => `(tac
       | .error fault => .error fault := by
   home_step_proof
 #print axioms step_memory_spanIndexOfAnyExcept_home_eq
+
+/-- A reversal through a home steps on the view its slot holds; any other slot faults. -/
+@[cil_step high] theorem step_memory_spanReverse_home_eq (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory .spanReverse)) body pc frame (.spanHome slot :: rest) memory =
+      match spanView frame memory (.spanHome slot) with
+      | .ok (.bufferSpan view) => modelStep (some (.memory .spanReverse)) body pc frame
+        (.bufferSpan view :: rest) memory
+      | .ok _ => .error .invalidState
+      | .error fault => .error fault := by
+  home_step_proof
+#print axioms step_memory_spanReverse_home_eq
 
 -- Array length: `ldlen` validates the array's view first, then faults on the null array.
 /-- `ldlen` of an array validates its view, then throws on the null array and pushes the length

@@ -946,6 +946,18 @@ theorem spanIndexOfAnyExceptInstruction_contract (stack values : List Value)
     | split at searched
 #print axioms spanIndexOfAnyExceptInstruction_contract
 
+/-- Reversing changes only checked bytes of the span and pushes no value. -/
+theorem spanReverseInstruction_contract (stack values : List Value) (memory result : Memory)
+    (reversed : spanReverseInstruction stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold spanReverseInstruction at reversed
+  simp only [writeIndexed_eq, Bind.bind, Except.bind, Pure.pure, Except.pure] at reversed
+  repeat' first
+    | solve | cases reversed; instruction_contract_close
+    | cases reversed
+    | split at reversed
+#print axioms spanReverseInstruction_contract
+
 /-- Array filling inherits the checked span write and retained-stack contract. -/
 theorem arrayFillInstruction_contract (element : CIL.ArrayElement) (counted : Bool)
     (stack values : List Value)
@@ -1550,6 +1562,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact spanEqualInstruction_contract _ _ _ _ _ h
     · exact spanFillInstruction_contract _ _ _ _ _ _ h
     · exact spanIndexOfAnyExceptInstruction_contract _ _ _ _ h
+    · exact spanReverseInstruction_contract _ _ _ _ h
     · exact arrayFillInstruction_contract _ _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h

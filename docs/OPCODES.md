@@ -510,6 +510,11 @@ byte of the span, so each must be readable and initialized even past the first m
 needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
 element types and the multi-value and `SearchValues` overloads are unsupported.
 
+`MemoryExtensions.Reverse<byte>(Span<byte>)` reverses the bytes of the span in place.
+A span of at most one byte is left untouched and needs no access to its storage.
+A longer span must be readable, initialized and writable over its whole extent.
+Other element types are unsupported.
+
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
 `ArgumentOutOfRangeException`. A short `TryRead` writes initialized `default(T)` to its out

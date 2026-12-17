@@ -99,6 +99,21 @@ internal static class Spans
         return true;
     }
 
+    /// <summary>The in-place <c>MemoryExtensions.Reverse</c> over a writable byte span.</summary>
+    internal static bool Reverse(MethodReference reference, string architecture)
+    {
+        if (!MemoryExtensionsMethod(reference, "Reverse", MetadataType.Void, out var method) ||
+            method.GenericArguments[0].MetadataType != MetadataType.Byte)
+            return false;
+
+        var variable = method.ElementMethod.GenericParameters[0];
+        if (method.Parameters is not [{ ParameterType: GenericInstanceType span }] ||
+            span.ElementType.FullName != "System.Span`1" || !RuntimeSpanOf(span, variable, readOnlyOnly: false))
+            return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };
 

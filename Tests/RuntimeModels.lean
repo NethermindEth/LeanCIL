@@ -183,7 +183,7 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
-    .spanIndexOfAnyExcept,
+    .spanIndexOfAnyExcept, .spanReverse,
     .arrayFill element false, .bigMul64 false, .divRemOut 32,
     .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
@@ -822,6 +822,26 @@ theorem search_result :
   constructor <;> rfl
 
 #print axioms search_result
+
+cil_decoded_method reverseBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"Reverse" .void
+    [span true] [byte])
+
+/-- One byte needs no access, so a static byte is left alone. Two static bytes cannot be written.
+    A view that is not writable is an invalid operand, and a `char` span has no model. -/
+theorem reverse_result :
+    run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 1, 1, true⟩] staticMemory = .ok [] ∧
+    (match run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 1, true⟩] staticMemory with
+      | .error ⟨_, _, .memory .unwritable _ _⟩ => true | _ => false) = true ∧
+    (match run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 1, false⟩] staticMemory with
+      | .error ⟨_, _, .invalidState⟩ => true | _ => false) = true ∧
+    runtimeModel {} .call (member (.atom spanMemoryScope "System.MemoryExtensions" .classType)
+      name!"Reverse" .void [.apply (spanHead true) (.primitive .char)] [.primitive .char]) =
+      none := by
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  decide +kernel
+
+#print axioms reverse_result
 
 cil_decoded_method fillArrayBody := wrapper FeatureProfile.scalar layouts
   (member (.atom runtimeScope "System.Array" .classType) name!"Fill" .void [.array byte,

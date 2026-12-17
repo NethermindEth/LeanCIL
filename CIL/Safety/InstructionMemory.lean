@@ -424,6 +424,19 @@ def spanIndexOfAnyExceptInstruction (stack : List Value) (memory : Memory) :
   let bytes ← checkedAt view.reference view.length (view.bytes memory)
   return (memory, .scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest)
 
+/-- `Reverse` on a writable byte span leaves a span of at most one byte untouched.
+    A longer span is snapshotted whole and written back in reverse order. -/
+def spanReverseInstruction (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  let .bufferSpan view :: rest := stack | .error .invalidState
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  if view.width != 1 || !view.writable then .error .invalidState else
+  if view.length ≤ 1 then return (memory, rest) else
+  let .address target := view.reference | .error .invalidState
+  let bytes ← checkedAt view.reference view.length (read memory target view.length 1)
+  let result ← checkedAt view.reference view.length (writeIndexed memory target bytes.reverse 1)
+  return (result, rest)
+
 /-- Aggregate and vector fill operands retain their exact byte width and initialization mask. -/
 def fillSnapshot (width : Nat) (value : CIL.Value) : Option (List (BitVec 8 × Bool)) := do
   let shape ← match value with
@@ -1405,6 +1418,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .spanEqual width => spanEqualInstruction width stack memory
   | .spanFill width clear => spanFillInstruction width clear stack memory
   | .spanIndexOfAnyExcept => spanIndexOfAnyExceptInstruction stack memory
+  | .spanReverse => spanReverseInstruction stack memory
   | .arrayFill element counted => arrayFillInstruction element counted stack memory
   | .bigMul64 _ | .divRemOut _ => wideArithmeticInstruction operation stack memory
   | .spanCreate | .createSpan _ => staticSpanInstruction operation stack memory

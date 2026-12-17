@@ -177,6 +177,43 @@ private theorem Memory.Renamed.spanIndexOfAnyExceptInstructionResult
 
 #print axioms Memory.Renamed.spanIndexOfAnyExceptInstructionResult
 
+/-- A reversal reads the same bytes at the renamed view and writes them back in reverse order. -/
+private theorem Memory.Renamed.spanReverseInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (spanReverseInstruction stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (spanReverseInstruction stack source)
+      (spanReverseInstruction (stack.map (indices.value mapping)) target) := by
+  unfold CIL.Safety.spanReverseInstruction at observable ⊢
+  split at observable
+  · rename_i view rest
+    simp only [List.map_cons, LocalIndexMap.value]
+    dsimp only [AllocationRenaming.spanView]
+    simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+    obtain ⟨viewBound, restBound⟩ := bounds
+    apply (related.checkedSpanValidate view viewBound).bindWithSuccess
+    intro first second validated same
+    subst second
+    cases address : view.reference
+    all_goals simp only [address, ManagedReference.Below] at viewBound
+    all_goals simp only [AllocationRenaming.managedReference, writeIndexed_eq]
+    all_goals repeat' first
+      | exact .ok ⟨related, rfl⟩
+      | exact .error _
+      | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
+         intro first second loaded same
+         subst second)
+      | (apply (related.checkedWrite _ (by assumption) _ _ _ _).bindWithSuccess
+         intro first second stored memoryRelated
+         exact .ok ⟨memoryRelated, rfl⟩)
+      | (split <;> try simp only [*, Bind.bind, Except.bind])
+  · repeat first | contradiction | cases observable | split at observable
+#print axioms Memory.Renamed.spanReverseInstructionResult
+
 /-- Repeating snapshot bytes preserves allocation renaming and initialization masks. -/
 theorem Memory.Renamed.spanFillSnapshot {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -1549,6 +1586,7 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
       | with_reducible exact related.spanEqualInstructionResult _ _ bounds observable
       | with_reducible exact related.spanFillInstructionResult _ _ _ bounds observable
       | with_reducible exact related.spanIndexOfAnyExceptInstructionResult _ bounds observable
+      | with_reducible exact related.spanReverseInstructionResult _ bounds observable
       | with_reducible exact related.arrayFillInstructionResult formed _ _ _ bounds observable
       | with_reducible exact related.wideArithmeticInstructionResult _ _ bounds observable
       | with_reducible exact related.staticSpanInstructionResult _ _ bounds observable

@@ -222,6 +222,7 @@ internal static class RuntimeModels
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
         if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
         if (Spans.Search(reference, profile.Architecture)) return true;
+        if (Spans.Reverse(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;

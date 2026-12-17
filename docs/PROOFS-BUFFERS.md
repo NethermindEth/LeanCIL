@@ -183,6 +183,9 @@ false without a source read or destination write; empty copies require no byte a
 `indexOfAnyExcept bytes value`, and `indexOfAnyExcept_toInt_neg_iff_of_bytes` turns a negative
 result, as `clt` and `bge` compare it, into every byte equalling the value.
 
+`Reverse` on a byte span steps by `step_memory_spanReverse_eq` (and `step_memory_spanReverse_home_eq` through a span home).
+Given the view's validation, its bytes `read memory target view.length 1 = .ok bytes` and the write of `bytes.reverse` over them, `step_memory_spanReverse_of_bytes` steps to the written memory.
+
 Aggregate and integer-vector spans use the same `SpanView`, indexed references, checked
 loads/stores, byte snapshots and copy rules. Supply the validated element width rather than assuming
 one of the primitive widths. `Clear` initializes the byte extent. Aggregate/vector `Fill` repeats a
