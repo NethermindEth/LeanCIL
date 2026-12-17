@@ -353,9 +353,13 @@ internal static class MetadataValidation
             !type.IsValueType || !RuntimeModels.HasRuntimeValueTypeBase(type) ||
             !(type.IsExplicitLayout || type.IsSequentialLayout) || (type.HasGenericParameters && reference is not GenericInstanceType) ||
             type.ClassSize is < -1 or > 65536 || (type.IsExplicitLayout && type.ClassSize <= 0) ||
-            type.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.InlineArrayAttribute") ||
             definitions[type.FullName].Count(other => ReferenceEquals(type, other) ||
                 StructuralSignatures.Current.Type(type) == StructuralSignatures.Current.Type(other)) != 1)
+            throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
+
+        var inlineLength = InlineArrays.Length(type);
+        if (inlineLength is not null && (type.IsExplicitLayout || type.ClassSize > 0 ||
+                type.Fields.Count(field => !field.IsStatic) != 1))
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
 
         var signature = walk.Signature(reference);
@@ -422,6 +426,8 @@ internal static class MetadataValidation
         // A smaller declared size cannot truncate fields; empty value types occupy one byte.
         var size = type.ClassSize > 0 ? Math.Max(end, type.ClassSize) : (end + alignment - 1) / alignment * alignment;
         size = Math.Max(1, size);
+        // An inline array repeats its one field `length` times; Lean derives the same size from inlineLength.
+        if (inlineLength is { } length) size = checked(size * length);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
         walk.Active.Remove(signature);
         var result = new AggregateInfo(size, alignment, offsets) { Spans = spans };

@@ -156,6 +156,9 @@ suite checks this by narrowing `chooseContract` to empty memory.
   raises `ArgumentNullException` exactly for null. Replacing the compiled guard with
   `ThrowIfNegativeOrZero` raises `ArgumentOutOfRangeException` at zero. The refutation certificate
   binds that counterexample to the changed entry and its assembly.
+- `InlineArrays` writes, copies and indexes `[InlineArray]` structs of bytes and words.
+  The extraction evidence checks that each compiled method returns the result .NET returns on
+  fixed inputs.
 - `PrimitiveComparisons` calls `CompareTo` on each primitive integer, including `in byte`
   references. The extraction evidence checks that every compiled comparison returns the result
   .NET returns on boundary values.
