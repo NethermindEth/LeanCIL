@@ -54,7 +54,7 @@ internal static class MetadataValidation
     internal static bool IsAggregate(TypeReference type, ModuleDefinition module) =>
         (type is not TypeSpecification && PinnedAssemblies.Declares(type, module) && type.IsValueType &&
             !EnumTypes.IsEnum(type) && !RuntimeModels.CoreIntegerDefinition(type)) ||
-        ValueTuples.Is(type) || GenericStructs.Is(type);
+        ValueTuples.Is(type) || Nullables.Is(type) || GenericStructs.Is(type);
 
     internal static int PrimitiveWidth(TypeReference type) => EnumTypes.Storage(type).FullName switch
     {
@@ -107,6 +107,7 @@ internal static class MetadataValidation
     internal sealed record InstanceField(string Name, TypeReference Type, FieldDefinition Definition);
 
     internal static InstanceField[] Fields(TypeReference owner) => ValueTuples.Is(owner) ? ValueTuples.Fields(owner) :
+        Nullables.Is(owner) ? Nullables.Fields(owner) :
         [.. (owner.Resolve() ?? throw new InvalidDataException("Unresolved aggregate")).Fields
             .Where(field => !field.IsStatic).Select(field => new InstanceField(field.Name, owner is GenericInstanceType generic
                 ? GenericStructs.Substitute(field.FieldType, generic) : field.FieldType, field))];
@@ -175,7 +176,7 @@ internal static class MetadataValidation
         /// <summary>A layout named in a generated Lean table must have a unique spelling in its module.</summary>
         internal void RequireEmittableName(TypeReference type)
         {
-            if (ValueTuples.Is(type)) return;
+            if (ValueTuples.Is(type) || Nullables.Is(type)) return;
             var definition = LayoutDefinition(type.GetElementType());
             if (Definitions(definition.Module)[definition.FullName].Skip(1).Any())
                 throw new InvalidDataException("Ambiguous layout identity: " + LayoutEvidence.Identity(type));
@@ -341,15 +342,24 @@ internal static class MetadataValidation
         LayoutWalk walk, ILookup<string, TypeDefinition> definitions)
     {
         if (ValueTuples.Is(reference)) return TupleLayout(reference, module, architecture);
+        if (Nullables.Is(reference))
+        {
+            RuntimeModels.ValidateTypeIdentity(reference, module, architecture);
+            return Nullables.Layout(reference);
+        }
         var type = LayoutDefinition(reference.GetElementType());
         if (reference is GenericInstanceType closed) GenericStructs.Validate(closed);
         if (reference.Scope != module || type.Module != module || !reference.IsValueType ||
             !type.IsValueType || !RuntimeModels.HasRuntimeValueTypeBase(type) ||
             !(type.IsExplicitLayout || type.IsSequentialLayout) || (type.HasGenericParameters && reference is not GenericInstanceType) ||
             type.ClassSize is < -1 or > 65536 || (type.IsExplicitLayout && type.ClassSize <= 0) ||
-            type.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.InlineArrayAttribute") ||
             definitions[type.FullName].Count(other => ReferenceEquals(type, other) ||
                 StructuralSignatures.Current.Type(type) == StructuralSignatures.Current.Type(other)) != 1)
+            throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
+
+        var inlineLength = InlineArrays.Length(type);
+        if (inlineLength is not null && (type.IsExplicitLayout || type.ClassSize > 0 ||
+                type.Fields.Count(field => !field.IsStatic) != 1))
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName}");
 
         var signature = walk.Signature(reference);
@@ -416,6 +426,8 @@ internal static class MetadataValidation
         // A smaller declared size cannot truncate fields; empty value types occupy one byte.
         var size = type.ClassSize > 0 ? Math.Max(end, type.ClassSize) : (end + alignment - 1) / alignment * alignment;
         size = Math.Max(1, size);
+        // An inline array repeats its one field `length` times; Lean derives the same size from inlineLength.
+        if (inlineLength is { } length) size = checked(size * length);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
         walk.Active.Remove(signature);
         var result = new AggregateInfo(size, alignment, offsets) { Spans = spans };
@@ -442,7 +454,9 @@ internal static class MetadataValidation
         return new(0, width, Spans.Writable(fieldType));
     }
 
-    // Equal-width primitive fields, where auto layout coincides with sequential placement.
+    // Equal-width primitive fields, where auto layout coincides with sequential placement. CoreCLR rounds an
+    // auto-layout value type below the pointer size up to a power of two, and a larger one to a pointer multiple.
+    // As a field it aligns to that size capped at the pointer size (MethodTable::GetFieldAlignmentRequirement).
     static AggregateInfo TupleLayout(TypeReference reference, ModuleDefinition module, string architecture)
     {
         RuntimeModels.ValidateTypeIdentity(reference, module, architecture);
@@ -451,7 +465,9 @@ internal static class MetadataValidation
         if (fields.Any(field => PrimitiveWidth(field.Type) != width))
             throw new InvalidDataException($"Unsupported aggregate layout: {reference.FullName} (auto layout reorders fields of different widths)");
         var offsets = fields.Select((field, index) => (field.Definition.FullName, index * width)).ToDictionary();
-        return new AggregateInfo(fields.Length * width, width, offsets);
+        var end = fields.Length * width;
+        var size = end <= 2 ? end : end <= 4 ? 4 : (end + 7) / 8 * 8;
+        return new AggregateInfo(size, Math.Min(size, 8), offsets);
     }
 
     // `strings` admits System.String: a signature or local root may hold one, a generic argument or element not.
@@ -994,7 +1010,7 @@ internal static class MetadataValidation
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
-                            Spans.ConstructorOperation(reference, profile.Architecture) ||
+                            RuntimeModels.NewobjModel(reference, profile.Architecture) ||
                             GenericMath.TruncatingCall(instruction))
                         {
                             callSites?.AddModel(instruction);

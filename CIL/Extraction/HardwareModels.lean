@@ -94,7 +94,7 @@ private def HardwareRow.accepts (row : HardwareRow) (slot : HardwareSlot) (metho
     method.parameters == row.parameters.map (fun type => (operand type).1) &&
       method.returnType == (operand row.result).1 &&
       (row.result != .pair || (match method.returnType with
-        | .aggregate identity _ => identity == integerPairIdentity "System.UInt64"
+        | .aggregate identity _ => identity == integerTupleIdentity 2 "System.UInt64"
         | _ => false))
 
 /-- The open signature and external identity distinguish owner and method binders. -/
@@ -117,7 +117,7 @@ private def HardwareRow.binding (row : HardwareRow) (slot : HardwareSlot) : Mode
 private def HardwareRow.model (row : HardwareRow) (slot : HardwareSlot) (reader : CallLayouts)
     (method : MethodRef) : Option RuntimeModel := do
   let argument ← row.argument slot method
-  guard (row.result != .pair || integerPairResult reader method.returnType .uint64 8)
+  guard (row.result != .pair || integerTupleResult reader method.returnType .uint64 8 2)
   return .intrinsic (row.operation argument.1) row.parameters.length
 
 /-- The row selected by the closed types also supplies the external operand check. -/
@@ -212,6 +212,16 @@ private def armAdvSimdReverseElement8 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ReverseElement8", "ReverseElement8",
     [signature (v128 u64) [v128 u64] (.advSimd .reverseElement8)], false⟩
 
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipLow`. -/
+private def armAdvSimdArm64ZipLow : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipLow", "ZipLow",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipLow64)], false⟩
+
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipHigh`. -/
+private def armAdvSimdArm64ZipHigh : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipHigh", "ZipHigh",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipHigh64)], false⟩
+
 /-- The fixed declarations of `X86.Sse2.Multiply`. -/
 private def x86Sse2Multiply : HardwareSlot :=
   ⟨"X86.Sse2", name!"Multiply", "Multiply",
@@ -274,6 +284,8 @@ private def exactMachineSlots : List HardwareSlot := [
   x86Avx512FCompareGreaterThan,
   x86Avx512DQMoveMask,
   armAdvSimdReverseElement8,
+  armAdvSimdArm64ZipLow,
+  armAdvSimdArm64ZipHigh,
   x86Sse2Multiply,
   x86Ssse3Shuffle,
   x86Avx2Shuffle,

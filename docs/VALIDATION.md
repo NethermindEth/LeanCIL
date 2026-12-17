@@ -86,7 +86,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |
-| `evidence` | independent extraction certificates, malformed evidence rejection, the metadata decoder's method names against Cecil's and framework argument guards |
+| `evidence` | independent extraction certificates, malformed evidence rejection, the metadata decoder's method names against Cecil's, framework argument guards, inline arrays, primitive `CompareTo` and integer `Nullable<T>` |
 | `dispatch` | constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage |
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |
@@ -96,7 +96,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
 | `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
 | `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
-| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection |
+| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults and layout rejection |
 | `fsharp` | F# arithmetic, branches, calls, references and struct construction |
 | `constructors` | struct construction, initialized temporaries and constructor faults |
 | `instance` | struct instance calls, managed this and constructor calls |

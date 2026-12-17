@@ -46,6 +46,33 @@ theorem virtualCall : withoutLink 111 name!"Run" "Run" = true := rfl
 theorem construction : withoutLink 115 name!".ctor" ".ctor" = true := rfl
 #print axioms construction
 
+/-- No tuple constructor shares its lookup bucket with any other constructor. -/
+theorem constructorBuckets :
+    valueTupleEntries.all (fun entry =>
+      ((runtimeModels.find? entry.key).map List.length) == some 1) = true := by
+  decide +kernel
+
+#print axioms constructorBuckets
+
+/-- A nonzero layout index selects the tuple's row. A size mismatch there refuses the model
+    even when the first row has the right size. -/
+theorem tupleConstructorSize :
+    let identity := integerTupleIdentity 3 "System.Byte"
+    let method : MethodRef := {
+      owner := .aggregate identity 1, name := name!".ctor", hasThis := true,
+      genericArity := 0, returnType := .void, parameters := List.replicate 3 (.primitive .byte) }
+    let raw : RawLayout := {
+      identity, explicit := false, auto := true, packing := 0, declaredSize := 0,
+      fields := List.replicate 3 ⟨.unsigned8, none⟩ }
+    let layout := fun size =>
+      (⟨⟨size, [⟨0, 1, false⟩, ⟨1, 1, false⟩, ⟨2, 1, false⟩]⟩, 4, []⟩ : ComputedLayout)
+    let resolve := fun size => runtimeModel
+      { rawLayouts := [raw, raw], layouts := #[layout 4, layout size] } .newobj method
+    resolve 4 = some (.intrinsic (.scalar (.valueTuple 8 3 4)) 3) ∧ resolve 3 = none := by
+  decide +kernel
+
+#print axioms tupleConstructorSize
+
 /-- Both helpers use the same scoped vector type in each occurrence of their type argument. -/
 private def vectorSite (read : Bool) (element : PrimitiveType) : RawInstruction := Id.run do
   let vector := fun name => TypeExpr.apply (.constructor intrinsicsScope
@@ -135,7 +162,7 @@ theorem arithmetic_result_signedness :
       hasThis := false,
       genericArity := 0, parameters := [unsigned, unsigned],
       returnType := .primitive .int64 }
-    let pair := integerPairIdentity
+    let pair := integerTupleIdentity 2
     let divide := { multiply with
       name := name!"DivRem", parameters := [int32Type, int32Type],
       returnType := .aggregate (pair "System.UInt32") 0 }
@@ -151,7 +178,7 @@ theorem arithmetic_result_signedness :
 /-- DivRem binds the tuple's indexed declaration, both field types, packing and alignment. -/
 theorem divRemTupleLayout :
     let pair := "System.ValueTuple`2<System.UInt64,System.UInt64>"
-    let identity := integerPairIdentity "System.UInt64"
+    let identity := integerTupleIdentity 2 "System.UInt64"
     let word := TypeExpr.primitive .uint64
     let method : MethodRef := {
       owner := .atom runtimeScope "System.Math" .classType, name := name!"DivRem",
@@ -174,7 +201,7 @@ theorem divRemTupleLayout :
     let result := "System.ValueTuple`2<System.Boolean,System.Boolean>"
     let invalid := { method with
       parameters := [boolean, boolean]
-      returnType := .aggregate (integerPairIdentity "System.Boolean") 1 }
+      returnType := .aggregate (integerTupleIdentity 2 "System.Boolean") 1 }
     let target := s!"{result} System.Math::DivRem(System.Boolean,System.Boolean)"
     let unsupported := { site with
       method := invalid, declared := invalid.signature 0,

@@ -638,5 +638,173 @@
     "from": 2068975,
     "to": 2400198,
     "reason": "The rejected spellings now include Vector512.get_IsSupported, decided against a longer getter table."
+  },
+  {
+    "group": "Tests.SpanEvidence",
+    "name": "Tests.SpanEvidence.constructor_models",
+    "measure": "heartbeats",
+    "from": 15986026,
+    "to": 16942573,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LoopDiagnostics",
+    "name": "example@9e65236f",
+    "measure": "heartbeats",
+    "from": 10196486,
+    "to": 11059052,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LoopDiagnostics",
+    "name": "example@5cdbb098",
+    "measure": "heartbeats",
+    "from": 10790497,
+    "to": 11515519,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LocalSnapshotSteps",
+    "name": "Tests.LocalSnapshotSteps.ldsflda_static_span_getter_in_snapshot_mode",
+    "measure": "heartbeats",
+    "from": 8630133,
+    "to": 9226444,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.ContractDischarge",
+    "name": "Tests.ContractDischarge.rva512_scalar_let_getter_contract_default_maxRecDepth",
+    "measure": "heartbeats",
+    "from": 7473920,
+    "to": 8059035,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LocalSnapshotSteps",
+    "name": "Tests.LocalSnapshotSteps.ldsflda_static_span_getter_steps_automatically",
+    "measure": "heartbeats",
+    "from": 7504597,
+    "to": 8087404,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.ContractDischarge",
+    "name": "Tests.ContractDischarge.rva512_getter_contract_default_maxRecDepth",
+    "measure": "heartbeats",
+    "from": 7489341,
+    "to": 8070167,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LocalSnapshotSteps",
+    "name": "Tests.LocalSnapshotSteps.ldsflda_static_span_getter_skips_non_matching_static_world",
+    "measure": "heartbeats",
+    "from": 7579476,
+    "to": 8158585,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.ContractDischarge",
+    "name": "Tests.ContractDischarge.rva512_getter_matches_named_table_without_decide",
+    "measure": "heartbeats",
+    "from": 8080581,
+    "to": 8657656,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.InstructionEquations",
+    "name": "Tests.InstructionEquations.step_array_constructor",
+    "measure": "heartbeats",
+    "from": 4548016,
+    "to": 5057428,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.SpanHomes",
+    "name": "Tests.SpanHomes.constructor_through_parameter_home",
+    "measure": "heartbeats",
+    "from": 2540527,
+    "to": 2921985,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.SpanHomes",
+    "name": "Tests.SpanHomes.constructor_on_read_only_parameter",
+    "measure": "heartbeats",
+    "from": 2320652,
+    "to": 2549290,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.InstructionEquations",
+    "name": "cil_runtime_models arrayConstruction",
+    "measure": "heartbeats",
+    "from": 936576,
+    "to": 1148654,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.LoopDiagnostics",
+    "name": "cil_runtime_models spanOfReference",
+    "measure": "heartbeats",
+    "from": 937662,
+    "to": 1149660,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.SpanHomes",
+    "name": "Tests.SpanHomes.constructor_through_local_home",
+    "measure": "heartbeats",
+    "from": 1868501,
+    "to": 2080016,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.UnsafeWrappers",
+    "name": "(module)",
+    "measure": "oleanBytes",
+    "from": 2045368,
+    "to": 2183408,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.SpanHomes",
+    "name": "Tests.SpanHomes.byte_pointer_constructor_in_place",
+    "measure": "heartbeats",
+    "from": 1232208,
+    "to": 1309950,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.RuntimeModels",
+    "name": "example@69b7e714",
+    "measure": "heartbeats",
+    "from": 342107,
+    "to": 415968,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.RuntimeModels",
+    "name": "example@599c440e",
+    "measure": "heartbeats",
+    "from": 353079,
+    "to": 426905,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.SpanEvidence",
+    "name": "Tests.SpanEvidence.byte_pointer_constructor",
+    "measure": "heartbeats",
+    "from": 484779,
+    "to": 558111,
+    "reason": "Memory operation dispatch gains the Nullable<T> member family, so stepping through a model call unfolds one more arm."
+  },
+  {
+    "group": "Tests.CallDecoding",
+    "name": "Tests.CallDecoding.divRemTupleLayout",
+    "measure": "heartbeats",
+    "from": 3212555,
+    "to": 3411217,
+    "reason": "Tuple identities are now indexed by arity, so DivRem resolves its pair among pair and triple identities."
   }
 ]

@@ -263,7 +263,8 @@ def spanFieldOperandCount (operation : CIL.MemoryOp) : Nat :=
   | .spanSingleReference .. | .arraySpan .. | .binaryRead .. | .binaryWrite .. | .marshalRead ..
   | .marshalWrite .. | .pointerTransfer .. | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
-  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .copyBlock _ | .initBlock _
+  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .primitiveCompare .. | .nullable ..
+  | .copyBlock _ | .initBlock _
   | .load128 | .load256 | .load512 | .store128 | .store256 | .store512 => 0
 
 /-- A span operand is passed unchanged or as the view a span field holds. -/

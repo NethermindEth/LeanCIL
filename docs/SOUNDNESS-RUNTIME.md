@@ -76,8 +76,10 @@ Portable vector constructors and typed `Vector128` / `Vector256` reference loads
 Their model entries bind the exact external target, open declaration, closed element and operand types. Floating-point equality and unspecified-lane observations are excluded.
 
 `v128Low64 low` represents every vector with that low lane. `checkedIntrinsic` admits only consumers
-proved independent of the upper lane: reinterpretation, lane-zero extraction and the count operands
-of the admitted AVX2 logical shifts. Reinterpretation preserves uncertainty. Other observations,
+proved independent of the upper lane. These include reinterpretation, lane-zero extraction with
+`GetElement(0)` or `GetLower`, the count operands of the admitted AVX2 logical shifts, 128-bit XOR
+and the four ARM64 SHA3 instructions. Reinterpretation, XOR and SHA3 leave the upper lane
+unspecified. Other observations,
 byte stores, bitcasts, returns, constructor arguments and the arguments of a linked call reject
 unspecified bits. A call without a link checks only the operands its runtime model observes, so a
 call modelled as an intrinsic reads its operands as that intrinsic does. Internal
@@ -712,6 +714,48 @@ instantiations, among them `char`, floating-point and `decimal`, the `void*` ove
 rejected calls. `ThrowIfNull` on a value array or any other operand that is not a class instance or
 null is rejected by name, since the model tests only object references.
 
+## Primitive comparison
+
+`CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and `ulong` runs as a
+checked operation ([CIL/PrimitiveCompare.lean](../CIL/PrimitiveCompare.lean)). The receiver is a
+reference to the value, as the compiler passes it, and is read with the checks of `ldind`; the
+argument is read as `guardOperand` reads a guard's. The result is `compareToResult`, after the .NET
+11 sources in `src/libraries/System.Private.CoreLib/src/System/`: `Byte.cs`, `SByte.cs`,
+`Int16.cs` and `UInt16.cs` return `m_value - value`, which always fits an `int`, and `Int32.cs`,
+`UInt32.cs`, `Int64.cs` and `UInt64.cs` return -1, 0 or 1. Memory is unchanged.
+`Tests/PrimitiveCompare.cs` compares every modelled type with .NET on boundary values, including a
+call that passes the addresses of its arguments as `in` parameters.
+
+The runtime model binds the open declaration and the exact external target of each owner.
+`CompareTo(object)`, which unboxes, and the `CompareTo` of `char`, `nint`, `nuint` and the
+floating-point types are rejected calls.
+
+## Nullable integers
+
+`Nullable<T>` over `bool`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` is
+an aggregate. CoreLib declares it sequential with `bool hasValue` then `T value`, so the value sits
+at the width of `T` and the struct is twice that width; the extractor checks the resolved
+definition's two fields, its layout kind and its missing packing and size before it states that
+layout. The field placement rests on that check and on the correspondence to CoreCLR assumed for
+every layout.
+
+`get_HasValue`, `get_Value`, `GetValueOrDefault()`, `GetValueOrDefault(T)` and the constructor run
+as `MemoryOp.nullable` ([CIL/Nullable.lean](../CIL/Nullable.lean)), after the .NET 11
+`src/libraries/System.Private.CoreLib/src/System/Nullable.cs`:
+
+- the reads take the receiver by reference, as the compiler passes it, with the checks of `ldind`;
+- `get_Value` throws `InvalidOperationException` when the `hasValue` byte is zero, and
+  `GetValueOrDefault(T)` returns its argument then;
+- `GetValueOrDefault()` returns the value field whatever `hasValue` holds;
+- `call .ctor(T)` writes `hasValue` and the value in one checked snapshot write that keeps the
+  padding between them as it was, initialized or not, so a local of a body without `InitLocals`
+  constructs as CoreCLR's two field writes do;
+- `newobj .ctor(T)` pushes the struct with zero padding, as a zeroed temporary would hold.
+
+`Tests/Nullables.cs` compares each member with .NET, including the exception from an empty
+`Value` and a nullable field of a struct. A native-integer element and a member without a model,
+such as `Equals` or `op_Implicit`, are rejected calls.
+
 ## Sequential struct layout
 
 Admitted layouts are reference-free and bounded by 65,536 bytes. Sequential fields include supported
@@ -722,7 +766,17 @@ order, packing, size and target architecture determine offsets. Unset packing is
 comes from the child layout, capped by packing. Inferred sizes include tail padding, declared size cannot
 truncate fields, and empty structs occupy at least one byte. Explicit overlap follows byte storage.
 
-Open or class generic owners, explicit/auto generic layouts, reference/float fields, inline arrays
+An `[InlineArray(n)]` struct has one instance field, sequential layout and no declared size; CoreCLR
+sizes it as `n` times that field. The extraction states `n` as the row's `inlineLength`, and
+`computeLayout` derives the size from it and the field's own width, so `LayoutsValid` rejects an
+extracted size that disagrees with either. Its elements are
+reached through the compiler's `InlineArrayElementRef` and `InlineArrayAsSpan` helpers, which are
+ordinary extracted methods over `Unsafe.As`, `Unsafe.Add` and `MemoryMarshal.CreateSpan`. The
+layout audit does not read the attribute, so like any struct with a custom attribute an inline
+array leaves the layout coverage bit false. A second instance field, an explicit layout, a declared
+size, or an attribute without one positive `int` length is rejected.
+
+Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
 alignment is not modeled. Storage is managed layout and is not interop marshalling.
 Correspondence to
@@ -755,11 +809,19 @@ Allocation renaming keeps both runs' assignment checks equal, since well-formed 
 
 ## Value tuples
 
-Only the exact supported `System.ValueTuple<T1,T2>` identity with two equal-width primitive integer
-fields is admitted. CoreCLR auto-layout can reorder mixed-width fields; those tuples, other arities,
-enums/nested aggregates, tuple construction/methods and tuple fields inside structs are excluded.
-Lean checks the equal-width auto-layout restriction. Faithful resolution and runtime ordering remain
-assumptions; [tuple tests](../Tests/TupleDivision.cs) probe both admitted and reordered layouts.
+Only the exact supported `System.ValueTuple<T1,T2>` and `System.ValueTuple<T1,T2,T3>` identities
+whose items are primitive integers of one width are admitted, with item `i` at offset `i * width`.
+Their instance size is CoreCLR's auto-layout size: the items' extent rounded up to 4 bytes when
+it is 3 or 4, and to a multiple of 8 above that, so `(byte, byte, byte)` is 4 bytes. CoreCLR auto layout can reorder items of different widths; those tuples, other arities,
+enums, nested aggregate items and other tuple methods are excluded. A tuple field in a struct
+aligns to its instance size capped at eight bytes. `newobj` of the
+item-wise constructor `.ctor(!0, ..., !n)` of an admitted pair or triple whose items all have one
+type, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, pushes the tuple holding its
+arguments, each truncated to the item width, then zeroed padding; an in-place `call` of the constructor is not admitted.
+Lean checks the equal-width auto-layout restriction and the constructed layout.
+`runtimeModel_aggregate_size` proves that every aggregate constructor in the runtime table
+produces a model whose byte count equals the size at the owner's layout index.
+Faithful resolution and runtime ordering remain assumptions.
 
 ## Typed copies
 

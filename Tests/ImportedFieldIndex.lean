@@ -342,7 +342,8 @@ private def pair : TypeExpr :=
   .aggregate (s!"{runtimeScope}::System.ValueTuple`2<{runtimeScope}::System.Int32,{runtimeScope}::System.Int32>") 0
 
 /-- The platform definition of the pair. -/
-private def pairPlatform : PlatformTable := platform_table% [runtimeType "ValueTuple`2" .valuePair]
+private def pairPlatform : PlatformTable :=
+  platform_table% [runtimeType "ValueTuple`2" (.valueTuple 2)]
 
 /-- The error checking `operand` against `token` of the pair world gives, if any. -/
 private def checkPair (token : Nat) (operand : RawOperand) (slice := pairSlice.1) (platform := pairPlatform) :
@@ -476,7 +477,7 @@ theorem refuses_class_marked_pair :
 /-- The first item with the same assembly scope in its reference and its operand. -/
 private def scopedItem (assembly : AssemblyName) (scope := assembly.display) : Option MetadataError :=
   let claimed : PlatformDefinition :=
-    ⟨assembly, [bytesOf "System", bytesOf "ValueTuple`2"], .valuePair⟩
+    ⟨assembly, [bytesOf "System", bytesOf "ValueTuple`2"], .valueTuple 2⟩
   let platform : PlatformTable :=
     { includesScope := false, entries := SearchTree.ofSorted [(platformKey claimed.parts, [claimed])] }
   itemError (pairWorldWith [8, 8] (assembly := assembly)) 0

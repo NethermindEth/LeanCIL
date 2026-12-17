@@ -1419,6 +1419,45 @@ example : guardOperand 64 true (.i32 0#32) = none := by decide
 example : guardOperand 32 true (.i64 0#64) = none := by decide
 example : (guardOperand 64 false (.i64 0xFFFFFFFFFFFFFFFF#64)).map ZeroGuard.negative.throws =
     some false := by decide
+
+/-- `CompareTo` on the primitive `type`, spelled `spelling`, taking `parameter`. -/
+private def compareSite (type : PrimitiveType) (spelling : String) (parameter : TypeExpr)
+    (parameterSpelling := spelling) : CallSite :=
+  let int := TypeExpr.primitive .int32
+  { declared := { convention := 0x20, returnType := int, parameters := [parameter] }
+    method :=
+      { owner := .primitive type, name := name!"CompareTo", hasThis := true, genericArity := 0,
+        returnType := int, parameters := [parameter] }
+    name := "CompareTo"
+    target := .external
+      s!"{runtimeScope}::System.Int32 {spelling}::CompareTo({parameterSpelling})"
+    typeArguments := [], parameterCount := 1, returnsValue := true }
+
+/-- `CompareTo(T)` keeps its call and resolves to the receiver's width and signedness; a static
+    reference, `CompareTo(object)` and a native integer's `CompareTo` have no model. -/
+theorem compare_decoding :
+    let byteSite := compareSite .byte "System.Byte" (.primitive .byte)
+    let object := TypeExpr.atom runtimeScope "System.Object" .classType
+    Tests.ModelOperands.decoded byteSite = .ok [.call byteSite.method {}] ∧
+    Tests.ModelOperands.decoded { byteSite with method.hasThis := false } = liveHoleAt 0 40 ∧
+    runtimeModel {} .call byteSite.method = some (.memory (.primitiveCompare 8 false)) ∧
+    runtimeModel {} .call (compareSite .int16 "System.Int16" (.primitive .int16)).method =
+      some (.memory (.primitiveCompare 16 true)) ∧
+    runtimeModel {} .call (compareSite .uint64 "System.UInt64" (.primitive .uint64)).method =
+      some (.memory (.primitiveCompare 64 false)) ∧
+    runtimeModel {} .call (compareSite .int32 "System.Int32" object "System.Object").method =
+      none ∧
+    runtimeModel {} .call (compareSite .intPtr "System.IntPtr" (.primitive .intPtr)).method =
+      none := by
+  decide +kernel
+
+#print axioms compare_decoding
+-- Narrow types return the difference of the values and wide types the sign of the comparison.
+example : compareToResult 8 10 3 = 7 := by decide
+example : compareToResult 16 (-300) 5 = -305 := by decide
+example : compareToResult 32 100 3 = 1 := by decide
+example : compareToResult 64 5 9 = -1 := by decide
+example : compareToResult 64 7 7 = 0 := by decide
 -- A typed size instruction and a retained SizeOf call have different literal encodings.
 private def sizeRaw (instruction : RawInstruction) := raw [instruction, i 38, i 2, i 42] [word]
 private def sizeStates : ScalarCertificate := [some [], some [.word32], some [], some [.word64]]
