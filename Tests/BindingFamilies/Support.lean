@@ -34,7 +34,7 @@ theorem equal32 (program : Program) (profile : FeatureProfile)
     (found : program[0]? = some (equalityBody profile environment declared true))
     (left right : W32) (memory : Safety.Memory) :
     invoke program 5 0 [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left = right then 1 else 0))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (if left = right then 1 else 0))]) := by
   rcases declared with ⟨receiver, parameters, returnType, initLocals⟩
   cases returned
   -- The stepped body is the unfolded literal, so the argument facts are stated over it too.
@@ -52,7 +52,7 @@ theorem different64 (program : Program) (profile : FeatureProfile)
     (found : program[0]? = some (equalityBody profile environment declared false))
     (left right : W64) (memory : Safety.Memory) :
     invoke program 7 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left ≠ right then 1 else 0))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (if left ≠ right then 1 else 0))]) := by
   rcases declared with ⟨receiver, parameters, returnType, initLocals⟩
   cases returned
   -- The stepped body is the unfolded literal, so the argument facts are stated over it too.
@@ -72,7 +72,7 @@ theorem and32 (program : Program) (profile : FeatureProfile)
     (found : program[0]? = some (bitwiseBody profile environment declared .and))
     (left right : W32) (memory : Safety.Memory) :
     invoke program 5 0 [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (left &&& right))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (left &&& right))]) := by
   rcases declared with ⟨receiver, parameters, returnType, initLocals⟩
   cases returned
   -- The stepped body is the unfolded literal, so the argument facts are stated over it too.
@@ -90,7 +90,7 @@ theorem xor64 (program : Program) (profile : FeatureProfile)
     (found : program[0]? = some (bitwiseBody profile environment declared .xor))
     (left right : W64) (memory : Safety.Memory) :
     invoke program 5 0 [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 (left ^^^ right))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (left ^^^ right))]) := by
   rcases declared with ⟨receiver, parameters, returnType, initLocals⟩
   cases returned
   -- The stepped body is the unfolded literal, so the argument facts are stated over it too.
@@ -103,7 +103,7 @@ theorem byte_bitwise_truncates (memory : Safety.Memory) :
     invoke [bitwiseBody .scalar {}
       { returnType := .primitive .byte } .and]
       5 0 [.scalar (.i32 300), .scalar (.i32 511)] memory =
-        .ok (memory, [.scalar (.i32 44)]) := rfl
+        .ok (memory.enterActivation, [.scalar (.i32 44)]) := rfl
 #print axioms byte_bitwise_truncates
 
 end BindingSupport

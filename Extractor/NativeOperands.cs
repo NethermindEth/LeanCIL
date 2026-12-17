@@ -350,7 +350,9 @@ internal static class NativeOperands
                                 FeatureConstants.Local(instruction)].VariableType)),
                         Code.Ldarga or Code.Ldarga_S => Type(new ByReferenceType(MethodArguments.Type(method,
                             MethodArguments.Index(method, (ParameterDefinition)instruction.Operand)))),
-                        Code.Ldflda or Code.Ldsflda or Code.Localloc or Code.Ldelema => Kind.Reference,
+                        // Ldflda of an enum span field pushes the kind its span members take as receiver.
+                        Code.Ldflda => Type(new ByReferenceType(FieldType((FieldReference)instruction.Operand))),
+                        Code.Ldsflda or Code.Localloc or Code.Ldelema => Kind.Reference,
                         Code.Ldlen or Code.Ldelem_I or Code.Ldind_I or Code.Conv_I or Code.Conv_U or Code.Conv_Ovf_I or Code.Conv_Ovf_I_Un or
                             Code.Conv_Ovf_U or Code.Conv_Ovf_U_Un => Kind.Native,
                         Code.Ldc_I8 or Code.Ldelem_I8 or Code.Ldind_I8 or Code.Conv_I8 or Code.Conv_U8 or Code.Conv_Ovf_I8 or

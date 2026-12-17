@@ -25,6 +25,22 @@ theorem Memory.Renamed.checkedRead {mapping : AllocationRenaming}
   exact (ResultEquivalent.eq_refl _).checkedAt diagnostic reportedWidth
 #print axioms Memory.Renamed.checkedRead
 
+/-- Checked snapshot reads preserve bytes and initialization flags and rename the reported
+    diagnostic reference. -/
+theorem Memory.Renamed.checkedReadSnapshot {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (reference : Reference)
+    (bound : reference.allocation < mapping.sourceLimit) (width alignment : Nat)
+    (diagnostic : ManagedReference) (reportedWidth : Nat) :
+    ResultRenamed mapping Eq
+      (checkedAt diagnostic reportedWidth
+        (CIL.Safety.readSnapshot source reference width alignment))
+      (checkedAt (mapping.managedReference diagnostic) reportedWidth
+        (CIL.Safety.readSnapshot target (mapping.reference reference) width alignment)) := by
+  rw [related.readSnapshot reference bound]
+  exact (ResultEquivalent.eq_refl _).checkedAt diagnostic reportedWidth
+#print axioms Memory.Renamed.checkedReadSnapshot
+
 /-- Checked access guards preserve their success and mapped fault diagnostics. -/
 theorem Memory.Renamed.checkedAccess {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}

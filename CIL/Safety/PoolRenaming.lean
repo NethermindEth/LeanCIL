@@ -146,7 +146,7 @@ theorem Memory.Renamed.returnedMemory {mapping : AllocationRenaming}
         clear) := by
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_, ?_,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots, related.literals,
-    related.literalsIssued, ?_, ?_⟩
+    related.literalsIssued, ?_, ?_, related.frameLabels⟩
   · intro identity bound offset
     have same : mapping.image identity = mapping.image lease.identity ↔ identity = lease.identity :=
       ⟨mapping.injective _ _ bound issued, congrArg mapping.image⟩
@@ -331,7 +331,7 @@ theorem Memory.Renamed.rentedMemory {mapping : AllocationRenaming} {scopes : Nat
         (remaining.map fun entry => { entry with pool := mapping.image entry.pool }) cells) := by
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots, related.literals,
-    related.literalsIssued, ?_, bounded⟩
+    related.literalsIssued, ?_, bounded, related.frameLabels⟩
   · intro other bound offset
     have same : mapping.image other = mapping.image identity ↔ other = identity :=
       ⟨mapping.injective _ _ bound issued, congrArg mapping.image⟩

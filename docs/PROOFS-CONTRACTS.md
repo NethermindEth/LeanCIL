@@ -66,6 +66,7 @@ grants read access to what it wrote).
 | Need | Use |
 | --- | --- |
 | Compose two confined changes under one footprint | `Confined.trans` |
+| Lift a body's confined change from its entered activation to the caller's memory | `Confined.fromEntered` |
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |
@@ -498,7 +499,9 @@ one of the following proofs.
   and method binding must match the actual call; required binding premises are checked;
 - a supplied or local successful child invocation, with fixed or existential fuel, a
   `CallResult` or an `InvocationCertificate`, without unfolding the helper body. A local fact
-  that starts from another memory variable than the call is not tried.
+  is not tried when its start memory and the call's differ without unfolding: one is a memory
+  variable the other does not mention, such as another memory's entered activation, or both
+  enter a different number of activations over the same memory.
 
 Input fields, each component of a tuple input included, are inferred from the encoded arguments;
 an input that is one word or one reference is the argument as the caller wrote it. The
@@ -519,7 +522,9 @@ Select the fields by name; do not destructure a `CallResult` positionally.
 three names instead, and fails when it composes no call:
 
 ```lean excerpt Examples/Proofs/DepositBoth.lean
-cil_contract_steps [holds, depositContract, firstOwned]
+have firstEntry := firstOwned.frame (Confined.enterActivation [] memory) (by simp)
+have secondEntry := secondOwned.frame (Confined.enterActivation [] memory) (by simp)
+cil_contract_steps [holds, depositContract, firstEntry.1]
   with middle values firstCall
 obtain ⟨rfl, firstHeld⟩ := firstCall.post
 have firstFramed := firstCall.framed
@@ -907,11 +912,13 @@ depending only on `[propext, Quot.sound]` without `Classical.choice`:
 `memoryOfAllocations`, `allocationsViewsValid`, `memoryOfAllocations_wellFormed`, `validCallCheck`,
 `validCall_of_check`, `staticWorld_of_empty`, and `memoryOfAllocations_call` prove `WellFormed`,
 `ValidCall`, and `StaticWorldValid` over arbitrary allocation and view lists;
+`allocationsViewsValid` also checks that every frame allocation's label is below the allocation
+count (`Allocation.labelBelow`);
 `FixtureBuffer` and `bufferMemory` (with `sparseByte`, `sparseBytes`, `FixtureBuffer.sparse`,
 `bufferMemory_wellFormed`, `bufferMemory_access`,
 `bufferMemory_read`, `bufferMemory_read_exact`, `bufferMemory_validCall`, `bufferMemory_call`, and
-`cil_fixture_check`) configure per-buffer sizes, alignments, view offsets and lengths, read-only or
-write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
+`cil_fixture_check`, with `cil_fixture_labels` for the buffers' frame-label check) configure per-buffer
+sizes, alignments, view offsets and lengths, read-only or write-only views, uninitialized outputs (`bytes := none`), sparse `(offset, byte)` payloads, and
 symbolic byte payloads; and
 `fixtureRef`, `fixtureView`, `fixtureMemory`, `fixtureMemory_wellFormed`, `fixtureMemory_access`,
 `fixtureMemory_read`, `fixtureMemory_read_exact`, `fixtureMemory_validCall`,
@@ -1075,6 +1082,11 @@ equation for its `ldstr` site. The same proof then applies when the assembly cha
 ([GuardCount](../Examples/Proofs/GuardCount.lean),
 [GuardIndex](../Examples/Proofs/GuardIndex.lean)).
 
+`CompareTo` on a primitive integer steps through `primitiveCompareValue`
+(`step_primitiveCompare_i32_eq`, `step_primitiveCompare_i64_eq`, and their `readOnly` siblings
+for an `in` receiver). Unfold it with the `loadValue`
+fact for the receiver's reference, `CIL.guardOperand` and `CIL.compareToResult`.
+
 A method that constructs an instance steps its `newobj` with `allocateObject_ok`, given
 well-formed memory and either ordinary heap availability or an explicit budget covering the instance. Use
 `allocateObject_insufficient` for the `allocationFailure` fault when the budget does not cover
@@ -1200,9 +1212,12 @@ it. `cil_contract_construct holds constructs input [facts]` applies `run_newobj_
 at the fetched `newobj`, whose `.aggregate` link gives the constructor and the size of the storage,
 automatically closes the caller memory's `WellFormed` goal when derivable from context (including
 after a hand `enterFrame`, `EntryMemory`, `ValidCall`, `LoopFrame`, `FrameInvariants`,
-`ConstructStorage`, or `Checked`), and leaves:
+`ConstructStorage`, or `Checked`) and the `issued` goal `frame.activation ≤ memory.nextIdentity`
+by chaining the context's `nextIdentity` growth from the memory the frame was entered from
+(`cil_activation_issued_side`), and leaves:
 
 - the caller memory's `WellFormed`, only if it could not be derived from context;
+- the `issued` bound, only if no growth chain from the frame's entry memory is in context;
 - the precondition over the fresh storage;
 - a continuation that resumes at `pc + 1` with the read-back value on the stack.
 
@@ -1414,11 +1429,17 @@ theorem sum_forwards : sumContract.Holds Extracted.program sum :=
     (fun _ _ _ => plainLoads_unchanged (by decide) _)
     (fun _ _ _ _ member => .inl member)
     (fun _ _ _ => rfl) (fun _ _ _ _ _ => trivial)
+    (fun _ _ ⟨left, right, writable⟩ => ⟨(read_enterActivation _ _ _ _).trans left,
+      (read_enterActivation _ _ _ _).trans right, writable⟩) (fun _ _ _ _ _ post => post)
 ```
 
 `Forwards body calleeBody loads method callee narrow` fixes the body to `forwarderCode loads method`,
-a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes, so frame entry and exit leave memory
-unchanged and the callee's precondition, footprint and postcondition carry over verbatim. The loads
+a `call` of `method` taking one argument per load (`arity`) and linked to `callee` (`linked`), with `body.returnNarrow = narrow` and no locals or parameter homes. The callee runs in `memory.enterActivation`, which advances
+`nextIdentity` and preserves caller storage. The `prepared` premise establishes the callee's
+precondition in this memory. The `returned` premise relates its postcondition to the forwarder's
+original memory. Use `contract.withArgs forwarded post` when the wrapper needs its own
+postcondition. For example, a wrapper and a leaf helper with no homes return
+`initial.enterActivation.enterActivation`. The footprint stays the same. The loads
 are data: each is an argument index, read as `Method.argumentAccess` says, which narrows `bool`,
 `char`, `byte`, `sbyte`, `short` and `ushort` parameters, and enums over them, to their declared
 width. The lemma has these
@@ -1438,8 +1459,8 @@ different contract.
 
 `MethodContract.Holds.forward_out` covers `ldarg*; ldloca 0; call k; ret`, which passes the address
 of a fresh numeric local as a last out argument and drops it. References, spans, arrays, method
-pointers and handler tables have no byte home; `ForwardsOut` excludes them with its `notSpan`,
-`notArray`, `notPointer` and `notTable` premises. `make_fitting_local` and `make_unknown_local`
+pointers, handler tables and structs with span fields have no byte home; `ForwardsOut` excludes
+them with its `notSpan`, `notArray`, `notPointer`, `notTable` and `notStruct` premises. `make_fitting_local` and `make_unknown_local`
 require the same exclusions. The local may hold any initializer that fits its kind; the extractor
 emits `.unmodeled` without `InitLocals` and the kind's zero with it.
 
@@ -1588,7 +1609,7 @@ traversal proof. Names in this table are in `CIL.Safety`, except the base relabe
 | --- | --- | --- |
 | `OutcomeTrace` | Every execution, through catch and finally handlers, ending in a result or a fault state | [OutcomeTrace](../CIL/Safety/OutcomeTrace.lean) |
 | `RunTrace` | Successful execution of a `HandlerFree` program through next, return, call and construction cases | [ExecutionTrace](../CIL/Safety/ExecutionTrace.lean) |
-| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, conditional validity and the unchanged `stackLimit` | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
+| `FrameSetup` | Fresh ownership, frame allocations, preservation below the allocation boundary, static bindings, an unchanged `stackLimit`, and well-formedness and validity when the activation is issued | [FrameSetupLemmas](../CIL/Safety/FrameSetupLemmas.lean) |
 | `InstructionContract` | Memory effects and conditional output-value validity from one instruction analysis | [InstructionMemoryLemmas](../CIL/Safety/InstructionMemoryLemmas.lean) |
 | `StaticInstructionContract` | Corresponding contract for static-memory instructions | [StaticMemoryLemmas](../CIL/Safety/StaticMemoryLemmas.lean) |
 | `StepContract` | Memory/frame effects and conditional live-value validity for a checked action | [ExecutionInvariants](../CIL/Safety/ExecutionInvariants.lean) |

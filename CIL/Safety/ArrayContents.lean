@@ -436,7 +436,8 @@ theorem step_arraySpan_whole {memory : Memory} {view : ArrayView} {element : CIL
   rw [modelStep_memory]
   simp [unspecifiedOperands, CIL.MemoryOp.argumentCount, CIL.ArraySpanRange.argumentCount,
     Value.hasUnspecified, staticInstruction, memoryInstruction, otherMemoryInstruction, checked,
-    viewOperandCount, viewOperands, spanView,
+    viewOperandCount, viewOperands, spanFieldOperandCount,
+      spanFieldOperands, spanFieldOperand, spanView,
     ArrayView.span, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
 
 #print axioms step_arraySpan_whole

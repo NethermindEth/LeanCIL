@@ -141,6 +141,21 @@ public static class NodeArrays
         nodes[1] = second;
         return nodes[1];
     }
+
+    /// <summary>Twice a word, wrapping at 64 bits: a helper that only computes.</summary>
+    internal static ulong Doubled(ulong value) => unchecked(value + value);
+
+    /// <summary>The larger of two words: a helper that tests its arguments.</summary>
+    internal static ulong Larger(ulong value, ulong limit) => value < limit ? limit : value;
+
+    /// <summary>Copies the first element to the second after a helper that tests its word arguments and one
+    /// that only computes.</summary>
+    public static void CopyAfterHelpers(Node?[] nodes, ulong value, ulong limit)
+    {
+        _ = Larger(value, limit);
+        _ = Doubled(value);
+        nodes[1] = nodes[0];
+    }
 }
 
 /// <summary>Arrays of strings, whose elements the model holds as opaque references.</summary>
@@ -162,6 +177,14 @@ public static class TagArrays
 
     /// <summary>Replaces the tag of <paramref name="tagged"/> with the element at <paramref name="index"/>.</summary>
     public static void Take(Tagged tagged, string?[] tags, int index) => tagged.Tag = tags[index];
+
+    /// <summary>As <see cref="Stamp"/>, with a helper that only computes called between the two stores.</summary>
+    public static void StampAfterHelper(string?[] tags, Tagged tagged, ulong id)
+    {
+        tagged.Id = id;
+        _ = NodeArrays.Doubled(id);
+        tags[1] = tags[0];
+    }
 }
 
 /// <summary>A class holding an array of integers in a field: the slot holds the whole array.</summary>
@@ -372,6 +395,16 @@ public static class Objects
     public static ulong LinkedValue(Node node, Node next)
     {
         Link(node, next);
+        return SecondValue(node);
+    }
+
+    /// <summary>As <see cref="LinkedValue"/>, with a helper that tests its words and one that only computes
+    /// called between the two calls.</summary>
+    public static ulong LinkedValueAfterHelpers(Node node, Node next, ulong value, ulong limit)
+    {
+        Link(node, next);
+        _ = NodeArrays.Larger(value, limit);
+        _ = NodeArrays.Doubled(value);
         return SecondValue(node);
     }
 

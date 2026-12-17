@@ -21,11 +21,6 @@ theorem step_extends_allocations (body : CIL.Method) (operation : CIL.Instructio
     AllocationExtension m action.memory := by
   exact (step_effect _ _ _ _ _ _ _ _ h).allocations
 
-/-- Frame teardown changes lifetime flags, but never recycles an identity. -/
-theorem leaveFrame_nextIdentity (frame : Frame) (m : Memory) :
-    (leaveFrame frame m).nextIdentity = m.nextIdentity :=
-  (expireAll_retained_fields frame.owned m).2.2.2
-
 #print axioms step_extends_allocations
 
 /-- Every allocation the frame owns has an identity at or above `watermark`, so none of them

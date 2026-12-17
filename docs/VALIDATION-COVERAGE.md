@@ -40,6 +40,11 @@ modified output files.
 - `Tests/InstructionIndexes.cs`, `Tests/ConstrainedResolution.cs` and
   `Tests/ConsumerSupportCandidates.cs` cover identity, fresh traversal, branch/switch prefix
   bypasses, reverse-ordered chains, cycles, missing imports and support source bindings.
+- Admission finds the locals a body loads or stores by value in one pass over its instructions, so
+  checking that span-holding and imported aggregate locals are only addressed is linear in the
+  method's size. `Tests/AddressOnlyLocalScaling.cs` admits methods with 4,000 and 16,000 span
+  holder locals built in place, requires the admission time per local to at most double between
+  them, and refuses a holder local copied by value. It runs in the `core` suite.
 - Validation, emission and exception linting each compute one reachability result per method and
   reuse it within that phase, so no analysis is cached across method mutation or profile changes.
   Feature evidence uses the same incoming states as instruction selection.
@@ -72,6 +77,8 @@ modified output files.
 | `Avx512Vbmi.VL` | Agrees with `Avx512Vbmi`: both are false under the built-in profiles and true under a custom v4 profile declaring VBMI, where the unmodeled VBMI body blocks extraction. `Avx512Vbmi2.VL` stays unclassified, and observations that omit or split `avx512VbmiVL` are rejected. |
 | x86 `Aes` and `Aes.X64` | Read `aes`. |
 | ARM64 `Aes` and `Aes.Arm64` | Read `armAes`. |
+| ARM64 `Sha3` and `Sha3.Arm64` | Read `armSha3`: false under the built-in profiles and an ARM64 AES profile, true under a custom ARM64 profile declaring SHA3. Observations that omit or split `armSha364` are rejected. |
+| `Vector512.IsHardwareAccelerated` | Reads `vector512Accelerated`: false under every built-in profile, scalar included, and true only under a custom v4 profile declaring it. Profiles that declare it without AVX-512 are rejected. |
 
 All four AES getters are false under the built-in profiles, and each architecture's pair is true
 only under a custom profile declaring its flag. `Pclmulqdq` stays unclassified, and observations
@@ -105,6 +112,7 @@ model from them:
 | `Sse2.Multiply` on `Vector128.Create` lanes reinterpreted as `uint` | The compiled entry returns both unsigned low-half products for all four input words and preserves caller memory. Twelve cases also run on the host | Shifting all four inputs by 32 selects the odd lanes and returns `(5, 21)` where the contract requires `(12, 32)`. Other inputs distinguish signed and full-width products | Checked odd-lane refutation under `x64-sse42`. The scalar profile and forged intrinsic substitutions are rejected |
 | `Avx512F.CompareLessThan` followed by `Avx512DQ.MoveMask` | The compiled broadcast returns 255 for unsigned `left < right` and 0 otherwise, for every pair of words in well-formed caller memory | Replacing the comparison with `CompareGreaterThan` returns 0 for `(1, 2⁶³)` where the contract requires 255 | Checked refutation under `x64-v4`. Both binaries also run on hosts with AVX-512 F and DQ |
 | A portable AES hash round on `Aes.Encrypt` | Every 128-bit state and key, with eight seeded blocks compared against hardware. The x64 AESENC and ARM64 AESE/AESMC paths preserve caller storage | Loading the low key half twice drops bit 64 when only that bit is set. The modified assembly returns `0x63` in every byte for the zero state | Both AES profiles check the same contract and its refutation. Built-in profiles reject a reachable missing instruction, and forged AES call evidence fails |
+| A Keccak theta, rho and chi slice on `Sha3.Xor`, `BitwiseRotateLeftBy1AndXor`, `XorRotateRight` and `BitwiseClearXor` | Eight seeded lane pairs match the portable Keccak steps under a custom ARM64 SHA3 profile, and the host's result on ARM64 SHA3 hosts | | `arm64-advsimd` and an ARM64 AES profile reject the reachable calls, and forged evidence substituting EOR3 for BCAX fails |
 | Typed `Vector128` / `Vector256` `LoadUnsafe` and `StoreUnsafe` | Compiled transfers match independent byte slices, preserve surrounding bytes, and agree with host execution for byte-misaligned references and ordinary or wrapping element offsets. A compiled `Span<uint>` loop with an `int` index widened to `nuint` complements nine words through two vector iterations and a scalar step, matching the host and preserving the bytes around the span. `Tests.VectorUnsafe` checks bounds, permissions, lifetime, vector shapes and initialization masks in the model | | Exact operands under four profiles. Unsupported element types, widths and malformed signatures are rejected |
 | `Avx512F.VL.PermuteVar4x64x2` over a sign fill from `Vector256.LessThan<long>` | For every four-limb value and every selector vector, the result draws from the four limbs or the high limb's sign fill and preserves caller memory. Twelve cases also run against a scalar reference | With limbs (0, 1, 2, 2⁶³) and selectors (4, 5, 6, 7), the contract requires four all-one words. Broadcasting the low sign returns four zeros. Exchanging tables or selecting the table with bit 3 returns the four input limbs | All three compiled variants have checked refutations under `x64-v4`. On AVX-512 VL hosts, each variant also runs against its scalar reference on the twelve inputs and the counterexample |
 | `Vector256.Create` of eight `uint`s | The compiled method packs all eight arguments in lane order and preserves caller memory. One byte-for-byte case also runs on the host | Swapping the first two argument loads puts the only nonzero word in lane one instead of lane zero | Checked refutation under the scalar profile |
@@ -122,8 +130,10 @@ Vector64 transfers are rejected, and forged evidence substituting ZIP2 for ZIP1 
 `Tests/AdvSimdHardware.cs` compares the same operations with an ARM64 host's instructions.
 
 `Tests/AesHardware.cs` checks the host's own AES instructions against the Lean model on sixteen
-seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 AES
-workflow.
+seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 hardware
+workflow. `Tests/Sha3Hardware.cs` likewise checks ARM64 EOR3, BCAX and RAX1 on sixteen seeded
+vector triples and XAR at all 64 rotations, in the ARM64 hardware workflow and in the `intrinsics`
+suite on ARM64 SHA3 hosts.
 
 ### Evidence batches
 
@@ -486,12 +496,17 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   suite.
 - `Tests/SpanHomeReads.cs` adds a method that stores a span local, takes its address, stores
   another span and reads the length through the address, checks the CLR result and proves that the
-  extracted method returns the second length for both argument orders. `Tests/SpanHomes.lean`
+  extracted method returns the second length for both argument orders. Two more added methods
+  pass to `ReadOnlySpan<byte>.Slice` the address of a `ReadOnlySpan<int>` local and of a ref
+  struct holding a `ReadOnlySpan<int>` field; the test checks that the CLR slices one byte and
+  proves that each extracted method faults at the call.
+  `Tests/SpanHomes.lean`
   covers a recursive callee that stores to its own slot while the caller holds a home, a linked
   callee receiving the view, a homed parameter, uninitialized slots, a relocated home, homes refused
   at entry, return, `stloc` and `stobj`, and shows that `ScalarFlowValid` refuses an address at a
   by-value span parameter for every certificate. The first runs in the `evidence` suite and the
   second in the `core` suite.
+- `Tests/SpanFields.lean` stores a view in a span field of a byref-like struct, replaces it, reads it through `ldflda` and `ldfld`, faults on an unassigned field, reads a zeroed field as the default view, keeps a copied field's view when the original is reassigned, compares two span fields loaded with `ldfld` through `SequenceEqual`, keeps a `stackalloc` buffer in a struct of the same frame and refuses, at the callee's `stfld`, a callee buffer stored in its caller's struct. It faults at `ldflda` through a struct reinterpreted with `Unsafe.As` as one whose span field has another element width, another access or another offset, faults at `Slice` given a struct home or a span local that holds a span of another element width or access, and steps `ldflda` of a span field symbolically to the field's address through a writable and a read-only receiver. It also checks that a holder has no `Unsafe.ReadUnaligned`, `WriteUnaligned`, `BitCast` or `MemoryMarshal.Read` model while a reference-free struct of the same size keeps them, that reading a holder out of ordinary bytes stops at the call, that the layout check refuses a `newobj` link of a holder, and that object admission refuses `cpobj`, `ldobj`, `stobj` and `initobj` of a holder while admitting its `sizeof`. On the model functions it checks that a load faults once the buffer or the home expires, that raw byte access to the field, an assignment without write authority or through a readonly receiver, and a view of another width, access or extent are refused, and that span operands given as field addresses each read their own field. `Tests/EnumBufferEvidence.lean` checks that `ldflda` of an enum span field pushes the kind its span members take as receiver. `Tests/Blockers.cs` admits a struct built in place, checks its reserved span field in the extracted layout, checks the scalar kind of an enum span field's address in the extracted certificate, refuses a span field over a struct element, refuses each closed generic owner copied as a `newobj` temporary, both at the local and at the `newobj`, and refuses `Unsafe.ReadUnaligned`, `WriteUnaligned`, `Read` and `BitCast` in either direction over a span field owner. `Tests/SequentialLayout.cs` compares the extracted offsets, size and span slots of byref-like structs with span fields, unpacked and under `Pack` 1 and 4, with CoreCLR's, and `Tests/LayoutAccumulation.lean` checks the element width and writability of a generic owner's span field. `Tests/SpanFields.lean`, `Tests/EnumBufferEvidence.lean` and `Tests/LayoutAccumulation.lean` run in the `core` suite, `Tests/Blockers.cs` in the `blockers` suite and `Tests/SequentialLayout.cs` in the `layout` suite.
 - `Tests/ReadOnlyArrayReferences.cs` inserts `readonly.` prefixes into compiled fixtures,
   checks returned and locally stored references, and proves that caller stores fail despite
   writable backing memory. It rejects a raw body with the prefix removed, whose bytes body decoding
@@ -522,6 +537,17 @@ For checked-step and loop tactics, see [proof automation](VALIDATION-PROOFS.md#p
   `opaqueStaticValues`, and rejects a proof that reads a seed without a caller binding, a value
   forged into a seed's placeholder, `ldsflda` of a seed, and missing assumptions, mutable fields,
   repeated stores and outside stores. It runs in the `evidence` suite.
+- `Tests/StaticArrays.cs` compares eight compiled loads of `static readonly` primitive arrays
+  (elements and lengths of tables filled by `InitializeArray`, constant stores or zeros, and a
+  read-only span over one) with the runtime. It rejects missing initialization assumptions,
+  `[ThreadStatic]` loads and stores, `string`, struct, multidimensional and generic-type array
+  fields, mutable, public and `InternalsVisibleTo`-exposed fields, a load of the field during
+  initialization, an element store, a returned array, an address and the array as an index or span
+  length outside the constructor, an `[UnsafeAccessor]` method in the module, another type's
+  static constructor writing an element, repeated and conditional stores, non-constant lengths, a different element type, a length above the size limit, field data of
+  the wrong size, `InitializeArray` mixed with stores, element stores with extra operands, out of
+  bounds or of the wrong width. Independent Lean checks reject a forged element type, byte count
+  and element byte. It runs in the `evidence` suite.
 
 `Tests/CertificateFlowScaling.lean` and `Tests/CertificateBranchScaling.lean` provide fixed
 512-nop and 512-branch workloads, each followed by a return, for kernel checking and independent
@@ -721,7 +747,7 @@ These tests cover preparation:
 | Parameter setup with missing inputs or incompatible scalar/reference values, and narrow initialization | Semantic checks; taking the address of a byref parameter rejected during extraction |
 | Ordinary and packed sequential structs, all admitted packing values, small/odd explicit sizes and empty structs | 187 runtime layout/execution cases; emitted sizes and field offsets agree with managed runtime probes |
 | Sequential struct field store/load | Universal preservation proof for every 32-bit input |
-| Invalid packing, oversized layout, auto layout, reference/float fields, inline arrays, generics, explicit offsets on sequential fields, nested reference-bearing and recursive fields | Ten intended metadata rejections |
+| Invalid packing, oversized layout, auto layout, reference/float fields, inline arrays with two fields, generics, explicit offsets on sequential fields, nested reference-bearing and recursive fields | Ten intended metadata rejections |
 | Synchronized methods, wrong framework/identity, invalid field layout, unsupported locals, static initializer and forged runtime scope | Seven intended metadata rejections |
 | Identity-bound static RVA data | Regression checks |
 | Static `ReadOnlySpan<uint>`/`<ulong>` tables | Indexed reads, length and first element compared with .NET, including negative and past-end indices faulting with `System.IndexOutOfRangeException`; receiver stores and addresses remain local instructions, and erased stores fail the feature certificate; tampered RVA bytes change the proved word |
@@ -771,8 +797,8 @@ The outline suites check `new-proof` outlines:
     result, unsigned and signed checked adds, a `BitOperations` bit count and the same count an
     integer type declares, each stepped whole, and splits on unsigned and signed word tests;
   - straight-line methods over class instances, string fields and arrays of class references,
-    including element facts carried across element and field stores and an array the method
-    allocates;
+    including element facts carried across element and field stores and across helper calls that
+    store nothing, and an array the method allocates;
   - methods over value arrays of words, structs and vectors that class fields hold, including a
     struct element named across lines that equals the element its span constructor resolves;
   - struct instance methods storing fields.
@@ -781,13 +807,16 @@ The outline suites check `new-proof` outlines:
   unsigned narrow fields, struct value parameters, nested locals and receiver loops.
 - A static helper over words gets a contract stub. Its filled outline verifies where the helper
   tests its arguments and its result is returned, stored into a field or returned by a caller
-  over words alone, where it throws on one side and where it only computes. A `post` the helper's
+  over words alone, where it throws on one side, where it only computes, and where two helpers
+  are called in turn, each `pre` stated in the memory its call runs in. A `post` the helper's
   body does not meet, a `post` that does not give the caller's postcondition and a `pre` that
   admits the throwing side are rejected.
 - Filled outlines verify for a helper's result kept in an integer local by a caller over an
   object or over words alone, tested after it or not, for a helper over words that keeps its own
-  locals and one that tests them, and for a helper that tests a field of the object it is passed.
-  A `post` the object helper's body does not meet is rejected.
+  locals and one that tests them, for a helper that tests a field of the object it is passed, for
+  an element copied after a stub and a helper call and between a field store and a helper call,
+  and for a callee loading a field stored before a stub and a helper call. A `post` the object
+  helper's body does not meet is rejected.
 - An object helper called from a frame of locals, one that throws beyond a field and one that
   throws from a frame of its own verify filled. A `pre` that admits the object helper's throw
   fails saying the path must be ruled out.
@@ -897,12 +926,14 @@ These fixtures cover constrained and constant calls, all in the `dispatch` suite
   re-abstraction, unlisted base interface and live derived flag, and has Lean reject a catalog
   hiding the most specific `MethodImpl` or moving its interface outside its pin.
 
-The core and universal-contract suites cover checked execution and memory preservation. Choose
-and GenericIdentity preserve arbitrary caller memory exactly; Struct preserves preexisting caller
-memory under its well-formedness hypothesis. A verified refutation of each contract, at an input
-where a mutant returns another value, is bound to that incorrect compiled implementation. IdentitySummary and RepeatedSummary prove the statement of
-GenericIdentity for one and two calls twice: by stepping `Identity<ulong>`, and from a
-`DecodedSummary` of it bound to its pinned bytes, metadata token and type arguments.
+The core and universal-contract suites cover checked execution and memory preservation. Choose,
+GenericIdentity and GenericIdentityTwoCalls state the final memory exactly, as the caller's after
+one frame entry per method invocation; Struct preserves preexisting caller memory under its
+well-formedness hypothesis. A verified refutation of each contract, at an input where a mutant
+returns another value, is bound to that incorrect compiled implementation. IdentitySummary and
+RepeatedSummary prove the statements of GenericIdentity and GenericIdentityTwoCalls for `Identity64`
+and `Repeated` twice: by stepping `Identity<ulong>`, and from a `DecodedSummary` of it bound to its
+pinned bytes, metadata token and type arguments.
 CallsSummary does the same for `Calls`, whose second callee writes through a reference, and
 `Tests/SummaryCalls.cs` for callers that pass one local to that callee 1, 4 and 16 times. It
 fails when, through the summary, a call costs more than 1.6 times as many frontend or kernel
