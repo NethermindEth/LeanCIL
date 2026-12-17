@@ -45,6 +45,20 @@ example : computeLayouts [{ explicit := true, auto := true, packing := -1, decla
 example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [] }] = none := by decide
 example : computeLayouts [{ explicit := false, packing := 0, declaredSize := -1, fields := [⟨.unsigned64, none⟩] },
   { explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [⟨.aggregate 0, none⟩, ⟨.aggregate 0, none⟩] }] = none := by decide
+-- A field of an auto-layout struct aligns to its instance size capped at 8, not to its widest field:
+-- `struct { byte; (byte, byte, byte); byte; (byte, byte); byte }` places the tuples at 4 and 10 in 16 bytes.
+example : computeLayouts [
+    { explicit := false, auto := true, packing := -1, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] },
+    { explicit := false, auto := true, packing := -1, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] },
+    { explicit := false, packing := 0, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.aggregate 0, none⟩, ⟨.unsigned8, none⟩, ⟨.aggregate 1, none⟩,
+        ⟨.unsigned8, none⟩] }] =
+  some #[⟨⟨4, [⟨0, 1, false⟩, ⟨1, 1, false⟩, ⟨2, 1, false⟩]⟩, 4, []⟩,
+    ⟨⟨2, [⟨0, 1, false⟩, ⟨1, 1, false⟩]⟩, 2, []⟩,
+    ⟨⟨16, [⟨0, 1, false⟩, ⟨4, 4, true⟩, ⟨8, 1, false⟩, ⟨10, 2, true⟩, ⟨12, 1, false⟩]⟩, 4, []⟩] := by
+  decide
 
 /-- An `[InlineArray(20)]` struct of bytes and one of 4 words, each sized from its metadata repeat
     count and element rather than from an extractor-supplied size. -/

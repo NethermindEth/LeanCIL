@@ -277,10 +277,11 @@ internal sealed class LayoutEvidence
         {
             var instruction = method.Body.Instructions[pc];
             if (!reachable.Contains(instruction)) continue;
-            // A modelled constructor, such as Nullable<T>'s, has no construction link to state a size.
+            // Lean sees a tuple constructor's owner as an indexed aggregate, even without a link.
+            // Nullable<T> constructors keep their generic owner and have no size use.
             if (instruction.OpCode.Code == Code.Newobj && instruction.Operand is MethodReference constructor &&
                 MetadataValidation.IsAggregate(constructor.DeclaringType, method.Module) &&
-                !RuntimeModels.NewobjModel(constructor, Architecture))
+                !Nullables.Is(constructor.DeclaringType))
                 uses.Add($".size {pc} {Index(constructor is MethodDefinition closedConstructor
                     ? MethodSpecialization.DeclaringType(closedConstructor) : constructor.DeclaringType)}");
         }

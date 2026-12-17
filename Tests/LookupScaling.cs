@@ -611,7 +611,7 @@ void ElementShapeCosts()
         { identity := "Cell{{index}}", explicit := false, packing := 0, declaredSize := 0, fields := [] }
         """));
     var computed = string.Join(",\n  ", indices.Select(index =>
-        $$"""{ layout := { size := {{4 * (index + 1)}}, fields := [] }, alignment := 4 }"""));
+        $$"""{ layout := { size := {{4 * (index + 1)}}, fields := [] }, alignment := 4, spans := [] }"""));
     var code = string.Join(", ", Enumerable.Range(0, sites).Select(site =>
         $$"""⟨{{5 * site}}, 163, .type (.aggregate "Cell{{site % types}}" {{site % types}})⟩"""));
     var reads = string.Join(", ", indices.Select(index =>
@@ -808,7 +808,7 @@ string RunShapeFixture(string directory, string name, int size, bool spread, boo
     var offsets = string.Join(", ", Enumerable.Range(0, fieldsPerStruct).Select(field =>
         $"{{ offset := {4 * field}, width := 4 }}"));
     var computed = string.Join(",\n  ", Enumerable.Repeat(
-        $"⟨{{ size := {4 * fieldsPerStruct}, fields := [{offsets}] }}, 4⟩", structs));
+        $"⟨{{ size := {4 * fieldsPerStruct}, fields := [{offsets}] }}, 4, []⟩", structs));
     var operands = new StringBuilder();
     var facts = new StringBuilder();
     for (var operand = 0; operand < operandCount; operand++)
@@ -1749,7 +1749,7 @@ Action LayoutIdentityCosts()
                 /-- The rows compared by identity. -/
                 def raw := [{{string.Join(", ", names)}}]
                 /-- Each empty struct occupies one byte. -/
-                def layouts : Array ComputedLayout := Array.replicate {{count}} ⟨⟨1, []⟩, 1⟩
+                def layouts : Array ComputedLayout := Array.replicate {{count}} ⟨⟨1, []⟩, 1, []⟩
 
                 """;
             var path = Path.Combine(directory, $"Rows{count}.lean");
@@ -2079,7 +2079,7 @@ void PlatformTableCosts()
     string[] relied =
     [
         Definition("System", "Console", ".classType"), Definition("System", "Object", ".objectRoot"),
-        Definition("System", "ValueType", ".valueTypeRoot"), Definition("System", "ValueTuple`2", ".valuePair"),
+        Definition("System", "ValueType", ".valueTypeRoot"), Definition("System", "ValueTuple`2", ".valueTuple 2"),
         Definition("System", "BitConverter", ".byteOrder"), Definition("", "Number", ".enumType 8"),
     ];
     string Table(int size) => $$"""
@@ -2318,7 +2318,7 @@ void ModelTableCosts()
         def row (identity : String) (size : Nat) : RawLayout :=
           { identity, fields := [], explicit := false, packing := 0, declaredSize := size }
         /-- The computed row supplies the byte count read by the size query. -/
-        def layout (size : Nat) : ComputedLayout := .mk (.mk size []) 1
+        def layout (size : Nat) : ComputedLayout := .mk (.mk size []) 1 []
         {{string.Join("\n", tableSizes.Select(Table))}}
         /-- The larger table of modelled calls. -/
         def catalog : ModelCatalog where
@@ -2346,18 +2346,18 @@ void ModelTableCosts()
             previous := elapsed
         /-- Repeated DivRem queries against two identical oversized rows. -/
         def timeOversizedTuple (count : Nat) : Nat → IO Nat :=
-          let identity := integerPairIdentity "System.UInt64"
+          let identity := integerTupleIdentity 2 "System.UInt64"
           let row : RawLayout := {
             identity, explicit := false, packing := 0, declaredSize := 0,
             fields := List.replicate count ⟨.unsigned64, none⟩ }
-          let layout : ComputedLayout := ⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩
+          let layout : ComputedLayout := ⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩
           let environment := LayoutEnvironment.callLayouts {
             rawLayouts := [row, row], layouts := #[layout, layout] }
           fun trial => do
             let start <- IO.monoNanosNow
             for i in [:count] do
               let pair := TypeExpr.aggregate identity ((i + trial) % 2)
-              if integerPairResult environment pair .uint64 8 then
+              if integerTupleResult environment pair .uint64 8 2 then
                 throw (IO.userError "DivRem accepted an oversized tuple")
             return (← IO.monoNanosNow) - start
         #eval checkScaling "DivRem oversized tuple queries" 250 timeOversizedTuple

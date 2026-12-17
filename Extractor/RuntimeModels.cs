@@ -136,7 +136,8 @@ internal static class RuntimeModels
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.Nullable`1" or WideIntegers.Name;
+        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.ValueTuple`3" or
+        "System.Nullable`1" or WideIntegers.Name;
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -166,9 +167,10 @@ internal static class RuntimeModels
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
-    /// <summary>A modelled <c>newobj</c>: a span or an integer <c>Nullable&lt;T&gt;</c> constructor.</summary>
+    /// <summary>A modelled <c>newobj</c>: a span, nullable integer or value tuple constructor.</summary>
     internal static bool NewobjModel(MethodReference reference, string architecture) =>
-        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture);
+        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture) ||
+        ValueTuples.Constructor(reference, architecture);
 
     /// <summary>
     /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers

@@ -64,13 +64,14 @@ internal sealed class PlatformSignatures(PEReader source) : ISignatureTypeProvid
         TypeReference type = reader.GetTypeReference(handle);
         if (rawTypeKind != (byte)SignatureTypeKind.ValueType &&
             type.ResolutionScope.Kind == HandleKind.AssemblyReference &&
-            reader.StringComparer.Equals(type.Name, "ValueTuple`2") &&
+            (reader.StringComparer.Equals(type.Name, "ValueTuple`2") ||
+             reader.StringComparer.Equals(type.Name, "ValueTuple`3")) &&
             reader.StringComparer.Equals(type.Namespace, "System"))
         {
             var metadata = image ??= new MetadataImage(source);
             if (metadata.AssemblyIdentity((uint)MetadataTokens.GetToken(type.ResolutionScope)) ==
                 PlatformAssemblies.SystemRuntime)
-                throw new InvalidDataException("The platform pair must use a value-type signature.");
+                throw new InvalidDataException("A platform value tuple must use a value-type signature.");
         }
         return Check(reader, type.Namespace, type.Name, rawTypeKind);
     }
