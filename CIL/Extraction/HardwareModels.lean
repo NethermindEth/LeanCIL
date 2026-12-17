@@ -212,6 +212,16 @@ private def armAdvSimdReverseElement8 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ReverseElement8", "ReverseElement8",
     [signature (v128 u64) [v128 u64] (.advSimd .reverseElement8)], false⟩
 
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipLow`. -/
+private def armAdvSimdArm64ZipLow : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipLow", "ZipLow",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipLow64)], false⟩
+
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipHigh`. -/
+private def armAdvSimdArm64ZipHigh : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipHigh", "ZipHigh",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipHigh64)], false⟩
+
 /-- The fixed declarations of `X86.Sse2.Multiply`. -/
 private def x86Sse2Multiply : HardwareSlot :=
   ⟨"X86.Sse2", name!"Multiply", "Multiply",
@@ -274,6 +284,8 @@ private def exactMachineSlots : List HardwareSlot := [
   x86Avx512FCompareGreaterThan,
   x86Avx512DQMoveMask,
   armAdvSimdReverseElement8,
+  armAdvSimdArm64ZipLow,
+  armAdvSimdArm64ZipHigh,
   x86Sse2Multiply,
   x86Ssse3Shuffle,
   x86Avx2Shuffle,

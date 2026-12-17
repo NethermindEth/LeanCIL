@@ -1811,6 +1811,116 @@ Console.WriteLine("PASS MultiplyEven128 rejected under scalar");
 // Forged evidence must not substitute the 256-bit multiply or another exact SSE call for PMULUDQ.
 RejectHardware("MultiplyEven128", "MultiplyEven128", "Sse2::Multiply(", "multiplyEven32", "wide");
 RejectHardware("MultiplyEven128", "MultiplyEven128", "Sse2::Multiply(", "shuffle128", "shuffle");
+// The Vector64 lane moves of a two-lane Keccak kernel, checked under the ARM64 built-in on caller bytes.
+foreach (var method in metadata.GetType("Examples.Vector64Lanes").Methods.Where(method => !method.IsConstructor))
+{
+    divisionMethods[method.Name] = method;
+    selectors[method.Name] = method.FullName;
+}
+Type laneRuntime = Assembly.LoadFile(assembly).GetType("Examples.Vector64Lanes")!;
+string LaneProof(string name, string summary, string claims, string tactic)
+{
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, TransferProofHeader(summary) + $$"""
+        theorem correctness :
+            {{claims.Replace("\n", "\n    ")}} := by
+          {{tactic}}
+        #print axioms correctness
+        end ExampleProof
+        """);
+    return proof;
+}
+var laneBytes = TransferInput();
+byte[] LaneAt(byte[] bytes, int offset) => bytes.AsSpan(offset, sizeof(ulong)).ToArray();
+// Lane one of each reference: the source at byte 3 and the destination at byte 40, both unaligned.
+var copied = laneBytes.ToArray();
+LaneAt(laneBytes, 3 + sizeof(ulong)).CopyTo(copied, 40 + sizeof(ulong));
+var copyArguments = ".reference (.address ⟨0, 3⟩), .reference (.address ⟨0, 40⟩), .scalar (.i64 1)";
+pending.Add(new(selectors["CopyLane"], LaneProof("CopyLane",
+        "GetLower of ToVector128Unsafe stores the loaded word and leaves every other byte unchanged.",
+        $"    {TransferOutcome(32, copyArguments, copied, "[]")}", "with_unfolding_all rfl"),
+        Path.Combine(root, "CopyLane"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS CopyLane moves one unaligned word through the defined low lane"));
+var pair = VectorBits([.. LaneAt(laneBytes, 3 + sizeof(ulong)), .. LaneAt(laneBytes, 40 + sizeof(ulong))]);
+pending.Add(new(selectors["LoadPair"], LaneProof("LoadPair",
+        "Vector128.Create of two Vector64 loads places the first word in lane zero.",
+        $"    {TransferOutcome(32, copyArguments, laneBytes, $"[.scalar (.v128 {pair})]")}",
+        "with_unfolding_all rfl"), Path.Combine(root, "LoadPair"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS LoadPair joins two unaligned words, first operand lowest"));
+pending.Add(new(selectors["UnspecifiedUpper"], LaneProof("UnspecifiedUpper",
+        "Reading the upper lane of ToVector128Unsafe faults rather than returning a value.",
+        """
+            ((invoke Extracted.program 32 0 [.reference (.address ⟨0, 3⟩)] memory).mapError
+              (fun fault => fault.fault)).map Prod.snd =
+              .error (.unsupported "Intrinsic observes unspecified vector bits")
+        """, "with_unfolding_all rfl"), Path.Combine(root, "UnspecifiedUpper"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS UnspecifiedUpper faults on the unspecified upper lane"));
+// ZIP1 takes the low lane of each operand and ZIP2 the high lane, first operand lowest.
+var zipRandom = new Random(20261213);
+ulong ZipWord()
+{
+    var bytes = new byte[sizeof(ulong)];
+    zipRandom.NextBytes(bytes);
+    return BitConverter.ToUInt64(bytes);
+}
+string LaneVector(Vector128<ulong> value)
+{
+    var bytes = new byte[16];
+    value.AsByte().CopyTo(bytes);
+    return VectorBits(bytes);
+}
+foreach (var (name, high) in new[] { ("ZipLow", false), ("ZipHigh", true) })
+{
+    var claims = Enumerable.Range(0, 2).Select(_ =>
+    {
+        Vector128<ulong> left = Vector128.Create(ZipWord(), ZipWord()), right = Vector128.Create(ZipWord(), ZipWord());
+        var lane = high ? 1 : 0;
+        var expected = Vector128.Create(left.GetElement(lane), right.GetElement(lane));
+        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported &&
+            (Vector128<ulong>)laneRuntime.GetMethod(name)!.Invoke(null, [left, right])! != expected)
+            throw new InvalidOperationException($"Host {name} differs from the documented lane order.");
+        return Invocation([$".scalar (.v128 {LaneVector(left)})", $".scalar (.v128 {LaneVector(right)})"],
+            $".v128 {LaneVector(expected)}");
+    }).ToArray();
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        import CIL.Safety.Execution
+        namespace ExampleProof
+        /-- The documented ZIP lanes of seeded random operands. -/
+        theorem correctness :
+            {{string.Join(" ∧\n    ", claims)}} := by
+          exact ⟨{{string.Join(", ", claims.Select(_ => "by rfl"))}}⟩
+        #print axioms correctness
+        end ExampleProof
+        """);
+    pending.Add(new(selectors[name], proof, output, Profile: "arm64-advsimd"),
+        () => Console.WriteLine($"PASS {name} interleaves the documented lanes under arm64-advsimd"));
+}
+pending.Flush();
+// Zips need AdvSimd, and only the ulong forms of the zips and Vector64 transfers are modelled.
+foreach (var (name, profile, message) in new[]
+{
+    ("ZipLow", "scalar", "Reachable intrinsic lacks AdvSimd"),
+    ("RejectedUInt32Zip", "arm64-advsimd", "Rejected external call"),
+    ("RejectedByteLoad", "arm64-advsimd", "Rejected external call")
+})
+{
+    var rejectedOutput = Path.Combine(root, $"{name}-{profile}");
+    Directory.CreateDirectory(rejectedOutput);
+    File.Delete(Path.Combine(rejectedOutput, "Extracted.lean"));
+    var rejectedLane = Execute(Extract("extract", assembly, "Examples", selectors[name], rejectedOutput, profile));
+    if (rejectedLane.Code == 0 || File.Exists(Path.Combine(rejectedOutput, "Extracted.lean")) ||
+        !rejectedLane.Output.Contains(message, StringComparison.Ordinal))
+        throw new InvalidOperationException($"{name} admitted under {profile}: {rejectedLane.Output}");
+    Console.WriteLine($"PASS {name} rejected under {profile}");
+}
+// Forged evidence must not substitute ZIP2 for the ZIP1 the raw call names.
+RejectHardware("ZipLow", "ZipLow", "::ZipLow(", "zipHigh", "zip");
 BuildLeanTestLibraries("Checking replacement hardware method signatures", "+Tests.Support.IntrinsicMethods");
 rejectedHardware.Check(FixtureLeanPath());
 

@@ -36,13 +36,13 @@ inductive VectorIntrinsic where
   | create32 (width : Nat) | createScalar32 (width : Nat) | createScalar64 (width : Nat)
   | extractMSB64 (width : Nat) | sum64 (width : Nat)
   | eq8 (width : Nat) | extractMSB8 (width : Nat)
-  | createScalarUnsafe64
+  | createScalarUnsafe64 | lower64
   | combine256
   deriving DecidableEq, Repr
 
 /-- ARM AdvSimd intrinsics. -/
 inductive AdvSimdIntrinsic where
-  | extract64 | reverseElement8
+  | extract64 | reverseElement8 | zipLow64 | zipHigh64
   deriving DecidableEq, Repr
 
 /-- SSE2 and SSSE3 intrinsics. -/
@@ -221,6 +221,9 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector (.reinterpret 128), [.v128Low64 low] => some (.v128Low64 low)
   | .vector (.extract64 128), [.v128Low64 low, .i32 index] =>
     if index.toNat == 0 then some (.i64 low) else none
+  -- `GetLower` of 64-bit lanes is the lower lane, which a `Vector64<ulong>` holds as one word.
+  | .vector .lower64, [.v128 value] => some (.i64 (Vector.lane64 value 0))
+  | .vector .lower64, [.v128Low64 low] => some (.i64 low)
   -- Joining two 256-bit vectors.
   | .vector .combine256, [.v256 lower, .v256 upper] => some (.v512 (upper ++ lower))
   -- 128-bit byte alignment and shuffles: ARM AdvSimd and SSE/SSSE3.
@@ -228,6 +231,8 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
     let c ← immediate i
     if c.toNat < 2 then some (.v128 (Vector.advExtract64 a b c.toNat)) else none
   | .advSimd .reverseElement8, [.v128 a] => some (.v128 (Vector.reverseElement8 a))
+  | .advSimd .zipLow64, [.v128 a, .v128 b] => some (.v128 (Vector.zipLow64 a b))
+  | .advSimd .zipHigh64, [.v128 a, .v128 b] => some (.v128 (Vector.zipHigh64 a b))
   | .sse .shiftLeftBytes, [.v128 a, i] =>
     let c ← immediate i
     some (.v128 (Vector.sseShiftLeftBytes a c.toNat))
@@ -332,6 +337,7 @@ def evalUnspecifiedIntrinsic (op : Intrinsic) (args : List Value) : Option Value
   | .vector (.reinterpret 128), [.v128Low64 low] => some (.v128Low64 low)
   | .vector (.extract64 128), [.v128Low64 low, .i32 index] =>
     if index.toNat == 0 then some (.i64 low) else none
+  | .vector .lower64, [.v128Low64 low] => some (.i64 low)
   | .avx2 .shl64Count, [.v256 value, .v128Low64 low] =>
     some (.v256 (Vector.shiftLeftCount64 value low))
   | .avx2 .shr64Count, [.v256 value, .v128Low64 low] =>

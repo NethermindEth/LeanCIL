@@ -621,6 +621,8 @@ def vectorUnsafeInstruction (width : CIL.UnsafeVectorWidth) (elementSize : Nat)
     return (← storeValue memory reference (.v128 bits), rest)
   | .vector256, true, false, .reference reference :: .scalar (.v256 bits) :: rest =>
     return (← storeValue memory reference (.v256 bits), rest)
+  | .vector64, true, false, .reference reference :: .scalar (.i64 bits) :: rest =>
+    return (← storeValue memory reference (.i64 bits), rest)
   | .vector128, true, false, .reference reference ::
       .scalar (.snapshot .vector128 snapshot) :: rest =>
     return (← storeValue memory reference (.snapshot .vector128 snapshot), rest)
@@ -635,6 +637,10 @@ def vectorUnsafeInstruction (width : CIL.UnsafeVectorWidth) (elementSize : Nat)
       .reference reference :: .scalar (.v256 bits) :: rest =>
     let moved ← displaceReference memory reference elementSize (elements.toNat : Int)
     return (← storeValue memory moved (.v256 bits), rest)
+  | .vector64, true, true, .scalar (.i64 elements) ::
+      .reference reference :: .scalar (.i64 bits) :: rest =>
+    let moved ← displaceReference memory reference elementSize (elements.toNat : Int)
+    return (← storeValue memory moved (.i64 bits), rest)
   | .vector128, true, true, .scalar (.i64 elements) :: .reference reference ::
       .scalar (.snapshot .vector128 snapshot) :: rest =>
     let moved ← displaceReference memory reference elementSize (elements.toNat : Int)

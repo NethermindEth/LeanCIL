@@ -22,6 +22,7 @@ internal static class RuntimeModels
     private const string V128Byte = $"{Intrinsics}.Vector128`1<System.Byte>";
     private const string V128UInt64 = $"{Intrinsics}.Vector128`1<System.UInt64>";
     private const string V128UInt32 = $"{Intrinsics}.Vector128`1<System.UInt32>";
+    private const string V64UInt64 = $"{Intrinsics}.Vector64`1<System.UInt64>";
     private const string V256Byte = $"{Intrinsics}.Vector256`1<System.Byte>";
     private const string V256UInt64 = $"{Intrinsics}.Vector256`1<System.UInt64>";
     private const string V256UInt32 = $"{Intrinsics}.Vector256`1<System.UInt32>";
@@ -135,9 +136,9 @@ internal static class RuntimeModels
         "System.SByte" or "System.Int16" or "System.UInt16" or "System.Char" or
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
-        "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2" or "System.ValueTuple`3" or
-        "System.Nullable`1" or WideIntegers.Name;
+        "System.Runtime.Intrinsics.Vector64`1" or "System.Runtime.Intrinsics.Vector128`1" or
+        "System.Runtime.Intrinsics.Vector256`1" or "System.Runtime.Intrinsics.Vector512`1" or
+        "System.ValueTuple`2" or "System.ValueTuple`3" or "System.Nullable`1" or WideIntegers.Name;
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -443,7 +444,24 @@ internal static class RuntimeModels
             }
             signatures.Add($"{result} {owner}::Create<System.Byte>(System.ReadOnlySpan`1<!!0>)");
         }
+        AddVector64Signatures(signatures);
         return signatures;
+    }
+
+    // A Vector64<ulong> is one 64-bit lane, so it is admitted only on the evaluation stack between
+    // these calls, and only at ulong.
+    private static void AddVector64Signatures(HashSet<string> signatures)
+    {
+        var owner = $"{Intrinsics}.Vector64";
+        var open = Vector(64, "!!0");
+        foreach (var suffix in new[] { "", ",System.UIntPtr" })
+        {
+            signatures.Add($"{open} {owner}::LoadUnsafe<System.UInt64>(!!0&{suffix})");
+            signatures.Add($"System.Void {owner}::StoreUnsafe<System.UInt64>({open},!!0&{suffix})");
+        }
+        signatures.Add($"{Vector(128, "!!0")} {owner}::ToVector128Unsafe<System.UInt64>({open})");
+        signatures.Add($"{open} {Intrinsics}.Vector128::GetLower<System.UInt64>({Vector(128, "!!0")})");
+        signatures.Add($"{V128UInt64} {Intrinsics}.Vector128::Create({V64UInt64},{V64UInt64})");
     }
 
     private static bool HardwareModel(string signature, FeatureProfile profile)
@@ -513,6 +531,10 @@ internal static class RuntimeModels
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::ExtractVector128({V128UInt64},{V128UInt64},System.Byte)" =>
                 Require(Feature.AdvSimd),
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::ReverseElement8({V128UInt64})" =>
+                Require(Feature.AdvSimd),
+            $"{V128UInt64} {Intrinsics}.Arm.AdvSimd/Arm64::ZipLow({V128UInt64},{V128UInt64})" =>
+                Require(Feature.AdvSimd),
+            $"{V128UInt64} {Intrinsics}.Arm.AdvSimd/Arm64::ZipHigh({V128UInt64},{V128UInt64})" =>
                 Require(Feature.AdvSimd),
             $"{V128UInt64} {X86}.Sse2::ShiftLeftLogical128BitLane({V128UInt64},System.Byte)" =>
                 Require(Feature.Sse2),

@@ -5,10 +5,11 @@ import CIL.Safety.Execution
 /-!
 # Unspecified vector lanes
 
-The soundness of `Vector128.CreateScalarUnsafe`, whose upper lane the runtime leaves
-unspecified: the model keeps only the low lane (`v128Low64`), and every intrinsic that
-accepts such a value gives the same answer for every possible upper lane. Last, the checked
-interpreter's opaque 128-bit locals, which hold such a value whole rather than as bytes.
+The soundness of `Vector128.CreateScalarUnsafe` and `Vector64.ToVector128Unsafe`, whose upper
+lane the runtime leaves unspecified: the model keeps only the low lane (`v128Low64`), and every
+intrinsic that accepts such a value gives the same answer for every possible upper lane. Last,
+the checked interpreter's opaque 128-bit locals, which hold such a value whole rather than as
+bytes.
 -/
 
 namespace CIL
@@ -42,6 +43,18 @@ theorem scalarUnsafe_extract_all_concretizations (low : W64) (concrete : Vector.
   change Vector.lane64 concrete 0 = low at represents
   change some (Value.i64 (Vector.lane64 concrete 0)) = some (Value.i64 low)
   exact congrArg (fun lane => some (Value.i64 lane)) represents
+
+/-- `GetLower` reads only the lane `ToVector128Unsafe` and `CreateScalarUnsafe` fix, so it
+    returns that lane whatever the upper lane holds. -/
+theorem scalarUnsafe_lower_all_concretizations (low : W64) (concrete : Vector.V128)
+    (represents : Vector128Represents (.v128Low64 low) concrete) :
+    evalIntrinsic (.vector .lower64) [.v128 concrete] = some (.i64 low) := by
+  change Vector.lane64 concrete 0 = low at represents
+  change some (Value.i64 (Vector.lane64 concrete 0)) = some (Value.i64 low)
+  exact congrArg (fun lane => some (Value.i64 lane)) represents
+
+theorem scalarUnsafe_lower_preserves (low : W64) :
+    evalIntrinsic (.vector .lower64) [.v128Low64 low] = some (.i64 low) := rfl
 
 theorem scalarUnsafe_reinterpret_preserves (low : W64) :
     evalIntrinsic (.vector (.reinterpret 128)) [.v128Low64 low] = some (.v128Low64 low) := rfl
@@ -112,6 +125,12 @@ theorem evalUnspecifiedIntrinsic_concretizations {op : Intrinsic} {args concrete
       rcases concrete with _ | ⟨first, _ | ⟨second, _ | ⟨_, _⟩⟩⟩ <;>
         simp only [ConcretizesAll, and_false, and_true] at represents
       obtain ⟨rfl, bits, rfl, lane⟩ := represents
+      change Vector.lane64 bits 0 = _ at lane
+      exact ⟨_, rfl, by simp only [Concretizes, lane]⟩
+    | cases evaluated
+      rcases concrete with _ | ⟨first, _ | ⟨_, _⟩⟩ <;>
+        simp only [ConcretizesAll, and_false, and_true] at represents
+      obtain ⟨bits, rfl, lane⟩ := represents
       change Vector.lane64 bits 0 = _ at lane
       exact ⟨_, rfl, by simp only [Concretizes, lane]⟩
     | cases evaluated
@@ -202,6 +221,8 @@ end CIL.Safety
 #print axioms CIL.scalarUnsafe_shiftRight_all_concretizations
 #print axioms CIL.scalarUnsafe_extract_all_concretizations
 #print axioms CIL.scalarUnsafe_reinterpret_preserves
+#print axioms CIL.scalarUnsafe_lower_all_concretizations
+#print axioms CIL.scalarUnsafe_lower_preserves
 #print axioms CIL.evalUnspecifiedIntrinsic_concretizations
 #print axioms CIL.evalUnspecifiedIntrinsic_sound
 #print axioms CIL.Safety.checkedIntrinsic_unspecified

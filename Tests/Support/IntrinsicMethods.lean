@@ -141,4 +141,10 @@ def shuffle128 := member "X86.Ssse3" name!"Shuffle" vector128Byte [vector128Byte
 theorem shuffle128_model (env : LayoutEnvironment) :
     runtimeModel env .call shuffle128 = some (.intrinsic (.sse .shuffleBytes) 2) := rfl
 
+def zipHigh := member "Arm.AdvSimd/Arm64" name!"ZipHigh" (vectorOf 128 .uint64)
+  [vectorOf 128 .uint64, vectorOf 128 .uint64]
+
+theorem zipHigh_model (env : LayoutEnvironment) :
+    runtimeModel env .call zipHigh = some (.intrinsic (.advSimd .zipHigh64) 2) := rfl
+
 end Tests.IntrinsicMethods

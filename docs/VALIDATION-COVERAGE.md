@@ -122,6 +122,13 @@ model from them:
 For the last four rows, profiles without AdvSimd or AVX-512 VL reject the reachable calls, and
 forged permutations, reversals and transfer offset forms are rejected.
 
+The `Vector64<ulong>` lane moves are checked under arm64-advsimd on unaligned caller bytes: copying
+one word through `ToVector128Unsafe` and `GetLower` preserves every other byte, two loads join with
+the first word lowest, and reading the unspecified upper lane faults. ZIP1 and ZIP2 return their
+documented lanes on seeded operands. The scalar profile rejects the zips, `uint` zips and `byte`
+Vector64 transfers are rejected, and forged evidence substituting ZIP2 for ZIP1 fails.
+`Tests/AdvSimdHardware.cs` compares the same operations with an ARM64 host's instructions.
+
 `Tests/AesHardware.cs` checks the host's own AES instructions against the Lean model on sixteen
 seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 hardware
 workflow. `Tests/Sha3Hardware.cs` likewise checks ARM64 EOR3, BCAX and RAX1 on sixteen seeded
