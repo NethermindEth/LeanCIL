@@ -933,10 +933,10 @@ theorem spanFillInstruction_contract (width : Nat) (clear : Bool) (stack values 
     | split at filled
 #print axioms spanFillInstruction_contract
 
-/-- A byte span search preserves memory and pushes an initialized index. -/
-theorem spanIndexOfAnyExceptInstruction_contract (stack values : List Value)
+/-- A span search preserves memory and pushes an initialized index. -/
+theorem spanIndexOfAnyExceptInstruction_contract (width : Nat) (stack values : List Value)
     (memory result : Memory)
-    (searched : spanIndexOfAnyExceptInstruction stack memory = .ok (result, values)) :
+    (searched : spanIndexOfAnyExceptInstruction width stack memory = .ok (result, values)) :
     InstructionContract memory result stack values := by
   unfold spanIndexOfAnyExceptInstruction at searched
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at searched
@@ -1561,7 +1561,7 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact spanCopyInstruction_contract _ _ _ _ _ _ h
     · exact spanEqualInstruction_contract _ _ _ _ _ h
     · exact spanFillInstruction_contract _ _ _ _ _ _ h
-    · exact spanIndexOfAnyExceptInstruction_contract _ _ _ _ h
+    · exact spanIndexOfAnyExceptInstruction_contract _ _ _ _ _ h
     · exact spanReverseInstruction_contract _ _ _ _ h
     · exact arrayFillInstruction_contract _ _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h

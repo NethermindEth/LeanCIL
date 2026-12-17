@@ -407,22 +407,45 @@ def spanEqualInstruction (width : Nat) (stack : List Value) (memory : Memory) :
   let rightBytes ← checkedAt right.reference count (read memory second count 1)
   return (memory, .scalar (.i32 (if leftBytes == rightBytes then 1 else 0)) :: rest)
 
-/-- The index of the first byte of `bytes` other than `value`, or -1 when every byte equals it,
-    as `MemoryExtensions.IndexOfAnyExcept` returns it. -/
-def indexOfAnyExcept (bytes : List (BitVec 8)) (value : BitVec 8) : CIL.W32 :=
-  match bytes.findIdx? (· != value) with
+/-- The index of the first element other than `value`, or -1 when every element equals it.
+    This is the result of `MemoryExtensions.IndexOfAnyExcept`. -/
+def indexOfAnyExcept [BEq α] (elements : List α) (value : α) : CIL.W32 :=
+  match elements.findIdx? (· != value) with
   | some index => BitVec.ofNat 32 index
   | none => -1
 
-/-- `IndexOfAnyExcept` on a byte span reads every byte of the span with read authority, even past
-    the first mismatch, and compares each with the low byte of the int32 operand. -/
-def spanIndexOfAnyExceptInstruction (stack : List Value) (memory : Memory) :
+/-- The first `count` elements of `width` bytes each that `bytes` holds, in order. -/
+def byteElements (width : Nat) : Nat → List (BitVec 8) → List (List (BitVec 8))
+  | 0, _ => []
+  | count + 1, bytes => bytes.take width :: byteElements width count (bytes.drop width)
+
+/-- The bytes a span element of `width` bytes holds for the integer operand `value`.
+    An element of at most four bytes takes an int32 operand, and one of eight bytes an int64. -/
+def searchElement (width : Nat) (value : CIL.Value) : ExecutionResult (List (BitVec 8)) :=
+  match width, value with
+  | 1, .i32 bits | 2, .i32 bits | 4, .i32 bits => .ok (numberBytes bits.toNat width)
+  | 8, .i64 bits => .ok (numberBytes bits.toNat 8)
+  | _, _ => .error .invalidState
+
+/-- An operand that gives no element bytes is an invalid state, whatever the memory. -/
+theorem searchElement_error {width : Nat} {value : CIL.Value} {fault : ExecutionFault}
+    (failed : searchElement width value = .error fault) : fault = .invalidState := by
+  unfold searchElement at failed
+  split at failed <;> simp_all
+
+#print axioms searchElement_error
+
+/-- `IndexOfAnyExcept` on a span of `width`-byte integers reads every byte with read authority.
+    It reads past the first mismatch too. Each element is compared with the operand's low bytes. -/
+def spanIndexOfAnyExceptInstruction (width : Nat) (stack : List Value) (memory : Memory) :
     ExecutionResult (Memory × List Value) := do
-  let .scalar (.i32 value) :: .bufferSpan view :: rest := stack | .error .invalidState
+  let .scalar value :: .bufferSpan view :: rest := stack | .error .invalidState
   let _ ← checkedAt view.reference 0 (view.validate memory)
-  if view.width != 1 then .error .invalidState else
-  let bytes ← checkedAt view.reference view.length (view.bytes memory)
-  return (memory, .scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest)
+  if view.width != width then .error .invalidState else
+  let element ← searchElement width value
+  let bytes ← checkedAt view.reference (view.length * width) (view.bytes memory)
+  return (memory,
+    .scalar (.i32 (indexOfAnyExcept (byteElements width view.length bytes) element)) :: rest)
 
 /-- `Reverse` on a writable byte span leaves a span of at most one byte untouched.
     A longer span is snapshotted whole and written back in reverse order. -/
@@ -1417,7 +1440,7 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .spanCopy width tryCopy => spanCopyInstruction width tryCopy stack memory
   | .spanEqual width => spanEqualInstruction width stack memory
   | .spanFill width clear => spanFillInstruction width clear stack memory
-  | .spanIndexOfAnyExcept => spanIndexOfAnyExceptInstruction stack memory
+  | .spanIndexOfAnyExcept width => spanIndexOfAnyExceptInstruction width stack memory
   | .spanReverse => spanReverseInstruction stack memory
   | .arrayFill element counted => arrayFillInstruction element counted stack memory
   | .bigMul64 _ | .divRemOut _ => wideArithmeticInstruction operation stack memory

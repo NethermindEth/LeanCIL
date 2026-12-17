@@ -183,7 +183,7 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
-    .spanIndexOfAnyExcept, .spanReverse,
+    .spanIndexOfAnyExcept 1, .spanReverse,
     .arrayFill element false, .bigMul64 false, .divRemOut 32,
     .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
@@ -822,6 +822,27 @@ theorem search_result :
   constructor <;> rfl
 
 #print axioms search_result
+
+cil_decoded_method charSearchBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"IndexOfAnyExcept"
+    (.primitive .int32) [.apply (spanHead false) (.primitive .char), .primitive .char]
+    [.primitive .char])
+
+/-- Every static `char` is 0x0707, so a search for it finds nothing and any other value stops
+    at 0. A floating-point element has no model. -/
+theorem char_search_result :
+    run charSearchBody [.bufferSpan ⟨.address ⟨0, 0⟩, 8, 2, false⟩, .scalar (.i32 0x0707)]
+      staticMemory = .ok [.scalar (.i32 (-1))] ∧
+    run charSearchBody [.bufferSpan ⟨.address ⟨0, 3⟩, 4, 2, false⟩, .scalar (.i32 7)]
+      staticMemory = .ok [.scalar (.i32 0)] ∧
+    runtimeModel {} .call (member (.atom spanMemoryScope "System.MemoryExtensions" .classType)
+      name!"IndexOfAnyExcept" (.primitive .int32)
+      [.apply (spanHead false) (.primitive .double), .primitive .double] [.primitive .double]) =
+      none := by
+  refine ⟨rfl, rfl, ?_⟩
+  decide +kernel
+
+#print axioms char_search_result
 
 cil_decoded_method reverseBody := wrapper FeatureProfile.scalar layouts
   (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"Reverse" .void
