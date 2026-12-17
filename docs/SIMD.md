@@ -50,7 +50,7 @@ the model's semantics and makes no claim about how a JIT implements them.
 | `Vector128.Create`, `Vector256.Create` | One `ulong`, or respectively two/four `ulong` arguments | Broadcast one value, or construct the individual lanes |
 | `Vector128.Create`, `Vector256.Create` | Respectively four/eight `uint` arguments | Construct the 32-bit lanes, first argument lowest |
 | `Vector128.CreateScalar`, `Vector256.CreateScalar` | One `ulong` or one `uint` | Put the value in the low lane and zero the remaining bits |
-| `Vector128.CreateScalarUnsafe` (128-bit only) | One `ulong` | Put the value in the low lane; the upper lane is unspecified, and only `GetElement(0)`, `As*` and the AVX2 shift counts may read the result (see [SOUNDNESS](SOUNDNESS-RUNTIME.md#runtime-assumptions)) |
+| `Vector128.CreateScalarUnsafe` (128-bit only) | One `ulong` | Put the value in the low lane; the upper lane is unspecified, and only `GetElement(0)`, `GetLower`, `As*`, the AVX2 shift counts and the [lanewise operations](#unspecified-upper-lanes) may read the result (see [SOUNDNESS](SOUNDNESS-RUNTIME.md#runtime-assumptions)) |
 | `Vector64.ToVector128Unsafe` | One `Vector64<ulong>` | As `CreateScalarUnsafe`: the low lane is the word and the upper lane is unspecified |
 | `Vector128.GetLower` | One `Vector128<ulong>` | The low lane as a `Vector64<ulong>`; on a `ToVector128Unsafe` or `CreateScalarUnsafe` result it reads only the defined lane |
 | `Vector128.Create` (128-bit only) | Two `Vector64<ulong>` | Construct the two lanes, first operand lowest |
@@ -66,6 +66,10 @@ the model's semantics and makes no claim about how a JIT implements them.
 `CreateScalarUnsafe`, `ToVector128Unsafe`, `GetLower`, `GetElement`, `LoadUnsafe<T>` and
 `StoreUnsafe<T>` retain their `call` instruction. A `Vector64<ulong>` is one 64-bit word on the
 evaluation stack; Vector64 locals, parameters, fields and other element types are not admitted. The runtime model table resolves each method reference to its operation.
+
+### Unspecified upper lanes
+
+The 128-bit `^` on `ulong` lanes and the four [SHA3](#arm64-sha3) instructions accept an operand whose upper lane is unspecified. They compute the low lane from the operands' low lanes and leave the result's upper lane unspecified, so a later read, comparison, store or return of that lane still faults. [UnspecifiedLanes.lean](../CIL/SIMD/UnspecifiedLanes.lean) proves that, for every possible upper lane of every such operand, the instruction's whole-vector result has the same low lane. Other whole-vector operations, including `&`, `|` and `~`, still fault on an unspecified lane.
 
 No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 64/128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
 

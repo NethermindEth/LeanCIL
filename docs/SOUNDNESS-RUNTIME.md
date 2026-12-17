@@ -76,8 +76,10 @@ Portable vector constructors and typed `Vector128` / `Vector256` reference loads
 Their model entries bind the exact external target, open declaration, closed element and operand types. Floating-point equality and unspecified-lane observations are excluded.
 
 `v128Low64 low` represents every vector with that low lane. `checkedIntrinsic` admits only consumers
-proved independent of the upper lane: reinterpretation, lane-zero extraction and the count operands
-of the admitted AVX2 logical shifts. Reinterpretation preserves uncertainty. Other observations,
+proved independent of the upper lane. These include reinterpretation, lane-zero extraction with
+`GetElement(0)` or `GetLower`, the count operands of the admitted AVX2 logical shifts, 128-bit XOR
+and the four ARM64 SHA3 instructions. Reinterpretation, XOR and SHA3 leave the upper lane
+unspecified. Other observations,
 byte stores, bitcasts, returns, constructor arguments and the arguments of a linked call reject
 unspecified bits. A call without a link checks only the operands its runtime model observes, so a
 call modelled as an intrinsic reads its operands as that intrinsic does. Internal
