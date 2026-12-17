@@ -52,6 +52,10 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       | exact .error _
       | exact .ok ⟨rfl, related⟩
       | split
+  | structWithSpans size spans reference =>
+    cases value
+    case scalar scalar => cases scalar <;> exact .error _
+    all_goals exact .error _
   | opaque128 stored =>
     cases value with
     | scalar scalar =>

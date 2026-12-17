@@ -10,7 +10,7 @@ def leaf (identity : String) : RawLayout := {
   fields := [⟨.unsigned8, none⟩] }
 
 /-- The layout shared by the one-byte leaves. -/
-def byteLayout : ComputedLayout := ⟨⟨1, [⟨0, 1, false⟩]⟩, 1⟩
+def byteLayout : ComputedLayout := ⟨⟨1, [⟨0, 1, false⟩]⟩, 1, []⟩
 
 /-- Reordering distinct public leaves remains permitted. -/
 theorem reordered : LayoutProjectionValid [leaf "a", leaf "b"]

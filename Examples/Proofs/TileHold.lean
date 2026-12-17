@@ -39,37 +39,50 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
     ∃ fuel final, invoke Extracted.program fuel hold
         [.array ⟨.address pairs, pairCount, Tiles.Pairs.elementType⟩,
           .array ⟨.address lanes, laneCount, Tiles.Lanes.elementType⟩] memory =
-        .ok (final, [.object (.address ⟨memory.nextIdentity, 0⟩)]) ∧
-      Tiles.Pairs.Holds final ⟨memory.nextIdentity, 0⟩ (.address pairs) ∧
-      Tiles.Lanes.Holds final ⟨memory.nextIdentity, 0⟩ (.address lanes) ∧
+        .ok (final, [.object (.address ⟨memory.enterActivation.nextIdentity, 0⟩)]) ∧
+      Tiles.Pairs.Holds final ⟨memory.enterActivation.nextIdentity, 0⟩ (.address pairs) ∧
+      Tiles.Lanes.Holds final ⟨memory.enterActivation.nextIdentity, 0⟩ (.address lanes) ∧
       MemoryBelow memory.nextIdentity memory final := by
+  let entered := memory.enterActivation
+  let allocatedMemory := objectMemory entered tiles tilesSize
+  have entry := Confined.enterActivation [] memory
+  have ctor := Confined.enterActivation [] allocatedMemory
   have bounded : tilesSize < nativeLimit := by decide
-  have allocated := allocateObject_ok formed tiles budget bounded
-  have created := objectMemory_formObject memory tiles tilesSize
+  have allocated := allocateObject_ok
+    (memory.enterActivation_setup.wellFormed formed) tiles budget bounded
+  have created := objectMemory_formObject entered tiles tilesSize
   have declared := tiles.identity_mem_lineage
-  have constructed : MemoryBelow memory.nextIdentity memory (objectMemory memory tiles tilesSize) :=
+  have constructed : MemoryBelow entered.nextIdentity entered
+      (objectMemory entered tiles tilesSize) :=
     (allocateObject_effect allocated).below
-  have grown : memory.nextIdentity ≤ (objectMemory memory tiles tilesSize).nextIdentity := by
+  have grown : entered.nextIdentity ≤ (objectMemory entered tiles tilesSize).nextIdentity := by
     simp [objectMemory]
   -- `newobj` leaves both fields owned and null, and both arrays whole.
-  have pairsFresh := Tiles.Pairs.fresh_holds_null memory tiles declared bounded (by decide)
-  have lanesFresh := Tiles.Lanes.fresh_holds_null memory tiles declared bounded (by decide)
-  have pairsKept := wholePairs.after_below constructed wholePairs.old grown
-  have lanesKept := wholeLanes.after_below constructed wholeLanes.old grown
+  have pairsFresh := Tiles.Pairs.fresh_holds_null entered tiles declared bounded (by decide)
+  have lanesFresh := Tiles.Lanes.fresh_holds_null entered tiles declared bounded (by decide)
+  have initialBelow := entry.nil_memoryBelow.trans (constructed.weaken entry.grows)
+  have initialGrows := Nat.le_trans entry.grows grown
+  have pairsAllocated := wholePairs.after_below initialBelow wholePairs.old initialGrows
+  have lanesAllocated := wholeLanes.after_below initialBelow wholeLanes.old initialGrows
+  have pairsKept := pairsAllocated.after_confined ctor
+  have lanesKept := lanesAllocated.after_confined ctor
+  have pairsOwned := pairsFresh.1.after_confined ctor (by simp)
+  have initialLanes := lanesFresh.1.after_confined ctor (by simp)
   -- The `Pairs` store is confined to its slot, apart from `Lanes`.
-  obtain ⟨pairsStored, pairsFramed, pairsHeld⟩ := pairsFresh.1.store_whole pairsKept
-  have lanesOwned := lanesFresh.1.after_confined pairsFramed (apart_of_entries rfl)
+  obtain ⟨pairsStored, pairsFramed, pairsHeld⟩ := pairsOwned.store_whole pairsKept
+  have lanesOwned := initialLanes.after_confined pairsFramed (apart_of_entries rfl)
   have lanesWhole := lanesKept.after_confined pairsFramed
   obtain ⟨lanesStored, lanesFramed, lanesHeld⟩ := lanesOwned.store_whole lanesWhole
   have pairsFinal := pairsHeld.after_confined lanesFramed (apart_of_entries rfl)
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨_, ?_, pairsFinal, lanesHeld,
-    constructed.trans ((ReferenceArray.setSlot_below _ (by simp) _).trans
-      (ReferenceArray.setSlot_below _ (by simp) _))⟩
-  -- The steps see the constructed memory spelled out, so every fact about it is too.
-  simp only [tiles, tilesSize] at *
-  cil_checked_steps [wholePairs.valid, wholeLanes.valid, allocated, created, pairsKept.valid,
+    (initialBelow.trans (ctor.nil_memoryBelow.weaken initialGrows)).trans
+      ((ReferenceArray.setSlot_below _ (by simp [entered, Memory.enterActivation]) _).trans
+        (ReferenceArray.setSlot_below _ (by simp [entered, Memory.enterActivation]) _))⟩
+  dsimp only [allocatedMemory, entered, tiles, tilesSize] at *
+  cil_checked_steps [wholePairs.valid, wholeLanes.valid, allocated, created, pairsAllocated.valid,
+    pairsKept.valid,
     lanesWhole.valid, pairsStored, lanesStored]
 
 #print axioms correctness

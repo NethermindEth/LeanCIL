@@ -9,6 +9,7 @@
 #:include ../scripts/Consumer/ConsumerVerification.cs
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/CI/ExportVerificationSuites.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -100,7 +101,7 @@ theorem correctness : CIL.Safety.MethodContract.Holds ImportFixture.addOne Extra
     rw [BitVec.sub_eq_add_neg]
     rfl
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps [subtractMax]
@@ -243,14 +244,7 @@ if (cohort != "core")
         // Rebind every metadata digest so rejection must check the actual DLL's visibility.
         var tampered = first.DeepClone().AsObject();
         tampered["exports"]![0]!["visibility"] = "public";
-        var descriptor = new JsonObject();
-        foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey",
-            "assemblyIdentity", "targetFramework", "interfaceModules", "exports", "dependencies" })
-            descriptor[field] = tampered[field]!.DeepClone();
-        var tamperedDigest = ContentKey(descriptor.ToJsonString());
-        tampered["interfaceDigest"] = tamperedDigest;
-        foreach (var certification in tampered["certifications"]!.AsArray())
-            certification!["interfaceDigest"] = tamperedDigest;
+        BindContractInterface(tampered);
         var rejectedArtifact = Path.Combine(root, "WrongVisibility");
         try
         {
@@ -258,7 +252,7 @@ if (cohort != "core")
             var rejection = Execute([.. cli, "extract", app, "ImportFixture.Application::Entry(ulong)",
                 rejectedArtifact, "--import", sidecar, "--import-implementation", "ImportFixture.Lib=" + library,
                 "--import-sha256", "ImportFixture.Lib=" + implementation,
-                "--import-interface-sha256", "ImportFixture.Lib=" + tamperedDigest]);
+                "--import-interface-sha256", "ImportFixture.Lib=" + tampered["interfaceDigest"]!.GetValue<string>()]);
             if (rejection.Code != 1 || !rejection.Output.Contains("matching visibility", StringComparison.Ordinal) ||
                 File.Exists(Path.Combine(rejectedArtifact, "identity.json")) ||
                 File.Exists(Path.Combine(rejectedArtifact, "verified.json")))
@@ -386,7 +380,8 @@ JsonObject profile = JsonNode.Parse(JsonSerializer.Serialize(new
     name = "scalar", architecture = "x64", nativeWidth = 64, littleEndian = true, advSimd = false, sse2 = true,
     ssse3 = true, sse42 = true, avx = false, avx2 = false, avx512F = false, avx512FVL = false, bmi1 = false,
     sse41 = true, avx512DQ = false, avx512DQVL = false, bmi2 = false, armBase64 = false, vector256Accelerated = false,
-    x86Base64 = true, vector128Accelerated = true, avx512Vbmi = false, aes = false, armAes = false, armSha3 = false
+    x86Base64 = true, vector128Accelerated = true, avx512Vbmi = false, aes = false, armAes = false,
+    armSha3 = false, vector512Accelerated = false
 }))!.AsObject();
 File.WriteAllText(customProfile, profile.ToJsonString());
 RejectExport(RestrictedManifest(library, "ImportFixture.Library::AddOne(ulong)",

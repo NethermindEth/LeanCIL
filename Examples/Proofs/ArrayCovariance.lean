@@ -46,10 +46,12 @@ theorem correctness (memory : Memory) (shapes target : Reference) (length : Nat)
       ReferenceArray.Holds final shapes circleType length index.toNat (.address target) := by
   have storable := ReferenceArray.storableIn_of_lineage (element := circleType) found kind rfl
     rfl (by decide)
-  obtain ⟨located, checked, stored, framed, held⟩ := owned.store live storable
+  have enteredOwned := (owned.frame (Confined.enterActivation [] memory) (by simp)).1
+  have enteredLive := live.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨located, checked, stored, framed, held⟩ := enteredOwned.store enteredLive storable
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨_, ?_, framed, held⟩
+  refine ⟨_, ?_, (Confined.enterActivation _ _).trans framed, held⟩
   cil_checked_steps [located, checked, stored]
 
 #print axioms correctness
@@ -61,7 +63,8 @@ theorem stores_null (memory : Memory) (shapes : Reference) (length : Nat) (index
         [.object (.address shapes), .scalar (.i32 index), .object .null] memory =
         .ok (final, []) ∧
       ReferenceArray.Holds final shapes circleType length index.toNat .null := by
-  obtain ⟨located, checked, stored, -, held⟩ := owned.store_null
+  have enteredOwned := (owned.frame (Confined.enterActivation [] memory) (by simp)).1
+  obtain ⟨located, checked, stored, -, held⟩ := enteredOwned.store_null
   rw [exists_comm]
   simp only [exists_and_right]
   refine ⟨_, ?_, held⟩
@@ -79,9 +82,11 @@ theorem square_mismatch (memory : Memory) (shapes target : Reference) (length : 
     ∃ fuel, invoke Extracted.program fuel put
         [.object (.address shapes), .scalar (.i32 index), .object (.address target)] memory =
       .error ⟨put, 3, .thrown .arrayTypeMismatch⟩ := by
-  have mismatch := ReferenceArray.storableIn_mismatch (element := circleType) found kind rfl
+  have entered : liveAllocation memory.enterActivation target.allocation = .ok allocation := found
+  have mismatch := ReferenceArray.storableIn_mismatch (element := circleType) entered kind rfl
     rfl (by decide)
-  have located := owned.slot_located owned.inside
+  have enteredOwned := (owned.frame (Confined.enterActivation [] memory) (by simp)).1
+  have located := enteredOwned.slot_located enteredOwned.inside
   cil_checked_steps [located, mismatch]
 
 #print axioms square_mismatch
@@ -95,7 +100,7 @@ theorem index_out_of_range (memory : Memory) (shapes : Reference) (length : Nat)
     ∃ fuel, invoke Extracted.program fuel put
         [.object (.address shapes), .scalar (.i32 index), .object shape] memory =
       .error ⟨put, 3, .thrown .indexOutOfRange⟩ := by
-  have past := live.slot_outside outside
+  have past := (live.after_confined (Confined.enterActivation [] memory)).slot_outside outside
   cil_checked_steps [formed, past]
 
 #print axioms index_out_of_range

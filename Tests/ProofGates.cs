@@ -8,12 +8,14 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ContractSidecars.cs
 #:package Mono.Cecil
 
 extern alias IdentityExtractor;
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -99,12 +101,12 @@ string Correctness(string name, string support, string operation, string prefix 
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
     /-- The extracted method meets its contract in arbitrary caller memory. -/
     theorem {{name}}.correctness : {{name}}.contract.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      refine MethodContract.Holds.intro (c := {{name}}.contract) (input := (left, right)) memory
-        [.scalar (.i64 (left {{operation}} right))] ?_ (Confined.refl _ memory) ⟨rfl, rfl⟩
+      refine MethodContract.Holds.intro (c := {{name}}.contract) (input := (left, right)) memory.enterActivation
+        [.scalar (.i64 (left {{operation}} right))] ?_ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
       dsimp only [{{name}}.contract]
       {{tactic}}cil_checked_steps []
       all_goals simp only [BitVec.add_comm]
@@ -144,7 +146,7 @@ File.WriteAllText(Path.Combine(package, "Raw.lean"), """
     /-- The extracted method computes the wrapping sum in arbitrary caller memory. -/
     theorem Raw.correctness (left right : CIL.W64) (memory : Memory) :
         ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 left), .scalar (.i64 right)]
-          memory = .ok (memory, [.scalar (.i64 (left + right))]) := by
+          memory = .ok (memory.enterActivation, [.scalar (.i64 (left + right))]) := by
       cil_checked_steps []
     #print axioms Raw.correctness
 
@@ -164,13 +166,13 @@ File.WriteAllText(Path.Combine(package, "Definitional.lean"), """
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
     /-- Production's statement with the entry index named by `Definitional.entry`. -/
     theorem Definitional.correctness :
         Definitional.contract.Holds Extracted.program Definitional.entry := by
       rintro ⟨left, right⟩ memory -
-      refine MethodContract.Holds.intro (c := Definitional.contract) (input := (left, right)) memory
-        [.scalar (.i64 (left + right))] ?_ (Confined.refl _ memory) ⟨rfl, rfl⟩
+      refine MethodContract.Holds.intro (c := Definitional.contract) (input := (left, right)) memory.enterActivation
+        [.scalar (.i64 (left + right))] ?_ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
       dsimp only [Definitional.contract, Definitional.entry]
       cil_checked_steps []
       all_goals simp only [BitVec.add_comm]
@@ -188,7 +190,7 @@ File.WriteAllText(Path.Combine(directory, "plain.json"), """
       "avx512F": false, "avx512FVL": false, "bmi1": false, "sse41": false, "avx512DQ": false,
       "avx512DQVL": false, "bmi2": false, "armBase64": false, "vector256Accelerated": false,
       "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false,
-      "armSha3": false }
+      "armSha3": false, "vector512Accelerated": false }
     """);
 // A recorded witness gives inputs whose wrong result differs from the wrapping sum.
 var template = Path.Combine(package, "Refutation.lean.in");
@@ -202,7 +204,7 @@ string Witness(string name, string statement, string proof, string operation = "
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
     /-- The witness inputs make the extracted method return other than the contract's result. -/
     theorem {{name}}.refuted : {{statement}} :=
       {{proof}}.of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial
@@ -712,6 +714,87 @@ Expect(Text(rentReturn, "status") == "rejected" && Text(rentReturn, "program") =
 NoRejectedCertificates(variantRows);
 Console.WriteLine("PASS a bound Rent compares its CoreLib rows, certifies a new message and refutes a null return");
 Console.WriteLine("PASS an unchanged Second certifies and an addition in place of its subtraction is refuted");
+
+// A gate names contract imports as `extract` does, relative to the manifest; its caller verifies conditionally.
+var importRoot = Path.Combine(directory, "Imports");
+foreach (var project in new[] { "App", "Lib" })
+{
+    Directory.CreateDirectory(Path.Combine(importRoot, project));
+    foreach (var file in Directory.EnumerateFiles(At("Tests/ContractImports/" + project)))
+        File.Copy(file, Path.Combine(importRoot, project, Path.GetFileName(file)));
+}
+Run(["dotnet", "build", Path.Combine(importRoot, "App", "App.csproj"), "-c", "Release"]);
+var importLibrary = Path.Combine(importRoot, "Lib", "bin", "ImportFixture.Lib.dll");
+var importSidecar = Path.Combine(importRoot, "ImportFixture.Lib.leancil.contracts");
+const string GateInterface = "GateImportContract";
+var gateInterfaceSource = File.ReadAllText(At("Tests/ContractImports/ImportFixture.lean"));
+string importClosure;
+using (var interfaceVerification = new Program())
+    importClosure = interfaceVerification.ContractClosureDigest(Path.Combine(importRoot, "interface-probe"),
+        GateInterface, gateInterfaceSource, "ImportFixture.addOne");
+var importContract = ImportFixtureContract(importLibrary, GateInterface, gateInterfaceSource, importClosure);
+File.WriteAllText(importSidecar, importContract.ToJsonString());
+File.Copy(At("Tests/ContractImports/Caller.lean"), Path.Combine(package, "ImportCaller.lean"));
+var importManifest = Path.Combine(directory, "imports.json");
+var importResults = Path.Combine(directory, "imports-results.json");
+// The adjacent gate names a copy of the sidecar beside the library and resolves the library from it implicitly.
+void ImportManifest(string implementationSha256, bool adjacentGate = false)
+{
+    var pins = new
+    {
+        importSha256 = new Dictionary<string, string> { ["ImportFixture.Lib"] = implementationSha256 },
+        importInterfaceSha256 = new Dictionary<string, string>
+        {
+            ["ImportFixture.Lib"] = importContract["interfaceDigest"]!.GetValue<string>()
+        }
+    };
+    object Gate(string name, string sidecar, Dictionary<string, string>? implementations) => new
+    {
+        name, assembly = "Imports/App/bin/ImportFixture.App.dll",
+        method = "ImportFixture.Application::Entry(ulong)", profiles = scalar, proof = "ImportCaller.lean",
+        theorem = "ExampleProof.correctness", imports = new[] { sidecar },
+        importImplementations = implementations, pins.importSha256, pins.importInterfaceSha256
+    };
+    object[] gates = [Gate("import-caller", "Imports/ImportFixture.Lib.leancil.contracts",
+        new() { ["ImportFixture.Lib"] = "Imports/Lib/bin/ImportFixture.Lib.dll" })];
+    if (adjacentGate)
+        gates = [.. gates, Gate("import-adjacent", "Imports/Lib/bin/ImportFixture.Lib.leancil.contracts", null)];
+    File.WriteAllText(importManifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "ImportOutputs", gates
+    }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
+}
+ImportManifest(Sha(importLibrary));
+var importRun = Execute([.. cli, "gates", importManifest, "--results", importResults]);
+Expect(importRun.Code == 0, "A gate with contract imports failed:\n" + importRun.Output);
+var importRow = Row(JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().ToArray(), "production", gate: "import-caller");
+var importReport = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(importRow, "output")!, "verified.json")))
+    .RootElement;
+Expect(Text(importRow, "status") == "verified" &&
+    importReport.GetProperty("imports")[0].GetProperty("acceptedVia").GetString() == "published-certification",
+    "A gate's caller did not verify conditionally on its imported contract", importRow);
+var importPlan = Execute([.. cli, "gates", importManifest, "--plan", "1", "--changed", importSidecar,
+    "--format", "json"]);
+Expect(importPlan.Code == 0 && JsonDocument.Parse(importPlan.Stdout).RootElement.GetProperty("selected")
+        .EnumerateArray().Select(id => id.GetString()).SequenceEqual(["import-caller/scalar/production"]),
+    "A changed sidecar did not select the gate that imports it:\n" + importPlan.Output);
+File.Copy(importSidecar, Path.Combine(importRoot, "Lib", "bin", Path.GetFileName(importSidecar)));
+ImportManifest(Sha(importLibrary), adjacentGate: true);
+var libraryPlan = Execute([.. cli, "gates", importManifest, "--plan", "1", "--changed", importLibrary,
+    "--format", "json"]);
+Expect(libraryPlan.Code == 0 && JsonDocument.Parse(libraryPlan.Stdout).RootElement.GetProperty("selected")
+        .EnumerateArray().Select(id => id.GetString())
+        .SequenceEqual(["import-caller/scalar/production", "import-adjacent/scalar/production"]),
+    "A changed library did not select a gate that resolves it beside its sidecar:\n" + libraryPlan.Output);
+ImportManifest(new string('0', 64));
+var mispinned = Execute([.. cli, "gates", importManifest, "--results", importResults]);
+var mispinnedRow = Row(JsonDocument.Parse(File.ReadAllText(importResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().ToArray(), "production", gate: "import-caller");
+Expect(mispinned.Code != 0 && Text(mispinnedRow, "stage") == "extraction" &&
+    Text(mispinnedRow, "error")!.Contains("Import implementation SHA-256 mismatch", StringComparison.Ordinal),
+    "A gate's independent implementation pin did not reach extraction", mispinnedRow);
+Console.WriteLine("PASS a gate's contract imports reach extraction, select it when changed and verify its caller");
 
 // Reduced fixtures with shifted callee tokens, sequential vs explicit layout with identical computed
 // offsets, stripped interfaces, changed method impl flags and different assembly version/name must

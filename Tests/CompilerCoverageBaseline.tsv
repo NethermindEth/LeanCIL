@@ -811,6 +811,7 @@ Examples:System.UInt32 Examples.Capabilities::ArmFlags()	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.Capabilities::Flags()	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.Capabilities::Sha3Flags()	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.Capabilities::VbmiFlags()	A	A	A	A	A	A	A	A
+Examples:System.UInt32 Examples.Capabilities::VectorWidths()	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.CheckedArithmetic::Add(System.UInt32,System.UInt32)	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.CheckedConversions::Narrow(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.UInt32 Examples.Division::Quotient(System.UInt32,System.UInt32)	A	A	A	A	A	A	A	A

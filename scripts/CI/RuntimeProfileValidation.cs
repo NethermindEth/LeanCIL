@@ -24,6 +24,9 @@ internal static class RuntimeProfileValidation
             foreach (var observation in observations)
             {
                 var profile = observation!["observed"]!.DeepClone().AsObject();
+                // A missing measurement would deserialize as false even on a Vector512-capable host.
+                if (profile["vector512Accelerated"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException($"vector512Accelerated must be a Boolean: {file}");
                 // Feature getters read each nested class as its base; a split observation refutes that model.
                 foreach (var (nested, baseFlag, getter, baseGetter) in NestedGetters)
                 {
