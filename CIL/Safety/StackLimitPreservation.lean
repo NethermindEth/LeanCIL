@@ -135,6 +135,7 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
     result.stackLimit = m.stackLimit := by
   cases effect with
   | arrayAllocation effect => exact effect.stackLimit
+  | arrayCopy effect copied => exact copied.stackLimit.trans effect.stackLimit
   | pool effect => exact effect.stackLimit
   | objectAllocation effect => exact effect.stackLimit
   | stackAllocation effect => exact effect.stackLimit

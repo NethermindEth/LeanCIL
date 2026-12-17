@@ -531,6 +531,57 @@ theorem Memory.Equivalent.probed {left right : Memory} (same : left.Equivalent r
 
 #print axioms Memory.Equivalent.probed
 
+/-- An empty array result has the same view on equivalent memories. -/
+theorem Memory.Equivalent.emptyArray {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) :
+    ResultEquivalent MemoryLastEquivalent (emptyArray m element) (emptyArray n element) :=
+  same.allocateArray element 0
+
+#print axioms Memory.Equivalent.emptyArray
+
+/-- `ToArray` reads the same bytes from equivalent memories and copies them alike. -/
+theorem Memory.Equivalent.spanToArray {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) (view : SpanView) :
+    ResultEquivalent MemoryLastEquivalent (spanToArray m element view)
+      (spanToArray n element view) := by
+  have bytes : view.bytes m = view.bytes n := by
+    unfold SpanView.bytes
+    split <;> simp only [same.read]
+  unfold CIL.Safety.spanToArray
+  rw [same.spanValidate, bytes]
+  apply ResultEquivalent.bind_same
+  intro _
+  split
+  · exact .error _
+  apply ResultEquivalent.bind_same
+  intro copied
+  apply ResultEquivalent.bind (same.allocateArray element view.length)
+  rintro ⟨array, allocated⟩ ⟨_, otherAllocated⟩ ⟨rfl, memories⟩
+  dsimp only
+  split
+  · exact .ok ⟨rfl, memories⟩
+  split
+  · exact .error _
+  · apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
+    intro result otherResult related
+    exact .ok ⟨rfl, related⟩
+
+#print axioms Memory.Equivalent.spanToArray
+
+/-- The stack effect of `ToArray` keeps the same values over equivalent memories. -/
+theorem Memory.Equivalent.spanToArrayInstruction {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanToArrayInstruction element stack m)
+      (spanToArrayInstruction element stack n) := by
+  unfold CIL.Safety.spanToArrayInstruction
+  split
+  · apply ResultEquivalent.bind (same.spanToArray element _)
+    rintro ⟨array, memory⟩ ⟨_, otherMemory⟩ ⟨rfl, memories⟩
+    exact .ok ⟨memories, rfl⟩
+  · exact .error _
+
+#print axioms Memory.Equivalent.spanToArrayInstruction
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -545,6 +596,12 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     same.referenceSubtract, same.formValue, same.viewOperands, same.spanFieldOperands]
   all_goals repeat' first
     | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.emptyArray _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨rfl, memories⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.spanToArrayInstruction _ _)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
        exact .ok (.next memories _ _ _))
     | exact .error _

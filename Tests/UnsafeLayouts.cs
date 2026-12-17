@@ -177,5 +177,6 @@ RunFixturesConcurrently(
     ("Tests/SpanConstructors.cs", "Span constructor checks"),
     ("Tests/AggregateSpanFill.cs", "Aggregate fill checks"),
     ("Tests/AggregateArrays.cs", "Aggregate array checks"),
+    ("Tests/ArrayResults.cs", "Array result checks"),
     ("Tests/SpanReferences.cs", "Span reference checks")
 ]);

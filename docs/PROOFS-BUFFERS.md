@@ -8,6 +8,10 @@ when a fact about caller memory must hold in a later memory.
 For a rented array, use `PoolBalanced` to express cleanup across the call and `returnArray_releases` to prove that Return revokes access through its aliases.
 See [array pool ownership and cleanup](ARRAYPOOL.md#ownership-and-cleanup).
 
+`Array.Empty<T>()` steps by `modelStep_emptyArray`, and `ToArray` by `modelStep_spanToArray` (and `modelStep_spanToArray_home` through a span home).
+`emptyArray_view` and `spanToArray_view` give the returned array's fresh identity, length and element type.
+For a nonempty span whose bytes `view.bytes memory` returns, `spanToArray_bytes` reads the same bytes back from the returned array.
+
 ## Describe span contents
 
 `CIL.Safety.SpanContents` defines the predicates for what a span holds. `SpanContents memory view
