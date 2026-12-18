@@ -987,10 +987,10 @@ methods and methods of generic types are rejected.
 - An extraction with recorded static-value assumptions cannot be exported. This restriction does
   not weaken the extractor's admission or profile rules.
 
-### Assumed contracts of native-backed methods
+### Assumed contracts of native-backed or managed methods
 
-An export whose method's body reaches a P/Invoke can publish its contract without an
-implementation proof when the manifest states the assumption it rests on. Such an export gives
+An export whose method's body reaches a P/Invoke, or whose managed body LeanCIL admits, can publish
+its contract without an implementation proof when the manifest states the assumption it rests on. Such an export gives
 `assumption` and `profiles`, and no `artifact`, `theorem`, `program` or `referenceProfile`:
 
 ```json
@@ -1003,10 +1003,14 @@ implementation proof when the manifest states the assumption it rests on. Such a
 ```
 
 - `profiles` lists distinct built-in profiles; each gets an assumed certification.
-- The method must be exportable as above, and it, or a method of its own module that its body
-  calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
-  `[LibraryImport]` method calls. None of the body's IL is validated, so the assumption must cover
-  everything the method does, its managed code included.
+- The method must be exportable as above, and either it, or a method of its own module that its
+  body calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
+  a `[LibraryImport]` method calls, or its body must pass the admission `leancil extract` applies
+  under each profile, with no imports or initialization assumptions, so it reads no mutable static
+  state. Constant data it reads belongs to the pinned implementation. The assumption then replaces
+  only the proof, as for a hash function whose specification a proof elsewhere covers. Taking a
+  P/Invoke's address is not a call. None of a P/Invoke-reaching body's IL is validated, so its
+  assumption must cover everything the method does, its managed code included.
 - The contract's interface is checked as for a proved export: the published module must match its
   `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
   digest is computed from it.
@@ -1085,6 +1089,10 @@ supplied to the consumer, and the full-verification locator is not fetched.
 [`leancil resolve-imports`](CONTRACT-INTERFACES.md#resolving-imports-from-sdk-assets) locates
 the sidecars and implementations in SDK output; the pins, caller audit, kernel replay and
 deployment obligations are required as without it.
+
+An imported method takes primitive integers, byrefs to them or to library structs, and
+`Span<T>` or `ReadOnlySpan<T>` of a primitive integer `T`; the caller passes a span as one
+`.bufferSpan` value, the argument shape the contract's `args` must give it.
 
 The interface stage rejects undeclared dependencies and forbidden declarations and checks each
 canonical exported-constant [closure](CONTRACT-INTERFACES.md#sidecar-schema-1), so a
