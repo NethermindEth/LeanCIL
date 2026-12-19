@@ -1407,6 +1407,28 @@ local macro "home_step_proof" : tactic => `(tactic| (
   home_step_proof
 #print axioms step_memory_spanLength_home_eq
 
+/-- `ToArray` through a home steps on the view its slot holds; any other slot faults. -/
+@[cil_step high] theorem modelStep_spanToArray_home (element : CIL.ArrayElement) (slot : Nat)
+    (rest : List Value) :
+    modelStep (some (.spanToArray element)) body pc frame (.spanHome slot :: rest) memory =
+      match spanView frame memory (.spanHome slot) with
+      | .ok (.bufferSpan view) =>
+        modelStep (some (.spanToArray element)) body pc frame (.bufferSpan view :: rest) memory
+      | .ok _ => .error .invalidState
+      | .error fault => .error fault := by
+  cases viewed : spanView frame memory (.spanHome slot) with
+  | error fault =>
+    simp only [modelStep, observedCall, runModel, CIL.RuntimeModel.observerCount, viewOperands,
+      viewed, unspecifiedOperands, List.take, List.any, Value.hasUnspecified, Bool.or_false,
+      Bool.false_eq_true, ite_false, Bind.bind, Except.bind]
+  | ok result =>
+    obtain ⟨view, rfl⟩ := spanView_home_view viewed
+    simp only [modelStep, observedCall, runModel, spanToArrayInstruction,
+      CIL.RuntimeModel.observerCount, viewOperands, viewed, unspecifiedOperands, List.take,
+      List.any, Value.hasUnspecified, Bool.or_false, Bool.false_eq_true, ite_false, Bind.bind,
+      Except.bind]
+    try simp only [spanView, Pure.pure, Except.pure]
+#print axioms modelStep_spanToArray_home
 /-- `GetReference` through a home steps on the view its slot holds; any other slot faults. -/
 @[cil_step high] theorem step_memory_spanReference_home_eq (slot : Nat) (rest : List Value) :
     modelStep (some (.memory .spanReference)) body pc frame (.spanHome slot :: rest) memory =

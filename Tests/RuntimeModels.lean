@@ -833,6 +833,36 @@ theorem fillArray_result : run fillArrayBody [.object .null, .scalar (.i32 7)] =
 
 #print axioms fillArray_result
 
+cil_decoded_method emptyArrayBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom runtimeScope "System.Array" .classType) name!"Empty" (.array byte) [] [byte])
+
+/-- `ToArray` of a span of `element`, an instance method of no parameters. -/
+private def toArray (writable : Bool) (element : TypeExpr) : MethodRef :=
+  { owner := .apply (spanHead writable) element, name := name!"ToArray", hasThis := true,
+    genericArity := 0, returnType := .array element, parameters := [] }
+
+cil_decoded_method toArrayBody := wrapper FeatureProfile.scalar layouts (toArray false byte)
+
+/-- The length and element type of the one array a run returns. -/
+private def arrayShape {ε : Type} (result : Except ε (List Safety.Value)) :
+    Option (Nat × CIL.ArrayElement) :=
+  match result with
+  | .ok [.array view] => some (view.length, view.elementType)
+  | _ => none
+
+/-- `Array.Empty<byte>()` returns an empty byte array, and `ToArray` one of the span's length.
+    Neither call has a model for a `double` element. -/
+theorem arrayResult_shapes :
+    arrayShape (run emptyArrayBody [] staticMemory) = some (0, .unsigned8) ∧
+    arrayShape (run toArrayBody [.bufferSpan ⟨.address ⟨0, 0⟩, 4, 1, false⟩] staticMemory) =
+      some (4, .unsigned8) ∧
+    runtimeModel {} .call (member (.atom runtimeScope "System.Array" .classType) name!"Empty"
+      (.array (.primitive .double)) [] [.primitive .double]) = none ∧
+    runtimeModel {} .call (toArray false (.primitive .double)) = none := by
+  refine ⟨rfl, rfl, ?_, ?_⟩ <;> decide +kernel
+
+#print axioms arrayResult_shapes
+
 cil_decoded_method staticSpanBody := wrapper FeatureProfile.scalar layouts
   (member helpers name!"CreateSpan" (span false) [.atom runtimeScope "System.RuntimeFieldHandle"
       .valueType]

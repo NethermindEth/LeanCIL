@@ -485,6 +485,13 @@ integers, Boolean, character and integer-backed enums. A null array throws
 array, throws `ArgumentOutOfRangeException`. Empty ranges, including at the array end, need no
 write authority. Reference-bearing, aggregate and vector elements are not supported.
 
+`Array.Empty<T>()` returns an empty array of a primitive integer, Boolean or character element.
+The runtime returns one shared array per element type. The model returns a fresh empty array each time, whose identity no admitted operation can tell apart.
+`Span<T>.ToArray()` and `ReadOnlySpan<T>.ToArray()` return a fresh array of the span's length that holds a copy of its elements, for the same element types.
+The model reads every byte of the span, so each must be readable and initialized. It needs no write authority over the span.
+An empty or null span gives an empty array. A length above the array ceiling raises `OutOfMemoryException`, as `newarr` does.
+Enum, floating-point, aggregate, vector and reference elements are unsupported for both calls.
+
 The decoder retains span and array bulk calls. The runtime model uses the closed element type
 when executing the call. `Span<T>.Clear` initializes the whole view, including aggregate and
 vector elements. `Fill` repeats a captured primitive, enum, aggregate or integer-vector value.
