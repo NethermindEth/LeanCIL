@@ -72,6 +72,11 @@ foreach (var method in methods)
     // A negative value keeps only its low byte, which no zero byte equals.
     if (element == MetadataType.SByte) cases = [.. cases, (1, 8, -1)];
     var claims = new List<string>();
+    if (element == MetadataType.SByte)
+    {
+        const string allMinusOne = "{ memory with cells := fun _ _ => ⟨255, true⟩ }";
+        claims.Add($"{Run(1, 8, -1, allMinusOne)}.map Prod.snd = .ok [.scalar (.i32 (-1))]");
+    }
     foreach (var (start, length, value) in cases)
     {
         var result = prefix ? (runtimeMethod.CreateDelegate<Prefix>()(bytes.AsSpan(start, length)) ? 1 : 0)
