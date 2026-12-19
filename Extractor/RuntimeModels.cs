@@ -22,6 +22,7 @@ internal static class RuntimeModels
     private const string V128Byte = $"{Intrinsics}.Vector128`1<System.Byte>";
     private const string V128UInt64 = $"{Intrinsics}.Vector128`1<System.UInt64>";
     private const string V128UInt32 = $"{Intrinsics}.Vector128`1<System.UInt32>";
+    private const string V64UInt64 = $"{Intrinsics}.Vector64`1<System.UInt64>";
     private const string V256Byte = $"{Intrinsics}.Vector256`1<System.Byte>";
     private const string V256UInt64 = $"{Intrinsics}.Vector256`1<System.UInt64>";
     private const string V256UInt32 = $"{Intrinsics}.Vector256`1<System.UInt32>";
@@ -46,6 +47,26 @@ internal static class RuntimeModels
         PrimitiveType.OfElementType(type.MetadataType) is { } primitive && primitive.Name == type.Name &&
         PinnedAssemblies.Active is { } pins &&
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
+
+    /// <summary>
+    /// The instance fields of the CoreLib generic struct that <paramref name="instance"/> closes, after checking the
+    /// resolved definition's name, CoreLib identity, layout kind, arity and missing packing and size.
+    /// </summary>
+    internal static FieldDefinition[] CoreLibraryStructFields(GenericInstanceType instance, string fullName,
+        int arity, bool sequential)
+    {
+        var definition = instance.ElementType.Resolve() ??
+            throw new InvalidDataException($"Unresolved aggregate: {instance.FullName}");
+        if (!instance.IsValueType || !instance.ElementType.IsValueType || !definition.IsValueType ||
+            (sequential ? !definition.IsSequentialLayout : !definition.IsAutoLayout) ||
+            definition.FullName != fullName || PinnedAssemblies.Active is not { } pins ||
+            AssemblyName.OfScope(definition, pins.IdentityMetadata(definition.Module)) !=
+                PlatformAssemblies.CoreLibrary ||
+            definition.BaseType is not { FullName: "System.ValueType" } ||
+            definition.GenericParameters.Count != arity || definition.PackingSize > 0 || definition.ClassSize > 0)
+            throw new InvalidDataException($"Unsupported aggregate layout: {instance.FullName}");
+        return [.. definition.Fields.Where(field => !field.IsStatic)];
+    }
 
     static MetadataImage IdentityImage(TypeReference type) =>
         (PinnedAssemblies.Active ?? throw new InvalidDataException("Type identity without a pinned module image"))
@@ -115,8 +136,9 @@ internal static class RuntimeModels
         "System.SByte" or "System.Int16" or "System.UInt16" or "System.Char" or
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
         "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
-        "System.Runtime.Intrinsics.Vector128`1" or "System.Runtime.Intrinsics.Vector256`1" or
-        "System.Runtime.Intrinsics.Vector512`1" or "System.ValueTuple`2";
+        "System.Runtime.Intrinsics.Vector64`1" or "System.Runtime.Intrinsics.Vector128`1" or
+        "System.Runtime.Intrinsics.Vector256`1" or "System.Runtime.Intrinsics.Vector512`1" or
+        "System.ValueTuple`2" or "System.ValueTuple`3" or "System.Nullable`1" or WideIntegers.Name;
 
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
@@ -146,11 +168,48 @@ internal static class RuntimeModels
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
+    /// <summary>A modelled <c>newobj</c>: a span, nullable integer or value tuple constructor.</summary>
+    internal static bool NewobjModel(MethodReference reference, string architecture) =>
+        Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture) ||
+        ValueTuples.Constructor(reference, architecture);
+
+    /// <summary>
+    /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers
+    /// with the next outcome the caller supplies.
+    /// </summary>
+    internal static bool StackProbe(MethodReference reference) =>
+        reference is { Name: "TryEnsureSufficientExecutionStack", HasThis: false, ExplicitThis: false,
+            HasGenericParameters: false, Parameters.Count: 0 } &&
+        reference is not GenericInstanceMethod && reference.CallingConvention == MethodCallingConvention.Default &&
+        reference.ReturnType.MetadataType == MetadataType.Boolean &&
+        reference.DeclaringType is { FullName: "System.Runtime.CompilerServices.RuntimeHelpers" } owner &&
+        ExactScope(owner, PlatformAssemblies.SystemRuntime);
+
+    /// <summary>
+    /// <c>CompareTo(T)</c> on a primitive integer <c>T</c>, called on a reference to the receiver.
+    /// <c>CompareTo(object)</c> and the native integers are not modelled.
+    /// </summary>
+    internal static bool PrimitiveCompare(MethodReference reference, string architecture)
+    {
+        if (reference is not { Name: "CompareTo", HasThis: true, ExplicitThis: false, Parameters.Count: 1 } ||
+            reference is GenericInstanceMethod ||
+            reference.CallingConvention != MethodCallingConvention.Default ||
+            !ExactScope(reference.DeclaringType, PlatformAssemblies.SystemRuntime)) return false;
+        var owner = reference.DeclaringType.FullName;
+        if (!Array.Exists(MathIntegers, integer => integer.Type == owner && integer.Type is not
+                ("System.IntPtr" or "System.UIntPtr")) ||
+            reference.ReturnType.FullName != "System.Int32" ||
+            reference.Parameters[0].ParameterType.FullName != owner) return false;
+        ValidateSignature(reference, architecture);
+        return true;
+    }
+
     /// <summary>
     /// A modelled call keeps its method operand. The model checks the bound signature and the selected profile.
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
+        if (Nullables.Member(reference, false, profile.Architecture)) return true;
         if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
         {
             return true;
@@ -159,6 +218,7 @@ internal static class RuntimeModels
         if (FeatureProfile.Getter(reference) is not null) return true;
         if (ReferenceQueries.Constant(reference, profile.Architecture) is not null) return true;
         if (ArgumentGuards.CallModel(reference, profile.Architecture)) return true;
+        if (PrimitiveCompare(reference, profile.Architecture)) return true;
         if (Spans.ArrayExtension(reference, profile.Architecture)) return true;
         if (Spans.SequenceEqual(reference, profile.Architecture)) return true;
         if (Spans.Search(reference, profile.Architecture)) return true;
@@ -170,6 +230,7 @@ internal static class RuntimeModels
         if (MarshalModels.CallModel(reference, profile.Architecture)) return true;
         if (BinaryModels.CallModel(reference, profile.Architecture)) return true;
         if (ObjectConstructor(reference)) return true;
+        if (StackProbe(reference)) return true;
         if (VectorModel(reference, profile))
         {
             ValidateSignature(reference, profile.Architecture);
@@ -179,6 +240,7 @@ internal static class RuntimeModels
         }
         if (TruncatingConversions.Admits(reference, profile)) return true;
         if (BitModels.Admits(reference, profile)) return true;
+        if (WideIntegers.Admits(reference, profile)) return true;
         if (UnsafeModels.CallModel(reference, profile.Architecture)) return true;
         if (reference.HasThis || reference.ExplicitThis || reference.HasGenericParameters ||
             reference is GenericInstanceMethod ||
@@ -382,7 +444,24 @@ internal static class RuntimeModels
             }
             signatures.Add($"{result} {owner}::Create<System.Byte>(System.ReadOnlySpan`1<!!0>)");
         }
+        AddVector64Signatures(signatures);
         return signatures;
+    }
+
+    // A Vector64<ulong> is one 64-bit lane, so it is admitted only on the evaluation stack between
+    // these calls, and only at ulong.
+    private static void AddVector64Signatures(HashSet<string> signatures)
+    {
+        var owner = $"{Intrinsics}.Vector64";
+        var open = Vector(64, "!!0");
+        foreach (var suffix in new[] { "", ",System.UIntPtr" })
+        {
+            signatures.Add($"{open} {owner}::LoadUnsafe<System.UInt64>(!!0&{suffix})");
+            signatures.Add($"System.Void {owner}::StoreUnsafe<System.UInt64>({open},!!0&{suffix})");
+        }
+        signatures.Add($"{Vector(128, "!!0")} {owner}::ToVector128Unsafe<System.UInt64>({open})");
+        signatures.Add($"{open} {Intrinsics}.Vector128::GetLower<System.UInt64>({Vector(128, "!!0")})");
+        signatures.Add($"{V128UInt64} {Intrinsics}.Vector128::Create({V64UInt64},{V64UInt64})");
     }
 
     private static bool HardwareModel(string signature, FeatureProfile profile)
@@ -453,6 +532,10 @@ internal static class RuntimeModels
                 Require(Feature.AdvSimd),
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::ReverseElement8({V128UInt64})" =>
                 Require(Feature.AdvSimd),
+            $"{V128UInt64} {Intrinsics}.Arm.AdvSimd/Arm64::ZipLow({V128UInt64},{V128UInt64})" =>
+                Require(Feature.AdvSimd),
+            $"{V128UInt64} {Intrinsics}.Arm.AdvSimd/Arm64::ZipHigh({V128UInt64},{V128UInt64})" =>
+                Require(Feature.AdvSimd),
             $"{V128UInt64} {X86}.Sse2::ShiftLeftLogical128BitLane({V128UInt64},System.Byte)" =>
                 Require(Feature.Sse2),
             $"{V128UInt64} {X86}.Sse2::Multiply({V128UInt32},{V128UInt32})" =>
@@ -468,6 +551,14 @@ internal static class RuntimeModels
                 Require(Feature.ArmAes),
             $"{V128Byte} {Intrinsics}.Arm.Aes::MixColumns({V128Byte})" =>
                 Require(Feature.ArmAes),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::Xor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseClearXor({V128UInt64},{V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::BitwiseRotateLeftBy1AndXor({V128UInt64},{V128UInt64})" =>
+                Require(Feature.ArmSha3),
+            $"{V128UInt64} {Intrinsics}.Arm.Sha3::XorRotateRight({V128UInt64},{V128UInt64},System.Byte)" =>
+                Require(Feature.ArmSha3),
             $"{V256UInt64} {Avx2}::Permute4x64({V256UInt64},System.Byte)" =>
                 Require(Feature.Avx2),
             $"{V256UInt32} {Avx2}::Blend({V256UInt32},{V256UInt32},System.Byte)" =>

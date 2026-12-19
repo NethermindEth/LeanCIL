@@ -28,6 +28,7 @@ internal static class ParameterEvidence
             return $".aggregateSpan {layouts.Index(span.GenericArguments[0])} {LeanText.Bool(Spans.Writable(type))}";
         if (Spans.Width(type, layouts.Metadata.Architecture) is { } width)
             return $".span {width} {LeanText.Bool(Spans.Writable(type))}";
+        if (WideIntegers.Is(type)) return ".vector128";
         if (type is GenericInstanceType vector && !MetadataValidation.IsAggregate(type, module))
             return vector.ElementType.FullName switch
             {

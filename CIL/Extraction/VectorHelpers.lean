@@ -1,7 +1,8 @@
 import CIL.Extraction.ModelTable
 import CIL.Extraction.TransferKinds
 
-/-! Runtime models for portable vector construction, lane counts, equality and typed transfers. -/
+/-! Runtime models for portable vector construction, lane counts, equality and typed transfers.
+`Vector64` transfers are admitted at `ulong` only, where the vector is one 64-bit word. -/
 
 namespace CIL.Extraction
 
@@ -9,6 +10,7 @@ namespace CIL.Extraction
 private inductive VectorMember where
   | create (width bits count : Nat)
   | combine
+  | halves
   | span (width : Nat)
   | equal (width : Nat)
   | laneCount (width : Nat)
@@ -47,6 +49,9 @@ private def VectorMember.signature (member : VectorMember) (element : VectorOper
   | .combine =>
     let word := primitiveOperand .uint64
     (vectorOperand 512 word, List.replicate 2 (vectorOperand 256 word))
+  | .halves =>
+    let word := primitiveOperand .uint64
+    (vectorOperand 128 word, List.replicate 2 (vectorOperand 64 word))
   | .span width =>
     (vectorOperand width element, [(.apply (.constructor runtimeScope "System.ReadOnlySpan`1")
       element.1, s!"System.ReadOnlySpan`1<{element.2}>")])
@@ -84,6 +89,8 @@ private def VectorMember.model (reader : CallLayouts) (method : MethodRef) :
   | .create width bits count =>
     some (.intrinsic (.vector (if bits == 32 then .create32 width else .create64 width)) count)
   | .combine => some (.intrinsic (.vector .combine256) 2)
+  -- A `Vector64<ulong>` is one `i64`, so joining two is creation from two lanes.
+  | .halves => some (.intrinsic (.vector (.create64 128)) 2)
   | .span _ => (transferKind? reader method.returnType).map fun kind =>
       .memory (.marshalRead kind false)
   | .equal width => some (.intrinsic (.vector (.equalsAll width)) 2)
@@ -99,9 +106,10 @@ private def VectorMember.element (member : VectorMember) (method : MethodRef) :
     guard (integerVectorWidth method.owner).isSome
     let .apply _ (.primitive element) := method.owner | none
     return primitiveOperand element
-  | .transfer .. => do
+  | .transfer width .. => do
     let [.primitive element] := method.methodArguments | none
     guard (vectorElementSize element).isSome
+    guard (width != .vector64 || element == .uint64)
     return primitiveOperand element
   | _ => some (primitiveOperand .byte)
 
@@ -143,10 +151,12 @@ private def vectorSlot (width : Nat) (key : MetadataName) (name : String)
       else .atom intrinsicsScope owner .classType,
     overloads := members.map (fun member => member.row width key name) }
 
-/-- The four scalar and span constructions of a 128- or 256-bit vector. -/
+/-- The four scalar and span constructions of a 128- or 256-bit vector, and for 128 bits the
+    join of two `Vector64<ulong>` halves. -/
 private def createSlot (width : Nat) : ModelEntry :=
   vectorSlot width name!"Create" "Create"
-    [.create width 64 1, .create width 64 (width / 64), .create width 32 (width / 32), .span width]
+    ([.create width 64 1, .create width 64 (width / 64), .create width 32 (width / 32),
+      .span width] ++ if width == 128 then [.halves] else [])
 
 /-- The declarations for portable construction, lane counts, equality and typed transfers. -/
 def vectorHelperEntries : List ModelEntry :=
@@ -160,7 +170,11 @@ def vectorHelperEntries : List ModelEntry :=
    vectorSlot 256 name!"LoadUnsafe" "LoadUnsafe"
      [.transfer .vector256 false false, .transfer .vector256 false true],
    vectorSlot 256 name!"StoreUnsafe" "StoreUnsafe"
-     [.transfer .vector256 true false, .transfer .vector256 true true]] ++
+     [.transfer .vector256 true false, .transfer .vector256 true true],
+   vectorSlot 64 name!"LoadUnsafe" "LoadUnsafe"
+     [.transfer .vector64 false false, .transfer .vector64 false true],
+   vectorSlot 64 name!"StoreUnsafe" "StoreUnsafe"
+     [.transfer .vector64 true false, .transfer .vector64 true true]] ++
   [128, 256, 512].map (fun width =>
     vectorSlot width name!"op_Equality" "op_Equality" [.equal width] true)
 
@@ -186,7 +200,7 @@ theorem vectorHelperEntries_yields {property : RuntimeModel → Prop}
   intro entry listed
   simp only [vectorHelperEntries, List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
     List.mem_map] at listed
-  rcases listed with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
+  rcases listed with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
     ⟨_, _, rfl⟩ <;> apply slot
 
 #print axioms vectorHelperEntries_yields

@@ -32,7 +32,7 @@ theorem enter_child_live_state {program : CIL.Program} {method pc : Nat}
     (enter : enterFrame child arguments action.memory = .ok (childFrame, childMemory)) :
     LiveState program arguments childFrame [] childMemory :=
   enterFrame_live_state _ _ _ _ _ _
-    (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ state.memory step)
+    (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ state.memory step state.issued)
     (FrameAction.child_arguments_valid (programStep_live_state step state) call)
     (programStep_preserves_static_world step state.memory state.statics) enter
 
@@ -195,9 +195,10 @@ theorem run_returned_state (program : CIL.Program) (fuel method pc : Nat)
     (state : LiveState program args frame stack m)
     (h : run program fuel method pc args frame stack m = .ok (final, values)) :
     ReturnedState program final values :=
-  ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ state.memory h,
+  ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ state.memory h state.issued,
     run_result_valid _ _ _ _ _ _ _ _ _ _ h,
-    run_preserves_static_world _ _ _ _ _ _ _ _ _ _ state.memory state.owned state.statics h⟩
+    run_preserves_static_world _ _ _ _ _ _ _ _ _ _ state.memory state.owned state.statics h
+      state.issued⟩
 
 #print axioms enter_child_live_state
 #print axioms constructor_resume_live_state

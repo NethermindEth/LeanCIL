@@ -101,7 +101,7 @@ theorem correctness : CIL.Safety.MethodContract.Holds ImportFixture.addOne Extra
     rw [BitVec.sub_eq_add_neg]
     rfl
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps [subtractMax]
@@ -380,7 +380,8 @@ JsonObject profile = JsonNode.Parse(JsonSerializer.Serialize(new
     name = "scalar", architecture = "x64", nativeWidth = 64, littleEndian = true, advSimd = false, sse2 = true,
     ssse3 = true, sse42 = true, avx = false, avx2 = false, avx512F = false, avx512FVL = false, bmi1 = false,
     sse41 = true, avx512DQ = false, avx512DQVL = false, bmi2 = false, armBase64 = false, vector256Accelerated = false,
-    x86Base64 = true, vector128Accelerated = true, avx512Vbmi = false, aes = false, armAes = false
+    x86Base64 = true, vector128Accelerated = true, avx512Vbmi = false, aes = false, armAes = false,
+    armSha3 = false, vector512Accelerated = false
 }))!.AsObject();
 File.WriteAllText(customProfile, profile.ToJsonString());
 RejectExport(RestrictedManifest(library, "ImportFixture.Library::AddOne(ulong)",

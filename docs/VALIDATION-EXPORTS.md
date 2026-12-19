@@ -201,7 +201,11 @@ These regressions cover the extractor's own C# indexes:
   generic cases, a class owner and a mismatched owner identity are rejected before any owner
   lookup, while a missing owner, an owner at another position and the wrong one of two
   same-shaped owners are rejected through the owner index, which also finds the first of two
-  equal closed types. A class application never closes to a layout entry that claims it.
+  equal closed types. A class application never closes to a layout entry that claims it. A
+  generic owner's span field over a primitive element is accepted only with the element width
+  and writability `spanStorage` gives that span (`genericSpanField_spanStorage`); another width
+  or writability, a span constructor outside the runtime assembly and a struct element are
+  rejected.
 - Constrained dispatch validation and lowering each build ordered dispatch candidate indexes
   once per invocation and reuse them across call sites, never across invocations. The indexes
   support type identity, method token/name and explicit interface override lookup. Candidate

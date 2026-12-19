@@ -79,14 +79,14 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 
 | Suite | Checks |
 | --- | --- |
-| `core` | the runner's own checks: example proofs and their rejections, the shared Lean test libraries including the public proof surface, replay diagnostics, return narrowing and metadata restrictions, value opcode decoding, the extractor's table of decoded opcodes and decoding bodies with unreachable instructions and checking their frames and links, methods decoded from body bytes and defined by evaluating the decoder, Add extracted with no method literal, object array steps, embedding retention and profiles, full transfer, SHA-1 and assembly and pin index scaling, binding catalogs and certified integer binding families, gate plans and required results, method selectors, caches, support audit reuse bound to extraction identity, batched extraction and joint kernel replay |
+| `core` | the runner's own checks: example proofs and their rejections, the shared Lean test libraries including the public proof surface, replay diagnostics, return narrowing and metadata restrictions, value opcode decoding, the extractor's table of decoded opcodes and decoding bodies with unreachable instructions and checking their frames and links, methods decoded from body bytes and defined by evaluating the decoder, Add extracted with no method literal, object array steps, embedding retention and profiles, full transfer, SHA-1 and assembly and pin index scaling, admission of address-only locals in time linear in the method, binding catalogs and certified integer binding families, gate plans and required results, method selectors, caches, support audit reuse bound to extraction identity, batched extraction and joint kernel replay |
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports and conditional caller verification |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |
-| `evidence` | independent extraction certificates, malformed evidence rejection, the metadata decoder's method names against Cecil's and framework argument guards |
+| `evidence` | independent extraction certificates, malformed evidence rejection, the metadata decoder's method names against Cecil's, framework argument guards, inline arrays, primitive `CompareTo` and integer `Nullable<T>` |
 | `dispatch` | constrained and managed dispatch, constant calls, stack allocation and pinned compiler coverage |
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |
@@ -94,9 +94,9 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `generics` | C# and F# generic method specialization, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
-| `math` | integer Math helpers, BigMul, runtime faults and universal minimum |
-| `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
-| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, divide faults and layout rejection |
+| `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
+| `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
+| `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults and layout rejection |
 | `fsharp` | F# arithmetic, branches, calls, references and struct construction |
 | `constructors` | struct construction, initialized temporaries and constructor faults |
 | `instance` | struct instance calls, managed this and constructor calls |
@@ -110,7 +110,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `division` | integer division and remainder runtime comparisons and proofs |
 | `checked` | checked integer arithmetic runtime comparisons and proofs |
 | `conversions` | checked and CreateTruncating integer conversions runtime comparisons and proofs |
-| `layout` | sequential struct layout, runtime offsets and metadata validation |
+| `layout` | sequential struct layout, span fields of byref-like structs, runtime offsets and metadata validation |
 | `bits` | portable bit operations, endian reversal and runtime signature validation |
 | `copy` | typed copies, aliases, byte snapshots and rejection proofs |
 | `arguments` | argument assignment, addressing, aliases and lifetime proofs |

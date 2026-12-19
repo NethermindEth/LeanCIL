@@ -118,12 +118,10 @@ Prove(assembly, "Sequential::Packed(ulong)", "Packed",
     new ulong[] { 0, 1, uint.MaxValue, long.MaxValue, ulong.MaxValue }.Select(value =>
         $"(CIL.Safety.invoke Extracted.program 64 0 [.scalar (.i64 {value})] CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 {value})]"));
 
-var variants = new List<(int Pack, int Size, bool Empty)>();
-variants.AddRange(new[] { 0, 1, 2, 4, 8, 16, 32, 64, 128 }.Select(pack => (pack, 0, false)));
-variants.AddRange([(0, 1, false), (0, 65, false), (1, 65, false), (0, 0, true), (4, 9, true)]);
-foreach (var (pack, size, empty) in variants)
+// Compares the extracted layout of a sequential struct with the given fields against CoreCLR's, and the
+// interpreter's run of a method that writes and reads every primitive field against the runtime's.
+void CompareLayout(string name, int pack, int size, bool byRefLike, Func<ModuleDefinition, TypeReference[]> declare)
 {
-    var name = $"Pack{pack}-Size{size}-Empty{empty}";
     var output = Path.Combine(root, name);
     Directory.CreateDirectory(output);
     var dll = Path.Combine(output, "Examples.dll");
@@ -133,35 +131,43 @@ foreach (var (pack, size, empty) in variants)
         var type = new TypeDefinition("Examples", "LayoutFixture", Mono.Cecil.TypeAttributes.Public |
             Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.SequentialLayout,
             module.GetType("Examples.Record").BaseType) { PackingSize = (short)pack, ClassSize = size };
-        module.Types.Add(type);
-        if (!empty)
+        if (byRefLike)
         {
-            var fields = new[] { module.TypeSystem.Byte, module.TypeSystem.UInt64, module.TypeSystem.Boolean,
-                module.TypeSystem.Char, module.TypeSystem.Int16, module.TypeSystem.UInt32, module.TypeSystem.IntPtr,
-                module.TypeSystem.UIntPtr, module.TypeSystem.SByte };
-            for (var index = 0; index < fields.Length; index++)
-                type.Fields.Add(new FieldDefinition("Field" + index, Mono.Cecil.FieldAttributes.Public, fields[index]));
+            var marker = new TypeReference("System.Runtime.CompilerServices", "IsByRefLikeAttribute", module,
+                module.TypeSystem.CoreLibrary);
+            type.CustomAttributes.Add(new CustomAttribute(
+                new MethodReference(".ctor", module.TypeSystem.Void, marker) { HasThis = true }));
         }
-        var method = new MethodDefinition("LayoutFixture", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static,
-            module.TypeSystem.UInt64);
+        module.Types.Add(type);
+        var fields = declare(module);
+        for (var index = 0; index < fields.Length; index++)
+            type.Fields.Add(new FieldDefinition("Field" + index, Mono.Cecil.FieldAttributes.Public, fields[index]));
+        var method = new MethodDefinition("LayoutFixture",
+            Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.UInt64);
         method.Parameters.Add(new ParameterDefinition(module.TypeSystem.UInt64));
         module.GetType("Examples.Sequential").Methods.Add(method);
         method.Body.InitLocals = true;
         method.Body.Variables.Add(new VariableDefinition(type));
         var il = method.Body.GetILProcessor();
-        il.Emit(OpCodes.Ldloca_S, method.Body.Variables[0]);
-        il.Emit(OpCodes.Initobj, type);
-        foreach (var field in type.Fields)
+        // A struct with span fields is reached only through its address, so it relies on InitLocals.
+        if (!byRefLike)
+        {
+            il.Emit(OpCodes.Ldloca_S, method.Body.Variables[0]);
+            il.Emit(OpCodes.Initobj, type);
+        }
+        var primitives = type.Fields.Where(field => field.FieldType is not GenericInstanceType).ToArray();
+        foreach (var field in primitives)
         {
             il.Emit(OpCodes.Ldloca_S, method.Body.Variables[0]);
             il.Emit(OpCodes.Ldarg_0);
-            if (field.FieldType.MetadataType is not (MetadataType.UInt64 or MetadataType.IntPtr or MetadataType.UIntPtr))
+            if (field.FieldType.MetadataType is not (MetadataType.Int64 or MetadataType.UInt64 or MetadataType.IntPtr or
+                MetadataType.UIntPtr))
                 il.Emit(OpCodes.Conv_U4);
             il.Emit(OpCodes.Stfld, field);
         }
         il.Emit(OpCodes.Sizeof, type);
         il.Emit(OpCodes.Conv_U8);
-        foreach (var field in type.Fields)
+        foreach (var field in primitives)
         {
             il.Emit(OpCodes.Ldloca_S, method.Body.Variables[0]);
             il.Emit(OpCodes.Ldfld, field);
@@ -176,20 +182,65 @@ foreach (var (pack, size, empty) in variants)
     var runtimeType = runtime.GetType("Examples.LayoutFixture")!;
     var actualSize = RuntimeSize(runtimeType);
     var runtimeFields = runtimeType.GetFields().OrderBy(f => f.MetadataToken).ToArray();
-    var actualFields = runtimeFields.Select(f => $"⟨{RuntimeOffset(runtimeType, f)}, {RuntimeSize(f.FieldType)}, false⟩");
+    var actualFields = runtimeFields.Select(f =>
+        $"⟨{RuntimeOffset(runtimeType, f)}, {RuntimeSize(f.FieldType)}, false⟩");
     var claims = new List<string>
     {
         $"Extracted.layout0.size = {actualSize}",
         $"Extracted.layout0.fields = [{string.Join(", ", actualFields)}]"
     };
+    if (byRefLike)
+    {
+        // Each span field's offset, element width and writability, as the owner's home reserves it.
+        var spans = runtimeFields.Where(f => f.FieldType.IsGenericType).Select(f =>
+            $"⟨{RuntimeOffset(runtimeType, f)}, {RuntimeSize(f.FieldType.GetGenericArguments()[0])}, " +
+            $"{(f.FieldType.GetGenericTypeDefinition() == typeof(Span<>) ? "true" : "false")}⟩");
+        claims.Add("Extracted.computedLayouts.toList.map CIL.Extraction.ComputedLayout.spans = " +
+            $"[[{string.Join(", ", spans)}]]");
+    }
     var methodInfo = runtime.GetType("Examples.Sequential")!.GetMethod("LayoutFixture")!;
-    foreach (var value in new ulong[] { 0, 1, 127, 128, 255, 256, 32767, 32768, uint.MaxValue, long.MaxValue, ulong.MaxValue })
+    foreach (var value in new ulong[]
+        { 0, 1, 127, 128, 255, 256, 32767, 32768, uint.MaxValue, long.MaxValue, ulong.MaxValue })
     {
         var result = (ulong)methodInfo.Invoke(null, [value])!;
-        claims.Add($"(CIL.Safety.invoke Extracted.program 128 0 [.scalar (.i64 {value})] CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 {result})]");
+        claims.Add($"(CIL.Safety.invoke Extracted.program 128 0 [.scalar (.i64 {value})] CIL.Safety.Memory.empty)" +
+            $".map Prod.snd = .ok [.scalar (.i64 {result})]");
     }
     Prove(dll, selector, name, claims);
 }
+
+// `Span<T>` or `ReadOnlySpan<T>` from the reference assembly the fixtures compile against.
+TypeReference SpanOf(ModuleDefinition module, bool writable, TypeReference element)
+{
+    var definition = new TypeReference("System", writable ? "Span`1" : "ReadOnlySpan`1", module,
+        module.TypeSystem.CoreLibrary, true);
+    definition.GenericParameters.Add(new GenericParameter(definition));
+    var span = new GenericInstanceType(definition);
+    span.GenericArguments.Add(element);
+    return span;
+}
+
+var variants = new List<(int Pack, int Size, bool Empty)>();
+variants.AddRange(new[] { 0, 1, 2, 4, 8, 16, 32, 64, 128 }.Select(pack => (pack, 0, false)));
+variants.AddRange([(0, 1, false), (0, 65, false), (1, 65, false), (0, 0, true), (4, 9, true)]);
+foreach (var (pack, size, empty) in variants)
+{
+    CompareLayout($"Pack{pack}-Size{size}-Empty{empty}", pack, size, false, module => empty ? [] :
+        [module.TypeSystem.Byte, module.TypeSystem.UInt64, module.TypeSystem.Boolean, module.TypeSystem.Char,
+            module.TypeSystem.Int16, module.TypeSystem.UInt32, module.TypeSystem.IntPtr, module.TypeSystem.UIntPtr,
+            module.TypeSystem.SByte]);
+}
+
+// Span fields of byref-like owners take 16 bytes aligned to 8, capped by Pack, in declaration order.
+CompareLayout("SpanBetweenInts", 0, 0, true, module =>
+    [module.TypeSystem.Int32, SpanOf(module, true, module.TypeSystem.Byte), module.TypeSystem.Int32]);
+CompareLayout("SpanPack1", 1, 0, true, module =>
+    [module.TypeSystem.Byte, SpanOf(module, true, module.TypeSystem.Int32)]);
+CompareLayout("SpanPack4", 4, 0, true, module =>
+    [module.TypeSystem.Byte, SpanOf(module, false, module.TypeSystem.Char), module.TypeSystem.Int32]);
+CompareLayout("SpanPairs", 0, 0, true, module =>
+    [SpanOf(module, true, module.TypeSystem.Byte), module.TypeSystem.Int32,
+        SpanOf(module, true, module.TypeSystem.Int64), module.TypeSystem.Int64]);
 
 queue.Flush();
 

@@ -112,6 +112,10 @@ internal static class HardwareExamples
             Vector(512, uint64));
         Machine("Arm.AdvSimd", "ReverseElement8", ".advSimd .reverseElement8", Vector(128, uint64),
             Vector(128, uint64));
+        Machine("Arm.AdvSimd/Arm64", "ZipLow", ".advSimd .zipLow64", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64));
+        Machine("Arm.AdvSimd/Arm64", "ZipHigh", ".advSimd .zipHigh64", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64));
         Machine("X86.Sse2", "Multiply", ".sse .multiplyEven32", Vector(128, uint64),
             Vector(128, uint32), Vector(128, uint32));
         Machine("X86.Ssse3", "Shuffle", ".sse .shuffleBytes", Vector(128, byteType),
@@ -124,9 +128,17 @@ internal static class HardwareExamples
             Vector(128, byteType), Vector(128, byteType));
         Machine("Arm.Aes", "MixColumns", ".armAes .mixColumns", Vector(128, byteType),
             Vector(128, byteType));
+        Machine("Arm.Sha3", "Xor", ".armSha3 .xor3", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64), Vector(128, uint64));
+        Machine("Arm.Sha3", "BitwiseClearXor", ".armSha3 .bitwiseClearXor", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64), Vector(128, uint64));
+        Machine("Arm.Sha3", "BitwiseRotateLeftBy1AndXor", ".armSha3 .rotateLeftBy1AndXor", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64));
         Machine("X86.Avx512F/VL", "PermuteVar4x64x2", ".avx512 .permuteVar4x64x2", Vector(256, uint64),
             Vector(256, uint64), Vector(256, uint64), Vector(256, uint64));
         Machine("Arm.AdvSimd", "ExtractVector128", ".advSimd .extract64", Vector(128, uint64),
+            Vector(128, uint64), Vector(128, uint64), byteType);
+        Machine("Arm.Sha3", "XorRotateRight", ".armSha3 .xorRotateRight", Vector(128, uint64),
             Vector(128, uint64), Vector(128, uint64), byteType);
         Machine("X86.Sse2", "ShiftLeftLogical128BitLane", ".sse .shiftLeftBytes", Vector(128, uint64),
             Vector(128, uint64), byteType);
@@ -219,7 +231,7 @@ internal static class HardwareExamples
             foreach (var target in new[] { byteType, doubleType, int32, int64, single, uint32, uint64 })
                 Portable($"As{target.Name}", "reinterpret", false, true, _ => V(target), V);
         }
-        if (examples.Count != 90) throw new InvalidDataException($"Expected 90 hardware slots, found {examples.Count}");
+        if (examples.Count != 96) throw new InvalidDataException($"Expected 96 hardware slots, found {examples.Count}");
         module.Write(output);
         return examples;
     }

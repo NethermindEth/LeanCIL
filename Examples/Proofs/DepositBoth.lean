@@ -36,10 +36,12 @@ def depositContract : MethodContract (Reference × W64) where
 theorem deposit_holds : depositContract.Holds Extracted.program deposit := by
   rintro ⟨account, amount⟩ memory owned
   dsimp only [depositContract] at owned
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
   obtain ⟨after, written, framed, held⟩ :=
-    owned.store (Account.Balance.of memory account + amount)
-  refine MethodContract.Holds.intro after [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [written]
+    entered.1.store (Account.Balance.of memory account + amount)
+  refine MethodContract.Holds.intro after [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [written, entered.2]
 
 #print axioms deposit_holds
 
@@ -64,18 +66,22 @@ def depositBothContract : MethodContract (Reference × Reference × W64) where
 theorem depositBoth_holds (holds : depositContract.Holds Extracted.program deposit) :
     depositBothContract.Holds Extracted.program depositBoth := by
   rintro ⟨first, second, amount⟩ memory ⟨firstOwned, secondOwned⟩
-  cil_contract_steps [holds, depositContract, firstOwned]
+  have firstEntry := firstOwned.frame (Confined.enterActivation [] memory) (by simp)
+  have secondEntry := secondOwned.frame (Confined.enterActivation [] memory) (by simp)
+  cil_contract_steps [holds, depositContract, firstEntry.1]
     with middle values firstCall
   obtain ⟨rfl, firstHeld⟩ := firstCall.post
   have firstFramed := firstCall.framed
-  have secondHeld := secondOwned.across firstOwned.live firstFramed firstHeld
+  rw [firstEntry.2] at firstHeld
+  have secondHeld := secondEntry.1.across firstEntry.1.live firstFramed firstHeld
   cil_contract_steps [holds, depositContract, secondHeld.1]
     with final values secondCall
   obtain ⟨rfl, secondFinal⟩ := secondCall.post
   have secondFramed := secondCall.framed
   dsimp only [depositContract] at firstFramed secondFramed
   refine MethodContract.Holds.returns
-    ((firstFramed.widen (by simp)).trans (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
+    (((Confined.enterActivation _ memory).trans (firstFramed.widen (by simp))).trans
+      (secondFramed.widen (by simp))) ⟨rfl, ?_⟩
   split
   · rename_i same
     subst same
@@ -83,7 +89,7 @@ theorem depositBoth_holds (holds : depositContract.Holds Extracted.program depos
   · rename_i distinct
     have firstFinal := firstHeld.1.across secondHeld.1.live secondFramed secondFinal
     simp only [Ne.symm distinct, ite_false, firstHeld.2] at firstFinal
-    simp only [distinct, ite_false, secondHeld.2] at secondFinal
+    simp only [distinct, ite_false, secondHeld.2, secondEntry.2] at secondFinal
     exact ⟨firstFinal, secondFinal⟩
 
 #print axioms depositBoth_holds
@@ -115,16 +121,19 @@ theorem second_null_throws (memory : Memory) (first : Reference) (amount : W64)
     (owned : Account.Balance.Owned memory first) :
     ∃ fuel middle,
       invoke Extracted.program fuel deposit [.object (.address first), .scalar (.i64 amount)]
-          memory = .ok (middle, []) ∧
+          memory.enterActivation = .ok (middle, []) ∧
         Confined [Account.Balance.entry first] memory middle ∧
         Account.Balance.Holds middle first (Account.Balance.of memory first + amount) ∧
         invoke Extracted.program (fuel + 6) depositBoth
             [.object (.address first), .object .null, .scalar (.i64 amount)] memory =
           .error ⟨depositBoth, 5, .thrown .nullReference⟩ := by
-  obtain ⟨middle, values, deposited⟩ := deposit_holds.result (first, amount) owned
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
+  obtain ⟨middle, values, deposited⟩ := deposit_holds.result (first, amount) entered.1
   obtain ⟨rfl, held⟩ := deposited.post
   obtain ⟨childFuel, invoked⟩ := deposited.invoked
-  refine ⟨childFuel, middle, invoked, deposited.framed, held, ?_⟩
+  rw [entered.2] at held
+  refine ⟨childFuel, middle, invoked,
+    (Confined.enterActivation _ _).trans deposited.framed, held, ?_⟩
   -- The caller reaches the call with three of its six units of fuel spent.
   have called := invoke_mono _ childFuel 3 _ _ _ (.ok (middle, [])) trivial invoked
   cil_checked_steps [called]

@@ -23,9 +23,9 @@ Values are modelled as bit patterns with lane zero in the least-significant bits
 | [BMI](#bmi) | `Bmi1.BitFieldExtract(uint, byte, byte)`, `Bmi2.X64.MultiplyNoFlags(ulong, ulong)` |
 | [X86Base](#x86base) | `X86Base.X64.DivRem(ulong, ulong, ulong)` returning `(ulong Quotient, ulong Remainder)` |
 | [AES](#aes) | x86 `Aes.Encrypt`; ARM64 `Aes.Encrypt` and `Aes.MixColumns` |
-| [ARM](#arm) | `AdvSimd.ExtractVector128` and `AdvSimd.ReverseElement8` on `ulong` lanes, `ArmBase.Arm64.MultiplyHigh(ulong, ulong)` |
+| [ARM](#arm) | `AdvSimd.ExtractVector128`, `AdvSimd.ReverseElement8`, `AdvSimd.Arm64.ZipLow` and `ZipHigh` on `ulong` lanes, `ArmBase.Arm64.MultiplyHigh(ulong, ulong)` |
 
-An enabled CPU feature does not imply support for all of its APIs. Float/double vectors are used only for selected bit operations, not floating-point arithmetic. Vector64 is not supported, and Vector512 only through the rows below that name it. See the [profile table](#feature-getters-profiles-and-execution-restrictions) for the exact flags enabled by each built-in profile.
+An enabled CPU feature does not imply support for all of its APIs. Float/double vectors are used only for selected bit operations, not floating-point arithmetic. Vector64 only as `Vector64<ulong>` through the rows below that name it, and Vector512 likewise. See the [profile table](#feature-getters-profiles-and-execution-restrictions) for the exact flags enabled by each built-in profile.
 
 ## Portable vector operations
 
@@ -50,19 +50,28 @@ the model's semantics and makes no claim about how a JIT implements them.
 | `Vector128.Create`, `Vector256.Create` | One `ulong`, or respectively two/four `ulong` arguments | Broadcast one value, or construct the individual lanes |
 | `Vector128.Create`, `Vector256.Create` | Respectively four/eight `uint` arguments | Construct the 32-bit lanes, first argument lowest |
 | `Vector128.CreateScalar`, `Vector256.CreateScalar` | One `ulong` or one `uint` | Put the value in the low lane and zero the remaining bits |
-| `Vector128.CreateScalarUnsafe` (128-bit only) | One `ulong` | Put the value in the low lane; the upper lane is unspecified, and only `GetElement(0)`, `As*` and the AVX2 shift counts may read the result (see [SOUNDNESS](SOUNDNESS-RUNTIME.md#runtime-assumptions)) |
+| `Vector128.CreateScalarUnsafe` (128-bit only) | One `ulong` | Put the value in the low lane; the upper lane is unspecified, and only `GetElement(0)`, `GetLower`, `As*`, the AVX2 shift counts and the [lanewise operations](#unspecified-upper-lanes) may read the result (see [SOUNDNESS](SOUNDNESS-RUNTIME.md#runtime-assumptions)) |
+| `Vector64.ToVector128Unsafe` | One `Vector64<ulong>` | As `CreateScalarUnsafe`: the low lane is the word and the upper lane is unspecified |
+| `Vector128.GetLower` | One `Vector128<ulong>` | The low lane as a `Vector64<ulong>`; on a `ToVector128Unsafe` or `CreateScalarUnsafe` result it reads only the defined lane |
+| `Vector128.Create` (128-bit only) | Two `Vector64<ulong>` | Construct the two lanes, first operand lowest |
 | `Vector512.Create` (512-bit only) | Two `V256<ulong>` | Concatenate, first operand in the low half |
 | `Vector128.Create<byte>`, `Vector256.Create<byte>` | One `ReadOnlySpan<byte>` | Read the first 16/32 bytes; a shorter span throws `ArgumentOutOfRangeException`. Shares the `MemoryMarshal.Read` model ([opcodes](OPCODES.md)), including its bounds, initialization and lifetime checks |
 | `Vector128.LoadUnsafe<T>` / `StoreUnsafe<T>`, `Vector256.LoadUnsafe<T>` / `StoreUnsafe<T>` | `T = byte`, `int`, `uint`, `long`, `ulong`; `ref T`, optionally a `nuint` element offset; stores take the vector first | Checked 16/32-byte transfer after `Unsafe.Add<T>`. Offsets scale by the element size with 64-bit native wrapping. Allocation bounds, lifetime, initialization masks and write authority are preserved. The `vector128LoadAt_eq_add_load128` / `vector256LoadAt_eq_add_load256` and corresponding store lemmas prove equivalence to the existing checked operations. `vector128LoadAt_readOnly_eq_add_load128` and `vector256LoadAt_readOnly_eq_add_load256` cover readonly sources |
+| `Vector64.LoadUnsafe<ulong>` / `StoreUnsafe<ulong>` | `ref ulong`, optionally a `nuint` element offset; stores take the vector first | Checked 8-byte transfer of one word, with the same offset, bounds, lifetime and write-authority checks as the 128-bit row. An uninitialized byte faults rather than producing a snapshot |
 | `Vector128.ShiftRightArithmetic`, `Vector256.ShiftRightArithmetic` | Vector of `long` and `int` count | Signed 64-bit lane shifts; count modulo 64 |
 | `Vector128.ExtractMostSignificantBits<T>`, `Vector256.ExtractMostSignificantBits<T>` | Vector of `byte` or `ulong` | Return a `uint` with bit `i` equal to the high bit of lane `i` and unused bits zero |
 | `Vector128.Sum<ulong>`, `Vector256.Sum<ulong>` | Vector of `ulong` | Wrapping sum of the 64-bit lanes |
 | `AsByte`, `AsUInt32`, `AsInt64`, `AsDouble`, `AsUInt64`, `AsInt32`, `AsSingle` on `Vector128` / `Vector256` | Source element type is `ulong`, `byte`, `uint`, `long`, `int` or `float`; target is the named type | Preserve the bit pattern. The extractor does not accept `double` as a source for these casts |
 
-`CreateScalarUnsafe`, `GetElement`, `LoadUnsafe<T>` and `StoreUnsafe<T>` retain their `call`
-instruction. The runtime model table resolves each method reference to its operation.
+`CreateScalarUnsafe`, `ToVector128Unsafe`, `GetLower`, `GetElement`, `LoadUnsafe<T>` and
+`StoreUnsafe<T>` retain their `call` instruction. A `Vector64<ulong>` is one 64-bit word on the
+evaluation stack; Vector64 locals, parameters, fields and other element types are not admitted. The runtime model table resolves each method reference to its operation.
 
-No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. There is no Vector64 support, Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
+### Unspecified upper lanes
+
+The 128-bit `^` on `ulong` lanes and the four [SHA3](#arm64-sha3) instructions accept an operand whose upper lane is unspecified. They compute the low lane from the operands' low lanes and leave the result's upper lane unspecified, so a later read, comparison, store or return of that lane still faults. [UnspecifiedLanes.lean](../CIL/SIMD/UnspecifiedLanes.lean) proves that, for every possible upper lane of every such operand, the instruction's whole-vector result has the same low lane. Other whole-vector operations, including `&`, `|` and `~`, still fault on an unspecified lane.
+
+No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 64/128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
 
 The managed-reference `LoadUnsafe` and `StoreUnsafe` overloads require neither vector alignment nor natural element alignment.
 The .NET implementations in [Vector128](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector128.cs) and [Vector256](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector256.cs) use `Unsafe.ReadUnaligned` and `Unsafe.WriteUnaligned`, with `Unsafe.Add<T>` for element offsets.
@@ -165,19 +174,32 @@ The precondition is `upper < divisor`, so the quotient fits in 64 bits. Otherwis
 
 Byte `i` of the vector is AES state byte `i` (row `i % 4`, column `i / 4`), as when a block is loaded from memory. The S-box is computed as the GF(2^8) inverse followed by the FIPS-197 affine map, and [AES.lean](../CIL/SIMD/AES.lean) proves `armAes_round_eq_aesEncryptRound`: `MixColumns(AESE(state, 0)) ^ roundKey` equals AESENC for every state and key, so a hash round written either way computes the same value on both architectures. No built-in profile enables AES; declare `aes` or `armAes` in a custom profile ([runtime profiles](RUNTIME-PROFILES.md)). Decryption, key generation, `Pclmulqdq` and the VAES widths are not mapped.
 
+## ARM64 SHA3
+
+| Exact API | Arguments -> result | Required feature | Model |
+| --- | --- | --- | --- |
+| `Arm.Sha3.Xor` | `V128<ulong> value1, V128<ulong> value2, V128<ulong> value3` -> `V128<ulong>` | `armSha3` | EOR3: `value1 ^ value2 ^ value3` |
+| `Arm.Sha3.BitwiseClearXor` | `V128<ulong> xor, V128<ulong> value, V128<ulong> mask` -> `V128<ulong>` | `armSha3` | BCAX: `xor ^ (value & ~mask)` |
+| `Arm.Sha3.BitwiseRotateLeftBy1AndXor` | `V128<ulong> xor, V128<ulong> rol1` -> `V128<ulong>` | `armSha3` | RAX1: `xor ^ RotateLeft(rol1, 1)` in each 64-bit lane |
+| `Arm.Sha3.XorRotateRight` | `V128<ulong> left, V128<ulong> right, byte count` -> `V128<ulong>` | `armSha3` | XAR: `RotateRight(left ^ right, count)` in each 64-bit lane. Only counts 0 to 63 are admitted |
+
+Each model follows the instruction's pseudocode in the Arm Architecture Reference Manual, and [Sha3.lean](../CIL/SIMD/Sha3.lean) restates each on `pack128` lanes so a Keccak proof can rewrite into scalar XOR, AND-NOT and rotations. Only the `ulong` overloads of `Xor` and `BitwiseClearXor` are mapped; their other element types, and the SVE `SveSha3` class, are not. No built-in profile enables SHA3; declare `armSha3` in a custom profile ([runtime profiles](RUNTIME-PROFILES.md)). The intrinsics suite extracts a Keccak theta, rho and chi slice under such a profile and compares it with the portable steps; the [ARM64 hardware workflow](CI.md#other-workflows) compares the four instructions with the model on Apple silicon.
+
 ## ARM
 
 | Exact API | Arguments -> result | Required feature | Model |
 | --- | --- | --- | --- |
 | `AdvSimd.ExtractVector128` | `V128<ulong>, V128<ulong>, byte index` -> `V128<ulong>` | `AdvSimd` | Extract two 64-bit lanes from the concatenation, first operand low. Only indices 0 and 1 are admitted |
 | `AdvSimd.ReverseElement8` | `V128<ulong>` -> `V128<ulong>` | `AdvSimd` | REV64 on bytes: reverse the bytes of each 64-bit lane, as `BinaryPrimitives.ReverseEndianness` does, without moving the lanes |
+| `AdvSimd.Arm64.ZipLow` | `V128<ulong>, V128<ulong>` -> `V128<ulong>` | `AdvSimd` | ZIP1 (2D): lane 0 of the first operand, then lane 0 of the second |
+| `AdvSimd.Arm64.ZipHigh` | `V128<ulong>, V128<ulong>` -> `V128<ulong>` | `AdvSimd` | ZIP2 (2D): lane 1 of the first operand, then lane 1 of the second |
 | `ArmBase.Arm64.MultiplyHigh` | `ulong, ulong` -> `ulong` | `ArmBase64` | High 64 bits of the unsigned 128-bit product |
 
-No other AdvSimd operations or `ReverseElement8` overloads, signed `MultiplyHigh` overload or ARM ISA family besides [AES](#aes) is mapped. The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd. Portable Vector128 operations can be used under an ARM profile when their signatures match the first table.
+No other AdvSimd operations, `ReverseElement8` or zip overloads, signed `MultiplyHigh` overload or ARM ISA family besides [AES](#aes) and [SHA3](#arm64-sha3) is mapped. The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd. The ZIP lane order follows the Arm Architecture Reference Manual (A64 ZIP1 and ZIP2), and a hardware workflow compares it, `GetLower`, the two-half `Create` and the defined lane of `ToVector128Unsafe` with an ARM64 host. Portable Vector128 operations can be used under an ARM profile when their signatures match the first table.
 
 ## Feature getters, profiles and execution restrictions
 
-Recognised `IsSupported` getters are `X86Base.X64`, `Sse2`, `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, `Avx512F`, `Avx512F.VL`, `Avx512DQ`, `Avx512DQ.VL`, `Avx512Vbmi`, `Avx512Vbmi.VL`, `Bmi1`, `Bmi2.X64`, x86 `Aes`, `Aes.X64`, `AdvSimd`, `AdvSimd.Arm64`, `ArmBase.Arm64`, ARM64 `Aes` and `Aes.Arm64`. `AdvSimd.Arm64` answers with the `AdvSimd` capability, `Avx512Vbmi.VL` with the `Avx512Vbmi` capability and each 64-bit `Aes` class with its architecture's AES capability (`aes` or `armAes`), as .NET 11 reports each pair together ([runtime profiles](RUNTIME-PROFILES.md)). No built-in profile enables `Avx512Vbmi` or either AES capability; declare them in a [custom profile](RUNTIME-PROFILES.md#profile-selection). `Vector128.IsHardwareAccelerated` and `Vector256.IsHardwareAccelerated` are also recognised. The getter result comes from the chosen profile, not the host CPU. Other getters are rejected.
+Recognised `IsSupported` getters are `X86Base.X64`, `Sse2`, `Ssse3`, `Sse41`, `Sse42`, `Avx`, `Avx2`, `Avx512F`, `Avx512F.VL`, `Avx512DQ`, `Avx512DQ.VL`, `Avx512Vbmi`, `Avx512Vbmi.VL`, `Bmi1`, `Bmi2.X64`, x86 `Aes`, `Aes.X64`, `AdvSimd`, `AdvSimd.Arm64`, `ArmBase.Arm64`, ARM64 `Aes`, `Aes.Arm64`, `Sha3` and `Sha3.Arm64`. `AdvSimd.Arm64` answers with the `AdvSimd` capability, `Avx512Vbmi.VL` with the `Avx512Vbmi` capability, each 64-bit `Aes` class with its architecture's AES capability (`aes` or `armAes`) and `Sha3.Arm64` with `armSha3`, as .NET 11 reports each pair together ([runtime profiles](RUNTIME-PROFILES.md)). No built-in profile enables `Avx512Vbmi`, either AES capability or `armSha3`; declare them in a [custom profile](RUNTIME-PROFILES.md#profile-selection). `Vector128.IsHardwareAccelerated`, `Vector256.IsHardwareAccelerated` and `Vector512.IsHardwareAccelerated` are also recognised. No built-in profile enables Vector512 acceleration, since .NET 11 leaves it off on some AVX-512 hardware; declare `vector512Accelerated` in a custom v4 profile. The getter result comes from the chosen profile, not the host CPU. Other getters are rejected.
 
 | Built-in profile | Enabled capabilities |
 | --- | --- |

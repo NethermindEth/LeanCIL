@@ -165,6 +165,8 @@ internal sealed class LayoutEvidence
             return $".aggregate {index}";
         }
         if (MetadataValidation.VectorFieldWidth(type) is int width) return $"(.vector{width * 8} {VectorLane(type)})";
+        if (Spans.Width(type, Architecture) is int element)
+            return $"(.span {element} {LeanText.Bool(Spans.Writable(type))})";
         return EnumTypes.Storage(type).FullName switch
         {
             "System.SByte" => ".signed8", "System.Byte" => ".unsigned8", "System.Boolean" => ".boolean",
@@ -212,8 +214,9 @@ internal sealed class LayoutEvidence
             string.Join(", ", rawTypes.Select(type =>
             {
                 var index = emittedIndices[layouts.Signature(type)];
-                var alignment = layouts.AggregateLayout(type).Alignment;
-                return $"⟨layout{index}, {alignment}⟩";
+                var aggregate = layouts.AggregateLayout(type);
+                var spans = string.Join(", ", aggregate.Spans.Select(span => span.ToLean()));
+                return $"⟨layout{index}, {aggregate.Alignment}, [{spans}]⟩";
             })) + "]");
         decoderInputs?.Append(lean, start, lean.Length - start);
         lean.AppendLine("theorem layouts_validated : Extraction.LayoutsValid rawLayouts computedLayouts " +
@@ -259,7 +262,9 @@ internal sealed class LayoutEvidence
         if (type is GenericInstanceType instance)
             declaration += $"genericArguments := some {LayoutArguments(instance)}, ";
         var attributes = $"{declaration}{genericEvidence}{kind}{auto}{marker}{interfaces}";
-        var size = $"packing := {metadata.PackingSize}, declaredSize := {metadata.ClassSize}";
+        // Lean sizes an inline array from its metadata repeat count, independently of the extractor's layout.
+        var inline = InlineArrays.Length(metadata) is { } length ? $"inlineLength := some {length}, " : "";
+        var size = $"{inline}packing := {metadata.PackingSize}, declaredSize := {metadata.ClassSize}";
         var fieldList = string.Join(", ", fields);
         return $$"""{ identity := {{identity}}, {{attributes}}{{size}}, fields := [{{fieldList}}] }""";
     }
@@ -272,8 +277,11 @@ internal sealed class LayoutEvidence
         {
             var instruction = method.Body.Instructions[pc];
             if (!reachable.Contains(instruction)) continue;
+            // Lean sees a tuple constructor's owner as an indexed aggregate, even without a link.
+            // Nullable<T> constructors keep their generic owner and have no size use.
             if (instruction.OpCode.Code == Code.Newobj && instruction.Operand is MethodReference constructor &&
-                MetadataValidation.IsAggregate(constructor.DeclaringType, method.Module))
+                MetadataValidation.IsAggregate(constructor.DeclaringType, method.Module) &&
+                !Nullables.Is(constructor.DeclaringType))
                 uses.Add($".size {pc} {Index(constructor is MethodDefinition closedConstructor
                     ? MethodSpecialization.DeclaringType(closedConstructor) : constructor.DeclaringType)}");
         }

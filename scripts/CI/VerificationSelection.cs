@@ -168,7 +168,7 @@ internal static class VerificationSelection
             "Tests/AllocationImports.cs", "Tests/JointReplay.cs", "Tests/BuildReuse.cs",
             "Tests/EnvironmentLimit.cs", "Tests/ExtractionBatch.cs", "Tests/InstructionIndexes.cs",
             "Tests/TemplateIndexes.cs", "Tests/OutlineStops.cs", "Tests/ImportIndexes.cs",
-            "Tests/StaticValueIndexes.cs", "Tests/DecodedOpcodes.cs",
+            "Tests/StaticValueIndexes.cs", "Tests/AddressOnlyLocalScaling.cs", "Tests/DecodedOpcodes.cs",
             "Tests/RuntimeExceptions.lean", "Tests/ProfileContract.lean",
             "Tests/InstructionEquations.lean", "Tests/CodeAt.lean", "Tests/SimdLanes.lean",
             "Tests/SegmentContract.lean",
@@ -196,8 +196,8 @@ internal static class VerificationSelection
         inputs["core"].Add("Tests.lean");
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
-            "Throws", "SpanTables", "StaticValues", "StaticScalarValues", "TranslationAudit", "MetadataDifferential",
-            "Guards", "CallSiteAgreement" }
+            "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
+            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",
@@ -308,7 +308,8 @@ internal static class VerificationSelection
     {
         "CIL/SIMD/AES.lean", "CIL/SIMD/AVX.lean", "CIL/SIMD/AVX2.lean", "CIL/SIMD/AVX512.lean",
         "CIL/SIMD/AVX512DQ.lean", "CIL/SIMD/AdvSimd.lean", "CIL/SIMD/ArmBase.lean",
-        "CIL/SIMD/BMI1.lean", "CIL/SIMD/BMI2.lean", "CIL/SIMD/SSE.lean", "CIL/SIMD/X86Base.lean"
+        "CIL/SIMD/BMI1.lean", "CIL/SIMD/BMI2.lean", "CIL/SIMD/SSE.lean", "CIL/SIMD/Sha3.lean",
+        "CIL/SIMD/X86Base.lean"
     };
 
     static readonly string[] SimdIsaSuites =

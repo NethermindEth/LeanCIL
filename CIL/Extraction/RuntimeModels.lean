@@ -1,12 +1,15 @@
 import CIL.Extraction.ModelTable
 import CIL.Extraction.ObjectConstruction
 import CIL.Extraction.WideArithmetic
+import CIL.Extraction.WideIntegers
 import CIL.Extraction.VectorModels
 import CIL.Extraction.HardwareModels
 import CIL.Extraction.VectorHelpers
 import CIL.Extraction.PlatformModels
 import CIL.Extraction.ReferenceContentModels
 import CIL.Extraction.GuardModels
+import CIL.Extraction.CompareModels
+import CIL.Extraction.NullableModels
 import CIL.Extraction.MarshalModels
 import CIL.Extraction.BinaryModels
 import CIL.Extraction.BitModels
@@ -21,8 +24,10 @@ import CIL.Extraction.SpanBulkModels
 import CIL.Extraction.SequenceEqualModels
 import CIL.Extraction.SpanSearchModels
 import CIL.Extraction.SpanConstructorModels
+import CIL.Extraction.ValueTupleModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
+import CIL.Extraction.StackProbeModel
 
 /-!
 # Runtime model resolution
@@ -44,6 +49,7 @@ def modelFamilies : List (List ModelEntry) := [
   hardwareEntries,
   integerMathEntries,
   wideArithmeticEntries,
+  wideIntegerEntries,
   binaryEntries,
   bitEntries,
   truncatingEntries,
@@ -51,6 +57,8 @@ def modelFamilies : List (List ModelEntry) := [
   platformEntries,
   referenceContentEntries,
   guardEntries,
+  compareEntries,
+  nullableEntries,
   marshalEntries,
   unsafeReinterpretEntries,
   unsafeReferenceEntries,
@@ -64,6 +72,8 @@ def modelFamilies : List (List ModelEntry) := [
   sequenceEqualEntries,
   spanSearchEntries,
   spanConstructorEntries,
+  valueTupleEntries,
+  [stackProbeEntry],
 ]
 
 /-- The runtime methods with a model. -/
@@ -159,6 +169,42 @@ theorem runtimeModels_entries : ∀ group ∈ runtimeModels.toList, ∀ entry �
   run_tac proveEntryMembership
 
 #print axioms runtimeModels_entries
+
+/-- The tuple rows exhaust the aggregate constructors in the registered model families. -/
+private theorem aggregateConstructors :
+    modelEntries.filter (fun entry =>
+      entry.opcode == .newobj && (entry.owner matches .aggregate ..)) = valueTupleEntries := by
+  cil_kernel_rfl
+
+#print axioms aggregateConstructors
+
+/-- Every modelled construction of an aggregate uses the size of its indexed layout. -/
+theorem runtimeModel_aggregate_size {environment : LayoutEnvironment} {method : MethodRef}
+    {identity : String} {index : Nat} {model : RuntimeModel}
+    (owner : method.owner = .aggregate identity index)
+    (found : runtimeModel environment .newobj method = some model) :
+    ∃ layout width arity, environment.layouts[index]? = some layout ∧
+      model = .intrinsic (.scalar (.valueTuple width arity layout.layout.size)) arity := by
+  obtain ⟨entry, selected, resolved⟩ := Option.bind_eq_some_iff.mp found
+  obtain ⟨entries, filed, member⟩ := Option.bind_eq_some_iff.mp selected
+  have listed := runtimeModels_entries _ (SearchTree.find?_mem_toList _ _ _ filed)
+    entry (List.mem_of_find?_eq_some member)
+  have matched := List.find?_some member
+  simp only [Bool.and_eq_true, beq_iff_eq, owner, TypeExpr.genericHead] at matched
+  have tuple : entry ∈ valueTupleEntries := by
+    rw [← aggregateConstructors, List.mem_filter]
+    refine ⟨listed, ?_⟩
+    have head := matched.2
+    rw [matched.1.2]
+    repeat' first | (rw [head]; rfl) | split at head
+  obtain ⟨element, width, arity, valid, rfl⟩ := valueTupleEntries_resolve tuple resolved
+  rw [owner] at valid
+  simp only [integerTupleResult, Bool.and_eq_true, Option.any_eq_true, layoutAt?_eq,
+    callLayouts_environment, beq_iff_eq] at valid
+  obtain ⟨layout, indexed, checked⟩ := valid.2
+  exact ⟨layout, width, arity, indexed, by rw [checked.1.1.2]⟩
+
+#print axioms runtimeModel_aggregate_size
 
 /-- A model the runtime table gives has every property the models of each entry of
     `modelEntries` have, so adding an entry adds one case to such a proof. -/

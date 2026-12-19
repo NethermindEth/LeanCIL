@@ -60,13 +60,13 @@ verification.EnsureExtractorBuilt();
 var profileType = Assembly.Load(File.ReadAllBytes(ExtractorPath))
     .GetType("Nethermind.LeanCIL.FeatureProfile", throwOnError: true)!;
 var selectProfile = profileType.GetMethod("Select", BindingFlags.Static | BindingFlags.NonPublic)!;
-string DeclareAes(string name, string flag)
+string Declare(string name, params string[] flags)
 {
     var profile = JsonSerializer.SerializeToNode(selectProfile.Invoke(null, [name]),
         new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })!;
-    profile["name"] = $"{name}-{flag}";
-    profile[flag] = true;
-    var path = Path.Combine(root, $"{name}-{flag}.json");
+    profile["name"] = $"{name}-{string.Join('-', flags)}";
+    foreach (var flag in flags) profile[flag] = true;
+    var path = Path.Combine(root, $"{profile["name"]}.json");
     File.WriteAllText(path, profile.ToJsonString());
     return $"@{path}";
 }
@@ -74,7 +74,7 @@ var hardwareRoot = Path.Combine(root, "HardwareMembers");
 Directory.CreateDirectory(hardwareRoot);
 var hardwareImage = Path.Combine(hardwareRoot, "HardwareMembers.dll");
 var hardwareExamples = HardwareExamples.Write(assembly, hardwareImage,
-    DeclareAes("x64-v4", "aes"), DeclareAes("arm64-advsimd", "armAes"));
+    Declare("x64-v4", "aes"), Declare("arm64-advsimd", "armAes", "armSha3"));
 ExtractBatch("extract", "Examples", hardwareExamples.Select(example =>
     new GeneratedExtraction(hardwareImage, example.Selector,
         Path.Combine(hardwareRoot, example.Name), example.Profile)));
@@ -244,13 +244,13 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["And"], Path.
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧ value = (input.1 &&& input.2)
+      post input before after value := after = before.enterActivation ∧ value = (input.1 &&& input.2)
     """, """
     /-- The selected lane of the compiled AVX2 broadcast returns the intersection. -/
     theorem correctness : intersection.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
       apply MethodContract.Holds.intro (c := intersection) (input := (left, right))
-        memory (left &&& right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+        memory.enterActivation (left &&& right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       have widths := CIL.DeclaredSignature.binaryPrimitiveStorage Extracted.environment.rawLayouts
         Extracted.method0.declared .uint64 rfl
       exact ⟨256, invoke_broadcastBinary_word Extracted.profile .band 0 left right _ memory
@@ -308,21 +308,21 @@ foreach (var (name, lane, operation, shift, model) in new[]
           results word := [.scalar (.i64 word)]
           pre _ _ := True
           footprint _ := []
-          post input before after word := after = before ∧
+          post input before after word := after = before.enterActivation ∧
             word = if input.2.toNat >= 64 then 0 else input.1 {{shift}} input.2.toNat
         """, $$"""
         theorem correctness : shifted.Holds Extracted.program 0 := by
           rintro ⟨value, count⟩ memory -
           let word := if count.toNat >= 64 then 0 else value {{shift}} count.toNat
-          apply MethodContract.Holds.intro (c := shifted) (input := (value, count)) memory word ?_
-            (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := shifted) (input := (value, count)) memory.enterActivation word ?_
+            (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           exact ⟨256, invoke_broadcastShift Extracted.profile .{{operation}} {{lane}} value count word memory
             rfl rfl rfl Extracted.method0_model6 rfl (by decide) (checked_broadcast_{{model}} value count)⟩
         """, """
         /-- Truncation returns one for a count of 256. The contract requires zero. -/
         theorem correctness : shifted.Refuted Extracted.program 0 := by
           apply MethodContract.Refuted.of_return (c := shifted) (input := (1, 256))
-            (initial := Memory.empty) (fuel := 256) (final := Memory.empty)
+            (initial := Memory.empty) (fuel := 256) (final := Memory.empty.enterActivation)
             (values := [.scalar (.i64 1)]) trivial (by rfl)
           rintro ⟨_, word, encoded, _, rfl⟩
           revert encoded
@@ -359,31 +359,32 @@ foreach (var (name, width, zero, highBit) in new (string, int, object, object)[]
           results equal := [.scalar (.i32 (if equal then 1 else 0))]
           pre _ _ := True
           footprint _ := []
-          post pair before after equal := after = before ∧ equal = (pair.1 == pair.2)
+          post pair before after equal := after = before.enterActivation ∧ equal = (pair.1 == pair.2)
         """, $$"""
         set_option maxRecDepth 8192 in
         theorem correctness : equalVectors.Holds Extracted.program 0 := by
           rintro ⟨left, right⟩ memory -
-          apply MethodContract.Holds.intro (c := equalVectors) (input := (left, right)) memory
-            (left == right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := equalVectors) (input := (left, right)) memory.enterActivation
+            (left == right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           refine ⟨4, ?_⟩
           let args := equalVectors.args (left, right)
           let frame : Frame := ⟨memory.nextIdentity, [], [], 0, []⟩
           let leftValue := Value.scalar (.v{{width}} left)
           let rightValue := Value.scalar (.v{{width}} right)
           let result := Value.scalar (.i32 (if left == right then 1 else 0))
-          apply invoke_of_run (frame := frame) (entered := memory) Extracted.program_method0 rfl rfl
+          apply invoke_of_run (frame := frame) (entered := memory.enterActivation) Extracted.program_method0 rfl rfl
           rw [run_next (fuel := 3) (op := .ldarg 0) (target := 1) (values := [leftValue])
-            (nextFrame := frame) (updated := memory) Extracted.program_method0 rfl rfl]
+            (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
           rw [run_next (fuel := 2) (op := .ldarg 1) (target := 2) (values := [rightValue, leftValue])
-            (nextFrame := frame) (updated := memory) Extracted.program_method0 rfl rfl]
-          have call := step_call_intrinsic Extracted.method0 2 args frame memory (stack := [rightValue, leftValue])
+            (nextFrame := frame) (updated := memory.enterActivation) Extracted.program_method0 rfl rfl]
+          have call := step_call_intrinsic Extracted.method0 2 args frame memory.enterActivation
+            (stack := [rightValue, leftValue])
             (prefixes := {}) rfl Extracted.method0_model2 rfl
           rw [run_next (fuel := 1) (target := 3) (values := [result]) (nextFrame := frame)
-            (updated := memory) Extracted.program_method0 rfl (call.trans (by rfl))]
-          change Except.ok (memory, [Value.scalar (.i32
+            (updated := memory.enterActivation) Extracted.program_method0 rfl (call.trans (by rfl))]
+          change Except.ok (memory.enterActivation, [Value.scalar (.i32
             (CIL.NarrowKind.unsigned8.extend (if left == right then 1 else 0)))]) =
-            Except.ok (memory, [Value.scalar (.i32 (if left == right then 1 else 0))])
+            Except.ok (memory.enterActivation, [Value.scalar (.i32 (if left == right then 1 else 0))])
           rw [CIL.NarrowKind.extend_ite_one_zero]
         """, $$"""
         set_option maxRecDepth 8192 in
@@ -670,17 +671,22 @@ pending.Flush();
 
 static string ShuffleProof(int width, string contract) => $$"""
         set_option maxRecDepth 8192 in
-        /-- The compiled shuffle reads each valid span once and leaves caller memory unchanged. -/
+        /-- The compiled shuffle reads each valid span once and preserves caller storage. -/
         theorem correctness : {{contract}}.Holds Extracted.program 0 := by
           rintro ⟨s, c⟩ memory ⟨⟨sv, ss, sr⟩, cv, cs, cr⟩
-          apply MethodContract.Holds.intro (c := {{contract}}) (input := (s, c)) memory
-            (CIL.Vector.shuffleBytes{{width}} s.bits c.bits) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+          apply MethodContract.Holds.intro (c := {{contract}}) (input := (s, c)) memory.enterActivation
+            (CIL.Vector.shuffleBytes{{width}} s.bits c.bits) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
           refine ⟨32, ?_⟩
           change invoke Extracted.program 32 0
             [.bufferSpan (byteSpan s.address s.length), .bufferSpan (byteSpan c.address c.length)] memory =
-              .ok (memory, [.scalar (.v{{width}} (CIL.Vector.shuffleBytes{{width}} s.bits c.bits))])
-          have first := read_span memory s.address s.length (.v{{width}} s.bits) sv ss sr []
-          have second := read_span memory c.address c.length (.v{{width}} c.bits) cv cs cr [.scalar (.v{{width}} s.bits)]
+              .ok (memory.enterActivation, [.scalar (.v{{width}} (CIL.Vector.shuffleBytes{{width}} s.bits c.bits))])
+          have entered (address : ManagedReference) (shape : CIL.SnapshotShape) :
+              loadSnapshot memory.enterActivation address shape = loadSnapshot memory address shape := by
+            simp only [loadSnapshot, readSnapshot_enterActivation]
+          have first := read_span memory.enterActivation s.address s.length (.v{{width}} s.bits)
+            sv ss ((entered _ _).trans sr) []
+          have second := read_span memory.enterActivation c.address c.length (.v{{width}} c.bits)
+            cv cs ((entered _ _).trans cr) [.scalar (.v{{width}} s.bits)]
           cil_checked_steps [sv, cv, first, second]
         """;
 
@@ -761,6 +767,36 @@ void RejectHardware(string folder, string example, string member, string replace
 RejectHardware("Shuffle256", "Shuffle256", "Avx2::Shuffle(", "add64", "add");
 RejectHardware("Shuffle128", "Shuffle128", "Ssse3::Shuffle(", "shiftLeftBytes", "shift");
 
+// Writes a proof that the extraction maps each word-argument input to its expected 128-bit vector.
+string WriteVectorResults(string output, string description, ulong[][] inputs, string[] expected)
+{
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    var claims = inputs.Select((input, index) =>
+    {
+        var arguments = string.Join(", ", input.Select(word => $".scalar (.i64 {word})"));
+        return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] CIL.Safety.Memory.empty).map Prod.snd =\n" +
+            $"      .ok [.scalar (.v128 {expected[index]})]";
+    }).ToList();
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        import CIL.Safety.Execution
+        namespace ExampleProof
+        /-- Successful observations identify the successful checked execution result. -/
+        private theorem result_of_toOption {error value : Type} {result : Except error value}
+            {expected : value} (observed : result.toOption = some expected) : result = .ok expected := by
+          cases result <;> simp_all [Except.toOption]
+        #print axioms result_of_toOption
+        /-- {{description}} -/
+        theorem correctness :
+            {{string.Join(" ∧\n    ", claims)}} := by
+          exact ⟨{{string.Join(", ", claims.Select(_ => "by apply result_of_toOption; decide +kernel"))}}⟩
+        #print axioms correctness
+        end ExampleProof
+        """);
+    return proof;
+}
+
 // The hash round is compared with the host CPU's AESENC under a custom x64 and a custom ARM64 AES
 // profile; the ARM64 extraction must agree, since AESE with a zero key, AESMC and the key are AESENC.
 if (!X86Aes.IsSupported) throw new InvalidOperationException("The AES differential test needs an x86 AES host");
@@ -784,34 +820,12 @@ var aesObserved = aesInputs.Select(input =>
 }).ToArray();
 foreach (var (label, profile) in new[]
 {
-    ("AesRound-x64", DeclareAes("x64-v4", "aes")), ("AesRound-arm64", DeclareAes("arm64-advsimd", "armAes"))
+    ("AesRound-x64", Declare("x64-v4", "aes")), ("AesRound-arm64", Declare("arm64-advsimd", "armAes"))
 })
 {
     var output = Path.Combine(root, label);
-    Directory.CreateDirectory(output);
-    var proof = Path.Combine(output, "Proof.lean");
-    var claims = aesInputs.Select((input, index) =>
-    {
-        var arguments = string.Join(", ", input.Select(word => $".scalar (.i64 {word})"));
-        return $"(CIL.Safety.invoke Extracted.program 64 0 [{arguments}] CIL.Safety.Memory.empty).map Prod.snd =\n" +
-            $"      .ok [.scalar (.v128 {aesObserved[index]})]";
-    }).ToList();
-    File.WriteAllText(proof, $$"""
-        import Extracted
-        import CIL.Safety.Execution
-        namespace ExampleProof
-        /-- Successful observations identify the successful checked execution result. -/
-        private theorem result_of_toOption {error value : Type} {result : Except error value}
-            {expected : value} (observed : result.toOption = some expected) : result = .ok expected := by
-          cases result <;> simp_all [Except.toOption]
-        #print axioms result_of_toOption
-        /-- The host CPU's AESENC rounds of seeded random states and keys. -/
-        theorem correctness :
-            {{string.Join(" ∧\n    ", claims)}} := by
-          exact ⟨{{string.Join(", ", claims.Select(_ => "by apply result_of_toOption; decide +kernel"))}}⟩
-        #print axioms correctness
-        end ExampleProof
-        """);
+    var proof = WriteVectorResults(output, "The host CPU's AESENC rounds of seeded random states and keys.",
+        aesInputs, aesObserved);
     pending.Add(new(selectors["AesRound"], proof, output, Profile: profile),
         () => Console.WriteLine($"PASS hash round matches the host CPU's AESENC on {AesCases} blocks: {label}"));
 }
@@ -840,7 +854,7 @@ if (observedWrongRound != expectedZeroRound || observedRound != (expectedZeroRou
 
 foreach (var (label, profile, arm) in new[]
 {
-    ("x64", DeclareAes("x64-v4", "aes"), false), ("arm64", DeclareAes("arm64-advsimd", "armAes"), true)
+    ("x64", Declare("x64-v4", "aes"), false), ("arm64", Declare("arm64-advsimd", "armAes"), true)
 })
 {
     var result = arm ? """
@@ -897,6 +911,91 @@ RejectHardware("AesRound-x64", "AesRound", "X86.Aes::Encrypt(", "armEncrypt", "e
 RejectHardware("AesRound-arm64", "AesRound", "Arm.Aes::MixColumns(", "armEncrypt", "mix");
 Run(["dotnet", "run", "--file", At("Tests/AesHardware.cs")], cwd: Root);
 Console.WriteLine("PASS host AES instructions match the Lean AES model");
+
+// The SHA3 slice runs on x64, so its expected vectors come from the portable Keccak steps it fuses;
+// Tests/Sha3Hardware.cs compares the instructions themselves on an ARM64 SHA3 host.
+const int Sha3Cases = 8;
+var sha3Random = new Random(20261209);
+ulong Sha3Word()
+{
+    var bytes = new byte[sizeof(ulong)];
+    sha3Random.NextBytes(bytes);
+    return BitConverter.ToUInt64(bytes);
+}
+static ulong Sha3Lane(ulong a, ulong b, ulong c)
+{
+    var theta = a ^ b ^ c ^ ulong.RotateLeft(a, 1);
+    return ulong.RotateRight(b ^ theta, 20) ^ (c & ~theta);
+}
+var sha3Inputs = Enumerable.Range(0, Sha3Cases)
+    .Select(_ => Enumerable.Range(0, 6).Select(_ => Sha3Word()).ToArray()).ToArray();
+var sha3Round = runtime.GetMethod("Sha3Round")!;
+var sha3Expected = sha3Inputs.Select(input =>
+{
+    var expected = Vector128.Create(Sha3Lane(input[0], input[2], input[4]), Sha3Lane(input[1], input[3], input[5]));
+    if (System.Runtime.Intrinsics.Arm.Sha3.IsSupported &&
+        (Vector128<ulong>)sha3Round.Invoke(null, input.Cast<object>().ToArray())! != expected)
+        throw new InvalidOperationException("The host SHA3 slice disagrees with the portable Keccak steps.");
+    return $"0x{expected.GetElement(1):X16}{expected.GetElement(0):X16}";
+}).ToArray();
+var sha3Profile = Declare("arm64-advsimd", "armSha3");
+var sha3Output = Path.Combine(root, "Sha3Round-arm64");
+var sha3Proof = WriteVectorResults(sha3Output, "The portable Keccak theta, rho and chi steps of seeded random lanes.",
+    sha3Inputs, sha3Expected);
+pending.Add(new(selectors["Sha3Round"], sha3Proof, sha3Output, Profile: sha3Profile),
+    () => Console.WriteLine($"PASS SHA3 slice matches the portable Keccak steps on {Sha3Cases} lane pairs"));
+pending.Flush();
+// Without armSha3 the reachable calls are rejected on the ARM64 built-in and on an AES-only profile.
+foreach (var (label, profile) in new[]
+{
+    ("arm64-advsimd", "arm64-advsimd"), ("arm64-advsimd-armAes", Declare("arm64-advsimd", "armAes"))
+})
+{
+    var rejectedOutput = Path.Combine(root, $"Sha3Round-{label}");
+    Directory.CreateDirectory(rejectedOutput);
+    File.Delete(Path.Combine(rejectedOutput, "Extracted.lean"));
+    var rejectedRound = Execute(
+        Extract("extract", assembly, "Examples", selectors["Sha3Round"], rejectedOutput, profile));
+    if (rejectedRound.Code == 0 || File.Exists(Path.Combine(rejectedOutput, "Extracted.lean")) ||
+        !rejectedRound.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
+        throw new InvalidOperationException($"Sha3Round admitted without SHA3 under {label}: {rejectedRound.Output}");
+    Console.WriteLine($"PASS Sha3Round rejected under {label}");
+}
+// Forged evidence must not substitute EOR3 for the BCAX the raw call names.
+RejectHardware("Sha3Round-arm64", "Sha3Round", "Arm.Sha3::BitwiseClearXor(", "sha3Xor", "eor3");
+Run(["dotnet", "run", "--file", At("Tests/Sha3Hardware.cs")], cwd: Root);
+Console.WriteLine("PASS host SHA3 instructions checked against the Lean SHA3 model");
+
+// The ARM64 SHA3 Keccak-f[1600] kernel widens scalar lanes with ToVector128Unsafe, so its single-state
+// path relies on ^ and the SHA3 instructions carrying the unspecified upper lane through.
+var keccakSelector = metadata.GetType("Examples.KeccakArmSha3").Methods
+    .Single(method => method.Name == "KeccakF1600").FullName;
+var keccakOutput = Path.Combine(root, "KeccakArmSha3-arm64");
+Directory.CreateDirectory(keccakOutput);
+var keccakProof = Path.Combine(keccakOutput, "Proof.lean");
+File.WriteAllText(keccakProof, """
+import Extracted
+namespace ExampleProof
+open Extracted in
+theorem kernel_translation_valid : CIL.Extraction.TranslationValid rawLayouts computedLayouts
+    assemblies platformDefinitions methodEvidence imports program managedDeclarations :=
+  translation_valid
+#print axioms kernel_translation_valid
+end ExampleProof
+""");
+pending.Add(new(keccakSelector, keccakProof, keccakOutput, "ExampleProof.kernel_translation_valid",
+    Profile: sha3Profile),
+    () => Console.WriteLine("PASS ARM64 SHA3 Keccak-f[1600] kernel extracts and validates"));
+pending.Flush();
+var keccakRejectedOutput = Path.Combine(root, "KeccakArmSha3-arm64-advsimd");
+Directory.CreateDirectory(keccakRejectedOutput);
+File.Delete(Path.Combine(keccakRejectedOutput, "Extracted.lean"));
+var keccakRejected = Execute(
+    Extract("extract", assembly, "Examples", keccakSelector, keccakRejectedOutput, "arm64-advsimd"));
+if (keccakRejected.Code == 0 || File.Exists(Path.Combine(keccakRejectedOutput, "Extracted.lean")) ||
+    !keccakRejected.Output.Contains("Reachable intrinsic lacks ArmSha3", StringComparison.Ordinal))
+    throw new InvalidOperationException($"Keccak kernel admitted without SHA3: {keccakRejected.Output}");
+Console.WriteLine("PASS Keccak kernel rejected under arm64-advsimd");
 
 // The x64-v4 sign window extraction must return VPERMT2Q's documented result, which an AVX-512 host must
 // also produce. The windows a 256-bit arithmetic shift loads come first, then indices with random high bits.
@@ -1205,12 +1304,12 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["AndNot"], Pa
       results value := [.scalar (.i64 value)]
       pre _ _ := True
       footprint _ := []
-      post pair before after value := after = before ∧ value = ((~~~pair.1) &&& pair.2)
+      post pair before after value := after = before.enterActivation ∧ value = ((~~~pair.1) &&& pair.2)
     """, """
     theorem correctness : andNot.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      apply MethodContract.Holds.intro (c := andNot) (input := (left, right)) memory
-        ((~~~left) &&& right) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := andNot) (input := (left, right)) memory.enterActivation
+        ((~~~left) &&& right) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       have widths := CIL.DeclaredSignature.binaryPrimitiveStorage Extracted.environment.rawLayouts
         Extracted.method0.declared .uint64 rfl
       exact ⟨256, invoke_broadcastBinary_word Extracted.profile .andNot 3 left right _ memory
@@ -1219,7 +1318,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["AndNot"], Pa
     /-- The reversed operands return one where the contract requires two. -/
     theorem correctness : andNot.Refuted Extracted.program 0 := by
       apply MethodContract.Refuted.of_return (c := andNot) (input := (1, 2))
-        (initial := Memory.empty) (fuel := 16) (final := Memory.empty)
+        (initial := Memory.empty) (fuel := 16) (final := Memory.empty.enterActivation)
         (values := [.scalar (.i64 1)]) trivial (by rfl)
       rintro ⟨_, value, encoded, _, rfl⟩
       revert encoded
@@ -1244,12 +1343,12 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["EqualWords12
     theorem correctness : equalWords.Holds Extracted.program 0 := by
       intro w memory _
       let equal := (((w.d ++ w.c) ++ (w.b ++ w.a)) == w.expected)
-      apply MethodContract.Holds.intro (c := equalWords) (input := w) memory equal ?_
-        (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := equalWords) (input := w) memory.enterActivation equal ?_
+        (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨32, ?_⟩
-      change Except.ok (memory, [Value.scalar (.i32
+      change Except.ok (memory.enterActivation, [Value.scalar (.i32
         (CIL.NarrowKind.unsigned8.extend (if equal then 1 else 0)))]) =
-        Except.ok (memory, [Value.scalar (.i32 (if equal then 1 else 0))])
+        Except.ok (memory.enterActivation, [Value.scalar (.i32 (if equal then 1 else 0))])
       rw [CIL.NarrowKind.extend_ite_one_zero]
     """, """
     /-- Moving the only set bit from lane zero to lane one changes the return to false. -/
@@ -1271,8 +1370,8 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["CreateWords"
     /-- The compiled method puts every word in its declared lane. -/
     theorem correctness : createWords.Holds Extracted.program 0 := by
       intro w memory _
-      apply MethodContract.Holds.intro (c := createWords) (input := w) memory (lanes w)
-        ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := createWords) (input := w) memory.enterActivation (lanes w)
+        ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨64, rfl⟩
     """, """
     private def input : Words := ⟨1, 0, 0, 0, 0, 0, 0, 0⟩
@@ -1300,24 +1399,24 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["ReverseLimbs
       results value := [.scalar (.v128 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧
+      post input before after value := after = before.enterActivation ∧
         value = pack128 (reverseBytes input.1) (reverseBytes input.2)
     """, """
     /-- REV64 reverses each input limb and preserves the caller's memory. -/
     theorem correctness : reversed.Holds Extracted.program 0 := by
       rintro ⟨low, high⟩ memory -
-      apply MethodContract.Holds.intro (c := reversed) (input := (low, high)) memory
-        (pack128 (reverseBytes low) (reverseBytes high)) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := reversed) (input := (low, high)) memory.enterActivation
+        (pack128 (reverseBytes low) (reverseBytes high)) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨64, ?_⟩
       change invoke Extracted.program 64 0 [.scalar (.i64 low), .scalar (.i64 high)] memory =
-        .ok (memory, [.scalar (.v128 (pack128 (reverseBytes low) (reverseBytes high)))])
+        .ok (memory.enterActivation, [.scalar (.v128 (pack128 (reverseBytes low) (reverseBytes high)))])
       rw [← map128_pack128]
       rfl
     """, """
     /-- Distinct limbs expose the swapped argument loads on a successful execution. -/
     theorem correctness : reversed.Refuted Extracted.program 0 := by
       have ran : invoke Extracted.program 64 0 [.scalar (.i64 1), .scalar (.i64 2)] Memory.empty =
-          .ok (Memory.empty, [.scalar (.v128 (pack128 (reverseBytes 2) (reverseBytes 1)))]) := rfl
+          .ok (Memory.empty.enterActivation, [.scalar (.v128 (pack128 (reverseBytes 2) (reverseBytes 1)))]) := rfl
       exact .of_return (input := (1, 2)) trivial ran
         (by rintro ⟨-, value, encoded, -, rfl⟩; revert encoded; decide)
     """, profile: "arm64-advsimd", imports: "import CIL.SIMD.PackedLanes");
@@ -1443,7 +1542,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- The saved vector fills the upper half and the return retires its private home. -/
     private theorem secondStore (data : Nat → BitVec 8) :
         run Extracted.program 6 0 13 (swap.args data) saved [] (highWritten data) =
-        .ok (expire (lowWritten data) 1, []) := by
+        .ok (expire (lowWritten data) 2, []) := by
       unfold lowWritten
       rw [← unpack data 0]
       with_unfolding_all rfl
@@ -1452,7 +1551,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["SwapHalves"]
     /-- Every in-place swap exchanges both halves inside the caller footprint. -/
     theorem correctness : swap.Holds Extracted.program 0 := by
       rintro data _ rfl
-      refine ⟨19, (expire (lowWritten data) 1, []), ?_, framed data, (), rfl, swapped data⟩
+      refine ⟨19, (expire (lowWritten data) 2, []), ?_, framed data, (), rfl, swapped data⟩
       exact (firstLoad data 12).trans ((saveAndLoad data 8).trans ((firstStore data 6).trans (secondStore data)))
     """, """
     theorem correctness : swap.Refuted Extracted.program 0 := by
@@ -1687,18 +1786,18 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
       results value := [.scalar (.v128 value)]
       pre _ _ := True
       footprint _ := []
-      post input before after value := after = before ∧
+      post input before after value := after = before.enterActivation ∧
         value = pack128 (product input.1.1 input.2.1) (product input.1.2 input.2.2)
     """, """
     set_option maxRecDepth 8192 in
     /-- The compiled SSE2 method multiplies the low halves for all four arguments. -/
     theorem correctness : evenProducts.Holds Extracted.program 0 := by
       rintro ⟨⟨a, b⟩, c, d⟩ memory -
-      apply MethodContract.Holds.intro (c := evenProducts) (input := ((a, b), (c, d))) memory
-        (pack128 (product a c) (product b d)) ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := evenProducts) (input := ((a, b), (c, d))) memory.enterActivation
+        (pack128 (product a c) (product b d)) ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       refine ⟨64, ?_⟩
       change invoke Extracted.program 64 0 _ memory =
-        .ok (memory, [.scalar (.v128 (pack128 (product a c) (product b d)))])
+        .ok (memory.enterActivation, [.scalar (.v128 (pack128 (product a c) (product b d)))])
       unfold product
       rw [← sseMultiplyEven32_pack128]
       rfl
@@ -1710,7 +1809,7 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
 
     /-- The observed high-half products violate the low-half postcondition. -/
     private theorem wrongProducts :
-        ¬ evenProducts.Returns witness Memory.empty Memory.empty [.scalar (.v128 (pack128 5 21))] := by
+        ¬ evenProducts.Returns witness Memory.empty Memory.empty.enterActivation [.scalar (.v128 (pack128 5 21))] := by
       rintro ⟨value, encoded, -, rfl⟩
       exact (by decide : ¬ ([CIL.Safety.Value.scalar (.v128 (pack128 5 21))] =
         [.scalar (.v128 (pack128 12 32))])) encoded
@@ -1720,11 +1819,11 @@ verification.VerifyContractVariant(assembly, "Examples", selectors["MultiplyEven
     /-- Selecting the odd UInt32 elements instead returns the two high-half products. -/
     theorem correctness : evenProducts.Refuted Extracted.program 0 := by
       have ran : invoke Extracted.program 64 0 (evenProducts.args witness) Memory.empty =
-          .ok (Memory.empty, [.scalar (.v128 (pack128 5 21))]) := by
+          .ok (Memory.empty.enterActivation, [.scalar (.v128 (pack128 5 21))]) := by
         simp only [evenProducts, witness]
         cil_checked_steps [] <;> rfl
       exact MethodContract.Refuted.of_return (c := evenProducts) (input := witness)
-        (program := Extracted.program) (fuel := 64) (method := 0) (final := Memory.empty)
+        (program := Extracted.program) (fuel := 64) (method := 0) (final := Memory.empty.enterActivation)
         (values := [.scalar (.v128 (pack128 5 21))]) trivial ran (fun h => wrongProducts h.2)
     """, profile: "x64-sse42", imports: "import CIL.SIMD.PackedLanes");
 Console.WriteLine("PASS SSE2 even-lane product contract and certified odd-lane replacement");
@@ -1743,6 +1842,116 @@ Console.WriteLine("PASS MultiplyEven128 rejected under scalar");
 // Forged evidence must not substitute the 256-bit multiply or another exact SSE call for PMULUDQ.
 RejectHardware("MultiplyEven128", "MultiplyEven128", "Sse2::Multiply(", "multiplyEven32", "wide");
 RejectHardware("MultiplyEven128", "MultiplyEven128", "Sse2::Multiply(", "shuffle128", "shuffle");
+// The Vector64 lane moves of a two-lane Keccak kernel, checked under the ARM64 built-in on caller bytes.
+foreach (var method in metadata.GetType("Examples.Vector64Lanes").Methods.Where(method => !method.IsConstructor))
+{
+    divisionMethods[method.Name] = method;
+    selectors[method.Name] = method.FullName;
+}
+Type laneRuntime = Assembly.LoadFile(assembly).GetType("Examples.Vector64Lanes")!;
+string LaneProof(string name, string summary, string claims, string tactic)
+{
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, TransferProofHeader(summary) + $$"""
+        theorem correctness :
+            {{claims.Replace("\n", "\n    ")}} := by
+          {{tactic}}
+        #print axioms correctness
+        end ExampleProof
+        """);
+    return proof;
+}
+var laneBytes = TransferInput();
+byte[] LaneAt(byte[] bytes, int offset) => bytes.AsSpan(offset, sizeof(ulong)).ToArray();
+// Lane one of each reference: the source at byte 3 and the destination at byte 40, both unaligned.
+var copied = laneBytes.ToArray();
+LaneAt(laneBytes, 3 + sizeof(ulong)).CopyTo(copied, 40 + sizeof(ulong));
+var copyArguments = ".reference (.address ⟨0, 3⟩), .reference (.address ⟨0, 40⟩), .scalar (.i64 1)";
+pending.Add(new(selectors["CopyLane"], LaneProof("CopyLane",
+        "GetLower of ToVector128Unsafe stores the loaded word and leaves every other byte unchanged.",
+        $"    {TransferOutcome(32, copyArguments, copied, "[]")}", "with_unfolding_all rfl"),
+        Path.Combine(root, "CopyLane"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS CopyLane moves one unaligned word through the defined low lane"));
+var pair = VectorBits([.. LaneAt(laneBytes, 3 + sizeof(ulong)), .. LaneAt(laneBytes, 40 + sizeof(ulong))]);
+pending.Add(new(selectors["LoadPair"], LaneProof("LoadPair",
+        "Vector128.Create of two Vector64 loads places the first word in lane zero.",
+        $"    {TransferOutcome(32, copyArguments, laneBytes, $"[.scalar (.v128 {pair})]")}",
+        "with_unfolding_all rfl"), Path.Combine(root, "LoadPair"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS LoadPair joins two unaligned words, first operand lowest"));
+pending.Add(new(selectors["UnspecifiedUpper"], LaneProof("UnspecifiedUpper",
+        "Reading the upper lane of ToVector128Unsafe faults rather than returning a value.",
+        """
+            ((invoke Extracted.program 32 0 [.reference (.address ⟨0, 3⟩)] memory).mapError
+              (fun fault => fault.fault)).map Prod.snd =
+              .error (.unsupported "Intrinsic observes unspecified vector bits")
+        """, "with_unfolding_all rfl"), Path.Combine(root, "UnspecifiedUpper"), Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS UnspecifiedUpper faults on the unspecified upper lane"));
+// ZIP1 takes the low lane of each operand and ZIP2 the high lane, first operand lowest.
+var zipRandom = new Random(20261213);
+ulong ZipWord()
+{
+    var bytes = new byte[sizeof(ulong)];
+    zipRandom.NextBytes(bytes);
+    return BitConverter.ToUInt64(bytes);
+}
+string LaneVector(Vector128<ulong> value)
+{
+    var bytes = new byte[16];
+    value.AsByte().CopyTo(bytes);
+    return VectorBits(bytes);
+}
+foreach (var (name, high) in new[] { ("ZipLow", false), ("ZipHigh", true) })
+{
+    var claims = Enumerable.Range(0, 2).Select(_ =>
+    {
+        Vector128<ulong> left = Vector128.Create(ZipWord(), ZipWord()), right = Vector128.Create(ZipWord(), ZipWord());
+        var lane = high ? 1 : 0;
+        var expected = Vector128.Create(left.GetElement(lane), right.GetElement(lane));
+        if (System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported &&
+            (Vector128<ulong>)laneRuntime.GetMethod(name)!.Invoke(null, [left, right])! != expected)
+            throw new InvalidOperationException($"Host {name} differs from the documented lane order.");
+        return Invocation([$".scalar (.v128 {LaneVector(left)})", $".scalar (.v128 {LaneVector(right)})"],
+            $".v128 {LaneVector(expected)}");
+    }).ToArray();
+    var output = Path.Combine(root, name);
+    Directory.CreateDirectory(output);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, $$"""
+        import Extracted
+        import CIL.Safety.Execution
+        namespace ExampleProof
+        /-- The documented ZIP lanes of seeded random operands. -/
+        theorem correctness :
+            {{string.Join(" ∧\n    ", claims)}} := by
+          exact ⟨{{string.Join(", ", claims.Select(_ => "by rfl"))}}⟩
+        #print axioms correctness
+        end ExampleProof
+        """);
+    pending.Add(new(selectors[name], proof, output, Profile: "arm64-advsimd"),
+        () => Console.WriteLine($"PASS {name} interleaves the documented lanes under arm64-advsimd"));
+}
+pending.Flush();
+// Zips need AdvSimd, and only the ulong forms of the zips and Vector64 transfers are modelled.
+foreach (var (name, profile, message) in new[]
+{
+    ("ZipLow", "scalar", "Reachable intrinsic lacks AdvSimd"),
+    ("RejectedUInt32Zip", "arm64-advsimd", "Rejected external call"),
+    ("RejectedByteLoad", "arm64-advsimd", "Rejected external call")
+})
+{
+    var rejectedOutput = Path.Combine(root, $"{name}-{profile}");
+    Directory.CreateDirectory(rejectedOutput);
+    File.Delete(Path.Combine(rejectedOutput, "Extracted.lean"));
+    var rejectedLane = Execute(Extract("extract", assembly, "Examples", selectors[name], rejectedOutput, profile));
+    if (rejectedLane.Code == 0 || File.Exists(Path.Combine(rejectedOutput, "Extracted.lean")) ||
+        !rejectedLane.Output.Contains(message, StringComparison.Ordinal))
+        throw new InvalidOperationException($"{name} admitted under {profile}: {rejectedLane.Output}");
+    Console.WriteLine($"PASS {name} rejected under {profile}");
+}
+// Forged evidence must not substitute ZIP2 for the ZIP1 the raw call names.
+RejectHardware("ZipLow", "ZipLow", "::ZipLow(", "zipHigh", "zip");
 BuildLeanTestLibraries("Checking replacement hardware method signatures", "+Tests.Support.IntrinsicMethods");
 rejectedHardware.Check(FixtureLeanPath());
 

@@ -48,10 +48,13 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceActivation targetActivation : Nat) (scope : scopes sourceActivation targetActivation)
+    (labels : mapping.LabelsOrdered sourceActivation targetActivation)
     {indices : LocalIndexMap} {sourceKinds targetKinds : List CIL.LocalKind}
     (selected : indices.Selects Eq sourceKinds targetKinds)
     (ready : ∀ kind ∈ targetKinds, localWidth kind < nativeLimit ∧
-      ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) :
+      (∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) ∧
+      ∀ size spans, kind = .structWithSpans size spans →
+        ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val) :
     ∃ later sourceSlots targetSlots sourceOwned targetOwned sourceAfter targetAfter,
       mapping.Extends later ∧
       makeLocals sourceActivation sourceKinds (sourceKinds.map fun _ => .unmodeled) source =
@@ -67,11 +70,11 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
       related, .nil, .nil⟩
   | @keep indices sourceKinds targetKinds sourceKind targetKind kindEqual selected induction =>
     cases kindEqual
-    obtain ⟨bounded, spanWidth⟩ := ready sourceKind List.mem_cons_self
+    obtain ⟨bounded, spanWidth, structFit⟩ := ready sourceKind List.mem_cons_self
     obtain ⟨paired, slot, owned, sourceHome, targetHome, extension, sourceMade,
       targetMade, homes, slotBound, ownedBounds⟩ := related.makeLocalUnmodeled sourceFormed
-        targetFormed staticBounds sourceActivation targetActivation scope sourceKind
-        bounded spanWidth
+        targetFormed staticBounds sourceActivation targetActivation scope labels sourceKind
+        bounded spanWidth structFit
     have sourceSetup := makeLocal_setup _ _ _ _ _ _ _ sourceMade
     have targetSetup := makeLocal_setup _ _ _ _ _ _ _ targetMade
     have nextStatic : ∀ binding ∈ sourceHome.staticBindings,
@@ -81,8 +84,11 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
       exact Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
       following, sourceRest, targetRest, remains, slots, ownedRest⟩ :=
-      induction homes (sourceSetup.wellFormed sourceFormed) (targetSetup.wellFormed targetFormed)
-        nextStatic (fun kind member => ready kind (List.mem_cons_of_mem _ member))
+      induction homes
+        (sourceSetup.wellFormed sourceFormed (related.labelsIssued labels).1)
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2)
+        nextStatic (labels.extend extension)
+        (fun kind member => ready kind (List.mem_cons_of_mem _ member))
     refine ⟨later, slot :: sourceSlots, paired.localSlot slot :: targetSlots,
       owned ++ sourceOwned, owned.map paired.image ++ targetOwned, sourceAfter, targetAfter,
       extension.trans following, ?_, ?_, remains, ?_, ?_⟩
@@ -94,16 +100,18 @@ theorem Memory.Renamed.makeLocalsUnmodeled {mapping : AllocationRenaming}
         ⟨slotBound, rfl⟩).extend following) slots
     · exact ((OwnedAllocations.mapped paired owned ownedBounds).extend following).append ownedRest
   | @skip indices sourceKinds targetKinds kind selected induction =>
-    obtain ⟨bounded, spanWidth⟩ := ready kind List.mem_cons_self
+    obtain ⟨bounded, spanWidth, structFit⟩ := ready kind List.mem_cons_self
     obtain ⟨skipped, slot, owned, home, extension, made, homes, privateOwned⟩ :=
-      related.skipLocalUnmodeled targetFormed targetActivation kind bounded spanWidth
+      related.skipLocalUnmodeled targetFormed targetActivation kind bounded spanWidth structFit
     have targetSetup := makeLocal_setup _ _ _ _ _ _ _ made
     have nextStatic : ∀ binding ∈ source.staticBindings,
         binding.2.allocation < skipped.sourceLimit :=
       fun binding member => Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
       following, sourceRest, targetRest, remains, slots, ownedRest⟩ :=
-      induction homes sourceFormed (targetSetup.wellFormed targetFormed) nextStatic
+      induction homes sourceFormed
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2) nextStatic
+        (labels.extend extension)
         (fun other member => ready other (List.mem_cons_of_mem _ member))
     refine ⟨later, sourceSlots, slot :: targetSlots, sourceOwned, owned ++ targetOwned,
       sourceAfter, targetAfter, extension.trans following, sourceRest, ?_, remains,
@@ -122,11 +130,14 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceActivation targetActivation : Nat) (scope : scopes sourceActivation targetActivation)
+    (labels : mapping.LabelsOrdered sourceActivation targetActivation)
     {indices : LocalIndexMap} {sourceKinds targetKinds : List CIL.LocalKind}
     {sourceValues targetValues : List CIL.Value}
     (selected : LocalDeclarations indices sourceKinds sourceValues targetKinds targetValues)
     (ready : ∀ kind ∈ targetKinds, localWidth kind < nativeLimit ∧
-      ∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64))
+      (∀ width writable, kind = .span width writable → (0 < width ∧ width < 2^64)) ∧
+      ∀ size spans, kind = .structWithSpans size spans →
+        ∀ span ∈ spans, span.offset + spanFieldSize ≤ size.val)
     {sourceSlots : List LocalSlot} {sourceOwned : List AllocationId} {sourceAfter : Memory}
     (made : makeLocals sourceActivation sourceKinds sourceValues source =
       .ok (sourceSlots, sourceOwned, sourceAfter)) :
@@ -153,10 +164,10 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
     rcases tail with ⟨slots, other, after⟩
     simp only [Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at made
     obtain ⟨rfl, rfl, rfl⟩ := made
-    obtain ⟨bounded, spanWidth⟩ := ready kind List.mem_cons_self
+    obtain ⟨bounded, spanWidth, structFit⟩ := ready kind List.mem_cons_self
     obtain ⟨paired, targetHome, extension, targetMade, homes, slotBound, ownedBounds⟩ :=
       related.makeLocalInitialized sourceFormed targetFormed staticBounds sourceActivation
-        targetActivation scope kind initial bounded spanWidth sourceMade
+        targetActivation scope labels kind initial bounded spanWidth structFit sourceMade
     have sourceSetup := makeLocal_setup _ _ _ _ _ _ _ sourceMade
     have targetSetup := makeLocal_setup _ _ _ _ _ _ _ targetMade
     have nextStatic : ∀ binding ∈ sourceHome.staticBindings,
@@ -166,8 +177,11 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
       exact Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, targetSlots, targetOwned, targetAfter, following, targetRest,
       remains, renamedSlots, ownedRest⟩ :=
-      induction homes (sourceSetup.wellFormed sourceFormed) (targetSetup.wellFormed targetFormed)
-        nextStatic (fun kind member => ready kind (List.mem_cons_of_mem _ member)) sourceRest
+      induction homes
+        (sourceSetup.wellFormed sourceFormed (related.labelsIssued labels).1)
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2)
+        nextStatic (labels.extend extension)
+        (fun kind member => ready kind (List.mem_cons_of_mem _ member)) sourceRest
     refine ⟨later, paired.localSlot slot :: targetSlots, owned.map paired.image ++ targetOwned,
       targetAfter, extension.trans following, ?_, remains, ?_, ?_⟩
     · simp only [makeLocals, targetMade, targetRest, Bind.bind, Except.bind,
@@ -177,17 +191,21 @@ theorem Memory.Renamed.makeLocalsInitialized {mapping : AllocationRenaming}
     · exact ((OwnedAllocations.mapped paired owned ownedBounds).extend following).append ownedRest
   | @skip indices sourceKinds sourceValues targetKinds targetValues kind initial fits
       selected induction =>
-    obtain ⟨bounded, spanWidth⟩ := ready kind List.mem_cons_self
+    obtain ⟨bounded, spanWidth, structFit⟩ := ready kind List.mem_cons_self
     obtain ⟨skipped, slot, owned, home, extension, madeHome, homes, privateOwned⟩ :=
-      related.skipLocalInitialized targetFormed targetActivation kind initial fits bounded spanWidth
+      related.skipLocalInitialized targetFormed targetActivation kind initial fits bounded
+        spanWidth structFit
     have targetSetup := makeLocal_setup _ _ _ _ _ _ _ madeHome
     have nextStatic : ∀ binding ∈ source.staticBindings,
         binding.2.allocation < skipped.sourceLimit :=
       fun binding member => Nat.lt_of_lt_of_le (staticBounds binding member) extension.source
     obtain ⟨later, targetSlots, targetOwned, targetAfter, following, targetRest,
       remains, slots, ownedRest⟩ :=
-      induction homes sourceFormed (targetSetup.wellFormed targetFormed) nextStatic
-        (fun other member => ready other (List.mem_cons_of_mem _ member)) made
+      induction homes sourceFormed
+        (targetSetup.wellFormed targetFormed (related.labelsIssued labels).2) nextStatic
+        (labels.extend extension)
+        (fun other member => ready other (List.mem_cons_of_mem _ member))
+        made
     refine ⟨later, slot :: targetSlots, owned ++ targetOwned, targetAfter,
       extension.trans following, ?_, remains, .skip slot slots, ?_⟩
     · simp only [makeLocals, madeHome, targetRest, Bind.bind, Except.bind,

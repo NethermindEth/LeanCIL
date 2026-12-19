@@ -129,18 +129,18 @@ internal static partial class ProofOutline
             Line($"  have checked : {spec.ArgumentValues}.mapM (checkedValue initial) =");
             Line($"      .ok {spec.ArgumentValues} := by simp [cil_checked, ← same, state.formed]");
             Line($"  have setup : enterFrame Extracted.method0 {spec.ArgumentValues} initial =");
-            Line("      .ok (⟨initial.nextIdentity, [], [], 0, []⟩, initial) := by rfl");
+            Line("      .ok (⟨initial.nextIdentity, [], [], 0, []⟩, initial.enterActivation) := by rfl");
             Line($"  refine invoke_loop_satisfies Extracted.program_method0 checked setup {HeaderTerm}");
             Line($"    (invariant {Parameters} initial) (measure {Parameters} initial) (fun start => ?_) ?_");
             Line("  ·");
             var entry = Path("state");
-            entry.Memory = "initial";
+            entry.Memory = "initial.enterActivation";
             entry.Facts.Add("same");
             foreach (var field in fields)
             {
                 Line($"    have {field.ReadName} := state.{field.ReadName}");
                 Line($"    rw [same] at {field.ReadName}");
-                entry.Reads[field.Offset] = field.ReadName;
+                entry.Reads[field.Offset] = field.ReadName + ".enterActivation";
                 if (field.Written)
                 {
                     Line($"    have {field.OwnedName} := state.{field.OwnedName}");
@@ -152,8 +152,8 @@ internal static partial class ProofOutline
             Line("      simpa only [same] using state.formed");
             Line("    have wellFormed : initial.WellFormed := by simpa only [same] using state.wellFormed");
             entry.Formed = "formed";
-            entry.WellFormed = "wellFormed";
-            entry.Confined = "Confined.refl _ _";
+            entry.WellFormed = "(initial.enterActivation_setup.wellFormed wellFormed)";
+            entry.Confined = "Confined.enterActivation _ initial";
             Walk(entry, 0, "    ", "start", false);
             Line("  · intro state invariantHeld next");
             Walk(Path("state"), header, "    ", "next", true);

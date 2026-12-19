@@ -101,12 +101,12 @@ string Correctness(string name, string support, string operation, string prefix 
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
     /-- The extracted method meets its contract in arbitrary caller memory. -/
     theorem {{name}}.correctness : {{name}}.contract.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
-      refine MethodContract.Holds.intro (c := {{name}}.contract) (input := (left, right)) memory
-        [.scalar (.i64 (left {{operation}} right))] ?_ (Confined.refl _ memory) ⟨rfl, rfl⟩
+      refine MethodContract.Holds.intro (c := {{name}}.contract) (input := (left, right)) memory.enterActivation
+        [.scalar (.i64 (left {{operation}} right))] ?_ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
       dsimp only [{{name}}.contract]
       {{tactic}}cil_checked_steps []
       all_goals simp only [BitVec.add_comm]
@@ -146,7 +146,7 @@ File.WriteAllText(Path.Combine(package, "Raw.lean"), """
     /-- The extracted method computes the wrapping sum in arbitrary caller memory. -/
     theorem Raw.correctness (left right : CIL.W64) (memory : Memory) :
         ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i64 left), .scalar (.i64 right)]
-          memory = .ok (memory, [.scalar (.i64 (left + right))]) := by
+          memory = .ok (memory.enterActivation, [.scalar (.i64 (left + right))]) := by
       cil_checked_steps []
     #print axioms Raw.correctness
 
@@ -166,13 +166,13 @@ File.WriteAllText(Path.Combine(package, "Definitional.lean"), """
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 + input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 + input.2))]
     /-- Production's statement with the entry index named by `Definitional.entry`. -/
     theorem Definitional.correctness :
         Definitional.contract.Holds Extracted.program Definitional.entry := by
       rintro ⟨left, right⟩ memory -
-      refine MethodContract.Holds.intro (c := Definitional.contract) (input := (left, right)) memory
-        [.scalar (.i64 (left + right))] ?_ (Confined.refl _ memory) ⟨rfl, rfl⟩
+      refine MethodContract.Holds.intro (c := Definitional.contract) (input := (left, right)) memory.enterActivation
+        [.scalar (.i64 (left + right))] ?_ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
       dsimp only [Definitional.contract, Definitional.entry]
       cil_checked_steps []
       all_goals simp only [BitVec.add_comm]
@@ -189,7 +189,8 @@ File.WriteAllText(Path.Combine(directory, "plain.json"), """
       "advSimd": false, "sse2": false, "ssse3": false, "sse42": false, "avx": false, "avx2": false,
       "avx512F": false, "avx512FVL": false, "bmi1": false, "sse41": false, "avx512DQ": false,
       "avx512DQVL": false, "bmi2": false, "armBase64": false, "vector256Accelerated": false,
-      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false }
+      "x86Base64": false, "vector128Accelerated": false, "avx512Vbmi": false, "aes": false, "armAes": false,
+      "armSha3": false, "vector512Accelerated": false }
     """);
 // A recorded witness gives inputs whose wrong result differs from the wrapping sum.
 var template = Path.Combine(package, "Refutation.lean.in");
@@ -203,7 +204,7 @@ string Witness(string name, string statement, string proof, string operation = "
       pre _ _ := True
       footprint _ := []
       post input initial final values :=
-        final = initial ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+        final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
     /-- The witness inputs make the extracted method return other than the contract's result. -/
     theorem {{name}}.refuted : {{statement}} :=
       {{proof}}.of_return (input := (@LEFT@, @RIGHT@)) (initial := Memory.empty) trivial
