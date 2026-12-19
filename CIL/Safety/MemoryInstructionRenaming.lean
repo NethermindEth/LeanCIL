@@ -142,17 +142,17 @@ private theorem Memory.Renamed.spanEqualInstructionResult {mapping : AllocationR
   · repeat first | contradiction | cases observable | split at observable
 #print axioms Memory.Renamed.spanEqualInstructionResult
 
-/-- A byte span search reads the same bytes at the renamed view and pushes the same index. -/
+/-- A span search reads the same bytes at the renamed view and pushes the same index. -/
 private theorem Memory.Renamed.spanIndexOfAnyExceptInstructionResult
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target)
+    (related : Memory.Renamed mapping scopes source target) (width : Nat)
     (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
-    (observable : SuccessOrThrow (spanIndexOfAnyExceptInstruction stack source)) :
+    (observable : SuccessOrThrow (spanIndexOfAnyExceptInstruction width stack source)) :
     ResultRenamed mapping
       (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
         right.2 = left.2.map (indices.value mapping))
-      (spanIndexOfAnyExceptInstruction stack source)
-      (spanIndexOfAnyExceptInstruction (stack.map (indices.value mapping)) target) := by
+      (spanIndexOfAnyExceptInstruction width stack source)
+      (spanIndexOfAnyExceptInstruction width (stack.map (indices.value mapping)) target) := by
   unfold CIL.Safety.spanIndexOfAnyExceptInstruction at observable ⊢
   split at observable
   · rename_i value view rest
@@ -166,13 +166,26 @@ private theorem Memory.Renamed.spanIndexOfAnyExceptInstructionResult
     cases address : view.reference
     all_goals simp only [address, ManagedReference.Below] at viewBound
     all_goals simp only [SpanView.bytes, address, AllocationRenaming.managedReference]
-    all_goals repeat' first
-      | exact .ok ⟨related, rfl⟩
-      | exact .error _
-      | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
-         intro first second loaded same
-         subst second)
-      | (split <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure])
+    -- The operand's bytes do not depend on memory, so both sides hold the same result.
+    all_goals
+      cases operand : searchElement width value with
+      | error fault =>
+        obtain rfl := searchElement_error operand
+        simp only [Bind.bind, Except.bind]
+        repeat' first
+          | exact .error _
+          | contradiction
+          | (split <;> try simp only [*])
+      | ok element =>
+        simp only [Bind.bind, Except.bind]
+        repeat' first
+          | exact .ok ⟨related, rfl⟩
+          | exact .error _
+          | contradiction
+          | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
+             intro first second loaded same
+             subst second)
+          | (split <;> try simp only [*, Pure.pure, Except.pure])
   · repeat first | contradiction | cases observable | split at observable
 
 #print axioms Memory.Renamed.spanIndexOfAnyExceptInstructionResult
@@ -1585,7 +1598,7 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
       | with_reducible exact related.spanCopyInstructionResult _ _ _ bounds observable
       | with_reducible exact related.spanEqualInstructionResult _ _ bounds observable
       | with_reducible exact related.spanFillInstructionResult _ _ _ bounds observable
-      | with_reducible exact related.spanIndexOfAnyExceptInstructionResult _ bounds observable
+      | with_reducible exact related.spanIndexOfAnyExceptInstructionResult _ _ bounds observable
       | with_reducible exact related.spanReverseInstructionResult _ bounds observable
       | with_reducible exact related.arrayFillInstructionResult formed _ _ _ bounds observable
       | with_reducible exact related.wideArithmeticInstructionResult _ _ bounds observable

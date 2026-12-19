@@ -148,12 +148,11 @@ operation uses the closed element width for copies, fills and clears under every
 Both `Array.Fill<T>` overloads bind the method parameter in the open declaration and require
 a primitive or enum element. The range overload also requires two int32 bounds.
 
-The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads
-over `ReadOnlySpan<T>` and `Span<T>`, closed over `byte`, to their exact System.Memory targets.
-`.spanIndexOfAnyExcept` reads the span's whole extent through `SpanView.bytes`, with read
-authority and initialization required for every byte, and pushes the index the .NET method
-(`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
-faults on some spans the runtime searches successfully, but never returns a different index.
+The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads over `ReadOnlySpan<T>` and `Span<T>` to their exact System.Memory targets.
+It is closed over an integer type or `char`, for which the runtime's default equality is the equality of the element's bytes.
+`.spanIndexOfAnyExcept width` reads the span's whole extent through `SpanView.bytes`, with read authority and initialization required for every byte.
+It compares each `width`-byte element with the low `width` bytes of the operand and pushes the index the .NET method (`SpanHelpers.IndexOfAnyExcept`) returns.
+The runtime stops at the first mismatch, so the model faults on some spans the runtime searches successfully, but never returns a different index.
 
 The reversal entry binds `System.MemoryExtensions.Reverse<T>(Span<T>)`, closed over `byte`, to its exact System.Memory target.
 `.spanReverse` leaves a span of at most one byte untouched, as the .NET method does before it calls `SpanHelpers.Reverse`.

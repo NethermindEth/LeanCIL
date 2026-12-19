@@ -97,11 +97,11 @@ theorem Memory.Equivalent.spanEqualInstruction {m n : Memory} (same : m.Equivale
     | split
 #print axioms Memory.Equivalent.spanEqualInstruction
 
-/-- Equivalent memories return the same index from a byte span search. -/
+/-- Equivalent memories return the same index from a span search. -/
 theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same : m.Equivalent n)
-    (stack : List Value) :
-    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction stack m)
-      (spanIndexOfAnyExceptInstruction stack n) := by
+    (width : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction width stack m)
+      (spanIndexOfAnyExceptInstruction width stack n) := by
   unfold CIL.Safety.spanIndexOfAnyExceptInstruction SpanView.bytes
   simp only [same.spanValidate, same.read]
   repeat first
@@ -645,7 +645,7 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.spanCopyInstruction _ _ _
     · exact same.spanEqualInstruction _ _
     · exact same.spanFillInstruction _ _ _
-    · exact same.spanIndexOfAnyExceptInstruction _
+    · exact same.spanIndexOfAnyExceptInstruction _ _
     · exact same.spanReverseInstruction _
     · exact same.arrayFillInstruction _ _ _
     · exact same.wideArithmeticInstruction _ _

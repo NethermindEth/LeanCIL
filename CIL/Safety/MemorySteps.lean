@@ -232,32 +232,54 @@ theorem memoryInstruction_marshalRead_of_valid {memory : Memory} {kind : CIL.Tra
   memory_step_proof
 #print axioms step_memory_tryBinaryRead_eq
 
-/-- `IndexOfAnyExcept` on a byte span validates the view, reads every byte of it with read
-    authority and pushes the index of the first byte other than the low byte of `value`, or -1. -/
-@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_eq (value : CIL.W32) (view : SpanView)
-    (rest : List Value) :
-    modelStep (some (.memory .spanIndexOfAnyExcept)) body pc frame
+/-- `IndexOfAnyExcept` on a span of `width`-byte integers validates the view and reads all of it.
+    It pushes the index of the first element other than the low bytes of `value`, or -1.
+    The operand of an element of at most four bytes is an int32. -/
+@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_eq (width : Nat) (value : CIL.W32)
+    (view : SpanView) (rest : List Value) :
+    modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
       (.scalar (.i32 value) :: .bufferSpan view :: rest) memory = do
       let _ ← checkedAt view.reference 0 (view.validate memory)
-      if view.width != 1 then .error .invalidState else
-      let bytes ← checkedAt view.reference view.length (view.bytes memory)
-      return .next (pc + 1)
-        (.scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest) frame memory := by
+      if view.width != width then .error .invalidState else
+      let element ← searchElement width (.i32 value)
+      let bytes ← checkedAt view.reference (view.length * width) (view.bytes memory)
+      return .next (pc + 1) (.scalar (.i32
+        (indexOfAnyExcept (byteElements width view.length bytes) element)) :: rest)
+        frame memory := by
   memory_step_proof
 #print axioms step_memory_spanIndexOfAnyExcept_eq
 
-/-- A validated byte span whose bytes `SpanView.bytes` returns steps to the search result over
-    them. -/
-theorem step_memory_spanIndexOfAnyExcept_of_bytes {view : SpanView} {bytes : List (BitVec 8)}
-    (valid : view.validate memory = .ok ()) (byteWidth : view.width = 1)
-    (loaded : view.bytes memory = .ok bytes) (value : CIL.W32) (rest : List Value) :
-    modelStep (some (.memory .spanIndexOfAnyExcept)) body pc frame
+/-- The same search with the int64 operand of an eight-byte element. -/
+@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_i64_eq (width : Nat) (value : CIL.W64)
+    (view : SpanView) (rest : List Value) :
+    modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
+      (.scalar (.i64 value) :: .bufferSpan view :: rest) memory = do
+      let _ ← checkedAt view.reference 0 (view.validate memory)
+      if view.width != width then .error .invalidState else
+      let element ← searchElement width (.i64 value)
+      let bytes ← checkedAt view.reference (view.length * width) (view.bytes memory)
+      return .next (pc + 1) (.scalar (.i32
+        (indexOfAnyExcept (byteElements width view.length bytes) element)) :: rest)
+        frame memory := by
+  memory_step_proof
+#print axioms step_memory_spanIndexOfAnyExcept_i64_eq
+
+/-- A validated span of `width`-byte elements steps to the search result over its bytes.
+    `operand` gives the bytes of the value, and `loaded` the bytes `SpanView.bytes` returns. -/
+theorem step_memory_spanIndexOfAnyExcept_of_bytes {view : SpanView} {width : Nat}
+    {value : CIL.W32} {bytes element : List (BitVec 8)}
+    (valid : view.validate memory = .ok ()) (elementWidth : view.width = width)
+    (operand : searchElement width (.i32 value) = .ok element)
+    (loaded : view.bytes memory = .ok bytes) (rest : List Value) :
+    modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
       (.scalar (.i32 value) :: .bufferSpan view :: rest) memory =
-      .ok (.next (pc + 1)
-        (.scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest) frame memory) := by
+      .ok (.next (pc + 1) (.scalar (.i32
+        (indexOfAnyExcept (byteElements width view.length bytes) element)) :: rest)
+        frame memory) := by
   rw [step_memory_spanIndexOfAnyExcept_eq]
-  simp only [valid, byteWidth, loaded, checkedAt, bne_self_eq_false, Except.mapError,
-    Bind.bind, Except.bind, Pure.pure, Except.pure, Bool.false_eq_true, ite_false]
+  simp only [valid, elementWidth, operand, loaded, checkedAt, bne_self_eq_false,
+    Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure, Bool.false_eq_true,
+    ite_false]
 #print axioms step_memory_spanIndexOfAnyExcept_of_bytes
 
 /-- The bytes of a valid view span its whole extent. -/
@@ -279,10 +301,10 @@ theorem SpanView.bytes_length {memory : Memory} {view : SpanView} {bytes : List 
   · exact read_length loaded
 #print axioms SpanView.bytes_length
 
-/-- Below 2^31 bytes, the search result is negative exactly when every byte equals `value`. -/
-theorem indexOfAnyExcept_toInt_neg_iff {bytes : List (BitVec 8)} {value : BitVec 8}
-    (bounded : bytes.length < 2 ^ 31) :
-    (indexOfAnyExcept bytes value).toInt < 0 ↔ ∀ byte ∈ bytes, byte = value := by
+/-- Below 2^31 elements, the search result is negative exactly when every one equals `value`. -/
+theorem indexOfAnyExcept_toInt_neg_iff [BEq α] [LawfulBEq α] {elements : List α} {value : α}
+    (bounded : elements.length < 2 ^ 31) :
+    (indexOfAnyExcept elements value).toInt < 0 ↔ ∀ element ∈ elements, element = value := by
   unfold indexOfAnyExcept
   split
   · rename_i index found
@@ -300,19 +322,50 @@ theorem indexOfAnyExcept_toInt_neg_iff {bytes : List (BitVec 8)} {value : BitVec
     exact ⟨fun _ => missing, fun _ => by decide⟩
 #print axioms indexOfAnyExcept_toInt_neg_iff
 
-/-- On a validated byte span whose bytes `SpanView.bytes` returns, the search result is negative
-    exactly when every byte of the span equals `value`. -/
+/-- `byteElements` gives exactly `count` elements. -/
+theorem byteElements_length (width count : Nat) (bytes : List (BitVec 8)) :
+    (byteElements width count bytes).length = count := by
+  induction count generalizing bytes with
+  | zero => rfl
+  | succ count ih => simp [byteElements, ih]
+#print axioms byteElements_length
+
+/-- The one-byte elements of a byte list are its bytes. -/
+theorem byteElements_one (bytes : List (BitVec 8)) :
+    byteElements 1 bytes.length bytes = bytes.map fun byte => [byte] := by
+  induction bytes with
+  | nil => rfl
+  | cons first rest ih => simp [byteElements, ih]
+#print axioms byteElements_one
+
+/-- On a validated span, the search result is negative exactly when every element equals
+    `element`. -/
 theorem indexOfAnyExcept_toInt_neg_iff_of_bytes {memory : Memory} {view : SpanView}
-    {bytes : List (BitVec 8)} {value : BitVec 8} (valid : view.validate memory = .ok ())
-    (byteWidth : view.width = 1) (loaded : view.bytes memory = .ok bytes) :
-    (indexOfAnyExcept bytes value).toInt < 0 ↔ ∀ byte ∈ bytes, byte = value := by
+    {bytes element : List (BitVec 8)} (valid : view.validate memory = .ok ()) :
+    (indexOfAnyExcept (byteElements view.width view.length bytes) element).toInt < 0 ↔
+      ∀ candidate ∈ byteElements view.width view.length bytes, candidate = element := by
   apply indexOfAnyExcept_toInt_neg_iff
-  rw [SpanView.bytes_length valid loaded, byteWidth, Nat.mul_one]
+  rw [byteElements_length]
   unfold SpanView.validate at valid
   simp only [Bind.bind, Except.bind] at valid
   split at valid <;> try contradiction
   split at valid <;> first | contradiction | assumption
 #print axioms indexOfAnyExcept_toInt_neg_iff_of_bytes
+
+/-- On a validated byte span whose bytes `SpanView.bytes` returns, the search result is negative
+    exactly when every byte of the span equals `value`. -/
+theorem indexOfAnyExcept_toInt_neg_iff_of_byte {memory : Memory} {view : SpanView}
+    {bytes : List (BitVec 8)} {value : BitVec 8} (valid : view.validate memory = .ok ())
+    (byteWidth : view.width = 1) (loaded : view.bytes memory = .ok bytes) :
+    (indexOfAnyExcept (byteElements 1 view.length bytes) [value]).toInt < 0 ↔
+      ∀ byte ∈ bytes, byte = value := by
+  have whole : view.length = bytes.length := by
+    rw [SpanView.bytes_length valid loaded, byteWidth, Nat.mul_one]
+  have every := indexOfAnyExcept_toInt_neg_iff_of_bytes (bytes := bytes) (element := [value]) valid
+  rw [byteWidth, whole, byteElements_one] at every
+  rw [whole, byteElements_one]
+  simpa using every
+#print axioms indexOfAnyExcept_toInt_neg_iff_of_byte
 
 /-- `Reverse` on a byte span validates the view and leaves a span of at most one byte untouched.
     It reads a longer span whole and writes the bytes back in reverse order. -/
@@ -1558,18 +1611,33 @@ local macro "home_slice_proof" homeView:ident bufferView:ident : tactic => `(tac
   home_slice_proof spanSliceCount_home_view step_memory_bufferSpanSliceCount_eq
 #print axioms step_memory_spanSliceCount_home_eq
 
-/-- A byte span search through a home steps on the view its slot holds; any other slot faults. -/
-@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_home_eq (value : CIL.W32) (slot : Nat)
-    (rest : List Value) :
-    modelStep (some (.memory .spanIndexOfAnyExcept)) body pc frame
+/-- A span search through a home steps on the view its slot holds; any other slot faults. -/
+@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_home_eq (width : Nat)
+    (value : CIL.W32) (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
       (.scalar (.i32 value) :: .spanHome slot :: rest) memory =
       match spanView frame memory (.spanHome slot) with
-      | .ok (.bufferSpan view) => modelStep (some (.memory .spanIndexOfAnyExcept)) body pc frame
-        (.scalar (.i32 value) :: .bufferSpan view :: rest) memory
+      | .ok (.bufferSpan view) =>
+        modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
+          (.scalar (.i32 value) :: .bufferSpan view :: rest) memory
       | .ok _ => .error .invalidState
       | .error fault => .error fault := by
   home_step_proof
 #print axioms step_memory_spanIndexOfAnyExcept_home_eq
+
+/-- The same step through a home with the int64 operand of an eight-byte element. -/
+@[cil_step high] theorem step_memory_spanIndexOfAnyExcept_i64_home_eq (width : Nat)
+    (value : CIL.W64) (slot : Nat) (rest : List Value) :
+    modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
+      (.scalar (.i64 value) :: .spanHome slot :: rest) memory =
+      match spanView frame memory (.spanHome slot) with
+      | .ok (.bufferSpan view) =>
+        modelStep (some (.memory (.spanIndexOfAnyExcept width))) body pc frame
+          (.scalar (.i64 value) :: .bufferSpan view :: rest) memory
+      | .ok _ => .error .invalidState
+      | .error fault => .error fault := by
+  home_step_proof
+#print axioms step_memory_spanIndexOfAnyExcept_i64_home_eq
 
 /-- A reversal through a home steps on the view its slot holds; any other slot faults. -/
 @[cil_step high] theorem step_memory_spanReverse_home_eq (slot : Nat) (rest : List Value) :

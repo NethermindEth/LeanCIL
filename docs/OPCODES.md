@@ -510,11 +510,11 @@ binds for a writable receiver after converting it, compares the two views' bytes
 compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
 the comparer overloads are not modelled.
 
-`MemoryExtensions.IndexOfAnyExcept<byte>(ReadOnlySpan<byte>, byte)` and its `Span<byte>`
-overload return the index of the first byte other than the value, or -1. The model reads every
-byte of the span, so each must be readable and initialized even past the first mismatch; it
-needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
-element types and the multi-value and `SearchValues` overloads are unsupported.
+`MemoryExtensions.IndexOfAnyExcept<T>(ReadOnlySpan<T>, T)` and its `Span<T>` overload return the index of the first element other than the value, or -1.
+`T` is `char`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong`, whose equality is the equality of their bytes.
+The model reads every byte of the span, so each must be readable and initialized even past the first mismatch.
+It needs no write authority and leaves memory unchanged. A null empty span returns -1.
+Other element types and the multi-value and `SearchValues` overloads are unsupported.
 
 `MemoryExtensions.Reverse<byte>(Span<byte>)` reverses the bytes of the span in place.
 A span of at most one byte is left untouched and needs no access to its storage.
