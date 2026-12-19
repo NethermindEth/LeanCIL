@@ -7,7 +7,9 @@ method that takes references to a struct the library defines. It extends
 Format 2 contract descriptors carry the exact closed signature, definition
 signature, scoped type arguments and signature-scoped raw layout closure. These
 fields participate in the canonical sidecar interface hash. Format 1 covers ordinary
-primitive imports; generic instances and imported structs require format 2.
+primitive imports; generic instances and imported structs require format 2. A `Span<T>` or
+`ReadOnlySpan<T>` parameter of a primitive integer `T` is recorded in `typedSignature` with
+kind `span` and its element, and the caller passes it as one `.bufferSpan` value.
 
 To extract an exported instance, select the generic definition and supply each
 closed primitive integer argument in order:

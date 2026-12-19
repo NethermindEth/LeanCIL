@@ -21,7 +21,7 @@ internal sealed record ContractExport(string Identity, string Signature, int Par
 
 /// <summary>
 /// The publisher's record that one export meets its contract under one profile: a checked theorem and its
-/// statement, or, for a method whose body reaches a P/Invoke, the stated assumption that replaces the proof.
+/// statement, or, for a native-backed or admitted managed method, the stated assumption that replaces the proof.
 /// </summary>
 internal sealed record ContractCertification(string Identity, string Profile, string ImplementationSha256,
     string InterfaceDigest, string ClosureDigest,
