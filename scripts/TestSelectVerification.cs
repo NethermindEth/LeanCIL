@@ -492,6 +492,7 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/ContractImports/SpanCallerProof.lean"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =
