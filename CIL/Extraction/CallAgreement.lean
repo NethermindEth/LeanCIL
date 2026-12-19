@@ -241,7 +241,8 @@ private def staticInstruction (profile : FeatureProfile) (environment : CallLayo
   | _ => none
 
 /-- A call's raw claim determines its required instruction. Occupied pcs keep the linked
-    prefixes for the managed-call checks. An unlinked lowering cannot discard a prefix. -/
+    prefixes for the managed-call checks.
+    An unlinked site decodes through the runtime table only where `modelSite` holds. -/
 def methodInstruction (profile : FeatureProfile) (environment : CallLayouts)
     (methodOwner : String) (statics : Std.TreeMap Nat StaticFieldSite) (occupied : Std.TreeSet Nat)
     (roles : Array (Option FoldRole)) (reachable : Array Bool) :
@@ -255,7 +256,7 @@ def methodInstruction (profile : FeatureProfile) (environment : CallLayouts)
     else if occupied.contains pc then
       (runtimeCatalog.linkedRequirement environment profile raw).decode
         (fun _ => Instruction.ofRaw previous raw)
-    else if previous.any (isPrefixOpcode ·.opcode) then .unadmitted raw.opcode
+    else if !modelSite previous raw then .unadmitted raw.opcode
     else
       (runtimeCatalog.callRequirement environment profile none raw).decode
         (fun _ => Instruction.ofRaw previous raw)

@@ -1010,7 +1010,8 @@ internal static class MetadataValidation
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
-                            RuntimeModels.NewobjModel(reference, profile.Architecture))
+                            RuntimeModels.NewobjModel(reference, profile.Architecture) ||
+                            GenericMath.TruncatingCall(instruction))
                         {
                             callSites?.AddModel(instruction);
                             return;

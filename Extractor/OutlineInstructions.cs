@@ -68,6 +68,7 @@ internal static class OutlineInstructions
         {
             return;
         }
+        if (GenericMath.TruncatingCall(i)) return;
         var receiverCall = ObjectTypes.ReceiverCall(i);
         if (!receiverCall &&
             (i.OpCode.Code == Code.Callvirt || i is { OpCode.Code: Code.Call, Previous.OpCode.Code: Code.Constrained }))
