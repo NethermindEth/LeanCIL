@@ -23,6 +23,7 @@ import CIL.Extraction.StaticSpanModel
 import CIL.Extraction.SpanBulkModels
 import CIL.Extraction.SequenceEqualModels
 import CIL.Extraction.SpanSearchModels
+import CIL.Extraction.SpanReverseModels
 import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.ValueTupleModels
 import CIL.Extraction.RuntimeTypeModels
@@ -71,6 +72,7 @@ def modelFamilies : List (List ModelEntry) := [
   spanBulkEntries,
   sequenceEqualEntries,
   spanSearchEntries,
+  spanReverseEntries,
   spanConstructorEntries,
   valueTupleEntries,
   [stackProbeEntry],

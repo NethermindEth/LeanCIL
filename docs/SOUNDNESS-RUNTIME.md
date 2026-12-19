@@ -155,6 +155,11 @@ authority and initialization required for every byte, and pushes the index the .
 (`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
 faults on some spans the runtime searches successfully, but never returns a different index.
 
+The reversal entry binds `System.MemoryExtensions.Reverse<T>(Span<T>)`, closed over `byte`, to its exact System.Memory target.
+`.spanReverse` leaves a span of at most one byte untouched, as the .NET method does before it calls `SpanHelpers.Reverse`.
+For a longer span it snapshots the whole extent with read authority and writes the bytes back in reverse order with write authority.
+The runtime moves uninitialized bytes without reading them as values, so the model faults on some spans the runtime reverses, but never leaves different bytes.
+
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
 the method parameters. The closed reference fixes their types. `transferKind?` reads the

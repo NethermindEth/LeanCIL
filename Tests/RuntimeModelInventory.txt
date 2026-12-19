@@ -78,6 +78,7 @@ System.Memory::System.Void System.Buffers.Binary.BinaryPrimitives::WriteUInt64Bi
 System.Memory::System.Void System.Buffers.Binary.BinaryPrimitives::WriteUInt64LittleEndian(System.Span`1<System.Byte>,System.UInt64)
 System.Memory::System.Void System.Buffers.Binary.BinaryPrimitives::WriteUIntPtrBigEndian(System.Span`1<System.Byte>,System.UIntPtr)
 System.Memory::System.Void System.Buffers.Binary.BinaryPrimitives::WriteUIntPtrLittleEndian(System.Span`1<System.Byte>,System.UIntPtr)
+System.Memory::System.Void System.MemoryExtensions::Reverse(System.Span`1<T>)
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Arm.AdvSimd/Arm64::get_IsSupported()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Arm.AdvSimd::get_IsSupported()
 System.Runtime.Intrinsics::System.Boolean System.Runtime.Intrinsics.Arm.Aes/Arm64::get_IsSupported()

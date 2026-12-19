@@ -257,7 +257,8 @@ def spanFieldOperands (memory : Memory) : Nat → List Value → ExecutionResult
 def spanFieldOperandCount (operation : CIL.MemoryOp) : Nat :=
   match operation with
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .spanItem _
-  | .spanIndexOfAnyExcept | .spanLength | .spanSlice .. | .spanReadOnly | .spanReference =>
+  | .spanIndexOfAnyExcept | .spanReverse | .spanLength | .spanSlice .. | .spanReadOnly
+  | .spanReference =>
     operation.argumentCount
   | .arrayFill .. | .spanCreate | .createSpan _ | .spanEmpty .. | .spanFromReference ..
   | .spanSingleReference .. | .arraySpan .. | .binaryRead .. | .binaryWrite .. | .marshalRead ..

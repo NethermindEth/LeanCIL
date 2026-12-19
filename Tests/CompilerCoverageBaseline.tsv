@@ -208,6 +208,7 @@ Examples:System.Byte Examples.IntegerMath::MaxUInt8(System.Byte,System.Byte)	A	A
 Examples:System.Byte Examples.IntegerMath::MinUInt8(System.Byte,System.Byte)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.PrimitiveArrays::ReadByte(System.Byte[],System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.SpanReferences::At(System.ReadOnlySpan`1<System.Byte>&,System.Int32)	A	A	A	A	A	A	A	A
+Examples:System.Byte Examples.SpanReverse::First(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.StaticScalars::ReadByte()	B	B	B	B	B	B	B	B
 Examples:System.Byte Examples.StaticSpans::First()	A	A	A	A	A	A	A	A
 Examples:System.Byte Examples.StaticSpans::Last()	A	A	A	A	A	A	A	A
@@ -1304,6 +1305,8 @@ Examples:System.Void Examples.SpanReferences::SetHigh(System.ReadOnlySpan`1<Exam
 Examples:System.Void Examples.SpanReferences::WriteFirst(System.Span`1<System.Int32>&,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.SpanReferences::WriteSecond(System.ReadOnlySpan`1<System.UInt64>&,System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.SpanReferences::WriteWord(System.ReadOnlySpan`1<System.UInt64>&,System.UInt64)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.SpanReverse::InPlace(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.SpanReverse::Middle(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Square::.ctor(System.UInt64,System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.StaticPair`1::.ctor(T,System.UInt64)	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.StaticScalars::.cctor()	B	B	B	B	B	B	B	B
