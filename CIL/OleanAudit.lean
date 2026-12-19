@@ -61,13 +61,18 @@ reports a theorem stating a library contract's counterexample predicate as `refu
 one stating `Not` of a library contract's `Holds`, each read through the definitions at the
 statement's head as the kernel comparison unfolds them. A theorem that `matches` when `refuted`
 reports as `refutes` the subject of the counterexample predicate it was compared with.
+`term` also reports, as `holds`, the contract, program and method of a theorem stating a library
+contract's `Holds`, read through the same definitions, directly or as the claim of `HoldsGiven`
+about each linked program, whose program is then `HoldsGiven`'s base.
 
 RESULT (JSON):
   { "modules": { N: olean path },
     "theorems":  [{ "name": N, "error": string?, "axioms": [N, ...], "statement": string?,
                     "refutes": { "contract": N, "program": N?, "method": n?, "line": n,
                                  "column": n }?,
-                    "term": T?, "termError": string?, "matches": bool?, "mismatch": string? }],
+                    "term": T?, "termError": string?,
+                    "holds": { "contract": N, "usesImports": b, "program": N?, "method": n? }?,
+                    "matches": bool?, "mismatch": string? }],
     "constants": [{ "name": N, "error": string?, "axioms": [N, ...] }],
     "interfaces": { "error": string? },
     "closures": [{ "name": N, "error": string?, "kind": string?, "canonical": string? }],
@@ -261,15 +266,16 @@ def contracts : List Contract :=
 def aliasDepth : Nat := 16
 
 /-- `type` with the definition at its head unfolded, at most `depth` times, until the head is
-    `Not`, a contract predicate's name or no definition. Classification reads statements through
-    it, as the kernel comparison of statements unfolds any definition, so an alias of a contract
-    claim is classified as the claim it stands for. -/
+    `Not`, `HoldsGiven`, a contract predicate's name or no definition. Classification reads
+    statements through it, as the kernel comparison of statements unfolds any definition, so an
+    alias of a contract claim is classified as the claim it stands for. -/
 def unfoldAliases (find : Name → Option ConstantInfo) : Nat → Expr → Expr
   | 0, type => type
   | depth + 1, type =>
     match type.getAppFn with
     | .const name levels =>
-      if name == `Not || contracts.any (fun c => c.holds == name || c.refuted == name) then type
+      if name == `Not || name == `CIL.Safety.HoldsGiven ||
+          contracts.any (fun c => c.holds == name || c.refuted == name) then type
       else match find name with
         | some (.defnInfo info) => unfoldAliases find depth <| stripMData <|
             (info.value.instantiateLevelParams info.levelParams levels).beta type.getAppArgs
@@ -371,6 +377,44 @@ def refutation (env : Environment) (ownerOf : Name → Option Name) (thm : Name)
     ("program", toJson (program.map toString)), ("method", toJson method),
     ("line", toJson ranges.selectionRange.pos.line),
     ("column", toJson ranges.selectionRange.pos.column)]
+
+/-- A contract claim and the program it is about: `claim` and its program argument, or, for
+    `HoldsGiven base imports (fun linked => claim)` whose claim is about `linked`, that claim
+    read through `unfoldAliases` and `base`, which every linked program extends. `imports` must
+    be `fun _ => True` or the generated `Extracted.ImportsHold`, so a premise that cannot hold
+    does not make the claim vacuous. -/
+def givenClaim (env : Environment) (ownerOf : Name → Option Name) (claim : Expr) :
+    Option (Expr × Expr) :=
+  match claim.getAppFn, claim.getAppArgs with
+  | .const `CIL.Safety.HoldsGiven _, #[base, premise, linked] =>
+    let allowed := match stripMData premise with
+      | .lam _ _ body _ => (stripMData body).isConstOf ``True
+      | .const `Extracted.ImportsHold [] =>
+        ownerOf `Extracted.ImportsHold == some `ExtractedImports
+      | _ => false
+    if !allowed || ownerOf `CIL.Safety.HoldsGiven != some `CIL.Safety.Imports then none
+    else match stripMData linked with
+      | .lam _ _ body _ =>
+        let inner := unfoldAliases env.find? aliasDepth (stripMData body)
+        if inner.getAppArgs[3]?.map stripMData == some (Expr.bvar 0) then some (inner, base)
+        else none
+      | _ => none
+  | _, arguments => arguments[3]?.map (claim, ·)
+
+/-- When `type`, read through `unfoldAliases`, is a library contract's `Holds` applied to
+    arguments, directly or as the claim of a `HoldsGiven`, that contract and the program and
+    method it names, read as `refutation` reads them, and whether its premise is
+    `Extracted.ImportsHold`, which only an extraction with imports generates; otherwise `none`. -/
+def holdsClaim (env : Environment) (ownerOf : Name → Option Name) (type : Expr) : Option Json := do
+  let statement := unfoldAliases env.find? aliasDepth type
+  let (claim, program) ← givenClaim env ownerOf statement
+  let contract ← contractAt ownerOf (·.holds) claim
+  let program := programConstant? env aliasDepth (stripMData program)
+  let method := claim.getAppArgs[4]?.bind (methodIndex? env methodIndexDepth ∘ stripMData)
+  let usesImports := statement.getAppFn.isConstOf `CIL.Safety.HoldsGiven &&
+    statement.getAppArgs[1]?.any (fun arg => (stripMData arg).isConstOf `Extracted.ImportsHold)
+  return Json.mkObj [("contract", toJson contract.holds.toString), ("usesImports", toJson usesImports),
+    ("program", toJson (program.map toString)), ("method", toJson method)]
 
 /-- `holds`, a library contract's `Holds` applied to arguments, as that contract's counterexample
     predicate applied to the same arguments. -/
@@ -580,6 +624,8 @@ def theorem? (env : Environment) (req : Json)
       | some (.ok term) => [("term", term)]
       | some (.error error) => [("termError", toJson error)]
       | none => [("termError", toJson s!"Theorem has no declaring module: {thm}")]
+    if let some claim := holdsClaim env ownerOf type then
+      fields := fields ++ [("holds", claim)]
   if let .ok expected := req.getObjVal? "expected" then
     if let .obj members := expected then
       for (key, _) in members do

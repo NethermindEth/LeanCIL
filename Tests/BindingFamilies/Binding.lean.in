@@ -1,4 +1,5 @@
 import Extracted
+import CIL.Safety.MethodContract
 import Support
 /-! Exact extraction binding to a reviewed integer proof family. -/
 namespace Generated
@@ -24,4 +25,18 @@ theorem correctness (left right : CIL.W@width@) (memory : CIL.Safety.Memory) :
   BindingSupport.@shared@ Extracted.program Extracted.profile Extracted.environment declared
     rfl rfl rfl binding left right memory
 #print axioms correctness
+/-- The values the family returns for `left` and `right`. -/
+def returned (left right : CIL.W@width@) : List CIL.Safety.Value := [.scalar (@value@)]
+/-- The family theorem as a contract of the entry method that keeps caller memory. -/
+def contract : CIL.Safety.MethodContract (CIL.W@width@ × CIL.W@width@) where
+  args input := [.scalar (.i@width@ input.1), .scalar (.i@width@ input.2)]
+  pre _ _ := True
+  footprint _ := []
+  post input initial final values := final = initial ∧ values = returned input.1 input.2
+/-- The entry method meets the family's contract in arbitrary caller memory. -/
+theorem holds : contract.Holds Extracted.program 0 := by
+  rintro ⟨left, right⟩ memory -
+  exact CIL.Safety.MethodContract.Holds.intro (c := contract) (input := (left, right)) memory
+    (returned left right) ⟨@fuel@, correctness left right memory⟩ (CIL.Safety.Confined.refl _ memory) ⟨rfl, rfl⟩
+#print axioms holds
 end Generated
