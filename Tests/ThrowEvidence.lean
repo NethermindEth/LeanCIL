@@ -176,6 +176,51 @@ theorem accepts_two_strings (message : String) :
       some (2, .argumentOutOfRange) := rfl
 #print axioms accepts_two_strings
 
+/-- Parameter names survive the fold in the position required by each constructor. -/
+theorem parameter_name_loads :
+    let text := i 114 (.text "message")
+    let argument := i 115 (ctor runtime "System.ArgumentException" 2)
+    let range := i 115 (ctor runtime "System.ArgumentOutOfRangeException" 2)
+    let body := fun code => { raw code with parameters := [messageParameter] }
+    methodCode .scalar {} [] (List.replicate 4 true) (body [text, i 2, argument, i 122]) =
+      [.nop, .ldarg 0, .nop, .throw (some .argument)] ∧
+    methodCode .scalar {} [] (List.replicate 4 true)
+      (body [i 14 (.argument 0), text, range, i 122]) =
+      [.ldarg 0, .nop, .nop, .throw (some .argumentOutOfRange)] := by
+  exact ⟨rfl, rfl⟩
+#print axioms parameter_name_loads
+
+/-- A swapped operand, wrong owner or branch into a named throw cannot produce its fault. -/
+theorem parameter_name_shape :
+    let text := i 114 (.text "message")
+    let argument := i 115 (ctor runtime "System.ArgumentException" 2)
+    let range := i 115 (ctor runtime "System.ArgumentOutOfRangeException" 2)
+    let fake := i 115 (ctor "Fixture" "System.ArgumentException" 2)
+    foldRoles [i 2, text, argument, i 122] = List.replicate 4 none ∧
+    foldRoles [text, i 2, range, i 122] = List.replicate 4 none ∧
+    foldRoles [text, i 2, fake, i 122] = List.replicate 4 none ∧
+    foldRoles [text, i 2, argument, i 122, i 43 (.target 1)] =
+      List.replicate 4 (some .blocked) ++ [none] ∧
+    foldRoles [i 2, text, range, i 122, i 43 (.target 2)] =
+      List.replicate 4 (some .blocked) ++ [none] := by
+  decide +kernel
+#print axioms parameter_name_shape
+
+/-- A name must be a declared string parameter, including when a receiver shifts its index. -/
+theorem parameter_name_type :
+    let source := { raw [] with hasThis := true, parameters := [messageParameter] }
+    let head := some (FoldRole.parameterName true)
+    let inside := some (FoldRole.parameterName false)
+    scalarTransfer source (i 3) [] head = some [.other] ∧
+    scalarTransfer source (i 65033 (.argument 1)) [] inside = some [.other] ∧
+    scalarTransfer source (i 2) [] head = none ∧
+    scalarTransfer source (i 4) [] head = none ∧
+    scalarTransfer (raw []) (i 2) [] inside = none ∧
+    scalarTransfer { source with parameters := [.object runtime "Fixture.Other"] }
+      (i 3) [] head = none := by
+  decide +kernel
+#print axioms parameter_name_type
+
 theorem rejects_non_exception_certificate :
     ∀ claimed ∈ ExceptionType.all, ¬ FeatureFlowValid #[] (fun _ => none) (fun _ => none)
         (raw [i 115 (ctor runtime "System.Object" 0), i 122]) .scalar

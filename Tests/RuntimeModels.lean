@@ -1125,6 +1125,7 @@ private def ownsWholeSite : Option FoldRole → Bool
   | none => false
   | some .head => true
   | some .interior => true
+  | some (.parameterName _) => false
   | some .typeHead | some .typeOperand | some (.result _) => false
   | some (.typeBranch _) => false
   | some (.raise _) => false

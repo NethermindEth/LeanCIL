@@ -8,13 +8,14 @@ namespace Nethermind.LeanCIL;
 internal static class Throws
 {
     const int ArgumentLimit = 4;
-    /// <summary>
-    /// The folded raises with their operands and interiors, and the instructions of candidates left unfolded because a
-    /// clause protects their throw: a folded raise carries no object for a catch to test.
-    /// </summary>
+    // A folded raise carries no object for a catch to test. Protected throws stay unfolded.
     internal sealed record Analysis(
         Dictionary<Instruction, ExceptionType> Raises, HashSet<Instruction> Operands, HashSet<Instruction> Interior,
-        HashSet<Instruction> Protected);
+        HashSet<Instruction> Protected)
+    {
+        // Parameter loads remain live even when the constructor and literal are folded away.
+        internal HashSet<Instruction> ParameterNames { get; } = [];
+    }
 
     const string Message = "System.String";
     const string Inner = "System.Exception";
@@ -84,6 +85,49 @@ internal static class Throws
         bound is null || bound.Count == 0 ? cache.GetValue(method, method => Compute(method, null))
             : Compute(method, bound);
 
+    static bool StringArgument(MethodDefinition method, Instruction load)
+    {
+        var index = load.OpCode.Code switch
+        {
+            Code.Ldarg_0 => 0,
+            Code.Ldarg_1 => 1,
+            Code.Ldarg_2 => 2,
+            Code.Ldarg_3 => 3,
+            Code.Ldarg or Code.Ldarg_S when load.Operand is ParameterDefinition parameter =>
+                MethodArguments.Index(method, parameter),
+            _ => -1
+        };
+        index -= method.HasThis ? 1 : 0;
+        if (index < 0 || index >= method.Parameters.Count)
+        {
+            return false;
+        }
+        var type = method.Parameters[index].ParameterType;
+        return type is not TypeSpecification && type.MetadataType == MetadataType.String &&
+            LayoutEvidence.Scope(type) == TypeTests.RuntimeScope;
+    }
+
+    static (Instruction Name, ExceptionType Owner)? NamedThrow(MethodDefinition method, int start)
+    {
+        var code = method.Body.Instructions;
+        if (start + 3 >= code.Count || code[start + 3].OpCode.Code != Code.Throw ||
+            code[start + 2].OpCode.Code != Code.Newobj)
+        {
+            return null;
+        }
+        var first = code[start];
+        var second = code[start + 1];
+        if (first.OpCode.Code == Code.Ldstr && StringArgument(method, second))
+        {
+            return (second, ExceptionType.Argument);
+        }
+        if (second.OpCode.Code == Code.Ldstr && StringArgument(method, first))
+        {
+            return (first, ExceptionType.ArgumentOutOfRange);
+        }
+        return null;
+    }
+
     static Analysis Compute(MethodDefinition method, IReadOnlySet<Instruction>? bound)
     {
         var code = method.Body.Instructions;
@@ -93,8 +137,9 @@ internal static class Throws
         for (var at = 0; at < code.Count; at++)
         {
             var interpolated = messages.Contains(code[at]);
-            var count = interpolated ? 1 : 0;
-            while (!interpolated && count < ArgumentLimit && at + count < code.Count &&
+            var named = NamedThrow(method, at);
+            var count = named.HasValue ? 2 : interpolated ? 1 : 0;
+            while (named is null && !interpolated && count < ArgumentLimit && at + count < code.Count &&
                 code[at + count].OpCode.Code is Code.Ldstr or Code.Ldnull)
             {
                 count++;
@@ -103,6 +148,7 @@ internal static class Throws
             if (count == ArgumentLimit || raise >= code.Count || code[raise].OpCode.Code != Code.Throw ||
                 Raised(code[at + count], code, at, count) is not ExceptionType raised ||
                 (interpolated && raised != ExceptionType.Argument) ||
+                (named is { } candidate && candidate.Owner != raised) ||
                 bound?.Contains(code[at + count]) == true)
             {
                 continue;
@@ -119,7 +165,14 @@ internal static class Throws
             // ToStringAndClear still produces the message. Only the constructor is elided here.
             for (var k = interpolated ? at + 1 : at; k < raise; k++)
             {
-                analysis.Operands.Add(code[k]);
+                if (code[k] == named?.Name)
+                {
+                    analysis.ParameterNames.Add(code[k]);
+                }
+                else
+                {
+                    analysis.Operands.Add(code[k]);
+                }
             }
             for (var k = at + 1; k <= raise; k++)
             {

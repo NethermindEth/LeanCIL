@@ -772,7 +772,13 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     else
       let stored :: address :: rest := stack | none
       if address == home && storageCompatible stored value then return rest else none
-  -- A literal outside a folded throw is an object; a folded throw's message is never a value.
+  -- A folded parameter name must come from an actual string parameter, never the receiver.
+  if role matches some (.parameterName _) then
+    let some (.load index) := argumentOperation instruction | none
+    let receiver := raw.hasThis.toNat
+    guard (index >= receiver && raw.parameters[index - receiver]? == some messageParameter)
+    return .other :: stack
+  -- A literal outside a folded throw is an object.
   if opcode == 114 && role == none then
     let .text _ := instruction.operand | none
     return .object :: stack
@@ -903,7 +909,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
         (if opcode == 40 then [scalarType (.byref site.declaringType)] else []) else
       site.parameterTypes.reverse.map scalarType ++
         (if opcode != 115 && site.hasThis then [receiverKind site.declaringType] else [])
-    -- A folded throw's literal or null message arguments are never values on the stack.
+    -- Folded string operands carry the placeholder kind up to the exact constructor call.
     let folded := opcode == 115 && role == some .interior
     let inputs := if folded then
         stack.map (fun kind => if kind == .nullObject then .other else kind)
@@ -1350,7 +1356,7 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
       exact (calls.tailCall_target constrained rawAt tailAt codeAt live feature managed linked).1
     | blocked => exact supported.elim
     | head | interior | typeHead | typeOperand | result | raise | typeBranch | interpolation
-    | freshString | consumed =>
+    | freshString | consumed | parameterName =>
       exact (fixedRole_matches _ _ _ _ _ _ trivial).mp feature
   refine ⟨?_, bound, ?_⟩
   · cases pc with

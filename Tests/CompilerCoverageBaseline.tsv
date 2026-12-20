@@ -1327,7 +1327,9 @@ Examples:System.Void Examples.TailCalls::ForwardVoid(System.Int32&)	A	A	A	A	A	A	
 Examples:System.Void Examples.TailCalls::Store(System.Int32&)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Tally::.ctor(System.UInt32)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Throws::ThrowCharacter(System.Char)	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.Throws::ThrowDestination(System.String)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Throws::ThrowDivideByZero()	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.Throws::ThrowLength(System.String)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Throws::ThrowNull()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.TileArrays::Relane(Examples.Tiles,System.Runtime.Intrinsics.Vector128`1<System.UInt64>[])	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Tiles::.ctor()	A	A	A	A	A	A	A	A

@@ -471,8 +471,8 @@ def featureOpMatches (layouts : Array RawLayout) (raw : RawMethod)
         (65025 <= opcode && opcode <= 65029) || (43 <= opcode && opcode <= 69)) &&
         fallbackFeatureEffect instruction emitted
 
-/-- A closed type comparison retains its decoded loads, calls and comparison. A null operand in a
-    folded exception sequence pushes its object reference, and the throw raises the constructed type. -/
+/-- A folded throw retains null and parameter loads and raises the checked exception type.
+    A closed type comparison retains its decoded loads, calls and comparison. -/
 def featureOpMatchesAt (layouts : Array RawLayout) (raw : RawMethod)
     (role : Option FoldRole)
     (instruction : RawInstruction) (emitted : Instruction)
@@ -481,6 +481,7 @@ def featureOpMatchesAt (layouts : Array RawLayout) (raw : RawMethod)
   | some .head, .nop | some .interior, .nop => instruction.opcode != 20
   | some .head, .ldnull | some .interior, .ldnull =>
     instruction.opcode == 20 && instruction.operand == .none
+  | some (.parameterName _), _
   | some .typeHead, _ | some .typeOperand, _ | some (.result _), _ | some (.typeBranch _), _ =>
     valueEncodingMatches previous instruction emitted
   | some (.raise raised), .throw folded => some raised == folded
@@ -507,12 +508,12 @@ theorem fixedRole_matches (layouts : Array RawLayout) (method : RawMethod)
     (emitted : Instruction)
     (fixed : match role with
       | .head | .interior | .typeHead | .typeOperand | .result _ | .typeBranch _ | .raise _
-      | .interpolation _ | .freshString | .consumed => True
+      | .interpolation _ | .freshString | .consumed | .parameterName _ => True
       | _ => False) :
     featureOpMatchesAt layouts method (some role) raw emitted previous = true ↔
       Instruction.ofRole? role previous raw = some emitted := by
   cases role with
-  | typeHead | typeOperand | result | typeBranch =>
+  | typeHead | typeOperand | result | typeBranch | parameterName =>
     exact valueEncodingMatches_iff
   | argument | tailCall | blocked => exact fixed.elim
   | head | interior =>
@@ -535,7 +536,7 @@ def fixedRoleSite (instruction : RawInstruction) (role : Option FoldRole)
   (match role with
     | some .head | some .interior | some .typeHead | some .typeOperand | some (.result _)
     | some (.typeBranch _) | some (.raise _) | some (.interpolation _) | some .freshString
-    | some .consumed => true
+    | some .consumed | some (.parameterName _) => true
     | _ => false) &&
     !(boundSite instruction && !foldOwnsSite role) && !(emitted matches .unadmitted _)
 

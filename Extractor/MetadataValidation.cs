@@ -1021,8 +1021,8 @@ internal static class MetadataValidation
                         // Fold recognition scans the whole body, but only reachable unsupported throws are rejected.
                         if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw)
                             throw Call("Unsupported exception constructor", reference, method, instruction,
-                                "Use an admitted constructor with literal or null arguments, or pass a checked " +
-                                "interpolation directly to ArgumentException(string).");
+                                "Use literal or null arguments, a checked interpolation for ArgumentException, " +
+                                "or a literal message and a string parameter name in the constructor's order.");
                         if (instruction.OpCode.Code != Code.Newobj && reference.Name == ".ctor" &&
                             Spans.Is(reference.DeclaringType) &&
                             !Spans.ConstructorCalls(method).Contains(instruction))

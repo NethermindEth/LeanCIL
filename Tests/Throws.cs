@@ -32,6 +32,61 @@ var throwMethods = exampleModule.GetType("Examples.Throws").Methods;
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.Safety.Execution");
 
 CheckInterpolation();
+CheckNamedThrows();
+
+void CheckNamedThrows()
+{
+    foreach (var (method, fault, exception) in new[]
+    {
+        ("ThrowDestination", "argument", typeof(ArgumentException)),
+        ("ThrowLength", "argumentOutOfRange", typeof(ArgumentOutOfRangeException))
+    })
+    {
+        var entry = runtime.GetMethod(method)!;
+        foreach (var name in new string?[] { null, "", "destination" })
+        {
+            try
+            {
+                entry.Invoke(null, [name]);
+            }
+            catch (TargetInvocationException error) when (error.InnerException is ArgumentException raised &&
+                raised.GetType() == exception && raised.ParamName == name)
+            {
+                continue;
+            }
+            throw new InvalidOperationException($"Unexpected fault or parameter name for {method}.");
+        }
+        var instructions = throwMethods.Single(candidate => candidate.Name == method).Body.Instructions;
+        var throwPc = instructions.IndexOf(instructions.Single(site => site.OpCode.Code == Code.Throw));
+        var output = Path.Combine(root, method);
+        Directory.CreateDirectory(output);
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, $$"""
+            import Extracted
+            import CIL.Safety.SymbolicExecution
+            import CIL.Safety.HeapObjectFacts
+
+            /-! The parameter name may be null or any well-formed object reference. -/
+
+            namespace ExampleProof
+            open CIL.Safety
+
+            /-- The fault type and location are independent of the parameter name. -/
+            theorem correctness (memory : Memory) (name : ManagedReference)
+                (formed : formObject memory name = .ok (.object name)) :
+                ∃ fuel, invoke Extracted.program fuel 0 [.object name] memory =
+                  .error ⟨0, {{throwPc}}, .thrown .{{fault}}⟩ := by
+              cil_checked_steps [formed]
+            #print axioms correctness
+
+            end ExampleProof
+
+            """);
+        // Scalar and x64 can bind the CoreLib constructor. ARM64 exercises the fold itself.
+        queue.Add(new($"Throws::{method}(string)", proof, Path.Combine(output, "Verified"), Profile: "arm64-advsimd"),
+            () => Console.WriteLine($"PASS parameter name and exception type for {method} on ARM64"));
+    }
+}
 
 void CheckInterpolation()
 {
