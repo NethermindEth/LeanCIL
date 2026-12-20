@@ -83,6 +83,19 @@ internal sealed class FeatureConstants
         return value;
     }
 
+    // Only the formatted value and final string affect the constant stack.
+    internal void Interpolated(bool consumed, bool result)
+    {
+        if (consumed)
+        {
+            Pop();
+        }
+        if (result)
+        {
+            _stack.Add(null);
+        }
+    }
+
     internal void Step(Instruction instruction, MethodDefinition method, FeatureProfile profile, HashSet<int> addressed,
         bool? typeTest = null, bool? constantCall = null)
     {

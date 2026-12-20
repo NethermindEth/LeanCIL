@@ -578,6 +578,22 @@ internal static class MetadataValidation
         return copied;
     }
 
+    // The slot is a placeholder. No instruction outside a folded interpolation may observe the handler.
+    static void HandlerLocal(MethodDefinition method, VariableDefinition local)
+    {
+        var folded = Interpolations.Analyze(method).Folded;
+        foreach (var instruction in method.Body.Instructions)
+        {
+            var usesLocal = instruction.OpCode.Code is Code.Ldloc_0 or Code.Ldloc_1 or
+                Code.Ldloc_2 or Code.Ldloc_3 or Code.Ldloc_S or Code.Ldloc or Code.Stloc_0 or Code.Stloc_1 or
+                Code.Stloc_2 or Code.Stloc_3 or Code.Stloc_S or Code.Stloc or Code.Ldloca_S or Code.Ldloca;
+            if (usesLocal && !folded.Contains(instruction) && FeatureConstants.Local(instruction) == local.Index)
+            {
+                throw Interpolations.LocalRefusal(instruction);
+            }
+        }
+    }
+
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
 
     const string OpenGenericMethod = "Unsupported method metadata: open generic method";
@@ -787,8 +803,14 @@ internal static class MetadataValidation
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
-                    if (imports?.ValidateLocal(local.VariableType, profile) == true)
+                    if (Interpolations.IsHandler(local.VariableType))
+                    {
+                        HandlerLocal(method, local);
+                    }
+                    else if (imports?.ValidateLocal(local.VariableType, profile) == true)
+                    {
                         ImportedLocal(local, copiedLocals ??= CopiedLocals(method));
+                    }
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
                     if (HoldsSpans(local.VariableType, module, profile.Architecture))
                         AddressedLocal(local, copiedLocals ??= CopiedLocals(method));
@@ -985,7 +1007,8 @@ internal static class MetadataValidation
                     continue;
                 }
                 if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Ldftn or Code.Ldvirtftn) || instruction.Operand is not MethodReference reference ||
-                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction))
+                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction) ||
+                    Interpolations.Analyze(method).Folded.Contains(instruction))
                     continue;
                 if (typeTests!.Operands.Contains(instruction) || typeTests.Results.ContainsKey(instruction))
                 {
@@ -998,7 +1021,8 @@ internal static class MetadataValidation
                         // Fold recognition scans the whole body, but only reachable unsupported throws are rejected.
                         if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw)
                             throw Call("Unsupported exception constructor", reference, method, instruction,
-                                "Folded throws require an allowlisted System.Runtime constructor with literal strings or null arguments.");
+                                "Use an admitted constructor with literal or null arguments, or pass a checked " +
+                                "interpolation directly to ArgumentException(string).");
                         if (instruction.OpCode.Code != Code.Newobj && reference.Name == ".ctor" &&
                             Spans.Is(reference.DeclaringType) &&
                             !Spans.ConstructorCalls(method).Contains(instruction))

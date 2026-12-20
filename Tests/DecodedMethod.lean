@@ -19,7 +19,8 @@ is the decoder's method, written as literals its facts and stepping read, with a
 struct local written as `List.replicate size 0` so frame entry gives the term a caller's
 hypothesis about making that local names. A call decodes to the method its operand names, with
 the target the supplied link table gives its pc, and the call check rejects a link that names
-another method.
+another method. A compiled interpolated string folds only with the literal length and hole count
+the compiler emits, and an emitted use of its handler local refuses object admission.
 -/
 
 namespace Tests.DecodedMethod
@@ -1054,5 +1055,112 @@ def failedRaw : Extraction.RawMethod := sorry
   not evaluated -/
 #guard_msgs (whitespace := lax) in
 cil_evaluated failedCopy : Extraction.RawMethod := failedRaw
+
+/-- A direct call of an instance method of the interpolated string handler. -/
+private def handlerSite (name : MetadataName) (parameters : List TypeExpr) (result : TypeExpr) :
+    RawOperand :=
+  let method : MethodRef :=
+    { owner := interpolationHandler, name, hasThis := true, genericArity := 0,
+      returnType := result, parameters }
+  .call
+    { method, declared := method.signature 0x20, target := .external "handler",
+      typeArguments := [], parameterCount := parameters.length,
+      returnsValue := result != .void }
+
+/-- The handler's single-argument `AppendFormatted<T>(T)` closed over the supplied type. -/
+private def formattedSite (type : TypeExpr) : RawOperand :=
+  let method : MethodRef :=
+    { owner := interpolationHandler, name := name!"AppendFormatted", hasThis := true,
+      genericArity := 1, returnType := .void, parameters := [type], methodArguments := [type] }
+  .call
+    { method,
+      declared := { convention := 0x30, returnType := .void, parameters := [.parameter 0] },
+      target := .external "handler", typeArguments := [type], parameterCount := 1,
+      returnsValue := false }
+
+/-- The handler in local 0 appends "ab" and optionally formats argument 0. -/
+private def interpolated (literalLength holeCount : RawOperand) (hole := true)
+    (type : TypeExpr := .primitive .int32) : List RawInstruction :=
+  let int := TypeExpr.primitive .int32
+  [instr 0 18 (.local 0), instr 2 32 literalLength, instr 7 32 holeCount,
+    instr 12 40 (handlerSite name!".ctor" [int, int] .void),
+    instr 17 18 (.local 0), instr 19 114 (.text "ab"),
+    instr 24 40 (handlerSite name!"AppendLiteral" [messageParameter] .void)] ++
+  (if hole then [instr 29 18 (.local 0), instr 31 2, instr 32 40 (formattedSite type)] else []) ++
+  [instr 37 18 (.local 0), instr 39 40 (handlerSite name!"ToStringAndClear" [] messageParameter)]
+
+/-- The expected roles for a literal followed by one formatted argument. -/
+private def interpolatedRoles : List FoldRole :=
+  [.interpolation true, .interpolation false, .interpolation false, .interpolation false,
+    .interpolation false, .interpolation false, .interpolation false,
+    .interpolation false, .argument, .interpolation false, .consumed, .freshString]
+
+/-- An interpolation requires exact counts, at least one hole and no interior branch target. -/
+theorem interpolation_roles :
+    interpolationFold (interpolated (.integer 2) (.integer 1)) = some interpolatedRoles ∧
+      foldRoles (interpolated (.integer 2) (.integer 1)) = interpolatedRoles.map some ∧
+      foldRoles (interpolated (.integer 2) (.integer 1) ++ [instr 44 43 (.target 0)]) =
+        interpolatedRoles.map some ++ [none] ∧
+      foldRoles (interpolated (.integer 2) (.integer 1) ++ [instr 44 43 (.target 5)]) =
+        List.replicate 12 (some .blocked) ++ [none] ∧
+      interpolationFold (interpolated (.integer 3) (.integer 1)) = none ∧
+      interpolationFold (interpolated (.integer 2) (.integer 2)) = none ∧
+      interpolationFold (interpolated (.integer 0x7FFFFFF0) (.integer 1)) = none ∧
+      interpolationFold (interpolated (.integer 2) (.integer 0) (hole := false)) = none := by
+  decide +kernel
+#print axioms interpolation_roles
+
+/-- A plain `char` hole keeps the argument load. Other formatting types still need a model. -/
+theorem interpolation_character :
+    interpolationFold (interpolated (.integer 2) (.integer 1) (type := .primitive .char)) =
+      some interpolatedRoles ∧
+    interpolationFold (interpolated (.integer 2) (.integer 1) (type := .primitive .boolean)) =
+      none ∧
+    interpolationFold (interpolated (.integer 2) (.integer 1) (type := messageParameter)) =
+      none := by
+  decide +kernel
+#print axioms interpolation_character
+
+/-- An external exception constructor taking a single string from the stack. -/
+private def messageConstructor (owner : String) (scope := runtimeScope) : RawInstruction :=
+  let method : MethodRef :=
+    { owner := .atom scope owner .classType, name := name!".ctor", hasThis := true,
+      genericArity := 0, returnType := .void, parameters := [messageParameter] }
+  instr 44 115 (.call {
+    method, declared := method.signature 0x20, typeArguments := [], parameterCount := 1,
+    target := .external (scope ++ "::System.Void " ++ owner ++ "::.ctor(System.String)"),
+    returnsValue := false })
+
+/-- Only a direct ArgumentException throw may consume the fresh string in the fold. -/
+theorem interpolation_throw :
+    let message := interpolated (.integer 2) (.integer 1) (type := .primitive .char)
+    let argument := "System.ArgumentException"
+    let constructor := messageConstructor argument
+    let raise := instr 49 122
+    let code := message ++ [constructor, raise]
+    let tail := [FoldRole.interpolation false, .raise .argument]
+    foldRoles code = (interpolatedRoles ++ tail).map some ∧
+      foldRoles (code ++ [instr 50 43 (.target 12)]) =
+        List.replicate 14 (some .blocked) ++ [none] ∧
+      foldRoles (code ++ [instr 50 43 (.target 13)]) =
+        List.replicate 14 (some .blocked) ++ [none] ∧
+      interpolationFold (message ++ [constructor, instr 49 0, instr 50 122]) =
+        some interpolatedRoles ∧
+      interpolationFold (message ++ [messageConstructor "System.FormatException", raise]) =
+        some interpolatedRoles ∧
+      interpolationFold (message ++ [messageConstructor argument "Fake", raise]) =
+        some interpolatedRoles := by
+  decide +kernel
+#print axioms interpolation_throw
+
+/-- Object admission rejects a live use of the handler local outside the fold. -/
+theorem handler_local_refused :
+    let source := method 8 false [interpolationHandler] [instr 0 6, instr 1 0x26, instr 2 0x2A]
+    objectSites source [true, true, true] (frame [.ldloc 0, .pop, .ret]) = none ∧
+      objectSites { source with locals := [.primitive .int32] } [true, true, true]
+        (frame [.ldloc 0, .pop, .ret]) = some [] ∧
+      objectSites source [true, true, true] (frame [.nop, .pop, .ret]) = some [] := by
+  exact ⟨rfl, rfl, rfl⟩
+#print axioms handler_local_refused
 
 end Tests.DecodedMethod
