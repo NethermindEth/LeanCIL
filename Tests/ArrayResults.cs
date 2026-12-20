@@ -144,8 +144,8 @@ foreach (var method in methods.Where(method => !refused.Contains(method.Name)))
         def unreadable : CIL.Safety.Memory := { memory with views := [] }
         /-- Storage that may be read but not written. -/
         def readOnly : CIL.Safety.Memory := { memory with views := [⟨0, 0, {{Size}}, true, false⟩] }
-        /-- The array a run returns: its length and element type, whether its reference starts an
-            allocation the caller did not hold, and the bytes its payload holds in the final memory. -/
+        /-- The result records the returned array's length, element type and final bytes.
+            It also records whether the array starts at the base of a fresh allocation. -/
         def returned (arguments : List CIL.Safety.Value) (initial : CIL.Safety.Memory) :
             Option (Nat × CIL.ArrayElement × Bool × List (BitVec 8)) :=
           match CIL.Safety.invoke Extracted.program {{Fuel}} 0 arguments initial with

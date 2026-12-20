@@ -24,6 +24,8 @@ private theorem allocatedArray_view {memory result : Memory} {element : CIL.Arra
     | cases success
     | split at success
 
+#print axioms allocatedArray_view
+
 /-- `Array.Empty<T>()` returns an array of no elements at the allocator's fresh identity. -/
 theorem emptyArray_view {memory result : Memory} {element : CIL.ArrayElement} {view : ArrayView}
     (success : emptyArray memory element = .ok (view, result)) :
