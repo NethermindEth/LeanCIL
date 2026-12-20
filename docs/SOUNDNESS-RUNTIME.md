@@ -181,7 +181,7 @@ The decoder checks both counts against the actual segments to exclude oversized 
 Formatting a negative `sbyte`, `short`, `int` or `long` reads `NumberFormatInfo.CurrentInfo`.
 It calls the virtual `CultureInfo.GetFormat` when the current culture is a derived `CultureInfo`.
 The model assumes the current culture runs no user code there. Unsigned integers and characters never read it.
-[Default `char` formatting](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs#L177-L194) copies one UTF-16 code unit, even for an isolated surrogate.
+The [`Char` implementation of `ISpanFormattable.TryFormat`](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) copies one UTF-16 code unit, even for an isolated surrogate.
 The model uses only that this output is nonempty. It does not expose the character.
 An immediate `throw new ArgumentException(message)` retains this allocation even though the fault carries only the exception type.
 
