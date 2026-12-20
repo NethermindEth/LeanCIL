@@ -148,12 +148,16 @@ operation uses the closed element width for copies, fills and clears under every
 Both `Array.Fill<T>` overloads bind the method parameter in the open declaration and require
 a primitive or enum element. The range overload also requires two int32 bounds.
 
-The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads
-over `ReadOnlySpan<T>` and `Span<T>`, closed over `byte`, to their exact System.Memory targets.
-`.spanIndexOfAnyExcept` reads the span's whole extent through `SpanView.bytes`, with read
-authority and initialization required for every byte, and pushes the index the .NET method
-(`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
-faults on some spans the runtime searches successfully, but never returns a different index.
+The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads over `ReadOnlySpan<T>` and `Span<T>` to their exact System.Memory targets.
+It is closed over an integer type or `char`, for which the runtime's default equality is the equality of the element's bytes.
+`.spanIndexOfAnyExcept width` reads the span's whole extent through `SpanView.bytes`, with read authority and initialization required for every byte.
+It compares each `width`-byte element with the low `width` bytes of the operand and pushes the index the .NET method (`SpanHelpers.IndexOfAnyExcept`) returns.
+The runtime stops at the first mismatch, so the model faults on some spans the runtime searches successfully, but never returns a different index.
+
+The reversal entry binds `System.MemoryExtensions.Reverse<T>(Span<T>)`, closed over `byte`, to its exact System.Memory target.
+`.spanReverse` leaves a span of at most one byte untouched, as the .NET method does before it calls `SpanHelpers.Reverse`.
+For a longer span it snapshots the whole extent with read authority and writes the bytes back in reverse order with write authority.
+The runtime moves uninitialized bytes without reading them as values, so the model faults on some spans the runtime reverses, but never leaves different bytes.
 
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
@@ -165,6 +169,11 @@ a struct with span fields has no transfer.
 The decoder reads the checked fold role before resolving a call. An exact runtime
 `System.Type` comparison supplies its Boolean result. The constructor of an allowlisted
 exception emits `nop` inside the matching throw sequence.
+
+The runtime table also models `INumberBase<P>.CreateTruncating<Q>(Q)` for integer primitives `P` and `Q`, a static virtual slot with no body in the extracted assemblies.
+`modelSite` lets the decoder take that call from the table only after an adjacent `constrained. P` prefix, where the slot binds `P`'s own member.
+The same call without the prefix, or after a prefix on another type, is a hole.
+The constrained-call check accepts the unlinked call only in that window, and a call of any other owner only with no prefix.
 
 At other unlinked sites, `siteClaim` refuses a call that no model claims, and the decoder emits
 a hole tagged with the raw opcode, which closed method construction refuses at a live site. An
@@ -896,6 +905,10 @@ the value itself when `S` is `T`, and otherwise the unchecked cast performed by 
 at its width and signedness and keeps that integer modulo `2^n` for the target's width `n`.
 Correspondence remains an assumption backed by exact signature checks and runtime comparisons of
 every pair.
+`char` converts as a 16-bit unsigned integer, as [Char.cs](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) and the integer types' conversions to and from it do.
+A call of `INumberBase<T>.CreateTruncating<S>` under `constrained. T` runs the same model.
+That rests on a second assumption: the runtime binds the slot to `T`'s own `CreateTruncating`, which each integer type declares publicly and `char` implements explicitly.
+`Tests.TruncatingConversions.slot_runs_declared_conversion` states that the slot and the declared method resolve to one model, and the `char` slot is compared with the runtime from every source.
 
 The runtime table owns the static `System.Math.DivRem` and `System.Math.BigMul` call entries.
 Each overload binds the raw MemberRef declaration to the selected closed signature and external

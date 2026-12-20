@@ -161,7 +161,7 @@ def callArgument (frame : Frame) (memory : Memory) (value : Value) : ExecutionRe
 def viewOperandCount (operation : CIL.MemoryOp) : Nat :=
   match operation with
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
-  | .spanIndexOfAnyExcept
+  | .spanIndexOfAnyExcept _ | .spanReverse
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
   | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => operation.argumentCount

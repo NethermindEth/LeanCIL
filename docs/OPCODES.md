@@ -379,6 +379,12 @@ type arguments must be closed and match its arity, and the selected override or 
 instantiated at them. The call passes no receiver. `callvirt` never dispatches a static slot and
 `call` never dispatches an instance slot.
 
+A `constrained. P; call` of the runtime's `INumberBase<P>.CreateTruncating<Q>(Q)`, where `P` and `Q` are integer primitives or `char`, has no managed body.
+The call keeps its method without a link and runs the [conversion](#portable-scalar-runtime-helpers) `P.CreateTruncating<Q>` runs.
+This is how a generic helper over `T : IBinaryInteger<T>` narrows or widens a character once it is closed over `byte` or `char`.
+The prefix must name `P` itself: the same call under another type or with no prefix is refused.
+Other generic-math members and floating-point primitives are unsupported.
+
 The Lean certificate resolves the dispatch again from serialized metadata of the pinned
 assemblies ([extraction evidence](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence),
 [pinned referenced assemblies](SOUNDNESS-EVIDENCE.md#pinned-referenced-assemblies)). A branch
@@ -511,11 +517,16 @@ binds for a writable receiver after converting it, compares the two views' bytes
 compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
 the comparer overloads are not modelled.
 
-`MemoryExtensions.IndexOfAnyExcept<byte>(ReadOnlySpan<byte>, byte)` and its `Span<byte>`
-overload return the index of the first byte other than the value, or -1. The model reads every
-byte of the span, so each must be readable and initialized even past the first mismatch; it
-needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
-element types and the multi-value and `SearchValues` overloads are unsupported.
+`MemoryExtensions.IndexOfAnyExcept<T>(ReadOnlySpan<T>, T)` and its `Span<T>` overload return the index of the first element other than the value, or -1.
+`T` is `char`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong`, whose equality is the equality of their bytes.
+The model reads every byte of the span, so each must be readable and initialized even past the first mismatch.
+It needs no write authority and leaves memory unchanged. A null empty span returns -1.
+Other element types and the multi-value and `SearchValues` overloads are unsupported.
+
+`MemoryExtensions.Reverse<byte>(Span<byte>)` reverses the bytes of the span in place.
+A span of at most one byte is left untouched and needs no access to its storage.
+A longer span must be readable, initialized and writable over its whole extent.
+Other element types are unsupported.
 
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
@@ -727,6 +738,8 @@ arguments and requires the struct to declare the closed interface directly. Disp
 [constrained struct-call rules](#constrained-struct-calls). Unconstrained parameters and admitted
 value-type, default-constructor and unmanaged constraints support the reference-free value
 types above.
+A constraint `IBinaryInteger<T>` or `INumberBase<T>` of the runtime, closed over `T` itself, holds when `T` is an integer primitive or `char`.
+[`CreateTruncating`](#constrained-struct-calls) is the supported generic-math member.
 
 Explicit/auto generic layouts, reference-containing instantiations, reference constraints,
 open interface constraints on generic struct owners, inherited interface matching, boxing and
@@ -891,7 +904,8 @@ every admitted hardware profile.
 | `System.UInt32`, `System.UInt64`, `System.UIntPtr` | Static `Log2` | Floor base-two logarithm in the input's integer type; zero input returns zero. |
 | `System.Numerics.BitOperations` | `RoundUpToPowerOf2` on `uint`, `ulong` or `nuint` | Least power of two at least the input; zero for zero input or overflow |
 | `System.Buffers.Binary.BinaryPrimitives` | `ReverseEndianness` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | Reverse bytes within the value; preserve signed return conventions; byte/sbyte are identity operations |
-| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
+| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types or `char` | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. `char` is a 16-bit unsigned integer. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
+| `System.Numerics.INumberBase<TSelf>` | `CreateTruncating<TOther>` under `constrained. TSelf`, where `TSelf` and `TOther` are among the same types or `char` | The conversion `TSelf.CreateTruncating<TOther>` runs, as in the row above. `char` implements the member explicitly, so this is its only form. |
 | `System.ArgumentNullException` | `ThrowIfNull(object, string)` | The call runs a checked guard that raises `ArgumentNullException` for a null argument and otherwise pops both operands; the parameter name is never read |
 | `System.ArgumentOutOfRangeException` | `ThrowIfZero`, `ThrowIfNegative`, `ThrowIfNegativeOrZero`, `ThrowIfEqual`, `ThrowIfNotEqual`, `ThrowIfGreaterThan`, `ThrowIfGreaterThanOrEqual`, `ThrowIfLessThan`, `ThrowIfLessThanOrEqual` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | The call runs a checked guard that raises `ArgumentOutOfRangeException` exactly when the integer test holds, comparing unsigned types as unsigned, and otherwise pops its operands; see [argument guards](SOUNDNESS-RUNTIME.md#argument-guards) |
 | Primitive integer types | Instance `CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` | The receiver is read through its reference; the narrow types return the difference of the values and the wide types -1, 0 or 1; see [primitive comparison](SOUNDNESS-RUNTIME.md#primitive-comparison) |
@@ -944,7 +958,8 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
 Native-width overloads use the validated 64-bit target. `Math.BigMul(long, long)` returns its
-exact product as an [`Int128`](#int128). `CreateTruncating` supports primitive integer types.
+exact product as an [`Int128`](#int128).
+`CreateTruncating` supports primitive integer types and `char`.
 `UInt128` `BigMul`, `long.CreateTruncating<Int128>` and other unlisted overloads are unsupported.
 The extractor validates the exact .NET 11 runtime assembly identity, declaring type, static
 calling convention and signature. Correspondence to the runtime's implementation is an assumption.

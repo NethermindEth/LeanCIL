@@ -6,6 +6,7 @@ import CIL.Extraction.DistinctIndex
 import CIL.Extraction.LinkIndex
 import CIL.Imports
 import CIL.Extraction.Assemblies
+import CIL.Extraction.GenericMath
 
 /-!
 # Raw methods, generic instantiation and call binding
@@ -256,8 +257,9 @@ where
     | .apply constructor argument, suffix => collect constructor (argument :: suffix)
     | head, suffix => (head, suffix)
 
-/-- An interface constraint naming generic parameters holds when its closure at `arguments`
-    is among the direct interfaces of the constrained argument's layout. -/
+/-- An interface constraint naming generic parameters is closed at `arguments`.
+    It holds when the closure is among the direct interfaces of the constrained argument's layout.
+    It also holds for a generic-math interface closed over the integer primitive it constrains. -/
 def openConstraintValid (layouts : List RawLayout) (arguments : List TypeExpr)
     (argument constraint : TypeExpr) : Bool :=
   match substituteType arguments constraint with
@@ -268,6 +270,7 @@ def openConstraintValid (layouts : List RawLayout) (arguments : List TypeExpr)
     | some identity, .aggregate argumentIdentity index => match layouts[index]? with
       | some layout => layout.identity == argumentIdentity && layout.interfaces.contains identity
       | none => false
+    | _, .primitive primitive => genericMathConstraint closed primitive
     | _, _ => false
 
 /-- Instantiation preserves instruction encodings, offsets and branch targets exactly.

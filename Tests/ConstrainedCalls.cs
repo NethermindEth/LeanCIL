@@ -217,6 +217,23 @@ foreach (var name in new[] { "AddCounted", "XorPlain" })
     evidence.Add(proof, "PASS static interface dispatch: " + name);
 }
 
+// Generic-math conversions closed over integer primitives truncate and extend as the runtime does.
+var genericMath = System.Reflection.Assembly.Load(File.ReadAllBytes(assembly)).GetType("Examples.GenericMath")!;
+foreach (var name in new[] { "NarrowByte", "NarrowChar", "NarrowSignedByte", "WidenSigned", "WidenUnsigned" })
+{
+    var output = Path.Combine(root, "GenericMath-" + name);
+    Run(["dotnet", ExtractorPath, "extract", assembly, $"GenericMath::{name}(ulong)", output]);
+    var claims = new[] { 0UL, 0x7FUL, 0x80UL, 0x1_2345_8000UL, 0xFFFF_FFFF_8000_00FFUL, ulong.MaxValue }
+        .Select(input => (input, result: (ulong)genericMath.GetMethod(name)!.Invoke(null, [input])!))
+        .Select(pair => $"(CIL.Safety.invoke Extracted.program 32 0 [.scalar (.i64 {pair.input})] " +
+            $"CIL.Safety.Memory.empty).map Prod.snd = .ok [.scalar (.i64 {pair.result})]").ToArray();
+    var proof = Path.Combine(root, "GenericMath-" + name + ".lean");
+    File.WriteAllText(proof, File.ReadAllText(Path.Combine(output, "Extracted.lean")) +
+        "\ntheorem conversion_result :\n    " + string.Join(" ∧\n    ", claims) +
+        " :=\n  ⟨" + string.Join(", ", claims.Select(_ => "rfl")) + "⟩\n#print axioms conversion_result\n");
+    evidence.Add(proof, "PASS generic-math conversion: " + name);
+}
+
 static void CheckPruning(string proof, bool expected)
 {
     var pruned = expected ? "true" : "false";

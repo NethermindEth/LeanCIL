@@ -13,8 +13,9 @@ using System.Reflection;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-// T.CreateTruncating<S> for every pair of primitive integer types, extracted from the compiled call and
-// compared with the runtime, a universal reinterpretation contract, and rejection of unmodelled calls.
+// T.CreateTruncating<S> for each pair of primitive integer types and from char is compared with the runtime.
+// So is the INumberBase<char> slot under constrained. char. Each call is extracted from its compiled form.
+// A universal reinterpretation contract and the rejection of unmodelled calls follow.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/TruncatingConversions");
@@ -30,6 +31,8 @@ Type[] integers =
     typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long),
     typeof(ulong), typeof(nint), typeof(nuint)
 ];
+// System.Char declares no public CreateTruncating. It is a source of each call and the target of the interface slot.
+Type[] sources = [.. integers, typeof(char)];
 
 object Value(Type type, ulong bits) => type switch
 {
@@ -42,6 +45,7 @@ object Value(Type type, ulong bits) => type switch
     _ when type == typeof(long) => unchecked((long)bits),
     _ when type == typeof(nint) => unchecked((nint)bits),
     _ when type == typeof(nuint) => unchecked((nuint)bits),
+    _ when type == typeof(char) => unchecked((char)bits),
     _ => bits
 };
 
@@ -58,6 +62,7 @@ string Lean(object value) => value switch
     ulong x => $".scalar (.i64 {x})",
     nint x => $".scalar (.i64 {unchecked((ulong)x)})",
     nuint x => $".scalar (.i64 {(ulong)x})",
+    char x => $".scalar (.i32 {(uint)x})",
     _ => throw new InvalidOperationException("Unexpected value: " + value)
 };
 
@@ -71,11 +76,12 @@ using (var module = ModuleDefinition.ReadModule(assembly))
         [typeof(short)] = module.TypeSystem.Int16, [typeof(ushort)] = module.TypeSystem.UInt16,
         [typeof(int)] = module.TypeSystem.Int32, [typeof(uint)] = module.TypeSystem.UInt32,
         [typeof(long)] = module.TypeSystem.Int64, [typeof(ulong)] = module.TypeSystem.UInt64,
-        [typeof(nint)] = module.TypeSystem.IntPtr, [typeof(nuint)] = module.TypeSystem.UIntPtr
+        [typeof(nint)] = module.TypeSystem.IntPtr, [typeof(nuint)] = module.TypeSystem.UIntPtr,
+        [typeof(char)] = module.TypeSystem.Char
     };
     var owner = module.GetType("Examples.TruncatingConversions");
     var template = owner.Methods.Single(method => method.Name == "Reinterpret");
-    foreach (var source in integers)
+    foreach (var source in sources)
     foreach (var target in integers)
     {
         var declaration = new MethodReference("CreateTruncating", references[target], references[target])
@@ -96,6 +102,32 @@ using (var module = ModuleDefinition.ReadModule(assembly))
         code.Emit(OpCodes.Ret);
         owner.Methods.Add(method);
     }
+    // The slot as a generic method closed over char calls it: constrained. char on INumberBase<char>.
+    var numberBase = new TypeReference("System.Numerics", "INumberBase`1", module, module.TypeSystem.CoreLibrary);
+    numberBase.GenericParameters.Add(new GenericParameter("TSelf", numberBase));
+    var charBase = new GenericInstanceType(numberBase);
+    charBase.GenericArguments.Add(module.TypeSystem.Char);
+    foreach (var source in sources)
+    {
+        var declaration = new MethodReference("CreateTruncating", numberBase.GenericParameters[0], charBase)
+        {
+            CallingConvention = MethodCallingConvention.Generic
+        };
+        var parameter = new GenericParameter("TOther", declaration);
+        declaration.GenericParameters.Add(parameter);
+        declaration.Parameters.Add(new ParameterDefinition(parameter));
+        var call = new GenericInstanceMethod(declaration);
+        call.GenericArguments.Add(references[source]);
+        var method = new MethodDefinition($"{source.Name}ToChar", template.Attributes, module.TypeSystem.Char);
+        method.Parameters.Add(
+            new ParameterDefinition("value", Mono.Cecil.ParameterAttributes.None, references[source]));
+        var code = method.Body.GetILProcessor();
+        code.Emit(OpCodes.Ldarg_0);
+        code.Emit(OpCodes.Constrained, module.TypeSystem.Char);
+        code.Emit(OpCodes.Call, call);
+        code.Emit(OpCodes.Ret);
+        owner.Methods.Add(method);
+    }
     module.Write(grid);
 }
 
@@ -107,8 +139,8 @@ ulong[] boundaries =
 ];
 var queue = new GeneratedQueue(verification, grid);
 var cases = 0;
-foreach (var source in integers)
-foreach (var target in integers)
+foreach (var source in sources)
+foreach (var target in sources)
 {
     var name = $"{source.Name}To{target.Name}";
     var method = runtime.GetMethod(name)!;
@@ -144,7 +176,7 @@ foreach (var mutation in new[] { "return", "owner", "argument", "parameter", "in
         {
             case "return": call.ElementMethod.ReturnType = module.TypeSystem.UInt64; break;
             case "owner": call.ElementMethod.DeclaringType = module.TypeSystem.UInt64; break;
-            case "argument": call.GenericArguments[0] = module.TypeSystem.Char; break;
+            case "argument": call.GenericArguments[0] = module.TypeSystem.Boolean; break;
             case "parameter": call.ElementMethod.Parameters[0].ParameterType = module.TypeSystem.UInt64; break;
             case "instance": call.ElementMethod.HasThis = true; break;
             case "scope": call.ElementMethod.DeclaringType.Scope = module; break;
@@ -160,7 +192,28 @@ foreach (var mutation in new[] { "return", "owner", "argument", "parameter", "in
     Console.WriteLine("PASS truncating conversion rejection: " + mutation);
 }
 
-// A source or target outside the primitive integer types has no model.
+// The interface slot binds char's conversion only under constrained. char.
+foreach (var mutation in new[] { "receiver", "unprefixed" })
+{
+    var rejected = Path.Combine(root, "Reject-slot-" + mutation);
+    Directory.CreateDirectory(rejected);
+    var dll = Path.Combine(rejected, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(grid))
+    {
+        var method = module.GetType("Examples.TruncatingConversions").Methods.Single(m => m.Name == "Int32ToChar");
+        var prefix = method.Body.Instructions.Single(i => i.OpCode.Code == Code.Constrained);
+        if (mutation == "receiver") prefix.Operand = module.TypeSystem.UInt16;
+        else method.Body.GetILProcessor().Remove(prefix);
+        module.Write(dll);
+    }
+    var result = Execute(Extract("extract", dll, "Examples", "TruncatingConversions::Int32ToChar(System.Int32)",
+        rejected));
+    if (result.Code == 0 || File.Exists(Path.Combine(rejected, "Extracted.lean")))
+        throw new Exception("Constrained truncating slot mutation accepted: " + mutation);
+    Console.WriteLine("PASS constrained truncating slot rejection: " + mutation);
+}
+
+// A source or target outside the primitive integer types and char has no model.
 using (var module = ModuleDefinition.ReadModule(assembly))
 foreach (var method in module.GetType("Examples.TruncatingConversionRejections").Methods.Where(m => !m.IsConstructor))
 {
@@ -175,5 +228,5 @@ foreach (var method in module.GetType("Examples.TruncatingConversionRejections")
 }
 
 Console.WriteLine($"Truncating conversions passed: {cases} runtime comparisons over " +
-    $"{integers.Length * integers.Length} pairs, the universal reinterpretation contract and ten invalid " +
+    $"{sources.Length * sources.Length} pairs, the universal reinterpretation contract and eleven invalid " +
     "calls rejected.");
