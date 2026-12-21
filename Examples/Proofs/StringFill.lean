@@ -14,7 +14,7 @@ open CIL.Safety
 namespace ExampleProof
 
 /-- `Stars(0)` returns the bound empty literal, not a fresh string. -/
-theorem zero_is_empty (memory : Memory) (literal : Reference)
+theorem correctness (memory : Memory) (literal : Reference)
     (bound : memory.literals.lookup "" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i32 0)] memory =
@@ -22,7 +22,7 @@ theorem zero_is_empty (memory : Memory) (literal : Reference)
   have entered : memory.enterActivation.literals.lookup _ = some literal := bound
   cil_checked_steps [stringFillInstruction_zero, literalObject_of_lookup entered, formed]
 
-#print axioms zero_is_empty
+#print axioms correctness
 
 /-- A negative count throws `ArgumentOutOfRangeException` at the `newobj`. -/
 theorem negative_throws (memory : Memory) (count : BitVec 32) (negative : count.toInt < 0) :

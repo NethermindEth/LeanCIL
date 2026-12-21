@@ -14,7 +14,7 @@ open CIL.Safety
 namespace ExampleProof
 
 /-- `Empty()` returns the bound empty literal. -/
-theorem returns_literal (memory : Memory) (literal : Reference)
+theorem correctness (memory : Memory) (literal : Reference)
     (bound : memory.literals.lookup "" = some literal)
     (formed : formObject memory (.address literal) = .ok (.object (.address literal))) :
     ∃ fuel, invoke Extracted.program fuel 0 [] memory =
@@ -22,7 +22,7 @@ theorem returns_literal (memory : Memory) (literal : Reference)
   have entered : memory.enterActivation.literals.lookup _ = some literal := bound
   cil_checked_steps [literalObject_of_lookup entered, formed]
 
-#print axioms returns_literal
+#print axioms correctness
 
 /-- With `""` unbound, `Empty()` is unsupported rather than a null result. -/
 theorem unbound_unsupported (memory : Memory) (unbound : memory.literals.lookup "" = none) :

@@ -693,16 +693,16 @@ contract to transfer across [allocation renaming](PROOFS-BINDING.md), since a li
 caller's object and not one the method allocates. The extractor accepts well-formed UTF-16, including surrogate pairs and control characters.
 An unpaired UTF-16 surrogate has no corresponding Unicode scalar and is rejected.
 
-A load of System.Runtime's `String.Empty` decodes to `ldstr ""` ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
-CoreCLR stores the interned empty literal in that field: in .NET 11, `StringObject::InitEmptyStringRefPtr` (`src/coreclr/vm/object.cpp`) takes it from the same global literal map that `ldstr` reads, the runtime's startup (`src/coreclr/vm/appdomain.cpp`) stores that reference in `String.Empty`, and the JIT reads the field as the empty literal (`CORINFO_FIELD_INTRINSIC_EMPTY_STRING`, `src/coreclr/vm/jitinterface.cpp`).
+A load of System.Runtime's `string.Empty` decodes to `ldstr ""` ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
+CoreCLR stores the interned empty literal in that field: in .NET 11, `StringObject::InitEmptyStringRefPtr` (`src/coreclr/vm/object.cpp`) takes it from the same global literal map that `ldstr` reads, the runtime's startup (`src/coreclr/vm/appdomain.cpp`) stores that reference in `string.Empty`, and the JIT reads the field as the empty literal (`CORINFO_FIELD_INTRINSIC_EMPTY_STRING`, `src/coreclr/vm/jitinterface.cpp`).
 The extractor admits only the exact `static readonly` System.Runtime field.
 Lean requires the operand to name exactly that field, its owner's platform definition to be a class and the site to carry no static field evidence, and refuses any other access to the field.
-The literal image interns `""` for every method that loads `String.Empty` or calls the string constructor below (`LiteralImage.operands`).
+The literal image interns `""` for every method that loads `string.Empty` or calls the string constructor below (`LiteralImage.operands`).
 
 ## Created strings
 
 `new string(char c, int count)` of System.Runtime runs the `stringFill` runtime model, which follows .NET 11's `String.Ctor(char, int)` ([StringFill](../Examples/Proofs/StringFill.lean)).
-A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `String.Empty`, which the model loads as `ldstr ""` does.
+A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `string.Empty`, which the model loads as `ldstr ""` does.
 Any other count allocates through `FastAllocateString`, which throws `System.OutOfMemoryException` above `CORINFO_String_MaxLength`, 0x3FFFFFDF code units (`AllocateString` in `src/coreclr/vm/gchelpers.cpp`), and the model then fills the string with the low 16 bits of `c`.
 The model checks the operands in that order, as the runtime does.
 A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.

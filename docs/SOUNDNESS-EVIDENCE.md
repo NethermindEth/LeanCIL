@@ -341,7 +341,7 @@ What `MetadataResolution` and `MetadataBinding` check:
   check fails with `operandMismatch`. Any other instance field of an owner outside the
   carried slices, and any other member of the tuple, fails with `unboundInstanceField`.
   A static field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's definition in a carried slice and otherwise fails with `unboundStaticField`.
-  The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `String.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
+  The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `string.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
   A static field named through a generic
   instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation
   has its own storage. The descriptor of the static site at an access must name the instruction's
@@ -785,7 +785,7 @@ admitted in a numeric or managed-reference slot, and its comparison with a manag
 rejected. The raw literal, comparison operation and branch target remain exactly checked.
 
 Each `ldstr` emits the string literal of exactly its own text, typed as an object, and inside a folded `throw` the load emits nothing.
-The only other raw site that emits a literal is an `ldsfld` of System.Runtime's `String.Empty`, which emits `""` and carries no static field evidence.
+The only other raw site that emits a literal is an `ldsfld` of System.Runtime's `string.Empty`, which emits `""` and carries no static field evidence.
 
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer
