@@ -20,7 +20,8 @@ theorem correctness (memory : Memory) (literal : Reference)
     ∃ fuel, invoke Extracted.program fuel 0 [.scalar (.i32 0)] memory =
       .ok (memory.enterActivation, [.object (.address literal)]) := by
   have entered : memory.enterActivation.literals.lookup _ = some literal := bound
-  cil_checked_steps [stringFillInstruction_zero, literalObject_of_lookup entered, formed]
+  cil_checked_steps [stringFillInstruction_zero, stringLiteralInstruction,
+    literalObject_of_lookup entered, formed]
 
 #print axioms correctness
 
