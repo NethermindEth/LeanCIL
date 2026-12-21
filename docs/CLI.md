@@ -360,11 +360,12 @@ reads the bodies and rows of managed declarations, so an extraction that has dec
 `body-bytes` and `metadata-rows` as `not covered`.
 
 A bound exception constructor carries rows of the runtime's System.Runtime facade and of System.Private.CoreLib, and `identity.json` pins neither.
-To cover them, add the runtime pack's `System.Runtime.dll` and `System.Private.CoreLib.dll` to the digest file: for .NET 11.0.0 Windows x64, the two files whose SHA-256 digests [the managed constructor evidence](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) gives.
-The facade forwards System.Object to CoreLib, so the audit pins both images.
-Without them, `body-bytes`, `metadata-rows`, `static-data`, `object-fields`, `generic-constraints` and `public-key-tokens` are `not covered`, and each reason names the missing identities.
+The facade is the runtime pack's `System.Runtime.dll`, whose .NET 11.0.0 Windows x64 SHA-256 [the managed constructor evidence](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) gives with CoreLib's.
+Listed in the digest file, the facade is read as a platform image, and its forwarding of System.Object makes CoreLib an image the audits need.
+Without a CoreLib image, `body-bytes`, `metadata-rows`, `static-data`, `object-fields`, `generic-constraints` and `public-key-tokens` are `not covered`, and each reason names CoreLib's identity.
+CoreLib's 18 MB image is beyond the size an image module can elaborate, so a request that lists it fails with a `resource-limit` failure, and these facts stay `not covered` in practice.
 The reference assembly `ref/net11.0/System.Runtime.dll` has the facade's identity but not its rows.
-Supplied in the facade's place, it fails `public-key-tokens`, because it lacks the AssemblyRef row the carried facade slice holds.
+Supplied in the facade's place, it fails `public-key-tokens` while that module builds, because it lacks the AssemblyRef row the carried facade slice holds.
 
 To check `object-fields`, add the platform reference assembly used at compilation, such as
 `ref/net11.0/System.Runtime.dll`, to the digest file. The audit resolves the version, culture
