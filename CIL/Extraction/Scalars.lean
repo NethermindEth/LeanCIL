@@ -77,12 +77,14 @@ def scalarType : TypeExpr → ScalarKind
   | _ => .other
 
 /-- The stack kind of the receiver of an instance method declared by `owner`: an object
-    reference for a class or `System.Object`, a byref for a value type. -/
-def receiverKind (owner : TypeExpr) : ScalarKind :=
+    reference for a class, an instantiated generic class or `System.Object`, a byref for a value
+    type. A `constrained.` call passes its receiver by address, so the instantiated interface it
+    names takes a byref. -/
+def receiverKind (owner : TypeExpr) (constrained : Bool := false) : ScalarKind :=
   match owner with
   | .object .. => .object
   | _ => if owner == .atom runtimeScope "System.Object" .classType ||
-        (arrayPoolElement owner).isSome then .object
+        (arrayPoolElement owner).isSome || !constrained && owner.objectApplication then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -739,11 +741,13 @@ private def pushedKind (raw : RawMethod)
     else some .other
 
 /-- The stack kinds after `instruction`, with local slots read through `locals`, or `none` if
-    its operands have the wrong kinds. -/
+    its operands have the wrong kinds. `previous` is the raw instruction before it, whose
+    `constrained.` prefix passes a call's receiver by address. -/
 def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (role : Option FoldRole := none)
     (context : NativeDispatchContext := nativeDispatchContext raw)
-    (locals : ScalarLocals := .ofLists raw context) : Option (List ScalarKind) := do
+    (locals : ScalarLocals := .ofLists raw context)
+    (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
   if role matches some (.typeBranch _) then
     let _ :: _ :: tail := stack | none
@@ -893,7 +897,8 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
       then [.word32, .reference] ++
         (if opcode == 40 then [scalarType (.byref site.declaringType)] else []) else
       site.parameterTypes.reverse.map scalarType ++
-        (if opcode != 115 && site.hasThis then [receiverKind site.declaringType] else [])
+        (if opcode != 115 && site.hasThis then
+          [receiverKind site.declaringType (previous.any (·.opcode == 0xFE16))] else [])
     -- A folded throw's literal or null message arguments are never values on the stack.
     let folded := opcode == 115 && role == some .interior
     let inputs := if folded then
@@ -992,7 +997,7 @@ private def checkScalarSite (raw : RawMethod)
       scalarEmissionMatches role (rawBefore rawAt pc) instruction stack emitted
         skipEncoding &&
       (scalarStoreFault raw instruction stack emitted locals ||
-      match scalarTransfer raw instruction stack role context locals,
+      match scalarTransfer raw instruction stack role context locals (rawBefore rawAt pc),
           featureSuccessors role pc instruction feature.stack with
       | some after, some successors =>
         successors.all (successor after)
@@ -1263,7 +1268,8 @@ theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertifi
     (featureAt : features[pc]? = some feature)
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     ∃ state, feature = some state ∧ (scalarStoreFault raw instruction stack emitted = true ∨
-      ∃ after successors, scalarTransfer raw instruction stack role = some after ∧
+      ∃ after successors, scalarTransfer raw instruction stack role
+          (previous := rawBefore (raw.code[·]?) pc) = some after ∧
         featureSuccessors role pc instruction state.stack = some successors ∧
         ∀ target ∈ successors, certificate[target]? = some (some after)) := by
   have sites := ((ScalarFlowValid_iff_list raw features certificate code).mp valid).2.2.2.2

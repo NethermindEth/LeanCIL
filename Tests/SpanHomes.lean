@@ -426,7 +426,8 @@ private theorem byValue_refused {address call : RawInstruction}
     (roles : foldRoles (byValueRaw address call).code =
       [none, none, none])
     (pushes : scalarTransfer (byValueRaw address call) address [] = some [.reference])
-    (calls : scalarTransfer (byValueRaw address call) call [.reference] = none)
+    (calls : scalarTransfer (byValueRaw address call) call [.reference] (previous := some address) =
+      none)
     (successor : ∀ stack, featureSuccessors none 0 address stack = some [1])
     (notStore : ∀ stack emitted,
       scalarStoreFault (byValueRaw address call) address stack emitted = false)
@@ -450,14 +451,16 @@ private theorem byValue_refused {address call : RawInstruction}
   rw [notStore] at first
   obtain ⟨after, successors, transferred, successorsAt, reached⟩ :=
     first.resolve_left Bool.false_ne_true
-  rw [pushes, Option.some.injEq] at transferred
+  have entryBefore : rawBefore ((byValueRaw address call).code[·]?) 0 = none := rfl
+  rw [entryBefore, pushes, Option.some.injEq] at transferred
   rw [successor, Option.some.injEq] at successorsAt
   subst transferred successorsAt
   obtain ⟨_, _, second⟩ := valid.transfer_at rfl (by rw [roles]; rfl) featureAt1
     (reached 1 (List.mem_singleton_self 1)) emittedAt1
   rw [callNotStore] at second
   obtain ⟨_, _, refused, _⟩ := second.resolve_left Bool.false_ne_true
-  rw [calls] at refused
+  have callBefore : rawBefore ((byValueRaw address call).code[·]?) 1 = some address := rfl
+  rw [callBefore, calls] at refused
   cases refused
 #print axioms byValue_refused
 

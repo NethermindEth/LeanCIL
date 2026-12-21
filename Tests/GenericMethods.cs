@@ -280,3 +280,5 @@ Run(["dotnet", "run", "--file", "Tests/GenericOwners.cs"], streamOutput: true,
     progress: "Closed generic declaring types");
 Run(["dotnet", "run", "--file", "Tests/GenericLayouts.cs"], streamOutput: true,
     progress: "Closed generic struct layouts");
+Run(["dotnet", "run", "--file", "Tests/GenericClasses.cs"], streamOutput: true,
+    progress: "Instance members of closed generic types");
