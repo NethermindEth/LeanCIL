@@ -377,6 +377,11 @@ value, and an address's with `staticAddress_site`
 table. A load of an opaque value read from the caller's memory takes its result from a fact,
 supplied or, for the loop tactics, in the context; a supplied fact on the read wins over the site.
 
+A `leave` out of a protected range enters each finally handler it passes, and the handler's `endfinally` resumes the leave.
+The `cil_step` simprocs of [FinallySteps](../CIL/Safety/FinallySteps.lean) evaluate the clause choice for a closed body, so every stepping tactic, the loop tactics included, takes both instructions.
+The frame entering a handler records the pending leave in its `resumptions`, written as an update of the frame the step started from.
+An `endfinally` that ends a handler an exception entered steps to a `raise` of that exception.
+
 ### Consumer stepping regressions
 
 The public tactics handle store and load facts, branch conditions, memory operations, profile

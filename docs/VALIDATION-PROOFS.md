@@ -108,6 +108,7 @@ library and tactic regressions kernel-check the resulting proofs.
   `none` instances of the outcome rules, and proves that unsupported execution, invalid state, fuel
   exhaustion, normal return and a different exception never satisfy an expected loop exception.
   All but unsupported execution refute one; a hole's fault is not settled.
+- `Tests.FinallySteps` steps `leave` into and past a finally handler and `endfinally` resuming a leave or raising a recorded exception, and walks the normal path of a `try`/`finally` to its return with the loop tactics.
 - `Tests.LoopScaffold` proves a countdown and a span fold over symbolic memory through their
   `LoopFrame`s, naming no frame or span fact, and shows for each that a constant measure fails at
   the decrease goal and an invariant that is not preserved fails at its preservation goal.
