@@ -20,3 +20,23 @@ public struct InitializedValue
     public ulong Value;
     public static ulong Read(ref InitializedValue value) => value.Value;
 }
+
+/// <summary>
+/// Static properties initialized to fresh instances of field-less classes, as <c>static T P { get; } = new();</c>
+/// compiles: its static constructor only stores those instances into its own readonly backing fields, which no
+/// extracted method reads, so its methods extract without an initialization assumption.
+/// </summary>
+public static class FreshSingletons
+{
+    public static SingletonMarker Marker { get; } = new();
+
+    public static SingletonTag<ulong> Tag { get; } = new();
+
+    public static ulong Twice(ulong x) => unchecked(x * 2);
+}
+
+/// <summary>A class with no fields, so creating it has no effect.</summary>
+public sealed class SingletonMarker;
+
+/// <summary>A generic class with no fields, so creating any instantiation of it has no effect.</summary>
+public sealed class SingletonTag<T>;

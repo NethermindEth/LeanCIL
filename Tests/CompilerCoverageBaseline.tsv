@@ -73,6 +73,8 @@ Examples:Examples.Signed8& Examples.UnsafeLayouts::Add12int(Examples.Signed8&,Sy
 Examples:Examples.Signed8& Examples.UnsafeLayouts::Add12nint(Examples.Signed8&,System.IntPtr)	A	A	A	A	A	A	A	A
 Examples:Examples.Signed8& Examples.UnsafeLayouts::Add12nuint(Examples.Signed8&,System.UIntPtr)	A	A	A	A	A	A	A	A
 Examples:Examples.Signed8[] Examples.PrimitiveArrays::AllocateSigned8(System.Int32)	A	A	A	A	A	A	A	A
+Examples:Examples.SingletonMarker Examples.FreshSingletons::get_Marker()	B	B	B	B	B	B	B	B
+Examples:Examples.SingletonTag`1<System.UInt64> Examples.FreshSingletons::get_Tag()	B	B	B	B	B	B	B	B
 Examples:Examples.StaticPair`1<System.UInt32> Examples.StaticValues::Pair32()	B	B	B	B	B	B	B	B
 Examples:Examples.StaticPair`1<System.UInt64> Examples.StaticValues::Pair64()	B	B	B	B	B	B	B	B
 Examples:Examples.StaticSigned Examples.StaticScalars::ReadSignedEnum()	B	B	B	B	B	B	B	B
@@ -963,6 +965,7 @@ Examples:System.UInt64 Examples.Dog::Legs()	A	A	A	A	A	A	A	A
 Examples:System.UInt64 Examples.Dog::Loudness()	A	A	A	A	A	A	A	A
 Examples:System.UInt64 Examples.ExceptionDocumentation::DivRem(System.UInt64,System.UInt64,System.UInt64)	B	B	B	B	B	B	B	B
 Examples:System.UInt64 Examples.ExceptionDocumentation::UnsignedDivide(System.UInt64,System.UInt64)	A	A	A	A	A	A	A	A
+Examples:System.UInt64 Examples.FreshSingletons::Twice(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.UInt64 Examples.GenericClassConstruction::Construct(System.UInt64)	B	B	B	B	B	B	B	B
 Examples:System.UInt64 Examples.GenericLayouts::Composed(System.UInt64,System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.UInt64 Examples.GenericLayouts::Field(Examples.GenericPair`1<System.UInt64>&)	A	A	A	A	A	A	A	A
@@ -1227,6 +1230,7 @@ Examples:System.Void Examples.ExceptionDocumentation::Reference(System.UInt64&)	
 Examples:System.Void Examples.ExplicitCounterValue::Examples.ICounterValue.Increment()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.ExplicitGenericCounterValue`1::Examples.ICounterValue.Increment()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.FaultSlot::.ctor()	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.FreshSingletons::.cctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.Gauge::.ctor()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Gauge::Settle()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.GenericCounterValue`1::Increment()	B	B	B	B	B	B	B	B
@@ -1316,6 +1320,8 @@ Examples:System.Void Examples.Scaler`1::.ctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.SeededHash::.cctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.Shape::.ctor(System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.Shaped`1::.ctor()	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.SingletonMarker::.ctor()	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.SingletonTag`1::.ctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.SkipInitialization::Skip(Examples.FourLimbs&)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.SkipInitialization::Store(Examples.FourLimbs&,System.UInt64,System.UInt64,System.UInt64,System.UInt64)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.SpanCopies::Copy(System.Span`1<System.Byte>,System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
@@ -1516,5 +1522,5 @@ NativeProbe:System.String Program::<<Main>$>g__Name|0_4(Mono.Cecil.Cil.OpCode,Sy
 NativeProbe:System.Void <>f__AnonymousType0`15::.ctor(<framework>j__TPar,<architecture>j__TPar,<os>j__TPar,<runtimeVersion>j__TPar,<coreLibraryVersion>j__TPar,<runtimeBuild>j__TPar,<runtimeBinarySha256>j__TPar,<fixtureSha256>j__TPar,<probeSha256>j__TPar,<resultsSha256>j__TPar,<count>j__TPar,<failed>j__TPar,<rejected>j__TPar,<historicalDivergences>j__TPar,<methods>j__TPar)	B	B	B	B	B	B	B	B
 NativeProbe:System.Void <>f__AnonymousType1`3::.ctor(<name>j__TPar,<signature>j__TPar,<instructions>j__TPar)	B	B	B	B	B	B	B	B
 NativeProbe:System.Void Program/<>c::.cctor()	B	B	B	B	B	B	B	B
-NativeProbe:System.Void Program/<>c::.ctor()	B	B	B	B	B	B	B	B
+NativeProbe:System.Void Program/<>c::.ctor()	A	A	A	A	A	A	A	A
 NativeProbe:System.Void Program::.ctor()	A	A	A	A	A	A	A	A

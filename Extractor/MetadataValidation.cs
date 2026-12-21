@@ -746,7 +746,8 @@ internal static class MetadataValidation
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
             var owner = method.DeclaringType.FullName;
-            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
+            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic) ||
+                StaticInitializers.Unobservable(method.DeclaringType);
             Reject(() => !initialised && method.Module != selected,
                 $"Unsupported static initialisation in a referenced assembly: {owner}\n" +
                 "  Initialization assumptions name types of the selected assembly only.");
