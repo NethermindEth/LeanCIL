@@ -810,8 +810,8 @@ type, so an unrelated context adds nothing to simp. It gathers:
 - the declarations in scope with the `cil_loop_unfold` simp attribute, which `bind_cutpoint`
   gives its state and `bind_entry` its frame and normalized result and memory;
 - equations, possibly quantified or conjoined, about `step`, `instruction`, `memoryInstruction`,
-  `staticInstruction`, `staticLoad`, `staticAddress`, `loadLocal`, `storeLocal`, `loadValue`, `storeValue`, `form`, `add` and
-  the span `element`, `slice`, `validate`, `width` and `writable` checks;
+  `staticInstruction`, `staticLoad`, `staticAddress`, `loadLocal`, `storeLocal`, `loadValue`, `storeValue`, `form`, `add`,
+  the span `element`, `slice`, `validate`, `width` and `writable` checks, an array's `validate` and `elementType`, and the shared-pool operations `sharedPool`, `poolReceiver`, `rentArray` and `returnArray`;
 - for a [`CheckedSpan`](../CIL/Safety/SpanContents.lean), its `facts`, `length_nil` or
   `length_cons` when its values are `[]` or a cons, and, for each `LoopFrame` from its memory
   with that memory's `WellFormed` in context, its validity, width and mode in the frame's memory

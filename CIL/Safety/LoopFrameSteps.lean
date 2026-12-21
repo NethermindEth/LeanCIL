@@ -2,6 +2,7 @@ import CIL.Safety.LoopFrameFields
 import CIL.Safety.LoopCallerFacts
 import CIL.Safety.LoopContract
 import CIL.Safety.Unwinding
+import CIL.Safety.PoolFrames
 import CIL.Safety.ObjectFields
 import CIL.TermAccess
 
@@ -460,6 +461,32 @@ def loopFrameAt? (memory : Expr) : TacticM (Option (Expr × Expr)) := withMainCo
     exprMemEq current memory
   found.mapM fun (proof, type) => return (← instantiateMVars proof, ← instantiateMVars type)
 
+/-- The empty footprint, at which an entry frame proved for every footprint is taken. -/
+def noFootprint : MetaM Expr := do
+  mkAppOptM ``List.nil #[← mkAppM ``Prod #[mkConst ``Reference, mkConst ``Nat]]
+
+/-- Run `rule`. When it fails, restore the state and fail with `failure` and the errors the rule's
+    elaboration logged, since an aborted elaboration carries none in its exception. -/
+def loopApplyRule (rule : TSyntax `tactic) (failure : MessageData) : TacticM Unit := do
+  let before ← saveState
+  let logged := (← Core.getMessageLog).toArray.size
+  try Term.withoutErrToSorry <| withoutRecover <| withMainContext <| evalTactic rule
+  catch error =>
+    let errors := ((← Core.getMessageLog).toArray.extract logged).filter
+      (·.severity == .error)
+    let details := if errors.isEmpty then error.toMessageData
+      else .joinSep (errors.toList.map (·.data)) "\n"
+    before.restore
+    throwError "{failure}{indentD details}"
+
+/-- A frame fact at `memory`, with a footprint nothing fixes taken as the empty one. -/
+def loopFrameClosed? (memory : Expr) : TacticM (Option (Expr × Expr)) := withMainContext do
+  let some (proof, type) ← loopFrameAt? memory | return none
+  for open_ in ← getMVars proof do
+    unless ← open_.isAssigned do
+      discard <| isDefEq (.mvar open_) (← noFootprint)
+  return some (← instantiateMVars proof, ← instantiateMVars type)
+
 /-- The entry's `setup` equation for frames entered from `caller`, in scope by any name or as a
     field of the entry's evidence. -/
 def loopEntrySetup? (caller : Expr) : TacticM (Option Expr) := withMainContext do
@@ -510,6 +537,76 @@ def loopFilledContents : TacticM Unit := withMainContext do
       return
   throwError "no `Filled` hypothesis states these contents"
 
+/-- The pool operation a hypothesis states the result of, from `memory` to `after`: `true` for a
+    `rentArray`, `false` for a `returnArray`. -/
+def loopPoolEffect? (memory after type : Expr) : MetaM (Option Bool) := do
+  let some (_, lhs, rhs) := (← instantiateMVars type).consumeMData.eq? | return none
+  let some result := lastArgument? rhs | return none
+  if let some #[source, _, _, _] := argumentsOf? lhs ``rentArray 4 then
+    let some produced := lastArgument? result | return none
+    if (← exprMemEq source memory) && (← exprMemEq produced after) then return some true
+  if let some #[source, _, _, _, _] := argumentsOf? lhs ``returnArray 5 then
+    if (← exprMemEq source memory) && (← exprMemEq result after) then return some false
+  return none
+
+/-- Carry a frame fact to `memory` across the pool operation that produced it, a rent or return
+    whose result a hypothesis states from a memory with a frame fact (`LoopFrame.after_rent`,
+    `LoopFrame.after_return`), with the caller-buffer facts. A rent also names what a store of
+    the rental reads, its validity `rentalValid` and element type `rentalElement`, and what a
+    return of it reads: its reference `rentalAt`, `rentalFresh`, that it lies above the caller's
+    storage, and `rentalAbove`, that the frame's homes lie below it. A source memory without a
+    frame fact is carried to first. Returns whether a frame was carried; fails naming the side
+    conditions when a return's are not in the context. -/
+partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
+  let candidates ← withMainContext do
+    let mut found : Array (Expr × Expr × Bool) := #[]
+    for declaration in ← getLCtx do
+      if declaration.isImplementationDetail then continue
+      let type ← instantiateMVars declaration.type
+      let some (_, lhs, _) := type.consumeMData.eq? | continue
+      unless lhs.isAppOf ``rentArray || lhs.isAppOf ``returnArray do continue
+      let some source := lhs.getAppArgs[0]? | continue
+      if let some rent ← loopPoolEffect? source memory type then
+        found := found.push (declaration.toExpr, source, rent)
+    return found
+  -- The context is searched first, since a walk without pool operations asks at every stop.
+  if candidates.isEmpty || (← loopFrameAt? memory).isSome then return false
+  for (fact, source, rent) in candidates do
+    -- An earlier rent or return may leave the source without a frame fact as well.
+    discard <| loopPoolCarry source
+    let some (proof, _) ← loopFrameClosed? source | continue
+    let frame ← withMainContext do Term.exprToSyntax proof
+    let fact ← withMainContext do Term.exprToSyntax fact
+    let below ← loopFreshName `poolBelow
+    if rent then
+      let framed ← loopFreshName `rentedFrame
+      let at_ ← loopFreshName `rentalAt
+      let fresh ← loopFreshName `rentalFresh
+      let above ← loopFreshName `rentalAbove
+      let valid ← loopFreshName `rentalValid
+      let element ← loopFreshName `rentalElement
+      evalTactic (← `(tactic| (
+        have $framed := CIL.Safety.LoopFrame.after_rent $frame $fact
+        have $at_ := (CIL.Safety.rentArray_obligation $fact).1
+        have $fresh := ($frame).confined.grows
+        have $above := ($frame).homes_below
+        have $valid := (CIL.Safety.rentArray_effect $fact).2
+        have $element := (CIL.Safety.rentArray_capacity $fact).2
+        have $below := (CIL.Safety.rentArray_below $fact).weaken ($frame).confined.grows)))
+    else
+      let framed ← loopFreshName `returnedFrame
+      loopApplyRule (← `(tactic| (
+          have $framed := CIL.Safety.LoopFrame.after_return $frame $fact
+            (by assumption) (by assumption) (by assumption)
+          have $below := (CIL.Safety.returnArray_below $fact (by assumption)).1.weaken
+            (by assumption))))
+        m!"the frame after the return of a rental needs its reference, that it lies above the \
+          caller's storage and that the frame's homes lie below it, as the walk names them at \
+          the rent (`rentalAt`, `rentalFresh`, `rentalAbove`):"
+    loopCarryBelow source below
+    return true
+  return false
+
 /-- Close the postcondition of a method exit at `memory` through the frame `exited`, a goal about
     `leaveFrame exited memory`, with `reading`, the facts the exit reads. A postcondition those
     facts prove is closed. Otherwise, with a frame fact at `memory` and the entry's `setup`, name
@@ -529,6 +626,7 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
     return
   catch _ => saved.restore
   evalTactic (← `(tactic| try dsimp only))
+  discard <| loopPoolCarry memory
   let mut extra : Array Term := #[]
   if let some (frame, frameType) ← loopFrameAt? memory then
     if let some setup ← (argument? frameType 1).bindM loopEntrySetup? then
@@ -602,6 +700,13 @@ partial def loopWalk (tactic : String) (mode : LoopStepping) (explicit : Array T
     callsCallee op || op == ``CIL.Instruction.ret || (unwinding && loopRaisesOut op)
   if mode == .advance && stopped.any advanceStops then
     return
+  -- A rent or return the walk stepped leaves its memory without a frame fact until carried.
+  if let some memory ← withMainContext do
+      let some (source, _) ← loopGoalStates (← getMainTarget) | return none
+      let some parts ← loopStateParts? source | return none
+      return parts[3]? then
+    if ← loopPoolCarry memory then
+      return ← loopWalk tactic mode explicit layouts footprint true raising
   if ← loopFrameStore facts.core layouts footprint then
     return ← loopWalk tactic mode explicit layouts footprint true raising
   -- A raising walk hands back the instruction it cannot step, which may fault.
@@ -612,10 +717,6 @@ partial def loopWalk (tactic : String) (mode : LoopStepping) (explicit : Array T
     | .advance => advanceStops
     | _ => fun _ => false
   loopStuck tactic facts.all prepared stops
-
-/-- The empty footprint, at which an entry frame proved for every footprint is taken. -/
-def noFootprint : MetaM Expr := do
-  mkAppOptM ``List.nil #[← mkAppM ``Prod #[mkConst ``Reference, mkConst ``Nat]]
 
 /-- Step a `LoopTerminates` goal through fetched instructions up to the next linked call or return,
     with the optional facts and those `gatherLoopFacts` finds, taking each struct zeroing, field
@@ -1000,28 +1101,6 @@ def loopUnwoundExit (tactic : String) (reading : Array Term) : TacticM Unit := d
   let some (exited, memory) ← withMainContext do loopExitParts? (← getMainTarget)
     | throwError "{tactic}: the exit's goal names no frame exit"
   loopCloseExit memory exited reading
-
-/-- Run `rule`. When it fails, restore the state and fail with `failure` and the errors the rule's
-    elaboration logged, since an aborted elaboration carries none in its exception. -/
-def loopApplyRule (rule : TSyntax `tactic) (failure : MessageData) : TacticM Unit := do
-  let before ← saveState
-  let logged := (← Core.getMessageLog).toArray.size
-  try Term.withoutErrToSorry <| withoutRecover <| withMainContext <| evalTactic rule
-  catch error =>
-    let errors := ((← Core.getMessageLog).toArray.extract logged).filter
-      (·.severity == .error)
-    let details := if errors.isEmpty then error.toMessageData
-      else .joinSep (errors.toList.map (·.data)) "\n"
-    before.restore
-    throwError "{failure}{indentD details}"
-
-/-- A frame fact at `memory`, with a footprint nothing fixes taken as the empty one. -/
-def loopFrameClosed? (memory : Expr) : TacticM (Option (Expr × Expr)) := withMainContext do
-  let some (proof, type) ← loopFrameAt? memory | return none
-  for open_ in ← getMVars proof do
-    unless ← open_.isAssigned do
-      discard <| isDefEq (.mvar open_) (← noFootprint)
-  return some (← instantiateMVars proof, ← instantiateMVars type)
 
 /-- Walk a `LoopUnwinds` goal as `cil_loop_unwind` does. An instruction the walk cannot step is
     taken as a raise when it faults with a CLR exception; otherwise the walk's failure stands. -/

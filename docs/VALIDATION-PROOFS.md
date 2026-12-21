@@ -110,6 +110,7 @@ library and tactic regressions kernel-check the resulting proofs.
   All but unsupported execution refute one; a hole's fault is not settled.
 - `Tests.FinallySteps` steps `leave` into and past a finally handler and `endfinally` resuming a leave or raising a recorded exception, and walks the normal path of a `try`/`finally` to its return with the loop tactics.
 - `Tests.Unwinding` proves `RaisesLeaving` with the caller's memory kept for a `throw`, a division by zero and a raising callee inside the protected range, each entering the finally handler and raising again from its `endfinally`, and for a raising callee outside any clause. It shows that the unwound memory is the one the handler's store left and that a raise of another exception is refused.
+- `Tests.PoolFrames` walks a method that rents a byte array, returns it and stores a local with `cil_loop_finish`, carrying the frame across the rent and the return to an exit that keeps the caller's memory, and proves the obligations balanced after the return.
 - `Tests.LoopScaffold` proves a countdown and a span fold over symbolic memory through their
   `LoopFrame`s, naming no frame or span fact, and shows for each that a constant measure fails at
   the decrease goal and an invariant that is not preserved fails at its preservation goal.

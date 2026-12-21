@@ -304,6 +304,10 @@ allocation to be older than the frame (`allocation < caller.nextIdentity`); a wr
 reaches a home requires an updated snapshot.
 
 A store to a local past the frame's listed values pads the list with unknown locals first (`LoopFrame.pad`), so a frame that remembers no locals, as after a call that may have changed them, still takes a numeric store.
+A pool `Return` revokes write authority over the rental, so `after_confined` does not cover it.
+`LoopFrame.after_below` keeps the frame across any change that keeps memory below a watermark above the caller's storage and the frame's homes (`HomesBelow`), and [PoolFrames](../CIL/Safety/PoolFrames.lean) applies it to the pool calls.
+`LoopFrame.after_rent` carries the frame across a `rentArray`, and `LoopFrame.after_return` across the `returnArray` of a rental above the caller's storage and the frame's homes, as `LoopFrame.homes_below` shows them at the rent.
+The loop walks take both from the operations' equations in the context: after a rent they name `rentedFrame`, the rental's `rentalValid`, `rentalElement` and reference `rentalAt`, and `rentalFresh` and `rentalAbove`, which the return reads, and after the return they name `returnedFrame`.
 
 Import `CIL.Safety.LocalCalls` for helpers that write private numeric homes, including vectors
 and writable but uninitialized locals. `LoopFrame.after_local_write` takes a helper confined
