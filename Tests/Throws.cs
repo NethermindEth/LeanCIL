@@ -86,6 +86,82 @@ void CheckNamedThrows()
         queue.Add(new($"Throws::{method}(string)", proof, Path.Combine(output, "Verified"), Profile: "arm64-advsimd"),
             () => Console.WriteLine($"PASS parameter name and exception type for {method} on ARM64"));
     }
+
+    foreach (var (mutation, method, marker) in new[]
+    {
+        ("swapped", "ThrowDestination", "Unsupported exception constructor"),
+        ("null-message", "ThrowDestination", "Unsupported exception constructor"),
+        ("integer", "ThrowLength", "Unsupported exception constructor"),
+        ("local", "ThrowLength", "Unsupported exception constructor"),
+        ("address", "ThrowLength", "Unsupported exception constructor"),
+        ("interior-branch", "ThrowDestination", "Branch into a folded throw"),
+        ("head-branch", "ThrowLength", "")
+    })
+    {
+        var output = Path.Combine(root, "Named-" + mutation);
+        Directory.CreateDirectory(output);
+        File.Delete(Path.Combine(output, "Extracted.lean"));
+        var dll = Path.Combine(output, "Examples.dll");
+        using (var module = ModuleDefinition.ReadModule(assembly))
+        {
+            var target = module.GetType("Examples.Throws").Methods.Single(candidate => candidate.Name == method);
+            var code = target.Body.Instructions;
+            var il = target.Body.GetILProcessor();
+            var (message, name) = method == "ThrowDestination" ? (code[0], code[1]) : (code[1], code[0]);
+            if (code.Count != 4 || message.OpCode.Code != Code.Ldstr || name.OpCode.Code != Code.Ldarg_0)
+            {
+                throw new InvalidOperationException($"Unexpected compiled named throw in {method}");
+            }
+            switch (mutation)
+            {
+                case "swapped":
+                    il.Replace(message, il.Create(OpCodes.Ldarg_0));
+                    il.Replace(name, il.Create(OpCodes.Ldstr, (string)message.Operand));
+                    break;
+                case "null-message":
+                    il.Replace(message, il.Create(OpCodes.Ldnull));
+                    break;
+                case "integer":
+                    target.Parameters[0].ParameterType = module.TypeSystem.Int32;
+                    break;
+                case "local":
+                    target.Body.Variables.Add(new VariableDefinition(module.TypeSystem.String));
+                    target.Body.InitLocals = true;
+                    il.Replace(name, il.Create(OpCodes.Ldloc_0));
+                    break;
+                case "address":
+                    il.Replace(name, il.Create(OpCodes.Ldarga_S, target.Parameters[0]));
+                    break;
+                case "interior-branch":
+                    il.InsertBefore(code[0], il.Create(OpCodes.Br, name));
+                    il.InsertBefore(code[0], il.Create(OpCodes.Ldstr, "entered"));
+                    break;
+                case "head-branch":
+                    il.InsertBefore(code[0], il.Create(OpCodes.Br, code[0]));
+                    break;
+            }
+            module.Write(dll);
+        }
+        var parameter = mutation == "integer" ? "int" : "string";
+        var result = Execute(Extract("extract", dll, "Examples", $"Throws::{method}({parameter})", output,
+            "arm64-advsimd"));
+        if (mutation == "head-branch")
+        {
+            if (result.Code != 0)
+            {
+                throw new InvalidOperationException("Refused a branch to a named throw: " + result.Output);
+            }
+            Run(["lake", "env", "lean", Path.Combine(output, "Extracted.lean")], cwd: verification.CheckoutPackage());
+            Console.WriteLine("PASS a branch to the parameter load that starts a named throw keeps its fold");
+            continue;
+        }
+        if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+            !result.Output.Contains(marker, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Incorrect named throw rejection: {mutation}\n{result.Output}");
+        }
+        Console.WriteLine("PASS rejection of named throw: " + mutation);
+    }
 }
 
 void CheckInterpolation()

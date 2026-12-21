@@ -190,14 +190,21 @@ theorem parameter_name_loads :
   exact ⟨rfl, rfl⟩
 #print axioms parameter_name_loads
 
-/-- A swapped operand, wrong owner or branch into a named throw cannot produce its fault. -/
+/-- Swapped operands, local or address loads and non-literal messages do not fold.
+    Neither do other owners, and a branch into the middle blocks the whole throw. -/
 theorem parameter_name_shape :
     let text := i 114 (.text "message")
     let argument := i 115 (ctor runtime "System.ArgumentException" 2)
     let range := i 115 (ctor runtime "System.ArgumentOutOfRangeException" 2)
+    let missing := i 115 (ctor runtime "System.ArgumentNullException" 2)
     let fake := i 115 (ctor "Fixture" "System.ArgumentException" 2)
     foldRoles [i 2, text, argument, i 122] = List.replicate 4 none ∧
     foldRoles [text, i 2, range, i 122] = List.replicate 4 none ∧
+    foldRoles [text, i 6, argument, i 122] = List.replicate 4 none ∧
+    foldRoles [i 15 (.argument 0), text, range, i 122] = List.replicate 4 none ∧
+    foldRoles [i 20, i 2, argument, i 122] = List.replicate 4 none ∧
+    foldRoles [i 2, i 3, range, i 122] = List.replicate 4 none ∧
+    foldRoles [i 2, text, missing, i 122] = List.replicate 4 none ∧
     foldRoles [text, i 2, fake, i 122] = List.replicate 4 none ∧
     foldRoles [text, i 2, argument, i 122, i 43 (.target 1)] =
       List.replicate 4 (some .blocked) ++ [none] ∧
