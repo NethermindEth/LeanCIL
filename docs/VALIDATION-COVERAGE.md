@@ -101,6 +101,13 @@ Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vect
 The typed-transfer row of the table below lists its compiled proofs, operand checks and rejections.
 Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vector-transfers`.
 
+`Tests/VectorProductChecks.cs` compares the compiled `ulong` products of two `Vector128` or two `Vector256` operands with the host on twelve inputs each.
+Every lane sees wrapped products, operands with the top bit set and products that wrap to zero.
+The inputs separate the model from the high half of the product, the even 32-bit product and a saturating product.
+For all inputs, the compiled proofs give each result lane as the product of the input lanes modulo 2^64.
+Products of `uint` or `long` lanes, products with a scalar operand and forged evidence substituting the sum are rejected.
+Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vector-products`.
+
 `Tests/ExactIntrinsics.cs` compares each intrinsic below with the host CPU, except where the row
 says otherwise. Where a row names wrong models, the test fails if its inputs do not separate the
 model from them:
