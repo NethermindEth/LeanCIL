@@ -843,6 +843,102 @@ register_option cil.requireFieldShapeFacts : Bool := {
   descr := "step a closed body's field instruction only by the operand's shape fact"
 }
 
+/-- `stfld` of a span field through a writable struct reference assigns the view, once its
+    element width and access are the field's. -/
+theorem step_stfld_span_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
+    (writable : Bool) (shape : body.fieldShape field = .span offset width writable)
+    (view : SpanView) (receiver : Reference) (rest : List Value) :
+    step body (.stfld field) pc args frame
+        (.bufferSpan view :: .reference (.address receiver) :: rest) memory =
+      if view.width != width || view.writable != writable then .error .invalidState else do
+        let address ← checkedAt (.address receiver) 0
+          (add memory receiver 1 (BitVec.ofNat 64 offset))
+        let stored ← checkedAt (.address address) spanFieldSize
+          (storeSpanField memory address view)
+        return .next (pc + 1) rest frame stored := by
+  simp only [step_stfld_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, fieldStore, shape, storeSpanFieldValue,
+    spanFieldAddress, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  by_cases mismatch : (view.width != width || view.writable != writable) = true
+  · simp only [mismatch, ite_true]
+  · simp only [mismatch, Bool.false_eq_true, ite_false]
+    cases checkedAt (.address receiver) 0 (add memory receiver 1 (BitVec.ofNat 64 offset)) with
+    | error => rfl
+    | ok address =>
+      dsimp only
+      cases checkedAt (.address address) spanFieldSize (storeSpanField memory address view) <;>
+        rfl
+
+/-- `ldflda` of a span field through a struct reference pushes the field's address, once the
+    home records the field's type there. -/
+theorem step_ldflda_span_reference_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
+    (writable : Bool) (shape : body.fieldShape field = .span offset width writable)
+    (receiver : Reference) (rest : List Value) :
+    step body (.ldflda field) pc args frame (.reference (.address receiver) :: rest) memory = do
+      let address ← checkedAt (.address receiver) 0
+        (add memory receiver 1 (BitVec.ofNat 64 offset))
+      checkedAt (.address address) spanFieldSize (spanFieldTyped memory address width writable)
+      return .next (pc + 1) (.reference (.address address) :: rest) frame memory := by
+  simp only [step_ldflda_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, fieldReference, shape, spanFieldReference,
+    spanFieldAddress, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+  cases checkedAt (.address receiver) 0 (add memory receiver 1 (BitVec.ofNat 64 offset)) <;>
+    try rfl
+  rename_i address
+  dsimp only
+  cases checkedAt (.address address) spanFieldSize (spanFieldTyped memory address width writable)
+    <;> rfl
+
+/-- `ldflda` of a span field through a read-only struct reference pushes the field's read-only
+    address, once the home records the field's type there. -/
+theorem step_ldflda_span_readOnlyReference_eq (field : CIL.Extraction.FieldRef)
+    (offset width : Nat) (writable : Bool)
+    (shape : body.fieldShape field = .span offset width writable)
+    (receiver : Reference) (rest : List Value) :
+    step body (.ldflda field) pc args frame (.readOnlyReference (.address receiver) :: rest)
+        memory = do
+      let address ← checkedAt (.address receiver) 0
+        (add memory receiver 1 (BitVec.ofNat 64 offset))
+      checkedAt (.address address) spanFieldSize (spanFieldTyped memory address width writable)
+      return .next (pc + 1) (.readOnlyReference (.address address) :: rest) frame memory := by
+  simp only [step_ldflda_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, fieldReference, shape, spanFieldReference,
+    spanFieldAddress, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+  cases checkedAt (.address receiver) 0 (add memory receiver 1 (BitVec.ofNat 64 offset)) <;>
+    try rfl
+  rename_i address
+  dsimp only
+  cases checkedAt (.address address) spanFieldSize (spanFieldTyped memory address width writable)
+    <;> rfl
+
+/-- `ldfld` of a span field through a struct reference pushes the view the field holds, once it
+    has the field's element width and access. -/
+theorem step_ldfld_span_reference_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
+    (writable : Bool) (shape : body.fieldShape field = .span offset width writable)
+    (receiver : Reference) (rest : List Value) :
+    step body (.ldfld field) pc args frame (.reference (.address receiver) :: rest) memory = do
+      let address ← checkedAt (.address receiver) 0
+        (add memory receiver 1 (BitVec.ofNat 64 offset))
+      let view ← checkedAt (.address address) spanFieldSize (loadSpanField memory address)
+      if view.width != width || view.writable != writable then .error .invalidState else
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  simp only [step_ldfld_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, fieldLoad, shape, loadSpanFieldValue,
+    spanFieldAddress, Bind.bind, Except.bind,
+    Pure.pure, Except.pure]
+  cases checkedAt (.address receiver) 0 (add memory receiver 1 (BitVec.ofNat 64 offset)) <;>
+    try rfl
+  rename_i address
+  dsimp only
+  cases checkedAt (.address address) spanFieldSize (loadSpanField memory address) <;> try rfl
+  rename_i view
+  dsimp only
+  by_cases mismatch : (view.width != width || view.writable != writable) = true
+  · simp only [mismatch, ite_true]
+  · simp only [mismatch, Bool.false_eq_true, ite_false]
+
 open Lean Meta in
 /-- How `body` resolves `field` as a `FieldShape` literal, with its proof: from the operand's
     shared shape fact, or by compiled evaluation for a closed body and operand, which the kernel
@@ -918,9 +1014,9 @@ def fieldStep (field equation : Expr) : MetaM Simp.Step := do
 
 open Lean Meta in
 /-- A field load steps by the equation for the field's shape, as `fieldShapeIn` finds it: a
-    struct field uses its checked byte offset and width, and a class field uses its slot and
-    the receiver on the stack. A load whose shape stays unknown steps to `fieldLoad`,
-    whose match a later fact can decide. -/
+    struct field uses its checked byte offset and width, a span field the view it holds, and a
+    class field uses its slot and the receiver on the stack. A load whose shape stays unknown
+    steps to `fieldLoad`, whose match a later fact can decide. -/
 simproc [cil_step] reduceFieldLoad (step _ (.ldfld _) _ _ _ _ _) := fun expression => do
   let_expr CIL.Safety.step body operation pc args frame stack memory := expression
     | return .continue
@@ -951,6 +1047,12 @@ simproc [cil_step] reduceFieldLoad (step _ (.ldfld _) _ _ _ _ _) := fun expressi
           (leading ++ #[offset, signed, proof, bytes, rest]))
       return ← equationStep fallback
     | _ => return ← equationStep fallback
+  | (``CIL.FieldShape.span, #[offset, width, writable]) =>
+    let_expr List.cons _ receiver rest := stack | return ← equationStep generic
+    let_expr Value.reference managed := receiver | return ← equationStep generic
+    let_expr ManagedReference.address address := managed | return ← equationStep generic
+    return ← equationStep (mkAppN (mkConst ``step_ldfld_span_reference_eq)
+      (leading ++ #[offset, width, writable, proof, address, rest]))
   | (``CIL.FieldShape.aggregate, #[offset, size]) =>
     let resolved := leading ++ #[offset, size, proof]
     let fallback := mkAppN (mkConst ``step_ldfld_aggregate_eq) (resolved.push stack)
@@ -991,8 +1093,9 @@ simproc [cil_step] reduceFieldLoad (step _ (.ldfld _) _ _ _ _ _) := fun expressi
   | none => equationStep generic
 
 open Lean Meta in
-/-- Step a field store using its checked shape. Nested structs write at the field displacement.
-    A class slot uses the stored value and receiver on the stack. -/
+/-- Step a field store using its checked shape. Nested structs write at the field displacement,
+    and a span field assigns the view through `storeSpanField`. A class slot uses the stored value
+    and receiver on the stack. -/
 simproc [cil_step] reduceFieldStore (step _ (.stfld _) _ _ _ _ _) := fun expression => do
   let_expr CIL.Safety.step body operation pc args frame stack memory := expression
     | return .continue
@@ -1020,6 +1123,14 @@ simproc [cil_step] reduceFieldStore (step _ (.stfld _) _ _ _ _ _) := fun express
   | (``CIL.FieldShape.aggregate, #[offset, size]) =>
     return ← equationStep (mkAppN (mkConst ``step_stfld_aggregate_eq)
       (leading ++ #[offset, size, proof, stack]))
+  | (``CIL.FieldShape.span, #[offset, width, writable]) =>
+    let_expr List.cons _ stored below := stack | return ← equationStep generic
+    let_expr List.cons _ receiver rest := below | return ← equationStep generic
+    let_expr Value.bufferSpan view := stored | return ← equationStep generic
+    let_expr Value.reference managed := receiver | return ← equationStep generic
+    let_expr ManagedReference.address address := managed | return ← equationStep generic
+    return ← equationStep (mkAppN (mkConst ``step_stfld_span_eq)
+      (leading ++ #[offset, width, writable, proof, view, address, rest]))
   | _ => pure ()
   let_expr CIL.FieldShape.classSlot offset slot := shape | equationStep generic
   let_expr List.cons _ stored below := stack | equationStep generic
@@ -1047,9 +1158,9 @@ simproc [cil_step] reduceFieldStore (step _ (.stfld _) _ _ _ _ _) := fun express
   | none => equationStep generic
 
 open Lean Meta in
-/-- A struct field address steps at its checked offset, and a class field
-    address to its fault, as `fieldShapeIn` finds the shape. An address whose shape stays
-    unknown steps to `fieldReference`. -/
+/-- A struct field address steps at its checked offset, a span field's address once the home
+    records its type, and a class field address to its fault, as `fieldShapeIn` finds the shape.
+    An address whose shape stays unknown steps to `fieldReference`. -/
 simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expression => do
   let_expr CIL.Safety.step body operation pc args frame stack memory := expression
     | return .continue
@@ -1077,6 +1188,17 @@ simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expr
               (leading ++ #[offset, addressed, reference, rest]))
     return ← equationStep (mkAppN (mkConst ``step_ldflda_struct_eq)
       (leading ++ #[offset, addressed, stack]))
+  | (``CIL.FieldShape.span, #[offset, width, writable]) =>
+    let_expr List.cons _ receiver rest := stack | return ← equationStep generic
+    let (head, operands) := (← whnfR receiver).getAppFnArgs
+    let #[managed] := operands | return ← equationStep generic
+    let_expr ManagedReference.address address := (← whnfR managed) | return ← equationStep generic
+    let some name := (if head == ``Value.reference then some ``step_ldflda_span_reference_eq
+        else if head == ``Value.readOnlyReference then
+          some ``step_ldflda_span_readOnlyReference_eq
+        else none) | return ← equationStep generic
+    return ← equationStep (mkAppN (mkConst name)
+      (leading ++ #[offset, width, writable, proof, address, rest]))
   | _ => pure ()
   let_expr CIL.FieldShape.classSlot offset slot := shape | equationStep generic
   let_expr List.cons _ receiver rest := stack | equationStep generic
@@ -1084,6 +1206,10 @@ simproc [cil_step] reduceFieldAddress (step _ (.ldflda _) _ _ _ _ _) := fun expr
   equationStep (mkAppN (mkConst ``step_ldflda_class_eq)
     (leading ++ #[offset, slot, proof, reference, rest]))
 
+#print axioms step_stfld_span_eq
+#print axioms step_ldflda_span_reference_eq
+#print axioms step_ldflda_span_readOnlyReference_eq
+#print axioms step_ldfld_span_reference_eq
 #print axioms step_ceq_object_eq
 #print axioms step_beq_object_eq
 #print axioms step_bne_un_object_eq

@@ -383,6 +383,9 @@ The `cil_step` simprocs of [FinallySteps](../CIL/Safety/FinallySteps.lean) evalu
 The frame entering a handler records the pending leave in its `resumptions`, written as an update of the frame the step started from.
 An `endfinally` that ends a handler an exception entered steps to a `raise` of that exception.
 
+A span field of a byref-like struct steps by its checked shape, from the field's address as an `add` fact: `stfld` with a `storeSpanField` fact (`step_stfld_span_eq`), `ldflda` with a `spanFieldTyped` fact (`step_ldflda_span_reference_eq` and its read-only form) and `ldfld` with a `loadSpanField` fact (`step_ldfld_span_reference_eq`).
+[SpanFieldConfinement](../CIL/Safety/SpanFieldConfinement.lean) shows an assignment `Confined` to any footprint that lists the field (`storeSpanField_confined`).
+
 ### Consumer stepping regressions
 
 The public tactics handle store and load facts, branch conditions, memory operations, profile
@@ -811,7 +814,7 @@ type, so an unrelated context adds nothing to simp. It gathers:
   gives its state and `bind_entry` its frame and normalized result and memory;
 - equations, possibly quantified or conjoined, about `step`, `instruction`, `memoryInstruction`,
   `staticInstruction`, `staticLoad`, `staticAddress`, `loadLocal`, `storeLocal`, `loadValue`, `storeValue`, `form`, `add`,
-  the span `element`, `slice`, `validate`, `width` and `writable` checks, an array's `validate` and `elementType`, and the shared-pool operations `sharedPool`, `poolReceiver`, `rentArray` and `returnArray`;
+  the span `element`, `slice`, `validate`, `width` and `writable` checks, an array's `validate` and `elementType`, the shared-pool operations `sharedPool`, `poolReceiver`, `rentArray` and `returnArray`, and the span field operations `storeSpanField`, `spanFieldTyped` and `loadSpanField`;
 - for a [`CheckedSpan`](../CIL/Safety/SpanContents.lean), its `facts`, `length_nil` or
   `length_cons` when its values are `[]` or a cons, and, for each `LoopFrame` from its memory
   with that memory's `WellFormed` in context, its validity, width and mode in the frame's memory
