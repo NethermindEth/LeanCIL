@@ -49,7 +49,6 @@ partial class Program
         RejectForgedProduct(methods["Multiply256"], root);
     }
 
-    // The pairs rotated through every lane, then seeded random operands.
     static (ulong[] Left, ulong[] Right)[] ProductCases(int lanes)
     {
         var random = new Random(0x6d756c);
@@ -71,7 +70,6 @@ partial class Program
         return [.. rotated, .. seeded];
     }
 
-    // The compiled method's products on the host runtime, one ulong per lane.
     static ulong[][] HostProducts(MethodInfo method, int width, (ulong[] Left, ulong[] Right)[] cases) =>
         cases.Select(input =>
         {
