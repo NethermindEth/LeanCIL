@@ -336,35 +336,37 @@ void CheckGenericConstraints()
         throw new InvalidOperationException("Generic layouts incorrectly reconfirmed: " + layout);
 }
 
-// A System.Runtime facade forwards System.Object and System.IEquatable`1 to a CoreLib that defines both.
+// A System.Runtime facade forwards System.Object and IBinaryInteger`1 to a CoreLib that defines both.
 static void WriteForwardingImages(string facadePath, string corePath)
 {
     var runtime = Assembly.Load("System.Runtime").GetName();
     var core = typeof(object).Assembly.GetName();
-    WriteSystemImage(facadePath, runtime, (rows, system) =>
+    (string Namespace, string Name)[] types = [("System", "Object"), ("System.Numerics", "IBinaryInteger`1")];
+    WriteSystemImage(facadePath, runtime, rows =>
     {
         var target = rows.AddAssemblyReference(rows.GetOrAddString(core.Name!), core.Version!, default,
             rows.GetOrAddBlob(core.GetPublicKeyToken()!), default, default);
-        foreach (var name in new[] { "Object", "IEquatable`1" })
+        const TypeAttributes forwarder = (TypeAttributes)0x00200000;
+        foreach (var (space, name) in types)
         {
-            const TypeAttributes forwarder = (TypeAttributes)0x00200000;
-            rows.AddExportedType(forwarder, system, rows.GetOrAddString(name), target, 0);
+            rows.AddExportedType(forwarder, rows.GetOrAddString(space), rows.GetOrAddString(name), target, 0);
         }
     });
-    WriteSystemImage(corePath, core, (rows, system) =>
+    WriteSystemImage(corePath, core, rows =>
     {
         var firstField = MetadataTokens.FieldDefinitionHandle(1);
         var firstMethod = MetadataTokens.MethodDefinitionHandle(1);
-        rows.AddTypeDefinition(TypeAttributes.Public, system, rows.GetOrAddString("Object"), default, firstField,
-            firstMethod);
-        var equatable = rows.AddTypeDefinition(TypeAttributes.Public | TypeAttributes.Interface |
-            TypeAttributes.Abstract, system, rows.GetOrAddString("IEquatable`1"), default, firstField, firstMethod);
-        rows.AddGenericParameter(equatable, default, rows.GetOrAddString("T"), 0);
+        rows.AddTypeDefinition(TypeAttributes.Public, rows.GetOrAddString(types[0].Namespace),
+            rows.GetOrAddString(types[0].Name), default, firstField, firstMethod);
+        var integer = rows.AddTypeDefinition(TypeAttributes.Public | TypeAttributes.Interface |
+            TypeAttributes.Abstract, rows.GetOrAddString(types[1].Namespace), rows.GetOrAddString(types[1].Name),
+            default, firstField, firstMethod);
+        rows.AddGenericParameter(integer, default, rows.GetOrAddString("TSelf"), 0);
     });
 }
 
 // A signed image of the platform assembly `name` with a module type and the rows `content` adds.
-static void WriteSystemImage(string path, AssemblyName name, Action<MetadataBuilder, StringHandle> content)
+static void WriteSystemImage(string path, AssemblyName name, Action<MetadataBuilder> content)
 {
     var rows = new MetadataBuilder();
     rows.AddModule(0, rows.GetOrAddString(name.Name + ".dll"), rows.GetOrAddGuid(Guid.Empty), default, default);
@@ -372,7 +374,7 @@ static void WriteSystemImage(string path, AssemblyName name, Action<MetadataBuil
         rows.GetOrAddBlob(name.GetPublicKey()!), AssemblyFlags.PublicKey, AssemblyHashAlgorithm.Sha1);
     rows.AddTypeDefinition(default, default, rows.GetOrAddString("<Module>"), default,
         MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
-    content(rows, rows.GetOrAddString("System"));
+    content(rows);
     var builder = new ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(),
         new MetadataRootBuilder(rows), new BlobBuilder());
     var bytes = new BlobBuilder();
@@ -388,7 +390,7 @@ void CheckForwardedConstraint()
         namespace Forwarded;
         public static class Counter
         {
-            public static int Read<T>(int n) where T : System.IEquatable<T> => n + 1;
+            public static int Read<T>(int n) where T : System.Numerics.IBinaryInteger<T> => n + 1;
             public static int Entry(int n) => Read<int>(n);
         }
         """);
