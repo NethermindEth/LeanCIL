@@ -93,8 +93,8 @@ theorem endianFieldDecodes :
 
 #print axioms endianFieldDecodes
 
-/-- `String.Empty` loads the empty literal: only the exact runtime field, only under `ldsfld` and
-    only without static field evidence, which would claim the load reads module storage. -/
+/-- `String.Empty` loads the empty literal: only the exact runtime field and only under `ldsfld`.
+    It also needs no static field evidence, which would claim the load reads module storage. -/
 theorem emptyStringFieldDecodes :
     let field := emptyStringField
     let wrong := [{ field with owner := .object "Foreign" "System.String" },

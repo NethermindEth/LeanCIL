@@ -5,18 +5,18 @@ import CIL.Safety.MemoryBelow
 /-!
 # Fresh class instances
 
-What a successful `allocateObject` leaves behind: one new live allocation of object kind, every
-older allocation, byte and authority unchanged, and the heap budget reduced by the instance's
-size. A new string's bytes are then written in place (`CIL/Safety/Strings.lean`), which changes
-nothing older either. `CIL/Safety/ExecutionInvariants.lean` classifies the `newobj` step and the
-string constructors by this effect.
+A successful `allocateObject` leaves one new live allocation of object kind.
+Every older allocation, byte and authority is unchanged, and the heap budget drops by the size.
+A new string's bytes are then written in place (`CIL/Safety/Strings.lean`).
+That write changes nothing older either.
+`CIL/Safety/ExecutionInvariants.lean` classifies `newobj` and string constructors by this effect.
 -/
 
 namespace CIL.Safety
 
-/-- Object creation adds one live object allocation with zeroed bytes and authority over them,
-    charges its size to the heap budget, and changes no frame. The fresh bytes may then be written
-    in place, as a new string's are. -/
+/-- Object creation adds one live object allocation with zeroed bytes and authority over them.
+    It charges its size to the heap budget and changes no frame.
+    The fresh bytes may then be written in place, as a new string's are. -/
 inductive ObjectAllocationEffect (memory : Memory) (type : RuntimeType) :
     Reference → Memory → Prop where
   | fresh {size identity allocated result}
@@ -42,8 +42,8 @@ theorem allocateObject_effect {memory result : Memory} {type : RuntimeType} {siz
 
 #print axioms allocateObject_effect
 
-/-- A successful allocation is the fresh instance at the identity `allocate` issues, with none of
-    its bytes written yet. -/
+/-- A successful allocation is the fresh instance at the identity `allocate` issues.
+    None of its bytes is written yet. -/
 theorem allocateObject_fresh {memory result : Memory} {type : RuntimeType} {size : Nat}
     {object : Reference} (success : allocateObject memory type size = .ok (object, result)) :
     ∃ identity allocated, size ≤ memory.heapBudget.getD size ∧

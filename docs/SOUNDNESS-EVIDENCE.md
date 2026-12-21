@@ -342,11 +342,9 @@ What `MetadataResolution` and `MetadataBinding` check:
   carried slices, and any other member of the tuple, fails with `unboundInstanceField`.
   A static field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's definition in a carried slice and otherwise fails with `unboundStaticField`.
   The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `string.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
-  A static field named through a generic
-  instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation
-  has its own storage. The descriptor of the static site at an access must name the instruction's
-  field operand as its `field`. For ordinary statics, `Method.ofClosed?` reads the descriptor
-  from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
+  A static field named through a generic instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation has its own storage.
+  The descriptor of the static site at an access must name the instruction's field operand as its `field`.
+  For ordinary statics, `Method.ofClosed?` reads the descriptor from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
   It checks a literal against its bytes. An initializer call needs the complete program, where
   `StaticValuesValid` checks that all sites for one storage identity carry the same descriptor,
   including its bytes, initializer, field, scalar signedness, alignment and opaque flag. It executes

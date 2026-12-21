@@ -6,11 +6,12 @@ import CIL.Extraction.RuntimeModels
 /-!
 # String construction
 
-`new string(char, int)` runs as .NET 11's `String.Ctor(char, int)`: a negative count throws
-`ArgumentOutOfRangeException`, zero loads the interned empty literal, a count above
-`CORINFO_String_MaxLength` throws `OutOfMemoryException`, and any other count creates a fresh
-string. Only the exact System.Runtime constructor under `newobj` selects the model. A load of
-`String.Empty` and each filling constructor make the literal image intern the empty literal.
+`new string(char, int)` runs as .NET 11's `String.Ctor(char, int)`.
+A negative count throws `ArgumentOutOfRangeException`, and zero loads the interned empty literal.
+A count above `CORINFO_String_MaxLength` throws `OutOfMemoryException`.
+Any other count creates a fresh string.
+Only the exact System.Runtime constructor under `newobj` selects the model.
+A load of `String.Empty` and each filling constructor make the literal image intern `""`.
 -/
 
 namespace Tests.StringConstruction
@@ -78,8 +79,8 @@ theorem zero_is_literal (character : BitVec 32) (rest : List Safety.Value)
 
 #print axioms zero_is_literal
 
-/-- A claim that a zero count creates a fresh string is false: it loads the interned literal,
-    which was allocated before the call. -/
+/-- A claim that a zero count creates a fresh string is false.
+    It loads the interned literal, which was allocated before the call. -/
 theorem zero_not_fresh :
     stringFillInstruction [.scalar (.i32 0), .scalar (.i32 42)] interned ≠
       .ok (interned, [.object (.address ⟨interned.nextIdentity, 0⟩)]) := by
@@ -95,8 +96,8 @@ private def staticLoad (field : FieldRef) : RawInstruction :=
   let operand := RawOperand.field field.owner field.index field.type field.name true
   { offset := 0, opcode := 126, operand }
 
-/-- A load of `String.Empty` and a filling constructor intern the empty literal; a load of any
-    other static field and any other constructor intern nothing. -/
+/-- A load of `String.Empty` and a filling constructor intern the empty literal.
+    A load of any other static field and any other constructor intern nothing. -/
 theorem empty_sites :
     let empty := staticLoad emptyStringField
     emptyStringLoad empty ∧ yieldsEmptyString empty ∧

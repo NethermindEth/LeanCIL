@@ -466,16 +466,14 @@ decodes, and each extraction's translation certificate covers the evidence that 
 Under the premise, `Memory.ClassesConsistent.allocation_ne` separates objects located as
 instances of two unrelated cataloged classes.
 
-A caller states the premise once, for its entry memory, and execution keeps it
-([execution classes](../CIL/Safety/ExecutionClasses.lean)). Only `newobj` and `newarr` of a class
-create instances: `newobj` of its constructor's class with the bases its `.object` link states,
-`newarr` an array of its element type. Frame homes, statics, value arrays and expiry create none.
+A caller states the premise once, for its entry memory, and execution keeps it ([execution classes](../CIL/Safety/ExecutionClasses.lean)).
+Only `newobj` and `newarr` of a class create instances: `newobj` of its constructor's class with the bases its `.object` link states, `newarr` an array of its element type.
+Frame homes, statics, value arrays and expiry create none.
 The [string constructor](#created-strings) creates an instance of CoreLib's `System.String`.
-`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`. Given it, `step_preserves_classes`,
-`run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step,
-nested call and frame exit. Formed calls and constructions hand their continuation the same
-fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`). Nothing is
-assumed about memory the program cannot produce: the entry premise stays the caller's.
+`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
+Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call and frame exit.
+Formed calls and constructions hand their continuation the same fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`).
+Nothing is assumed about memory the program cannot produce: the entry premise stays the caller's.
 
 References held by fields are kept apart from bytes: `Memory.slots` records, by allocation and
 field offset, the object reference a field holds, and fresh storage holds null. No byte encodes

@@ -23,8 +23,9 @@ public struct InitializedValue
 
 /// <summary>
 /// Static properties initialized to fresh instances of field-less classes, as <c>static T P { get; } = new();</c>
-/// compiles: its static constructor only stores those instances into its own readonly backing fields, which no
-/// extracted method reads, so its methods extract without an initialization assumption.
+/// compiles.
+/// Its static constructor only stores those instances into its own readonly backing fields, which no extracted method
+/// reads, so its methods extract without an initialization assumption.
 /// </summary>
 public static class FreshSingletons
 {

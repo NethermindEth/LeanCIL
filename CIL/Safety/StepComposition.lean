@@ -435,8 +435,8 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_return_null
 
-/-- `new string(char, int)` on its two scalar operands runs as its instruction: they are never
-    unspecified, so no observation check remains. -/
+/-- `new string(char, int)` on its two scalar operands runs as its instruction.
+    Scalar operands are never unspecified, so no observation check remains. -/
 @[cil_step] theorem modelStep_stringFill (count character : BitVec 32) (rest : List Value) :
     modelStep (some .stringFill) body pc frame
       (.scalar (.i32 count) :: .scalar (.i32 character) :: rest) memory = (do

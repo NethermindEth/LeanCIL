@@ -8,19 +8,19 @@ namespace Nethermind.LeanCIL;
 /// </summary>
 /// <remarks>
 /// Such a constructor only stores fresh instances of field-less classes into static readonly fields of its own type.
-/// A load of any static field of the owner still needs the initialization assumption, so without one the stored
-/// references are never observed.
-/// Creating each instance runs only <c>System.Object::.ctor()</c>, which has no effect, and starts no other type's
-/// initializer, since the class has none of its own unless it is the owner, whose initializer is already running.
+/// A load of any static field of the owner still needs the initialization assumption.
+/// Without one, the stored references are never observed.
+/// Creating each instance runs only <c>System.Object::.ctor()</c>, which has no effect.
+/// It starts no other type's initializer: the class has none unless it is the owner, whose initializer is running.
 /// Whenever the runtime runs the constructor, it changes nothing a proof can see.
 /// Only allocation and stack exhaustion could make it fail, and the deployment provides both resources.
 /// </remarks>
 internal static class StaticInitializers
 {
     /// <summary>
-    /// Whether the static constructor of <paramref name="owner"/> is exactly a sequence of
-    /// <c>newobj C::.ctor(); stsfld F</c> pairs and <c>ret</c>, each creating an unobservable instance and storing it
-    /// into a static readonly field of the owner's own instantiation.
+    /// Whether the static constructor of <paramref name="owner"/> is <c>newobj C::.ctor(); stsfld F</c> pairs and a
+    /// <c>ret</c>.
+    /// Each pair must create an unobservable instance and store it into a static readonly field of the owner.
     /// </summary>
     internal static bool Unobservable(TypeDefinition owner)
     {
@@ -47,9 +47,9 @@ internal static class StaticInitializers
         return true;
     }
 
-    // An instance whose creation is unobservable: a concrete class of the owner's module deriving directly from
-    // System.Object, with no instance fields, no finalizer and no initializer of its own, built by a parameterless
-    // constructor that only calls System.Object's.
+    // Creating an instance is unobservable for a concrete class of the owner's module that derives from System.Object.
+    // It must have no instance fields, no finalizer and no initializer of its own.
+    // Its parameterless constructor must only call System.Object's.
     static bool FreshInstance(TypeDefinition owner, MethodReference created)
     {
         if (created is not { Name: ".ctor", HasThis: true, ExplicitThis: false, Parameters.Count: 0 } ||
@@ -71,8 +71,8 @@ internal static class StaticInitializers
             RuntimeModels.ObjectConstructor(objectConstructor);
     }
 
-    // A static readonly field the owner declares, named through the owner itself or, for a generic owner, through its
-    // instantiation at its own type parameters, so the store starts no other initializer.
+    // A static readonly field the owner declares, named through the owner or its instantiation at its own parameters.
+    // The store therefore starts no other initializer.
     static bool OwnField(TypeDefinition owner, FieldReference stored)
     {
         var ownStorage = stored.DeclaringType switch

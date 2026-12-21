@@ -3,9 +3,10 @@ using Mono.Cecil;
 namespace Nethermind.LeanCIL;
 
 /// <summary>
-/// The string members a body may use without an extracted body: <c>new string(char, int)</c>, which Lean's
-/// <c>stringFill</c> runtime model runs, and the static <c>String.Empty</c>, which Lean decodes as <c>ldstr ""</c>
-/// because CoreCLR stores the interned empty literal in it.
+/// The string members a body may use without an extracted body.
+/// Lean's <c>stringFill</c> runtime model runs <c>new string(char, int)</c>.
+/// Lean decodes a load of the static <c>String.Empty</c> as <c>ldstr ""</c>, since CoreCLR stores the interned empty
+/// literal in it.
 /// </summary>
 internal static class StringModels
 {
@@ -36,8 +37,8 @@ internal static class StringModels
             { Namespace: "System", Name: "String", DeclaringType: null };
 
     /// <summary>
-    /// Whether a load names System.Runtime's static readonly <c>String.Empty</c>, which holds the interned empty
-    /// literal. A lookalike of that name throws.
+    /// Whether a load names System.Runtime's static readonly <c>String.Empty</c>, the interned empty literal.
+    /// A lookalike of that name throws.
     /// </summary>
     internal static bool EmptyField(FieldReference reference)
     {

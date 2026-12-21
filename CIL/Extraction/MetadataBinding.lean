@@ -283,17 +283,17 @@ private def equalWidthPrimitives : List ResolvedType → Bool
     rest.all fun | .primitive code => primitiveWidth code == primitiveWidth first | _ => false
   | _ => false
 
-/-- The platform kind the owner of a static field must have for a body to load the field without a
-    carried definition: the byte-order class for `BitConverter.IsLittleEndian` and a class for
-    `String.Empty`. No other field is a platform constant. -/
+/-- The platform kind a static field's owner must have for a body to load it without a definition.
+    `BitConverter.IsLittleEndian` needs the byte-order class, and `String.Empty` a class.
+    No other field is a platform constant. -/
 def platformConstantKind? (field : FieldRef) : Option PlatformKind :=
   if field == littleEndianField then some .byteOrder
   else if field == emptyStringField then some .classType
   else none
 
-/-- A platform constant field, a static field of an owner no carried slice defines that a body
-    may name: its index is 0, and its owner's platform definition must state the kind `platform`
-    gives it (`platformConstantKind?`). -/
+/-- A platform constant field, a static field a body may name although no slice defines its owner.
+    Its index is 0, and its owner's platform definition must state the kind `platform` gives it
+    (`platformConstantKind?`). -/
 def MetadataEnv.platformConstant (env : MetadataEnv) (token : Nat) (site : FieldSite)
     (held : ResolvedType) (isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) :=
@@ -335,9 +335,9 @@ theorem MetadataEnv.platformConstant_ok {env : MetadataEnv} {token : Nat} {site 
 
 #print axioms MetadataEnv.platformConstant_ok
 
-/-- The index and held type of a field whose owner no carried slice defines: an item of a
-    platform value tuple, whose owner's platform definition must state the tuple, read as an
-    instance field, or a platform constant field (`MetadataEnv.platformConstant`). -/
+/-- The index and held type of a field whose owner no carried slice defines.
+    It is an item of a platform value tuple, whose owner's platform definition states the tuple.
+    Otherwise it is a platform constant field (`MetadataEnv.platformConstant`). -/
 def MetadataEnv.platformField (env : MetadataEnv) (token : Nat) (site : FieldSite)
     (held : ResolvedType) (isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) :=
@@ -405,14 +405,16 @@ theorem MetadataEnv.platformField_tuple {env : MetadataEnv} {token : Nat} {site 
 
 #print axioms MetadataEnv.platformField_tuple
 
-/-- The index a field operand must carry, and the type it must hold. A field signature's `!n`
-    names the declaring type's parameter, so the held type reads it as the declaring instance's
-    argument, which may itself be a parameter of the reading method or its owner. No carried
-    row gives a field of an owner no carried slice defines, so such a field is refused except
-    as an item of an equal-width platform pair or triple, read as an instance field whose
-    reference declares it as the tuple's own parameter (`!0` for `Item1`, `!1` for `Item2`,
-    `!2` for `Item3`), and as a platform constant field, whose owner must have the kind
-    `platform` states; any other member of the tuple is refused too. -/
+/-- The index a field operand must carry, and the type it must hold.
+    A field signature's `!n` names the declaring type's parameter.
+    The held type reads it as the declaring instance's argument.
+    That argument may itself be a parameter of the reading method or its owner.
+    No carried row gives a field of an owner no carried slice defines, so such a field is refused.
+    The exceptions are an item of an equal-width platform pair or triple and a platform constant.
+    The item is read as an instance field whose reference declares it as the tuple's own parameter:
+    `!0` for `Item1`, `!1` for `Item2` and `!2` for `Item3`.
+    The constant's owner must have the kind `platform` states.
+    Any other member of the tuple is refused too. -/
 def MetadataEnv.expectedField (env : MetadataEnv) (token : Nat) (site : FieldSite)
     (classOwner isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) := do
@@ -1018,9 +1020,9 @@ def checkEntry (env : MetadataEnv) (arity : Nat) (token : Nat) (operand : RawOpe
     (ownerArity : Nat := 0) : Except MetadataError TokenFacts := do
   checkEntryIn env (← env.frame arity ownerArity) token operand
 
-/-- The facts that depend on the opcode using a token: a static field access names a static
-    field, an instance access an instance field, `ldtoken` of a field takes the static form, and
-    a platform constant field is only loaded. -/
+/-- The facts that depend on the opcode using a token.
+    A static field access names a static field, and an instance access an instance field.
+    `ldtoken` of a field takes the static form, and a platform constant field is only loaded. -/
 def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
   | .field owner index type name isStatic =>
     if (platformConstantKind? { owner, index, type, name }).isSome && opcode != 0x7E then false

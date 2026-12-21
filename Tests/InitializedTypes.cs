@@ -63,7 +63,8 @@ if (report.GetProperty("initializedTypes")[0].GetString() != type)
 Console.WriteLine("PASS initialization opt-in, helper boundaries, readonly static reads, artifact identity and proof reporting");
 
 // A static constructor that only stores fresh instances of field-less classes into its own readonly fields needs no
-// assumption. Each mutation gives the constructor or a created class an observable effect, which brings it back.
+// assumption.
+// Each mutation gives the constructor or a created class an observable effect, which brings the assumption back.
 const string singletons = "FreshSingletons::Twice(ulong)";
 Run(Command(singletons));
 Run([.. cli, "check", output]);
