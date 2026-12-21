@@ -14,6 +14,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 
 using var verification = new Program();
 verification.EnsureExtractorBuilt();
@@ -44,6 +45,9 @@ foreach (var method in methods.Where(method => !refused.Contains(method.Name)))
         $"returned [{arguments}] {memory} = some ({length}, {element}, true, [{string.Join(", ", payload.ToArray())}])";
     string Scalar(string arguments, int value) =>
         $"{Run(arguments)}.map Prod.snd = .ok [.scalar (.i32 {unchecked((uint)value)})]";
+    string Nullable(string arguments, byte[]? copy) => copy is null
+        ? $"{Run(arguments)}.map Prod.snd = .ok [.object .null]"
+        : Returns(arguments, ".unsigned8", copy.Length, copy);
     var claims = new List<string>();
     switch (name)
     {
@@ -121,6 +125,15 @@ foreach (var method in methods.Where(method => !refused.Contains(method.Name)))
                 runtimeMethod.CreateDelegate<Reads>()(Bytes().AsSpan(1, 0))), name);
             claims.Add(Faults(Run(Span(1, 0)), ".thrown .indexOutOfRange"));
             break;
+        // A plain method and two specializations each return a null literal or a copy as the array result.
+        case "CopyOrNull" or "OwnerCopyOrNull" or "MethodCopyOrNull":
+            var nullable = runtimeMethod.CreateDelegate<NullableCopies>();
+            var copies = new (int Start, int Length)[] { (1, 0), (3, 3), (3, 4), (2, 6) }.Select(range =>
+                (Arguments: Span(range.Start, range.Length), Copy: nullable(Bytes().AsSpan(range.Start, range.Length))))
+                .Append((Arguments: ".bufferSpan ⟨.null, 0, 1, false⟩", Copy: nullable(default))).ToArray();
+            Require(copies.Any(result => result.Copy is null) && copies.Any(result => result.Copy is not null), name);
+            claims.AddRange(copies.Select(result => Nullable(result.Arguments, result.Copy)));
+            break;
         default:
             throw new InvalidOperationException("No claims for " + name);
     }
@@ -160,7 +173,12 @@ foreach (var method in methods.Where(method => !refused.Contains(method.Name)))
         """ + "\ntheorem correctness :\n" + string.Join(" ∧\n", claims) +
         " := by\n  repeat' apply And.intro\n  all_goals rfl\n" +
         "#print axioms correctness\nend ExampleProof\n");
-    ModelOperandChecks.Append(proof, method, ArrayModel);
+    // The generic entries only call their specializations, which hold the modeled calls.
+    if (method.Body.Instructions.Any(instruction => instruction.Operand is MethodReference call &&
+        ArrayModel(call) is not null))
+    {
+        ModelOperandChecks.Append(proof, method, ArrayModel);
+    }
     queue.Add(new(method.FullName, proof, output), () => Console.WriteLine("PASS array result: " + name));
 }
 queue.Flush();
@@ -181,6 +199,35 @@ foreach (var name in refused)
     }
 }
 Console.WriteLine("PASS reference and enum array results rejected");
+
+// Any other specialized return must have its declared kind, so a null Boolean and an integer array are refused.
+var mutated = Path.Combine(root, "Rejected", "Returns", "Examples.dll");
+Directory.CreateDirectory(Path.GetDirectoryName(mutated)!);
+using (var variant = ModuleDefinition.ReadModule(assembly))
+{
+    Instruction Returned(string type, string name, Code code) => variant.GetType(type).Methods
+        .Single(method => method.Name == name).Body.Instructions
+        .Single(instruction => instruction.OpCode.Code == code && instruction.Next?.OpCode.Code == Code.Ret);
+    Returned("Examples.NullableCopies`1", "TryFill", Code.Ldc_I4_0).OpCode = OpCodes.Ldnull;
+    Returned("Examples.ArrayResults", "NullableCopy", Code.Ldnull).OpCode = OpCodes.Ldc_I4_0;
+    variant.Write(mutated);
+}
+foreach (var (entry, callee) in new[] { ("OwnerCopyOrNull", "::TryFill"), ("MethodCopyOrNull", "::NullableCopy") })
+{
+    var output = Path.Combine(root, "Rejected", "Returns", entry);
+    Directory.CreateDirectory(output);
+    var extracted = Path.Combine(output, "Extracted.lean");
+    File.Delete(extracted);
+    var selector = methods.Single(method => method.Name == entry).FullName;
+    var rejected = Execute(Extract("extract", mutated, "Examples", selector, output, "scalar"));
+    if (rejected.Code == 0 || File.Exists(extracted) ||
+        !rejected.Stderr.Contains("Unsupported generic return stack type", StringComparison.Ordinal) ||
+        !rejected.Stderr.Contains(callee, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException($"Expected a refused return in {callee}. {rejected.Output}");
+    }
+}
+Console.WriteLine("PASS specialized returns of another kind rejected");
 
 static byte[] Bytes() => [.. Enumerable.Range(0, Size).Select(offset => (byte)offset)];
 
@@ -230,6 +277,7 @@ partial class Program
     const int Fuel = 200;
     delegate byte[] Copies(Span<byte> source);
     delegate byte[] ReadOnlyCopies(ReadOnlySpan<byte> source);
+    delegate byte[]? NullableCopies(ReadOnlySpan<byte> source);
     delegate char[] CharacterCopies(ReadOnlySpan<char> source);
     delegate int[] IntegerCopies(Span<int> source);
     delegate int Reads(Span<byte> source);

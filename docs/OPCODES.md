@@ -729,6 +729,8 @@ Static calls on closed same-assembly generic declaring types support nested owne
 owner/method type arguments. Closed same-assembly sequential generic structs admit reference-free
 storage, field accesses, direct instance methods and constructors after substituting their
 owner arguments. Every specialized body's instructions undergo the normal validation.
+A specialized body returns a value of exactly its substituted return kind.
+As in a non-generic method, a null literal may also be the result of a class, array or method-table return.
 
 Generic methods and generic struct owners admit a closed same-assembly interface constraint
 when the concrete struct directly declares that exact interface. Generic methods, including
