@@ -47,10 +47,11 @@ def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option R
     | _ => none
   | _ => none
 
-/-- A step's memory and frame changes, with successful primitive operations as
-    evidence. Value-stack validity is independent of this effect classification. Only the
-    `operation` executed at `site` may create an instance, of the type `objectSiteType` gives it
-    there or a string, which the runtime models of string constructors create. -/
+/-- A step's memory and frame changes, with successful primitive operations as evidence.
+    Value-stack validity is independent of this effect classification.
+    Only the `operation` executed at `site` may create an instance.
+    It has the type `objectSiteType` gives it there, or it is a string from a string constructor.
+-/
 inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instruction) (frame : Frame)
     (m : Memory) :
     Frame → Memory → Prop where
@@ -662,8 +663,8 @@ theorem StepContract.arrayPool {body : CIL.Method} {site pc : Nat}
 
 #print axioms StepContract.arrayPool
 
-/-- `new string(char, int)` replaces its two arguments with the interned empty literal, leaving
-    memory unchanged, or with a fresh string. -/
+/-- `new string(char, int)` replaces its two arguments with the interned literal or a fresh string.
+    Memory is unchanged in the first case. -/
 theorem StepContract.stringFill {body : CIL.Method} {site pc : Nat}
     {operation : CIL.Instruction} {frame : Frame} {stack values : List Value}
     {memory result : Memory}

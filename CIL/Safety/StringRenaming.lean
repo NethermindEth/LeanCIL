@@ -36,8 +36,8 @@ theorem allocateString_not_thrown (memory : Memory) (units : List Nat)
 
 #print axioms allocateString_not_thrown
 
-/-- Related memories create related strings: the target's string is the source's under the map
-    extended by the fresh identity. -/
+/-- Related memories create related strings.
+    The target's string is the source's under the map extended by the fresh identity. -/
 theorem Memory.Renamed.allocateString {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
     (related : Memory.Renamed mapping scopes source target)
@@ -75,8 +75,8 @@ theorem Memory.Renamed.allocateString {mapping : AllocationRenaming}
 
 #print axioms Memory.Renamed.allocateString
 
-/-- `new string(char, int)` on related memories throws alike, loads the related empty literal, or
-    creates related strings under the map extended by the new string. -/
+/-- `new string(char, int)` on related memories throws alike or loads the related empty literal.
+    Otherwise it creates related strings under the map extended by the new string. -/
 theorem Memory.Renamed.stringFillInstruction {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
     (related : Memory.Renamed mapping scopes source target)

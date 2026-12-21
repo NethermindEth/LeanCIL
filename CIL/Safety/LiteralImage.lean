@@ -58,9 +58,9 @@ theorem validStorage (text : String) (fits : (bytesOfString text).length < nativ
 #print axioms validStorage
 
 
-/-- Original string loads of byte-checked methods, in method and instruction order, with the empty
-literal for each site that may push it without an `ldstr` (`yieldsEmptyString`).
-Read the original instructions so a checked semantic summary cannot hide a literal operand. -/
+/-- Original string loads of byte-checked methods, in method and instruction order.
+    Each site that may push the empty literal without an `ldstr` adds it (`yieldsEmptyString`).
+    Read the original instructions so a checked semantic summary cannot hide a literal operand. -/
 def operands (methods : List RawMethod) : List String :=
   methods.flatMap fun method => method.code.filterMap fun site =>
     match site.opcode, site.operand with

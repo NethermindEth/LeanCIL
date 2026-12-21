@@ -105,15 +105,14 @@ structure FieldRef where
   name : MetadataName
   deriving DecidableEq, Repr
 
-/-- System.Runtime's `BitConverter.IsLittleEndian`, a static field of a type no carried slice
-    defines that a body may name: `ldsfld` of it is the profile's endianness, never a static
-    load. -/
+/-- System.Runtime's `BitConverter.IsLittleEndian`, a static field no carried slice defines.
+    A body may name it: `ldsfld` of it is the profile's endianness, never a static load. -/
 def littleEndianField : FieldRef :=
   { owner := .atom runtimeScope "System.BitConverter" .classType, index := 0,
     type := .primitive .boolean, name := name!"IsLittleEndian" }
 
-/-- System.Runtime's `String.Empty`, the other static field of a type no carried slice defines
-    that a body may name: `ldsfld` of it is the interned empty literal, never a static load. -/
+/-- System.Runtime's `String.Empty`, the other static field no carried slice defines.
+    A body may name it: `ldsfld` of it is the interned empty literal, never a static load. -/
 def emptyStringField : FieldRef :=
   { owner := .object runtimeScope "System.String", index := 0,
     type := .object runtimeScope "System.String", name := name!"Empty" }

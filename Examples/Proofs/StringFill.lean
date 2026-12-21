@@ -4,10 +4,10 @@ import CIL.Safety.SymbolicExecution
 /-!
 # Filled strings
 
-`Examples.Strings.Stars(count)` is `new string('*', count)`, which the `stringFill` runtime model
-runs as .NET 11's `String.Ctor(char, int)`. Proved: a zero count returns the object the caller
-bound to `""`, the object `string.Empty` holds, and a negative count throws
-`ArgumentOutOfRangeException` at the construction.
+`Examples.Strings.Stars(count)` is `new string('*', count)`.
+The `stringFill` runtime model runs it as .NET 11's `String.Ctor(char, int)`.
+Proved: a zero count returns the object the caller bound to `""`, which `string.Empty` holds.
+A negative count throws `ArgumentOutOfRangeException` at the construction.
 -/
 
 open CIL.Safety

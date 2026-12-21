@@ -34,8 +34,8 @@ foreach (var (source, entry) in new[]
     Console.WriteLine($"PASS {proof}: {entry}");
 }
 
-// String.Empty is the interned empty literal, and new string(char, int) runs its model, only as System.Runtime's own
-// members: a forged assembly scope or a same-named type of another module is rejected by name.
+// String.Empty is the interned literal and new string(char, int) runs its model only as System.Runtime's members.
+// A forged assembly scope or a same-named type of another module is rejected by name.
 foreach (var mutation in new[] { "emptyScope", "emptyType", "fillScope" })
 {
     var output = Path.Combine(root, "Lookalike-" + mutation);

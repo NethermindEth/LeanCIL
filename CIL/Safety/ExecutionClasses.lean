@@ -3,15 +3,17 @@ import CIL.Safety.ExecutionInvariants
 /-!
 # Runtime types agree with a class catalog throughout a run
 
-Memory a caller passes may record any runtime type, so a proof that tells instances of two
-classes apart (`CIL/Safety/ClassCatalog.lean`) needs every object's lineage to agree with the
-class chains the extraction declares: `Memory.ClassesConsistent catalog memory`. The caller
-establishes it once, at entry. The program keeps it when each of its `newobj` and class `newarr`
-sites creates a type that agrees with the catalog and so does `System.String`, which string
-constructors create (`ObjectSitesConsistent`), a property of the catalog, the program text and
-link tables alone that `decide` checks once per extraction. Under that premise,
-`step_preserves_classes` up to `invoke_preserves_classes` carry the agreement through every step,
-nested call and frame exit, following `StepEffect`: no other instruction creates an instance.
+Memory a caller passes may record any runtime type.
+Telling instances of two classes apart (`CIL/Safety/ClassCatalog.lean`) needs agreeing lineages.
+Every object's lineage must agree with the class chains the extraction declares.
+That agreement is `Memory.ClassesConsistent catalog memory`.
+The caller establishes it once, at entry.
+The program keeps it when each of its `newobj` and class `newarr` sites creates an agreeing type.
+`System.String`, which string constructors create, must agree as well (`ObjectSitesConsistent`).
+That property of the catalog, the program text and link tables alone is checked by `decide`.
+Under that premise, `step_preserves_classes` up to `invoke_preserves_classes` keep the agreement.
+It holds through every step, nested call and frame exit, following `StepEffect`.
+No other instruction creates an instance.
 -/
 
 namespace CIL.Safety
@@ -44,8 +46,8 @@ instance (catalog : List RuntimeType) (body : CIL.Method) (pc : Nat)
   unfold SiteConsistent
   split <;> infer_instance
 
-/-- Strings agree with the catalog, and every allocating site of `program` creates a runtime type
-    that agrees with it. -/
+/-- Strings agree with the catalog, and each allocating site of `program` creates an agreeing type.
+-/
 def ObjectSitesConsistent (catalog : List RuntimeType) (program : CIL.Program) : Prop :=
   stringType.ConsistentWith catalog ∧
   ∀ body ∈ program, ∀ pc (inside : pc < body.code.length),
@@ -145,8 +147,8 @@ theorem ObjectAllocationEffect.classesConsistent {catalog : List RuntimeType}
   · exact agrees
   · exact consistent id earlier created found earlierKind
 
-/-- Every checked dispatcher effect keeps the catalog's agreement when the executed instruction's
-    object site does and strings agree with the catalog. -/
+/-- Every checked dispatcher effect keeps the catalog's agreement.
+    That needs the executed instruction's object site and strings to agree with the catalog. -/
 theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Method}
     {pc : Nat} {operation : CIL.Instruction} {frame final : Frame} {before after : Memory}
     (effect : StepEffect body pc operation frame before final after)

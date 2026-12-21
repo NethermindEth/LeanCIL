@@ -4,9 +4,9 @@ import CIL.Safety.ObjectAllocationLemmas
 /-!
 # What string creation leaves behind
 
-`allocateString` is an object allocation whose fresh bytes are then written in place
-(`allocateString_effect`). `CIL/Safety/ExecutionInvariants.lean` classifies the steps of string
-constructors by this effect.
+`allocateString` is an object allocation whose fresh bytes are then written in place.
+`allocateString_effect` states it.
+`CIL/Safety/ExecutionInvariants.lean` classifies the steps of string constructors by this effect.
 -/
 
 namespace CIL.Safety

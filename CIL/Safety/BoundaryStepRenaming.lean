@@ -685,8 +685,8 @@ theorem stackProbe_stepRenamed : CIL.RuntimeModel.stackProbe.FixedStepRenamed :=
 
 #print axioms stackProbe_stepRenamed
 
-/-- `new string(char, int)` throws alike, loads the related empty literal or creates related
-    strings, extending the allocation map by the new string. -/
+/-- `new string(char, int)` throws alike, loads the related literal or creates related strings.
+    The allocation map is extended by the new string. -/
 theorem stringFill_stepRenamed : CIL.RuntimeModel.stringFill.StepRenamed := by
   intro indices mapping scopes source target sourceFrame targetFrame related frames formed
     targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable

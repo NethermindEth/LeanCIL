@@ -4,10 +4,11 @@ import CIL.Safety.SymbolicExecution
 /-!
 # The empty string
 
-`Examples.Strings.Empty()` returns `string.Empty`. CoreCLR stores the interned empty literal in
-that field, so the extraction decodes its load as `ldstr ""`. Proved: the method returns the
-object the caller bound to `""`, and with no object bound to `""` it stops as unsupported instead
-of returning null.
+`Examples.Strings.Empty()` returns `string.Empty`.
+CoreCLR stores the interned empty literal in that field.
+The extraction therefore decodes its load as `ldstr ""`.
+Proved: the method returns the object the caller bound to `""`.
+With no object bound to `""` it stops as unsupported instead of returning null.
 -/
 
 open CIL.Safety

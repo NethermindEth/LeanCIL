@@ -3,13 +3,13 @@ import CIL.Instructions
 /-!
 # Runtime models
 
-A runtime model is the meaning the checked interpreter gives a call to a runtime library method
-whose body is not extracted: an intrinsic, a checked memory helper, a hardware feature test, a
-constant, a reference comparison or subtraction, an unaligned typed transfer, `Unsafe.SkipInit`,
-the `System.Object` constructor, a span constructor run in place on a span local, an array-pool
-operation, a stack probe answered by the caller or a string constructor.
-`CIL.Safety.runModel` executes a model, and `MemoryOp.callReached` names the memory operations
-no opcode emits.
+A runtime model is the meaning the checked interpreter gives a call to an unextracted method.
+It is an intrinsic, a checked memory helper, a hardware feature test or a constant.
+It is a reference comparison or subtraction, an unaligned typed transfer or `Unsafe.SkipInit`.
+It is the `System.Object` constructor or a span constructor run in place on a span local.
+It is an array-pool operation, a stack probe answered by the caller or a string constructor.
+`CIL.Safety.runModel` executes a model.
+`MemoryOp.callReached` names the memory operations no opcode emits.
 -/
 
 namespace CIL

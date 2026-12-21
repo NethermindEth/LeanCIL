@@ -4,12 +4,12 @@ import CIL.Safety.HeapObjectFacts
 /-!
 # Stepping string constructors
 
-What `new string(char, int)` gives for each count, as proofs about extracted methods use it: a
-negative count throws `ArgumentOutOfRangeException` (`stringFillInstruction_negative`), zero
-loads the interned empty literal as `ldstr ""` does (`stringFillInstruction_zero`), and a
-positive count within `maxStringLength` creates a fresh string at the next identity
-(`stringFillInstruction_fresh`) in well-formed memory with budget for its bytes
-(`allocateString_ok`).
+What `new string(char, int)` gives for each count, as proofs about extracted methods use it.
+A negative count throws `ArgumentOutOfRangeException` (`stringFillInstruction_negative`).
+Zero loads the interned empty literal as `ldstr ""` does (`stringFillInstruction_zero`).
+A positive count within `maxStringLength` creates a fresh string at the next identity.
+That holds in well-formed memory with budget for its bytes (`stringFillInstruction_fresh`).
+`allocateString_ok` gives the creation itself.
 -/
 
 namespace CIL.Safety
@@ -32,8 +32,8 @@ theorem stringFillInstruction_zero (character : BitVec 32) (rest : List Value) (
 
 #print axioms stringFillInstruction_zero
 
-/-- In well-formed memory with budget for its bytes, a string of fewer than `nativeLimit` bytes is
-    created at the next identity: a fresh instance of `stringType` that then holds its bytes. -/
+/-- In well-formed memory with budget for its bytes, a string is created at the next identity.
+    It needs fewer than `nativeLimit` bytes, and it is a fresh instance of `stringType`. -/
 theorem allocateString_ok {memory : Memory} (formed : memory.WellFormed) (units : List Nat)
     (affordable : (stringBytes units).length ≤ memory.heapBudget.getD (stringBytes units).length)
     (bounded : (stringBytes units).length < nativeLimit) :
@@ -49,8 +49,8 @@ theorem allocateString_ok {memory : Memory} (formed : memory.WellFormed) (units 
 
 #print axioms allocateString_ok
 
-/-- A positive count within `maxStringLength` creates a fresh string at the next identity, in
-    well-formed memory with budget for its `10 + 2 * count` bytes. -/
+/-- A positive count within `maxStringLength` creates a fresh string at the next identity.
+    That needs well-formed memory with budget for its `10 + 2 * count` bytes. -/
 theorem stringFillInstruction_fresh {count : BitVec 32} (character : BitVec 32)
     (rest : List Value) {memory : Memory} (formed : memory.WellFormed)
     (positive : 0 < count.toInt) (bounded : count.toNat ≤ maxStringLength)
