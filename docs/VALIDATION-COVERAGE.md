@@ -129,7 +129,11 @@ the first word lowest, and reading the unspecified upper lane faults. `^` and th
 instructions on such a vector compute the defined lane and keep the upper lane unspecified. ZIP1 and ZIP2 return their
 documented lanes on seeded operands. The scalar profile rejects the zips, `uint` zips and `byte`
 Vector64 transfers are rejected, and forged evidence substituting ZIP2 for ZIP1 fails.
-`Tests/AdvSimdHardware.cs` compares the same operations with an ARM64 host's instructions.
+
+The compiled `ExtractNarrowingLower` and `MultiplyWideningLower` calls return both unsigned low-word products for all input vectors.
+The proof checks the full natural products and preservation of caller memory under `arm64-advsimd`.
+The signed overloads, a profile without AdvSimd and forged ZIP2 evidence for UMULL are rejected.
+`Tests/AdvSimdHardware.cs` compares the lane moves, zips and both arithmetic operations with ARM64 host results on sixteen seeded vector pairs.
 
 `Tests/AesHardware.cs` checks the host's own AES instructions against the Lean model on sixteen
 seeded blocks: x86 AESENC in the `intrinsics` suite, and ARM64 AESE and AESMC in the ARM64 hardware

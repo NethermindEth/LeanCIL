@@ -364,6 +364,16 @@ theorem vector64_halves :
       .error (.unsupported "Intrinsic observes unspecified vector bits") :=
   ⟨rfl, by decide +kernel, by decide +kernel, rfl, rfl, rfl⟩
 #print axioms vector64_halves
+
+/-- XTN observes both source lanes. UMULL requires two packed 64-bit operands. -/
+theorem advSimd_narrowing_inputs :
+    Safety.checkedIntrinsic (.advSimd .extractNarrowingLower64) [.v128Low64 7] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.i64 7] = none ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32) [.v128 1, .v128 2] = none ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32) [.i64 1] = none := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+#print axioms advSimd_narrowing_inputs
 example : Safety.checkedIntrinsic (.vector (.equalsAll 128)) [.v128Low64 7, .v128 7] =
     .error (.unsupported "Intrinsic observes unspecified vector bits") := rfl
 /-- Whole-vector bitwise operations other than `^` cannot turn unspecified lanes into concrete

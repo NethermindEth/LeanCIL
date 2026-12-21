@@ -150,6 +150,9 @@ private def f32 := HWType.word .single
 /-- The Double hardware signature component. -/
 private def f64 := HWType.word .double
 
+/-- A 64-bit vector in a hardware signature keeps its declared element type. -/
+private def v64 := HWType.vector 64
+
 /-- The element type determines the 128-bit vector signature. -/
 private def v128 := HWType.vector 128
 
@@ -211,6 +214,16 @@ private def x86Avx512DQMoveMask : HardwareSlot :=
 private def armAdvSimdReverseElement8 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ReverseElement8", "ReverseElement8",
     [signature (v128 u64) [v128 u64] (.advSimd .reverseElement8)], false⟩
+
+/-- The unsigned 64-bit overload of `AdvSimd.ExtractNarrowingLower`. -/
+private def armAdvSimdExtractNarrowingLower : HardwareSlot :=
+  ⟨"Arm.AdvSimd", name!"ExtractNarrowingLower", "ExtractNarrowingLower",
+    [signature (v64 u32) [v128 u64] (.advSimd .extractNarrowingLower64)], false⟩
+
+/-- The unsigned 32-bit overload of `AdvSimd.MultiplyWideningLower`. -/
+private def armAdvSimdMultiplyWideningLower : HardwareSlot :=
+  ⟨"Arm.AdvSimd", name!"MultiplyWideningLower", "MultiplyWideningLower",
+    [signature (v128 u64) [v64 u32, v64 u32] (.advSimd .multiplyWideningLower32)], false⟩
 
 /-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipLow`. -/
 private def armAdvSimdArm64ZipLow : HardwareSlot :=
@@ -284,6 +297,8 @@ private def exactMachineSlots : List HardwareSlot := [
   x86Avx512FCompareGreaterThan,
   x86Avx512DQMoveMask,
   armAdvSimdReverseElement8,
+  armAdvSimdExtractNarrowingLower,
+  armAdvSimdMultiplyWideningLower,
   armAdvSimdArm64ZipLow,
   armAdvSimdArm64ZipHigh,
   x86Sse2Multiply,
