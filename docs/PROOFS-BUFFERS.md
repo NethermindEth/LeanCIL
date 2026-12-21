@@ -286,7 +286,7 @@ functions of the loop's values, so an invariant over a `FrameState` states only 
 footprint; [loop scaffolding](PROOFS-BINDING.md#generate-loop-entry-and-cutpoint-scaffolding)
 lists its `Checked` evidence. An `.unmodeled` home retains storage and write access with a `none`
 snapshot, and its `storageN` field carries allocation freshness and bounds as `numericN` does.
-A default span or object local holds the null span or null and allocates nothing.
+A default span, array or object local holds the null span, the null array or null and allocates nothing, and an array local without an initial value holds no array.
 `LoopFrame.ofEntry`, `WritableHomes.cons` and `skip`, and `LocalSnapshots.entry` and `skip` are
 the lemmas it composes. `set_local` keeps the frame when a local without a byte home is assigned,
 as the span fold slices its span and a loop over a list moves its object local to the next node;

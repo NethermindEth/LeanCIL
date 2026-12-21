@@ -59,6 +59,27 @@ theorem makeLocal_span_null (activation width : Nat) (writable : Bool) (memory :
   simp [makeLocal, positive, bounded]
 #print axioms makeLocal_span_null
 
+/-- A default array local is a slot holding the null array; it allocates nothing and keeps
+    memory. Its element width conditions are literal comparisons once the element's width
+    unfolds, which `Nat.reduceLT` decides. -/
+theorem makeLocal_array_null (activation : Nat) (element : CIL.ArrayElement) (memory : Memory) :
+    makeLocal activation (.array element) .nullRef memory =
+      if 0 < element.width then
+        if element.width < 2 ^ 64 then .ok (.array element (some ⟨.null, 0, element⟩), [], memory)
+        else .error .invalidState
+      else .error .invalidState := by
+  by_cases positive : 0 < element.width <;> by_cases bounded : element.width < 2 ^ 64 <;>
+    simp [makeLocal, positive, bounded]
+#print axioms makeLocal_array_null
+
+/-- An array local without an initial value is a slot holding no array; it allocates nothing
+    and keeps memory. -/
+theorem makeLocal_array_unmodeled (activation : Nat) (element : CIL.ArrayElement)
+    (memory : Memory) :
+    makeLocal activation (.array element) .unmodeled memory =
+      .ok (.array element none, [], memory) := rfl
+#print axioms makeLocal_array_unmodeled
+
 /-- An empty parameter-home list allocates nothing and keeps memory. -/
 theorem makeParameterHomes_nil (activation : Nat) (args : List Value) (m : Memory) :
     makeParameterHomes activation [] args m = .ok ([], [], m) := rfl
@@ -302,6 +323,7 @@ private def allocationSimplifier {m : Type → Type} [Monad m] [MonadQuotation m
   let normalizer ← entrySimplifier definitions (facts ++ made)
   `(tactic| ((simp only [enterFrame, makeSelectedLocals, makeLocals, makeParameterHomes_nil,
     List.isEmpty, ite_true, makeLocal_object_null, makeLocal_reference_null, makeLocal_span_null,
+    makeLocal_array_null, makeLocal_array_unmodeled, CIL.ArrayElement.width,
     Nat.reduceLT, Nat.reducePow, Bind.bind, Except.bind, Pure.pure, Except.pure,
     $[$unfolded:term],*]) <;> $normalizer:tactic))
 

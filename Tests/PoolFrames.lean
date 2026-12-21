@@ -9,7 +9,8 @@ import CIL.Safety.LoopScaffold
 A method rents a byte array from the shared pool, returns it and then stores and returns a local.
 Given the pool operations' results, the loop tactics step the pool calls and carry the frame
 across the rent and the return, so the store after the return takes the frame lemmas and the
-exit keeps the caller's memory. The rental's obligation is gone once it is returned.
+exit keeps the caller's memory. A second method keeps the rental in a default array local of its
+generated entry frame. The rental's obligation is gone once it is returned.
 -/
 
 namespace Tests.PoolFrames
@@ -55,6 +56,37 @@ theorem pooled_returns (memory : Safety.Memory) (wellFormed : memory.WellFormed)
   intro home entered enter bound rent release
   cil_loop_finish
 #print axioms pooled_returns
+
+/-- `var rental = ArrayPool<byte>.Shared.Rent(16); ArrayPool<byte>.Shared.Return(rental);
+    count = 5; return count;`, with the rental in an array local. -/
+@[cil_code] def pooledLocal : CIL.Method := {
+  code := [.call (method .shared) {}, .ldc_i4 16, .callvirt (method .rent), .stloc 0,
+    .call (method .shared) {}, .ldloc 0, .ldc_i4 0, .callvirt (method .release), .ldc_i4 5,
+    .stloc 1, .ldloc 1, .ret]
+  locals := [.nullRef, .i32 0], localKinds := [.array .unsigned8, .word32], returnsValue := true }
+
+cil_instruction_equations pooledLocal
+cil_runtime_models pooledLocal
+
+bind_entry pooledLocalEntry (memory : Safety.Memory) (wellFormed : memory.WellFormed) :=
+  pooledLocal with [] from memory allocating wellFormed
+
+/-- The rental stored in an array local, as `rentalValid` and `rentalElement` let the store take
+    it, and returned from there, as `rentalAt`, `rentalFresh` and `rentalAbove` let the return take
+    the frame. -/
+theorem pooled_local_returns (memory : Safety.Memory) (wellFormed : memory.WellFormed)
+    (receiver : ManagedReference) (view : ArrayView) (rented returned : Safety.Memory) :
+    ∀ home entered, pooledLocalEntry.Checked memory wellFormed home entered →
+      sharedPool entered .unsigned8 = .ok receiver →
+      rentArray entered .unsigned8 receiver 16 = .ok (view, rented) →
+      sharedPool rented .unsigned8 = .ok receiver →
+      returnArray rented .unsigned8 receiver view (0#8 != 0) = .ok returned →
+      LoopTerminates [pooledLocal] 0 []
+        (fun final values => values = [.scalar (.i32 5)] ∧ Confined [] memory final)
+        ⟨0, pooledLocalEntry.frame memory home, [], entered⟩ := by
+  intro home entered enter bound rent boundAfter release
+  cil_loop_finish
+#print axioms pooled_local_returns
 
 /-- Returning the rental leaves the obligations as they were before the rent. -/
 theorem pooled_balanced (current rented returned : Safety.Memory) (receiver : ManagedReference)
