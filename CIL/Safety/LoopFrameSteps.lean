@@ -280,10 +280,26 @@ def loopCarryConfined (memory : Expr) (confined formed : Term) (unfold : Array I
         implies_true, and_true, Apart, Reference.element_allocation, Reference.element_offset,
         ne_eq, not_true_eq_false, false_or] <;> (try and_intros) <;> omega)))
 
+/-- `known`, the remembered locals of a frame, as `knownLocals` of a literal list padded with
+    unknown locals through `index`, with the count added, when that list is shorter. -/
+def loopPaddedLocals? (known : Expr) (index : Nat) : MetaM (Option (Nat × Expr)) := do
+  let some #[values] := argumentsOf? known ``knownLocals 1 | return none
+  let mut remaining ← whnfR values
+  let mut entries : Array Expr := #[]
+  while remaining.isAppOfArity ``List.cons 3 do
+    entries := entries.push remaining.appFn!.appArg!
+    remaining ← whnfR remaining.appArg!
+  unless remaining.isAppOfArity ``List.nil 1 && entries.size ≤ index do return none
+  let count := index + 1 - entries.size
+  let unknown ← mkAppOptM ``Option.none #[mkConst ``CIL.Value]
+  let entry ← mkAppM ``Option #[mkConst ``CIL.Value]
+  return some (count, ← mkListLit entry (entries ++ Array.replicate count unknown).toList)
+
 /-- Take the struct zeroing, field store or numeric local store at the goal's pc through the frame
     fact of its home, naming the memory it produces, the step and the frame after it, and carry
     the caller-buffer facts to that memory; `facts` fetch the instruction and `layouts` are the
-    layouts a zeroed struct may have. Returns whether a store was taken. -/
+    layouts a zeroed struct may have. A numeric store to a local past the frame's literal list of
+    remembered locals pads the list first. Returns whether a store was taken. -/
 def loopFrameStore (facts : Array Term) (layouts : Array Expr) (footprint : Expr) :
     TacticM Bool := withMainContext do
   let saved ← saveState
@@ -350,14 +366,20 @@ def loopFrameStore (facts : Array Term) (layouts : Array Expr) (footprint : Expr
       let top ← whnf top
       unless top.isAppOfArity ``Value.scalar 1 do return false
       let frames ← loopFrameFacts footprint
-      let some (proof, _) ← frames.findM? fun (_, type) => do
+      let some (proof, type) ← frames.findM? fun (_, type) => do
           let #[_, _, current, _, slots, _] := type.getAppArgs | return false
           unless ← exprMemEq current memory do return false
           let some slot := (← listEntries slots)[index]? | return false
           return (← whnf slot.2).isAppOfArity ``LocalSlot.bytes 2
         | return false
       takesStep := false
-      let frame ← Term.exprToSyntax proof
+      let some known := lastArgument? (← instantiateMVars type) | return false
+      let frame ← match ← loopPaddedLocals? known index with
+        | some (count, padded) => do
+          let frame ← Term.exprToSyntax proof
+          let padded ← Term.exprToSyntax padded
+          `(CIL.Safety.LoopFrame.pad $frame $(quote count) (padded := $padded))
+        | none => Term.exprToSyntax proof
       let some payload := lastArgument? top | return false
       let value ← Term.exprToSyntax payload
       `(tactic| obtain ⟨$after, $stepped, $framed, $below⟩ := CIL.Safety.LoopFrame.store

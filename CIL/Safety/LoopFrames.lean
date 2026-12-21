@@ -41,6 +41,18 @@ macro_rules
   | `(tactic| cil_listed_locals) =>
     `(tactic| ((conv => lhs; try simp only [List.set, CIL.Safety.localResult]) <;> rfl))
 
+/-- Listing unknown locals after `values` remembers nothing more. -/
+theorem knownLocals_append_none (values : List (Option CIL.Value)) (count : Nat) :
+    knownLocals (values ++ List.replicate count none) = knownLocals values := by
+  funext index
+  simp only [knownLocals]
+  rcases Nat.lt_or_ge index values.length with inside | outside
+  · rw [List.getElem?_append_left inside]
+  · rw [List.getElem?_append_right outside, List.getElem?_eq_none outside,
+      List.getElem?_replicate]
+    split <;> rfl
+#print axioms knownLocals_append_none
+
 /-- Remembering a new value of a listed local lists that value in its place. -/
 theorem rememberLocal_knownLocals {values : List (Option CIL.Value)} {index : Nat}
     (present : index < values.length) (value : CIL.Value) :
@@ -294,6 +306,17 @@ theorem LoopFrame.load {values : List (Option CIL.Value)}
   cases found
   rw [← result]
   exact load_numeric_local kind stored number fits loaded
+
+/-- A frame remembering `values` remembers the same listed with `count` unknown locals after
+    them, `padded`, so a store to a local past the list can list its value. -/
+theorem LoopFrame.pad {known : List (Option CIL.Value)}
+    (frame : LoopFrame footprint caller current kinds slots (knownLocals known)) (count : Nat)
+    {padded : List (Option CIL.Value)}
+    (listed : known ++ List.replicate count none = padded := by rfl) :
+    LoopFrame footprint caller current kinds slots (knownLocals padded) := by
+  subst listed
+  rwa [knownLocals_append_none]
+#print axioms LoopFrame.pad
 
 /-- Storing a numeric value into a listed local lists the value it loads as and keeps every
     other frame fact; the store changes nothing below the caller's watermark. -/

@@ -303,6 +303,8 @@ taken can change through that reference, so `write` and `after_confined` require
 allocation to be older than the frame (`allocation < caller.nextIdentity`); a write or callee that
 reaches a home requires an updated snapshot.
 
+A store to a local past the frame's listed values pads the list with unknown locals first (`LoopFrame.pad`), so a frame that remembers no locals, as after a call that may have changed them, still takes a numeric store.
+
 Import `CIL.Safety.LocalCalls` for helpers that write private numeric homes, including vectors
 and writable but uninitialized locals. `LoopFrame.after_local_write` takes a helper confined
 to one home and its checked readback, replaces that home's snapshot, and preserves all other
