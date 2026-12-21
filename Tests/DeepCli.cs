@@ -30,6 +30,7 @@ var cli = args is [var executable] && !executable.StartsWith("--", StringCompari
 if (args is ["--constraints"])
 {
     CheckGenericConstraints();
+    CheckForwardedConstraint();
     return;
 }
 if (args is ["--layouts"])
@@ -50,6 +51,7 @@ if (args is ["--enums"])
 if (args is ["--package"])
 {
     CheckPackageEvidence();
+    CheckArgumentPackage();
     return;
 }
 
@@ -332,6 +334,97 @@ void CheckGenericConstraints()
         .Single(item => item.GetProperty("id").GetString() == "layout-content");
     if (layout.GetProperty("status").GetString() != "not covered")
         throw new InvalidOperationException("Generic layouts incorrectly reconfirmed: " + layout);
+}
+
+// A System.Runtime facade forwards System.Object and System.IEquatable`1 to a CoreLib that defines both.
+static void WriteForwardingImages(string facadePath, string corePath)
+{
+    var runtime = Assembly.Load("System.Runtime").GetName();
+    var core = typeof(object).Assembly.GetName();
+    WriteSystemImage(facadePath, runtime, (rows, system) =>
+    {
+        var target = rows.AddAssemblyReference(rows.GetOrAddString(core.Name!), core.Version!, default,
+            rows.GetOrAddBlob(core.GetPublicKeyToken()!), default, default);
+        foreach (var name in new[] { "Object", "IEquatable`1" })
+        {
+            const TypeAttributes forwarder = (TypeAttributes)0x00200000;
+            rows.AddExportedType(forwarder, system, rows.GetOrAddString(name), target, 0);
+        }
+    });
+    WriteSystemImage(corePath, core, (rows, system) =>
+    {
+        var firstField = MetadataTokens.FieldDefinitionHandle(1);
+        var firstMethod = MetadataTokens.MethodDefinitionHandle(1);
+        rows.AddTypeDefinition(TypeAttributes.Public, system, rows.GetOrAddString("Object"), default, firstField,
+            firstMethod);
+        var equatable = rows.AddTypeDefinition(TypeAttributes.Public | TypeAttributes.Interface |
+            TypeAttributes.Abstract, system, rows.GetOrAddString("IEquatable`1"), default, firstField, firstMethod);
+        rows.AddGenericParameter(equatable, default, rows.GetOrAddString("T"), 0);
+    });
+}
+
+// A signed image of the platform assembly `name` with a module type and the rows `content` adds.
+static void WriteSystemImage(string path, AssemblyName name, Action<MetadataBuilder, StringHandle> content)
+{
+    var rows = new MetadataBuilder();
+    rows.AddModule(0, rows.GetOrAddString(name.Name + ".dll"), rows.GetOrAddGuid(Guid.Empty), default, default);
+    rows.AddAssembly(rows.GetOrAddString(name.Name!), name.Version!, default,
+        rows.GetOrAddBlob(name.GetPublicKey()!), AssemblyFlags.PublicKey, AssemblyHashAlgorithm.Sha1);
+    rows.AddTypeDefinition(default, default, rows.GetOrAddString("<Module>"), default,
+        MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
+    content(rows, rows.GetOrAddString("System"));
+    var builder = new ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(),
+        new MetadataRootBuilder(rows), new BlobBuilder());
+    var bytes = new BlobBuilder();
+    builder.Serialize(bytes);
+    File.WriteAllBytes(path, bytes.ToArray());
+}
+
+// A constraint on a forwarded interface keeps the System.Runtime scope of its TypeRef.
+// With the facade and the defining CoreLib supplied, the generic constraint check reconfirms it.
+void CheckForwardedConstraint()
+{
+    var assembly = fixture.Build("ForwardedConstraint", "DeepCli.ForwardedConstraint", """
+        namespace Forwarded;
+        public static class Counter
+        {
+            public static int Read<T>(int n) where T : System.IEquatable<T> => n + 1;
+            public static int Entry(int n) => Read<int>(n);
+        }
+        """);
+    var extracted = fixture.Artifact("ForwardedConstraint");
+    Run([.. cli, "extract", assembly, "Forwarded.Counter::Entry(System.Int32)", extracted]);
+    var facade = Path.Combine(fixture.Root, "forwarding-facade.dll");
+    var core = Path.Combine(fixture.Root, "forwarding-core.dll");
+    WriteForwardingImages(facade, core);
+    var pins = Path.Combine(fixture.Root, "forwarded.sha256");
+    File.WriteAllLines(pins, new[] { assembly, facade, core }.Select(path => Sha(path) + "  " + path));
+    var proof = Path.Combine(fixture.Root, "ForwardedConstraint.lean");
+    File.WriteAllText(proof, """
+        import Extracted
+        open CIL
+        set_option maxRecDepth 16384 in
+        theorem once (value : W32) (memory : Safety.Memory) :
+            Safety.invoke Extracted.program 32 0 [.scalar (.i32 value)] memory =
+              .ok (memory.enterActivation.enterActivation, [.scalar (.i32 (value + 1))]) := rfl
+        #print axioms once
+        """);
+    var result = ReservingMemory(PlatformAuditMemory, () => Execute([.. cli, "verify", extracted, "--proof", proof,
+        "--theorem", "once", "--deep-checks", pins, "--format", "json"]));
+    if (result.Code != 0)
+    {
+        throw new InvalidOperationException("The forwarded constraint was rejected: " + result.Output);
+    }
+    using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(extracted, "verified.json")));
+    var fact = report.RootElement.GetProperty("binding").GetProperty("facts").EnumerateArray()
+        .Single(item => item.GetProperty("id").GetString() == "generic-constraints");
+    var reconfirmed = fact.GetProperty("status").GetString() == "reconfirmed" &&
+        fact.GetProperty("theorem").GetString() == "BindingAudit.genericConstraints";
+    if (!reconfirmed)
+    {
+        throw new InvalidOperationException("Incorrect forwarded constraint report: " + fact);
+    }
+    Console.WriteLine("PASS a constraint on a forwarded interface keeps its System.Runtime scope");
 }
 
 // Each assembly's checks, and the class tests beside its Total checks, verify separate extractions.
@@ -731,6 +824,93 @@ void CheckPackageEvidence()
     Console.WriteLine("PASS packaged CoreLib rows are not covered when the CoreLib and facade images are missing");
 }
 
+// A literal ArgumentException construction binds its CoreLib constructor and carries System.Runtime and CoreLib rows.
+// Neither assembly is an identity.json pin, so a run without the CoreLib image cannot cover the checks that read them.
+// Each such check is reported not covered and the deep run succeeds, with or without the System.Runtime facade.
+void CheckArgumentPackage()
+{
+    var assembly = fixture.Build("ArgumentPackage", "DeepCli.ArgumentPackage", """
+        namespace PackageFixture;
+        public interface IWidth { }
+        public struct Narrow : IWidth { public int Value; }
+        public static class Lengths
+        {
+            public static int Require<T>(int length) where T : struct, IWidth
+            {
+                if (length < 0) Fail(nameof(length));
+                return length;
+            }
+            static void Fail(string name) => throw new System.ArgumentException("The length is negative.", name);
+            public static int Entry(int length) => Require<Narrow>(length);
+        }
+        """);
+    var extracted = fixture.Artifact("ArgumentPackage");
+    Run([.. cli, "extract", assembly, "PackageFixture.Lengths::Entry(System.Int32)", extracted]);
+    var bound = File.ReadAllText(Path.Combine(extracted, "Extracted.lean"))
+        .Contains("Runtime.Net11WinX64.packagePins", StringComparison.Ordinal);
+    if (!bound)
+    {
+        throw new InvalidOperationException("The ArgumentException construction did not bind its CoreLib constructor.");
+    }
+    var proof = Path.Combine(fixture.Root, "ArgumentPackage.lean");
+    File.WriteAllText(proof, """
+        import Extracted
+        open CIL
+        set_option maxRecDepth 16384 in
+        theorem accepted (memory : Safety.Memory) :
+            Safety.invoke Extracted.program 32 0 [.scalar (.i32 5)] memory =
+              .ok (memory.enterActivation.enterActivation, [.scalar (.i32 5)]) := rfl
+        #print axioms accepted
+        """);
+    // The running runtime's System.Runtime is a facade that forwards System.Object to CoreLib.
+    var facade = Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System.Runtime.dll");
+    var binding = VerifyArgumentPackage(extracted, proof, "argument.sha256", [assembly]);
+    RequireCoreLibUncovered(binding, ["generic-constraints", "body-bytes", "metadata-rows"]);
+    binding = VerifyArgumentPackage(extracted, proof, "argument-facade.sha256", [assembly, facade]);
+    RequireCoreLibUncovered(binding,
+        ["generic-constraints", "object-fields", "public-key-tokens", "body-bytes", "metadata-rows"]);
+    var image = binding.GetProperty("images").EnumerateArray()
+        .Single(item => item.GetProperty("sha256").GetString() == Sha(facade));
+    var reconfirmedPlatform = image.GetProperty("role").GetString() == "platform" &&
+        image.GetProperty("status").GetString() == "reconfirmed";
+    if (!reconfirmedPlatform)
+    {
+        throw new InvalidOperationException("The supplied facade was not pinned: " + image);
+    }
+    Console.WriteLine("PASS a bound ArgumentException constructor leaves CoreLib checks not covered without images");
+}
+
+// Deep-checks the package extraction against the listed images and returns the binding section of its report.
+JsonElement VerifyArgumentPackage(string extracted, string proof, string digestName, string[] images)
+{
+    var pins = Path.Combine(fixture.Root, digestName);
+    File.WriteAllLines(pins, images.Select(path => Sha(path) + "  " + path));
+    var result = ReservingMemory(PlatformAuditMemory, () => Execute([.. cli, "verify", extracted, "--proof", proof,
+        "--theorem", "accepted", "--deep-checks", pins, "--format", "json"]));
+    if (result.Code != 0)
+    {
+        throw new InvalidOperationException("The package deep check failed: " + result.Output);
+    }
+    using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(extracted, "verified.json")));
+    return report.RootElement.GetProperty("binding").Clone();
+}
+
+// Each listed fact is not covered, and its reason names the CoreLib whose image the digest file lacks.
+static void RequireCoreLibUncovered(JsonElement binding, string[] ids)
+{
+    var facts = binding.GetProperty("facts").EnumerateArray().ToDictionary(fact => fact.GetProperty("id").GetString()!);
+    foreach (var id in ids)
+    {
+        var reason = facts[id].GetProperty("reason").GetString() ?? "";
+        var uncovered = facts[id].GetProperty("status").GetString() == "not covered" &&
+            reason.Contains("System.Private.CoreLib, Version=11.0.0.0", StringComparison.Ordinal);
+        if (!uncovered)
+        {
+            throw new InvalidOperationException("Package coverage is misreported: " + facts[id]);
+        }
+    }
+}
+
 void CheckEnumStorage()
 {
     var assembly = fixture.Build("Enums", "DeepCli.Enums", """
@@ -768,7 +948,7 @@ void CheckPublisherKey()
     File.WriteAllText(keyDigests, digests);
     var inputs = DeepCheckInputs.Read(keyDigests);
     var planned = inputs.MatchPins(identity);
-    if (planned.Count != 2 || planned[0].KeyCoverage != false || !planned[1].Reference ||
+    if (planned.Count != 2 || !planned[0].KeyCheck || !planned[1].Reference ||
         planned[1].Platform || planned[1].Identity != AssemblyName.GetAssemblyName(lib).FullName)
         throw new InvalidOperationException("The digest-listed library did not match the unpinned AssemblyRef.");
 
@@ -922,8 +1102,8 @@ if (args is not (["--consumer"] or ["--mutations"] or ["--controls"] or ["--fina
             CheckPlatformObject();
             if (args is not ["--text"]) CheckConsumerRoot();
         },
-        CheckPackageEvidence, CheckPlatformPair, CheckDispatchCatalogs, CheckPublisherKey, CheckLayoutContent,
-        CheckGenericConstraints, CheckEnumStorage, CheckStaticTable));
+        CheckPackageEvidence, CheckArgumentPackage, CheckPlatformPair, CheckDispatchCatalogs, CheckPublisherKey,
+        CheckLayoutContent, CheckGenericConstraints, CheckForwardedConstraint, CheckEnumStorage, CheckStaticTable));
 }
 
 void CheckBindingText()

@@ -85,21 +85,14 @@ def checkTupleFields (images : List PinnedImage) (evidence : List MethodEvidence
     resolvePlatformType prepared s!"ValueTuple`{arity}" .invalidTupleDefinition (tupleFields arity)
       runtimeAssembly (prepared.length + 1)
 
-/-- Each selected tuple's defining image declares its instance fields in the expected order. -/
-def TupleFieldsBound (images : List PinnedImage) (evidence : List MethodEvidence)
-    (layouts : List RawLayout) : Prop :=
-  (checkTupleFields images evidence layouts).toOption = some true
+/-- Any supplied part of each selected tuple's forwarding chain agrees with the extraction.
+    `complete` records whether every selected tuple's fields were read from its defining image. -/
+def TupleFieldsChecked (images : List PinnedImage) (evidence : List MethodEvidence)
+    (layouts : List RawLayout) (complete : Bool) : Prop :=
+  (checkTupleFields images evidence layouts).toOption = some complete
 
-instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout) :
-    Decidable (TupleFieldsBound images evidence layouts) := inferInstanceAs (Decidable (_ = _))
-
-/-- Any supplied part of the selected forwarding chain agrees with the extraction. -/
-def SuppliedTupleFieldsValid (images : List PinnedImage) (evidence : List MethodEvidence)
-    (layouts : List RawLayout) : Prop :=
-  ok (checkTupleFields images evidence layouts) = true
-
-instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout) :
-    Decidable (SuppliedTupleFieldsValid images evidence layouts) :=
-  inferInstanceAs (Decidable (_ = true))
+instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout)
+    (complete : Bool) : Decidable (TupleFieldsChecked images evidence layouts complete) :=
+  inferInstanceAs (Decidable (_ = _))
 
 end StrictBinding
