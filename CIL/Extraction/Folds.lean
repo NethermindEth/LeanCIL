@@ -437,8 +437,9 @@ private def foldHead? : Nat → Option FoldHead
   | 18 | 65037 => some .handler
   | _ => none
 
-/-- The two constructors take their parameter name in opposite positions.
-    Scalar flow checks the declared type of the live argument load. -/
+/-- The roles of a literal message and a parameter-name load passed to an exception constructor.
+    `ArgumentException` takes the message first and `ArgumentOutOfRangeException` takes it last.
+    Scalar flow checks that the load reads a declared string parameter. -/
 private def namedThrow (first : RawInstruction) (tail : List RawInstruction) :
     Option (List (Option FoldRole)) := do
   let second :: ⟨_, 115, .call site⟩ :: ⟨_, 122, .none⟩ :: _ := tail | none

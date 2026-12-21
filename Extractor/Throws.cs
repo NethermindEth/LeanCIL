@@ -8,14 +8,13 @@ namespace Nethermind.LeanCIL;
 internal static class Throws
 {
     const int ArgumentLimit = 4;
-    // A folded raise carries no object for a catch to test. Protected throws stay unfolded.
+    /// <summary>
+    /// The folded raises, the operands and interiors they elide, and the parameter-name loads they keep live.
+    /// A clause protecting a candidate's throw leaves it unfolded, since a folded raise carries no object to catch.
+    /// </summary>
     internal sealed record Analysis(
         Dictionary<Instruction, ExceptionType> Raises, HashSet<Instruction> Operands, HashSet<Instruction> Interior,
-        HashSet<Instruction> Protected)
-    {
-        // Parameter loads remain live even when the constructor and literal are folded away.
-        internal HashSet<Instruction> ParameterNames { get; } = [];
-    }
+        HashSet<Instruction> ParameterNames, HashSet<Instruction> Protected);
 
     const string Message = "System.String";
     const string Inner = "System.Exception";
@@ -131,7 +130,7 @@ internal static class Throws
     static Analysis Compute(MethodDefinition method, IReadOnlySet<Instruction>? bound)
     {
         var code = method.Body.Instructions;
-        var analysis = new Analysis([], [], [], []);
+        var analysis = new Analysis([], [], [], [], []);
         var clauses = ExceptionClauses.Of(method);
         var messages = Interpolations.Analyze(method).Results;
         for (var at = 0; at < code.Count; at++)
