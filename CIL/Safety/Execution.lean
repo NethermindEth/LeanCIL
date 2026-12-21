@@ -4,6 +4,7 @@ import CIL.Safety.ArrayAllocation
 import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
+import CIL.Safety.Strings
 import CIL.Safety.ArrayPool
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
@@ -490,6 +491,9 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
       .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
         (probedMemory memory remaining))
     | [] => .error (.unsupported "Stack probe answer is not supplied")
+  | .stringFill => do
+    let (memory, values) ← stringFillInstruction stack memory
+    return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
     checking the operands the model observes; without one it faults with `unlinkedCall`. -/

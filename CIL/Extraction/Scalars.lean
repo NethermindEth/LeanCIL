@@ -413,12 +413,14 @@ private def structFieldMatches (previous : Option RawInstruction) (instruction :
     receiver == .reference && storageCompatible value (scalarType field.type)
   | _, _ => false
 
-/-- Only `ldstr` loads a literal, and only its own text; inside a folded throw it emits nothing. -/
+/-- Only `ldstr` loads a literal, and only its own text; inside a folded throw it emits nothing.
+    A load of `String.Empty` loads the empty literal. -/
 private def stringLiteralMatches (role : Option FoldRole) (instruction : RawInstruction)
     (emitted : Instruction) : Bool :=
   match instruction.opcode, instruction.operand, emitted with
   | 114, .text _, .nop => role ∈ [some .head, some .interior]
   | 114, .text text, .ldstr actual => role == none && text == actual
+  | 126, _, .ldstr actual => role == none && actual == "" && emptyStringLoad instruction
   | _, _, _ => false
 
 /-- The decoded `readonly.` rule at one site after `previous`: `readonly.` and `ldelema` emit

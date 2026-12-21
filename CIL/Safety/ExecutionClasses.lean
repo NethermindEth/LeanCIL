@@ -7,8 +7,9 @@ Memory a caller passes may record any runtime type, so a proof that tells instan
 classes apart (`CIL/Safety/ClassCatalog.lean`) needs every object's lineage to agree with the
 class chains the extraction declares: `Memory.ClassesConsistent catalog memory`. The caller
 establishes it once, at entry. The program keeps it when each of its `newobj` and class `newarr`
-sites creates a type that agrees with the catalog (`ObjectSitesConsistent`), a property of the
-program text and link tables alone that `decide` checks once per extraction. Under that premise,
+sites creates a type that agrees with the catalog and so does `System.String`, which string
+constructors create (`ObjectSitesConsistent`), a property of the catalog, the program text and
+link tables alone that `decide` checks once per extraction. Under that premise,
 `step_preserves_classes` up to `invoke_preserves_classes` carry the agreement through every step,
 nested call and frame exit, following `StepEffect`: no other instruction creates an instance.
 -/
@@ -43,14 +44,17 @@ instance (catalog : List RuntimeType) (body : CIL.Method) (pc : Nat)
   unfold SiteConsistent
   split <;> infer_instance
 
-/-- Every allocating site of `program` creates a runtime type that agrees with the catalog. -/
+/-- Strings agree with the catalog, and every allocating site of `program` creates a runtime type
+    that agrees with it. -/
 def ObjectSitesConsistent (catalog : List RuntimeType) (program : CIL.Program) : Prop :=
+  stringType.ConsistentWith catalog ∧
   ∀ body ∈ program, ∀ pc (inside : pc < body.code.length),
     SiteConsistent catalog body pc body.code[pc]
 
 instance (catalog : List RuntimeType) (program : CIL.Program) :
     Decidable (ObjectSitesConsistent catalog program) :=
-  inferInstanceAs (Decidable (∀ body ∈ program, ∀ pc (_ : pc < body.code.length), _))
+  inferInstanceAs
+    (Decidable (_ ∧ ∀ body ∈ program, ∀ pc (_ : pc < body.code.length), _))
 
 /-- A step that creates no instance keeps the catalog's agreement. -/
 theorem Memory.ClassesConsistent.kept {catalog : List RuntimeType} {before after : Memory}
@@ -142,10 +146,11 @@ theorem ObjectAllocationEffect.classesConsistent {catalog : List RuntimeType}
   · exact consistent id earlier created found earlierKind
 
 /-- Every checked dispatcher effect keeps the catalog's agreement when the executed instruction's
-    object site does. -/
+    object site does and strings agree with the catalog. -/
 theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Method}
     {pc : Nat} {operation : CIL.Instruction} {frame final : Frame} {before after : Memory}
     (effect : StepEffect body pc operation frame before final after)
+    (strings : stringType.ConsistentWith catalog)
     (site : SiteConsistent catalog body pc operation)
     (consistent : before.ClassesConsistent catalog) :
     after.ClassesConsistent catalog := by
@@ -153,9 +158,11 @@ theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Me
   | arrayAllocation effect => exact consistent.kept effect.objectsKept
   | pool effect => exact consistent.kept effect.objectsKept
   | objectAllocation effect created =>
-    unfold SiteConsistent at site
-    rw [created] at site
-    exact effect.classesConsistent site consistent
+    rcases created with created | rfl
+    · unfold SiteConsistent at site
+      rw [created] at site
+      exact effect.classesConsistent site consistent
+    · exact effect.classesConsistent strings consistent
   | stackAllocation effect => exact consistent.kept effect.objectsKept
   | memory effect => exact consistent.kept effect.objectsKept
   | store _ stored => exact consistent.kept (storeLocal_objectsKept stored)
@@ -172,11 +179,12 @@ theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Me
 theorem step_preserves_classes {catalog : List RuntimeType} (body : CIL.Method)
     (operation : CIL.Instruction) (pc : Nat) (args : List Value) (frame : Frame)
     (stack : List Value)
-    (m : Memory) (action : FrameAction) (site : SiteConsistent catalog body pc operation)
+    (m : Memory) (action : FrameAction) (strings : stringType.ConsistentWith catalog)
+    (site : SiteConsistent catalog body pc operation)
     (consistent : m.ClassesConsistent catalog)
     (h : step body operation pc args frame stack m = .ok action) :
     action.memory.ClassesConsistent catalog :=
-  (step_effect _ _ _ _ _ _ _ _ h).classesConsistent site consistent
+  (step_effect _ _ _ _ _ _ _ _ h).classesConsistent strings site consistent
 
 #print axioms step_preserves_classes
 
@@ -188,8 +196,8 @@ theorem programStep_preserves_classes {catalog : List RuntimeType} {program : CI
     action.memory.ClassesConsistent catalog := by
   obtain ⟨body, operation, found, fetched, stepped⟩ := hs
   obtain ⟨inside, rfl⟩ := List.getElem?_eq_some_iff.mp fetched
-  exact step_preserves_classes _ _ _ _ _ _ _ _
-    (sites body (List.mem_of_getElem? found) pc inside) consistent stepped
+  exact step_preserves_classes _ _ _ _ _ _ _ _ sites.1
+    (sites.2 body (List.mem_of_getElem? found) pc inside) consistent stepped
 
 /-- A frame exit only expires storage, so it keeps the catalog's agreement. -/
 theorem leaveFrame_preserves_classes {catalog : List RuntimeType} (frame : Frame) {m : Memory}

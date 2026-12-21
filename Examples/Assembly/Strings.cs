@@ -12,7 +12,8 @@ public sealed class Labelled
 
 /// <summary>
 /// Strings as opaque references: they are passed, returned, stored, compared by identity and tested for null,
-/// literals load the interned instance of their text, and nothing reads their characters.
+/// literals and <c>string.Empty</c> load the interned instance of their text, <c>new string(char, int)</c> creates
+/// one, and nothing reads their characters.
 /// </summary>
 public static class Strings
 {
@@ -32,6 +33,13 @@ public static class Strings
 
     /// <summary>The label, or the literal "none" when it is absent.</summary>
     public static string OrNone(string? label) => label ?? "none";
+
+    /// <summary>The empty string, which is the interned empty literal.</summary>
+    public static string Empty() => string.Empty;
+
+    /// <summary>A run of <paramref name="count"/> stars: the empty string for zero, an exception for a negative
+    /// count.</summary>
+    public static string Stars(int count) => new string('*', count);
 
     /// <summary>Replaces the label of <paramref name="item"/> and returns the label it held.</summary>
     public static string? Relabel(Labelled item, string? label)

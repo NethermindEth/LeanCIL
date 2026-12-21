@@ -4,6 +4,7 @@ import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
 import CIL.Safety.PoolRenaming
 import CIL.Safety.SpanFieldRenaming
+import CIL.Safety.StringRenaming
 
 /-! Argument loads, calls and returns preserve checked values and control flow. -/
 
@@ -684,6 +685,27 @@ theorem stackProbe_stepRenamed : CIL.RuntimeModel.stackProbe.FixedStepRenamed :=
 
 #print axioms stackProbe_stepRenamed
 
+/-- `new string(char, int)` throws alike, loads the related empty literal or creates related
+    strings, extending the allocation map by the new string. -/
+theorem stringFill_stepRenamed : CIL.RuntimeModel.stringFill.StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed
+    targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel,
+    CIL.RuntimeModel.observerCount] at observable ⊢
+  by_cases observed : unspecifiedOperands 2 stack = true
+  · simp only [observed, ite_true]
+    exact ⟨mapping, .refl _, .error _⟩
+  simp only [observed, Bool.false_eq_true, ite_false] at observable ⊢
+  obtain ⟨later, extension, result⟩ := related.stringFillInstruction (indices := indices)
+    formed targetFormed staticBounds stack bounds observable.bind_left
+  refine ⟨later, extension, ?_⟩
+  apply result.bind
+  intro left right ⟨memories, values⟩
+  rw [values]
+  exact .ok (.next memories (frames.extend extension (fun _ _ proof => proof)))
+
+#print axioms stringFill_stepRenamed
+
 /-- A catalog entry whose calls do not allocate also preserves an extensible allocation map. -/
 private theorem fixedEntry_stepRenamed {entry : CIL.Extraction.ModelEntry}
     (fixed : entry.Yields CIL.RuntimeModel.FixedStepRenamed) :
@@ -706,6 +728,8 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   repeat' rcases listed with rfl | listed
   all_goals first
     | exact arrayPoolEntries_yields arrayPool_stepRenamed entry member
+    | (obtain rfl := List.mem_singleton.mp member
+       exact ModelEntry.exact_yields.mpr stringFill_stepRenamed)
     | apply fixedEntry_stepRenamed
   · obtain rfl := List.mem_singleton.mp member
     exact ModelEntry.exact_yields.mpr objectConstructor_stepRenamed

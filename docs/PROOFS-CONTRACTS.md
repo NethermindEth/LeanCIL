@@ -1072,6 +1072,8 @@ An `ldstr` steps to the object the caller bound to its text: given `bound`, that
 fact crosses the call like any other object's
 ([StringLiterals](../Examples/Proofs/StringLiterals.lean),
 [StringDefault](../Examples/Proofs/StringDefault.lean)).
+A load of `String.Empty` is an `ldstr ""` and steps the same way ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
+`new string(c, count)` steps through `stringFillInstruction`: `stringFillInstruction_zero` makes a zero count that `ldstr`, `stringFillInstruction_negative` gives the throw of a negative count, and `stringFillInstruction_fresh` gives the fresh string of any other count that fits the heap ([StringFill](../Examples/Proofs/StringFill.lean)).
 
 A framework argument guard steps to its named exception or past itself. `ThrowIfNull` steps on
 the argument's null test directly. An integer guard reduces through `zeroGuardOutcome` or

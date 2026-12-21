@@ -77,9 +77,11 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
   | pool effect => exact effect.literals
   | objectAllocation effect _ =>
     cases effect with
-    | fresh _ allocation =>
+    | fresh _ allocation initialized =>
       have literals := allocate_literals allocation
-      exact literals
+      rcases initialized with rfl | ⟨bytes, written⟩
+      · exact literals
+      · exact (write_literals written).trans literals
   | stackAllocation effect =>
     cases effect with
     | empty => rfl

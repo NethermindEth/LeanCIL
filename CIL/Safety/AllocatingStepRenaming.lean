@@ -503,20 +503,6 @@ theorem allocateArray_throw_independent (source target : Memory) (element : CIL.
 #print axioms allocateArray_throw_independent
 
 
-/-- Heap-budget and allocator faults cannot discharge a named exception obligation. -/
-theorem allocateObject_not_thrown (memory : Memory) (type : RuntimeType) (size : Nat)
-    (exception : ExceptionType) :
-    allocateObject memory type size ≠ .error (.thrown exception) := by
-  intro raised
-  unfold allocateObject checkedAt at raised
-  repeat' first
-    | cases raised
-    | split at raised
-    | simp only [Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at raised
-  all_goals rename_i found
-  all_goals split at found <;> cases found
-#print axioms allocateObject_not_thrown
-
 /-- A class construction transports its fresh instance and checked arguments into the
     constructor call, and leaves the instance under the same mapped caller stack. -/
 theorem Memory.Renamed.constructObject {indices : LocalIndexMap} {mapping : AllocationRenaming}
