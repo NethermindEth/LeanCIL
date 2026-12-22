@@ -6,6 +6,7 @@ import CIL.Safety.LoopFrames
 import CIL.Safety.UnknownHomes
 import CIL.Safety.FrameMemoryBelow
 import CIL.Safety.FrameSetupLemmas
+import CIL.Safety.StructHomes
 import CIL.MethodIdentity
 import CIL.TermAccess
 import Lean
@@ -386,14 +387,16 @@ private def emitSlots (name : Ident)
       elabCommand (← `(abbrev $loadedName $factBinders* := $loaded))
       elabCommand (← `(abbrev $storedName $factBinders* := $stored))
 
-/-- A byte-backed local or parameter home's slot index, kind, initializer, optional parameter
-    index, and optional known `(number, result, fitsProof)`. -/
+/-- A home that frame entry allocates: its slot index, kind, initializer and parameter index.
+    A byte-backed home may know its `(number, result, fitsProof)`.
+    A struct local's home has its `(size, spans, zero)`; `zero` holds when it starts zeroed. -/
 private structure AllocatedLocal where
   index : Nat
   kind : Term
   value : Term
   paramIndex : Option Nat
   known : Option (Term × Term × Term)
+  structHome : Option (Term × Term × Bool)
 
 /-- The kinds `makeLocal` creates without allocating memory. -/
 private def unallocatedKinds : List Name :=
@@ -484,15 +487,22 @@ private def allocatedLocals (body args : Term) (facts : Array Term) :
   repeat
     match (← Meta.whnf kinds).getAppFnArgs, (← Meta.whnf values).getAppFnArgs with
     | (``List.cons, #[_, kind, kindTail]), (``List.cons, #[_, value, valueTail]) =>
-      if let some known ← resolveKnownHome kind value facts then
+      let storage ← Meta.whnf kind
+      if let (``CIL.LocalKind.structWithSpans, #[size, spans]) := storage.getAppFnArgs then
+        let zero ← match (← Meta.whnf value).getAppFnArgs with
+          | (``CIL.Value.unmodeled, _) => pure false
+          | (``CIL.Value.aggregate, _) => pure true
+          | _ => throwError "Local {index} holds span fields without a default or unknown value"
         found := found.push ⟨index, ← PrettyPrinter.delab kind, ← PrettyPrinter.delab value,
-          none, some known⟩
+          none, none, some (← PrettyPrinter.delab size, ← PrettyPrinter.delab spans, zero)⟩
+      else if let some known ← resolveKnownHome kind value facts then
+        found := found.push ⟨index, ← PrettyPrinter.delab kind, ← PrettyPrinter.delab value,
+          none, some known, none⟩
       else
-        let storage ← Meta.whnf kind
         unless unallocatedKinds.any storage.isAppOf do
           if (← Meta.whnf value).isConstOf ``CIL.Value.unmodeled then
             found := found.push ⟨index, ← PrettyPrinter.delab kind,
-              ← PrettyPrinter.delab value, none, none⟩
+              ← PrettyPrinter.delab value, none, none, none⟩
           else throwError "Local {index} allocates a home without a fitting initializer"
       kinds := kindTail
       values := valueTail
@@ -523,10 +533,10 @@ private def allocatedLocals (body args : Term) (facts : Array Term) :
           | throwError "Byte-backed parameter home {paramIdx} requires a scalar argument"
         if let some known ← resolveKnownHome kind scalar facts then
           found := found.push ⟨index, ← PrettyPrinter.delab kind, ← PrettyPrinter.delab scalar,
-            some paramIdx, some known⟩
+            some paramIdx, some known, none⟩
         else if (← Meta.whnf scalar).isConstOf ``CIL.Value.unmodeled then
           found := found.push ⟨index, ← PrettyPrinter.delab kind, ← PrettyPrinter.delab scalar,
-            some paramIdx, none⟩
+            some paramIdx, none, none⟩
         else throwError "Parameter home {paramIdx} allocates a home without a fitting argument"
       params := paramTail
       index := index + 1
@@ -562,9 +572,12 @@ private partial def withAllocatedHomes {α : Type} (memory : Term) (homes : Arra
     let allocated := mkIdent (Name.mkSimple s!"allocated{home.index}")
     Meta.withLocalDeclD reference.getId (mkConst ``Reference) fun referenceVar =>
     Meta.withLocalDeclD allocated.getId (mkConst ``Memory) fun allocatedVar => do
+      let slot ← match home.structHome with
+        | some (size, spans, _) => `(LocalSlot.structWithSpans $size $spans $reference)
+        | none => `(LocalSlot.bytes $(home.kind) $reference)
       let made ← Term.elabTerm (← `(makeLocal ($memory).nextIdentity $(home.kind) $(home.value)
-        $current = Except.ok (LocalSlot.bytes $(home.kind) $reference, [($reference).allocation],
-          $allocated))) (some (mkSort .zero))
+        $current = Except.ok ($slot, [($reference).allocation], $allocated)))
+        (some (mkSort .zero))
       Term.synthesizeSyntheticMVarsNoPostponing
       Meta.withLocalDeclD (Name.mkSimple s!"made{home.index}") (← instantiateMVars made)
         fun madeVar => withAllocatedHomes memory homes (position + 1) allocated
@@ -625,7 +638,8 @@ private def elabAllocatingEntry (name : Ident)
     (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) : CommandElabM Unit := do
   let indexed (base : String) (index : Nat) := mkIdent (Name.mkSimple s!"{base}{index}")
   let evidenceName (home : AllocatedLocal) :=
-    indexed (if home.known.isSome then "numeric" else "storage") home.index
+    indexed (if home.structHome.isSome then "struct"
+      else if home.known.isSome then "numeric" else "storage") home.index
   let storageFact (home : AllocatedLocal) (fact : Term) : CommandElabM Term :=
     if home.known.isSome then `(($fact).storage) else pure fact
   let definitions ← bodyDefinitions body
@@ -753,14 +767,17 @@ private def elabAllocatingEntry (name : Ident)
   for (slot, index) in slots.zipIdx do
     match homeAt index with
     | some (home, _) =>
-      slotTerms := slotTerms.push (← `(LocalSlot.bytes $(home.kind) $(indexed "home" home.index)))
+      slotTerms := slotTerms.push (← match home.structHome with
+        | some (size, spans, _) => `(LocalSlot.structWithSpans $size $spans
+            $(indexed "home" home.index))
+        | none => `(LocalSlot.bytes $(home.kind) $(indexed "home" home.index)))
       remembered := remembered.push (← match home.known with
         | some (_, result, _) => `(some $result)
         | none => `(none))
     | none =>
       slotTerms := slotTerms.push slot.2.1
       remembered := remembered.push (← `(none))
-  let allByteHomes := homes.size == slots.size
+  let allByteHomes := homes.size == slots.size && homes.all (·.structHome.isNone)
   -- The evidence is a structure, so a proof selects a fact by name whatever else it holds.
   let evidence := mkIdent (name.getId ++ `Checked)
   let mut fieldNames : Array Ident := #[mkIdent `setup]
@@ -768,10 +785,23 @@ private def elabAllocatingEntry (name : Ident)
     #[← `(enterFrame $body $args $memory = .ok ($frameApplied, $entered))]
   for home in homes do
     fieldNames := fieldNames.push (evidenceName home)
-    fieldTypes := fieldTypes.push (← match home.known with
-      | some (number, _, _) => `(NumericEntryHome $memory $entered $(home.kind)
+    fieldTypes := fieldTypes.push (← match home.structHome, home.known with
+      | some (size, spans, zero), _ => `(StructEntryHome $memory $entered ($memory).nextIdentity
+          $size $spans $(quote zero) $(indexed "home" home.index))
+      | none, some (number, _, _) => `(NumericEntryHome $memory $entered $(home.kind)
           $number $(indexed "home" home.index))
-      | none => `(EntryHome $memory $entered $(home.kind) $(indexed "home" home.index)))
+      | none, none => `(EntryHome $memory $entered $(home.kind) $(indexed "home" home.index)))
+  -- Each struct home's allocation is apart from every byte home's, as a span field store needs.
+  let byteHomes := homes.zipIdx.filter (·.1.structHome.isNone)
+  let apartHomes := if byteHomes.isEmpty then #[] else homes.zipIdx.filter (·.1.structHome.isSome)
+  for (home, _) in apartHomes do
+    fieldNames := fieldNames.push (indexed "apart" home.index)
+    let separate ← byteHomes.mapM fun (byte, _) =>
+      `(($(indexed "home" byte.index)).allocation ≠ ($(indexed "home" home.index)).allocation)
+    let mut conjunction := separate.back!
+    for conjunct in separate.pop.reverse do
+      conjunction ← `($conjunct ∧ $conjunction)
+    fieldTypes := fieldTypes.push conjunction
   fieldNames := fieldNames ++ #[mkIdent `entryMemory, mkIdent `frame]
   fieldTypes := fieldTypes ++ #[
     ← `(EntryMemory $memory $entered),
@@ -782,10 +812,13 @@ private def elabAllocatingEntry (name : Ident)
   let evidenceBinders : TSyntaxArray ``Lean.Parser.Term.bracketedBinder :=
     binders ++ (homeBinders.push enteredBinder).map (⟨·.raw⟩)
   elabCommand (← `(
-    /-- What entering the frame establishes for its home references and entered memory: the
-        checked `setup`, each numeric home's `numericN`, the `entryMemory` relation and the
-        `frame` of all homes for every footprint. Derived theorems `wellFormed`, `writableHomes`,
-        and (when every slot is a byte home) `completeHomes` are added in the same namespace. -/
+    /-- What entering the frame establishes for its home references and entered memory.
+        It holds the checked `setup` and each numeric home's `numericN`.
+        It holds each struct home's `structN` and its `apartN` from the byte homes.
+        It holds the `entryMemory` relation.
+        It holds the `frame` of all homes for every footprint.
+        Derived theorems `wellFormed` and `writableHomes` are added in the same namespace.
+        So is `completeHomes`, when every slot is a byte home. -/
     structure $evidence $evidenceBinders* : Prop where
       $[$fieldNames:ident : $fieldTypes:term]*))
   let evidenceFullName := (← getCurrNamespace) ++ evidence.getId
@@ -889,10 +922,14 @@ private def elabAllocatingEntry (name : Ident)
     #[← `(tactic| have $progress:ident := EntryMemory.start $wellFormed)]
   for home in homes do
     let step := indexed "step" home.index
-    let allocation ← match home.known with
-      | some (number, _, fitsProof) => `(make_numeric_entry_local $progress ($memory).nextIdentity
-          $(home.kind) $(home.value) $number $fitsProof ($progress).grown)
-      | none => `(make_unknown_entry_local $progress ($memory).nextIdentity $(home.kind)
+    let allocation ← match home.structHome, home.known with
+      | some (size, spans, zero), _ => `(make_struct_entry_local $progress ($memory).nextIdentity
+          $size $spans $(home.value) $(quote zero)
+          (by first | exact Or.inl ⟨rfl, rfl⟩ | exact Or.inr ⟨rfl, rfl⟩) (by decide)
+          ($progress).grown)
+      | none, some (number, _, fitsProof) => `(make_numeric_entry_local $progress
+          ($memory).nextIdentity $(home.kind) $(home.value) $number $fitsProof ($progress).grown)
+      | none, none => `(make_unknown_entry_local $progress ($memory).nextIdentity $(home.kind)
           (by decide) (by intro _ _ equal; cases equal) (by intro _ equal; cases equal)
           (by intro _ equal; cases equal) (by intro _ equal; cases equal) (by decide)
           (by intro _ _ equal; cases equal) ($progress).grown)
@@ -916,11 +953,31 @@ private def elabAllocatingEntry (name : Ident)
   for (home, position) in homes.zipIdx do
     let mut fact : Term := evidenceName home
     for later in homes.extract (position + 1) homes.size do
-      fact ← if home.known.isSome then
+      fact ← if home.structHome.isSome then
+        `(StructEntryHome.after $fact $(indexed "step" later.index))
+      else if home.known.isSome then
         `(NumericEntryHome.after $fact $(indexed "step" later.index))
       else `(EntryHome.after $fact $(indexed "step" later.index))
     entryHomes := entryHomes.push fact
   fieldValues := fieldValues ++ entryHomes
+  -- A home allocated later lies at or above the memory every earlier home lies below.
+  for (home, position) in apartHomes do
+    let mut proofs : Array Term := #[]
+    for (byte, bytePosition) in byteHomes do
+      if bytePosition < position then
+        let mut held ← storageFact byte (evidenceName byte)
+        for between in homes.extract (bytePosition + 1) position do
+          held ← `(EntryHome.after $held $(indexed "step" between.index))
+        proofs := proofs.push (← `(Nat.ne_of_lt (Nat.lt_of_lt_of_le ($held).bounded
+          (makeLocal_above $(indexed "made" home.index)))))
+      else
+        let mut held : Term := evidenceName home
+        for between in homes.extract (position + 1) bytePosition do
+          held ← `(StructEntryHome.after $held $(indexed "step" between.index))
+        proofs := proofs.push (← `(Nat.ne_of_gt (Nat.lt_of_lt_of_le ($held).bounded
+          (makeLocal_above $(indexed "made" byte.index)))))
+    fieldValues := fieldValues.push (← if proofs.size == 1 then pure proofs[0]!
+      else `(⟨$proofs,*⟩))
   -- Each home lies below the next, as `WritableHomes` orders them, from its allocation.
   let mut writableHomes : Term ← `(WritableHomes.nil _)
   let mut snapshots : Term ← `(LocalSnapshots.knownLocals_nil _ _)
@@ -928,12 +985,22 @@ private def elabAllocatingEntry (name : Ident)
     let some (home, position) := homeAt index
       | writableHomes ← `(WritableHomes.skip (by intro _ _ same; cases same) $writableHomes)
         snapshots ← `(LocalSnapshots.skip $snapshots)
+    if home.structHome.isSome then
+      writableHomes ← `(WritableHomes.skip (by intro _ _ same; cases same) $writableHomes)
+      snapshots ← `(LocalSnapshots.skip $snapshots)
+      continue
     let fact ← entryAt "bind_entry" entryHomes position
     let storage ← storageFact home fact
-    let fresh ← match position, homes[position - 1]? with
-      | _ + 1, some prior => `(EntryHome.before_made
-          $(← storageFact prior (evidenceName prior)) $(indexed "made" home.index))
-      | _, _ => `(($fact).fresh)
+    -- The previous byte home bounds this one, and struct homes between them are skipped slots.
+    -- Its storage is carried over their allocations to the memory this home is allocated from.
+    let prior? := (homes.extract 0 position).zipIdx.reverse.find? (·.1.structHome.isNone)
+    let fresh ← match prior? with
+      | some (prior, priorPosition) => do
+        let mut held ← storageFact prior (evidenceName prior)
+        for between in homes.extract (priorPosition + 1) position do
+          held ← `(EntryHome.after $held $(indexed "step" between.index))
+        `(EntryHome.before_made $held $(indexed "made" home.index))
+      | none => `(($fact).fresh)
     writableHomes ← `(WritableHomes.cons $(indexed "home" home.index) $(home.kind)
       $fresh ($storage).writable $writableHomes)
     snapshots ← match home.known with

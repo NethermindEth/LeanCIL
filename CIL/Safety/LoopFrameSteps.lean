@@ -3,6 +3,7 @@ import CIL.Safety.LoopCallerFacts
 import CIL.Safety.LoopContract
 import CIL.Safety.Unwinding
 import CIL.Safety.PoolFrames
+import CIL.Safety.StructHomes
 import CIL.Safety.ObjectFields
 import CIL.TermAccess
 
@@ -607,6 +608,97 @@ partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
     return true
   return false
 
+/-- The struct homes in scope, as hypotheses or as fields of an entry's evidence. -/
+def loopStructHomes : TacticM (Array Expr) := withMainContext do
+  let mut found := #[]
+  for declaration in ← getLCtx do
+    if declaration.isImplementationDetail then continue
+    let type := (← instantiateMVars declaration.type).consumeMData
+    if type.isAppOf ``StructEntryHome then found := found.push declaration.toExpr
+    for (_, proof, stated) in ← entryEvidenceFields declaration.toExpr type do
+      if stated.isAppOf ``StructEntryHome then found := found.push proof
+  return found
+
+/-- The proofs of each `≠` between allocations that `proof` states, alone or as a conjunct. -/
+partial def loopSeparated (proof statement : Expr) : MetaM (Array Expr) := do
+  if let some #[_, left, right] := argumentsOf? statement ``Ne 3 then
+    if left.isAppOf ``Reference.allocation && right.isAppOf ``Reference.allocation then
+      return #[proof]
+    return #[]
+  if let some #[first, rest] := argumentsOf? statement ``And 2 then
+    return (← loopSeparated (← mkAppM ``And.left #[proof]) first) ++
+      (← loopSeparated (← mkAppM ``And.right #[proof]) rest)
+  return #[]
+
+/-- The allocations in scope stated apart, as hypotheses or fields of an entry's evidence. -/
+def loopSeparations : TacticM (Array Expr) := withMainContext do
+  let mut found := #[]
+  for declaration in ← getLCtx do
+    if declaration.isImplementationDetail then continue
+    let type := (← instantiateMVars declaration.type).consumeMData
+    found := found ++ (← loopSeparated declaration.toExpr type)
+    for (_, proof, stated) in ← entryEvidenceFields declaration.toExpr type do
+      found := found ++ (← loopSeparated proof stated)
+  return found
+
+/-- Carry a frame fact to `memory` across the span field assignment that produced it.
+    A hypothesis states the assignment from a memory with a frame (`LoopFrame.after_spanField`).
+    The caller-buffer facts are restated too, unless `restate` is off, as at a prepared exit.
+    The field must lie in a struct home in scope (`fieldAbove`), apart from every remembered home.
+    An `≠` in scope, such as an entry's `apartN`, separates it from a home.
+    A source memory without a frame fact is carried to first.
+    Returns whether a frame was carried, and fails naming the side conditions it cannot meet. -/
+partial def loopSpanFieldCarry (memory : Expr) (restate : Bool := true) : TacticM Bool := do
+  let candidates ← withMainContext do
+    let mut found : Array (Expr × Expr × Expr) := #[]
+    for declaration in ← getLCtx do
+      if declaration.isImplementationDetail then continue
+      let type := (← instantiateMVars declaration.type).consumeMData
+      let some (_, lhs, rhs) := type.eq? | continue
+      let some #[source, field, _] := argumentsOf? lhs ``storeSpanField 3 | continue
+      let some result := lastArgument? rhs | continue
+      if ← exprMemEq result memory then found := found.push (declaration.toExpr, source, field)
+    return found
+  if candidates.isEmpty || (← loopFrameAt? memory).isSome then return false
+  for (fact, source, field) in candidates do
+    discard <| loopPoolCarry source
+    discard <| loopSpanFieldCarry source restate
+    let some (proof, type) ← loopFrameClosed? source | continue
+    let some caller := argument? type 1 | continue
+    let (frame, factTerm, callerTerm, fieldTerm) ← withMainContext do
+      return (← Term.exprToSyntax proof, ← Term.exprToSyntax fact, ← Term.exprToSyntax caller,
+        ← Term.exprToSyntax field)
+    let mut fresh : Array (TSyntax `tactic) := #[← `(tactic| assumption)]
+    for home in ← loopStructHomes do
+      let homeTerm ← withMainContext do Term.exprToSyntax home
+      fresh := fresh.push (← `(tactic| exact ($homeTerm).fresh))
+    let mut separate : Array (TSyntax `tactic) := #[← `(tactic| assumption)]
+    for separation in ← loopSeparations do
+      let separationTerm ← withMainContext do Term.exprToSyntax separation
+      separate := separate ++
+        #[← `(tactic| exact $separationTerm), ← `(tactic| exact Ne.symm $separationTerm)]
+    let above ← loopFreshName `fieldAbove
+    let carried ← loopFreshName `fieldFrame
+    let below ← loopFreshName `fieldBelow
+    loopApplyRule (← `(tactic| (
+        have $above : ($callerTerm).nextIdentity ≤ ($fieldTerm).allocation := by
+          first $[| $fresh:tactic]*
+        have $carried := CIL.Safety.LoopFrame.after_spanField $frame $factTerm $above
+          fun _ _ _ _ _ slot => by
+            have listed := List.mem_of_getElem? slot
+            simp at listed
+            -- Each remembered byte home the slot may be is rewritten to and separated in turn.
+            repeat' (first
+              | (obtain ⟨-, same⟩ | listed := listed; rw [same])
+              | (obtain ⟨-, same⟩ := listed; rw [same]))
+            all_goals first $[| $separate:tactic]*
+        have $below := CIL.Safety.storeSpanField_below $factTerm $above)))
+      m!"the frame after a span field assignment needs the field to lie in a struct home above \
+        the caller's storage and apart from every remembered home:"
+    if restate then loopCarryBelow source below
+    return true
+  return false
+
 /-- Close the postcondition of a method exit at `memory` through the frame `exited`, a goal about
     `leaveFrame exited memory`, with `reading`, the facts the exit reads. A postcondition those
     facts prove is closed. Otherwise, with a frame fact at `memory` and the entry's `setup`, name
@@ -627,6 +719,9 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
   catch _ => saved.restore
   evalTactic (← `(tactic| try dsimp only))
   discard <| loopPoolCarry memory
+  discard <| loopSpanFieldCarry memory (restate := false)
+  -- A carried frame is a hypothesis of the goal the carry left, so terms are built in its context.
+  withMainContext do
   let mut extra : Array Term := #[]
   if let some (frame, frameType) ← loopFrameAt? memory then
     if let some setup ← (argument? frameType 1).bindM loopEntrySetup? then
@@ -700,12 +795,15 @@ partial def loopWalk (tactic : String) (mode : LoopStepping) (explicit : Array T
     callsCallee op || op == ``CIL.Instruction.ret || (unwinding && loopRaisesOut op)
   if mode == .advance && stopped.any advanceStops then
     return
-  -- A rent or return the walk stepped leaves its memory without a frame fact until carried.
+  -- A stepped rent, return or span field assignment leaves its memory without a frame fact.
+  -- The frame is carried to it first.
   if let some memory ← withMainContext do
       let some (source, _) ← loopGoalStates (← getMainTarget) | return none
       let some parts ← loopStateParts? source | return none
       return parts[3]? then
     if ← loopPoolCarry memory then
+      return ← loopWalk tactic mode explicit layouts footprint true raising
+    if ← loopSpanFieldCarry memory then
       return ← loopWalk tactic mode explicit layouts footprint true raising
   if ← loopFrameStore facts.core layouts footprint then
     return ← loopWalk tactic mode explicit layouts footprint true raising

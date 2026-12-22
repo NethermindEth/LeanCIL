@@ -1,0 +1,135 @@
+import Tests.SpanFieldSteps
+import CIL.Safety.LoopScaffold
+
+/-!
+# Struct homes with span fields
+
+A method keeps a `ref struct Holder { ReadOnlySpan<byte> Buffer; int Tag; }` in a local.
+`bind_entry` enters it zeroed, as `InitLocals` leaves it.
+Its `struct0` evidence offsets to `Buffer` and accepts the argument's view there.
+It also grants access to `Tag`.
+With those facts the loop tactics walk a method that assigns the argument to `Buffer`.
+The method loads the field back, and the walk carries the frame across the assignment.
+So the exit keeps the caller's memory.
+A second method keeps int locals around the struct, and its `apart1` evidence separates them.
+Its stores after the assignment take the frame carried across it.
+An unknown `Holder` local enters too, without zeroed bytes.
+-/
+
+namespace Tests.StructHomes
+
+open CIL CIL.Extraction CIL.Safety
+open Tests.SpanFieldSteps (environment buffer)
+
+/-- The span field of `Holder`: a read-only byte span at offset 0. -/
+abbrev bufferField : SpanField := ⟨0, 1, false⟩
+
+/-- `Holder holder = default; holder.Buffer = argument; _ = holder.Buffer;` -/
+@[cil_code] def roundTrip : Method := {
+  code := [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldfld buffer, .pop, .ret],
+  environment, returnsValue := false, locals := [.aggregate (List.replicate 24 0)],
+  localKinds := [.structWithSpans 24 [bufferField]] }
+
+bind_entry roundTripEntry (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) := roundTrip
+  with [.bufferSpan view] from memory allocating wellFormed
+
+/-- The zeroed home holds zero in `Tag`, and `Tag` is writable. -/
+theorem tag_zeroed (memory : Safety.Memory) (view : SpanView) (wellFormed : memory.WellFormed) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      entered.cells home.allocation 16 = ⟨0, true⟩ ∧
+        access entered (home.element 1 16) 4 1 true = .ok () := by
+  intro home entered enter
+  refine ⟨?_, enter.struct0.access (by decide) (by decide)⟩
+  rw [enter.struct0.zeroed rfl 16 (by decide)]
+  rfl
+#print axioms tag_zeroed
+
+/-- The argument's view, assigned to `Buffer` and loaded back, keeps the caller's memory.
+    The field accepts the view once `spanFieldLifetime` shows it outlives the home.
+    The walk carries the frame across the assignment, as `struct0` places the field in the frame.
+-/
+theorem round_trip_returns (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (width : view.width = 1) (readOnly : view.writable = false) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      spanFieldLifetime (structAllocation memory.nextIdentity 24 [bufferField]) entered view =
+        .ok () →
+      LoopTerminates [roundTrip] 0 [.bufferSpan view]
+        (fun final values => values = [] ∧ Confined [] memory final)
+        ⟨0, roundTripEntry.frame memory home, [], entered⟩ := by
+  intro home entered enter lifetime
+  have located := enter.struct0.add (offset := 0) (by decide)
+  simp only [Reference.element_zero] at located
+  have assigned := enter.struct0.assignable (field := bufferField) (by simp) (by decide)
+    (by decide) (by decide) (by decide) width readOnly lifetime
+  simp only [Reference.element_zero] at assigned
+  have stored : storeSpanField entered home view = .ok (spanFieldWrite entered home view) := by
+    simp only [storeSpanField, assigned, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  have reloaded := storeSpanField_load stored
+  have relocated : add (spanFieldWrite entered home view) home 1 (BitVec.ofNat 64 0) =
+      .ok home := (add_congr (before := entered) rfl).trans located
+  have argument := spanFieldLifetime_validate lifetime
+  cil_loop_finish [argument, located, stored, reloaded, relocated, width, readOnly]
+#print axioms round_trip_returns
+
+/-- `int first = 0; Holder holder = default; int last = 0; holder.Buffer = argument; first = 5;
+    last = 7; return first;` -/
+@[cil_code] def counted : Method := {
+  code := [.ldloca 1, .ldarg 0, .stfld buffer, .ldc_i4 5, .stloc 0, .ldc_i4 7, .stloc 2,
+    .ldloc 0, .ret],
+  environment, returnsValue := true,
+  locals := [.i32 0, .aggregate (List.replicate 24 0), .i32 0],
+  localKinds := [.word32, .structWithSpans 24 [bufferField], .word32] }
+
+bind_entry countedEntry (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) := counted
+  with [.bufferSpan view] from memory allocating wellFormed
+
+/-- The struct home lies apart from the int homes before and after it. -/
+example (memory : Safety.Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (first holder last : Reference) (entered : Safety.Memory)
+    (enter : countedEntry.Checked memory view wellFormed first holder last entered) :
+    first.allocation ≠ holder.allocation ∧ last.allocation ≠ holder.allocation :=
+  enter.apart1
+
+/-- The stores after the assignment take the frame the walk carries across it. -/
+theorem counted_returns (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (width : view.width = 1) (readOnly : view.writable = false) :
+    ∀ first holder last entered,
+      countedEntry.Checked memory view wellFormed first holder last entered →
+      spanFieldLifetime (structAllocation memory.nextIdentity 24 [bufferField]) entered view =
+        .ok () →
+      LoopTerminates [counted] 0 [.bufferSpan view]
+        (fun final values => values = [.scalar (.i32 5)] ∧ Confined [] memory final)
+        ⟨0, countedEntry.frame memory first holder last, [], entered⟩ := by
+  intro first holder last entered enter lifetime
+  have located := enter.struct1.add (offset := 0) (by decide)
+  simp only [Reference.element_zero] at located
+  have assigned := enter.struct1.assignable (field := bufferField) (by simp) (by decide)
+    (by decide) (by decide) (by decide) width readOnly lifetime
+  simp only [Reference.element_zero] at assigned
+  have stored : storeSpanField entered holder view =
+      .ok (spanFieldWrite entered holder view) := by
+    simp only [storeSpanField, assigned, Bind.bind, Except.bind, Pure.pure, Except.pure]
+  have argument := spanFieldLifetime_validate lifetime
+  cil_loop_finish [argument, located, stored, width, readOnly]
+#print axioms counted_returns
+
+/-- `Holder holder; return;` with `holder` unknown. -/
+def unknown : Method := {
+  code := [.ret], environment, returnsValue := false, locals := [.unmodeled],
+  localKinds := [.structWithSpans 24 [bufferField]] }
+
+bind_entry unknownEntry (memory : Safety.Memory) (wellFormed : memory.WellFormed) := unknown
+  with [] from memory allocating wellFormed
+
+/-- An unknown home still records the span field's type, so `ldflda` of it succeeds. -/
+theorem unknown_typed (memory : Safety.Memory) (wellFormed : memory.WellFormed) :
+    ∀ home entered, unknownEntry.Checked memory wellFormed home entered →
+      spanFieldTyped entered home 1 false = .ok () := by
+  intro home entered enter
+  simpa using enter.struct0.typed_field (field := bufferField) (by simp) (by decide) (by decide)
+    (by decide) (by decide)
+#print axioms unknown_typed
+
+end Tests.StructHomes

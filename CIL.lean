@@ -126,6 +126,7 @@ import CIL.Safety.SpanFields
 import CIL.Safety.SpanFieldLemmas
 import CIL.Safety.SpanFieldConfinement
 import CIL.Safety.SpanFieldLoads
+import CIL.Safety.StructHomes
 import CIL.Safety.Relocation
 import CIL.Safety.RelocationAddress
 import CIL.Safety.RelocationExecution
