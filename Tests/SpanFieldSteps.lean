@@ -1,4 +1,4 @@
-import CIL.Safety.SpanFieldConfinement
+import CIL.Safety.SpanFieldLoads
 import CIL.Safety.SymbolicExecution
 import Tests.Support
 
@@ -6,9 +6,9 @@ import Tests.Support
 # Span field steps
 
 A `ref struct Holder { ReadOnlySpan<byte> Buffer; int Tag; }` local, over symbolic memory.
-Given the field's address and the result of the checked span-field operation there, the stepping
-tactics take `stfld`, `ldflda` and `ldfld` of `Buffer` by the field's checked shape, and the
-assignment is confined to the field's 16 bytes.
+The stepping tactics take `stfld`, `ldflda` and `ldfld` of `Buffer` by the field's checked shape.
+They read the field's address and the result of the checked span-field operation there.
+The assignment is confined to the field's 16 bytes, and a write to `Tag` keeps the view it loads.
 -/
 
 namespace Tests.SpanFieldSteps
@@ -80,5 +80,16 @@ theorem assignment_confined (memory stored : Safety.Memory) (view : SpanView)
     Confined [(address, spanFieldSize)] memory stored :=
   storeSpanField_confined assigned (List.mem_singleton_self _)
 #print axioms assignment_confined
+
+/-- A write to `Tag` keeps the view `Buffer` loads, typed at its declaration. -/
+theorem buffer_survives_tag (memory written : Safety.Memory) (view : SpanView) (field : Reference)
+    (loaded : loadSpanField memory field = .ok view)
+    (tagged : write memory (field.element 1 16) (numberBytes 7 4) 1 = .ok written) :
+    loadSpanField written field = .ok view ∧
+      spanFieldTyped written field view.width view.writable = .ok () := by
+  have kept := loadSpanField_after_write loaded tagged
+    (Or.inr (Or.inl (by simp [spanFieldSize])))
+  exact ⟨kept, (spanFieldTyped_of_load kept).2⟩
+#print axioms buffer_survives_tag
 
 end Tests.SpanFieldSteps
