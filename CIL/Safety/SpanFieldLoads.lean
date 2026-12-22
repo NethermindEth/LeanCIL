@@ -13,6 +13,7 @@ A field that loads is typed at the loaded view's element width and access.
 An assignment changes only the field's allocation (`storeSpanField_below`).
 A loop frame survives an assignment into frame storage above the caller.
 The field must lie apart from every remembered home, as `LoopFrame.after_spanField` states.
+A frame also survives a call confined to such storage, as `LoopFrame.after_fresh` states.
 -/
 
 namespace CIL.Safety
@@ -246,6 +247,27 @@ theorem storeSpanField_below {memory after : Memory} {field : Reference} {view :
     fun id below offset => congrFun (spanFieldWrite_other (other id below)).2.1 offset⟩
 #print axioms storeSpanField_below
 
+/-- A change confined to the frame's footprint and storage newer than the caller keeps the frame.
+    Such a change is a call that fills a struct home of the frame, as a constructor does.
+    It must leave every remembered home's bytes alone. -/
+theorem LoopFrame.after_fresh {footprint called fresh : List (Reference × Nat)}
+    {caller current after : Memory} {kinds : List CIL.LocalKind} {slots : List LocalSlot}
+    {known : Nat → Option CIL.Value}
+    (context : LoopFrame footprint caller current kinds slots known)
+    (framed : Confined called current after) (formed : after.WellFormed)
+    (covered : ∀ entry ∈ called, ∃ outer ∈ fresh ++ footprint, Within entry outer)
+    (young : ∀ entry ∈ fresh, caller.nextIdentity ≤ entry.1.allocation)
+    (apart : ∀ index value kind home, known index = some value →
+      slots[index]? = some (.bytes kind home) →
+      ∀ entry ∈ called, Apart home (localWidth kind) entry) :
+    LoopFrame footprint caller after kinds slots known :=
+  ⟨((context.confined.widen (large := fresh ++ footprint)
+      (fun _ member => List.mem_append_right _ member)).trans
+      (framed.widen_within covered)).forget_fresh young,
+    formed, context.homes.after_confined framed context.wellFormed,
+    context.snapshots.after_confined framed context.wellFormed apart⟩
+#print axioms LoopFrame.after_fresh
+
 /-- A span field assignment in frame storage above the caller keeps the loop frame.
     The field must lie apart from every remembered home. -/
 theorem LoopFrame.after_spanField {footprint : List (Reference × Nat)}
@@ -275,6 +297,5 @@ theorem LoopFrame.after_spanField {footprint : List (Reference × Nat)}
         rw [List.mem_singleton.mp member]
         exact Or.inl (apart index value kind home specified slot)⟩
 #print axioms LoopFrame.after_spanField
-
 
 end CIL.Safety

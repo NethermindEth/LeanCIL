@@ -13,6 +13,7 @@ The method loads the field back, and the walk carries the frame across the assig
 So the exit keeps the caller's memory.
 A second method keeps int locals around the struct, and its `apart1` evidence separates them.
 Its stores after the assignment take the frame carried across it.
+A call confined to its struct home keeps its frame too.
 An unknown `Holder` local enters too, without zeroed bytes.
 -/
 
@@ -114,6 +115,27 @@ theorem counted_returns (memory : Safety.Memory) (view : SpanView)
   have argument := spanFieldLifetime_validate lifetime
   cil_loop_finish [argument, located, stored, width, readOnly]
 #print axioms counted_returns
+
+/-- A call confined to the struct home keeps the frame, since `apart1` separates the int homes. -/
+example (memory : Safety.Memory) (view : SpanView) (wellFormed : memory.WellFormed)
+    (first holder last : Reference) (entered after : Safety.Memory)
+    (enter : countedEntry.Checked memory view wellFormed first holder last entered)
+    (called : Confined [(holder, 24)] entered after) (formed : after.WellFormed) :
+    LoopFrame [] memory after [.word32, .structWithSpans 24 [bufferField], .word32]
+      [.bytes .word32 first, .structWithSpans 24 [bufferField] holder, .bytes .word32 last]
+      (knownLocals [some (.i32 0), none, some (.i32 0)]) := by
+  refine (enter.frame []).after_fresh called formed (fresh := [(holder, 24)])
+    (fun entry member => ⟨entry, by simp_all, rfl, Nat.le_refl _, Nat.le_refl _⟩)
+    (fun entry member => by
+      rw [List.mem_singleton.mp member]
+      exact enter.struct1.fresh) ?_
+  intro index _ _ home _ slot entry member
+  rw [List.mem_singleton.mp member]
+  have listed := List.mem_of_getElem? slot
+  simp at listed
+  rcases listed with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · exact Or.inl enter.apart1.1
+  · exact Or.inl enter.apart1.2
 
 /-- `Holder holder; return;` with `holder` unknown. -/
 def unknown : Method := {
