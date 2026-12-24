@@ -558,7 +558,7 @@ def loopPoolEffect? (memory after type : Expr) : MetaM (Option Bool) := do
     storage, and `rentalAbove`, that the frame's homes lie below it. A source memory without a
     frame fact is carried to first. Returns whether a frame was carried; fails naming the side
     conditions when a return's are not in the context. -/
-partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
+def loopPoolCarry (memory : Expr) (carrySource : Expr → TacticM Bool) : TacticM Bool := do
   let candidates ← withMainContext do
     let mut found : Array (Expr × Expr × Bool) := #[]
     for declaration in ← getLCtx do
@@ -573,8 +573,7 @@ partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
   -- The context is searched first, since a walk without pool operations asks at every stop.
   if candidates.isEmpty || (← loopFrameAt? memory).isSome then return false
   for (fact, source, rent) in candidates do
-    -- An earlier rent or return may leave the source without a frame fact as well.
-    discard <| loopPoolCarry source
+    discard <| carrySource source
     let some (proof, _) ← loopFrameClosed? source | continue
     let frame ← withMainContext do Term.exprToSyntax proof
     let fact ← withMainContext do Term.exprToSyntax fact
@@ -648,7 +647,8 @@ def loopSeparations : TacticM (Array Expr) := withMainContext do
     An `≠` in scope, such as an entry's `apartN`, separates it from a home.
     A source memory without a frame fact is carried to first.
     Returns whether a frame was carried, and fails naming the side conditions it cannot meet. -/
-partial def loopSpanFieldCarry (memory : Expr) (restate : Bool := true) : TacticM Bool := do
+def loopSpanFieldCarry (memory : Expr) (restate : Bool)
+    (carrySource : Expr → TacticM Bool) : TacticM Bool := do
   let candidates ← withMainContext do
     let mut found : Array (Expr × Expr × Expr) := #[]
     for declaration in ← getLCtx do
@@ -661,8 +661,7 @@ partial def loopSpanFieldCarry (memory : Expr) (restate : Bool := true) : Tactic
     return found
   if candidates.isEmpty || (← loopFrameAt? memory).isSome then return false
   for (fact, source, field) in candidates do
-    discard <| loopPoolCarry source
-    discard <| loopSpanFieldCarry source restate
+    discard <| carrySource source
     let some (proof, type) ← loopFrameClosed? source | continue
     let some caller := argument? type 1 | continue
     let (frame, factTerm, callerTerm, fieldTerm) ← withMainContext do
@@ -699,6 +698,14 @@ partial def loopSpanFieldCarry (memory : Expr) (restate : Bool := true) : Tactic
     return true
   return false
 
+/-- Follow any interleaving of pool operations and span field stores back to a known frame. -/
+partial def loopCarryFrame (memory : Expr) (restate : Bool := true)
+    (path : List Expr := []) : TacticM Bool := do
+  if path.contains memory then return false
+  let carrySource := fun source => loopCarryFrame source restate (memory :: path)
+  if ← loopPoolCarry memory carrySource then return true
+  loopSpanFieldCarry memory restate carrySource
+
 /-- Close the postcondition of a method exit at `memory` through the frame `exited`, a goal about
     `leaveFrame exited memory`, with `reading`, the facts the exit reads. A postcondition those
     facts prove is closed. Otherwise, with a frame fact at `memory` and the entry's `setup`, name
@@ -718,8 +725,9 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
     return
   catch _ => saved.restore
   evalTactic (← `(tactic| try dsimp only))
-  discard <| loopPoolCarry memory
-  discard <| loopSpanFieldCarry memory (restate := false)
+  -- The caller may own the rental or struct. Keep the exit goals available in that case.
+  try discard <| loopCarryFrame memory (restate := false)
+  catch _ => pure ()
   -- A carried frame is a hypothesis of the goal the carry left, so terms are built in its context.
   withMainContext do
   let mut extra : Array Term := #[]
@@ -786,25 +794,23 @@ partial def loopWalk (tactic : String) (mode : LoopStepping) (explicit : Array T
   -- A goal the walk hands back is not a loop path, or shows its pc as a literal.
   let some _ := position | return
   loopLiteralGoal
-  if let .resume target := mode then
-    if position == some target then return
   let unwinding ← withMainContext do return loopUnwinding (← getMainTarget)
-  -- A call or return an advance stops at is left for the next tactic, and so is a raise out of
-  -- an unwinding path.
   let advanceStops : Lean.Name → Bool := fun op =>
     callsCallee op || op == ``CIL.Instruction.ret || (unwinding && loopRaisesOut op)
-  if mode == .advance && stopped.any advanceStops then
-    return
-  -- A stepped rent, return or span field assignment leaves its memory without a frame fact.
-  -- The frame is carried to it first.
+  let ended := match mode with
+    | .resume target => position == some target
+    | .advance => stopped.any advanceStops
+    | _ => false
+  -- The next tactic needs the frame even when the last step reached the stop.
   if let some memory ← withMainContext do
       let some (source, _) ← loopGoalStates (← getMainTarget) | return none
       let some parts ← loopStateParts? source | return none
       return parts[3]? then
-    if ← loopPoolCarry memory then
+    let carried ← try loopCarryFrame memory
+      catch error => if ended then pure false else throw error
+    if carried && !ended then
       return ← loopWalk tactic mode explicit layouts footprint true raising
-    if ← loopSpanFieldCarry memory then
-      return ← loopWalk tactic mode explicit layouts footprint true raising
+  if ended then return
   if ← loopFrameStore facts.core layouts footprint then
     return ← loopWalk tactic mode explicit layouts footprint true raising
   -- A raising walk hands back the instruction it cannot step, which may fault.
@@ -1192,12 +1198,14 @@ def loopExitParts? (target : Expr) : MetaM (Option (Expr × Expr)) := do
   let #[exited, memory] := leaving.getAppArgs | return none
   return some (exited, memory)
 
-/-- Close an unwinding exit's goal, the predicate of the memory left once the frame unwinds,
-    through `loopCloseExit` with `reading`. -/
-def loopUnwoundExit (tactic : String) (reading : Array Term) : TacticM Unit := do
+/-- An unwinding postcondition may ignore the memory left by the frame. -/
+def loopUnwoundExit (reading : Array Term) : TacticM Unit := do
   evalTactic (← `(tactic| try dsimp only))
+  if (← getGoals).isEmpty then return
   let some (exited, memory) ← withMainContext do loopExitParts? (← getMainTarget)
-    | throwError "{tactic}: the exit's goal names no frame exit"
+    | loopCloseConjuncts (evalTactic (← `(tactic| first
+        | with_reducible assumption
+        | (simp [$[$reading:term],*]; done))))
   loopCloseExit memory exited reading
 
 /-- Walk a `LoopUnwinds` goal as `cil_loop_unwind` does. An instruction the walk cannot step is
@@ -1255,7 +1263,7 @@ partial def loopUnwind (explicit : Array Term) (layouts : Array Expr) : TacticM 
   loopApplyRule apply m!"{← stuck}\nTaken as a raise, it does not raise an exception the goal \
     names:"
   match route with
-  | none => loopUnwoundExit "cil_loop_unwind" (explicit ++ prepared)
+  | none => loopUnwoundExit (explicit ++ prepared)
   | some _ =>
     loopEnteredFrame
     loopUnwind explicit layouts
@@ -1310,10 +1318,6 @@ elab_rules : tactic
       | throwError "cil_loop_raise: expected a `LoopUnwinds` goal"
     let some #[pc, _, _, memory] ← withMainContext do loopStateParts? source
       | throwError "cil_loop_raise: the source state does not reduce to a literal state"
-    -- A finally handler raises the callee's exception again, so it is the goal's.
-    let exception ← withMainContext do
-      let target := (← instantiateMVars (← getMainTarget)).consumeMData
-      Term.exprToSyntax (← argumentAt "cil_loop_raise" target 3)
     let saved ← saveState
     let fetched ← try loopFetch facts catch error =>
       saved.restore
@@ -1338,6 +1342,17 @@ elab_rules : tactic
           $instruction $stepping (by rfl) ?precondition ?raises $formed ?_ (by rfl))
       | some (_, _, entered) => do
         let entered ← withMainContext do Term.exprToSyntax entered
+        -- A throw in the handler can replace the exception that entered it.
+        let exception ← withMainContext do
+          let contract ← Term.exprToSyntax contract
+          let memory ← Term.exprToSyntax memory
+          let raises ← Term.elabTerm (← `(($contract).raises $input $memory)) none
+          let value ← withDefault <| whnf (← instantiateMVars raises)
+          match_expr value with
+          | Option.some _ payload => Term.exprToSyntax payload
+          | _ =>
+            let target := (← instantiateMVars (← getMainTarget)).consumeMData
+            Term.exprToSyntax (← argumentAt "cil_loop_raise" target 3)
         `(tactic| refine CIL.Safety.loop_unwinds_call_finally (raisedException := $exception)
           $holds $input $lookup $instruction $stepping (by rfl) ?precondition ?raises $formed
           $entered ?_)
@@ -1374,7 +1389,7 @@ elab_rules : tactic
       loopFrameAcross "cil_loop_raise" memory frame confined unwoundFormed unfold explicit
         `unwoundFrame
     match route with
-    | none => loopUnwoundExit "cil_loop_raise" (explicit ++ prepared)
+    | none => loopUnwoundExit (explicit ++ prepared)
     | some _ => loopEnteredFrame
     let remaining ← getGoals
     let mut open_ := #[]

@@ -310,6 +310,8 @@ A pool `Return` revokes write authority over the rental, so `after_confined` doe
 The loop walks take both from the operations' equations in the context: after a rent they name `rentedFrame`, the rental's `rentalValid`, `rentalElement` and reference `rentalAt`, and `rentalFresh` and `rentalAbove`, which the return reads, and after the return they name `returnedFrame`.
 A `storeSpanField` equation in the context carries the frame across a span field assignment (`LoopFrame.after_spanField`) when a struct home in scope, such as an entry's `structN`, places the field above the caller's storage.
 Each byte home the frame remembers must lie apart from the field, which an `≠` between their allocations in scope shows, such as an entry's `apartN`; the walk names `fieldAbove`, `fieldFrame` and `fieldBelow`.
+The walk carries the frame across interleaved pool operations and span field assignments, including at a linked call, return or loop head.
+When the caller owns the rental or struct and the frame cannot be carried, the walk may still stop there and `cil_loop_finish` leaves unproved postconditions as goals.
 
 Import `CIL.Safety.LocalCalls` for helpers that write private numeric homes, including vectors
 and writable but uninitialized locals. `LoopFrame.after_local_write` takes a helper confined

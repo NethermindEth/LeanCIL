@@ -1,4 +1,5 @@
 import Tests.SpanFieldSteps
+import Tests.PoolFrames
 import CIL.Safety.LoopScaffold
 
 /-!
@@ -72,6 +73,36 @@ theorem round_trip_returns (memory : Safety.Memory) (view : SpanView)
   have argument := spanFieldLifetime_validate lifetime
   cil_loop_finish [argument, located, stored, reloaded, relocated, width, readOnly]
 #print axioms round_trip_returns
+
+/-- A rent may use the memory left by a span assignment before a walk asks for either frame. -/
+theorem field_then_pool (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (receiver : ManagedReference) (rental : ArrayView)
+    (stored rented returned : Safety.Memory) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      storeSpanField entered home view = .ok stored →
+      rentArray stored .unsigned8 receiver 16 = .ok (rental, rented) →
+      returnArray rented .unsigned8 receiver rental (0#8 != 0) = .ok returned →
+      LoopTerminates [Tests.PoolFrames.releaseOnly] 0 [] (fun final _ => Confined [] memory final)
+        ⟨0, roundTripEntry.frame memory home, [.array rental, .object receiver], rented⟩ := by
+  intro home entered enter assigned rent release
+  cil_loop_advance
+  have kept := returnedFrame.wellFormed
+  cil_loop_finish
+#print axioms field_then_pool
+
+/-- An assignment through the caller's struct leaves the exit predicate for its own proof. -/
+theorem caller_field_exit (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (field : Reference) (stored : Safety.Memory)
+    (after : Safety.Memory → Prop) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      storeSpanField entered field view = .ok stored →
+      (∀ final, final = leaveFrame (roundTripEntry.frame memory home) stored → after final) →
+      LoopTerminates [roundTrip] 0 [.bufferSpan view] (fun final _ => after final)
+        ⟨6, roundTripEntry.frame memory home, [], stored⟩ := by
+  intro home entered enter assigned post
+  cil_loop_finish
+  case postcondition => exact post _ rfl
+#print axioms caller_field_exit
 
 /-- `int first = 0; Holder holder = default; int last = 0; holder.Buffer = argument; first = 5;
     last = 7; return first;` -/

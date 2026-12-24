@@ -694,7 +694,7 @@ tactic only continues, such as the loop path after `cil_loop_advance` or the con
 | `invariant`, `invariant.part<n>` | the loop head's invariant at the reached state, or its `n`th part | `cil_loop_recurse`, `cil_loop_continue` |
 | `measure` | the measure's decrease at a back edge | `cil_loop_recurse`, `cil_loop_continue` |
 | `precondition.<callee>` | the callee contract's precondition | `cil_loop_call`, `cil_loop_raise`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_contract_call`, `cil_formed_call`, `cil_certified_call`, `cil_contract_certified_call`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise`, `cil_contract_steps`, `cil_contract_construct` |
-| `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
+| `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_loop_raise`, `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
 | `issued` | the current frame's activation is at most the caller memory's `nextIdentity` (when not discharged from context) | `cil_contract_construct` |
 | `staticWorld` | the caller memory's static world | `cil_contract_certified_call` |
 | `raises` | the callee's `raises` equation | `cil_loop_raise`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise` |
@@ -788,6 +788,9 @@ Catch handlers are outside these rules.
 `UnwindContract` extends `OutcomeContract` with `unwound input initial final`, what a callee guarantees of the memory it unwinds to when it raises.
 `UnwindContract.Holds` requires, for every permitted input, either the normal return of the outcome contract or `RaisesLeaving` of its `raises` exception with the footprint and `unwound` clause at the unwound memory.
 `UnwindContract.Holds.outcomes` gives the `OutcomeContract.HoldsCLR` the outcome tactics take.
+The exit predicate may ignore the unwound memory.
+When the callee's `raises` reduces to `some exception`, `cil_loop_raise` enters a finally handler with that exception, even if the handler throws a different one.
+Otherwise the tactic uses the exception named by the goal and leaves the `raises` equation to prove.
 
 | Step | Use |
 | --- | --- |

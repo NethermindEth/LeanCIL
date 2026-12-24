@@ -88,6 +88,44 @@ theorem pooled_local_returns (memory : Safety.Memory) (wellFormed : memory.WellF
   cil_loop_finish
 #print axioms pooled_local_returns
 
+/-- A pool return followed immediately by the method return. -/
+@[cil_code] def releaseOnly : CIL.Method := {
+  code := [.ldc_i4 0, .callvirt (method .release), .ret]
+  locals := [], returnsValue := false }
+
+cil_instruction_equations releaseOnly
+cil_runtime_models releaseOnly
+
+bind_entry releaseEntry (memory : Safety.Memory) (wellFormed : memory.WellFormed) := releaseOnly
+  with [] from memory allocating wellFormed
+
+/-- A walk stopping at the return hands the next tactic the frame after the release. -/
+theorem release_stop (memory : Safety.Memory) (wellFormed : memory.WellFormed)
+    (receiver : ManagedReference) (view : ArrayView) (rented returned : Safety.Memory) :
+    ∀ entered, releaseEntry.Checked memory wellFormed entered →
+      rentArray entered .unsigned8 receiver 16 = .ok (view, rented) →
+      returnArray rented .unsigned8 receiver view (0#8 != 0) = .ok returned →
+      LoopTerminates [releaseOnly] 0 [] (fun final _ => Confined [] memory final)
+        ⟨0, releaseEntry.frame memory, [.array view, .object receiver], rented⟩ := by
+  intro entered enter rent release
+  cil_loop_advance
+  have kept := returnedFrame.wellFormed
+  cil_loop_finish
+#print axioms release_stop
+
+/-- A caller-owned rental has no freshness evidence in this frame. -/
+theorem release_caller (memory : Safety.Memory) (wellFormed : memory.WellFormed)
+    (receiver : ManagedReference) (view : ArrayView) (returned : Safety.Memory)
+    (after : Safety.Memory → Prop) :
+    ∀ entered, releaseEntry.Checked memory wellFormed entered →
+      returnArray entered .unsigned8 receiver view (0#8 != 0) = .ok returned →
+      after (leaveFrame (releaseEntry.frame memory) returned) →
+      LoopTerminates [releaseOnly] 0 [] (fun final _ => after final)
+        ⟨0, releaseEntry.frame memory, [.array view, .object receiver], entered⟩ := by
+  intro entered enter release post
+  cil_loop_finish
+#print axioms release_caller
+
 /-- Returning the rental leaves the obligations as they were before the rent. -/
 theorem pooled_balanced (current rented returned : Safety.Memory) (receiver : ManagedReference)
     (view : ArrayView) (formed : current.WellFormed)
