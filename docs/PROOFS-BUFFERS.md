@@ -308,6 +308,8 @@ A pool `Return` revokes write authority over the rental, so `after_confined` doe
 `LoopFrame.after_below` keeps the frame across any change that keeps memory below a watermark above the caller's storage and the frame's homes (`HomesBelow`), and [PoolFrames](../CIL/Safety/PoolFrames.lean) applies it to the pool calls.
 `LoopFrame.after_rent` carries the frame across a `rentArray`, and `LoopFrame.after_return` across the `returnArray` of a rental above the caller's storage and the frame's homes, as `LoopFrame.homes_below` shows them at the rent.
 The loop walks take both from the operations' equations in the context: after a rent they name `rentedFrame`, the rental's `rentalValid`, `rentalElement` and reference `rentalAt`, and `rentalFresh` and `rentalAbove`, which the return reads, and after the return they name `returnedFrame`.
+The walk carries the frame even when the operation immediately precedes a linked call, return or loop head.
+When the caller owns the rental and the frame cannot be carried, the walk may still stop there and `cil_loop_finish` leaves unproved postconditions as goals.
 
 Import `CIL.Safety.LocalCalls` for helpers that write private numeric homes, including vectors
 and writable but uninitialized locals. `LoopFrame.after_local_write` takes a helper confined

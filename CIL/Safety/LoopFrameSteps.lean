@@ -626,7 +626,9 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
     return
   catch _ => saved.restore
   evalTactic (← `(tactic| try dsimp only))
-  discard <| loopPoolCarry memory
+  -- Returning the caller's rental may leave no frame to carry. Keep the exit goals available.
+  try discard <| loopPoolCarry memory
+  catch _ => pure ()
   let mut extra : Array Term := #[]
   if let some (frame, frameType) ← loopFrameAt? memory then
     if let some setup ← (argument? frameType 1).bindM loopEntrySetup? then
@@ -691,22 +693,23 @@ partial def loopWalk (tactic : String) (mode : LoopStepping) (explicit : Array T
   -- A goal the walk hands back is not a loop path, or shows its pc as a literal.
   let some _ := position | return
   loopLiteralGoal
-  if let .resume target := mode then
-    if position == some target then return
   let unwinding ← withMainContext do return loopUnwinding (← getMainTarget)
-  -- A call or return an advance stops at is left for the next tactic, and so is a raise out of
-  -- an unwinding path.
   let advanceStops : Lean.Name → Bool := fun op =>
     callsCallee op || op == ``CIL.Instruction.ret || (unwinding && loopRaisesOut op)
-  if mode == .advance && stopped.any advanceStops then
-    return
-  -- A rent or return the walk stepped leaves its memory without a frame fact until carried.
+  let ended := match mode with
+    | .resume target => position == some target
+    | .advance => stopped.any advanceStops
+    | _ => false
+  -- The next tactic needs the frame even when the last step reached the stop.
   if let some memory ← withMainContext do
       let some (source, _) ← loopGoalStates (← getMainTarget) | return none
       let some parts ← loopStateParts? source | return none
       return parts[3]? then
-    if ← loopPoolCarry memory then
+    let carried ← try loopPoolCarry memory
+      catch error => if ended then pure false else throw error
+    if carried && !ended then
       return ← loopWalk tactic mode explicit layouts footprint true raising
+  if ended then return
   if ← loopFrameStore facts.core layouts footprint then
     return ← loopWalk tactic mode explicit layouts footprint true raising
   -- A raising walk hands back the instruction it cannot step, which may fault.
