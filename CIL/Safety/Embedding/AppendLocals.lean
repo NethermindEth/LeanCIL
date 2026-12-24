@@ -1723,7 +1723,7 @@ theorem step_appendLocals (body : Method) (op : Instruction) (pc : Nat) (args : 
     case endfinally => exact step_appendLocals_endfinally
     case newobj constructor =>
       exact step_appendLocals_newobj constructor
-    case cpblk | initblk | ldftn | ldstr =>
+    case cpblk | initblk | ldftn | ldstr | newString =>
       intro body pc args frame extra stack memory outcome stepped kept
       subst stepped
       refine PaddedAgrees.kept ?_ kept

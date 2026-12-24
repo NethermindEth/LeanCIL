@@ -7,8 +7,6 @@ import CIL.Safety.HeapObjects
 namespace CIL.Safety.LiteralImage
 open CIL.Extraction CIL.Safety
 
-private def stringType : RuntimeType := ⟨.object coreLibraryScope "System.String", []⟩
-
 /-- Model slots store the UTF-16 length and payload of a loader-owned string. -/
 def bytesOfString (text : String) : List (BitVec 8) :=
   let units := CIL.utf16Units text
@@ -17,7 +15,7 @@ def bytesOfString (text : String) : List (BitVec 8) :=
 
 /-- A loader-owned string allocation aligned for object access. -/
 def storage (bytes : List (BitVec 8)) : Allocation :=
-  ⟨.object stringType, ⟨bytes.length, objectAlignment, []⟩, true, []⟩
+  ⟨.object stringObjectType, ⟨bytes.length, objectAlignment, []⟩, true, []⟩
 
 /-- The modeled length field, padding and null terminator take ten bytes in addition to
     the two bytes for each UTF-16 code unit. -/

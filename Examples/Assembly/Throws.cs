@@ -33,6 +33,9 @@ public static class Throws
     public static uint NamedArgument(uint value) => value == 0 ? value :
         throw new ArgumentException("invalid value", nameof(value));
 
+    public static void ThrowCharacter(char character) =>
+        throw new ArgumentException($"Unexpected character '{character}'");
+
     public static uint ArgumentInner(uint value) => value == 0 ? value :
         throw new ArgumentException("invalid value", nameof(value), null);
 
