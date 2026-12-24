@@ -107,11 +107,13 @@ private def construction (method : MethodRef) : RawInstruction :=
     A load of any other static field and any other constructor intern nothing. -/
 theorem empty_sites :
     let empty := staticLoad emptyStringField
+    let fill := construction stringFillMethod
     emptyStringLoad empty ∧ yieldsEmptyString empty ∧
       !emptyStringLoad { empty with opcode := 127 } ∧
       !emptyStringLoad (staticLoad littleEndianField) ∧
       !yieldsEmptyString (staticLoad littleEndianField) ∧
-      yieldsEmptyString (construction stringFillMethod) ∧
+      yieldsEmptyString fill ∧
+      !yieldsEmptyString { fill with opcode := 40 } ∧
       !yieldsEmptyString (construction
         { stringFillMethod with owner := .object runtimeScope "System.Object" }) := by
   decide +kernel
