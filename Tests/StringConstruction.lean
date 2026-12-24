@@ -96,6 +96,13 @@ private def staticLoad (field : FieldRef) : RawInstruction :=
   let operand := RawOperand.field field.owner field.index field.type field.name true
   { offset := 0, opcode := 126, operand }
 
+/-- A constructed object carries the declared instance signature of its constructor. -/
+private def construction (method : MethodRef) : RawInstruction :=
+  let site : CallSite :=
+    { method, declared := method.signature 0x20, target := .external "", typeArguments := [],
+      parameterCount := method.parameters.length, returnsValue := false }
+  { offset := 0, opcode := 115, operand := .call site }
+
 /-- A load of `String.Empty` and a filling constructor intern the empty literal.
     A load of any other static field and any other constructor intern nothing. -/
 theorem empty_sites :
@@ -103,7 +110,10 @@ theorem empty_sites :
     emptyStringLoad empty ∧ yieldsEmptyString empty ∧
       !emptyStringLoad { empty with opcode := 127 } ∧
       !emptyStringLoad (staticLoad littleEndianField) ∧
-      !yieldsEmptyString (staticLoad littleEndianField) := by
+      !yieldsEmptyString (staticLoad littleEndianField) ∧
+      yieldsEmptyString (construction stringFillMethod) ∧
+      !yieldsEmptyString (construction
+        { stringFillMethod with owner := .object runtimeScope "System.Object" }) := by
   decide +kernel
 
 #print axioms empty_sites
