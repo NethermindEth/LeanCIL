@@ -92,6 +92,7 @@ void CheckInterpolation()
     foreach (var (mutation, marker) in new[]
     {
         ("literal-length", "Unsupported use of an interpolated string handler"),
+        ("wrong-handler-local", "Rejected external call"),
         ("boolean-hole", "Unsupported use of an interpolated string handler"),
         ("other-exception", "Unsupported exception constructor")
     })
@@ -110,6 +111,12 @@ void CheckInterpolation()
                     site.Operand is MethodReference { Name: ".ctor" });
                 var oversized = Instruction.Create(OpCodes.Ldc_I4, int.MaxValue);
                 body.GetILProcessor().Replace(handler.Previous.Previous, oversized);
+            }
+            else if (mutation == "wrong-handler-local")
+            {
+                var receiver = (VariableDefinition)sites.First(site =>
+                    site.OpCode.Code is Code.Ldloca or Code.Ldloca_S).Operand;
+                receiver.VariableType = module.TypeSystem.Int32;
             }
             else if (mutation == "boolean-hole")
             {
