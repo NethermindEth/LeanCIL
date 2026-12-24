@@ -217,7 +217,8 @@ def loopFetch (facts : Array Term) : TacticM LoopFetched := withMainContext do
   let valueField ← resolvedField
   let .mvar step := stepPremise
     | throwError "loopFetch: expected a step premise, but found{indentExpr stepPremise}"
-  let unlinkedCall ← if (← whnfR op).isAppOf ``CIL.Instruction.call then do
+  let operation := (← whnfR op).getAppFn.constName?.getD Name.anonymous
+  let unlinkedCall ← if callsCallee operation then do
       let some (_, action, _) := (← instantiateMVars (← step.getType)).eq? | pure false
       let some #[body, _, pc, _, _, _, _] := argumentsOf? action ``CIL.Safety.step 7 | pure false
       unlinkedPc body pc
