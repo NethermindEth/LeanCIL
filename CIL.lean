@@ -70,6 +70,8 @@ import CIL.Safety.Equations
 import CIL.Safety.Execution
 import CIL.Safety.ExecutionTrace
 import CIL.Safety.HandlerSteps
+import CIL.Safety.FinallySteps
+import CIL.Safety.Unwinding
 import CIL.Safety.ExecutionAllocations
 import CIL.Safety.ExecutionFrameOwnership
 import CIL.Safety.ExecutionInvariants
@@ -122,6 +124,9 @@ import CIL.Safety.ProfileContract
 import CIL.Safety.ProfileEquivalence
 import CIL.Safety.SpanFields
 import CIL.Safety.SpanFieldLemmas
+import CIL.Safety.SpanFieldConfinement
+import CIL.Safety.SpanFieldLoads
+import CIL.Safety.StructHomes
 import CIL.Safety.Relocation
 import CIL.Safety.RelocationAddress
 import CIL.Safety.RelocationExecution
@@ -171,6 +176,7 @@ import CIL.Safety.LoopObligations
 import CIL.Safety.SpanWrites
 import CIL.Safety.ArrayContents
 import CIL.Safety.ArrayPoolContracts
+import CIL.Safety.PoolFrames
 import CIL.Types
 import CIL.VectorMemory
 import CIL.VectorMemoryLemmas
