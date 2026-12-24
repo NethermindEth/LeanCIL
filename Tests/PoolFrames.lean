@@ -87,11 +87,12 @@ theorem release_caller (memory : Safety.Memory) (wellFormed : memory.WellFormed)
     (after : Safety.Memory → Prop) :
     ∀ entered, releaseEntry.Checked memory wellFormed entered →
       returnArray entered .unsigned8 receiver view (0#8 != 0) = .ok returned →
-      after (leaveFrame (releaseEntry.frame memory) returned) →
+      (∀ final, final = leaveFrame (releaseEntry.frame memory) returned → after final) →
       LoopTerminates [releaseOnly] 0 [] (fun final _ => after final)
         ⟨0, releaseEntry.frame memory, [.array view, .object receiver], entered⟩ := by
   intro entered enter release post
   cil_loop_finish
+  case postcondition => exact post _ rfl
 #print axioms release_caller
 
 /-- Returning the rental leaves the obligations as they were before the rent. -/

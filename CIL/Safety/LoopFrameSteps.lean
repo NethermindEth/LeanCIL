@@ -557,7 +557,8 @@ def loopPoolEffect? (memory after type : Expr) : MetaM (Option Bool) := do
     storage, and `rentalAbove`, that the frame's homes lie below it. A source memory without a
     frame fact is carried to first. Returns whether a frame was carried; fails naming the side
     conditions when a return's are not in the context. -/
-partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
+partial def loopPoolCarry (memory : Expr) (path : List Expr := []) : TacticM Bool := do
+  if path.contains memory then return false
   let candidates ← withMainContext do
     let mut found : Array (Expr × Expr × Bool) := #[]
     for declaration in ← getLCtx do
@@ -573,7 +574,7 @@ partial def loopPoolCarry (memory : Expr) : TacticM Bool := do
   if candidates.isEmpty || (← loopFrameAt? memory).isSome then return false
   for (fact, source, rent) in candidates do
     -- An earlier rent or return may leave the source without a frame fact as well.
-    discard <| loopPoolCarry source
+    discard <| loopPoolCarry source (memory :: path)
     let some (proof, _) ← loopFrameClosed? source | continue
     let frame ← withMainContext do Term.exprToSyntax proof
     let fact ← withMainContext do Term.exprToSyntax fact
@@ -629,6 +630,8 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
   -- Returning the caller's rental may leave no frame to carry. Keep the exit goals available.
   try discard <| loopPoolCarry memory
   catch _ => pure ()
+  -- The carried frame is in the new goal's context.
+  withMainContext do
   let mut extra : Array Term := #[]
   if let some (frame, frameType) ← loopFrameAt? memory then
     if let some setup ← (argument? frameType 1).bindM loopEntrySetup? then
