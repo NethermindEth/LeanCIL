@@ -26,8 +26,8 @@ internal static class Interpolations
         """.ReplaceLineEndings("\n"));
 
     static int? AddressedLocal(Instruction instruction) =>
-        instruction.OpCode.Code is Code.Ldloca or Code.Ldloca_S
-            ? ((VariableDefinition)instruction.Operand).Index : null;
+        instruction is { OpCode.Code: Code.Ldloca or Code.Ldloca_S, Operand: VariableDefinition local } &&
+            IsHandler(local.VariableType) ? local.Index : null;
 
     static int? Int32Constant(Instruction instruction) => instruction.OpCode.Code switch
     {

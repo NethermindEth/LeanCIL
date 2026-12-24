@@ -81,6 +81,11 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
       if (namedLocal emitted).bind locals.get? == some interpolationHandler then return ← none
     if live && current.opcode == 40 then
       if let .call site := current.operand then
+        -- The fold erases writes through the address pushed before the two constructor counts.
+        if site.name == ".ctor" && site.declaringType == interpolationHandler then
+          unless (recent[2]?).bind (addressedType parameter locals.get?) ==
+              some interpolationHandler do
+            return ← none
         if site.name == ".ctor" && spanLocal site.declaringType then
           unless spanConstructorWindow parameter locals.get? targets.contains pc recent site do
             return ← none

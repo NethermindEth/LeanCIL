@@ -1163,4 +1163,16 @@ theorem handler_local_refused :
   exact ⟨rfl, rfl, rfl⟩
 #print axioms handler_local_refused
 
+/-- Folding the handler's writes requires an actual handler local at the addressed index. -/
+theorem handler_receiver_type :
+    let code := interpolated (.integer 2) (.integer 1)
+    let source := method 8 false [interpolationHandler] code
+    let live := List.replicate code.length true
+    let emitted := frame (List.replicate code.length .nop)
+    objectSites source live emitted = some [] ∧
+      objectSites { source with locals := [.primitive .int32] } live emitted = none ∧
+      objectSites { source with locals := [] } live emitted = none := by
+  exact ⟨rfl, rfl, rfl⟩
+#print axioms handler_receiver_type
+
 end Tests.DecodedMethod
