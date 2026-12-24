@@ -62,9 +62,7 @@ if (report.GetProperty("initializedTypes")[0].GetString() != type)
     throw new InvalidOperationException("Verification report omitted initialization precondition.");
 Console.WriteLine("PASS initialization opt-in, helper boundaries, readonly static reads, artifact identity and proof reporting");
 
-// A static constructor that only stores fresh instances of field-less classes into its own readonly fields needs no
-// assumption.
-// Each mutation gives the constructor or a created class an observable effect, which brings the assumption back.
+// Each mutation invalidates a condition for skipping the initialization assumption.
 const string singletons = "FreshSingletons::Twice(ulong)";
 Run(Command(singletons));
 Run([.. cli, "check", output]);
@@ -129,3 +127,69 @@ foreach (var mutation in new[] { "foreignField", "mutableField", "extraInstructi
     Console.WriteLine("PASS observable static constructor needs an assumption: " + mutation);
 }
 Console.WriteLine("PASS unobservable static constructors need no initialization assumption");
+
+CheckGenericInitializer(nested: false);
+CheckGenericInitializer(nested: true);
+CheckUnpinnedInitializer();
+
+void CheckGenericInitializer(bool nested)
+{
+    var directory = Path.Combine(output, nested ? "Nested" : "Self");
+    Directory.CreateDirectory(directory);
+    var dll = Path.Combine(directory, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var owner = module.GetType("Examples.SingletonTag`1");
+        owner.IsBeforeFieldInit = false;
+        var original = module.GetType("Examples.FreshSingletons");
+        var twice = original.Methods.Single(method => method.Name == "Twice");
+        original.Methods.Remove(twice);
+        owner.Methods.Add(twice);
+        var current = new GenericInstanceType(owner);
+        current.GenericArguments.Add(owner.GenericParameters[0]);
+        var created = new GenericInstanceType(owner);
+        created.GenericArguments.Add(nested ? current : owner.GenericParameters[0]);
+        var field = new FieldDefinition("Instance", FieldAttributes.Static | FieldAttributes.InitOnly, created);
+        owner.Fields.Add(field);
+        var initializer = new MethodDefinition(".cctor", MethodAttributes.Private | MethodAttributes.Static |
+            MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+        owner.Methods.Add(initializer);
+        var il = initializer.Body.GetILProcessor();
+        il.Emit(OpCodes.Newobj, new MethodReference(".ctor", module.TypeSystem.Void, created) { HasThis = true });
+        il.Emit(OpCodes.Stsfld, new FieldReference(field.Name, created, current));
+        il.Emit(OpCodes.Ret);
+        module.Write(dll);
+    }
+    string[] command = [.. cli, "extract", dll, "Examples.SingletonTag`1::Twice(ulong)", directory,
+        "--type-argument", "System.UInt64"];
+    if (nested)
+    {
+        Reject(command, "--assume-initialized Examples.SingletonTag`1;");
+    }
+    else
+    {
+        Run(command);
+    }
+}
+
+void CheckUnpinnedInitializer()
+{
+    var directory = Path.Combine(output, "Unpinned");
+    Directory.CreateDirectory(directory);
+    var dll = Path.Combine(directory, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var external = new AssemblyNameReference("Unpinned", new Version(1, 0, 0, 0));
+        module.AssemblyReferences.Add(external);
+        var marker = new TypeReference("Other", "Marker", module, external);
+        var owner = module.GetType("Examples.FreshSingletons");
+        var initializer = owner.Methods.Single(method => method.IsConstructor && method.IsStatic);
+        initializer.Body.Instructions[0].Operand =
+            new MethodReference(".ctor", module.TypeSystem.Void, marker) { HasThis = true };
+        owner.Fields.Single(field => field.Name == "<Marker>k__BackingField").FieldType = marker;
+        module.Write(dll);
+    }
+    string[] command = [.. cli, "extract", dll, singletons, directory];
+    Reject(command, "--assume-initialized Examples.FreshSingletons;");
+    Run([.. command, "--assume-initialized", "Examples.FreshSingletons"]);
+}

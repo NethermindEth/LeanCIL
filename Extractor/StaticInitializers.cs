@@ -11,16 +11,14 @@ namespace Nethermind.LeanCIL;
 /// A load of any static field of the owner still needs the initialization assumption.
 /// Without one, the stored references are never observed.
 /// Creating each instance runs only <c>System.Object::.ctor()</c>, which has no effect.
-/// It starts no other type's initializer: the class has none unless it is the owner, whose initializer is running.
+/// Only the exact instantiation whose initializer is running may have a static constructor.
 /// Whenever the runtime runs the constructor, it changes nothing a proof can see.
 /// Only allocation and stack exhaustion could make it fail, and the deployment provides both resources.
 /// </remarks>
 internal static class StaticInitializers
 {
     /// <summary>
-    /// Whether the static constructor of <paramref name="owner"/> is <c>newobj C::.ctor(); stsfld F</c> pairs and a
-    /// <c>ret</c>.
-    /// Each pair must create an unobservable instance and store it into a static readonly field of the owner.
+    /// The initializer may only create unobservable instances and store them in its own readonly fields.
     /// </summary>
     internal static bool Unobservable(TypeDefinition owner)
     {
@@ -47,13 +45,12 @@ internal static class StaticInitializers
         return true;
     }
 
-    // Creating an instance is unobservable for a concrete class of the owner's module that derives from System.Object.
-    // It must have no instance fields, no finalizer and no initializer of its own.
-    // Its parameterless constructor must only call System.Object's.
+    // Resolving an external constructor could demand a pin even when initialization is already assumed.
     static bool FreshInstance(TypeDefinition owner, MethodReference created)
     {
         if (created is not { Name: ".ctor", HasThis: true, ExplicitThis: false, Parameters.Count: 0 } ||
             created is GenericInstanceMethod || created.ReturnType.MetadataType != MetadataType.Void ||
+            created.DeclaringType.Scope != owner.Module ||
             created.Resolve() is not { HasBody: true } constructor || constructor.DeclaringType is not { } type ||
             type.Module != owner.Module || constructor.Body.HasVariables || constructor.Body.HasExceptionHandlers)
         {
@@ -64,18 +61,17 @@ internal static class StaticInitializers
             RuntimeModels.ExactScope(parent, PlatformAssemblies.SystemRuntime) &&
             type.Fields.All(field => field.IsStatic) &&
             !type.Methods.Any(method => method is { Name: "Finalize", IsVirtual: true, Parameters.Count: 0 }) &&
-            (type == owner || !type.Methods.Any(method => method.IsConstructor && method.IsStatic));
+            (!type.Methods.Any(method => method.IsConstructor && method.IsStatic) ||
+                SameOwner(owner, created.DeclaringType));
         return fieldless && constructor.Body.Instructions is
             [{ OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Call, Operand: MethodReference objectConstructor },
-                { OpCode.Code: Code.Ret }] &&
+            { OpCode.Code: Code.Ret }] &&
             RuntimeModels.ObjectConstructor(objectConstructor);
     }
 
-    // A static readonly field the owner declares, named through the owner or its instantiation at its own parameters.
-    // The store therefore starts no other initializer.
-    static bool OwnField(TypeDefinition owner, FieldReference stored)
-    {
-        var ownStorage = stored.DeclaringType switch
+    // Each closed instantiation has its own initializer, even when both references resolve to the same definition.
+    static bool SameOwner(TypeDefinition owner, TypeReference reference) =>
+        reference.Scope == owner.Module && reference switch
         {
             GenericInstanceType instance => instance.ElementType.Resolve() == owner &&
                 instance.GenericArguments.Count == owner.GenericParameters.Count &&
@@ -85,7 +81,9 @@ internal static class StaticInitializers
             TypeSpecification => false,
             var plain => !owner.HasGenericParameters && plain.Resolve() == owner,
         };
-        return ownStorage && stored.Resolve() is { IsStatic: true, IsInitOnly: true, HasConstant: false } field &&
+
+    static bool OwnField(TypeDefinition owner, FieldReference stored) =>
+        SameOwner(owner, stored.DeclaringType) &&
+            stored.Resolve() is { IsStatic: true, IsInitOnly: true, HasConstant: false } field &&
             field.DeclaringType == owner && (field.Attributes & FieldAttributes.HasFieldRVA) == 0;
-    }
 }
