@@ -134,9 +134,11 @@ unsupported placeholders, so artifacts of one profile are invalid for another.
 
 ### Initialization assumptions
 
-Methods on types with static constructors are rejected by default; the diagnostic names the type
-and the flag to pass. If the caller guarantees successful initialization before invocation, record
-that precondition:
+Methods on types with static constructors are rejected by default; the diagnostic names the type and the flag to pass.
+A static constructor that only stores fresh instances of field-less classes into the type's own static readonly fields, as `static T P { get; } = new();` compiles, is the exception.
+The created class must be in the same module and have no static constructor unless it is the exact type being initialized, including all generic arguments.
+Running such an initializer is unobservable, so its type needs no assumption ([module initializer](SOUNDNESS-SPEC.md)).
+If the caller guarantees successful initialization before invocation, record that precondition:
 
 ```sh
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
@@ -197,15 +199,18 @@ leancil extract App.dll 'App.Application::Size(ulong)' artifacts/Size --referenc
   --type-argument 'Lib.Cell, Lib'
 ```
 
-A static method of a generic class can be the entry. `--type-argument` lists the method's own
-type arguments first, then the declaring type's, outer type parameters before inner ones as
-ECMA-335 numbers them; the selector names the open definition:
+A member of a generic type can be the entry.
+`--type-argument` lists the method's own type arguments first, then the declaring type's, outer type parameters before inner ones as ECMA-335 numbers them; the selector names the open definition:
 
 ```sh
 leancil extract App.dll 'App.Algo`1::Run(ulong)' artifacts/Run --type-argument App.Gas
+leancil extract App.dll 'App.Codec`1::Encode(ulong)' artifacts/Encode --type-argument App.Wide
 ```
 
-Instance methods of generic classes are rejected as entries and as callees.
+An instance method of a closed generic struct takes the address of the caller's struct as its receiver, as a struct's instance method does.
+An instance method of a closed generic class, such as `Codec<Wide>.Encode`, takes the object reference its caller supplies.
+See [closed generic class receivers](SOUNDNESS-RUNTIME.md#closed-generic-class-receivers) for what such a receiver admits.
+Either is specialized at its owner's arguments, as entry and as callee, so a runtime type test on an argument folds and a static abstract call resolves for that instantiation.
 Closed generic entries accept supported `Span<T>` and `ReadOnlySpan<T>` parameters and return types, including `in` parameters.
 Their type arguments remain part of the extraction identity; typed contract imports retain their own signature restrictions.
 

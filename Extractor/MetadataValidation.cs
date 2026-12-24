@@ -725,25 +725,29 @@ internal static class MetadataValidation
                 "Unsupported method metadata: calling convention or this parameter");
             var receiver = MethodSpecialization.DeclaringType(method);
             var classReceiver = method.HasThis && !method.IsStatic && !IsAggregate(receiver, module);
-            Reject(() => classReceiver && !ObjectTypes.Candidate(receiver),
+            // A member of an open generic type is reported as one below, not again through its receiver.
+            var openMember = method.DeclaringType.HasGenericParameters &&
+                MethodSpecialization.OwnerArguments(method).Count == 0;
+            Reject(() => classReceiver && !ObjectTypes.Candidate(receiver) && !ObjectTypes.GenericCandidate(receiver),
                 "Unsupported class instance method\n" +
                 "  Instance methods are admitted on value types and on classes of pinned assemblies only.");
             Check(method, null, () =>
             {
-                if (classReceiver && ObjectTypes.Candidate(receiver)) ObjectTypes.Validate(receiver);
+                if (!classReceiver || openMember) return;
+                if (ObjectTypes.GenericCandidate(receiver)) ObjectTypes.ValidateGeneric(receiver);
+                else if (ObjectTypes.Candidate(receiver)) ObjectTypes.Validate(receiver);
             }, named: true);
             Reject(() => (method.ImplAttributes & MethodImplAttributes.Synchronized) != 0,
                 "Unsupported method metadata: synchronized method");
             Reject(() => method.HasGenericParameters,
                 OpenGenericMethod);
-            Reject(() => method.DeclaringType.HasGenericParameters &&
-                    MethodSpecialization.OwnerArguments(method).Count == 0,
-                OpenGenericMember);
+            Reject(() => openMember, OpenGenericMember);
             Check(method, null, () => ExceptionClauses.Validate(method), named: true);
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
             var owner = method.DeclaringType.FullName;
-            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
+            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic) ||
+                StaticInitializers.Unobservable(method.DeclaringType);
             Reject(() => !initialised && method.Module != selected,
                 $"Unsupported static initialisation in a referenced assembly: {owner}\n" +
                 "  Initialization assumptions name types of the selected assembly only.");
@@ -757,10 +761,8 @@ internal static class MetadataValidation
             Check(method, null, () =>
             {
                 // Reference-type and open generic receivers are reported above; only a closed struct has a layout.
-                if (method.HasThis && IsAggregate(MethodSpecialization.DeclaringType(method), module) &&
-                    !(method.DeclaringType.HasGenericParameters &&
-                        MethodSpecialization.OwnerArguments(method).Count == 0))
-                    Layout(MethodSpecialization.DeclaringType(method), module, profile.Architecture);
+                if (method.HasThis && IsAggregate(receiver, module) && !openMember)
+                    Layout(receiver, module, profile.Architecture);
                 // A static constructor is already reported as itself.
                 if (method.IsConstructor && !method.IsStatic &&
                     (method.Name != ".ctor" || !method.HasThis || method.ReturnType.MetadataType != MetadataType.Void))
@@ -869,7 +871,9 @@ internal static class MetadataValidation
                 }
                 if (reference is GenericInstanceMethod || reference.DeclaringType is GenericInstanceType)
                 {
-                    if (instruction.OpCode.Code is not (Code.Call or Code.Ldftn or Code.Calli or Code.Newobj))
+                    // A callvirt reaching here checks a generic class receiver for null and enters a fixed body.
+                    if (instruction.OpCode.Code is not (Code.Call or Code.Ldftn or Code.Calli or Code.Newobj) &&
+                        !ObjectTypes.ReceiverCall(instruction))
                         throw Call("Unsupported generic constructor call", reference, method, instruction);
                     MethodDefinition specialized;
                     try { specialized = specializations.Instantiate(reference); }
@@ -976,6 +980,15 @@ internal static class MetadataValidation
                 {
                     if (!Check(method, instruction, () => FeatureProfile.PlatformField(platform), named: true))
                         skipped.Add(instruction);
+                    continue;
+                }
+                if (instruction.OpCode.Code == Code.Ldsfld && instruction.Operand is FieldReference empty &&
+                    StringModels.EmptyFieldQuery(empty))
+                {
+                    if (!Check(method, instruction, () => StringModels.EmptyField(empty), named: true))
+                    {
+                        skipped.Add(instruction);
+                    }
                     continue;
                 }
                 if (StaticValues.IsLoad(instruction) && instruction.Operand is FieldReference loaded)

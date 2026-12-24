@@ -18,15 +18,6 @@ theorem write_succeeds {m : Memory} {r : Reference} {bytes : List (BitVec 8)} {a
   simp only [write, ready, Bind.bind, Except.bind, Pure.pure, Except.pure]
   exact ⟨_, rfl⟩
 
-theorem write_allocations (m result : Memory) (r : Reference) (bytes : List (BitVec 8))
-    (alignment : Nat) (h : write m r bytes alignment = .ok result) :
-    result.allocations = m.allocations := by
-  unfold write at h
-  cases ha : access m r bytes.length alignment true <;>
-    simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  · cases h
-  · cases h; rfl
-
 /-- A checked write changes bytes only, never the references fields hold. -/
 theorem write_slots {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
     {alignment : Nat} (h : write m r bytes alignment = .ok result) : result.slots = m.slots := by

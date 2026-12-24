@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
@@ -8,6 +9,8 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
 using System.Text.Json;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
 
 var cli = new[] { "dotnet", ExtractorPath };
 var assembly = At("Examples/Assembly/bin/Examples.dll");
@@ -58,3 +61,135 @@ var report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combi
 if (report.GetProperty("initializedTypes")[0].GetString() != type)
     throw new InvalidOperationException("Verification report omitted initialization precondition.");
 Console.WriteLine("PASS initialization opt-in, helper boundaries, readonly static reads, artifact identity and proof reporting");
+
+// Each mutation invalidates a condition for skipping the initialization assumption.
+const string singletons = "FreshSingletons::Twice(ulong)";
+Run(Command(singletons));
+Run([.. cli, "check", output]);
+if (JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(manifestPath)).GetProperty("initializedTypes")
+    .GetArrayLength() != 0)
+{
+    throw new InvalidOperationException("An unobservable static constructor recorded an initialization assumption.");
+}
+foreach (var mutation in new[] { "foreignField", "mutableField", "extraInstruction", "instanceField", "finalizer",
+    "ownInitializer", "constructorWork" })
+{
+    var mutated = Path.Combine(output, "Mutated-" + mutation);
+    Directory.CreateDirectory(mutated);
+    var dll = Path.Combine(mutated, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var owner = module.GetType("Examples.FreshSingletons");
+        var marker = module.GetType("Examples.SingletonMarker");
+        var initializer = owner.Methods.Single(method => method.IsConstructor && method.IsStatic).Body;
+        var constructor = marker.Methods.Single(method => method.IsConstructor && !method.IsStatic).Body;
+        var backing = owner.Fields.Single(field => field.Name == "<Marker>k__BackingField");
+        switch (mutation)
+        {
+            case "foreignField":
+                initializer.Instructions[1].Operand = module.ImportReference(
+                    module.GetType("Examples.InitializedHelper").Fields.Single(field => field.Name == "Constant"));
+                break;
+            case "mutableField":
+                backing.IsInitOnly = false;
+                break;
+            case "extraInstruction":
+                initializer.Instructions.Insert(initializer.Instructions.Count - 1, Instruction.Create(OpCodes.Nop));
+                break;
+            case "instanceField":
+                marker.Fields.Add(new FieldDefinition("count", Mono.Cecil.FieldAttributes.Public,
+                    module.TypeSystem.Int32));
+                break;
+            case "finalizer":
+                var finalizer = new MethodDefinition("Finalize", Mono.Cecil.MethodAttributes.Family |
+                    Mono.Cecil.MethodAttributes.Virtual | Mono.Cecil.MethodAttributes.HideBySig,
+                    module.TypeSystem.Void);
+                finalizer.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                marker.Methods.Add(finalizer);
+                break;
+            case "ownInitializer":
+                var markerInitializer = new MethodDefinition(".cctor", Mono.Cecil.MethodAttributes.Private |
+                    Mono.Cecil.MethodAttributes.Static | Mono.Cecil.MethodAttributes.SpecialName |
+                    Mono.Cecil.MethodAttributes.RTSpecialName | Mono.Cecil.MethodAttributes.HideBySig,
+                    module.TypeSystem.Void);
+                markerInitializer.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                marker.Methods.Add(markerInitializer);
+                break;
+            case "constructorWork":
+                constructor.Instructions.Insert(0, Instruction.Create(OpCodes.Nop));
+                break;
+            default:
+                throw new InvalidOperationException("Unknown static constructor mutation: " + mutation);
+        }
+        module.Write(dll);
+    }
+    Reject([.. cli, "extract", dll, singletons, mutated], "--assume-initialized Examples.FreshSingletons;");
+    Console.WriteLine("PASS observable static constructor needs an assumption: " + mutation);
+}
+Console.WriteLine("PASS unobservable static constructors need no initialization assumption");
+
+CheckGenericInitializer(nested: false);
+CheckGenericInitializer(nested: true);
+CheckUnpinnedInitializer();
+
+void CheckGenericInitializer(bool nested)
+{
+    var directory = Path.Combine(output, nested ? "Nested" : "Self");
+    Directory.CreateDirectory(directory);
+    var dll = Path.Combine(directory, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var owner = module.GetType("Examples.SingletonTag`1");
+        owner.IsBeforeFieldInit = false;
+        var original = module.GetType("Examples.FreshSingletons");
+        var twice = original.Methods.Single(method => method.Name == "Twice");
+        original.Methods.Remove(twice);
+        owner.Methods.Add(twice);
+        var current = new GenericInstanceType(owner);
+        current.GenericArguments.Add(owner.GenericParameters[0]);
+        var created = new GenericInstanceType(owner);
+        created.GenericArguments.Add(nested ? current : owner.GenericParameters[0]);
+        var field = new FieldDefinition("Instance", FieldAttributes.Static | FieldAttributes.InitOnly, created);
+        owner.Fields.Add(field);
+        var initializer = new MethodDefinition(".cctor", MethodAttributes.Private | MethodAttributes.Static |
+            MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+        owner.Methods.Add(initializer);
+        var il = initializer.Body.GetILProcessor();
+        il.Emit(OpCodes.Newobj, new MethodReference(".ctor", module.TypeSystem.Void, created) { HasThis = true });
+        il.Emit(OpCodes.Stsfld, new FieldReference(field.Name, created, current));
+        il.Emit(OpCodes.Ret);
+        module.Write(dll);
+    }
+    string[] command = [.. cli, "extract", dll, "Examples.SingletonTag`1::Twice(ulong)", directory,
+        "--type-argument", "System.UInt64"];
+    if (nested)
+    {
+        Reject(command, "--assume-initialized Examples.SingletonTag`1;");
+    }
+    else
+    {
+        Run(command);
+    }
+}
+
+void CheckUnpinnedInitializer()
+{
+    var directory = Path.Combine(output, "Unpinned");
+    Directory.CreateDirectory(directory);
+    var dll = Path.Combine(directory, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var external = new AssemblyNameReference("Unpinned", new Version(1, 0, 0, 0));
+        module.AssemblyReferences.Add(external);
+        var marker = new TypeReference("Other", "Marker", module, external);
+        var owner = module.GetType("Examples.FreshSingletons");
+        var initializer = owner.Methods.Single(method => method.IsConstructor && method.IsStatic);
+        initializer.Body.Instructions[0].Operand =
+            new MethodReference(".ctor", module.TypeSystem.Void, marker) { HasThis = true };
+        owner.Fields.Single(field => field.Name == "<Marker>k__BackingField").FieldType = marker;
+        module.Write(dll);
+    }
+    string[] command = [.. cli, "extract", dll, singletons, directory];
+    Reject(command, "--assume-initialized Examples.FreshSingletons;");
+    Run([.. command, "--assume-initialized", "Examples.FreshSingletons"]);
+}

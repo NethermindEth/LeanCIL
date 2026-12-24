@@ -531,6 +531,35 @@ theorem Memory.Equivalent.probed {left right : Memory} (same : left.Equivalent r
 
 #print axioms Memory.Equivalent.probed
 
+/-- Equivalent memories create equivalent strings at the same identity. -/
+theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
+    (units : List Nat) :
+    ResultEquivalent MemoryLastEquivalent (allocateString m units) (allocateString n units) := by
+  unfold CIL.Safety.allocateString
+  apply ResultEquivalent.bind (same.allocateObject _ _)
+  rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+  apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
+  intro written otherWritten equivalent
+  exact .ok ⟨rfl, equivalent⟩
+
+#print axioms Memory.Equivalent.allocateString
+
+/-- Equivalent memories give `new string(char, int)` the same values and equivalent memory. -/
+theorem Memory.Equivalent.stringFillInstruction {m n : Memory} (same : m.Equivalent n)
+    (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (stringFillInstruction stack m)
+      (stringFillInstruction stack n) := by
+  unfold CIL.Safety.stringFillInstruction
+  repeat' first
+    | exact .error _
+    | exact same.stringLiteralInstruction _ _
+    | (apply ResultEquivalent.bind (same.allocateString _)
+       rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+       exact .ok ⟨memories, rfl⟩)
+    | split
+
+#print axioms Memory.Equivalent.stringFillInstruction
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -545,6 +574,9 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     same.referenceSubtract, same.formValue, same.viewOperands, same.spanFieldOperands]
   all_goals repeat' first
     | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.stringFillInstruction _)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
        exact .ok (.next memories _ _ _))
     | exact .error _

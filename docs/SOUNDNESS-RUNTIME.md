@@ -466,16 +466,14 @@ decodes, and each extraction's translation certificate covers the evidence that 
 Under the premise, `Memory.ClassesConsistent.allocation_ne` separates objects located as
 instances of two unrelated cataloged classes.
 
-A caller states the premise once, for its entry memory, and execution keeps it
-([execution classes](../CIL/Safety/ExecutionClasses.lean)). Only `newobj` and `newarr` of a class
-create instances: `newobj` of its constructor's class with the bases its `.object` link states,
-`newarr` an array of its element type. Frame homes, statics, value arrays and expiry create none. `ObjectSitesConsistent catalog
-program` checks every such site of the program text and link tables against the catalog, once per extraction by
-`decide`. Given it, `step_preserves_classes`,
-`run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step,
-nested call and frame exit. Formed calls and constructions hand their continuation the same
-fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`). Nothing is
-assumed about memory the program cannot produce: the entry premise stays the caller's.
+A caller states the premise once, for its entry memory, and execution keeps it ([execution classes](../CIL/Safety/ExecutionClasses.lean)).
+Only `newobj` and `newarr` of a class create instances: `newobj` of its constructor's class with the bases its `.object` link states, `newarr` an array of its element type.
+Frame homes, statics, value arrays and expiry create none.
+The [string constructor](#created-strings) creates an instance of CoreLib's `System.String`.
+`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
+Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call and frame exit.
+Formed calls and constructions hand their continuation the same fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`).
+Nothing is assumed about memory the program cannot produce: the entry premise stays the caller's.
 
 References held by fields are kept apart from bytes: `Memory.slots` records, by allocation and
 field offset, the object reference a field holds, and fresh storage holds null. No byte encodes
@@ -562,15 +560,12 @@ Lean admits each only at the raw opcode of the same name and class, on an object
 against a pinned catalog class that is no interface
 ([DogTest](../Examples/Proofs/DogTest.lean), [DogCast](../Examples/Proofs/DogCast.lean)).
 
-Interface, generic, explicit-layout and finalizable classes, classes deriving from a class that is
-not admitted, `newobj` of an abstract class, byrefs to class
-instances, field addresses on class instances, element addresses and typed element accesses
-on arrays of class references, class fields of multi-dimensional array, generic parameter,
-modified or non-integer value types,
-interface calls, virtual calls whose hierarchy the table cannot close or resolve, type tests
-against interfaces, `System.Object` or classes that are not admitted, and the address
-of a class receiver, local or argument are each
-rejected by name during extraction.
+Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
+It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
+It rejects `newobj` of an abstract class, byrefs to class instances, field addresses on class instances, and element addresses and typed element accesses on arrays of class references.
+It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types.
+It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
+It rejects the address of a class receiver, local or argument.
 
 An instance of a class with no fields is an allocation of size zero: it costs no heap budget,
 has no byte any access could reach, and is still distinct from every other instance, since
@@ -581,6 +576,22 @@ Object identity, runtime type and field positions are allocation metadata, which
 never change, so distinct object references are distinct allocations and their fields never
 share a byte; [object framing](PROOFS-CONTRACTS.md#frame-class-instances) states this for
 proofs.
+
+### Closed generic class receivers
+
+An instance method of a closed instantiation of a generic class, such as `Codec<Wide>.Encode`, is specialized as a static method of a generic class is.
+Its body is substituted at the type arguments, so a runtime type test on an argument folds and a `constrained.` call resolves for that instantiation.
+The class's definition has the shape an admitted class has and derives from `System.Object` or from a non-generic admitted class.
+The receiver is an object reference, as for an admitted class.
+The definition's raw method records it as the generic definition applied to the definition's own parameters, numbered after the method's (`openClassReceiver`).
+Metadata binding checks that class against the declaring `TypeDef` and the count of its `GenericParam` rows, and instantiation closes it at the arguments (`instantiateMethod`).
+A call site must name that closed class (`calleeMatchesSite`), whose receiver takes the stack kind of an object reference (`receiverKind`), and an unprefixed `callvirt` checks it for null.
+
+Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
+The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
+A field of its type holds an opaque reference, which no call takes as its receiver.
+The extractor rejects locals of that type.
+The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 
 ## Arrays of class references
 
@@ -680,6 +691,23 @@ characters. Each bound literal must name an issued identity (`Memory.LiteralsBou
 contract to transfer across [allocation renaming](PROOFS-BINDING.md), since a literal names the
 caller's object and not one the method allocates. The extractor accepts well-formed UTF-16, including surrogate pairs and control characters.
 An unpaired UTF-16 surrogate has no corresponding Unicode scalar and is rejected.
+
+A load of System.Runtime's `string.Empty` decodes to `ldstr ""` ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
+CoreCLR stores the interned empty literal in that field: in .NET 11, `StringObject::InitEmptyStringRefPtr` (`src/coreclr/vm/object.cpp`) takes it from the same global literal map that `ldstr` reads, the runtime's startup (`src/coreclr/vm/appdomain.cpp`) stores that reference in `string.Empty`, and the JIT reads the field as the empty literal (`CORINFO_FIELD_INTRINSIC_EMPTY_STRING`, `src/coreclr/vm/jitinterface.cpp`).
+The extractor admits only the exact `static readonly` System.Runtime field.
+Lean requires the operand to name exactly that field, its owner's platform definition to be a class and the site to carry no static field evidence, and refuses any other access to the field.
+The literal image interns `""` for every method that loads `string.Empty` or calls the string constructor below (`LiteralImage.operands`).
+
+## Created strings
+
+`new string(char c, int count)` of System.Runtime runs the `stringFill` runtime model, which follows .NET 11's `String.Ctor(char, int)` ([StringFill](../Examples/Proofs/StringFill.lean)).
+A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `string.Empty`, which the model loads as `ldstr ""` does.
+Any other count allocates through `FastAllocateString`, which throws `System.OutOfMemoryException` above `CORINFO_String_MaxLength`, 0x3FFFFFDF code units (`AllocateString` in `src/coreclr/vm/gchelpers.cpp`), and the model then fills the string with the low 16 bits of `c`.
+The model checks the operands in that order, as the runtime does.
+A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.
+That layout is the model's, not the runtime's object layout; an object reference carries no byte position, so no code reads a string's bytes, and the layout only records which code units the string holds.
+Running out of budget is the model's `allocationFailure`, which is not a CLR exception.
+The model rejects every other `String` constructor and member.
 
 ## Argument guards
 

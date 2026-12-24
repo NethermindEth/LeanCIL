@@ -20,3 +20,21 @@ public struct InitializedValue
     public ulong Value;
     public static ulong Read(ref InitializedValue value) => value.Value;
 }
+
+/// <summary>
+/// No extracted method reads these readonly backing fields, so initialization needs no assumption.
+/// </summary>
+public static class FreshSingletons
+{
+    public static SingletonMarker Marker { get; } = new();
+
+    public static SingletonTag<ulong> Tag { get; } = new();
+
+    public static ulong Twice(ulong x) => unchecked(x * 2);
+}
+
+/// <summary>A class with no fields, so creating it has no effect.</summary>
+public sealed class SingletonMarker;
+
+/// <summary>A generic class with no fields, so creating any instantiation of it has no effect.</summary>
+public sealed class SingletonTag<T>;
