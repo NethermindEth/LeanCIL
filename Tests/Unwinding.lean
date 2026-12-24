@@ -42,8 +42,18 @@ open Tests.FinallySteps (guarded direct)
   locals := [.i32 0], localKinds := [.word32], returnsValue := false,
   handlers := [{ guarded with tryEnd := 5, handlerStart := 5, handlerEnd := 8 }] }
 
+/-- The handler throws a different exception from the one raised by the call. -/
+@[cil_code] def replacing : CIL.Method := {
+  code := [.call (Tests.callee 0) {}, .leave 3, .throw (some .argument), .ret]
+  locals := [], returnsValue := false, links := [(0, .direct 2)],
+  handlers := [{ guarded with tryEnd := 2, handlerStart := 2, handlerEnd := 3 }] }
+
 /-- The program of the methods, by index. -/
-@[cil_code] def program : CIL.Program := [direct, caller, thrower, quiet, forwarder, divider]
+@[cil_code] def program : CIL.Program :=
+  [direct, caller, thrower, quiet, forwarder, divider, replacing]
+
+bind_entry replacingEntry (memory : Memory) (wellFormed : memory.WellFormed) := replacing
+  with [] from memory allocating wellFormed
 
 bind_entry directEntry (memory : Memory) (wellFormed : memory.WellFormed) := direct
   with [] from memory allocating wellFormed
@@ -70,7 +80,7 @@ theorem direct_raises (memory : Memory) (wellFormed : memory.WellFormed) :
 example (memory : Memory) (wellFormed : memory.WellFormed) : True := by
   obtain ⟨home, entered, enter⟩ := directEntry.checked memory wellFormed
   fail_if_success
-    have : LoopUnwinds program 0 [] .argument (fun _ => True)
+    have : LoopUnwinds program 0 [] .argument (fun final => Confined [] memory final)
         ⟨0, directEntry.frame memory home, [], entered⟩ := by
       cil_loop_unwind
   trivial
@@ -140,6 +150,25 @@ theorem forwarder_raises (memory : Memory) (wellFormed : memory.WellFormed) :
   refine raises_leaving_of_loop rfl rfl enter.setup ?_
   cil_loop_raise thrower_holds ()
 #print axioms forwarder_raises
+
+/-- The callee's exception suffices when the caller ignores the unwound memory. -/
+theorem forwarder_exception (memory : Memory) (wellFormed : memory.WellFormed) :
+    RaisesLeaving program 4 [] memory .invalidOperation fun _ => True := by
+  obtain ⟨entered, enter⟩ := forwarderEntry.checked memory wellFormed
+  refine raises_leaving_of_loop rfl rfl enter.setup ?_
+  cil_loop_raise thrower_holds ()
+#print axioms forwarder_exception
+
+/-- The handler's exception escapes, and a memory-independent obligation remains open. -/
+theorem replacing_raises (memory : Memory) (wellFormed : memory.WellFormed)
+    (n : Nat) (large : 101 < n) :
+    RaisesLeaving program 6 [] memory .argument fun _ => 100 < n := by
+  obtain ⟨entered, enter⟩ := replacingEntry.checked memory wellFormed
+  refine raises_leaving_of_loop rfl rfl enter.setup ?_
+  cil_loop_raise thrower_holds ()
+  cil_loop_unwind
+  case postcondition => exact Nat.lt_trans (by decide : 100 < 101) large
+#print axioms replacing_raises
 
 /-- A division by zero in the protected range enters the finally handler, and the exception it
     raises again is `DivideByZeroException`. -/

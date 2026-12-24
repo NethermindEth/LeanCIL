@@ -1097,12 +1097,14 @@ def loopExitParts? (target : Expr) : MetaM (Option (Expr × Expr)) := do
   let #[exited, memory] := leaving.getAppArgs | return none
   return some (exited, memory)
 
-/-- Close an unwinding exit's goal, the predicate of the memory left once the frame unwinds,
-    through `loopCloseExit` with `reading`. -/
-def loopUnwoundExit (tactic : String) (reading : Array Term) : TacticM Unit := do
+/-- An unwinding postcondition may ignore the memory left by the frame. -/
+def loopUnwoundExit (reading : Array Term) : TacticM Unit := do
   evalTactic (← `(tactic| try dsimp only))
+  if (← getGoals).isEmpty then return
   let some (exited, memory) ← withMainContext do loopExitParts? (← getMainTarget)
-    | throwError "{tactic}: the exit's goal names no frame exit"
+    | loopCloseConjuncts (evalTactic (← `(tactic| first
+        | with_reducible assumption
+        | (simp [$[$reading:term],*]; done))))
   loopCloseExit memory exited reading
 
 /-- Walk a `LoopUnwinds` goal as `cil_loop_unwind` does. An instruction the walk cannot step is
@@ -1160,7 +1162,7 @@ partial def loopUnwind (explicit : Array Term) (layouts : Array Expr) : TacticM 
   loopApplyRule apply m!"{← stuck}\nTaken as a raise, it does not raise an exception the goal \
     names:"
   match route with
-  | none => loopUnwoundExit "cil_loop_unwind" (explicit ++ prepared)
+  | none => loopUnwoundExit (explicit ++ prepared)
   | some _ =>
     loopEnteredFrame
     loopUnwind explicit layouts
@@ -1215,10 +1217,6 @@ elab_rules : tactic
       | throwError "cil_loop_raise: expected a `LoopUnwinds` goal"
     let some #[pc, _, _, memory] ← withMainContext do loopStateParts? source
       | throwError "cil_loop_raise: the source state does not reduce to a literal state"
-    -- A finally handler raises the callee's exception again, so it is the goal's.
-    let exception ← withMainContext do
-      let target := (← instantiateMVars (← getMainTarget)).consumeMData
-      Term.exprToSyntax (← argumentAt "cil_loop_raise" target 3)
     let saved ← saveState
     let fetched ← try loopFetch facts catch error =>
       saved.restore
@@ -1243,6 +1241,17 @@ elab_rules : tactic
           $instruction $stepping (by rfl) ?precondition ?raises $formed ?_ (by rfl))
       | some (_, _, entered) => do
         let entered ← withMainContext do Term.exprToSyntax entered
+        -- A throw in the handler can replace the exception that entered it.
+        let exception ← withMainContext do
+          let contract ← Term.exprToSyntax contract
+          let memory ← Term.exprToSyntax memory
+          let raises ← Term.elabTerm (← `(($contract).raises $input $memory)) none
+          let value ← withDefault <| whnf (← instantiateMVars raises)
+          match_expr value with
+          | Option.some _ payload => Term.exprToSyntax payload
+          | _ =>
+            let target := (← instantiateMVars (← getMainTarget)).consumeMData
+            Term.exprToSyntax (← argumentAt "cil_loop_raise" target 3)
         `(tactic| refine CIL.Safety.loop_unwinds_call_finally (raisedException := $exception)
           $holds $input $lookup $instruction $stepping (by rfl) ?precondition ?raises $formed
           $entered ?_)
@@ -1279,7 +1288,7 @@ elab_rules : tactic
       loopFrameAcross "cil_loop_raise" memory frame confined unwoundFormed unfold explicit
         `unwoundFrame
     match route with
-    | none => loopUnwoundExit "cil_loop_raise" (explicit ++ prepared)
+    | none => loopUnwoundExit (explicit ++ prepared)
     | some _ => loopEnteredFrame
     let remaining ← getGoals
     let mut open_ := #[]
