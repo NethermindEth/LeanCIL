@@ -67,6 +67,9 @@ This follows the [ArrayPool.Return contract](https://learn.microsoft.com/dotnet/
 The `arraypool` suite checks compiled `try/finally` cleanup on ordinary returns, early returns, division exceptions and failed nested rentals.
 Exceptional postconditions can inspect `invokeWithFaultState` and its `unwoundMemory`.
 Borrower contracts are in `CIL.Safety.ArrayPoolContracts`, with clearing and preservation lemmas in `CIL.Safety.ArrayPoolLemmas`.
+`CIL.Safety.PoolFrames` states what a rent and a return keep: all memory below the rental (`rentArray_below`, `returnArray_below`), the obligations with the rental added or removed (`rentArray_obligations`, `returnArray_obligations`, `Memory.WellFormed.obligations_returned`), and a loop frame (`LoopFrame.after_rent`, `LoopFrame.after_return`).
+It also proves that frame entry, local stores, byte writes and frame exit keep the pool state (`enterFrame_pools`, `storeLocal_pools`, `write_pools`, `leaveFrame_pools`), for a contract stating that a method leaves its caller's pools as they were.
+The loop tactics step pool calls whose results the context states and carry the frame across them; see [frame facts through a loop](PROOFS-BUFFERS.md#carry-frame-facts-through-a-loop).
 Allocation correspondence is proved in `CIL.Safety.PoolRenaming`.
 
 ## Assumptions

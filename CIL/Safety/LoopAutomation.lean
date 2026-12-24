@@ -102,14 +102,32 @@ def loopStackLemmas : Array Lean.Name :=
     ``List.nil_append, ``List.cons_append, ``List.append_nil]
 
 open Lean Meta in
-/-- The source state of a loop goal and, for `LoopReaches`, its target. -/
+/-- The source state of a loop goal and, for `LoopReaches`, its target. A `LoopUnwinds` goal,
+    defined in `CIL.Safety.Unwinding`, has a source state and no target. -/
 def loopGoalStates (target : Expr) : MetaM (Option (Expr × Option Expr)) := do
   let target := (← instantiateMVars target).consumeMData
   if let some #[_, _, _, source, reached] := argumentsOf? target ``LoopReaches 5 then
     return some (source, some reached)
   if let some #[_, _, _, _, source] := argumentsOf? target ``LoopTerminates 5 then
     return some (source, none)
+  if let some #[_, _, _, _, _, source] := argumentsOf? target `CIL.Safety.LoopUnwinds 6 then
+    return some (source, none)
   return none
+
+/-- Whether `target` is a `LoopUnwinds` goal, a path that raises out of the method. -/
+def loopUnwinding (target : Lean.Expr) : Bool :=
+  target.consumeMData.isAppOfArity `CIL.Safety.LoopUnwinds 6
+
+/-- The rule that takes one fetched step continuing at a pc in a goal of `target`'s kind. -/
+def loopNextLemma (target : Lean.Expr) : Lean.Name :=
+  if target.consumeMData.isAppOfArity ``LoopReaches 5 then ``loop_reaches_next
+  else if loopUnwinding target then `CIL.Safety.loop_unwinds_next
+  else ``loop_terminates_next
+
+/-- Instructions an unwinding walk leaves for `cil_loop_unwind` when they do not step: a `throw`,
+    and an `endfinally` that raises its recorded exception again. -/
+def loopRaisesOut (op : Lean.Name) : Bool :=
+  op == ``CIL.Instruction.throw || op == ``CIL.Instruction.endfinally
 
 open Lean Meta in
 /-- The literal value of a natural-number expression, reducing definitions such as a cutpoint's
@@ -169,8 +187,7 @@ open Lean Elab Tactic Meta in
     `cil_lookup [facts]`. Fails when they do not close. -/
 def loopFetch (facts : Array Term) : TacticM LoopFetched := withMainContext do
   let target := (← instantiateMVars (← getMainTarget)).consumeMData
-  let lemma := if target.isAppOfArity ``LoopReaches 5 then ``loop_reaches_next
-    else ``loop_terminates_next
+  let lemma := loopNextLemma target
   let (premises, _, conclusion) ←
     forallMetaTelescopeReducing (← inferType (← mkConstWithFreshMVarLevels lemma))
   unless ← isDefEq conclusion target do throwError "the goal is not a loop path at a literal state"
@@ -200,7 +217,8 @@ def loopFetch (facts : Array Term) : TacticM LoopFetched := withMainContext do
   let valueField ← resolvedField
   let .mvar step := stepPremise
     | throwError "loopFetch: expected a step premise, but found{indentExpr stepPremise}"
-  let unlinkedCall ← if (← whnfR op).isAppOf ``CIL.Instruction.call then do
+  let operation := (← whnfR op).getAppFn.constName?.getD Name.anonymous
+  let unlinkedCall ← if callsCallee operation then do
       let some (_, action, _) := (← instantiateMVars (← step.getType)).eq? | pure false
       let some #[body, _, pc, _, _, _, _] := argumentsOf? action ``CIL.Safety.step 7 | pure false
       unlinkedPc body pc
@@ -391,7 +409,8 @@ def loopStuck (tactic : String) (facts prepared : Array Term)
     (stops : Lean.Name → Bool) : TacticM Unit := withMainContext do
   let saved ← saveState
   let some (source, _) ← loopGoalStates (← getMainTarget)
-    | throwError "{tactic}: expected a `LoopReaches` or `LoopTerminates` goal{← obligationNote}"
+    | throwError "{tactic}: expected a `LoopReaches`, `LoopTerminates` or `LoopUnwinds` goal\
+        {← obligationNote}"
   let some #[pc, _, _, memory] ← loopStateParts? source
     | throwError "{tactic}: the source state does not reduce to a literal state:\
         {indentExpr (loopLiteralSums source)}"
@@ -510,10 +529,13 @@ private def loopStepsRun (tactic : String) (mode : LoopStepping) (facts : LoopFa
     | .advance => fun op => callsCallee op || op == ``CIL.Instruction.ret
     | .resume _ => fun op =>
       op == ``CIL.Instruction.stfld || op == ``CIL.Instruction.initobj
-  -- A struct store no fact steps ends any walk but `.reach`, for the frame lemmas to take.
+  let unwinding ← withMainContext do return loopUnwinding (← instantiateMVars (← getMainTarget))
+  -- A struct store no fact steps ends any walk but `.reach`, for the frame lemmas to take, and a
+  -- raise that is no step ends an unwinding walk.
   let yields : Lean.Name → Bool := fun op => stops op || (mode != .reach &&
     (op == ``CIL.Instruction.stfld || op == ``CIL.Instruction.initobj ||
-      op == ``CIL.Instruction.stloc || op == ``CIL.Instruction.starg))
+      op == ``CIL.Instruction.stloc || op == ``CIL.Instruction.starg ||
+      (unwinding && loopRaisesOut op)))
   let mut taken := 0
   let mut localIndex : LoopLocalIndex := {}
   repeat
@@ -600,13 +622,19 @@ private def loopStepsRun (tactic : String) (mode : LoopStepping) (facts : LoopFa
       | .reach => `(tactic| (
           apply CIL.Safety.loop_reaches_next $found $instruction
           · cil_checked_step_normalized [$[$reading:term],*]))
-      | _ => `(tactic| (
+      | _ =>
+        if unwinding then `(tactic| (
+          apply $(mkIdent `CIL.Safety.loop_unwinds_next) $found $instruction
+          · cil_checked_step_normalized [$[$reading:term],*]))
+        else `(tactic| (
           apply CIL.Safety.loop_terminates_next $found $instruction
           · cil_checked_step_normalized [$[$reading:term],*]))
     if ← withNormalNodes reading (attempt next) then
       taken := taken + 1
       continue
     if !fetched.unlinkedCall && frameStore && yields op then return some op
+    -- An unwinding walk hands back an instruction it cannot step, which may fault.
+    if unwinding && !fetched.unlinkedCall then return some op
     loopStuck tactic facts.all reading yields
     return none
   return none

@@ -87,6 +87,7 @@ input and `site` a `bind_call` name.
 | A loop exit and its postcondition | `cil_loop_finish [facts]` | [Loops](PROOFS-STEPPING.md#step-loops) |
 | The progress goal of a loop verification condition | `cil_loop_continue next [facts]`, `cil_loop_finish [facts]` | [Loop VCs](PROOFS-STEPPING.md#loop-verification-conditions) |
 | A loop whose helper can raise | `cil_loop_outcome_advance`, `cil_loop_outcome_call`, `cil_loop_outcome_raise` | [Raising helpers](PROOFS-STEPPING.md#compose-a-helper-that-can-raise) |
+| A path that raises out of a method through finally handlers, with the unwound memory | `cil_loop_unwind [facts]`, `cil_loop_raise holds input at site [facts]`, `cil_loop_call` | [Unwinding](PROOFS-STEPPING.md#raise-through-finally-handlers) |
 | An element write's authority, bound and footprint membership | `cil_loop_obligation [defs]` | [Caller facts](PROOFS-BUFFERS.md#caller-facts-in-frame-memory) |
 | A `Segment` boundary | `cil_segment n [facts]`, `cil_segment_steps [facts]` | [Segments](PROOFS-STEPPING.md#place-code-and-compose-segments) |
 | A method or instruction lookup | `cil_lookup [facts]` | [Lookups](PROOFS-STEPPING.md#lookups) |

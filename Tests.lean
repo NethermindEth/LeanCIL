@@ -47,6 +47,7 @@ import Tests.FeatureExecution
 import Tests.FeatureGetter
 import Tests.FieldRef
 import Tests.FieldShape
+import Tests.FinallySteps
 import Tests.FixtureMemory
 import Tests.FlowIndex
 import Tests.FullTransfer
@@ -100,6 +101,7 @@ import Tests.PercentRuntime
 import Tests.PinnedIndexScaling
 import Tests.PlatformDefinitions
 import Tests.PointerOperations
+import Tests.PoolFrames
 import Tests.PrimitiveArrays
 import Tests.ProfileContract
 import Tests.ProfileEmbedding
@@ -148,6 +150,7 @@ import Tests.UnsafeOffsets
 import Tests.UnsafeReinterpretations
 import Tests.UnsafeTransferModels
 import Tests.UnsafeWrappers
+import Tests.Unwinding
 import Tests.ValidCallTransport
 import Tests.ValueBitCasts
 import Tests.ValueDecoding

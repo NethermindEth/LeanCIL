@@ -70,6 +70,8 @@ import CIL.Safety.Equations
 import CIL.Safety.Execution
 import CIL.Safety.ExecutionTrace
 import CIL.Safety.HandlerSteps
+import CIL.Safety.FinallySteps
+import CIL.Safety.Unwinding
 import CIL.Safety.ExecutionAllocations
 import CIL.Safety.ExecutionFrameOwnership
 import CIL.Safety.ExecutionInvariants
@@ -171,6 +173,7 @@ import CIL.Safety.LoopObligations
 import CIL.Safety.SpanWrites
 import CIL.Safety.ArrayContents
 import CIL.Safety.ArrayPoolContracts
+import CIL.Safety.PoolFrames
 import CIL.Types
 import CIL.VectorMemory
 import CIL.VectorMemoryLemmas
