@@ -33,6 +33,15 @@ public static class Throws
     public static uint NamedArgument(uint value) => value == 0 ? value :
         throw new ArgumentException("invalid value", nameof(value));
 
+    public static void ThrowCharacter(char character) =>
+        throw new ArgumentException($"Unexpected character '{character}'");
+
+    public static void ThrowDestination(string? name) =>
+        throw new ArgumentException("Insufficient space.", name);
+
+    public static void ThrowLength(string? name) =>
+        throw new ArgumentOutOfRangeException(name, "Negative length.");
+
     public static uint ArgumentInner(uint value) => value == 0 ? value :
         throw new ArgumentException("invalid value", nameof(value), null);
 

@@ -148,6 +148,8 @@ internal static class NativeOperands
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
     {
         var dispatch = NativeDispatch.For(method);
+        var throws = Throws.Analyze(method, boundConstructors);
+        var interpolations = Interpolations.Analyze(method);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
@@ -176,7 +178,22 @@ internal static class NativeOperands
             }
 
             var code = instruction.OpCode.Code;
-            if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
+            if (throws.ParameterNames.Contains(instruction))
+            {
+                stack.Add(Kind.Other);
+            }
+            else if (interpolations.Folded.Contains(instruction))
+            {
+                if (interpolations.Consumed.Contains(instruction))
+                {
+                    Pop();
+                }
+                if (interpolations.Results.Contains(instruction))
+                {
+                    stack.Add(Kind.Object);
+                }
+            }
+            else if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
                 Code.Stloc_3 && dispatch.Kind(method.Body.Variables[FeatureConstants.Local(instruction)].VariableType,
                     FeatureConstants.Local(instruction)) is not null)
             {
@@ -292,7 +309,7 @@ internal static class NativeOperands
             {
                 var value = Pop();
                 if (value.Kind is not (Kind.Object or Kind.NullObject) &&
-                    !Throws.Analyze(method, boundConstructors).Raises.ContainsKey(instruction))
+                    !throws.Raises.ContainsKey(instruction))
                     throw new InvalidDataException(
                         $"Throw requires an object on the evaluation stack: {method.FullName}");
             }
@@ -361,8 +378,7 @@ internal static class NativeOperands
                         Code.Ldnull => Kind.NullObject,
                         Code.Ldelem_Ref when popped[1].Kind is Kind.Object or Kind.NullObject => Kind.Object,
                         // A folded throw's message is never a value; any other literal is a string object.
-                        Code.Ldstr => Throws.Analyze(method, boundConstructors).Operands.Contains(instruction)
-                            ? Kind.Other : Kind.Object,
+                        Code.Ldstr => throws.Operands.Contains(instruction) ? Kind.Other : Kind.Object,
                         Code.Neg or Code.Not => popped[0],
                         // All remaining supported pushi encodings produce int32 (constants,
                         // narrow conversions, sizeof and narrow indirect loads).

@@ -31,6 +31,248 @@ using var exampleModule = ModuleDefinition.ReadModule(assembly);
 var throwMethods = exampleModule.GetType("Examples.Throws").Methods;
 RequireLeanFixtures("CIL.Extraction.Translation", "CIL.Safety.Execution");
 
+CheckInterpolation();
+CheckNamedThrows();
+
+void CheckNamedThrows()
+{
+    foreach (var (method, fault, exception) in new[]
+    {
+        ("ThrowDestination", "argument", typeof(ArgumentException)),
+        ("ThrowLength", "argumentOutOfRange", typeof(ArgumentOutOfRangeException))
+    })
+    {
+        var entry = runtime.GetMethod(method)!;
+        foreach (var name in new string?[] { null, "", "destination" })
+        {
+            try
+            {
+                entry.Invoke(null, [name]);
+            }
+            catch (TargetInvocationException error) when (error.InnerException is ArgumentException raised &&
+                raised.GetType() == exception && raised.ParamName == name)
+            {
+                continue;
+            }
+            throw new InvalidOperationException($"Unexpected fault or parameter name for {method}.");
+        }
+        var instructions = throwMethods.Single(candidate => candidate.Name == method).Body.Instructions;
+        var throwPc = instructions.IndexOf(instructions.Single(site => site.OpCode.Code == Code.Throw));
+        var output = Path.Combine(root, method);
+        Directory.CreateDirectory(output);
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, $$"""
+            import Extracted
+            import CIL.Safety.SymbolicExecution
+            import CIL.Safety.HeapObjectFacts
+
+            /-! The parameter name may be null or any well-formed object reference. -/
+
+            namespace ExampleProof
+            open CIL.Safety
+
+            /-- The fault type and location are independent of the parameter name. -/
+            theorem correctness (memory : Memory) (name : ManagedReference)
+                (formed : formObject memory name = .ok (.object name)) :
+                ∃ fuel, invoke Extracted.program fuel 0 [.object name] memory =
+                  .error ⟨0, {{throwPc}}, .thrown .{{fault}}⟩ := by
+              cil_checked_steps [formed]
+            #print axioms correctness
+
+            end ExampleProof
+
+            """);
+        // Scalar and x64 can bind the CoreLib constructor. ARM64 exercises the fold itself.
+        queue.Add(new($"Throws::{method}(string)", proof, Path.Combine(output, "Verified"), Profile: "arm64-advsimd"),
+            () => Console.WriteLine($"PASS parameter name and exception type for {method} on ARM64"));
+    }
+
+    foreach (var (mutation, method, marker) in new[]
+    {
+        ("swapped", "ThrowDestination", "Unsupported exception constructor"),
+        ("null-message", "ThrowDestination", "Unsupported exception constructor"),
+        ("integer", "ThrowLength", "Unsupported exception constructor"),
+        ("local", "ThrowLength", "Unsupported exception constructor"),
+        ("address", "ThrowLength", "Unsupported exception constructor"),
+        ("interior-branch", "ThrowDestination", "Branch into a folded throw"),
+        ("head-branch", "ThrowLength", "")
+    })
+    {
+        var output = Path.Combine(root, "Named-" + mutation);
+        Directory.CreateDirectory(output);
+        File.Delete(Path.Combine(output, "Extracted.lean"));
+        var dll = Path.Combine(output, "Examples.dll");
+        using (var module = ModuleDefinition.ReadModule(assembly))
+        {
+            var target = module.GetType("Examples.Throws").Methods.Single(candidate => candidate.Name == method);
+            var code = target.Body.Instructions;
+            var il = target.Body.GetILProcessor();
+            var (message, name) = method == "ThrowDestination" ? (code[0], code[1]) : (code[1], code[0]);
+            if (code.Count != 4 || message.OpCode.Code != Code.Ldstr || name.OpCode.Code != Code.Ldarg_0)
+            {
+                throw new InvalidOperationException($"Unexpected compiled named throw in {method}");
+            }
+            switch (mutation)
+            {
+                case "swapped":
+                    il.Replace(message, il.Create(OpCodes.Ldarg_0));
+                    il.Replace(name, il.Create(OpCodes.Ldstr, (string)message.Operand));
+                    break;
+                case "null-message":
+                    il.Replace(message, il.Create(OpCodes.Ldnull));
+                    break;
+                case "integer":
+                    target.Parameters[0].ParameterType = module.TypeSystem.Int32;
+                    break;
+                case "local":
+                    target.Body.Variables.Add(new VariableDefinition(module.TypeSystem.String));
+                    target.Body.InitLocals = true;
+                    il.Replace(name, il.Create(OpCodes.Ldloc_0));
+                    break;
+                case "address":
+                    il.Replace(name, il.Create(OpCodes.Ldarga_S, target.Parameters[0]));
+                    break;
+                case "interior-branch":
+                    il.InsertBefore(code[0], il.Create(OpCodes.Br, name));
+                    il.InsertBefore(code[0], il.Create(OpCodes.Ldstr, "entered"));
+                    break;
+                case "head-branch":
+                    il.InsertBefore(code[0], il.Create(OpCodes.Br, code[0]));
+                    break;
+            }
+            module.Write(dll);
+        }
+        var parameter = mutation == "integer" ? "int" : "string";
+        var result = Execute(Extract("extract", dll, "Examples", $"Throws::{method}({parameter})", output,
+            "arm64-advsimd"));
+        if (mutation == "head-branch")
+        {
+            if (result.Code != 0)
+            {
+                throw new InvalidOperationException("Refused a branch to a named throw: " + result.Output);
+            }
+            Run(["lake", "env", "lean", Path.Combine(output, "Extracted.lean")], cwd: verification.CheckoutPackage());
+            Console.WriteLine("PASS a branch to the parameter load that starts a named throw keeps its fold");
+            continue;
+        }
+        if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+            !result.Output.Contains(marker, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Incorrect named throw rejection: {mutation}\n{result.Output}");
+        }
+        Console.WriteLine("PASS rejection of named throw: " + mutation);
+    }
+}
+
+void CheckInterpolation()
+{
+    const string CharacterSelector = "Throws::ThrowCharacter(char)";
+    var throwCharacter = runtime.GetMethod("ThrowCharacter")!;
+    foreach (var character in new[] { '\0', '\'', 'é', '\uD800', '\uFFFF' })
+    {
+        try
+        {
+            throwCharacter.Invoke(null, [character]);
+            throw new InvalidOperationException("Expected an exception for the invalid character.");
+        }
+        catch (TargetInvocationException error) when (error.InnerException?.GetType() == typeof(ArgumentException))
+        {
+            continue;
+        }
+    }
+    var instructions = throwMethods.Single(method => method.Name == throwCharacter.Name).Body.Instructions;
+    var raisePc = instructions.IndexOf(instructions.Single(site => site.OpCode.Code == Code.Throw));
+    var messagePc = instructions.IndexOf(instructions.Single(site =>
+        site.Operand is MethodReference { Name: "ToStringAndClear" }));
+    foreach (var profile in new[] { "scalar", "x64-v3", "arm64-advsimd" })
+    {
+        var output = Path.Combine(root, throwCharacter.Name, profile);
+        Directory.CreateDirectory(output);
+        var proof = Path.Combine(output, "Proof.lean");
+        File.WriteAllText(proof, $$"""
+            import Extracted
+            import CIL.Safety.Execution
+
+            /-! The direct interpolated throw retains both the message allocation and the fault site. -/
+
+            namespace ExampleProof
+            open CIL.Safety
+
+            /-- Every UTF-16 code unit raises ArgumentException at the original throw. -/
+            theorem correctness (character : BitVec 16) :
+                invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))] Memory.empty =
+                  .error ⟨0, {{raisePc}}, .thrown .argument⟩ := by
+              rfl
+            #print axioms correctness
+
+            /-- An explicit heap budget requires the unknown message size before the throw. -/
+            theorem messageBudget (character : BitVec 16) (budget : Nat) :
+                invoke Extracted.program 32 0 [.scalar (.i32 (character.zeroExtend 32))]
+                  { Memory.empty with heapBudget := some budget } =
+                    .error ⟨0, {{messagePc}}, .unsupported "Unmodelled string size under a heap budget"⟩ := by
+              rfl
+            #print axioms messageBudget
+
+            end ExampleProof
+
+            """);
+        queue.Add(new(CharacterSelector, proof, Path.Combine(output, "Verified"), Profile: profile),
+            () => Console.WriteLine($"PASS direct interpolated ArgumentException for every char ({profile})"));
+    }
+
+    foreach (var (mutation, marker) in new[]
+    {
+        ("literal-length", "Unsupported use of an interpolated string handler"),
+        ("wrong-handler-local", "Rejected external call"),
+        ("boolean-hole", "Unsupported use of an interpolated string handler"),
+        ("other-exception", "Unsupported exception constructor")
+    })
+    {
+        var output = Path.Combine(root, "Reject-" + mutation);
+        Directory.CreateDirectory(output);
+        var dll = Path.Combine(output, "Examples.dll");
+        using (var module = ModuleDefinition.ReadModule(assembly))
+        {
+            var body = module.GetType("Examples.Throws").Methods
+                .Single(method => method.Name == throwCharacter.Name).Body;
+            var sites = body.Instructions;
+            if (mutation == "literal-length")
+            {
+                var handler = sites.Single(site => site.OpCode.Code == Code.Call &&
+                    site.Operand is MethodReference { Name: ".ctor" });
+                var oversized = Instruction.Create(OpCodes.Ldc_I4, int.MaxValue);
+                body.GetILProcessor().Replace(handler.Previous.Previous, oversized);
+            }
+            else if (mutation == "wrong-handler-local")
+            {
+                var receiver = (VariableDefinition)sites.First(site =>
+                    site.OpCode.Code is Code.Ldloca or Code.Ldloca_S).Operand;
+                receiver.VariableType = module.TypeSystem.Int32;
+            }
+            else if (mutation == "boolean-hole")
+            {
+                var append = sites.Select(site => site.Operand).OfType<GenericInstanceMethod>()
+                    .Single(method => method.Name == "AppendFormatted");
+                append.GenericArguments[0] = module.TypeSystem.Boolean;
+            }
+            else
+            {
+                var constructor = (MethodReference)sites.Single(site => site.OpCode.Code == Code.Newobj).Operand;
+                constructor.DeclaringType = new TypeReference("System", "FormatException", module,
+                    constructor.DeclaringType.Scope);
+            }
+            module.Write(dll);
+        }
+        var result = Execute(Extract("extract", dll, "Examples", CharacterSelector, output));
+        if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+            !result.Output.Contains(marker, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Unexpected result for {mutation}: {result.Output}");
+        }
+        Console.WriteLine($"PASS rejection of {mutation}");
+    }
+}
+
 // Compare the exception type and throw site with the compiled method.
 foreach (var (name, selector, inputs) in new (string, string, uint[][])[]
 {

@@ -166,9 +166,24 @@ scalar width and signedness, integer-vector width or aggregate size from the lay
 a struct with span fields has no transfer.
 `step_call_model` executes the memory operation bound to the resolved method.
 
-The decoder reads the checked fold role before resolving a call. An exact runtime
-`System.Type` comparison supplies its Boolean result. The constructor of an allowlisted
-exception emits `nop` inside the matching throw sequence.
+The decoder reads the checked fold role before resolving a call.
+An exact runtime `System.Type` comparison supplies its Boolean result.
+The constructor of an allowlisted exception emits `nop` inside the matching throw sequence.
+
+[C# §12.8.3](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#1283-interpolated-string-expressions) permits several translations of a string-valued interpolation.
+The [fold](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) recognizes the emitted `DefaultInterpolatedStringHandler` calls.
+The handler constructor and append calls emit `nop`.
+The next handler address load pops the formatted value.
+`ToStringAndClear` emits `newString`, which allocates a `System.String` object with no modelled characters.
+An explicit heap budget stops execution at `newString` because the string's size is unknown.
+The handler uses the literal length and hole count to size its rented buffer.
+The decoder checks both counts against the actual segments to exclude oversized requests.
+Formatting a negative `sbyte`, `short`, `int` or `long` reads `NumberFormatInfo.CurrentInfo`.
+It calls the virtual `CultureInfo.GetFormat` when the current culture is a derived `CultureInfo`.
+The model assumes the current culture runs no user code there. Unsigned integers and characters never read it.
+The [`Char` implementation of `ISpanFormattable.TryFormat`](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) copies one UTF-16 code unit, even for an isolated surrogate.
+The model uses only that this output is nonempty. It does not expose the character.
+An immediate `throw new ArgumentException(message)` retains this allocation even though the fault carries only the exception type.
 
 The runtime table also models `INumberBase<P>.CreateTruncating<Q>(Q)` for integer primitives `P` and `Q`, a static virtual slot with no body in the extracted assemblies.
 `modelSite` lets the decoder take that call from the table only after an adjacent `constrained. P` prefix, where the slot binds `P`'s own member.

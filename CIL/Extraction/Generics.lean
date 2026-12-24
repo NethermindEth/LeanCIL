@@ -432,13 +432,14 @@ def nativeDispatchStorage (context : NativeDispatchContext) (type : TypeExpr)
     return .methodPointer signature
   none
 
-/-- Closed argument and local storage, including typed span views, and argument accesses, where
-    `pointer` holds the locals a `calli` consumes. -/
+/-- Closed argument and local storage with the argument accesses and `calli` pointer locals.
+    The unused handler slot is safe because `objectSites` rejects any live access to it. -/
 def closedArgumentsWith (layouts : List RawLayout) (closed : RawMethod)
     (context : NativeDispatchContext) (pointer : Nat → Bool) : Option RawArguments := do
   let parameters ← closed.parameters.mapM fun type =>
     nativeDispatchStorage context type <|> typeStorage layouts type
   let locals ← closed.locals.zipIdx.mapM fun (type, index) =>
+    if type == interpolationHandler then some .object else
     nativeDispatchStorage context type (some index) pointer <|> typeStorage layouts type
   let code ← closed.code.mapM argumentOperation
   let receiver := if closed.objectReceiver then StorageType.object else .reference
