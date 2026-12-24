@@ -591,7 +591,8 @@ A call site must name that closed class (`calleeMatchesSite`), whose receiver ta
 
 Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
 The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
-A field or local of its type holds an opaque reference, which no call takes as its receiver.
+A field of its type holds an opaque reference, which no call takes as its receiver.
+The extractor rejects locals of that type.
 The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 
 ## Arrays of class references
