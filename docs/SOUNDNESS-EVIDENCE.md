@@ -540,10 +540,11 @@ and its assembly-qualified owner. Omitting a foreign override conflicts with the
 target table. The translation certificate also checks that every catalog assembly is pinned.
 Constrained calls, interface dispatch, virtual slots named by external MemberRefs, unsupported
 override forms, additional metadata modules and unsupported signatures leave this fact uncovered.
-With all direct reference images supplied, the audit checks each AssemblyRef against its target's name, version, culture and publisher token.
+For each pinned assembly, the audit checks its AssemblyRefs against the supplied targets' names, versions, cultures and publisher tokens.
 It derives the token from the full definition key.
 It also compares each carried AssemblyRef token with the physical row in its source assembly.
-That assembly need not be a pin: a bound constructor carries its System.Runtime facade unpinned, and a missing source image leaves the fact uncovered.
+A bound constructor can carry an unpinned System.Runtime facade.
+For an unpinned source the audit checks only the physical row, and a missing source image leaves the fact uncovered.
 For scalar static generic calls on top-level classes with primitive type arguments, supply both the caller and the producer images.
 Lean reads the call operand, follows its MethodSpec, MemberRef, TypeRef and AssemblyRef, and requires a unique matching MethodDef in the producer.
 Each selected export in the pinned contracts sidecar must match the imported slot and the independently audited declaration closure.

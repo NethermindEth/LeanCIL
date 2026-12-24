@@ -81,12 +81,14 @@ def checkTupleFields (images : List PinnedImage) (evidence : List MethodEvidence
   let used ← [2, 3].filterM fun arity => tupleUsed arity evidence layouts
   if used.isEmpty then return false
   let prepared ← prepare images
-  used.allM fun arity =>
+  -- Missing coverage for one arity must not hide a contradiction at another.
+  let covered ← used.mapM fun arity =>
     resolvePlatformType prepared s!"ValueTuple`{arity}" .invalidTupleDefinition (tupleFields arity)
       runtimeAssembly (prepared.length + 1)
+  return covered.all id
 
 /-- Any supplied part of each selected tuple's forwarding chain agrees with the extraction.
-    `complete` records whether every selected tuple's fields were read from its defining image. -/
+    Coverage requires a selected tuple and the defining fields of every selected tuple. -/
 def TupleFieldsChecked (images : List PinnedImage) (evidence : List MethodEvidence)
     (layouts : List RawLayout) (complete : Bool) : Prop :=
   (checkTupleFields images evidence layouts).toOption = some complete

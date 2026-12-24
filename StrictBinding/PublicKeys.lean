@@ -83,8 +83,9 @@ def checkPublicKeys (images : List PinnedImage) (pins : List AssemblyPin)
   return seen && complete
 
 /-- Every supplied image agrees with the publisher tokens the evidence carries and the pins name.
-    `complete` records whether each carried assembly, pin and pin reference has a supplied image.
-    A complete check reproduces each referenced token from a full key or an unsigned definition. -/
+    Coverage requires a pin reference and images for all carried assemblies, pins and pin targets.
+    A complete check reproduces each pin's reference tokens from the target definitions.
+    A reference in an unpinned slice is checked only against its source row. -/
 def PublicKeysChecked (images : List PinnedImage) (pins : List AssemblyPin)
     (evidence : List MethodEvidence) (complete : Bool) : Prop :=
   (checkPublicKeys images pins evidence).toOption = some complete
