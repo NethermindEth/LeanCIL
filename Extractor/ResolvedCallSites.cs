@@ -37,7 +37,9 @@ internal sealed class ResolvedCallSites
     {
         if (site.OpCode.Code is not (Code.Call or Code.Callvirt)) return null;
         if (imports?.Slot(site) is int slot)
-            return (CallKind.Static, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count);
+            return site.OpCode.Code == Code.Callvirt
+                ? (CallKind.Instance, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count + 1)
+                : (CallKind.Static, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count);
         if (!direct.TryGetValue(site, out var callee) || virtualSlots.ContainsKey(site)) return null;
         var kind = TailCalls.IsCall(site) ? CallKind.Tail :
             ObjectTypes.ReceiverCall(site) ? CallKind.Instance : CallKind.Static;
@@ -52,7 +54,8 @@ internal sealed class ResolvedCallSites
     {
         var code = site.OpCode.Code;
         if (imports?.Slot(site) is not null)
-            return code == Code.Call && site.Previous?.OpCode.Code != Code.Constrained && !TailCalls.IsCall(site);
+            return code == Code.Call && site.Previous?.OpCode.Code != Code.Constrained && !TailCalls.IsCall(site) ||
+                code == Code.Callvirt && site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix;
         return code switch
         {
             Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained =>
@@ -112,7 +115,7 @@ internal sealed class ResolvedCallSites
                 {
                     Code.Ldftn => $".address {index}",
                     Code.Newobj when ObjectTypes.Candidate(target.DeclaringType) =>
-                        InstanceLink(target, index),
+                        InstanceLink(target, index, layouts),
                     Code.Newobj => $".aggregate {index} {layouts.Size(MethodSpecialization.DeclaringType(target))}",
                     _ => $".direct {index}"
                 };
@@ -122,11 +125,12 @@ internal sealed class ResolvedCallSites
         return entries;
     }
 
-    string InstanceLink(MethodDefinition constructor, int index)
+    string InstanceLink(MethodDefinition constructor, int index, MetadataValidation.LayoutContext layouts)
     {
         if (instanceLinks.TryGetValue(constructor, out var link)) return link;
-        var allocation = ObjectTypes.AllocationOf(constructor);
-        link = $".object {index} {LeanText.ClassList(allocation.Bases)} {allocation.Size}";
+        var allocation = ObjectTypes.AllocationOf(constructor, layouts);
+        var structs = string.Join(", ", allocation.Structs.Select(field => $"({field.Index}, {field.Size})"));
+        link = $".object {index} {LeanText.ClassList(allocation.Bases)} {allocation.Size} [{structs}]";
         instanceLinks.Add(constructor, link);
         return link;
     }

@@ -148,4 +148,53 @@ theorem Memory.Renamed.allocateObject {mapping : AllocationRenaming}
 
 #print axioms Memory.Renamed.allocateObject
 
+/-- Successful struct field storage allocation extends the allocation map exactly once and
+    charges the same budget on both sides. -/
+theorem Memory.Renamed.allocateFieldStorage {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
+    (size : Nat) (storage : Reference) (sourceAfter : Memory)
+    (success : allocateFieldStorage source size = .ok (storage, sourceAfter)) :
+    ∃ targetAfter,
+      allocateFieldStorage target size = .ok (mapping.allocate.reference storage, targetAfter) ∧
+      Memory.Renamed mapping.allocate scopes sourceAfter targetAfter := by
+  unfold CIL.Safety.allocateFieldStorage at success
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at success
+  split at success
+  · cases success
+  · rename_i affordable
+    cases allocated : CIL.Safety.allocate source
+        ⟨.managedHeap, ⟨size, objectAlignment, []⟩, true, [size]⟩ with
+    | error fault => simp [allocated, checkedAt, Except.mapError] at success
+    | ok pair =>
+      obtain ⟨identity, memory⟩ := pair
+      have valid : (Allocation.mk .managedHeap ⟨size, objectAlignment, []⟩ true
+          [size]).valid = true := by
+        unfold CIL.Safety.allocate at allocated
+        split at allocated <;> first | cases allocated | simp_all
+      obtain ⟨sourceMade, targetMade, sourceAllocated, targetAllocated, allocations⟩ :=
+        related.allocate sourceFormed targetFormed staticBounds _ _ (.refl scopes _) valid
+      rw [sourceAllocated] at allocated
+      cases allocated
+      simp only [sourceAllocated, checkedAt, Except.mapError, Bind.bind, Except.bind,
+        Pure.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at success
+      obtain ⟨rfl, rfl⟩ := success
+      have fresh : source.nextIdentity < mapping.allocate.sourceLimit := by
+        simp [AllocationRenaming.allocate, related.sourceLimit]
+      have image : mapping.allocate.image source.nextIdentity = target.nextIdentity := by
+        rw [← related.sourceLimit, mapping.allocate_fresh, related.targetLimit]
+      refine ⟨{ CIL.Safety.arrayMemory targetMade target.nextIdentity size with
+        heapBudget := source.heapBudget.map (· - size) }, ?_, ?_⟩
+      · simp [CIL.Safety.allocateFieldStorage, related.heapBudget, affordable, targetAllocated,
+          checkedAt, AllocationRenaming.reference, image, Except.mapError,
+          Bind.bind, Except.bind, Pure.pure, Except.pure]
+      · have renamed := allocations.arrayMemory source.nextIdentity size fresh
+        rw [image] at renamed
+        exact renamed.withHeapBudget _
+
+#print axioms Memory.Renamed.allocateFieldStorage
+
 end CIL.Safety

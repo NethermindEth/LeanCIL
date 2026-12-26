@@ -197,7 +197,8 @@ internal static class VerificationSelection
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
             "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
-            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement", "Lists" }
+            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement",
+            "Lists", "ClassStructFields", "ReadOnlyMemories" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",
@@ -207,6 +208,9 @@ internal static class VerificationSelection
             .Select(name => $"Tests/{name}.lean"));
         inputs["imports"].UnionWith(["Tests/ContractClosure.lean", "Tests/ContractImports/Lib.leancil.contracts", "Tests/ContractImports/ImportFixture.lean", "Tests/ContractImports/Caller.lean",
             "Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs", "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);
+        inputs["interfaces"].UnionWith(["Tests/InterfaceContracts/Contracts.lean", "Tests/InterfaceContracts/SizeLimit.lean",
+            "Tests/InterfaceContracts/Spec/Spec.csproj", "Tests/InterfaceContracts/Spec/Limits.cs",
+            "Tests/InterfaceContracts/App/App.csproj", "Tests/InterfaceContracts/App/Rules.cs"]);
         // The gates fixture copies the import fixture's projects by directory.
         inputs["gates"].UnionWith(["Tests/ContractImports/Lib/Lib.csproj", "Tests/ContractImports/Lib/Library.cs",
             "Tests/ContractImports/App/App.csproj", "Tests/ContractImports/App/Application.cs"]);

@@ -48,7 +48,7 @@ def modelCreatedType : CIL.RuntimeModel → Option RuntimeType
     creates an instance. -/
 def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option RuntimeType
   | .newobj constructor => match body.linkAt pc with
-    | some (.object _ bases _) => some ⟨constructor.owner, bases⟩
+    | some (.object _ bases _ _) => some ⟨constructor.owner, bases⟩
     | none =>
       (CIL.Extraction.runtimeModel body.environment .newobj constructor).bind modelCreatedType
     | _ => none
@@ -549,19 +549,20 @@ theorem StepContract.arrayAllocation {body : CIL.Method} {site : Nat} {operation
 #print axioms StepContract.arrayAllocation
 
 /-- `newobj` under an `.object` link hands the constructor a fresh instance of its owner with the
-    link's bases ahead of arguments checked before the allocation, and leaves the same instance
-    under the caller's remaining stack. -/
+    link's bases, its struct-typed fields given their own storage, ahead of arguments checked
+    before the allocation, and leaves the same instance under the caller's remaining stack. -/
 theorem StepContract.objectAllocation {body : CIL.Method} {site : Nat} {frame : Frame}
-    {stack arguments : List Value} {memory result : Memory} {object : Reference}
+    {stack arguments : List Value} {memory allocated result : Memory} {object : Reference}
     {constructor : CIL.Extraction.MethodRef} {bases : List CIL.Extraction.TypeExpr}
-    {size linkedSize index callee argc : Nat}
-    (linked : body.linkAt site = some (.object index bases linkedSize))
+    {size linkedSize index callee argc : Nat} {linkedFields fields : List (Nat × Nat)}
+    (linked : body.linkAt site = some (.object index bases linkedSize linkedFields))
     (checked : (stack.take argc).reverse.mapM (callArgument frame memory) = .ok arguments)
-    (success : allocateObject memory ⟨constructor.owner, bases⟩ size = .ok (object, result)) :
+    (success : allocateObject memory ⟨constructor.owner, bases⟩ size = .ok (object, allocated))
+    (stored : allocateStructFields object fields allocated = .ok result) :
     StepContract body site (.newobj constructor) frame stack memory
       (.call callee (.object (.address object) :: arguments)
         (.object (.address object) :: stack.drop argc) result) := by
-  have effect := allocateObject_effect success
+  have effect := allocateStructFields_effect (allocateObject_effect success) stored
   apply StepContract.of_effect
     (.objectAllocation effect (.inl (by simp only [objectSiteType, linked])))
   intro hm extension retained
@@ -681,11 +682,13 @@ theorem fieldLoad_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef)
     InstructionContract memory result stack values := by
   unfold fieldLoad at executed
   split at executed
-  · exact classFieldLoad_contract _ _ _ _ _ _ _ executed
-  · exact loadValueField_contract _ _ _ _ _ _ _ executed
-  · exact loadAggregateField_contract _ _ _ _ _ _ executed
-  · exact loadSpanFieldValue_contract _ _ _ _ _ _ _ executed
-  · cases executed
+  all_goals first
+    | exact classStructLoad_contract _ _ _ _ _ _ _ executed
+    | exact classFieldLoad_contract _ _ _ _ _ _ _ executed
+    | exact loadValueField_contract _ _ _ _ _ _ _ executed
+    | exact loadAggregateField_contract _ _ _ _ _ _ executed
+    | exact loadSpanFieldValue_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldLoad_contract
 
 /-- An instance field store that succeeds preserves checked effects and stack validity. -/
@@ -695,11 +698,13 @@ theorem fieldStore_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef
     InstructionContract memory result stack values := by
   unfold fieldStore at executed
   split at executed
-  · exact classFieldStore_contract _ _ _ _ _ _ _ executed
-  · exact storeValueField_contract _ _ _ _ _ _ executed
-  · exact storeAggregateField_contract _ _ _ _ _ _ executed
-  · exact storeSpanFieldValue_contract _ _ _ _ _ _ _ executed
-  · cases executed
+  all_goals first
+    | exact classStructStore_contract _ _ _ _ _ _ _ executed
+    | exact classFieldStore_contract _ _ _ _ _ _ _ executed
+    | exact storeValueField_contract _ _ _ _ _ _ executed
+    | exact storeAggregateField_contract _ _ _ _ _ _ executed
+    | exact storeSpanFieldValue_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldStore_contract
 
 /-- An instance field address that succeeds preserves checked effects and stack validity. -/
@@ -709,11 +714,11 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
     InstructionContract memory result stack values := by
   unfold fieldReference at executed
   split at executed
-  · exact structFieldAddress_contract _ _ _ _ _ executed
-  · exact structFieldAddress_contract _ _ _ _ _ executed
-  · exact spanFieldReference_contract _ _ _ _ _ _ _ executed
-  · cases executed
-  · cases executed
+  all_goals first
+    | exact structFieldAddress_contract _ _ _ _ _ executed
+    | exact classStructAddress_contract _ _ _ _ _ _ _ executed
+    | exact spanFieldReference_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldReference_contract
 
 /-- Pool calls retain the frame and preserve valid values while tracking rental obligations. -/
@@ -917,7 +922,8 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     | solve | exact .stackAllocation (by assumption)
     | solve | exact .arrayAllocation (by assumption)
     | solve | exact .newarr (by assumption)
-    | solve | exact .objectAllocation (by assumption) (by assumption) (by assumption)
+    | solve |
+        exact .objectAllocation (by assumption) (by assumption) (by assumption) (by assumption)
     | solve |
         apply StepContract.viewed (by assumption)
         apply StepContract.staticInstruction

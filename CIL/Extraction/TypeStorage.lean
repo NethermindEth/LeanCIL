@@ -67,11 +67,11 @@ def listElement : TypeExpr → Option ArrayElement
     else none
   | _ => none
 
-/-- Closed spans, integer vectors, primitive pools and primitive lists retain their type
-    applications. Other admitted generic structs use their layout index. -/
+/-- Closed spans, byte memories, integer vectors, primitive pools and primitive lists retain
+    their applications. Other admitted generic structs use their layout index. -/
 def objectApplicationAdmitted : TypeExpr → Bool
-  | type@(.apply ..) => type.isRuntimeSpan || (integerVectorWidth type).isSome ||
-      (arrayPoolElement type).isSome || (listElement type).isSome
+  | type@(.apply ..) => type.isRuntimeSpan || type.byteMemoryAccess?.isSome ||
+      (integerVectorWidth type).isSome || (arrayPoolElement type).isSome || (listElement type).isSome
   | _ => true
 
 /-- The storage of an enum over the primitive; `none` where `typeStorage` admits no enum. -/
@@ -104,12 +104,13 @@ def spanElementWidth (type : TypeExpr) (aggregateWidth : Nat := 0) : Option Nat 
   if let .aggregate .. := type then some aggregateWidth else
   ((arrayElementType type).map ArrayElement.width).orElse (fun _ => integerVectorWidth type)
 
-/-- Exact span metadata, including element width and write capability. -/
+/-- Exact span metadata, including element width and write capability. A memory is admitted
+    only over bytes, and is stored as the byte view its `Span` gives. -/
 def spanStorage (type : TypeExpr) (aggregateWidth : Nat := 0) : Option StorageType :=
   match type.spanApplication? with
   | some (elementType, writable) => do
     return .span (← spanElementWidth elementType aggregateWidth) writable
-  | none => none
+  | none => type.byteMemoryAccess?.map fun writable => .span 1 writable
 
 /-- A span of a primitive element has the same element width and writability as a span field of
     a generic owner and as span storage, so the generic layout check and local storage agree. -/
@@ -286,7 +287,7 @@ theorem typeStorageAt_field_aggregate {layoutAt : Nat → Option RawLayout} {typ
     ∃ identity, type = .aggregate identity index := by
   have notSpan (type : TypeExpr) : spanStorage type ≠ some (.field (.aggregate index)) := by
     unfold spanStorage
-    split <;> simp [bind, Option.bind_eq_some_iff]
+    split <;> simp [bind, Option.bind_eq_some_iff, Option.map_eq_some_iff]
   unfold typeStorageAt at resolved
   split at resolved <;> (repeat' split at resolved) <;>
     simp_all [Functor.map, Option.map_eq_some_iff, Option.bind_eq_some_iff,
@@ -307,7 +308,8 @@ def typeStorage (layouts : List RawLayout) : TypeExpr → Option StorageType :=
 def fieldKind? (layouts : List RawLayout) (type : TypeExpr) : Option FieldType :=
   match typeStorage layouts type, type with
   | some (.field kind), _ => some kind
-  | some (.span width writable), _ => some (.span width writable)
+  | some (.span width writable), .apply head _ =>
+    if head.isSpanHead then some (.span width writable) else none
   -- `typeStorage` has decided the vector's scope; the element primitive decides the lane.
   | some .vector128, .apply _ (.primitive element) =>
     FieldType.vector128 <$> element.fieldType?.bind VectorLane.ofField?

@@ -318,7 +318,7 @@ theorem literal_constructor_allocation (name message : String) (nameRef messageR
       .ok (memory, [.object (.address nameRef)]))
     (messageLoaded : stringLiteralInstruction message [] memory =
       .ok (memory, [.object (.address messageRef)])) :
-    newobjStep (some (.object constructor bases size)) method body pc frame
+    newobjStep (some (.object constructor bases size [])) method body pc frame
       [.object (.address messageRef), .object (.address nameRef)] memory =
       .error (.allocationFailure size 0) := by
   have firstArg := argument_of_literal frame nameLoaded
@@ -336,7 +336,7 @@ theorem literal_constructor_throw (program : CIL.Program) (entry pc callee fuel 
     (found : program[entry]? = some body) (first : body.code[pc]? = some (.ldstr name))
     (second : body.code[pc + 1]? = some (.ldstr message))
     (construct : body.code[pc + 2]? = some (.newobj method))
-    (linked : body.linkAt (pc + 2) = some (.object callee bases size))
+    (linked : body.linkAt (pc + 2) = some (.object callee bases size []))
     (throws : body.code[pc + 3]? = some .throw) (arity : method.parameters.length = 2)
     (owner : runtimeException? method.owner = some raised)
     (formed : memory.WellFormed) (affordable : size ≤ memory.heapBudget.getD size)

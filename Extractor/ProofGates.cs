@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using LeanCIL;
 using Mono.Cecil;
 using Nethermind.LeanCIL;
+using Pe = System.Reflection.PortableExecutable;
+using Srm = System.Reflection.Metadata;
 
 partial class Program
 {
@@ -23,11 +25,13 @@ partial class Program
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null,
+        string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null,
+        string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -106,7 +110,7 @@ partial class Program
         internal required string Method, ExtractionProfile;
         /// <summary>The gate's contract imports as `extract` arguments, with paths resolved.</summary>
         internal required string[] Imports;
-        /// <summary>The sidecars and implementations the gate names, whose change selects the row.</summary>
+        /// <summary>Changes to named sidecars, implementations or interface sources select this row.</summary>
         internal required string[] ImportFiles;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
@@ -636,14 +640,26 @@ partial class Program
             : RunBatch(new BatchManifest(1, gates.ProofRoot, [.. requests.Skip(start).Take(end - start)]),
                 gates.OutputRoot, options, [.. statements.Skip(start).Take(end - start)]);
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
+        // A compared variant also depends on production when the selection omits production itself.
+        var invalidClaims = new Dictionary<GateRow, string>();
+        foreach (var (row, index) in requestIndex)
+        {
+            if (options.CheckOnly || row.Variant != "production" || Verified(index.Proof) is not { } proved)
+                continue;
+            if (GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output))
+                is not { } problem) continue;
+            invalidClaims.Add(row, problem);
+            File.Delete(Path.Combine(row.Output, "verified.json"));
+        }
         (GateStatement?, string?) Statement(GateRow row)
         {
-            if (options.CheckOnly || row.Variant == "production" || !requestIndex.TryGetValue(row, out var index))
-                return (null, null);
+            if (options.CheckOnly || !requestIndex.TryGetValue(row, out var index)) return (null, null);
+            if (row.Variant == "production") return (null, invalidClaims.GetValueOrDefault(row));
             var own = Verified(row.Expect == "rejected" ? index.Refutation : index.Proof);
             if (row.Statement == "independent")
                 return (new("independent", null, own is null ? null : StatementOf(own)), null);
             var origin = production[(row.Gate, row.Profile)];
+            if (invalidClaims.TryGetValue(origin, out var problem)) return (null, problem);
             var verified = requestIndex.TryGetValue(origin, out var at);
             return CompareStatement(row.Expect == "rejected", own?.theorem ?? row.Theorem,
                 $"Production {origin.Name}", origin.Stage ?? (verified ? run.Results[at.Proof].stage : "build"),
@@ -663,7 +679,8 @@ partial class Program
         foreach (var (row, result) in selected.Zip(results).Where(pair => pair.Second.stage == StatementIdentityStage))
         {
             // A certifying variant whose statement differs from production's keeps no certificate.
-            if (row.Expect == "verified") File.Delete(Path.Combine(row.Output, "verified.json"));
+            if (row.Expect == "verified" && row.Variant != "production")
+                File.Delete(Path.Combine(row.Output, "verified.json"));
             if (options.Json) continue;
             Console.WriteLine($"FAIL {row.Name} (stage: {StatementIdentityStage})");
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
@@ -829,6 +846,8 @@ partial class Program
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
                 typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
+                interfaceSources = gate.interfaceSources ?? defaults.interfaceSources,
                 imports = gate.imports ?? defaults.imports,
                 importImplementations = gate.importImplementations ?? defaults.importImplementations,
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
@@ -842,7 +861,7 @@ partial class Program
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
-            var imports = GateImports(gate, directory);
+            var (imports, interfaces) = GateImports(gate, directory);
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -930,8 +949,8 @@ partial class Program
                     ExpectedProgram = program, ProgramOf = programOf, RefutationProof = refutationProof,
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
-                    Imports = [.. imports.Arguments()],
-                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values],
+                    Imports = [.. imports.Arguments(), .. interfaces.Arguments()],
+                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values, .. interfaces.Sources.Values],
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -945,11 +964,17 @@ partial class Program
     /// The contract imports a gate names, as the `extract` options of the same names; sidecar and implementation
     /// paths are relative to the manifest's directory.
     /// </summary>
-    static ImportOptions GateImports(ProofGateEntry gate, string directory)
+    static (ImportOptions, InterfaceAssumptions) GateImports(ProofGateEntry gate, string directory)
     {
         var options = new ImportOptions();
+        var interfaces = new InterfaceAssumptions();
         try
         {
+            foreach (var contract in gate.interfaceContracts ?? [])
+                interfaces.Add(InterfaceAssumptions.ContractOption, contract);
+            foreach (var source in gate.interfaceSources ?? [])
+                interfaces.Add(InterfaceAssumptions.SourceOption, source, directory);
+            interfaces.Validate();
             foreach (var sidecar in gate.imports ?? []) options.Add("--import", sidecar, directory);
             foreach (var (option, values) in new[]
             {
@@ -962,7 +987,7 @@ partial class Program
         {
             throw new InvalidDataException("Invalid contract import of gate " + gate.name + ": " + error.Message);
         }
-        return options;
+        return (options, interfaces);
     }
 
     /// <summary>Checks the variant chains and binds each comparison to its row in the same profile.</summary>
@@ -1275,8 +1300,6 @@ partial class Program
         var expected = originReport?.statementIdentity;
         var identity = report.statementIdentity;
         const string requirement = "an expected rejection needs the refuted theorem to state";
-        const string predicates = "MethodContract.Holds, OutcomeContract.Holds, OutcomeContract.HoldsCLR " +
-            "or OutcomeContract.HoldsAtEntryCLR";
         var reason = originReport is null
             ? $"""{origin} did not verify (stage: {originStage}), so the statement of {theorem
                 } has nothing to match."""
@@ -1284,7 +1307,7 @@ partial class Program
             ? $"""{origin} has no statement to compare: {expected?.termError ?? "none reported"}"""
             : refutes && !StatesContract(expected.term.Value)
             ? $"""{origin} does not state a contract's Holds, so {theorem} has no refutation to state: {
-                requirement} {predicates}"""
+                requirement} {ContractPredicateNames}"""
             : identity?.matches is null ? $"""{theorem} was not compared with the statement of {origin}."""
             : identity.matches == true ? null
             : refutes && report.refutation is null
@@ -1300,6 +1323,52 @@ partial class Program
             : $"""{reason}{'\n'}  {origin}: {originText ?? "unavailable"}{'\n'}  {label}: {shown}""";
         return (new(status, originText, shown), error);
     }
+
+    static JsonElement ReadIdentity(string output)
+    {
+        using var identity = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
+        return identity.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Why `theorem`, production's verified theorem, is not a gate's claim about its method, or null when it is.
+    /// </summary>
+    /// <param name="theorem">The theorem's name, for the message.</param>
+    /// <param name="claim">The audited contract claim in the theorem's statement, if any.</param>
+    /// <param name="identity">The manifest of the extraction the theorem verified against.</param>
+    /// <remarks>
+    /// The statement must be a library contract's <c>Holds</c> of the extraction's program at the index of its entry
+    /// method, the method the gate names. Otherwise a theorem that verifies, such as a helper lemma or a contract of
+    /// a callee, would pass the gate while saying nothing about that method.
+    /// </remarks>
+    internal static string? GateClaimProblem(string theorem, AuditClaim? claim, JsonElement identity)
+    {
+        var entry = identity.GetProperty("entry").GetString();
+        var methods = identity.GetProperty("methods");
+        var subject = $"a gate's theorem states the Holds of a contract ({ContractPredicateNames}) of {
+            ExtractedProgram} at the index of {entry}";
+        if (claim is null) return $"{theorem} does not state a contract's Holds; {subject}.";
+        // Only an extraction with imports generates `Extracted.ImportsHold`; any other premise of that name is the
+        // proof author's own and may be unsatisfiable.
+        if (claim.usesImports is not { } usesImports)
+            return $"{theorem}'s audit did not report whether it holds under an import premise.";
+        if (usesImports && (!identity.TryGetProperty("imports", out var imports) ||
+            imports.GetArrayLength() == 0))
+            return $"{theorem} requires an import premise but the extraction has no imports.";
+        if (claim.program != ExtractedProgram)
+            return $"{theorem} states {claim.contract} of {
+                claim.program ?? "a program that is not a constant"}; {subject}.";
+        if (claim.method is not { } index || index < 0 || index >= methods.GetArrayLength())
+            return $"{theorem} states {claim.contract} of method {
+                claim.method?.ToString() ?? "that is not a numeral"}, which names none of the extraction's {
+                methods.GetArrayLength()} methods; {subject}.";
+        var signature = methods[index].GetProperty("signature").GetString();
+        return index == 0 && signature == entry ? null
+            : $"{theorem} states {claim.contract} of method {index}, {signature}; {subject}.";
+    }
+
+    const string ContractPredicateNames = "MethodContract.Holds, OutcomeContract.Holds, " +
+        "OutcomeContract.HoldsCLR or OutcomeContract.HoldsAtEntryCLR";
 
     /// <summary>
     /// The library contract predicates, by declaring module and name, that a `rejected` variant refutes.
@@ -1347,6 +1416,7 @@ partial class Program
         using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
         if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
         if (!changed.Any(path => Path.GetExtension(path) == ".cs")) return false;
+        if (InlinedConstantChanged(extraction.Assembly, changed)) return true;
         using var module = ModuleDefinition.ReadModule(extraction.Assembly);
         if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
         if (identity.RootElement.GetProperty("references").GetArrayLength() > 0) return true;
@@ -1358,6 +1428,54 @@ partial class Program
                 changed.Contains(Path.GetFullPath(point.Document.Url)))) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether a changed source declares a value the compiler copies into its users' IL, and an assembly beside
+    /// `assembly` was compiled from it, so a method using the value changed with no sequence point in that source.
+    /// </summary>
+    /// <remarks>
+    /// Constants, enum members and optional parameter defaults may come from any assembly the extracted one was
+    /// compiled against, which need not be among its references. Sources are matched by text, so a comment or
+    /// string can only add a selection, and a removed source counts. Only assemblies with a portable PDB, beside
+    /// `assembly` or embedded, name their sources.
+    /// </remarks>
+    static bool InlinedConstantChanged(string assembly, HashSet<string> changed)
+    {
+        var declaring = changed.Where(path => Path.GetExtension(path) == ".cs" &&
+            (!File.Exists(path) || InlinedConstantDeclaration.IsMatch(File.ReadAllText(path))))
+            .ToHashSet(GatePathComparer);
+        return declaring.Count > 0 && Directory.EnumerateFiles(Path.GetDirectoryName(assembly)!, "*.dll")
+            .Any(path => SourceDocuments(path).Any(document => declaring.Contains(Path.GetFullPath(document))));
+    }
+
+    /// <summary>A possible constant, enum or optional parameter default in a compiled source.</summary>
+    /// <remarks>
+    /// A default may follow a comment or an attribute argument holding any punctuation, so every assignment counts.
+    /// Ordinary assignments can also select the assembly's gates.
+    /// </remarks>
+    [GeneratedRegex(@"\b(?:const|enum|DefaultParameterValue(?:Attribute)?)\b|(?<![=!<>])=(?![=>])")]
+    private static partial Regex InlinedConstantDeclaration { get; }
+
+    /// <summary>The sources the portable PDB of the assembly at `path`, beside it or embedded, records.</summary>
+    static string[] SourceDocuments(string path)
+    {
+        try
+        {
+            using var image = new Pe.PEReader(File.OpenRead(path));
+            if (!image.HasMetadata) return [];
+            var embedded = image.ReadDebugDirectory().FirstOrDefault(entry =>
+                entry.Type == Pe.DebugDirectoryEntryType.EmbeddedPortablePdb);
+            var pdb = Path.ChangeExtension(path, ".pdb");
+            using var provider = embedded.DataSize > 0 ? image.ReadEmbeddedPortablePdbDebugDirectoryData(embedded)
+                : File.Exists(pdb) ? Srm.MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb))
+                : null;
+            if (provider is null) return [];
+            var reader = provider.GetMetadataReader();
+            return [.. reader.Documents.Select(document => reader.GetString(reader.GetDocument(document).Name))];
+        }
+        // A native image or a Windows PDB names no portable sources.
+        catch (BadImageFormatException) { return []; }
     }
 
     /// <summary>The sidecars and implementations an extraction bound, directly or through other imports.</summary>

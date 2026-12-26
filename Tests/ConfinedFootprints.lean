@@ -31,15 +31,13 @@ theorem list_creation_is_private {owner : CIL.Extraction.TypeExpr} {element : CI
     Confined [] memory result := by
   obtain ⟨allocated, effect, same, _⟩ := createList_effect made
   rw [same]
-  have before := Confined.of_memoryBelow effect.below effect.allocations.next
+  have before := Confined.of_memoryBelow effect.memoryBelow effect.allocations.next
   refine before.trans_covered (list_change_at_zero _ _ _) ?_
   intro entry member
   rw [List.mem_singleton] at member
   subst entry
   apply Or.inl
-  cases effect with
-  | fresh _ allocation _ =>
-    exact Nat.le_of_eq (allocation_identity_fresh _ _ _ _ allocation).1.symm
+  exact Nat.le_of_eq (congrArg Reference.allocation effect.start).symm
 #print axioms list_creation_is_private
 
 /-- Unsigned caller elements lose their high bits before they reach the evaluation stack. -/
