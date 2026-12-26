@@ -96,7 +96,7 @@ theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
 @[simp] theorem intrinsic_not128 (a : V128) :
     evalIntrinsic (.vector (.bnot 128)) [.v128 a] = some (.v128 (~~~a)) := rfl
 @[simp] theorem intrinsic_zero128 :
-    evalIntrinsic (.vector (.zero 128)) [] = some (.v128 0) := rfl
+    evalIntrinsic (.vector (.zero 128)) [] = some (.v128 0#128) := rfl
 @[simp] theorem intrinsic_ones128 :
     evalIntrinsic (.vector (.ones 128)) [] = some (.v128 (~~~0)) := rfl
 #print axioms intrinsic_ones128
@@ -151,11 +151,11 @@ theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
 #print axioms intrinsic_sse_align
 #print axioms intrinsic_extract128
 
-@[simp] theorem lane128_zero (i : Nat) : lane64 (BitVec.ofNat 128 0) i = 0 := by
+@[simp] theorem lane128_zero (i : Nat) : lane64 0#128 i = 0 := by
   simp [lane64]
 
 @[simp] theorem adv_incoming_zero (a b : W64) :
-    advExtract64 (BitVec.ofNat 128 0) (pack128 a b) 1 = pack128 0 a := by
+    advExtract64 0#128 (pack128 a b) 1 = pack128 0 a := by
   change advExtract64 (pack128 0 0) (pack128 a b) 1 = pack128 0 a
   exact adv_incoming 0 0 a b
 

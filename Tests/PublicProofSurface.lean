@@ -88,6 +88,58 @@ theorem vector_literal_rewrite (memory : Memory) (frame : Frame) (vector reverse
 #print axioms vector_literal_rewrite
 
 open CIL.Extraction in
+/-- The three-operand AVX-512 alignment over four unsigned words. -/
+private def alignMethod : MethodRef :=
+  { owner := .atom intrinsicsScope "System.Runtime.Intrinsics.X86.Avx512F/VL" .classType,
+    name := name!"AlignRight64", hasThis := false, genericArity := 0,
+    returnType := wordVector 256,
+    parameters := [wordVector 256, wordVector 256, .primitive .byte] }
+
+open CIL.Extraction in
+/-- The sign bits of the four aligned words supply the branch condition. -/
+private def moveMaskMethod : MethodRef :=
+  { owner := .atom intrinsicsScope "System.Runtime.Intrinsics.X86.Avx512DQ" .classType,
+    name := name!"MoveMask", hasThis := false, genericArity := 0,
+    returnType := .primitive .int32, parameters := [wordVector 256] }
+
+/-- Both successors return the aligned vector that supplied the branch condition. -/
+@[cil_code] def branchOnAligned : CIL.Method :=
+  { profile := { architecture := .x64, avx512F := true, avx512FVL := true, avx512DQ := true },
+    locals := [], returnsValue := true,
+    code := [.ldarg 0, .call zeroMethod, .ldc_i4 3#32, .call alignMethod, .dup,
+      .call moveMaskMethod, .brtrue 8, .ret, .ret] }
+cil_runtime_models branchOnAligned
+
+open CIL.Vector in
+/-- A single lane lemma rewrites the branch fact and the result on both paths. -/
+theorem aligned_zero_rewrite (program : CIL.Program) (index : Nat)
+    (found : program[index]? = some branchOnAligned) (frame : Frame) (memory : Memory)
+    (first second third fourth : CIL.W64) :
+    ∃ fuel result returned, run program fuel index 0
+      [.scalar (.v256 (pack256 first second third fourth))] frame [] memory =
+        .ok (result, returned) ∧ returned = [.scalar (.v256 (pack256 0 first second third))] := by
+  cil_contract_steps [found]
+  split <;> rename_i condition
+  all_goals
+    rw [avx512_incoming] at condition
+    cil_contract_steps [found]
+    rw [avx512_incoming]
+#print axioms aligned_zero_rewrite
+
+/-- The literal exposed by evaluation matches a consumer's pattern at every vector width. -/
+theorem vector_zero_literals (accept : Option CIL.Value → Prop)
+    (small : accept (some (.v128 0#128))) (medium : accept (some (.v256 0#256)))
+    (large : accept (some (.v512 0#512))) :
+    accept (CIL.evalIntrinsic (.vector (.zero 128)) []) ∧
+    accept (CIL.evalIntrinsic (.vector (.zero 256)) []) ∧
+    accept (CIL.evalIntrinsic (.vector (.zero 512)) []) := by
+  simp only [cil_eval]
+  guard_target =ₛ accept (some (.v128 0#128)) ∧ accept (some (.v256 0#256)) ∧
+    accept (some (.v512 0#512))
+  exact ⟨small, medium, large⟩
+#print axioms vector_zero_literals
+
+open CIL.Extraction in
 /-- The closed Unsafe.BitCast from the fixture's 32-byte aggregate to Vector256<UInt64>. -/
 private def bytesToVector : MethodRef :=
   let source := TypeExpr.aggregate "Fixture::Bytes" 0
