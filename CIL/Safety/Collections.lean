@@ -25,9 +25,9 @@ def listNumber (element : CIL.ArrayElement) : CIL.Value → Option Nat
 def listValue (element : CIL.ArrayElement) (number : Nat) : CIL.Value :=
   match element.width with
   | 1 => .i32 (if element.signed then (BitVec.ofNat 8 number).signExtend 32
-      else BitVec.ofNat 32 number)
+      else (BitVec.ofNat 8 number).zeroExtend 32)
   | 2 => .i32 (if element.signed then (BitVec.ofNat 16 number).signExtend 32
-      else BitVec.ofNat 32 number)
+      else (BitVec.ofNat 16 number).zeroExtend 32)
   | 8 => .i64 (BitVec.ofNat 64 number)
   | _ => .i32 (BitVec.ofNat 32 number)
 
@@ -67,6 +67,7 @@ def listInstruction (operation : CIL.ListOperation) (owner : CIL.Extraction.Type
     return (memory, .object (.address object) :: rest)
   | .count, .object receiver :: rest =>
     let (_, items) ← listItems memory element receiver
+    if items.length > maxArrayLength then .error .invalidState else pure ()
     return (memory, .scalar (.i32 (BitVec.ofNat 32 items.length)) :: rest)
   | .add, .scalar value :: .object receiver :: rest =>
     let (identity, items) ← listItems memory element receiver

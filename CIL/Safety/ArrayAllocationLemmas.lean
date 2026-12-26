@@ -105,7 +105,7 @@ theorem ArrayAllocationEffect.below {memory result : Memory} {view : ArrayView}
   | fresh _ _ allocation =>
     have before := allocate_preserves_memory_below _ _ _ _ allocation
     have fresh := (allocation_identity_fresh _ _ _ _ allocation).1
-    refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl⟩
+    refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl, fun _ _ => rfl⟩
     · intro identity old offset
       simp only [arrayMemory, fresh, beq_iff_eq, if_neg (Nat.ne_of_lt old)]
     · intro identity old offset writing

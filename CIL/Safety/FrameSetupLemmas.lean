@@ -915,7 +915,7 @@ theorem Memory.enterActivation_setup (m : Memory) :
     FrameSetup m.nextIdentity m m.enterActivation [] [] := by
   have grows := Nat.le_succ m.nextIdentity
   refine ⟨⟨⟨grows, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
-    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_⟩, rfl, rfl, ?_,
+    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_, fun _ _ => rfl⟩, rfl, rfl, ?_,
     by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩, rfl⟩
   · intro id bound offset
     simp [Memory.enterActivation, Nat.ne_of_lt bound]

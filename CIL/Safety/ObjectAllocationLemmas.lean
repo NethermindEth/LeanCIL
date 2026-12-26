@@ -184,7 +184,7 @@ theorem ObjectAllocationEffect.below {memory result : Memory} {type : RuntimeTyp
         (result = created ∨ ∃ bytes, write created ⟨identity, 0⟩ bytes 1 = .ok result) :=
       ⟨_, by
         have before := allocate_preserves_memory_below _ _ _ _ allocation
-        refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl⟩
+        refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl, fun _ _ => rfl⟩
         · intro identity old offset
           simp only [arrayMemory, fresh, beq_iff_eq, Nat.ne_of_lt old, ite_false]
         · intro identity old offset writing

@@ -619,9 +619,10 @@ identity:
 - A null receiver throws `NullReferenceException`, as the virtual call does.
 
 Elements are kept as numbers in the element's width, truncating an `int32` argument as `stelem`
-does. The indexer extends a read element to the stack width as `ldelem` does. Allocation and
-renaming lemmas carry the table with the allocation it describes, so a proof about an instance
-is independent of the identity it was allocated at.
+does. On read, the indexer truncates even caller-supplied numbers to the element width before
+sign- or zero-extending them to the stack width. `Count` rejects caller-supplied lengths above
+the array length limit as invalid state. Allocation and renaming lemmas carry the table with
+its allocation, so a proof about an instance is independent of its allocated identity.
 
 The list instance has zero modeled payload bytes. Neither it nor the contents consume
 `Memory.heapBudget`. A list's contents occupy logical offset zero in the contract footprint.

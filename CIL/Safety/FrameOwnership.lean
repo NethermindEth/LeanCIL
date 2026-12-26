@@ -79,12 +79,20 @@ theorem expireAll_slots (ids : List AllocationId) (m : Memory) :
 
 #print axioms expireAll_slots
 
+/-- Expiring frame allocations keeps collection contents unchanged. -/
+theorem expireAll_collections (ids : List AllocationId) (m : Memory) :
+    (ids.foldl expire m).collections = m.collections := by
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id ids ih => exact ih (expire m id)
+#print axioms expireAll_collections
+
 /-- Leaving a frame keeps every allocation it does not own, such as an object the method
     created, which outlives the activation that allocated it. -/
 theorem leaveFrame_memoryAt (frame : Frame) (m : Memory) {id : AllocationId}
     (notOwned : id ∉ frame.owned) : MemoryAt id m (leaveFrame frame m) := by
   have retained := expireAll_retained_fields frame.owned m
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, congrFun (expireAll_collections frame.owned m) id⟩
   · simp [leaveFrame, expireAll_allocations, notOwned]
   · intro offset
     simp only [leaveFrame, retained.1]

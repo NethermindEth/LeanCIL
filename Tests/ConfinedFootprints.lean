@@ -1,3 +1,4 @@
+import CIL.Safety.CollectionEffects
 import CIL.Safety.MethodContract
 import CIL.Safety.ConfinedSnapshots
 
@@ -5,6 +6,57 @@ import CIL.Safety.ConfinedSnapshots
 namespace Tests.ConfinedFootprints
 
 open CIL.Safety
+
+/-- A caller's list cannot change through an empty footprint or through a range at offset one. -/
+theorem list_change_requires_zero {memory : Memory} {id : AllocationId}
+    (old : id < memory.nextIdentity) (held : memory.collections id = some (.list .unsigned8 [])) :
+    ¬ Confined [] memory (setCollection memory id (.list .unsigned8 [1])) ∧
+    ¬ Confined [(⟨id, 1⟩, 1)] memory (setCollection memory id (.list .unsigned8 [1])) := by
+  constructor <;> intro framed
+  all_goals
+    have kept := framed.collections id old (by simp [Outside])
+    simp [setCollection, held] at kept
+#print axioms list_change_requires_zero
+
+/-- Covering the logical location of the list permits replacing its contents. -/
+theorem list_change_at_zero (memory : Memory) (id : AllocationId) (contents : CollectionState) :
+    Confined [(⟨id, 0⟩, 1)] memory (setCollection memory id contents) :=
+  Confined.setCollection contents (by simp [Outside])
+#print axioms list_change_at_zero
+
+/-- A newly allocated list is private, including its initial contents. -/
+theorem list_creation_is_private {owner : CIL.Extraction.TypeExpr} {element : CIL.ArrayElement}
+    {memory result : Memory} {object : Reference}
+    (made : createList owner element memory = .ok (object, result)) :
+    Confined [] memory result := by
+  obtain ⟨allocated, effect, same, _⟩ := createList_effect made
+  rw [same]
+  have before := Confined.of_memoryBelow effect.below effect.allocations.next
+  refine before.trans_covered (list_change_at_zero _ _ _) ?_
+  intro entry member
+  rw [List.mem_singleton] at member
+  subst entry
+  apply Or.inl
+  cases effect with
+  | fresh _ allocation _ =>
+    exact Nat.le_of_eq (allocation_identity_fresh _ _ _ _ allocation).1.symm
+#print axioms list_creation_is_private
+
+/-- Unsigned caller elements lose their high bits before they reach the evaluation stack. -/
+theorem narrow_list_elements :
+    listValue .unsigned8 300 = .i32 44 ∧ listValue .boolean 257 = .i32 1 ∧
+    listValue .unsigned16 65537 = .i32 1 ∧ listValue .character 65538 = .i32 2 :=
+  ⟨rfl, rfl, rfl, rfl⟩
+#print axioms narrow_list_elements
+
+/-- A caller cannot obtain a wrapped Count from contents exceeding the runtime limit. -/
+theorem oversized_list_count (owner : CIL.Extraction.TypeExpr) {memory : Memory}
+    {receiver : ManagedReference} {identity : AllocationId} {items : List Nat}
+    (found : listItems memory .unsigned8 receiver = .ok (identity, items))
+    (oversized : items.length > maxArrayLength) :
+    listInstruction .count owner .unsigned8 [.object receiver] memory = .error .invalidState := by
+  simp [listInstruction, found, oversized, Bind.bind, Except.bind]
+#print axioms oversized_list_count
 
 /-- Per-word facts close a word footprint of any arity in one `simp` call. -/
 theorem outside_three_words {r q s : Reference} {id offset : Nat} (hr : OutsideWord r id offset)

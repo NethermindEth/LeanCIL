@@ -61,7 +61,8 @@ def initStructHome (memory : Memory) (home : Reference) (size : Nat) (spans : Li
 theorem initStructHome_memory_below {memory : Memory} {home : Reference} {size watermark : Nat}
     {spans : List SpanField} {zero : Bool} (above : watermark ≤ home.allocation) :
     MemoryBelow watermark memory (initStructHome memory home size spans zero) := by
-  refine ⟨fun _ _ => rfl, fun id below offset => ?_, fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+  refine ⟨fun _ _ => rfl, fun id below offset => ?_, fun _ _ _ _ => rfl,
+    fun _ _ _ => rfl, fun _ _ => rfl⟩
   simp only [initStructHome]
   split
   · rename_i hit

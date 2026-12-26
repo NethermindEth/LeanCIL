@@ -137,7 +137,8 @@ theorem valid_after_confined {result : Memory}
 
 /-- Revoking read authority over the whole allocation is confined to it. -/
 theorem revoke_confined : Confined [(source.reference, size)] sample revoked := by
-  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, ?_, ?_, fun _ _ _ _ => rfl⟩
+  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, ?_, ?_, fun _ _ _ _ => rfl,
+    fun _ _ _ => rfl⟩
   · intro id _ offset
     simp [permitted, viewContains, revoked, sample]
   · intro id old offset outside

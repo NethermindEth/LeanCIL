@@ -104,7 +104,8 @@ theorem writeSnapshot_preserves_memory_below (m result : Memory) (r : Reference)
   · cases h
   · cases h
     have preserved := write_preserves_memory_below _ _ _ _ _ _ fresh hw
-    refine ⟨preserved.allocations, ?_, preserved.permissions, preserved.slots⟩
+    refine ⟨preserved.allocations, ?_, preserved.permissions, preserved.slots,
+      preserved.collections⟩
     intro id old offset
     have different : id ≠ r.allocation := by omega
     simp [different]
