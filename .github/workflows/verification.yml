@@ -79,7 +79,7 @@ jobs:
     needs: select
     if: needs.select.outputs.has-suites == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
       # Reads earlier runs' jobs, logs and library artifacts.
@@ -473,11 +473,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The one proof cost job: it measures nothing. A pull request compares its head's rows with the rows
-  # main published for its merge base; a push to main publishes its rows, and later runs find this
-  # job by its name.
+  # A main push publishes its rows. Other runs compare each source with the nearest main
+  # publication on the base's first-parent history, without measuring a second tree.
   proof-cost:
-    name: Proof cost
+    name: ${{ github.event_name == 'push' && 'Proof cost' || 'Proof cost report' }}
     needs: [select, suites]
     if: >-
       ${{ !cancelled() && needs.select.outputs.cost-sources != '' && needs.select.outputs.cost-sources != '[]' }}
@@ -485,7 +484,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Reads the jobs, logs and rows of main's run of the merge base.
+      # Reads the jobs, logs and rows of main pushes.
       actions: read
     env:
       DOTNET_NOLOGO: true
@@ -497,7 +496,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # Merge commit, base and ten first-parent ancestors.
+          fetch-depth: 12
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -507,44 +507,23 @@ jobs:
           pattern: proof-cost-head-rows-*
           merge-multiple: true
           path: ${{ runner.temp }}/head-rows
-      # The push to main of the merge base measured these rows with main's code and logged their
-      # digest. No other run supplies a base, and this run never measures one.
-      - name: Find the rows main published for the merge base
-        id: published
+      - name: Compare proof cost with the nearest published rows
+        id: compare
         if: github.event_name != 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          dotnet run --file scripts/FindCertifiedLibrary.cs -- --repository "$GITHUB_REPOSITORY"
-          --workflow verification.yml --proof-cost-rows "$(git rev-parse "$BASE")" --output "$GITHUB_OUTPUT"
-      - name: Download the published rows
-        if: steps.published.outputs.artifact-id != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ steps.published.outputs.artifact-id }}
-          run-id: ${{ steps.published.outputs.run-id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/published-rows
-      # Every source is reported before the job fails for any of them. A source without published
-      # rows is reported as not compared and does not fail.
-      - name: Compare proof cost with the merge base
-        if: github.event_name != 'push'
-        shell: bash
-        env:
-          PUBLISHED_SHA256: ${{ steps.published.outputs.sha256 }}
-        run: |
-          published=()
-          if [ -n "$PUBLISHED_SHA256" ]; then
-            published=(--published "$RUNNER_TEMP/published-rows/proof-cost-rows.json" --sha256 "$PUBLISHED_SHA256")
-          fi
-          dotnet run --file scripts/ProofCost.cs -- report --sources "$SOURCES" \
-            --merge-base "$(git rev-parse "$BASE")" "${published[@]}" --head-rows "$RUNNER_TEMP/head-rows" \
-            --accepted scripts/ProofCost/proof-cost-accepted.json --output "$RUNNER_TEMP/proof-cost" --github-summary
+          dotnet run --file scripts/ProofCost.cs -- report --sources "$SOURCES"
+          --merge-base "$(git rev-parse "$BASE")" --head-rows "$RUNNER_TEMP/head-rows"
+          --repository "$GITHUB_REPOSITORY" --workflow verification.yml --downloads "$RUNNER_TEMP/published-rows"
+          --accepted scripts/ProofCost/proof-cost-accepted.json --output "$RUNNER_TEMP/proof-cost" --github-summary
+          --github-output "$GITHUB_OUTPUT"
       - name: Upload proof cost measurements
         if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proof-cost-${{ github.run_attempt }}
+          # The neutral check reads only the artifact name, including the attempt on reruns.
+          name: proof-cost-${{ github.run_attempt }}${{ steps.compare.outputs.uncompared && format('-uncompared-{0}', steps.compare.outputs.uncompared) || '' }}
           path: |
             ${{ runner.temp }}/proof-cost/
             ${{ runner.temp }}/published-rows/

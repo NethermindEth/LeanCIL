@@ -1843,7 +1843,7 @@ void ClosedArgumentsCosts()
               identity := "Unrelated", explicit := false, packing := 0, declaredSize := 4,
               fields := [.mk .unsigned32 none] }
             #kernel_cost "closed arguments {{parameters}} {{layouts}}"
-              closedArguments layouts raw = some
+              closedArguments layouts raw [true] = some
                 (.mk (List.replicate {{parameters}} (.field .unsigned32)) [] [.other])
             """ + "\n");
         var output = Run(["lake", "env", "lean", "-DElab.async=false", path], cwd: FixturePackage());
@@ -3691,7 +3691,8 @@ long LocalSlotCost(LocalSlots slots, int count, bool storage = false)
           [{{pushed}}, .stloc index, {{emittedLoad}}, {{consumed}}]
         def code (slots : Nat) : List Instruction := (List.range slots).flatMap codeSegment ++ [.ret]
         """ + "\n";
-    var statement = storage ? $"(closedArguments [] (raw {count})).isSome = true"
+    var statement = storage
+        ? $"(closedArguments [] (raw {count}) (List.replicate {4 * count + 1} true)).isSome = true"
         : $"ScalarFlowValid (raw {count}) (features {count}) (states {count}) (code {count})";
     var path = Path.Combine(directory, $"{slots}{(storage ? "Storage" : "Locals")}{count}.lean");
     return DecideCost(path, header, statement, "LocalSlots");

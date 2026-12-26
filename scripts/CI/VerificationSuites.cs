@@ -88,7 +88,8 @@ internal static class VerificationSuites
         new("outlines-components", "Tests/ComponentOutlines.cs",
             "struct, receiver-loop, word-reader and saved-local component proof outlines"),
         new("generics", "Tests/GenericMethods.cs",
-            "C# and F# generic method specialization, provenance and rejection proofs"),
+            "C# and F# generic method specialization, instance members of closed generic types, provenance and " +
+            "rejection proofs"),
         new("blocks", "Tests/Blocks.cs", "block memory, alignment prefixes, runtime comparisons and safety faults"),
         new("unsafe", "Tests/UnsafeLayouts.cs",
             "layout-based Unsafe sizes, reference offsets and metadata validation"),

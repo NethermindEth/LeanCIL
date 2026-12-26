@@ -19,9 +19,11 @@ internal static partial class StaticValues
         byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false,
         string? ArrayElement = null, string? ArrayInitializer = null);
 
-    // BitConverter.IsLittleEndian is a profile constant, never a module static value.
+    // BitConverter.IsLittleEndian is a profile constant and String.Empty the interned empty literal.
+    // Neither is a module static value.
     internal static bool IsLoad(Instruction instruction) => instruction.OpCode.Code == Code.Ldsfld &&
-        !FeatureProfile.PlatformFieldQuery((FieldReference)instruction.Operand) ||
+        !FeatureProfile.PlatformFieldQuery((FieldReference)instruction.Operand) &&
+        !StringModels.EmptyFieldQuery((FieldReference)instruction.Operand) ||
         instruction.OpCode.Code == Code.Ldsflda && instruction.Operand is FieldReference reference &&
         reference.Resolve() is { } field && (field.Attributes & FieldAttributes.HasFieldRVA) == 0;
 

@@ -1115,12 +1115,12 @@ syntax "cil_well_formed_side" : tactic
 
 open Lean Meta in
 /-- The caller facts frame entry carries: each `StaticWorldValid` fact at `callerMem` with its
-    name, descriptors and proof, and a proof of `callerMem.WellFormed` when the context gives
-    one. Hypotheses and their structure fields are read once; `skip` excludes hypotheses. -/
+    name, descriptors and proof, caller well-formedness if available, and valid calls. -/
 private def callerEntryEvidence (callerMem : Expr) (skip : FVarId → Bool) :
-    MetaM (Array (Name × Expr × Expr) × Option Expr) := do
+    MetaM (Array (Name × Expr × Expr) × Option Expr × Array Expr) := do
   let env ← getEnv
   let mut worlds : Array (Name × Expr × Expr) := #[]
+  let mut validCalls : Array Expr := #[]
   let mut formed : Option Expr := none
   let entryTargets := #[``StaticWorldValid, ``Memory.WellFormed,
     `CIL.Safety.ValidCall, `CIL.Safety.EntryMemory]
@@ -1130,22 +1130,24 @@ private def callerEntryEvidence (callerMem : Expr) (skip : FVarId → Bool) :
     let mut found := #[(decl.userName, decl.toExpr, type)]
     if propTypeMayHaveHead env type entryTargets then
       for (_, subProof, subType) in ← extractByHeadFromProof decl.toExpr type entryTargets do
-        unless subType.isForall do
+        unless subType.isForall || subProof == decl.toExpr do
           found := found.push (← mkFreshUserName `entryWorld, subProof, subType)
     for (name, proof, fact) in found do
       if let some #[descriptors, memory] := argumentsOf? fact ``StaticWorldValid 2 then
         if ← exprMemEq memory callerMem then
           worlds := worlds.push (name, descriptors, proof)
+      if let some #[memory, _, _] := argumentsOf? fact `CIL.Safety.ValidCall 3 then
+        if ← exprMemEq memory callerMem then
+          validCalls := validCalls.push proof
+          if formed.isNone then
+            formed := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proof])
       if formed.isSome then continue
       if let some #[memory] := argumentsOf? fact ``Memory.WellFormed 1 then
         if ← exprMemEq memory callerMem then formed := some proof
-      else if let some #[memory, _, _] := argumentsOf? fact `CIL.Safety.ValidCall 3 then
-        if ← exprMemEq memory callerMem then
-          formed := some (← mkAppM `CIL.Safety.ValidCall.wellFormed #[proof])
       else if let some #[_, memory] := argumentsOf? fact `CIL.Safety.EntryMemory 2 then
         if ← exprMemEq memory callerMem then
           formed := some (← mkAppM `CIL.Safety.EntryMemory.wellFormed #[proof])
-  return (worlds, formed)
+  return (worlds, formed, validCalls)
 
 open Lean Elab Tactic Meta in
 /-- Carry static field bindings from the caller through its entry equation. -/
@@ -1155,7 +1157,8 @@ private def carryEntryFacts (setupId : Ident) : TacticM Unit :=
     let setupType := (← instantiateMVars setupDecl.type).consumeMData
     let some (_, lhs, _) := setupType.eq? | return
     let some #[_, _, callerMem] := argumentsOf? lhs ``CIL.Safety.enterFrame 3 | return
-    let (callerWorlds, some callerFormed) ← callerEntryEvidence callerMem fun _ => false | return
+    let (callerWorlds, some callerFormed, _) ← callerEntryEvidence callerMem fun _ => false
+      | return
     for (wName, descriptors, wProof) in callerWorlds do
       let saved ← saveState
       try
@@ -1225,7 +1228,7 @@ private theorem invoke_with_entry_facts {program : CIL.Program} {method : Nat} {
 #print axioms invoke_with_entry_facts
 
 open Lean Elab Tactic Meta in
-/-- Carry caller well-formedness and static field bindings through the lightweight entry lifts
+/-- Carry well-formedness, valid calls and static bindings through the lightweight entry lifts
     introduced by `invoke_with_entry_facts`, then drop the temporary lift hypotheses. -/
 private def carryEntryLifts (belowId formedLiftId worldLiftId : Ident) : TacticM Unit :=
   withMainContext do
@@ -1234,9 +1237,16 @@ private def carryEntryLifts (belowId formedLiftId worldLiftId : Ident) : TacticM
     let some formedLiftDecl := lctx.findFromUserName? formedLiftId.getId | return
     let some worldLiftDecl := lctx.findFromUserName? worldLiftId.getId | return
     let belowType := (← instantiateMVars belowDecl.type).consumeMData
-    let some #[_, callerMem, _] := argumentsOf? belowType ``MemoryBelow 3 | return
+    let some #[_, callerMem, entered] := argumentsOf? belowType ``MemoryBelow 3 | return
     let lifts := #[belowDecl.fvarId, formedLiftDecl.fvarId, worldLiftDecl.fvarId]
-    let (callerWorlds, callerFormed?) ← callerEntryEvidence callerMem lifts.contains
+    let (callerWorlds, callerFormed?, validCalls) ← callerEntryEvidence callerMem lifts.contains
+    if entered.consumeMData.isAppOfArity ``Memory.enterActivation 1 &&
+        (← getEnv).contains `CIL.Safety.ValidCall.enterActivation then
+      for valid in validCalls do
+        let proof ← mkAppM `CIL.Safety.ValidCall.enterActivation #[valid]
+        let proofType ← instantiateMVars (← inferType proof)
+        replaceMainGoal [(← addFact (← getMainGoal) (← mkFreshUserName `entryValid)
+          proofType proof).2]
     if let some callerFormed := callerFormed? then
       let formedPrf := mkApp formedLiftDecl.toExpr callerFormed
       let formedTy ← instantiateMVars (← inferType formedPrf)
@@ -2917,29 +2927,29 @@ private partial def replaceLeafDAG (root leaf repl : Expr) : Expr :=
   (go root {}).1
 
 open Lean in
-/-- Count occurrences of free variable `fid` in `root`, memoized per distinct `Expr` subexpression
+/-- Count occurrences of a memory expression in `root`, memoized per distinct subexpression
     so DAG-shared terms (such as deep repeated additions in offsets) are visited in O(|DAG|) time.
     Returns `(count, updatedMemo)` so consecutive queries over related terms share cached counts. -/
-private partial def countFVarOccurrencesDAG (fid : FVarId) (root : Expr)
+private partial def countMemoryOccurrencesDAG (memory : Expr) (root : Expr)
     (memo : Std.HashMap Expr Nat := {}) : Nat × Std.HashMap Expr Nat :=
   if !root.hasFVar then (0, memo)
+  else if root == memory then (1, memo)
   else if let some cached := memo[root]? then (cached, memo)
   else
     let (count, memo) := match root with
-      | .fvar f => (if f == fid then 1 else 0, memo)
       | .app fn arg =>
-        let (c1, memo) := countFVarOccurrencesDAG fid fn memo
-        let (c2, memo) := countFVarOccurrencesDAG fid arg memo
+        let (c1, memo) := countMemoryOccurrencesDAG memory fn memo
+        let (c2, memo) := countMemoryOccurrencesDAG memory arg memo
         (c1 + c2, memo)
-      | .mdata _ b | .proj _ _ b => countFVarOccurrencesDAG fid b memo
+      | .mdata _ b | .proj _ _ b => countMemoryOccurrencesDAG memory b memo
       | .lam _ t b _ | .forallE _ t b _ =>
-        let (c1, memo) := countFVarOccurrencesDAG fid t memo
-        let (c2, memo) := countFVarOccurrencesDAG fid b memo
+        let (c1, memo) := countMemoryOccurrencesDAG memory t memo
+        let (c2, memo) := countMemoryOccurrencesDAG memory b memo
         (c1 + c2, memo)
       | .letE _ t v b _ =>
-        let (c1, memo) := countFVarOccurrencesDAG fid t memo
-        let (c2, memo) := countFVarOccurrencesDAG fid v memo
-        let (c3, memo) := countFVarOccurrencesDAG fid b memo
+        let (c1, memo) := countMemoryOccurrencesDAG memory t memo
+        let (c2, memo) := countMemoryOccurrencesDAG memory v memo
+        let (c3, memo) := countMemoryOccurrencesDAG memory b memo
         (c1 + c2 + c3, memo)
       | _ => (0, memo)
     (count, memo.insert root count)
@@ -3017,8 +3027,8 @@ open Lean Meta in
     `funext`, `forall` congruence, or `let` congruence. -/
 private partial def transportInputsUnderBinders
     (hasBinderCand : Expr → Bool)
-    (collectLeaves : Expr → Array (Expr × Array FVarId) × Array FVarId)
-    (rewriteClosedLeaves : Expr → Array (Expr × Array FVarId) → MetaM (Option (Expr × Expr)))
+    (collectLeaves : Expr → Array (Expr × Array Expr) × Array Expr)
+    (rewriteClosedLeaves : Expr → Array (Expr × Array Expr) → MetaM (Option (Expr × Expr)))
     (e : Expr) : MetaM (Option (Expr × Expr)) := do
   if !hasBinderCand e then return none
   let rewriteInstBody (bodyInst : Expr) : MetaM (Option (Expr × Expr)) := do
@@ -3439,11 +3449,9 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
 open Lean Meta in
 /-- DAG-memoized core for transporting `@[cil_input_below]` terms (such as `ArgumentView.bytes`,
     `ArgumentView.word`, or registered consumer accessors) back to the earliest preserving caller
-    memory. When `onlyMemFid?` is `some fid`, restricts to leaves referencing `fid`; when `none`,
-    transports across all post-entry `Memory` fvars in one pass. Builds `PreconditionMemCtx`
-    at most once and rewrites all distinct leaves in one structural congruence pass (avoiding
-    `Simp.main` overhead and `whnf` blowup on large SIMD or arithmetic terms). -/
-private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
+    memory. A supplied memory restricts the search to that destination. Each activation
+    counts as a distinct destination even when its caller is the only memory variable. -/
+private def transportInputsCore (onlyMem? : Option Expr) (expr : Expr) :
     MetaM (Option (Expr × Expr)) := do
   if !expr.hasFVar then return none
   let env ← getEnv
@@ -3470,44 +3478,42 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
   let lctx ← getLCtx
   -- Instantiate metavariables in local declaration types so `storedLocal*` memories introduced by
   -- `obtain` (whose uninstantiated type can be an assigned mvar) are recognized as `Memory`.
-  let memFVarSet : Std.HashSet FVarId ← match onlyMemFid? with
-    | some want => pure (({} : Std.HashSet FVarId).insert want)
-    | none => do
-      let mut set : Std.HashSet FVarId := {}
-      for d in lctx do
-        if d.isImplementationDetail || isWalkTailAlias d then continue
-        let ty ← if d.type.hasExprMVar then instantiateMVars d.type else pure d.type
-        if ty.consumeMData.isConstOf ``Memory then
-          set := set.insert d.fvarId
-      pure set
-  let isTargetMemFVar (fid : FVarId) : Bool := memFVarSet.contains fid
-  let collectMemFVars (sub : Expr) : Array FVarId := Id.run do
+  let mut memories : Std.HashSet Expr := {}
+  if let some memory := onlyMem? then
+    memories := memories.insert memory
+  else
+    for decl in lctx do
+      if decl.isImplementationDetail || isWalkTailAlias decl then continue
+      let ty ← if decl.type.hasExprMVar then instantiateMVars decl.type else pure decl.type
+      if ty.consumeMData.isConstOf ``Memory then memories := memories.insert decl.toExpr
+  let collectMemories (sub : Expr) : Array Expr := Id.run do
     let mut visited : Std.HashSet Expr := {}
-    let mut found : Array FVarId := #[]
+    let mut found : Array Expr := #[]
     let mut stack : Array Expr := #[sub]
     while !stack.isEmpty do
-      let cur := stack.back!
+      let cur := stack.back!.consumeMData
       stack := stack.pop
       if !cur.hasFVar || visited.contains cur then continue
       visited := visited.insert cur
+      if memories.contains cur || (onlyMem?.isNone && !cur.hasLooseBVars &&
+          cur.isAppOfArity ``Memory.enterActivation 1) then
+        found := found.push cur
+        continue
       match cur with
-      | .fvar fid =>
-        if isTargetMemFVar fid && !found.contains fid then
-          found := found.push fid
       | .app fn arg => stack := stack.push fn |>.push arg
-      | .mdata _ b | .proj _ _ b => stack := stack.push b
+      | .proj _ _ b => stack := stack.push b
       | .lam _ t b _ | .forallE _ t b _ => stack := stack.push t |>.push b
       | .letE _ t v b _ => stack := stack.push t |>.push v |>.push b
       | _ => pure ()
     return found
   -- Single O(|DAG|) pass collecting distinct closed `@[cil_input_below]` leaves in reverse
-  -- postorder (so every enclosing read precedes any shared inner read) and recording memory fvars
+  -- postorder (so every enclosing read precedes any shared inner read) and recording memories
   -- appearing under binders.
-  let collectLeaves (root : Expr) : Array (Expr × Array FVarId) × Array FVarId := Id.run do
+  let collectLeaves (root : Expr) : Array (Expr × Array Expr) × Array Expr := Id.run do
     let mut visited : Std.HashSet Expr := {}
     let mut leafSeen : Std.HashSet Expr := {}
-    let mut out : Array (Expr × Array FVarId) := #[]
-    let mut binderFids : Array FVarId := #[]
+    let mut out : Array (Expr × Array Expr) := #[]
+    let mut boundMemories : Array Expr := #[]
     let mut stack := #[(root, false)]
     while !stack.isEmpty do
       let (cur, exiting) := stack.back!
@@ -3526,38 +3532,55 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       let curC := cur.consumeMData
       let some name := curC.getAppFn.constName? | continue
       unless lemmaMap.contains name do continue
-      let fids := collectMemFVars curC
-      if fids.isEmpty then continue
+      let targets := collectMemories curC
+      if targets.isEmpty then continue
       if curC.hasLooseBVars then
-        for fid in fids do
-          unless binderFids.contains fid do binderFids := binderFids.push fid
+        for target in targets do
+          unless boundMemories.contains target do boundMemories := boundMemories.push target
       else if !leafSeen.contains curC then
         leafSeen := leafSeen.insert curC
-        out := out.push (curC, fids)
+        out := out.push (curC, targets)
     -- Reverse postorder puts each enclosing read before every read it contains.
-    return (out.reverse, binderFids)
-  let (candidates, binderMemFids) := collectLeaves expr
-  if candidates.isEmpty && binderMemFids.isEmpty then return none
-  -- O(|lctx|) pre-check: skip `collectMemoryContext` when no candidate memory is the destination
-  -- of a transition (`MemoryBelow`, `EntryMemory`, `LoopFrame`, `ConstructStorage`, `CallResult`,
-  -- `Confined`, `FrameInvariants`, `enterFrame`, `write`, `MethodContract.pre`, entry bundle, or
-  -- user struct), recursing through `And` conjunctions so bundled hypotheses reach the collector.
+    return (out.reverse, boundMemories)
+  let (candidates, binderMemories) := collectLeaves expr
+  if candidates.isEmpty && binderMemories.isEmpty then return none
+  -- An activation supplies its own preservation proof. A memory variable needs an incoming
+  -- transition in the context before there is any reason to build the graph.
+  let mut targets : Std.HashSet Expr := {}
+  for (_, destinations) in candidates do
+    for memory in destinations do targets := targets.insert memory
+  for memory in binderMemories do targets := targets.insert memory
   let mut candidateFids : Std.HashSet FVarId := {}
-  for (_, fids) in candidates do
-    for fid in fids do
-      candidateFids := candidateFids.insert fid
-  for fid in binderMemFids do
-    candidateFids := candidateFids.insert fid
-  let candFidArr := candidateFids.toArray
-  let mut anyTransitionTarget := false
-  for decl in lctx do
-    if decl.isImplementationDetail || isWalkTailAlias decl then continue
-    let dt ← if decl.type.hasExprMVar then instantiateMVars decl.type else pure decl.type
-    if hasMemoryTransitionTarget env candidateFids candFidArr dt then
-      anyTransitionTarget := true
-      break
-  unless anyTransitionTarget do return none
-  let ctx ← collectMemoryContext
+  let mut activations : Array Expr := #[]
+  for memory in targets do
+    if memory.isFVar then candidateFids := candidateFids.insert memory.fvarId!
+    else activations := activations.push memory
+  if activations.isEmpty then
+    let candFidArr := candidateFids.toArray
+    let mut anyTransitionTarget := false
+    for decl in lctx do
+      if decl.isImplementationDetail || isWalkTailAlias decl then continue
+      let dt ← if decl.type.hasExprMVar then instantiateMVars decl.type else pure decl.type
+      if hasMemoryTransitionTarget env candidateFids candFidArr dt then
+        anyTransitionTarget := true
+        break
+    unless anyTransitionTarget do return none
+  let mut ctx ← collectMemoryContext
+  -- Nested activations can occur in a postcondition without a named entry equation.
+  for destination in activations do
+    for entered in enteredFrom destination do
+      let some #[caller] := argumentsOf? entered ``Memory.enterActivation 1 | continue
+      let watermark := mkApp (mkConst ``Memory.nextIdentity) caller
+      if ctx.belowEdges.any (fun (bound, src, dst, _) =>
+          bound == watermark && src == caller && dst == entered) &&
+          ctx.nextLeEdges.any (fun (src, dst, _) => src == caller && dst == entered) then
+        continue
+      let setup := mkApp (mkConst ``Memory.enterActivation_setup) caller
+      let kept ← mkAppM ``FrameSetup.below #[setup]
+      let grows := mkApp (mkConst ``Nat.le_succ) watermark
+      ctx := { ctx with
+        belowEdges := ctx.belowEdges.push (watermark, caller, entered, kept)
+        nextLeEdges := ctx.nextLeEdges.push (caller, entered, grows) }
   -- Collect distinct candidate earlier memories ordered from earliest in `lctx` to latest.
   let mut rawSrcs : Array Expr := #[]
   let pushSrc (arr : Array Expr) (m : Expr) : MetaM (Array Expr) := do
@@ -3578,37 +3601,36 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
       | none => lctx.numIndices
     | _ => lctx.numIndices
   let sortedSrcs := rawSrcs.qsort fun a b => srcRank a < srcRank b
-  let belowCacheRef ← IO.mkRef ({} : Std.HashMap FVarId (Array (Expr × Expr)))
+  let belowCacheRef ← IO.mkRef ({} : Std.HashMap Expr (Array (Expr × Expr)))
   let ltCacheRef ← IO.mkRef ({} : Std.HashMap (Expr × Expr) (Option Expr))
-  let getBelowForFid (fid : FVarId) : MetaM (Array (Expr × Expr)) := do
-    if let some cached := (← belowCacheRef.get)[fid]? then
+  let belowFor (beforeMem : Expr) : MetaM (Array (Expr × Expr)) := do
+    if let some cached := (← belowCacheRef.get)[beforeMem]? then
       return cached
-    let beforeMem := mkFVar fid
     let mut arr : Array (Expr × Expr) := #[]
     for src in sortedSrcs do
       if ← exprMemEq src beforeMem then continue
       let wm := mkApp (mkConst ``Memory.nextIdentity) src
       if let some belowProof ← chainPreconditionBelow ctx wm src beforeMem then
         arr := arr.push (src, belowProof)
-    belowCacheRef.modify (·.insert fid arr)
+    belowCacheRef.modify (·.insert beforeMem arr)
     return arr
-  let rewriteClosedLeaves (target : Expr) (leaves : Array (Expr × Array FVarId)) :
+  let rewriteClosedLeaves (target : Expr) (leaves : Array (Expr × Array Expr)) :
       MetaM (Option (Expr × Expr)) := do
     if leaves.isEmpty then return none
     let mut rewrites : Array (Expr × Expr × Expr) := #[]
-    for (leaf, fids) in leaves do
+    for (leaf, destinations) in leaves do
       let some headNm := leaf.getAppFn.constName? | continue
       let some lemmas := lemmaMap[headNm]? | continue
       let leafArgs := leaf.getAppArgs
       let mut hit? : Option (Expr × Expr) := none
-      for fid in fids do
-        let belowCandidates ← getBelowForFid fid
+      for destination in destinations do
+        let belowCandidates ← belowFor destination
         if belowCandidates.isEmpty then continue
         for (src, belowProof) in belowCandidates do
           let srcC := src.consumeMData
-          if let .fvar srcId := srcC then
-            if srcRank srcC > srcRank (mkFVar fid) then
-              if (← getBelowForFid srcId).any (fun (m, _) => m.consumeMData == mkFVar fid) then
+          if srcC.isFVar && destination.isFVar then
+            if srcRank srcC > srcRank destination then
+              if (← belowFor srcC).any (fun (m, _) => m.consumeMData == destination) then
                 continue
           for lemmaName in lemmas do
             let saved ← saveState
@@ -3675,8 +3697,8 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
                   allAssigned := false; break
               unless allAssigned do saved.restore; continue
               let newLeaf ← instantiateMVars rhs
-              let (newCount, countMemo) := countFVarOccurrencesDAG fid newLeaf
-              let (oldCount, _) := countFVarOccurrencesDAG fid leaf countMemo
+              let (newCount, countMemo) := countMemoryOccurrencesDAG destination newLeaf
+              let (oldCount, _) := countMemoryOccurrencesDAG destination leaf countMemo
               unless newCount < oldCount do
                 saved.restore; continue
               let proof ← instantiateMVars (mkAppN c mvars)
@@ -3696,12 +3718,12 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
     curExpr := nextExpr
     curEq? := some stepEq
   -- Binder-aware pass: only runs when `@[cil_input_below]` subterms with loose bvars appeared.
-  if !binderMemFids.isEmpty then
-    let mut transportableFids : Std.HashSet FVarId := {}
-    for fid in binderMemFids do
-      if !(← getBelowForFid fid).isEmpty then
-        transportableFids := transportableFids.insert fid
-    if !transportableFids.isEmpty then
+  if !binderMemories.isEmpty then
+    let mut transportable : Std.HashSet Expr := {}
+    for destination in binderMemories do
+      if !(← belowFor destination).isEmpty then
+        transportable := transportable.insert destination
+    if !transportable.isEmpty then
       let hasBinderCand (sub : Expr) : Bool := Id.run do
         let mut visited : Std.HashSet Expr := {}
         let mut stack : Array Expr := #[sub]
@@ -3714,8 +3736,8 @@ private def transportInputsCore (onlyMemFid? : Option FVarId) (expr : Expr) :
           if curC.hasLooseBVars then
             if let some nm := curC.getAppFn.constName? then
               if lemmaMap.contains nm then
-                let fids := collectMemFVars curC
-                if fids.any (transportableFids.contains ·) then
+                let destinations := collectMemories curC
+                if destinations.any (transportable.contains ·) then
                   return true
           match cur with
           | .app fn arg => stack := stack.push fn |>.push arg
@@ -3738,9 +3760,8 @@ open Lean Meta in
     lemma, such as `ArgumentView.bytes`, `ArgumentView.word`, or a consumer wrapper) back to the
     earliest caller memory with `MemoryBelow caller.nextIdentity caller beforeMem`. Returns
     `(rewrittenExpr, eqProof)` only when at least one subterm changed. -/
-def transportBelowExpr (beforeMem expr : Expr) : MetaM (Option (Expr × Expr)) := do
-  let .fvar beforeFid := beforeMem.consumeMData | return none
-  transportInputsCore (some beforeFid) expr
+def transportBelowExpr (beforeMem expr : Expr) : MetaM (Option (Expr × Expr)) :=
+  transportInputsCore (some beforeMem.consumeMData) expr
 
 open Lean Meta in
 /-- Transport all `@[cil_input_below]` subterms evaluated at any post-entry memory inside `expr`
@@ -9577,6 +9598,13 @@ theorem numberBytes_zero_eq_replicate (width : Nat) :
 
 #print axioms numberBytes_zero_eq_replicate
 
+/-- A packed vector stores its low lane first, in the same order as four scalar writes. -/
+theorem numberBytes_pack256 (low second third high : CIL.W64) :
+    numberBytes (CIL.Vector.pack256 low second third high).toNat 32 =
+      numberBytes (high ++ third ++ second ++ low).toNat 32 := by
+  rw [CIL.Vector.pack256_eq_append]
+#print axioms numberBytes_pack256
+
 /-- Concatenating two bitvectors shifts the high word left by the low word's bit width. -/
 theorem toNat_append_mul {m n : Nat} (high : BitVec m) (low : BitVec n) :
     (high ++ low).toNat = high.toNat * 2 ^ n + low.toNat := by
@@ -9587,9 +9615,9 @@ theorem toNat_append_mul {m n : Nat} (high : BitVec m) (low : BitVec n) :
 /-- Close a contract return goal with `frameConfined` (or an explicit confinement proof), unfold
     contract and consumer `Prop` postcondition definitions, and close the postcondition when
     `frameReadback` / `frameReadback_*` (including tiled `numberBytes` readbacks via
-    `numberBytes_bitvec_append`), `True`, or a bounded `rfl` closes it. Supplying
-    `using [h1, h2, ...]` additionally substitutes matching `frameReadback*` facts into pure
-    payload equalities and discharges remaining conjuncts with a bounded `simp only`. -/
+    `numberBytes_bitvec_append`), `True`, or a bounded `rfl` closes it. A bounded `simp only`
+    on payloads also handles packed vectors and closed conditionals. With explicit hints,
+    `using [h1, h2, ...]` tries them first and leaves any unproved conjuncts as goals. -/
 syntax "cil_contract_returns" (ppSpace colGt term:max)?
   (ppSpace "using" ppSpace "[" term,* "]")? : tactic
 
@@ -9957,8 +9985,8 @@ private partial def tryCloseReturnPostTerm (readbacks : Array (Expr × Expr)) (t
   return none
 
 open Lean Elab Tactic Meta in
-/-- Discharge a postcondition goal using explicit consumer rewrite hints, splitting conjunctions
-    so trivial and hint-closed conjuncts close while leaving only genuinely unclosed conjuncts. -/
+/-- Split a postcondition and simplify each payload with the supplied rewrites. A conjunct
+    outside the simplifier's reach can still close by direct readback or arithmetic folding. -/
 private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
     (hints : Array Term) (goal : MVarId) : TacticM (List MVarId) := do
   let (goal, target) ← goal.withContext do
@@ -9970,9 +9998,6 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
     else
       pure (goal, raw)
   let t := target.consumeMData
-  if let some prf ← goal.withContext (tryCloseReturnPostTerm readbacks t) then
-    goal.assign prf
-    return []
   if let some #[_, _] := argumentsOf? t ``And 2 then
     let splitGoals ← goal.withContext do
       let saved ← saveState
@@ -9989,7 +10014,7 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
       return openGoals
   -- Reduce a `read ... = .ok expected` conjunct with a matching `frameReadback*` to a pure
   -- payload equality so `simp only` never traverses `read`, `Memory`, or `leaveFrame`.
-  let payloadGoal? ← goal.withContext do
+  let payload? ← goal.withContext do
     if let some (_, tLhs, tRhs) := t.eq? then
       if let some #[_, _, expectedBytes] := argumentsOf? tRhs.consumeMData ``Except.ok 3 then
         for (dExpr, dTy) in readbacks do
@@ -10011,11 +10036,10 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
               (mkConst ``CIL.Safety.Fault) (← inferType baseActual)
             let okSub ← mkCongrArg okFn subMVar
             let fullPrf ← mkEqTrans baseEq okSub
-            goal.assign (mkApp2 (mkConst ``id [Level.zero]) t fullPrf)
-            return some subMVar.mvarId!
+            return some (subMVar.mvarId!, mkApp2 (mkConst ``id [Level.zero]) t fullPrf)
           catch _ => saved.restore
     return none
-  let workGoal := payloadGoal?.getD goal
+  let workGoal := (payload?.map Prod.fst).getD goal
   let savedSimp ← saveState
   let closed ← tryCatchRuntimeEx
     (withTheReader Core.Context
@@ -10025,6 +10049,7 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
       Core.withCurrHeartbeats do
         let rem ← Tactic.run workGoal do
           let mut simpArgs : Array Term := hints ++ #[
+            mkCIdent ``CIL.Safety.numberBytes_pack256,
             mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
             mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
             mkCIdent ``List.append_assoc]
@@ -10035,10 +10060,13 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
             all_goals try first | rfl | exact True.intro | assumption)))
         return rem.isEmpty)
     (fun _ => pure false)
-  if closed then
-    return []
-  savedSimp.restore
-  return [workGoal]
+  if !closed then
+    savedSimp.restore
+    if let some prf ← goal.withContext (tryCloseReturnPostTerm readbacks t) then
+      goal.assign prf
+      return []
+  if let some (_, proof) := payload? then goal.assign proof
+  return if closed then [] else [workGoal]
 
 open Lean Elab Tactic Meta in
 elab_rules : tactic
@@ -10079,13 +10107,21 @@ elab_rules : tactic
             if nm == `frameReadback ||
                 (isWalkTailAlias d && nm.toString.startsWith "frameReadback_") then
               readbacks := readbacks.push (d.toExpr, (← instantiateMVars d.type).consumeMData)
-          let curT ← instantiateMVars (← curG.getType)
-          if let some prf ← tryCloseReturnPostTerm readbacks curT then
+          let hints : Array Term := match hints? with
+            | some terms => terms.getElems
+            | none => #[]
+          if !hints.isEmpty then
+            replaceMainGoal (← closeReturnPostWithHints readbacks hints curG)
+          else if let some prf ← tryCloseReturnPostTerm readbacks (← curG.getType) then
             curG.assign prf
             replaceMainGoal []
-          else if let some hintSeq := hints? then
-            let openGoals ← closeReturnPostWithHints readbacks hintSeq.getElems curG
-            replaceMainGoal openGoals
+          else
+            -- A manual continuation may still need the original read for `rw [frameReadback]`.
+            let saved ← saveState
+            if (← closeReturnPostWithHints readbacks #[] curG).isEmpty then
+              replaceMainGoal []
+            else
+              saved.restore
       remaining := remaining ++ rem
     let stillOpen ← remaining.filterM fun g => return !(← g.isAssigned)
     setGoals stillOpen

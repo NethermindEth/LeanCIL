@@ -159,6 +159,8 @@ it to false, including x64-v4. The Windows probe reports true by default and fal
 getter transfers through `Program.ProfileAgreement`.
 
 Custom profiles must supply all capability fields with the values the deployment reports.
+Field names are case-sensitive. The extractor reports the file and lists missing, unknown
+and duplicate fields together.
 Set AVX2/BMI1/BMI2 together and set all four modeled AVX-512 flags together. Both
 `avx512Vbmi` and `vector512Accelerated` require AVX-512. The latter also requires
 `vector256Accelerated`. Enable `aes` only on x64 and `armAes` and `armSha3` only on ARM64.

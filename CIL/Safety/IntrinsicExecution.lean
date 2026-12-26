@@ -222,7 +222,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_create256_broadcast
   CIL.Vector.intrinsic_createScalar64_128 CIL.Vector.intrinsic_createScalar64_256
   CIL.Vector.intrinsic_bextr32
-  CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128
+  CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128 CIL.Vector.intrinsic_mul128
   CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_slt128 CIL.Vector.intrinsic_eq128
   CIL.Vector.intrinsic_and128 CIL.Vector.intrinsic_or128
   CIL.Vector.intrinsic_xor128 CIL.Vector.intrinsic_not128
@@ -232,7 +232,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_adv_extract CIL.Vector.intrinsic_sse_shift
   CIL.Vector.intrinsic_sse_align CIL.Vector.intrinsic_reinterpret128
   CIL.Vector.intrinsic_extract128
-  CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256
+  CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256 CIL.Vector.intrinsic_mul256
   CIL.Vector.intrinsic_lt256 CIL.Vector.intrinsic_slt256 CIL.Vector.intrinsic_eq256
   CIL.Vector.intrinsic_and256 CIL.Vector.intrinsic_or256
   CIL.Vector.intrinsic_xor256 CIL.Vector.intrinsic_not256

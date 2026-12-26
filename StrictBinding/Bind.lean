@@ -140,6 +140,16 @@ theorem mem_of_locatedBlock {prepared : List PreparedImage}
 
 #print axioms mem_of_locatedBlock
 
+/-- The prepared image whose Assembly row names the assembly a carried block's row names.
+    It is none when no supplied image is that assembly. -/
+def suppliedBlock? (prepared : List PreparedImage) (assembly : CIL.Extraction.AssemblyMetadata) :
+    Except AuditError (Option PreparedImage) :=
+  -- Different slice projections reduce to the same block before the kernel decodes its name.
+  match assembly with
+  | block@⟨_, _, _, _, _, _⟩ => do
+    let .ok identity := block.name | throw .unnamedAssembly
+    pure (prepared.find? (·.assembly == identity))
+
 /-- A claim that the bytes of a method body, its header and its code, belong to the assembly
     `identity`, as the body of the method that `token` names. -/
 structure BodyClaim where

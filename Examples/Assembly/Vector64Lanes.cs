@@ -32,6 +32,12 @@ public static class Vector64Lanes
     public static Vector128<ulong> ZipHigh(Vector128<ulong> left, Vector128<ulong> right) =>
         AdvSimd.Arm64.ZipHigh(left, right);
 
+    public static Vector128<ulong> MultiplyWidening32(Vector128<ulong> left, Vector128<ulong> right) =>
+        AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(left), AdvSimd.ExtractNarrowingLower(right));
+
+    public static Vector128<long> RejectedSignedWidening(Vector128<long> left, Vector128<long> right) =>
+        AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(left), AdvSimd.ExtractNarrowingLower(right));
+
     // Reading the upper lane of ToVector128Unsafe observes unspecified bits.
     public static ulong UnspecifiedUpper(ref ulong source) =>
         Vector64.LoadUnsafe(ref source).ToVector128Unsafe().GetElement(1);
