@@ -516,7 +516,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         });
         var owner = Quote(LayoutEvidence.Identity(method.DeclaringType));
         var classOwner = ObjectReceiver(method);
-        var receiverClass = classOwner ? $"some ({ObjectType(method.DeclaringType)})" : "none";
+        var receiverClass = classOwner ? $"some ({ReceiverClass(method)})" : "none";
         var objectFields = classOwner ? layouts.Metadata.ClassFieldCount(method.DeclaringType) : 0;
         var objectBases = classOwner ? ObjectTypes.BaseList(method.DeclaringType) : "[]";
         var (parameters, returnType) = SignatureTypes(method);
@@ -551,7 +551,21 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     }
 
     static bool ObjectReceiver(MethodDefinition method) =>
-        method.HasThis && (ObjectTypes.Is(method.DeclaringType) || ObjectTypes.IsStringDefinition(method.DeclaringType));
+        ObjectTypes.ObjectReceiver(method) || method.HasThis && ObjectTypes.IsStringDefinition(method.DeclaringType);
+
+    // A generic class member's receiver is its definition applied to its arguments: in an untouched definition its
+    // own parameters, numbered after the method's, and in a specialization the closed arguments.
+    string ReceiverClass(MethodDefinition method)
+    {
+        var owner = MethodSpecialization.DeclaringType(method);
+        if (owner is TypeDefinition { HasGenericParameters: true } definition)
+        {
+            var open = new GenericInstanceType(definition);
+            foreach (var parameter in definition.GenericParameters) open.GenericArguments.Add(parameter);
+            owner = open;
+        }
+        return owner is GenericInstanceType ? Type(owner, true) : ObjectType(owner);
+    }
 
     // The generic context is set here, so a type-level parameter is numbered by this method, not the last one.
     (string Parameters, string ReturnType) SignatureTypes(MethodDefinition method)
@@ -832,7 +846,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         // assembly, so a method's component names no other method and does not depend on which instantiations the
         // extraction holds or in which order.
         var data = ByteLiterals.Of(bytes);
-        var classOwner = original.HasThis && ObjectTypes.Is(original.DeclaringType);
+        var classOwner = ObjectTypes.ObjectReceiver(original);
         var arguments = MethodSpecialization.Arguments(admitted);
         var definitions = new HashSet<TypeDefinition>();
         var instantiation = arguments.Count == 0 ? "" :

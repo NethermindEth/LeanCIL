@@ -232,14 +232,14 @@ internal static class ContractMethodMetadata
     {
         RejectModifiers(definition, selected: true);
         ModifierTwins.Reject(definition);
-        // An entry may be a static method of a generic class: method arguments come first, then the owner's.
+        // An entry may be a member of a generic type: method arguments come first, then the owner's.
         int ownerArity = definition.DeclaringType.GenericParameters.Count;
-        if ((ownerArity != 0 && (!entry || !definition.IsStatic)) ||
-            definition.GenericParameters.Count + ownerArity != arguments.Length)
+        if ((ownerArity != 0 && !entry) || definition.GenericParameters.Count + ownerArity != arguments.Length)
             throw Shape("Contract method requires an exact closed generic instantiation." +
-                (ownerArity == 0 ? "" : $"\n  Pass {definition.GenericParameters.Count} method type argument(s) " +
-                    $"followed by {ownerArity} for {definition.DeclaringType.FullName}; only static methods " +
-                    "of a generic type can be an entry."), InstantiationKey, definition.FullName);
+                (ownerArity == 0 || !entry ? "" :
+                    $"\n  Pass {definition.GenericParameters.Count} method type argument(s) " +
+                    $"followed by {ownerArity} for {definition.DeclaringType.FullName}."),
+                InstantiationKey, definition.FullName);
         // Imported calls bind across assemblies, so only an entry may close over its own module's value types.
         if (arguments.Any(type => !Primitive(type) && !(entry && type.IsValueType &&
                 (type.Module == definition.Module || PinnedAssemblies.Active?.ModuleOf(type) is not null))))

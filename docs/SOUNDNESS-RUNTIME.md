@@ -569,15 +569,12 @@ Lean admits each only at the raw opcode of the same name and class, on an object
 against a pinned catalog class that is no interface
 ([DogTest](../Examples/Proofs/DogTest.lean), [DogCast](../Examples/Proofs/DogCast.lean)).
 
-Interface, generic, explicit-layout and finalizable classes, classes deriving from a class that is
-not admitted, `newobj` of an abstract class, byrefs to class
-instances, field addresses on class instances, element addresses and typed element accesses
-on arrays of class references, class fields of multi-dimensional array, generic parameter,
-modified or non-integer value types,
-interface calls, virtual calls whose hierarchy the table cannot close or resolve, type tests
-against interfaces, `System.Object` or classes that are not admitted, and the address
-of a class receiver, local or argument are each
-rejected by name during extraction.
+Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
+It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
+It rejects `newobj` of an abstract class, byrefs to class instances, field addresses on class instances, and element addresses and typed element accesses on arrays of class references.
+It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types.
+It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
+It rejects the address of a class receiver, local or argument.
 
 An instance of a class with no fields is an allocation of size zero: it costs no heap budget,
 has no byte any access could reach, and is still distinct from every other instance, since
@@ -588,6 +585,22 @@ Object identity, runtime type and field positions are allocation metadata, which
 never change, so distinct object references are distinct allocations and their fields never
 share a byte; [object framing](PROOFS-CONTRACTS.md#frame-class-instances) states this for
 proofs.
+
+### Closed generic class receivers
+
+An instance method of a closed instantiation of a generic class, such as `Codec<Wide>.Encode`, is specialized as a static method of a generic class is.
+Its body is substituted at the type arguments, so a runtime type test on an argument folds and a `constrained.` call resolves for that instantiation.
+The class's definition has the shape an admitted class has and derives from `System.Object` or from a non-generic admitted class.
+The receiver is an object reference, as for an admitted class.
+The definition's raw method records it as the generic definition applied to the definition's own parameters, numbered after the method's (`openClassReceiver`).
+Metadata binding checks that class against the declaring `TypeDef` and the count of its `GenericParam` rows, and instantiation closes it at the arguments (`instantiateMethod`).
+A call site must name that closed class (`calleeMatchesSite`), whose receiver takes the stack kind of an object reference (`receiverKind`), and an unprefixed `callvirt` checks it for null.
+
+Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
+The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
+A field of its type holds an opaque reference, which no call takes as its receiver.
+The extractor rejects locals of that type.
+The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 
 ## Arrays of class references
 

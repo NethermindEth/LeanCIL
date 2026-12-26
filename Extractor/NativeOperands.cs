@@ -284,6 +284,11 @@ internal static class NativeOperands
                 if (ArgumentGuards.IsNullGuard(callee) && arguments[1].Kind is not (Kind.Object or Kind.NullObject))
                     throw new InvalidDataException(
                         $"Unsupported ThrowIfNull argument that is not a class instance: {method.FullName}");
+                // A generic class instance loaded from a field is opaque: only a store or a test takes it.
+                if (code != Code.Newobj && callee.HasThis && arguments[^1].Kind == Kind.Opaque)
+                    throw new InvalidDataException("Unsupported receiver loaded from a field: " + callee.FullName +
+                        $" in {method.FullName}\n  A field of a generic class or System.Object type holds an " +
+                        "opaque reference, which no call takes as its receiver.");
                 if (code == Code.Newobj || MethodReturns.Runtime(callee.ReturnType).MetadataType != MetadataType.Void)
                     stack.Add(boundConstructors?.Contains(instruction) == true ? Kind.Object :
                         code == Code.Newobj ? Type(callee.DeclaringType) : CallType(callee, profile));

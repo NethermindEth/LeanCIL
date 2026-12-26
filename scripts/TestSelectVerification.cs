@@ -195,6 +195,7 @@ Test("test entry points", () =>
     Equal(Select(["Tests/MultiAssemblyFixture.cs"]), ["assemblies", "audit", "cli"]);
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
+    Equal(Select(["Tests/GenericClasses.cs"]), ["generics"]);
     Equal(Select(["Tests/NativeManagedDispatch.cs"]), ["dispatch"]);
     Equal(Select(["Tests/NativeMethodTables.lean"]), ["core", "dispatch"]);
     Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["core", "dispatch"]);

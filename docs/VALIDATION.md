@@ -91,7 +91,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |
 | `outlines-components` | struct, receiver-loop, word-reader and saved-local component proof outlines and mutation rejections |
-| `generics` | C# and F# generic method specialization, provenance and rejection proofs |
+| `generics` | C# and F# generic method specialization, instance members of closed generic types, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
 | `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |

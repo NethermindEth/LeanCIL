@@ -1222,9 +1222,16 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     if method.hasThis then
       match owner.kind with
       | .classType => match method.receiverClass with
-        | some (.object scope name) =>
+        | some (.object scope name) => ownerParameters.isEmpty &&
           bytesOf scope == owner.scope && declarationMatches name.levels owner.parts
-        | _ => false
+        -- A generic class member receives its class applied to the owner's own parameters.
+        | some receiver => match receiver.objectHead? with
+          | some (scope, name) => !ownerParameters.isEmpty &&
+            bytesOf scope == owner.scope && declarationMatches name.levels owner.parts &&
+            receiver == openClassReceiver scope name methodParameters.length
+              ownerParameters.length
+          | none => false
+        | none => false
       | .valueType | .enumType _ => !method.objectReceiver
       | .interfaceType | .importedOwner | .external _ => false
     else !method.objectReceiver
