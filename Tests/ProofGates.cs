@@ -90,8 +90,7 @@ File.WriteAllText(Path.Combine(package, "lakefile.toml"),
     "name = \"gates-fixture\"\n[[require]]\nname = \"leancil\"\ngit = " +
     JsonSerializer.Serialize(Root.Replace('\\', '/')) + "\nrev = " +
     JsonSerializer.Serialize(Run(["git", "rev-parse", "HEAD"]).Trim()) +
-    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n" +
-    "[[lean_lib]]\nname = \"ExtractedImports\"\n");
+    "\n[[lean_lib]]\nname = \"FirstSupport\"\n[[lean_lib]]\nname = \"SecondSupport\"\n");
 Run(["lake", "update"], package);
 // This tactic reads past the end of an array; Lean prints a panic and the proof continues.
 const string PastEnd = """
@@ -1005,8 +1004,8 @@ File.WriteAllText(Path.Combine(package, "PairClaims.lean"), """
     end PairClaims
 
     """);
-// A consumer module that declares the premise the generated `ExtractedImports` would, for an extraction with no
-// imports, so that only the extraction's import count can refuse a claim made under it.
+// Register the forged module only after the import gates, where it would shadow the generated module.
+File.AppendAllText(Path.Combine(package, "lakefile.toml"), "[[lean_lib]]\nname = \"ExtractedImports\"\n");
 File.WriteAllText(Path.Combine(package, "ExtractedImports.lean"), """
     import CIL.Instructions
     def Extracted.ImportsHold (_ : CIL.Program) : Prop := False
