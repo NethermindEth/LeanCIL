@@ -197,15 +197,18 @@ leancil extract App.dll 'App.Application::Size(ulong)' artifacts/Size --referenc
   --type-argument 'Lib.Cell, Lib'
 ```
 
-A static method of a generic class can be the entry. `--type-argument` lists the method's own
-type arguments first, then the declaring type's, outer type parameters before inner ones as
-ECMA-335 numbers them; the selector names the open definition:
+A member of a generic type can be the entry.
+`--type-argument` lists the method's own type arguments first, then the declaring type's, outer type parameters before inner ones as ECMA-335 numbers them; the selector names the open definition:
 
 ```sh
 leancil extract App.dll 'App.Algo`1::Run(ulong)' artifacts/Run --type-argument App.Gas
+leancil extract App.dll 'App.Codec`1::Encode(ulong)' artifacts/Encode --type-argument App.Wide
 ```
 
-Instance methods of generic classes are rejected as entries and as callees.
+An instance method of a closed generic struct takes the address of the caller's struct as its receiver, as a struct's instance method does.
+An instance method of a closed generic class, such as `Codec<Wide>.Encode`, takes the object reference its caller supplies.
+See [closed generic class receivers](SOUNDNESS-RUNTIME.md#closed-generic-class-receivers) for what such a receiver admits.
+Either is specialized at its owner's arguments, as entry and as callee, so a runtime type test on an argument folds and a static abstract call resolves for that instantiation.
 Closed generic entries accept supported `Span<T>` and `ReadOnlySpan<T>` parameters and return types, including `in` parameters.
 Their type arguments remain part of the extraction identity; typed contract imports retain their own signature restrictions.
 
@@ -1494,8 +1497,8 @@ in [batch verification](CONSUMERS.md#batch-verification).
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
 the manifest, exact theorem guarantee, export restrictions, source bundle and
-[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-methods) of native-backed
-methods. All exports must pass before the sidecar is published.
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods) of native-backed
+or managed methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 

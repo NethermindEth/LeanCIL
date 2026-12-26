@@ -195,6 +195,7 @@ Test("test entry points", () =>
     Equal(Select(["Tests/MultiAssemblyFixture.cs"]), ["assemblies", "audit", "cli"]);
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
+    Equal(Select(["Tests/GenericClasses.cs"]), ["generics"]);
     Equal(Select(["Tests/NativeManagedDispatch.cs"]), ["dispatch"]);
     Equal(Select(["Tests/NativeMethodTables.lean"]), ["core", "dispatch"]);
     Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["core", "dispatch"]);
@@ -493,6 +494,7 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/ContractImports/SpanCallerProof.lean"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =

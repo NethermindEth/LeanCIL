@@ -141,6 +141,9 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         var operand = (FieldReference)site.Operand;
         var field = operand.Resolve() ?? throw new InvalidDataException("Unresolved field");
         var code = site.OpCode.Code;
+        if (ObjectTypes.GenericCandidate(operand.DeclaringType))
+            throw new InvalidDataException("Unsupported field of a generic class instance: " + operand.FullName +
+                "\n  The heap model locates fields of non-generic classes only.");
         if (ObjectTypes.Candidate(operand.DeclaringType))
             ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
         else

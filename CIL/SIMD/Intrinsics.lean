@@ -43,6 +43,7 @@ inductive VectorIntrinsic where
 /-- ARM AdvSimd intrinsics. -/
 inductive AdvSimdIntrinsic where
   | extract64 | reverseElement8 | zipLow64 | zipHigh64
+  | extractNarrowingLower64 | multiplyWideningLower32
   deriving DecidableEq, Repr
 
 /-- SSE2 and SSSE3 intrinsics. -/
@@ -306,7 +307,12 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector .lower64, [.v128Low64 low] => some (.i64 low)
   -- Joining two 256-bit vectors.
   | .vector .combine256, [.v256 lower, .v256 upper] => some (.v512 (upper ++ lower))
-  -- 128-bit byte alignment and shuffles: ARM AdvSimd and SSE/SSSE3.
+  -- A Vector64<uint> on the stack packs two unsigned lanes in one word.
+  | .advSimd .extractNarrowingLower64, [.v128 value] =>
+    some (.i64 (Vector.extractNarrowingLower64 value))
+  | .advSimd .multiplyWideningLower32, [.i64 left, .i64 right] =>
+    some (.v128 (Vector.multiplyWideningLower32 left right))
+  -- ARM AdvSimd and SSE/SSSE3 byte alignment and shuffles.
   | .advSimd .extract64, [.v128 a, .v128 b, i] =>
     let c ← immediate i
     if c.toNat < 2 then some (.v128 (Vector.advExtract64 a b c.toNat)) else none

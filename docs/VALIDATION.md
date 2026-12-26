@@ -91,7 +91,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `loops` | cyclic control flow, universal termination, divergence and wrong-return refutations of the same contracts, and class/word-array composition |
 | `outlines` | representative control-flow, object and buffer proof outlines, completed proofs and rejection checks |
 | `outlines-components` | struct, receiver-loop, word-reader and saved-local component proof outlines and mutation rejections |
-| `generics` | C# and F# generic method specialization, provenance and rejection proofs |
+| `generics` | C# and F# generic method specialization, instance members of closed generic types, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
 | `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
 | `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
@@ -146,7 +146,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `exportsderived` | derived public contracts through DLL export and import |
 | `exportsinitialized` | scoped initialization assumptions in exported and imported contracts |
 | `exportsprofiles` | one contract family across independently checked profile extractions |
-| `exportsassumed` | assumed contracts of native-backed methods through export, import, gates and reports |
+| `exportsassumed` | assumed contracts of native-backed and managed methods through export, import, gates and reports |
 
 The [export page](VALIDATION-EXPORTS.md#export-suite-selection) lists the cases of each `exports`
 partition.

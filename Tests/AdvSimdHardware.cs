@@ -1,8 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 
-// Compares the host's ZIP1, ZIP2 and Vector64 halves of a 128-bit vector with the Lean model on
-// seeded random lanes. It needs only Lean and CIL.SIMD.Intrinsics, so an ARM64 runner can run it alone.
+// The ARM64 runner needs only Lean and CIL.SIMD.Intrinsics for these host comparisons.
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
@@ -29,6 +28,14 @@ for (var index = 0; index < Cases; index++)
     Vector128<ulong> left = Vector128.Create(Word(), Word()), right = Vector128.Create(Word(), Word());
     claims.Add($"zipLow64 {Vector(left)} {Vector(right)} =\n      {Vector(AdvSimd.Arm64.ZipLow(left, right))}");
     claims.Add($"zipHigh64 {Vector(left)} {Vector(right)} =\n      {Vector(AdvSimd.Arm64.ZipHigh(left, right))}");
+    var lowerLeft = AdvSimd.ExtractNarrowingLower(left);
+    var lowerRight = AdvSimd.ExtractNarrowingLower(right);
+    var product = AdvSimd.MultiplyWideningLower(lowerLeft, lowerRight);
+    var leftBits = lowerLeft.AsUInt64().ToScalar();
+    var rightBits = lowerRight.AsUInt64().ToScalar();
+    claims.Add($"extractNarrowingLower64 {Vector(left)} =\n      0x{leftBits:X16}");
+    claims.Add($"extractNarrowingLower64 {Vector(right)} =\n      0x{rightBits:X16}");
+    claims.Add($"multiplyWideningLower32 0x{leftBits:X16} 0x{rightBits:X16} =\n      {Vector(product)}");
     claims.Add($"evalIntrinsic (.vector .lower64) [.v128 {Vector(left)}] =\n      " +
         $"some (.i64 0x{left.GetLower().ToScalar():X16})");
     var halves = Vector128.Create(right.GetLower(), left.GetLower());
@@ -55,8 +62,9 @@ Directory.CreateDirectory(output);
 var proof = Path.Combine(output, "AdvSimdHardware.lean");
 File.WriteAllText(proof, $$"""
     import CIL.SIMD.Intrinsics
+    /-! Compares AdvSimd and Vector64 operations with ARM64 host results. -/
     open CIL CIL.Vector
-    /-- The host CPU's ZIP1, ZIP2 and Vector64 halves on {{Cases}} seeded random vectors. -/
+    /-- ZIP1, ZIP2, XTN, UMULL and Vector64 halves agree on {{Cases}} seeded vector pairs. -/
     theorem hostAdvSimd :
         {{string.Join(" ∧\n    ", claims)}} :=
       ⟨{{string.Join(", ", claims.Select(_ => "by decide +kernel"))}}⟩
@@ -75,4 +83,4 @@ void Run(params string[] command)
 }
 Run("lake", "build", "CIL.SIMD.Intrinsics");
 Run("lake", "env", "lean", proof);
-Console.WriteLine($"PASS ARM64 ZIP1, ZIP2 and Vector64 halves match the Lean model on {Cases} seeded random vectors");
+Console.WriteLine($"PASS ARM64 ZIP1, ZIP2, XTN, UMULL and Vector64 halves match Lean on {Cases} seeded vector pairs");

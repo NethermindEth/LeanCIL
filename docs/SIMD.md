@@ -23,9 +23,12 @@ Values are modelled as bit patterns with lane zero in the least-significant bits
 | [BMI](#bmi) | `Bmi1.BitFieldExtract(uint, byte, byte)`, `Bmi2.X64.MultiplyNoFlags(ulong, ulong)` |
 | [X86Base](#x86base) | `X86Base.X64.DivRem(ulong, ulong, ulong)` returning `(ulong Quotient, ulong Remainder)` |
 | [AES](#aes) | x86 `Aes.Encrypt`; ARM64 `Aes.Encrypt` and `Aes.MixColumns` |
-| [ARM](#arm) | `AdvSimd.ExtractVector128`, `AdvSimd.ReverseElement8`, `AdvSimd.Arm64.ZipLow` and `ZipHigh` on `ulong` lanes, `ArmBase.Arm64.MultiplyHigh(ulong, ulong)` |
+| [ARM](#arm) | `AdvSimd.ExtractVector128`, `ReverseElement8`, `Arm64.ZipLow` and `Arm64.ZipHigh` on `ulong` lanes, unsigned `ExtractNarrowingLower` and `MultiplyWideningLower`, `ArmBase.Arm64.MultiplyHigh(ulong, ulong)` |
 
-An enabled CPU feature does not imply support for all of its APIs. Float/double vectors are used only for selected bit operations, not floating-point arithmetic. Vector64 only as `Vector64<ulong>` through the rows below that name it, and Vector512 likewise. See the [profile table](#feature-getters-profiles-and-execution-restrictions) for the exact flags enabled by each built-in profile.
+An enabled CPU feature does not imply support for all of its APIs.
+Float and double vectors support selected bit operations only.
+The tables below list the supported Vector64 and Vector512 signatures.
+See the [profile table](#feature-getters-profiles-and-execution-restrictions) for the flags enabled by each built-in profile.
 
 ## Portable vector operations
 
@@ -63,9 +66,10 @@ the model's semantics and makes no claim about how a JIT implements them.
 | `Vector128.Sum<ulong>`, `Vector256.Sum<ulong>` | Vector of `ulong` | Wrapping sum of the 64-bit lanes |
 | `AsByte`, `AsUInt32`, `AsInt64`, `AsDouble`, `AsUInt64`, `AsInt32`, `AsSingle` on `Vector128` / `Vector256` | Source element type is `ulong`, `byte`, `uint`, `long`, `int` or `float`; target is the named type | Preserve the bit pattern. The extractor does not accept `double` as a source for these casts |
 
-`CreateScalarUnsafe`, `ToVector128Unsafe`, `GetLower`, `GetElement`, `LoadUnsafe<T>` and
-`StoreUnsafe<T>` retain their `call` instruction. A `Vector64<ulong>` is one 64-bit word on the
-evaluation stack; Vector64 locals, parameters, fields and other element types are not admitted. The runtime model table resolves each method reference to its operation.
+`CreateScalarUnsafe`, `ToVector128Unsafe`, `GetLower`, `GetElement`, `LoadUnsafe<T>` and `StoreUnsafe<T>` retain their `call` instruction.
+The evaluation stack represents a Vector64 intermediate as one 64-bit word.
+Portable calls use `Vector64<ulong>`. Only the two [ARM](#arm) calls for narrowing and widening use `Vector64<uint>`.
+Vector64 locals, method parameters, fields and other element types remain unsupported.
 
 ### Unspecified upper lanes
 
@@ -191,11 +195,18 @@ Each model follows the instruction's pseudocode in the Arm Architecture Referenc
 | --- | --- | --- | --- |
 | `AdvSimd.ExtractVector128` | `V128<ulong>, V128<ulong>, byte index` -> `V128<ulong>` | `AdvSimd` | Extract two 64-bit lanes from the concatenation, first operand low. Only indices 0 and 1 are admitted |
 | `AdvSimd.ReverseElement8` | `V128<ulong>` -> `V128<ulong>` | `AdvSimd` | REV64 on bytes: reverse the bytes of each 64-bit lane, as `BinaryPrimitives.ReverseEndianness` does, without moving the lanes |
+| [`AdvSimd.ExtractNarrowingLower`](https://learn.microsoft.com/dotnet/api/system.runtime.intrinsics.arm.advsimd.extractnarrowinglower?view=net-11.0) | `V128<ulong>` -> `V64<uint>` | `AdvSimd` | XTN keeps the low 32 bits of each lane in order, without saturation |
+| [`AdvSimd.MultiplyWideningLower`](https://learn.microsoft.com/dotnet/api/system.runtime.intrinsics.arm.advsimd.multiplywideninglower?view=net-11.0) | `V64<uint>, V64<uint>` -> `V128<ulong>` | `AdvSimd` | UMULL returns the full unsigned 64-bit product of each pair of 32-bit lanes |
 | `AdvSimd.Arm64.ZipLow` | `V128<ulong>, V128<ulong>` -> `V128<ulong>` | `AdvSimd` | ZIP1 (2D): lane 0 of the first operand, then lane 0 of the second |
 | `AdvSimd.Arm64.ZipHigh` | `V128<ulong>, V128<ulong>` -> `V128<ulong>` | `AdvSimd` | ZIP2 (2D): lane 1 of the first operand, then lane 1 of the second |
 | `ArmBase.Arm64.MultiplyHigh` | `ulong, ulong` -> `ulong` | `ArmBase64` | High 64 bits of the unsigned 128-bit product |
 
-No other AdvSimd operations, `ReverseElement8` or zip overloads, signed `MultiplyHigh` overload or ARM ISA family besides [AES](#aes) and [SHA3](#arm64-sha3) is mapped. The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd. The ZIP lane order follows the Arm Architecture Reference Manual (A64 ZIP1 and ZIP2), and a hardware workflow compares it, `GetLower`, the two-half `Create` and the defined lane of `ToVector128Unsafe` with an ARM64 host. Portable Vector128 operations can be used under an ARM profile when their signatures match the first table.
+The model admits only the listed ARM overloads and the [AES](#aes) and [SHA3](#arm64-sha3) operations.
+Portable Vector128 operations also work under an ARM profile when their signatures match the first table.
+Narrowing both operands before UMULL gives the same two products as SSE2 `Multiply` on the even 32-bit lanes.
+The intrinsics suite checks REV64 against `ReverseEndianness` within each lane and runs the compiled method on hosts that support AdvSimd.
+The ZIP lane order follows the Arm Architecture Reference Manual (A64 ZIP1 and ZIP2).
+The ARM64 hardware workflow compares ZIP1, ZIP2, XTN, UMULL, `GetLower`, the two-half `Create` and the defined lane of `ToVector128Unsafe` with host results.
 
 ## Feature getters, profiles and execution restrictions
 
