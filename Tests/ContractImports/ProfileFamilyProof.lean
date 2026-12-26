@@ -15,7 +15,7 @@ theorem uniform : ∀ body ∈ Reference.program, body.profile = Reference.profi
 theorem reference_holds : FamilyContract.supported.Holds Reference.program 0 := by
   rintro _ memory _
   refine MethodContract.Holds.intro (c := FamilyContract.supported) (input := ())
-    memory [.scalar (.i32 1)] ?_ (Confined.refl _ memory) rfl
+    memory.enterActivation [.scalar (.i32 1)] ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps [Reference.program, Reference.profile]
   all_goals rfl
 #print axioms reference_holds

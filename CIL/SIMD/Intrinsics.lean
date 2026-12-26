@@ -11,6 +11,7 @@ import CIL.SIMD.ArmBase
 import CIL.SIMD.AVX512DQ
 import CIL.SIMD.X86Base
 import CIL.SIMD.AES
+import CIL.SIMD.Sha3
 
 /-!
 # Intrinsics
@@ -26,7 +27,8 @@ namespace CIL
 /-- Portable vector operations with software semantics on every target.
     `width` is the vector width in bits; lanes are 64 bits unless named otherwise. -/
 inductive VectorIntrinsic where
-  | add64 (width : Nat) | sub64 (width : Nat) | ltu64 (width : Nat) | eq64 (width : Nat)
+  | add64 (width : Nat) | sub64 (width : Nat) | mul64 (width : Nat)
+  | ltu64 (width : Nat) | eq64 (width : Nat)
   | lt64 (width : Nat)
   | equalsAll (width : Nat)
   | band (width : Nat) | bor (width : Nat) | bxor (width : Nat) | bnot (width : Nat)
@@ -35,13 +37,14 @@ inductive VectorIntrinsic where
   | create32 (width : Nat) | createScalar32 (width : Nat) | createScalar64 (width : Nat)
   | extractMSB64 (width : Nat) | sum64 (width : Nat)
   | eq8 (width : Nat) | extractMSB8 (width : Nat)
-  | createScalarUnsafe64
+  | createScalarUnsafe64 | lower64
   | combine256
   deriving DecidableEq, Repr
 
 /-- ARM AdvSimd intrinsics. -/
 inductive AdvSimdIntrinsic where
-  | extract64 | reverseElement8
+  | extract64 | reverseElement8 | zipLow64 | zipHigh64
+  | extractNarrowingLower64 | multiplyWideningLower32
   deriving DecidableEq, Repr
 
 /-- SSE2 and SSSE3 intrinsics. -/
@@ -100,6 +103,11 @@ inductive ArmAESIntrinsic where
   | encrypt | mixColumns
   deriving DecidableEq, Repr
 
+/-- ARM64 SHA3 intrinsics on 128-bit vectors of 64-bit lanes. -/
+inductive ArmSha3Intrinsic where
+  | xor3 | bitwiseClearXor | rotateLeftBy1AndXor | xorRotateRight
+  deriving DecidableEq, Repr
+
 /-- ISA families are explicit; the common family contains portable bit-pattern operations. -/
 inductive Intrinsic where
   | scalar (op : ScalarIntrinsic)
@@ -116,6 +124,7 @@ inductive Intrinsic where
   | x86Base (op : X86BaseIntrinsic)
   | aes (op : AESIntrinsic)
   | armAes (op : ArmAESIntrinsic)
+  | armSha3 (op : ArmSha3Intrinsic)
   deriving DecidableEq, Repr
 
 /-- A `bool` result as the `i32` the evaluation stack holds. -/
@@ -142,6 +151,85 @@ def immediate (v : Value) : Option (BitVec 8) :=
   | .i32 x => if x.toNat < 256 then some (x.setWidth 8) else none
   | _ => none
 
+/-- The defined low lane of a 128-bit vector whose upper lane may be unspecified. -/
+def lowLane : Value → Option W64
+  | .v128 bits => some (Vector.lane64 bits 0)
+  | .v128Low64 low => some low
+  | _ => none
+
+/-- The low lanes of 128-bit operands, each of which must have a defined low lane. -/
+def lowLanes : List Value → Option (List W64)
+  | [] => some []
+  | value :: values => match lowLane value, lowLanes values with
+    | some lane, some lanes => some (lane :: lanes)
+    | _, _ => none
+
+/-- The low lanes of 128-bit operands of which at least one has an unspecified upper lane;
+    fully specified operands are left to the whole-vector rules. -/
+def partialLowLanes (args : List Value) : Option (List W64) :=
+  if args.any Value.hasUnspecified then lowLanes args else none
+
+/-- `^` on vectors with an unspecified upper lane. -/
+def partialXor (args : List Value) : Option Value :=
+  match partialLowLanes args with
+  | some [left, right] => some (.v128Low64 (left ^^^ right))
+  | _ => none
+
+/-- EOR3 on vectors with an unspecified upper lane. -/
+def partialEor3 (args : List Value) : Option Value :=
+  match partialLowLanes args with
+  | some [value1, value2, value3] => some (.v128Low64 (value1 ^^^ value2 ^^^ value3))
+  | _ => none
+
+/-- BCAX on vectors with an unspecified upper lane. -/
+def partialBcax (args : List Value) : Option Value :=
+  match partialLowLanes args with
+  | some [xor, value, mask] => some (.v128Low64 (xor ^^^ (value &&& ~~~mask)))
+  | _ => none
+
+/-- RAX1 on vectors with an unspecified upper lane. -/
+def partialRax1 (args : List Value) : Option Value :=
+  match partialLowLanes args with
+  | some [xor, rol1] => some (.v128Low64 (xor ^^^ rol1.rotateLeft 1))
+  | _ => none
+
+/-- XAR on vectors with an unspecified upper lane, with the rotation the runtime allows. -/
+def partialXar : List Value → Option Value
+  | [left, right, count] => match partialLowLanes [left, right], immediate count with
+    | some [left, right], some count =>
+      if count.toNat < 64 then some (.v128Low64 ((left ^^^ right).rotateRight count.toNat))
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- The 64-bit lanewise operations on operands with an unspecified upper lane. The low lane is
+    the operation on the defined low lanes and the upper lane stays unspecified, so a later read
+    or store of it still faults. -/
+def evalPartialLanes (op : Intrinsic) (args : List Value) : Option Value :=
+  match op with
+  | .vector (.bxor 128) => partialXor args
+  | .armSha3 .xor3 => partialEor3 args
+  | .armSha3 .bitwiseClearXor => partialBcax args
+  | .armSha3 .rotateLeftBy1AndXor => partialRax1 args
+  | .armSha3 .xorRotateRight => partialXar args
+  | _ => none
+
+/-- ARM64 SHA3 on fully specified vectors: EOR3, BCAX, RAX1, and XAR, whose rotation the
+    runtime limits to 0 through 63. -/
+def evalSha3 (op : ArmSha3Intrinsic) (args : List Value) : Option Value :=
+  match op, args with
+  | .xor3, [.v128 value1, .v128 value2, .v128 value3] =>
+    some (.v128 (Vector.armSha3Xor value1 value2 value3))
+  | .bitwiseClearXor, [.v128 xor, .v128 value, .v128 mask] =>
+    some (.v128 (Vector.armSha3BitwiseClearXor xor value mask))
+  | .rotateLeftBy1AndXor, [.v128 xor, .v128 rol1] =>
+    some (.v128 (Vector.armSha3RotateLeftBy1AndXor xor rol1))
+  | .xorRotateRight, [.v128 left, .v128 right, i] => do
+    let count ← immediate i
+    if count.toNat < 64 then some (.v128 (Vector.armSha3XorRotateRight left right count.toNat))
+    else none
+  | _, _ => none
+
 /-- An intrinsic on its arguments, first argument first. Type, arity and immediate failures
     are explicit. ISA availability is checked during extraction. -/
 def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
@@ -151,6 +239,7 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   -- Portable vectors at any width: lanewise arithmetic and comparisons, bitwise operations.
   | .vector (.add64 w), xs => binaryLanes w (· + ·) xs
   | .vector (.sub64 w), xs => binaryLanes w (· - ·) xs
+  | .vector (.mul64 w), xs => binaryLanes w (· * ·) xs
   | .vector (.ltu64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.ult b)) xs
   | .vector (.lt64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.slt b)) xs
   | .vector (.eq64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a == b)) xs
@@ -160,7 +249,8 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
     some (.v256 (Vector.compareEqualBytes left right))
   | .vector (.band w), xs => binaryVector w (fun a b => a &&& b) xs
   | .vector (.bor w), xs => binaryVector w (fun a b => a ||| b) xs
-  | .vector (.bxor w), xs => binaryVector w (fun a b => a ^^^ b) xs
+  | .vector (.bxor w), xs =>
+    (evalPartialLanes (.vector (.bxor w)) xs).orElse (fun _ => binaryVector w (· ^^^ ·) xs)
   -- Whole-vector equality, complement, reinterpretation and constants at supported widths.
   | .vector (.equalsAll 128), [.v128 a, .v128 b] => some (boolValue (a == b))
   | .vector (.equalsAll 256), [.v256 a, .v256 b] => some (boolValue (a == b))
@@ -214,13 +304,23 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector (.reinterpret 128), [.v128Low64 low] => some (.v128Low64 low)
   | .vector (.extract64 128), [.v128Low64 low, .i32 index] =>
     if index.toNat == 0 then some (.i64 low) else none
+  -- `GetLower` of 64-bit lanes is the lower lane, which a `Vector64<ulong>` holds as one word.
+  | .vector .lower64, [.v128 value] => some (.i64 (Vector.lane64 value 0))
+  | .vector .lower64, [.v128Low64 low] => some (.i64 low)
   -- Joining two 256-bit vectors.
   | .vector .combine256, [.v256 lower, .v256 upper] => some (.v512 (upper ++ lower))
-  -- 128-bit byte alignment and shuffles: ARM AdvSimd and SSE/SSSE3.
+  -- A Vector64<uint> on the stack packs two unsigned lanes in one word.
+  | .advSimd .extractNarrowingLower64, [.v128 value] =>
+    some (.i64 (Vector.extractNarrowingLower64 value))
+  | .advSimd .multiplyWideningLower32, [.i64 left, .i64 right] =>
+    some (.v128 (Vector.multiplyWideningLower32 left right))
+  -- ARM AdvSimd and SSE/SSSE3 byte alignment and shuffles.
   | .advSimd .extract64, [.v128 a, .v128 b, i] =>
     let c ← immediate i
     if c.toNat < 2 then some (.v128 (Vector.advExtract64 a b c.toNat)) else none
   | .advSimd .reverseElement8, [.v128 a] => some (.v128 (Vector.reverseElement8 a))
+  | .advSimd .zipLow64, [.v128 a, .v128 b] => some (.v128 (Vector.zipLow64 a b))
+  | .advSimd .zipHigh64, [.v128 a, .v128 b] => some (.v128 (Vector.zipHigh64 a b))
   | .sse .shiftLeftBytes, [.v128 a, i] =>
     let c ← immediate i
     some (.v128 (Vector.sseShiftLeftBytes a c.toNat))
@@ -305,19 +405,23 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .armAes .encrypt, [.v128 state, .v128 roundKey] =>
     some (.v128 (Vector.armAesEncrypt state roundKey))
   | .armAes .mixColumns, [.v128 state] => some (.v128 (Vector.aesMixColumns state))
+  -- ARM64 SHA3, which like `^` also carries an unspecified upper lane through.
+  | .armSha3 sha3, xs => (evalPartialLanes (.armSha3 sha3) xs).orElse fun _ => evalSha3 sha3 xs
   | _, _ => none
 
-/-- The only consumers of unspecified upper lanes; each reads lane 0 alone, and every other
-    operation rejects them here rather than relying on its `evalIntrinsic` patterns. -/
+/-- The only consumers of unspecified upper lanes; each reads lane 0 alone or, for the lanewise
+    operations of `evalPartialLanes`, keeps the upper lane unspecified. Every other operation
+    rejects them here rather than relying on its `evalIntrinsic` patterns. -/
 def evalUnspecifiedIntrinsic (op : Intrinsic) (args : List Value) : Option Value :=
   match op, args with
   | .vector (.reinterpret 128), [.v128Low64 low] => some (.v128Low64 low)
   | .vector (.extract64 128), [.v128Low64 low, .i32 index] =>
     if index.toNat == 0 then some (.i64 low) else none
+  | .vector .lower64, [.v128Low64 low] => some (.i64 low)
   | .avx2 .shl64Count, [.v256 value, .v128Low64 low] =>
     some (.v256 (Vector.shiftLeftCount64 value low))
   | .avx2 .shr64Count, [.v256 value, .v128Low64 low] =>
     some (.v256 (Vector.shiftRightCount64 value low))
-  | _, _ => none
+  | op, args => evalPartialLanes op args
 
 end CIL

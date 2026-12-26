@@ -25,6 +25,27 @@ theorem allocateHome_succeeds {alignment : Nat} (m : Memory) (activation width :
     Bind.bind, Except.bind, Pure.pure, Except.pure]
   exact ⟨_, _, rfl⟩
 
+/-- A home reserving byte intervals of positive width inside it is allocated in any
+    well-formed memory. -/
+theorem allocateHome_reserved_succeeds {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m : Memory) (activation width : Nat) (wellFormed : m.WellFormed)
+    (bounded : width < nativeLimit) (positive : 0 < alignment)
+    (fit : ∀ slot ∈ reserved, 0 < slot.2 ∧ slot.1 + slot.2 ≤ width) :
+    ∃ reference memory,
+      allocateHome m activation width alignment reserved = .ok (reference, memory) := by
+  have unused := wellFormed_next_unused m wellFormed
+  have valid :
+      (Allocation.mk (.frame activation) ⟨width, alignment, reserved⟩ true [width]).valid =
+        true := by
+    simp only [Allocation.valid, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+      decide_eq_true_eq, List.all_eq_true]
+    exact ⟨⟨⟨bounded, positive⟩, Nat.le_refl _⟩, fun slot member => fit slot member⟩
+  simp only [allocateHome, allocate, valid, Bool.not_true, Bool.false_eq_true,
+    ite_false, unused, Option.isSome_none, checkedAt, Except.mapError,
+    Bind.bind, Except.bind, Pure.pure, Except.pure]
+  exact ⟨_, _, rfl⟩
+#print axioms allocateHome_reserved_succeeds
+
 /-- A fresh home is a live frame allocation writable over its whole width. -/
 theorem allocateHome_write_access {alignment : Nat} (m result : Memory) (activation width : Nat)
     (r : Reference)

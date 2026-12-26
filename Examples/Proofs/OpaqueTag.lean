@@ -32,9 +32,15 @@ def copyTagContract : MethodContract (Reference × Reference) where
 /-- `CopyTag` meets its contract: one `ldfld` and one `stfld` of the tag's slot. -/
 theorem correctness : copyTagContract.Holds Extracted.program copyTag := by
   rintro ⟨target, source⟩ memory ⟨owned, readable, forms⟩
-  obtain ⟨stored, framed, held⟩ := owned.store_formed forms.formed
-  refine MethodContract.Holds.intro _ [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [readable.load_forms forms, stored]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredForms : Tagged.Tag.Forms memory.enterActivation source := by
+    simpa only [ReferenceField.Forms, entered.2, formObject_enterActivation] using forms
+  have enteredOwned := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  obtain ⟨stored, framed, held⟩ := enteredOwned.store_formed
+    ((formObject_enterActivation memory _).trans forms.formed)
+  refine MethodContract.Holds.intro _ [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [entered.1.load_forms enteredForms, entered.2, stored]
 
 #print axioms correctness
 
@@ -53,7 +59,10 @@ theorem copyTag_null_target_throws (memory : Memory) (source : Reference)
     (readable : Tagged.Tag.Readable memory source) (forms : Tagged.Tag.Forms memory source) :
     ∃ fuel, invoke Extracted.program fuel copyTag [.object .null, .object (.address source)]
       memory = .error ⟨copyTag, 3, .thrown .nullReference⟩ := by
-  cil_checked_steps [readable.load_forms forms]
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredForms : Tagged.Tag.Forms memory.enterActivation source := by
+    simpa only [ReferenceField.Forms, entered.2, formObject_enterActivation] using forms
+  cil_checked_steps [entered.1.load_forms enteredForms, entered.2]
 
 #print axioms copyTag_null_target_throws
 

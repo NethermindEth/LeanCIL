@@ -25,11 +25,11 @@ theorem FrameSetup.staticWorld {activation : Nat} {before after : Memory}
   exact ⟨(setup.below.allocations id old).trans present, setup.below.cells id old,
     fun offset => setup.below.permissions id old offset false⟩
 
-theorem allocateHome_preserves_static_world {alignment : Nat}
+theorem allocateHome_preserves_static_world {alignment : Nat} {reserved : List (Nat × Nat)}
     (descriptors : List CIL.StaticDescriptor)
     (m result : Memory) (activation width : Nat) (r : Reference) (hm : m.WellFormed)
     (world : StaticWorldValid descriptors m)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     StaticWorldValid descriptors result := by
   exact (allocateHome_setup _ _ _ _ _ .byte h).staticWorld descriptors hm world
 

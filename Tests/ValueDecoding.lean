@@ -54,7 +54,7 @@ private def spanLayout (name : String) : RawLayout :=
 theorem span_reset_inputs :
     ["System.Span`1", "System.ReadOnlySpan`1"].all (fun name =>
       let span := TypeExpr.apply (.constructor runtimeScope name) int32
-      !decide (LayoutsValid [spanLayout name] #[⟨⟨4, [⟨0, 4, false⟩]⟩, 4⟩]) &&
+      !decide (LayoutsValid [spanLayout name] #[⟨⟨4, [⟨0, 4, false⟩]⟩, 4, []⟩]) &&
         Instruction.ofRaw? none ⟨0, 0xfe15, .type span⟩ == some (.initobj span)) = true := by
   decide +kernel
 #print axioms span_reset_inputs

@@ -407,22 +407,58 @@ def spanEqualInstruction (width : Nat) (stack : List Value) (memory : Memory) :
   let rightBytes ← checkedAt right.reference count (read memory second count 1)
   return (memory, .scalar (.i32 (if leftBytes == rightBytes then 1 else 0)) :: rest)
 
-/-- The index of the first byte of `bytes` other than `value`, or -1 when every byte equals it,
-    as `MemoryExtensions.IndexOfAnyExcept` returns it. -/
-def indexOfAnyExcept (bytes : List (BitVec 8)) (value : BitVec 8) : CIL.W32 :=
-  match bytes.findIdx? (· != value) with
+/-- The index of the first element other than `value`, or -1 when every element equals it.
+    This is the result of `MemoryExtensions.IndexOfAnyExcept`. -/
+def indexOfAnyExcept [BEq α] (elements : List α) (value : α) : CIL.W32 :=
+  match elements.findIdx? (· != value) with
   | some index => BitVec.ofNat 32 index
   | none => -1
 
-/-- `IndexOfAnyExcept` on a byte span reads every byte of the span with read authority, even past
-    the first mismatch, and compares each with the low byte of the int32 operand. -/
-def spanIndexOfAnyExceptInstruction (stack : List Value) (memory : Memory) :
+/-- The first `count` elements of `width` bytes each that `bytes` holds, in order. -/
+def byteElements (width : Nat) : Nat → List (BitVec 8) → List (List (BitVec 8))
+  | 0, _ => []
+  | count + 1, bytes => bytes.take width :: byteElements width count (bytes.drop width)
+
+/-- The bytes a span element of `width` bytes holds for the integer operand `value`.
+    An element of at most four bytes takes an int32 operand, and one of eight bytes an int64. -/
+def searchElement (width : Nat) (value : CIL.Value) : ExecutionResult (List (BitVec 8)) :=
+  match width, value with
+  | 1, .i32 bits | 2, .i32 bits | 4, .i32 bits => .ok (numberBytes bits.toNat width)
+  | 8, .i64 bits => .ok (numberBytes bits.toNat 8)
+  | _, _ => .error .invalidState
+
+/-- An operand that gives no element bytes is an invalid state, whatever the memory. -/
+theorem searchElement_error {width : Nat} {value : CIL.Value} {fault : ExecutionFault}
+    (failed : searchElement width value = .error fault) : fault = .invalidState := by
+  unfold searchElement at failed
+  split at failed <;> simp_all
+
+#print axioms searchElement_error
+
+/-- `IndexOfAnyExcept` on a span of `width`-byte integers reads every byte with read authority.
+    It reads past the first mismatch too. Each element is compared with the operand's low bytes. -/
+def spanIndexOfAnyExceptInstruction (width : Nat) (stack : List Value) (memory : Memory) :
     ExecutionResult (Memory × List Value) := do
-  let .scalar (.i32 value) :: .bufferSpan view :: rest := stack | .error .invalidState
+  let .scalar value :: .bufferSpan view :: rest := stack | .error .invalidState
   let _ ← checkedAt view.reference 0 (view.validate memory)
-  if view.width != 1 then .error .invalidState else
-  let bytes ← checkedAt view.reference view.length (view.bytes memory)
-  return (memory, .scalar (.i32 (indexOfAnyExcept bytes (value.setWidth 8))) :: rest)
+  if view.width != width then .error .invalidState else
+  let element ← searchElement width value
+  let bytes ← checkedAt view.reference (view.length * width) (view.bytes memory)
+  return (memory,
+    .scalar (.i32 (indexOfAnyExcept (byteElements width view.length bytes) element)) :: rest)
+
+/-- `Reverse` on a writable byte span leaves a span of at most one byte untouched.
+    A longer span is snapshotted whole and written back in reverse order. -/
+def spanReverseInstruction (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) := do
+  let .bufferSpan view :: rest := stack | .error .invalidState
+  let _ ← checkedAt view.reference 0 (view.validate memory)
+  if view.width != 1 || !view.writable then .error .invalidState else
+  if view.length ≤ 1 then return (memory, rest) else
+  let .address target := view.reference | .error .invalidState
+  let bytes ← checkedAt view.reference view.length (read memory target view.length 1)
+  let result ← checkedAt view.reference view.length (writeIndexed memory target bytes.reverse 1)
+  return (result, rest)
 
 /-- Aggregate and vector fill operands retain their exact byte width and initialization mask. -/
 def fillSnapshot (width : Nat) (value : CIL.Value) : Option (List (BitVec 8 × Bool)) := do
@@ -621,6 +657,8 @@ def vectorUnsafeInstruction (width : CIL.UnsafeVectorWidth) (elementSize : Nat)
     return (← storeValue memory reference (.v128 bits), rest)
   | .vector256, true, false, .reference reference :: .scalar (.v256 bits) :: rest =>
     return (← storeValue memory reference (.v256 bits), rest)
+  | .vector64, true, false, .reference reference :: .scalar (.i64 bits) :: rest =>
+    return (← storeValue memory reference (.i64 bits), rest)
   | .vector128, true, false, .reference reference ::
       .scalar (.snapshot .vector128 snapshot) :: rest =>
     return (← storeValue memory reference (.snapshot .vector128 snapshot), rest)
@@ -635,6 +673,10 @@ def vectorUnsafeInstruction (width : CIL.UnsafeVectorWidth) (elementSize : Nat)
       .reference reference :: .scalar (.v256 bits) :: rest =>
     let moved ← displaceReference memory reference elementSize (elements.toNat : Int)
     return (← storeValue memory moved (.v256 bits), rest)
+  | .vector64, true, true, .scalar (.i64 elements) ::
+      .reference reference :: .scalar (.i64 bits) :: rest =>
+    let moved ← displaceReference memory reference elementSize (elements.toNat : Int)
+    return (← storeValue memory moved (.i64 bits), rest)
   | .vector128, true, true, .scalar (.i64 elements) :: .reference reference ::
       .scalar (.snapshot .vector128 snapshot) :: rest =>
     let moved ← displaceReference memory reference elementSize (elements.toNat : Int)
@@ -915,12 +957,15 @@ def otherMemoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memo
   | .spanReadOnly, .bufferSpan view :: rest =>
     let _ ← checkedAt view.reference 0 (view.validate memory)
     return (memory, .bufferSpan view.asReadOnly :: rest)
-  | .spanSlice true, .scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest =>
+  | .spanSlice width writable true,
+      .scalar (.i32 length) :: .scalar (.i32 start) :: .bufferSpan view :: rest =>
+    if view.width == width && view.writable == writable then pure () else .error .invalidState
     if start.toNat ≤ view.length && length.toNat ≤ view.length - start.toNat then pure ()
       else .error (.thrown .argumentOutOfRange)
     let sliced ← checkedAt view.reference 0 (view.slice memory start.toNat length.toNat)
     return (memory, .bufferSpan sliced :: rest)
-  | .spanSlice false, .scalar (.i32 start) :: .bufferSpan view :: rest =>
+  | .spanSlice width writable false, .scalar (.i32 start) :: .bufferSpan view :: rest =>
+    if view.width == width && view.writable == writable then pure () else .error .invalidState
     if start.toNat ≤ view.length then pure ()
       else .error (.thrown .argumentOutOfRange)
     let sliced ← checkedAt view.reference 0 (view.slice memory start.toNat (view.length - start.toNat))
@@ -1263,6 +1308,80 @@ def comparisonGuardInstruction (guard : ComparisonGuard) (width : Nat) (signed :
     | _, _ => .error .invalidState
   | _ => .error .invalidState
 
+/-- `CompareTo` on the `width`-bit integer behind `receiver` with the argument `other`, as
+    `compareToResult` states it. The receiver is read with the checks of `ldind`. -/
+def primitiveCompareValue (width : Nat) (signed : Bool) (memory : Memory)
+    (receiver : ManagedReference) (other : CIL.Value) : ExecutionResult CIL.W32 := do
+  let value ← loadValue memory receiver (width / 8) signed
+  match guardOperand width signed value, guardOperand width signed other with
+  | some number, some bound => return BitVec.ofInt 32 (compareToResult width number bound)
+  | _, _ => .error .invalidState
+
+/-- `CompareTo` on a primitive integer pops its argument and the receiver reference and pushes
+    the `int` result. Memory is unchanged. -/
+def primitiveCompareInstruction (width : Nat) (signed : Bool) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  match stack with
+  | .scalar other :: .reference receiver :: rest
+  | .scalar other :: .readOnlyReference receiver :: rest =>
+    let result ← primitiveCompareValue width signed memory receiver other
+    return (memory, .scalar (.i32 result) :: rest)
+  | _ => .error .invalidState
+
+/-- The value of a `Nullable<T>` behind `receiver`: the `width`-byte field after `hasValue` and
+    its padding, read with the checks of `ldind`. -/
+def nullableField (width : Nat) (signed : Bool) (memory : Memory) (receiver : ManagedReference) :
+    ExecutionResult CIL.Value := do
+  let field ← displaceReference memory receiver width 1
+  loadValue memory field width signed
+
+/-- The bytes of a `Nullable<T>` constructed by `newobj`: `hasValue` set, `padding`, then the
+    value. -/
+def nullableBytes (width : Nat) (padding : List (BitVec 8)) (number : Nat) : List (BitVec 8) :=
+  1#8 :: padding ++ numberBytes number width
+
+/-- A `width`-byte `T` as the stack holds it once returned. -/
+def nullableNumber (width : Nat) (number : Int) : CIL.Value :=
+  if width = 8 then .i64 (BitVec.ofInt 64 number) else .i32 (BitVec.ofInt 32 number)
+
+/-- A member of a `Nullable<T>` whose `T` is `width` bytes wide; see `CIL.NullableOperation`.
+    Reads take the receiver by reference, as the compiler passes it. -/
+def nullableInstruction (operation : CIL.NullableOperation) (width : Nat) (signed : Bool)
+    (stack : List Value) (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  match operation, stack with
+  | .hasValue, .reference receiver :: rest
+  | .hasValue, .readOnlyReference receiver :: rest =>
+    return (memory, .scalar (← loadValue memory receiver 1) :: rest)
+  | .value, .reference receiver :: rest
+  | .value, .readOnlyReference receiver :: rest =>
+    let flag ← loadValue memory receiver 1
+    if flag = .i32 0 then .error (.thrown .invalidOperation) else
+      return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  | .valueOrDefault, .reference receiver :: rest
+  | .valueOrDefault, .readOnlyReference receiver :: rest =>
+    return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  | .valueOr, .scalar fallback :: .reference receiver :: rest
+  | .valueOr, .scalar fallback :: .readOnlyReference receiver :: rest =>
+    let some number := guardOperand (8 * width) signed fallback | .error .invalidState
+    let flag ← loadValue memory receiver 1
+    if flag = .i32 0 then return (memory, .scalar (nullableNumber width number) :: rest) else
+      return (memory, .scalar (← nullableField width signed memory receiver) :: rest)
+  -- The constructor writes both fields and keeps the padding between them, initialized or not.
+  | .construct, .scalar argument :: .reference receiver :: rest =>
+    let some number := guardOperand (8 * width) false argument | .error .invalidState
+    let address ← referenceAt receiver
+    let head ← checkedAt receiver width
+      (readSnapshot memory address width ordinaryAccessAlignment)
+    let bytes := (1#8, true) :: head.drop 1 ++
+      (numberBytes number.toNat width).map fun byte => (byte, true)
+    return (← checkedAt receiver bytes.length
+      (writeSnapshot memory address bytes ordinaryAccessAlignment), rest)
+  | .create, .scalar argument :: rest =>
+    let some number := guardOperand (8 * width) false argument | .error .invalidState
+    let bytes := nullableBytes width (List.replicate (width - 1) 0) number.toNat
+    return (memory, .scalar (.aggregate bytes) :: rest)
+  | _, _ => .error .invalidState
+
 /-- CoreCLR's `CreateSpan<T>` throws unless the field data is aligned to `sizeof(T)`, so a typed
     span needs `width` to divide the allocation's guaranteed alignment. -/
 def staticSpanAligned (allocation : Allocation) (width : Nat) : Bool :=
@@ -1321,7 +1440,8 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .spanCopy width tryCopy => spanCopyInstruction width tryCopy stack memory
   | .spanEqual width => spanEqualInstruction width stack memory
   | .spanFill width clear => spanFillInstruction width clear stack memory
-  | .spanIndexOfAnyExcept => spanIndexOfAnyExceptInstruction stack memory
+  | .spanIndexOfAnyExcept width => spanIndexOfAnyExceptInstruction width stack memory
+  | .spanReverse => spanReverseInstruction stack memory
   | .arrayFill element counted => arrayFillInstruction element counted stack memory
   | .bigMul64 _ | .divRemOut _ => wideArithmeticInstruction operation stack memory
   | .spanCreate | .createSpan _ => staticSpanInstruction operation stack memory
@@ -1329,6 +1449,8 @@ def memoryInstruction (operation : CIL.MemoryOp) (stack : List Value) (memory : 
   | .zeroGuard guard width signed => zeroGuardInstruction guard width signed stack memory
   | .comparisonGuard guard width signed =>
     comparisonGuardInstruction guard width signed stack memory
+  | .primitiveCompare width signed => primitiveCompareInstruction width signed stack memory
+  | .nullable operation width signed => nullableInstruction operation width signed stack memory
   | _ => otherMemoryInstruction operation stack memory
 
 /-- The external copy helper performs the same checked transfer as `cpblk`. -/

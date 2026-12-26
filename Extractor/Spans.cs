@@ -93,10 +93,7 @@ internal static class Spans
     internal static bool SequenceEqual(MethodReference reference, string architecture)
     {
         if (!MemoryExtensionsMethod(reference, "SequenceEqual", MetadataType.Boolean, out var method) ||
-            method.Parameters.Count != 2 ||
-            method.GenericArguments[0].MetadataType is not (MetadataType.Char or MetadataType.SByte or
-                MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
-                MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64))
+            method.Parameters.Count != 2 || !BitwiseEquatable(method.GenericArguments[0]))
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
@@ -106,11 +103,11 @@ internal static class Spans
         return true;
     }
 
-    /// <summary>The single-value IndexOfAnyExcept overloads over a byte span or readonly span.</summary>
+    /// <summary>The single-value IndexOfAnyExcept overloads over a span or readonly span of integers.</summary>
     internal static bool Search(MethodReference reference, string architecture)
     {
         if (!MemoryExtensionsMethod(reference, "IndexOfAnyExcept", MetadataType.Int32, out var method) ||
-            method.GenericArguments[0].MetadataType != MetadataType.Byte)
+            !BitwiseEquatable(method.GenericArguments[0]))
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
@@ -120,6 +117,26 @@ internal static class Spans
         RuntimeModels.ValidateSignature(reference, architecture);
         return true;
     }
+
+    /// <summary>The in-place <c>MemoryExtensions.Reverse</c> over a writable byte span.</summary>
+    internal static bool Reverse(MethodReference reference, string architecture)
+    {
+        if (!MemoryExtensionsMethod(reference, "Reverse", MetadataType.Void, out var method) ||
+            method.GenericArguments[0].MetadataType != MetadataType.Byte)
+            return false;
+
+        var variable = method.ElementMethod.GenericParameters[0];
+        if (method.Parameters is not [{ ParameterType: GenericInstanceType span }] ||
+            span.ElementType.FullName != "System.Span`1" || !RuntimeSpanOf(span, variable, readOnlyOnly: false))
+            return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
+    /// <summary>The integer element types whose equality is the equality of their bytes.</summary>
+    static bool BitwiseEquatable(TypeReference element) => element.MetadataType is MetadataType.Char or
+        MetadataType.SByte or MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
+        MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64;
 
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };
@@ -239,7 +256,8 @@ internal static class Spans
         var result = method.ReturnType;
         var element = owner.GenericArguments[0];
         if (method.Name is not ("get_Item" or "get_Length" or "Slice" or "get_IsEmpty" or
-            "GetPinnableReference" or "op_Implicit" or "get_Empty" or "Clear" or "Fill" or "CopyTo" or "TryCopyTo"))
+            "GetPinnableReference" or "op_Implicit" or "get_Empty" or "Clear" or "Fill" or "CopyTo" or "TryCopyTo" or
+            "ToArray"))
             return false;
         if (ElementWidth(element, architecture) is null) return false;
         var supported = method.Name switch
@@ -263,6 +281,8 @@ internal static class Spans
             "GetPinnableReference" when parameters.Count == 0 && ElementReference(result, writable) =>
                 true,
             "get_Empty" when parameters.Count == 0 && DeclaredSpan(result, name) => true,
+            "ToArray" when parameters.Count == 0 && result is ArrayType { IsVector: true } copy &&
+                OwnerElement(copy.ElementType) && Arrays.Primitive(element) is not null => true,
             "op_Implicit" when parameters is [{ ParameterType: ArrayType { IsVector: true } array }] &&
                 OwnerElement(array.ElementType) && DeclaredSpan(result, name) &&
                 Arrays.Storage(element, architecture) is not null => true,

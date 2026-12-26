@@ -67,7 +67,7 @@ foreach (var name in new[]
         theorem pointer_result :
             CIL.Safety.invoke Extracted.program 64 0
               [.reference (.address ⟨0, 5⟩), {{arguments}}] inputMemory =
-              .ok (inputMemory, [{{resultValue}}]) := rfl
+              .ok (inputMemory.enterActivation, [{{resultValue}}]) := rfl
         #print axioms pointer_result
         """ + "\n" + control);
     evidence.Add(proof, "PASS runtime, certificate and checked pointer execution: " + name);

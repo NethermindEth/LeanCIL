@@ -15,7 +15,7 @@ internal static class NativeOperands
         ArraySigned64, ArrayUnsigned64, ArrayNativeInt, ArrayNativeUInt, ArrayBoolean, ArrayCharacter, ArrayComposite
     }
 
-    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming);
+    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming, NativeDispatch Dispatch);
 
     /// <summary>
     /// A stack slot's type. A callable pointer or table is named by its metadata alone, so its kind is read from
@@ -90,6 +90,12 @@ internal static class NativeOperands
         return PrimitiveType(type);
     }
 
+    // A specialized body returns exactly its declared kind, or a null literal for a class, array or method table result.
+    // Lean's ScalarFlowValid accepts that null at every ret. The word64 and native mixture it also accepts stays refused.
+    static bool SpecializedReturnFits(StackType actual, StackType declared) =>
+        actual == declared || actual == Kind.NullObject && (declared.Kind is Kind.Object or Kind.MethodTable ||
+            declared.Metadata is LocalKind.Array || Arrays.StackKind(declared.Kind) is not null);
+
     static StackType CallableType(IMethodSignature signature, bool table = false)
     {
         var evidence = new CallableSignature(signature);
@@ -147,7 +153,7 @@ internal static class NativeOperands
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
     {
-        var dispatch = NativeDispatch.For(method);
+        var dispatch = new NativeDispatch(method, reachable);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
@@ -284,6 +290,11 @@ internal static class NativeOperands
                 if (ArgumentGuards.IsNullGuard(callee) && arguments[1].Kind is not (Kind.Object or Kind.NullObject))
                     throw new InvalidDataException(
                         $"Unsupported ThrowIfNull argument that is not a class instance: {method.FullName}");
+                // A generic class instance loaded from a field is opaque: only a store or a test takes it.
+                if (code != Code.Newobj && callee.HasThis && arguments[^1].Kind == Kind.Opaque)
+                    throw new InvalidDataException("Unsupported receiver loaded from a field: " + callee.FullName +
+                        $" in {method.FullName}\n  A field of a generic class or System.Object type holds an " +
+                        "opaque reference, which no call takes as its receiver.");
                 if (code == Code.Newobj || MethodReturns.Runtime(callee.ReturnType).MetadataType != MetadataType.Void)
                     stack.Add(boundConstructors?.Contains(instruction) == true ? Kind.Object :
                         code == Code.Newobj ? Type(callee.DeclaringType) : CallType(callee, profile));
@@ -302,8 +313,8 @@ internal static class NativeOperands
             {
                 var returned = MethodReturns.Runtime(method.ReturnType);
                 var actual = returned.MetadataType != MetadataType.Void ? Pop() : Kind.Other;
-                if (MethodSpecialization.Source(method) is not null &&
-                    (stack.Count != 0 || (returned.MetadataType != MetadataType.Void && actual != Type(returned))))
+                if (MethodSpecialization.Source(method) is not null && (stack.Count != 0 ||
+                    (returned.MetadataType != MetadataType.Void && !SpecializedReturnFits(actual, Type(returned)))))
                     throw new InvalidDataException($"Unsupported generic return stack type: {method.FullName}");
             }
             else
@@ -340,7 +351,9 @@ internal static class NativeOperands
                                 FeatureConstants.Local(instruction)].VariableType)),
                         Code.Ldarga or Code.Ldarga_S => Type(new ByReferenceType(MethodArguments.Type(method,
                             MethodArguments.Index(method, (ParameterDefinition)instruction.Operand)))),
-                        Code.Ldflda or Code.Ldsflda or Code.Localloc or Code.Ldelema => Kind.Reference,
+                        // Ldflda of an enum span field pushes the kind its span members take as receiver.
+                        Code.Ldflda => Type(new ByReferenceType(FieldType((FieldReference)instruction.Operand))),
+                        Code.Ldsflda or Code.Localloc or Code.Ldelema => Kind.Reference,
                         Code.Ldlen or Code.Ldelem_I or Code.Ldind_I or Code.Conv_I or Code.Conv_U or Code.Conv_Ovf_I or Code.Conv_Ovf_I_Un or
                             Code.Conv_Ovf_U or Code.Conv_Ovf_U_Un => Kind.Native,
                         Code.Ldc_I8 or Code.Ldelem_I8 or Code.Ldind_I8 or Code.Conv_I8 or Code.Conv_U8 or Code.Conv_Ovf_I8 or
@@ -381,6 +394,6 @@ internal static class NativeOperands
             if (instruction.OpCode.FlowControl is not (FlowControl.Return or FlowControl.Branch or FlowControl.Throw))
                 Successor(instruction.Next);
         }
-        return new Certificate(incoming);
+        return new Certificate(incoming, dispatch);
     }
 }

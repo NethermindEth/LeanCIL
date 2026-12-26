@@ -124,7 +124,8 @@ private theorem storageKind_span {computed : Array ComputedLayout} {storage : St
   revert bound
   cases storage <;> (try cases ‹FieldType›) <;>
     simp [storageKind, spanSlot, spanStored, bind, Option.bind_eq_some_iff] <;>
-    (intros; subst_vars; rfl)
+    (intros; subst_vars; first | rfl | (split <;> first | rfl | (rename_i kind; split at kind <;>
+      cases kind)))
 #print axioms storageKind_span
 
 /-- Native dispatch storage is never span storage, and its types are never spans. -/
@@ -134,7 +135,8 @@ private theorem nativeDispatchStorage_span {context : NativeDispatchContext} {ty
     spanStored storage = false ∧ spanLocal type = false := by
   revert stored
   cases type <;> simp [nativeDispatchStorage, nativeDispatchInteger, bind, Option.bind_eq_some_iff,
-    spanLocal, spanStorage] <;> (intros; subst_vars; rfl)
+    spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?] <;>
+    (intros; subst_vars; rfl)
 #print axioms nativeDispatchStorage_span
 
 /-- A generic instance's storage is span storage exactly for a span type. -/
@@ -151,14 +153,17 @@ private theorem typeStorage_apply_span {layouts : List RawLayout} {scope : Strin
     cases storage <;> simp only [spanStored] <;> (repeat' split) <;> simp
   | some span =>
     have shape : spanStored span = true := by
-      simp only [spanStorage, bind] at spanned
-      repeat' split at spanned
-      all_goals first
-        | (cases spanned <;> rfl)
-        | obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp spanned
-          simp only [pure, Option.some.injEq] at found
-          subst found
-          rfl
+      revert spanned
+      unfold spanStorage
+      split
+      · simp only [bind, Option.bind_eq_some_iff]
+        rintro ⟨_, -, found⟩
+        simp only [pure, Option.some.injEq] at found
+        subst found
+        rfl
+      · intro memory
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp memory
+        rfl
     simp only [typeStorage, typeStorageAt, spanned] at stored
     simp only [Option.isSome_some]
     cases element
@@ -198,7 +203,7 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
         Functor.map, Option.map] at stored <;>
       cases stored <;> rfl
   case pointer element =>
-    simp only [spanLocal, spanStorage]
+    simp only [spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?]
     cases element <;> simp only [typeStorage, typeStorageAt] at stored <;>
       (repeat' split at stored) <;> first | (cases stored; rfl) | simp_all [spanStored]
     obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp stored
@@ -209,7 +214,7 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     split at stored
     · obtain ⟨field, -, rfl⟩ := Option.map_eq_some_iff.mp stored
       rfl
-    · cases stored
+    · split at stored <;> cases stored <;> rfl
   case aggregate identity index =>
     simp only [typeStorage, typeStorageAt] at stored
     obtain ⟨metadata, -, found⟩ := Option.bind_eq_some_iff.mp stored
@@ -219,7 +224,8 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     · cases found
   all_goals unfold typeStorage typeStorageAt at stored
   all_goals (try split at stored) <;> cases storage <;>
-    simp_all [spanStored, spanLocal, spanStorage, bind, Option.bind_eq_some_iff]
+    simp_all [spanStored, spanLocal, spanStorage, TypeExpr.spanApplication?,
+      TypeExpr.byteMemoryAccess?, bind, Option.bind_eq_some_iff]
   all_goals
     (try obtain ⟨_, -, stored⟩ := stored)
     (repeat' split at stored) <;> simp_all
@@ -247,7 +253,7 @@ private theorem orElse_span {native : Option StorageType} {layouts : List RawLay
 theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array ComputedLayout}
     {closed : RawMethod} {raw : RawArguments} {kinds : List LocalKind} {index : Nat}
     {type : TypeExpr} {kind : LocalKind}
-    (arguments : closedArguments layouts closed = some raw)
+    {reachable : List Bool} (arguments : closedArguments layouts closed reachable = some raw)
     (bound : raw.locals.mapM (storageKind computed) = some kinds)
     (declared : closed.locals[index]? = some type) (slot : kinds[index]? = some kind) :
     spanLocal type = (kind matches .span ..) := by

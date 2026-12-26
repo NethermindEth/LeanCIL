@@ -47,6 +47,15 @@ internal abstract record LocalKind
         internal override InitialValue Initial() => new(InitialKind.Aggregate, Size);
     }
 
+    /// <summary>A byref-like struct holding span fields; only its address and its fields are used.</summary>
+    internal sealed record StructWithSpans(int Size, ValueList<MetadataValidation.SpanFieldInfo> Spans) : LocalKind
+    {
+        internal override string ToLean() =>
+            $".structWithSpans {Size} [{string.Join(", ", Spans.Select(span => span.ToLean()))}]";
+
+        internal override InitialValue Initial() => new(InitialKind.Aggregate, Size);
+    }
+
     internal sealed record Narrow(Narrowing Narrowing) : LocalKind
     {
         internal override string ToLean() => $".narrow .{Narrowing.LeanName()}";

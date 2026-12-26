@@ -166,12 +166,10 @@ inductive TypeExpr where
   | ownerParameter (index : Nat)
   deriving DecidableEq, Repr
 
-/-- The exact runtime value-type constructor of a mutable or read-only span, or of a memory,
-    which the model stores as the view its `Span` gives. -/
+/-- The exact runtime value-type constructor of a mutable or read-only span. -/
 def TypeExpr.isSpanHead : TypeExpr → Bool
   | .constructor scope name =>
-    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1" ||
-      name == "System.Memory`1" || name == "System.ReadOnlyMemory`1")
+    scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1")
   | _ => false
 
 /-- The exact runtime value-type constructor of `Memory<T>` or `ReadOnlyMemory<T>`. -/
@@ -179,6 +177,19 @@ def TypeExpr.isMemoryHead : TypeExpr → Bool
   | .constructor scope name =>
     scope == runtimeScope && (name == "System.Memory`1" || name == "System.ReadOnlyMemory`1")
   | _ => false
+
+/-- Write access of a runtime byte memory. Other memory element types have no storage model. -/
+def TypeExpr.byteMemoryAccess? : TypeExpr → Option Bool
+  | .apply head@(.constructor _ name) (.primitive .byte) =>
+    if head.isMemoryHead then some (name == "System.Memory`1") else none
+  | _ => none
+
+/-- The element of a runtime span application and whether the span is the mutable
+    `System.Span`1`. -/
+def TypeExpr.spanApplication? : TypeExpr → Option (TypeExpr × Bool)
+  | .apply head@(.constructor _ name) element =>
+    if head.isSpanHead then some (element, name == "System.Span`1") else none
+  | _ => none
 
 /-- A runtime span application retains its type when the element is specialized. -/
 def TypeExpr.isRuntimeSpan : TypeExpr → Bool
@@ -209,6 +220,21 @@ def TypeExpr.objectApplication : TypeExpr → Bool
   | .apply (.objectConstructor _ _) _ => true
   | .apply head _ => head.objectApplication
   | _ => false
+
+/-- The scope and name of the class, interface or delegate definition an `apply` chain
+    instantiates, or of that definition itself. -/
+def TypeExpr.objectHead? : TypeExpr → Option (String × ClassName)
+  | .objectConstructor scope name => some (scope, name)
+  | .apply head _ => head.objectHead?
+  | _ => none
+
+/-- The receiver of an instance member of a generic class, as its definition states it: the
+    class applied to its own parameters, numbered after the member's `methodArity` method
+    parameters. -/
+def openClassReceiver (scope : String) (name : ClassName) (methodArity ownerArity : Nat) :
+    TypeExpr :=
+  (List.range ownerArity).foldl (fun head index => .apply head (.parameter (methodArity + index)))
+    (.objectConstructor scope name)
 
 /-- Ordered candidate buckets retain every matching metadata entry. -/
 def groupIndex {α κ : Type} [Ord κ] (key : α → κ) :

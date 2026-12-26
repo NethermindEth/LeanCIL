@@ -1,5 +1,6 @@
 import Tests.Support.EnumIdentity
 import CIL.Extraction.Features
+import CIL.ImportMetadata
 import CIL.Extraction.DecodedMethod
 import CIL.Safety.StepComposition
 import Tests.Support.RawDecoding
@@ -43,7 +44,17 @@ private def raw (locals : List TypeExpr) (code : List RawInstruction) : RawMetho
   genericParameters := [], code }
 private def state (stack : List (Option W32)) : Option FeatureState := some ⟨stack, []⟩
 
--- Only a primitive runtime span names a span local.
+/-- A byte memory has view storage without acquiring a span's field or import permissions. -/
+theorem memory_storage_boundaries :
+    let bytes := TypeExpr.apply (memoryHead true) (.primitive .byte)
+    let ints := TypeExpr.apply (memoryHead true) (.primitive .int32)
+    spanStorage bytes = some (.span 1 true) ∧
+    spanStorage (.apply (memoryHead false) (.primitive .byte)) = some (.span 1 false) ∧
+    spanStorage ints = none ∧ fieldKind? [] bytes = none ∧ genericSpanField bytes = none ∧
+    importSpan bytes = false ∧ importSpan ints = false := by decide
+#print axioms memory_storage_boundaries
+
+-- A primitive span must name the runtime declaration.
 example : spanLocal words ∧ spanLocal (span runtime .byte) := by decide
 example : ¬ spanLocal (span owner .uint32) ∧ ¬ spanLocal (span runtime .double) ∧
     ¬ spanLocal intType := by decide
@@ -480,7 +491,7 @@ theorem decoded_span_reset_returns :
       identity, explicit := false, packing := 0, declaredSize := 0,
       fields := [⟨.unsigned64, none⟩] }
     let environment : LayoutEnvironment := {
-      rawLayouts := [row], layouts := #[⟨⟨8, [⟨0, 8, false⟩]⟩, 8⟩] }
+      rawLayouts := [row], layouts := #[⟨⟨8, [⟨0, 8, false⟩]⟩, 8, []⟩] }
     let source := { raw [spanType] [i 18 (.local 0), i 65045 (.type spanType), i 42] with
       parameters := [], returnType := .void }
     let method := Method.ofRaw? .scalar environment [] [true, true, true] source []

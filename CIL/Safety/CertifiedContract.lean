@@ -124,7 +124,7 @@ theorem run_call_of_contract_certified {Input Output : Type} {c : MethodContract
       (.call callee (c.args input) rest updated) :=
     ⟨body, op, methodFound, instructionFound, stepped⟩
   have entered : updated.WellFormed :=
-    programStep_preserves_wellFormed _ _ _ _ _ _ _ _ formed called
+    programStep_preserves_wellFormed_of_frame _ _ _ _ _ _ _ _ formed called rfl
   have enteredWorld : StaticWorldValid (programStaticDescriptors program) updated :=
     programStep_preserves_static_world called formed world
   exact run_call_of_contract holds input methodFound instructionFound stepped rfl permitted
