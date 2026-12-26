@@ -105,9 +105,11 @@ theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : Runti
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.stackLimit = memory.stackLimit := by
   cases effect with
-  | fresh _ allocation =>
+  | fresh _ allocation initialized =>
     have kept := allocate_stackLimit allocation
-    exact kept
+    rcases initialized with rfl | ⟨bytes, written⟩
+    · exact kept
+    · exact (write_stackLimit written).trans kept
 
 /-- Array pool operations and stack probes leave the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :
@@ -135,6 +137,7 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
     result.stackLimit = m.stackLimit := by
   cases effect with
   | arrayAllocation effect => exact effect.stackLimit
+  | arrayCopy effect copied => exact copied.stackLimit.trans effect.stackLimit
   | pool effect => exact effect.stackLimit
   | objectAllocation effect => exact effect.stackLimit
   | stackAllocation effect => exact effect.stackLimit

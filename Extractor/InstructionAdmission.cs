@@ -87,7 +87,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             case Code.Ldfld or Code.Stfld or Code.Ldflda:
                 CheckField(site);
                 return;
-            case Code.Ldsfld when FeatureProfile.PlatformField((FieldReference)site.Operand) is not null:
+            case Code.Ldsfld when FeatureProfile.PlatformField((FieldReference)site.Operand) is not null ||
+                StringModels.EmptyField((FieldReference)site.Operand):
                 return;
             case Code.Ldsfld or Code.Ldsflda or Code.Ldtoken when site.Operand is FieldReference:
                 StaticData.FieldOf(site, method.Module, profile.Architecture);
@@ -145,6 +146,9 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         var operand = (FieldReference)site.Operand;
         var field = operand.Resolve() ?? throw new InvalidDataException("Unresolved field");
         var code = site.OpCode.Code;
+        if (ObjectTypes.GenericCandidate(operand.DeclaringType))
+            throw new InvalidDataException("Unsupported field of a generic class instance: " + operand.FullName +
+                "\n  The heap model locates fields of non-generic classes only.");
         if (ObjectTypes.Candidate(operand.DeclaringType))
             ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
         else

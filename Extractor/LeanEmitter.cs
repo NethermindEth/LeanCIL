@@ -205,7 +205,7 @@ internal static class LeanEmitter
         var rawDecoder = $"Method.ofRaw? {decoderArgs} {method}Original {method}TypeArgumentsRaw";
         const string equality = "Extraction.SpecializationValid.ofRaw?_eq_ofClosed?";
         var environment = $"(environment := {FrameMetadata.EnvironmentLean})";
-        var evidence = $"{method}_specialization_validated profile method{n}Links {method}Reachable";
+        var evidence = $"{method}_specialization_validated profile method{n}Links";
         var closedProof = $"(congrArg Except.toOption {method}_decoder_eq)";
         var proof = $"Eq.trans ({equality} {environment} {evidence}) {closedProof}";
         var inputs = $"{decoderArgs} {method}Closed {method}RawArguments {method}";
@@ -309,7 +309,7 @@ internal static class LeanEmitter
             var reachable = featureCertificate.Keys.ToHashSet();
             var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites);
             var parameterIndices = ParameterStorage.Analyze(m, reachable);
-            var dispatch = NativeDispatch.For(m);
+            var dispatch = scalarCertificate.Dispatch;
             LocalKind KindOf(TypeReference type, int? local = null) => dispatch.Kind(type, local) ??
                 Kind(type, m.Module, profile.Architecture, layoutContext);
             ParameterHome[] homes = [.. parameterIndices.Select(index =>
@@ -359,7 +359,7 @@ internal static class LeanEmitter
             inputs?.Append(lean, inputStart, lean.Length - inputStart);
             layoutEvidence.EmitMethod(lean, m, n, reachable, parameterIndices);
             inputStart = lean.Length;
-            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence);
+            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence, dispatch);
             var staticInput = "";
             if (sites.Length != 0)
             {

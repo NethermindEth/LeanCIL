@@ -150,6 +150,7 @@ suite checks this by narrowing `chooseContract` to empty memory.
   `StringLabel.lean`). `StringLiterals.lean` proves two loads of one literal are one object, and
   `StringDefault.lean` proves `label ?? "none"` returns the label or the bound `"none"` object;
   both show an unbound literal stops as unsupported rather than loading null.
+  `StringEmpty.lean` proves `string.Empty` is the bound `""` object, and `StringFill.lean` proves `new string('*', 0)` returns that object and a negative count throws `ArgumentOutOfRangeException`.
 - `Guards` calls the framework argument guards. `GuardCount.lean` proves `ThrowIfNegative` raises
   `ArgumentOutOfRangeException` exactly for a negative count, `GuardIndex.lean` proves the unsigned
   `ThrowIfGreaterThanOrEqual` compares as unsigned, and `GuardRequired.lean` proves `ThrowIfNull`

@@ -627,6 +627,19 @@ itself, with extraction identity checks and independent kernel replay. A forged 
 module therefore changes nothing verification reads, and a certificate depends on the pinned
 `leancil` revision.
 
+## Compiled library identity
+
+The whole-library cache key covers the framework sources and build configuration, the
+runtime identifier, the Lean compiler and checker binaries, and the cache format. Independent
+builds can have the same key and different compiled bytes. For example, a module may record
+the absolute path of its source in a temporary build directory.
+
+Keep each build with its own `cache-manifest.json` and the trusted digest or local receipt
+for that manifest. A different build's digest cannot authenticate changed files, even if
+only a directory name changed and the file sizes match. Restore a complete build instead
+of copying individual modules between caches. A byte difference alone does not show that
+the declarations or their proofs changed.
+
 ## Local support cache
 
 Successful runs locally certify extraction-independent support artifacts for reuse across
@@ -796,7 +809,13 @@ If a proof build changes an extraction's compiled module, verification fails at
 `extraction integrity` and issues no certificate for that request. The diagnostic names each
 changed module part with its before/after SHA-256 hashes, whether preparation restored or built
 the certificate, the isolated package path, and artifact/trace modification times and trace
-hashes. A timestamp alone does not establish why Lake rebuilt a module.
+hashes. It compares Lake's `depHash` and the import hashes recorded in the two module traces.
+The first changed direct import takes priority over a changed transitive import group.
+For example, `CIL.Runtime.ProgramEntry:importAllArts` identifies that module's import artifacts,
+while `CIL.Runtime.ProgramEntry transitive imports (legacy)` covers its dependencies.
+An unchanged import list can accompany a new `depHash` when another build input changes.
+Import details can be unavailable for missing, malformed or large traces (over 1 MiB).
+These values help investigate a rebuild. Only the compiled part hashes decide this integrity check.
 
 ## Portable support across machines
 
@@ -987,10 +1006,10 @@ methods and methods of generic types are rejected.
 - An extraction with recorded static-value assumptions cannot be exported. This restriction does
   not weaken the extractor's admission or profile rules.
 
-### Assumed contracts of native-backed methods
+### Assumed contracts of native-backed or managed methods
 
-An export whose method's body reaches a P/Invoke can publish its contract without an
-implementation proof when the manifest states the assumption it rests on. Such an export gives
+An export whose method's body reaches a P/Invoke, or whose managed body LeanCIL admits, can publish
+its contract without an implementation proof when the manifest states the assumption it rests on. Such an export gives
 `assumption` and `profiles`, and no `artifact`, `theorem`, `program` or `referenceProfile`:
 
 ```json
@@ -1003,10 +1022,14 @@ implementation proof when the manifest states the assumption it rests on. Such a
 ```
 
 - `profiles` lists distinct built-in profiles; each gets an assumed certification.
-- The method must be exportable as above, and it, or a method of its own module that its body
-  calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that a
-  `[LibraryImport]` method calls. None of the body's IL is validated, so the assumption must cover
-  everything the method does, its managed code included.
+- The method must be exportable as above, and either it, or a method of its own module that its
+  body calls transitively, must be a P/Invoke, such as a `[DllImport]` declaration or the stub that
+  a `[LibraryImport]` method calls, or its body must pass the admission `leancil extract` applies
+  under each profile, with no imports or initialization assumptions, so it reads no mutable static
+  state. Constant data it reads belongs to the pinned implementation. The assumption then replaces
+  only the proof, as for a hash function whose specification a proof elsewhere covers. Taking a
+  P/Invoke's address is not a call. None of a P/Invoke-reaching body's IL is validated, so its
+  assumption must cover everything the method does, its managed code included.
 - The contract's interface is checked as for a proved export: the published module must match its
   `proofRoot` module and compile on its own, custom axioms and sorry are rejected, and the closure
   digest is computed from it.
@@ -1085,6 +1108,10 @@ supplied to the consumer, and the full-verification locator is not fetched.
 [`leancil resolve-imports`](CONTRACT-INTERFACES.md#resolving-imports-from-sdk-assets) locates
 the sidecars and implementations in SDK output; the pins, caller audit, kernel replay and
 deployment obligations are required as without it.
+
+An imported method takes primitive integers, byrefs to them or to library structs, and
+`Span<T>` or `ReadOnlySpan<T>` of a primitive integer `T`; the caller passes a span as one
+`.bufferSpan` value, the argument shape the contract's `args` must give it.
 
 The interface stage rejects undeclared dependencies and forbidden declarations and checks each
 canonical exported-constant [closure](CONTRACT-INTERFACES.md#sidecar-schema-1), so a

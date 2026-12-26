@@ -152,6 +152,9 @@ theorem StepEffect.staticBindingsBounded {body : CIL.Method} {site : Nat}
     (bounded : source.StaticBindingsBounded) : target.StaticBindingsBounded := by
   cases effect with
   | arrayAllocation effect => exact bounded.preserve effect.registry effect.allocations.next
+  | arrayCopy effect copied =>
+    exact copied.staticBindingsBounded
+      (bounded.preserve effect.registry effect.allocations.next)
   | pool effect => exact bounded.preserve effect.registry effect.allocations.next
   | objectAllocation effect => exact bounded.preserve effect.registry effect.allocations.next
   | stackAllocation effect => exact effect.staticBindingsBounded bounded

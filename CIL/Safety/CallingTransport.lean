@@ -53,6 +53,13 @@ theorem ValidCall.after_below {memory result : Memory} {inputs outputs : List Ar
     exact retained.readable loaded (old (valid.input_bound member))
   · exact retained.access (valid.writable output member) (old (valid.output_bound member))
 
+/-- Issuing an activation keeps the caller's input and output buffers valid. -/
+theorem ValidCall.enterActivation {memory : Memory} {inputs outputs : List ArgumentView}
+    (valid : ValidCall memory inputs outputs) : ValidCall memory.enterActivation inputs outputs :=
+  valid.after_below memory.enterActivation_setup.below.accessBelow (Nat.le_refl _)
+    (memory.enterActivation_setup.wellFormed valid.wellFormed)
+#print axioms ValidCall.enterActivation
+
 /-- A checked write keeps the call valid, even one into an input or output buffer: it
     revokes no authority and clears no initialized byte. -/
 theorem ValidCall.after_write {memory result : Memory} {inputs outputs : List ArgumentView}

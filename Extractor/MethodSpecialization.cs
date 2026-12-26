@@ -49,7 +49,8 @@ internal sealed class MethodSpecialization(ModuleDefinition module, string archi
             StructuralSignatures.Current.Ordered(member.Parameters.Select(parameter => parameter.ParameterType)) !=
                 StructuralSignatures.Current.Ordered(
                     definition.Parameters.Select(parameter => parameter.ParameterType)) ||
-            (declaringArguments.Length != 0 && !definition.IsStatic && !GenericStructs.Is(reference.DeclaringType)) ||
+            (declaringArguments.Length != 0 && !definition.IsStatic && !GenericStructs.Is(reference.DeclaringType) &&
+                !ObjectTypes.GenericCandidate(reference.DeclaringType)) ||
             (definition.IsConstructor && (methodArguments.Length != 0 || definition.IsStatic)) ||
             !definition.HasBody ||
             definition.Body.ExceptionHandlers.Any(handler =>
@@ -57,6 +58,17 @@ internal sealed class MethodSpecialization(ModuleDefinition module, string archi
             (reference.CallingConvention & ~MethodCallingConvention.Generic) != MethodCallingConvention.Default ||
             (definition.CallingConvention & ~MethodCallingConvention.Generic) != MethodCallingConvention.Default)
             throw new InvalidDataException($"Unsupported generic method signature or body: {reference.FullName}");
+        // A closed generic class instance is only ever a receiver its caller supplies.
+        if (declaringArguments.Length != 0 && !definition.IsStatic &&
+            ObjectTypes.GenericCandidate(reference.DeclaringType))
+        {
+            if (definition.IsConstructor)
+                throw new InvalidDataException($"Unsupported construction of a generic class: {reference.FullName}\n" +
+                    "  Closed generic class instances are modelled only as receivers that callers supply.");
+            if (definition.IsVirtual)
+                throw new InvalidDataException("Unsupported virtual method of a generic class: " +
+                    $"{reference.FullName}\n  Virtual dispatch over generic classes is not modelled.");
+        }
 
         var arguments = methodArguments.Concat(declaringArguments).ToArray();
         foreach (var argument in arguments)

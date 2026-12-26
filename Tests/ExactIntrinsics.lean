@@ -3,6 +3,7 @@ import Lean
 import CIL.Extraction.DecodedMethod
 import CIL.SIMD.UnspecifiedLanes
 import CIL.Safety.IntrinsicExecution
+import CIL.Safety.ResolutionFacts
 import Tests.Support
 import Tests.Support.RawDecoding
 import Tests.ExactIntrinsics.WordContracts
@@ -249,6 +250,45 @@ theorem equalityElements :
 
 #print axioms equalityElements
 
+/-- The product declaration at an owner element, with a vector or a scalar right operand. -/
+private def productSite (width : Nat) (element : PrimitiveType) (scalar : Bool) : CallSite :=
+  let head := s!"System.Runtime.Intrinsics.Vector{width}`1"
+  let vector := TypeExpr.apply (.constructor scope head) (.primitive element)
+  let openVector := TypeExpr.apply (.constructor scope head) (.ownerParameter 0)
+  let right := if scalar then .primitive element else vector
+  let openRight := if scalar then .ownerParameter 0 else openVector
+  let rightName := if scalar then "!0" else s!"{head}<!0>"
+  let target :=
+    s!"{scope}::{head}<!0> {head}<{element.display}>::op_Multiply({head}<!0>,{rightName})"
+  let method : MethodRef :=
+    { owner := vector, name := name!"op_Multiply", hasThis := false, genericArity := 0,
+      returnType := vector, parameters := [vector, right] }
+  let declared : OpenSignature :=
+    { convention := 0, returnType := openVector, parameters := [openVector, openRight] }
+  { method, declared,
+    name := "op_Multiply", target := .external target, returnsValue := true,
+    parameterCount := 2, typeArguments := [] }
+
+/-- Only the product of two `ulong` vectors keeps its call, as the wrapped lanewise product. -/
+theorem productElements :
+    [128, 256].all (fun width =>
+      [PrimitiveType.byte, .int32, .uint32, .int64, .uint64].all fun element =>
+        [false, true].all fun scalar =>
+          let site := productSite width element scalar
+          if element == .uint64 && !scalar then keeps site (.intrinsic (.vector (.mul64 width)) 2)
+          else refuses site) = true := by decide +kernel
+
+#print axioms productElements
+
+/-- Evidence naming the sum cannot stand for the product the raw call names. -/
+theorem forgedProductSum :
+    let site := productSite 256 .uint64 false
+    ¬ RuntimeModelsAgree (raw site) [true]
+      (body [.call { site.method with name := name!"op_Addition" } {}]) := by
+  decide +kernel
+
+#print axioms forgedProductSum
+
 private def call10 : CallSite := {
   declared := {
     convention := 0, returnType := vectorType "128",
@@ -364,6 +404,29 @@ theorem vector64_halves :
       .error (.unsupported "Intrinsic observes unspecified vector bits") :=
   ⟨rfl, by decide +kernel, by decide +kernel, rfl, rfl, rfl⟩
 #print axioms vector64_halves
+
+/-- XTN observes both source lanes. UMULL requires two packed 64-bit operands. -/
+theorem advSimd_narrowing_inputs :
+    Safety.checkedIntrinsic (.advSimd .extractNarrowingLower64) [.v128Low64 7] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") ∧
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.i64 7] = none ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32) [.v128 1, .v128 2] = none ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32) [.i64 1] = none := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
+#print axioms advSimd_narrowing_inputs
+
+/-- A product lane keeps its low 64 bits. Other widths, scalars and unspecified lanes are stuck. -/
+theorem portable_products :
+    evalIntrinsic (.vector (.mul64 128))
+        [.v128 (Vector.pack128 0xFFFFFFFFFFFFFFFF 0x8000000000000000),
+          .v128 (Vector.pack128 0xFFFFFFFFFFFFFFFF 2)] =
+      some (.v128 (Vector.pack128 1 0)) ∧
+    evalIntrinsic (.vector (.mul64 256)) [.v128 1, .v128 2] = none ∧
+    evalIntrinsic (.vector (.mul64 128)) [.v128 1, .i64 2] = none ∧
+    Safety.checkedIntrinsic (.vector (.mul64 128)) [.v128Low64 7, .v128 7] =
+      .error (.unsupported "Intrinsic observes unspecified vector bits") := by
+  exact ⟨by decide +kernel, rfl, rfl, rfl⟩
+#print axioms portable_products
 example : Safety.checkedIntrinsic (.vector (.equalsAll 128)) [.v128Low64 7, .v128 7] =
     .error (.unsupported "Intrinsic observes unspecified vector bits") := rfl
 /-- Whole-vector bitwise operations other than `^` cannot turn unspecified lanes into concrete
@@ -750,5 +813,36 @@ example : (Safety.invoke [emittedShift] 256 0 [.scalar (.i64 1), .scalar (.i64 6
     (reference := call4.method) 0 1 63
     9223372036854775808 Safety.Memory.empty rfl rfl rfl rfl rfl (by decide)
     (Safety.checked_broadcast_shiftLeft 1 63))
+
+/-- The UInt32 overload with separate start and length bytes. -/
+private def extractField : MethodRef :=
+  let word := TypeExpr.primitive .uint32
+  let byte := TypeExpr.primitive .byte
+  { owner := .atom scope "System.Runtime.Intrinsics.X86.Bmi1" .classType,
+    name := name!"BitFieldExtract", hasThis := false, genericArity := 0,
+    parameters := [word, byte, byte], returnType := word }
+
+/-- The byte-to-Boolean instantiation of Unsafe.BitCast. -/
+private def castBit : MethodRef :=
+  let byte := TypeExpr.primitive .byte
+  let boolean := TypeExpr.primitive .boolean
+  { owner := unsafeOwner, name := name!"BitCast", hasThis := false, genericArity := 2,
+    methodArguments := [byte, boolean], parameters := [byte], returnType := boolean }
+
+/-- Extract bit four of the input, narrow it to a byte and reinterpret it as a Boolean. -/
+@[cil_code] def extractBoolean : Method := {
+  profile := { architecture := .x64, bmi1 := true }
+  code := [.ldarg 0, .ldc_i4 4, .ldc_i4 1, .call extractField, .conv_u1, .call castBit, .ret]
+  locals := [], returnsValue := true }
+
+cil_runtime_models extractBoolean
+
+/-- The checked walk discharges the Boolean bound from the extraction alone. -/
+theorem extract_boolean_cast (bits : W32) (memory : Safety.Memory) :
+    Safety.invoke [extractBoolean] 8 0 [.scalar (.i32 bits)] memory =
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (((Vector.bextr32 bits 4 1).setWidth 8).setWidth 32))]) := by
+  cil_checked_steps []
+#print axioms extract_boolean_cast
 
 end Tests.ExactIntrinsics

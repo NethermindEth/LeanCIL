@@ -461,8 +461,9 @@ private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
     match throwFold (a :: tail) with
     | some (count, raised) =>
       some (some .head :: List.replicate count (some .interior) ++ [some (.raise raised)])
-    | none => namedThrow a tail
-  | some .nameArgument => namedThrow a tail
+    | none => if a.opcode == 114 then namedThrow a tail else none
+  | some .nameArgument =>
+    if tail.head?.any (·.opcode == 114) then namedThrow a tail else none
   | some .tailPrefix => match a.operand, tail with
     | .none, ⟨_, 41, .indirectCall _ _ false false 0⟩ :: ⟨_, 42, .none⟩ :: _ =>
       some [some .head, some .tailCall, some .argument]

@@ -76,9 +76,12 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
   let mut previous := none
   let mut recent := []
   let mut pc := 0
-  for (current, live, emitted) in raw.code.zip (reachable.zip method.code) do
-    if live then
-      if (namedLocal emitted).bind locals.get? == some interpolationHandler then return ← none
+  let emissions := reachable.zip method.code
+  if raw.locals.contains interpolationHandler then
+    if emissions.any fun (live, emitted) =>
+        live && (namedLocal emitted).bind locals.get? == some interpolationHandler then
+      return ← none
+  for (current, live, _) in raw.code.zip emissions do
     if live && current.opcode == 40 then
       if let .call site := current.operand then
         -- The fold erases writes through the address pushed before the two constructor counts.
