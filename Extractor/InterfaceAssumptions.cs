@@ -27,8 +27,9 @@ internal sealed class InterfaceAssumptions
     static InterfaceAssumptions? active;
 
     /// <summary>Makes these assumptions the ones <see cref="Opaque"/> reads until the scope is disposed.</summary>
-    internal IDisposable Activate()
+    internal IDisposable Activate(PinnedAssemblies pins)
     {
+        BindScopes(pins);
         var previous = active;
         active = this;
         return new Scope(() => active = previous);
@@ -46,10 +47,44 @@ internal sealed class InterfaceAssumptions
     internal SortedDictionary<string, string> Contracts { get; } = new(StringComparer.Ordinal);
     /// <summary>The full path of each contract module's source.</summary>
     internal SortedDictionary<string, string> Sources { get; } = new(StringComparer.Ordinal);
-    // Each selector parsed once, by declaring type and member name, so a call site's lookup reads one entry.
-    readonly Dictionary<(string Type, string Method), List<(string Selector, MethodSelector.Parsed Parsed)>> byMember =
-        [];
-    readonly HashSet<string> declaringTypes = new(StringComparer.Ordinal);
+    readonly List<(string Selector, string? Scope, MethodSelector.Parsed Parsed)> requested = [];
+    readonly Dictionary<(AssemblyName Assembly, string Type, string Method),
+        List<(string Selector, MethodSelector.Parsed Parsed)>> byMember = [];
+    readonly Dictionary<string, HashSet<AssemblyName>> declaringTypes = new(StringComparer.Ordinal);
+
+    /// <summary>Each selector must name a single assembly across the selected and pinned images.</summary>
+    void BindScopes(PinnedAssemblies pins)
+    {
+        if (requested.Count == 0) return;
+        var references = pins.Modules.SelectMany(module => module.GetTypeReferences())
+            .Where(type => type.Scope is AssemblyNameReference && declaringTypes.ContainsKey(type.FullName))
+            .ToLookup(type => type.FullName, type => AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)));
+        foreach (var (selector, scope, parsed) in requested)
+        {
+            var candidates = references[parsed.Type].OfType<AssemblyName>()
+                .Where(name => scope is null || name.ScopeText() == scope).Distinct().ToArray();
+            if (candidates.Length == 0)
+                throw new InvalidDataException("No assembly reference matches the assumed interface: " + selector);
+            if (candidates.Length > 1)
+                throw new InvalidDataException("Ambiguous assumed interface assembly: " + selector +
+                    "; qualify the member with [name,version] or [name,version,culture,publicKeyToken].");
+            var assembly = candidates[0];
+            declaringTypes[parsed.Type].Add(assembly);
+            var key = (assembly, parsed.Type, parsed.Method);
+            if (!byMember.TryGetValue(key, out var selectors)) byMember.Add(key, selectors = []);
+            selectors.Add((selector, parsed));
+        }
+    }
+
+    /// <summary>The exact AssemblyRef of an interface receiver named by a bound selector.</summary>
+    AssemblyName? DeclaringAssembly(TypeReference type)
+    {
+        if (type is TypeSpecification || type.Scope is not AssemblyNameReference ||
+            !declaringTypes.TryGetValue(type.FullName, out var assemblies) ||
+            PinnedAssemblies.Active is not { } pins) return null;
+        var scope = AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module));
+        return scope is not null && assemblies.Contains(scope) ? scope : null;
+    }
 
     internal static bool Names(string option) => option is ContractOption or SourceOption;
 
@@ -67,15 +102,16 @@ internal sealed class InterfaceAssumptions
         string named = value[(separator + 1)..].Trim();
         if (option == ContractOption)
         {
-            var parsed = MethodSelector.Parse(key);
+            int end = key.StartsWith('[') ? key.IndexOf(']') : -1;
+            if (key.StartsWith('[') && end < 2)
+                throw new ArgumentException("Invalid assumed interface assembly scope: " + key);
+            var parsed = MethodSelector.Parse(key[(end + 1)..]);
             if (!ContractInterface.Constant(named))
                 throw new ArgumentException("Invalid assumed interface contract constant: " + named);
             if (!Contracts.TryAdd(key, named))
                 throw new ArgumentException("Duplicate assumed interface contract: " + key);
-            if (!byMember.TryGetValue((parsed.Type, parsed.Method), out var selectors))
-                byMember.Add((parsed.Type, parsed.Method), selectors = []);
-            selectors.Add((key, parsed));
-            declaringTypes.Add(parsed.Type);
+            requested.Add((key, end < 0 ? null : key[..(end + 1)], parsed));
+            declaringTypes.TryAdd(parsed.Type, []);
             return;
         }
         if (!ContractInterface.ModuleName(key))
@@ -102,7 +138,9 @@ internal sealed class InterfaceAssumptions
     /// </summary>
     internal string? SelectorOf(MethodReference reference)
     {
-        if (!byMember.TryGetValue((reference.DeclaringType.FullName, reference.Name), out var selectors)) return null;
+        if (DeclaringAssembly(reference.DeclaringType) is not { } assembly ||
+            !byMember.TryGetValue((assembly, reference.DeclaringType.FullName, reference.Name), out var selectors))
+            return null;
         string[] matches =
             [.. selectors.Where(entry => MethodSelector.Matches(reference, entry.Parsed))
                 .Select(entry => entry.Selector)];
@@ -121,8 +159,7 @@ internal sealed class InterfaceAssumptions
     /// <summary>
     /// Whether a selector names a member of <paramref name="type"/>, so its values are opaque receivers.
     /// </summary>
-    internal bool Declares(TypeReference type) =>
-        type is not TypeSpecification && declaringTypes.Contains(type.FullName);
+    internal bool Declares(TypeReference type) => DeclaringAssembly(type) is not null;
 
     /// <summary>
     /// Whether a parameter of <paramref name="type"/> holds an opaque receiver: a reference type of an assembly outside

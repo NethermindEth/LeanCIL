@@ -383,7 +383,7 @@ internal static partial class Program
             }
             interfaceAssumptions.Validate();
             using ImportResolution imports = new(importSources) { Interfaces = interfaceAssumptions };
-            using var interfaceScope = interfaceAssumptions.Activate();
+            using var interfaceScope = interfaceAssumptions.Activate(pinned);
             using var enumMetadata = EnumTypes.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();

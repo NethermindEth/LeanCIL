@@ -316,6 +316,13 @@ leancil extract App.dll 'App.Rules::SizeLimit(Spec.ILimits)' extracted scalar \
 | `--assume-interface-contract 'Type::Member(parameters)=Module.constant'` | The `MethodContract` assumed of every implementation of an instance member, named as in a method selector. The contract's first argument is the receiver. |
 | `--assume-interface-source Module=path.lean` | The Lean source that declares the contracts. Required when a contract is given, and rejected without one. |
 
+The extractor resolves each selector against the assembly references of the input and its
+pinned assemblies. An unqualified declaring type must name exactly one assembly. To select
+among assemblies with the same type name, prefix the selector with its assembly scope, as in
+`[Spec,1.0.0.0]Spec.ILimits::get_MaxSize()=Contracts.maxSize`. For a signed or non-neutral
+assembly, use `[name,version,culture,publicKeyToken]`, with `neutral` for an empty culture
+and `null` for an absent token. Both the receiver and the member must belong to that assembly.
+
 The admitted shape is narrow:
 
 - The declaring type's assembly is neither selected, pinned with `--reference`, nor a platform

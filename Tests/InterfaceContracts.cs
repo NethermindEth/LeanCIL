@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:package Mono.Cecil
 #:include ../scripts/Verification/Verification.cs
 #:include ../scripts/Checking/DeepChecks.cs
 #:include ../scripts/Checking/FailureReports.cs
@@ -9,6 +10,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 
 using System.Text.Json;
+using Mono.Cecil;
 
 // A caller proved from contracts it assumes of an interface in an assembly outside the extraction.
 string fixture = At("Tests/InterfaceContracts");
@@ -55,6 +57,29 @@ if (!premise.Contains("_root_.InterfaceFixture.Contracts.enabled linked 1", Stri
 Run([.. cli, "check", output]);
 Reject([.. cli, "check", output, .. Assumed(enabled, size)], "check replays the recorded assumed interface contracts");
 Console.WriteLine("PASS interface members bind assumed contract slots and replay under check");
+
+// The second ILimits is mentioned in metadata but is not the receiver of the call.
+string ambiguous = Path.Combine(directory, "Ambiguous.dll");
+using (var module = ModuleDefinition.ReadModule(app))
+{
+    var other = new AssemblyNameReference("InterfaceFixture.Other", new Version(0, 1, 0, 0));
+    module.AssemblyReferences.Add(other);
+    var alias = new TypeReference("InterfaceFixture", "ILimits", module, other);
+    module.GetType("InterfaceFixture.Rules").Fields.Add(
+        new FieldDefinition("Other", FieldAttributes.Private | FieldAttributes.Static, alias));
+    module.Write(ambiguous);
+}
+string scoped = Path.Combine(directory, "scoped");
+string[] SelectScope(string prefix) =>
+    [.. cli, "extract", ambiguous, "InterfaceFixture.Rules::" + method, scoped,
+        .. Assumed(prefix + enabled, prefix + size)];
+Reject(SelectScope(""), "Ambiguous assumed interface assembly");
+Reject(SelectScope("[InterfaceFixture.Spec,0.9.0.0]"), "No assembly reference matches the assumed interface");
+Reject(SelectScope("[InterfaceFixture.Other,0.1.0.0]"), "Unsupported type: InterfaceFixture.ILimits");
+var spec = System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(fixture, "App/bin/InterfaceFixture.Spec.dll"));
+Run(SelectScope($"[{spec.Name},{spec.Version}]"));
+Run([.. cli, "check", scoped]);
+Console.WriteLine("PASS only the named assembly supplies the opaque receiver and its assumed members");
 
 // The assumption is pinned to the module that states it: a weakened contract no longer replays.
 string edited = Path.Combine(directory, "edited");
