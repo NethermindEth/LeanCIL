@@ -1932,11 +1932,45 @@ foreach (var (name, high) in new[] { ("ZipLow", false), ("ZipHigh", true) })
     pending.Add(new(selectors[name], proof, output, Profile: "arm64-advsimd"),
         () => Console.WriteLine($"PASS {name} interleaves the documented lanes under arm64-advsimd"));
 }
+var wideningOutput = Path.Combine(root, "MultiplyWidening32");
+Directory.CreateDirectory(wideningOutput);
+var wideningProof = Path.Combine(wideningOutput, "Proof.lean");
+File.WriteAllText(wideningProof, """
+    import Extracted
+    import CIL.SIMD.PackedLanes
+    import CIL.Safety.Execution
+
+    /-! Unsigned low-word multiplication in the compiled ARM64 method. -/
+
+    namespace ExampleProof
+    open CIL CIL.Vector CIL.Safety
+
+    /-- Each output lane holds the full product of the low 32 bits of its two inputs. -/
+    theorem correctness (memory : CIL.Safety.Memory) (left right : V128) :
+        ∃ result : V128,
+          invoke Extracted.program 32 0 [.scalar (.v128 left), .scalar (.v128 right)] memory =
+            .ok (memory.enterActivation, [.scalar (.v128 result)]) ∧
+          ∀ index : Nat, index < 2 →
+            (lane64 result index).toNat =
+              (lane64 left index).toNat % 2 ^ 32 * ((lane64 right index).toNat % 2 ^ 32) := by
+      refine ⟨multiplyWideningLower32 (extractNarrowingLower64 left)
+        (extractNarrowingLower64 right), ?_, ?_⟩
+      · rfl
+      · intro index lane
+        rw [multiplyWideningLower32_extract, lane64_sseMultiplyEven32 _ _ lane, toNat_even_product]
+    #print axioms correctness
+
+    end ExampleProof
+    """);
+pending.Add(new(selectors["MultiplyWidening32"], wideningProof, wideningOutput, Profile: "arm64-advsimd"),
+    () => Console.WriteLine("PASS MultiplyWidening32 returns both unsigned low-word products for all inputs"));
 pending.Flush();
-// Zips need AdvSimd, and only the ulong forms of the zips and Vector64 transfers are modelled.
+// The profile and each closed overload must match before extraction emits evidence.
 foreach (var (name, profile, message) in new[]
 {
     ("ZipLow", "scalar", "Reachable intrinsic lacks AdvSimd"),
+    ("MultiplyWidening32", "x64-v3", "Reachable intrinsic lacks AdvSimd"),
+    ("RejectedSignedWidening", "arm64-advsimd", "Rejected external call"),
     ("RejectedUInt32Zip", "arm64-advsimd", "Rejected external call"),
     ("RejectedByteLoad", "arm64-advsimd", "Rejected external call")
 })
@@ -1952,6 +1986,7 @@ foreach (var (name, profile, message) in new[]
 }
 // Forged evidence must not substitute ZIP2 for the ZIP1 the raw call names.
 RejectHardware("ZipLow", "ZipLow", "::ZipLow(", "zipHigh", "zip");
+RejectHardware("MultiplyWidening32", "MultiplyWidening32", "::MultiplyWideningLower(", "zipHigh", "zip");
 BuildLeanTestLibraries("Checking replacement hardware method signatures", "+Tests.Support.IntrinsicMethods");
 rejectedHardware.Check(FixtureLeanPath());
 

@@ -745,6 +745,36 @@ theorem sseMultiplyEven32_pack128 (a0 a1 b0 b1 : W64) :
   | 1, _ => simp only [lane128_1]
 #print axioms sseMultiplyEven32_pack128
 
+/-- XTN selects the even 32-bit lanes from a pair of 64-bit lanes. -/
+theorem lane32_extractNarrowingLower64 (value : V128) {index : Nat} (lane : index < 2) :
+    lane32 (extractNarrowingLower64 value) index = lane32 value (2 * index) := by
+  match index, lane with
+  | 0, _ | 1, _ =>
+    simp only [extractNarrowingLower64, lane32]
+    ext bit below
+    grind
+#print axioms lane32_extractNarrowingLower64
+
+/-- UMULL extends both operands before multiplying each pair of lanes. -/
+theorem lane64_multiplyWideningLower32 (left right : W64) {index : Nat} (lane : index < 2) :
+    lane64 (multiplyWideningLower32 left right) index =
+      (lane32 left index).zeroExtend 64 * (lane32 right index).zeroExtend 64 := by
+  match index, lane with
+  | 0, _ => exact lane128_0 _ _
+  | 1, _ => exact lane128_1 _ _
+#print axioms lane64_multiplyWideningLower32
+
+/-- Narrowing both operands before UMULL gives the same unsigned products as SSE2 PMULUDQ. -/
+theorem multiplyWideningLower32_extract (left right : V128) :
+    multiplyWideningLower32 (extractNarrowingLower64 left) (extractNarrowingLower64 right) =
+      sseMultiplyEven32 left right := by
+  apply eq_of_lane64_eq128
+  intro index lane
+  rw [lane64_multiplyWideningLower32 _ _ lane, lane32_extractNarrowingLower64 _ lane,
+    lane32_extractNarrowingLower64 _ lane, lane32_even, lane32_even,
+    lane64_sseMultiplyEven32 _ _ lane]
+#print axioms multiplyWideningLower32_extract
+
 /-- The product of two widened 32-bit halves never wraps: it is the exact natural product. -/
 theorem toNat_even_product (a b : W64) :
     ((a.setWidth 32).zeroExtend 64 * (b.setWidth 32).zeroExtend 64).toNat =
