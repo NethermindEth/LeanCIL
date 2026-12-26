@@ -35,6 +35,12 @@ every module, and its bytes match the manifest digest that run logged. It is rep
 GitHub metadata shows the producer ran reviewed code: a push on main, or a PR into main that left
 the workflow, scripts and build files as its base had them.
 A library built in the current run, or downloaded with a release, is replayed.
+
+The whole-library cache key identifies build inputs. It does not guarantee reproducible
+compiled bytes. Two builds can embed different absolute source paths in their `.olean` files.
+The [library manifest](CONSUMERS.md#compiled-library-identity) binds one build's exact files.
+The verifier checks path-bearing bytes just like every other byte.
+
 On a machine with no whole library cached, a single-file proof may be checked against a closure
 entry instead: only the framework modules its imports reach, each replayed, under a key and
 receipt that name exactly those modules. The certificate records that key and the module list,

@@ -627,6 +627,19 @@ itself, with extraction identity checks and independent kernel replay. A forged 
 module therefore changes nothing verification reads, and a certificate depends on the pinned
 `leancil` revision.
 
+## Compiled library identity
+
+The whole-library cache key covers the framework sources and build configuration, the
+runtime identifier, the Lean compiler and checker binaries, and the cache format. Independent
+builds can have the same key and different compiled bytes. For example, a module may record
+the absolute path of its source in a temporary build directory.
+
+Keep each build with its own `cache-manifest.json` and the trusted digest or local receipt
+for that manifest. A different build's digest cannot authenticate changed files, even if
+only a directory name changed and the file sizes match. Restore a complete build instead
+of copying individual modules between caches. A byte difference alone does not show that
+the declarations or their proofs changed.
+
 ## Local support cache
 
 Successful runs locally certify extraction-independent support artifacts for reuse across
