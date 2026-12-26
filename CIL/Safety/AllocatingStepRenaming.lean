@@ -707,7 +707,7 @@ theorem Memory.Renamed.stepNewString {indices : LocalIndexMap} {mapping : Alloca
     exact ⟨mapping, .refl mapping, .error _⟩
   | none =>
     simp only [budget] at observable
-    cases allocated : CIL.Safety.allocateObject source stringObjectType 0 with
+    cases allocated : CIL.Safety.allocateObject source stringType 0 with
     | error fault =>
       simp only [allocated, Bind.bind, Except.bind] at observable
       cases fault <;> simp only [SuccessOrThrow] at observable
