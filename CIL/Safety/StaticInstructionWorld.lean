@@ -55,6 +55,9 @@ theorem InstructionEffect.staticWorld {m result : Memory} (effect : InstructionE
   | arraySlot h =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok h
     exact world
+  | spanField h =>
+    exact (storeSpanField_preserves_immutable h).world descriptors world
+      (by obtain ⟨-, rfl⟩ := storeSpanField_ok h; rfl)
 
 theorem storeValue_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     (m result : Memory) (reference : ManagedReference) (value : CIL.Value)

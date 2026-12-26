@@ -62,10 +62,31 @@ def prefixTakes (modifier next : RawInstruction) : Bool :=
     | _, _ => false
   | 0xFE16, .type _ => match next.operand with
     | .call site => next.opcode == constrainedCallOpcode site &&
-      (site.hasThis || site.staticVirtualInterfaceSlot)
+      (site.hasThis || site.staticVirtualInterfaceSlot || createTruncatingSlot site)
     | _ => false
   | 0xFE1E, .none => next.opcode == 143 && (next.operand matches .type _)
   | _, _ => false
+
+/-- Whether `raw` calls a member of `INumberBase<self>` for an integer primitive `self`. -/
+def numberBaseCall (raw : RawInstruction) : Bool :=
+  match raw.operand with
+  | .call site => (numberBaseSelf site.method.owner).isSome
+  | _ => false
+
+/-- Whether `raw` is a `call` of a member of `INumberBase<self>` after `constrained. self`.
+    Only there does the member bind `self`'s implementation. -/
+def constrainedNumberBaseCall (previous : Option RawInstruction) (raw : RawInstruction) : Bool :=
+  match previous, raw with
+  | some ⟨_, 0xFE16, .type receiver⟩, ⟨_, 40, .call site⟩ =>
+    (numberBaseSelf site.method.owner).any fun self => receiver == .primitive self
+  | _, _ => false
+
+/-- Whether an unlinked method-token site may take its instruction from the runtime table.
+    A member of `INumberBase<self>` does so only under `constrained. self`.
+    Any other site does so only with no prefix before it. -/
+def modelSite (previous : Option RawInstruction) (raw : RawInstruction) : Bool :=
+  if numberBaseCall raw then constrainedNumberBaseCall previous raw
+  else !previous.any (isPrefixOpcode ·.opcode)
 
 /-- The preceding instruction carries a modifier that the current instruction cannot take. -/
 def invalidPredecessor (previous : Option RawInstruction) (raw : RawInstruction) : Bool :=

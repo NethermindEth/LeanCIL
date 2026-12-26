@@ -26,9 +26,12 @@ theorem correctness (memory : Memory) (tiles pairs : Reference) (length : Nat)
     (held : Tiles.Pairs.of memory tiles = .address pairs)
     (whole : WholeArray memory Tiles.Pairs.elementType pairs length) :
     ∃ fuel, invoke Extracted.program fuel pairsOf [.object (.address tiles)] memory =
-      .ok (memory, [.array ⟨.address pairs, length, Tiles.Pairs.elementType⟩]) := by
-  obtain ⟨formed, located, loaded⟩ := readable.facts held whole (by decide)
-  cil_checked_steps [formed, located, loaded, whole.valid]
+      .ok (memory.enterActivation, [.array ⟨.address pairs, length, Tiles.Pairs.elementType⟩]) := by
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  have enteredWhole := whole.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨formed, located, loaded⟩ := entered.1.facts (entered.2.trans held) enteredWhole
+    (by decide)
+  cil_checked_steps [formed, located, loaded, enteredWhole.valid, whole.valid]
 
 #print axioms correctness
 
@@ -37,8 +40,9 @@ theorem null_pairs (memory : Memory) (tiles : Reference)
     (readable : Tiles.Pairs.Readable memory tiles)
     (held : Tiles.Pairs.of memory tiles = .null) :
     ∃ fuel, invoke Extracted.program fuel pairsOf [.object (.address tiles)] memory =
-      .ok (memory, [.array ⟨.null, 0, Tiles.Pairs.elementType⟩]) := by
-  cil_checked_steps [readable.load_null held rfl]
+      .ok (memory.enterActivation, [.array ⟨.null, 0, Tiles.Pairs.elementType⟩]) := by
+  have entered := readable.frame (Confined.enterActivation [] memory) (by simp)
+  cil_checked_steps [entered.1.load_null (entered.2.trans held) rfl]
 
 #print axioms null_pairs
 

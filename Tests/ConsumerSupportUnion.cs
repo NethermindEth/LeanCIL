@@ -41,7 +41,7 @@ partial class Program
         namespace ExampleProof
         theorem correctness (x y : CIL.W64) (memory : CIL.Safety.Memory) :
             CIL.Safety.invoke Extracted.program 4 0 [.scalar (.i64 x), .scalar (.i64 y)] memory =
-              .ok (memory, [.scalar (.i64 (x + y))]) := by rfl
+              .ok (memory.enterActivation, [.scalar (.i64 (x + y))]) := by rfl
         #print axioms correctness
         end ExampleProof
         """);

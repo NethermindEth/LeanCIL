@@ -38,42 +38,39 @@ private def objectScopes (slice : MetadataSlice) (ownCore : Bool) :
         unless scopes.contains scope do scopes := scope :: scopes
   return scopes
 
-/-- Every core scope used in every method's metadata has a pinned defining image. -/
+/-- Every core scope used in every method's metadata has a pinned defining image.
+    A slice without a core-library reference is its own core scope and must be a platform assembly.
+    Only its image says so, and a slice whose image is not supplied leaves coverage incomplete. -/
 def checkObjectFields (images : List PinnedImage) (evidence : List MethodEvidence) :
     Except AuditError Bool := do
   let prepared ← prepare images
   let mut scopes : Std.TreeSet CIL.AssemblyName := {}
+  let mut complete := true
   for item in evidence do
     for slice in item.body.metadata.slices do
       let ownCore ←
-        if slice.corlib != 0 then pure false
-        else do
-          let source ← locatedBlock prepared slice.assembly
-          platformAssembly source
-      let .ok names := objectScopes slice ownCore
-        | throw (.invalidObjectScope (blockDisplay slice.assembly))
-      for name in names do scopes := scopes.insert name
-  if scopes.isEmpty then throw (.invalidObjectScope "")
-  let mut complete := true
+        if slice.corlib != 0 then pure (some false)
+        else (← suppliedBlock? prepared slice.assembly).mapM platformAssembly
+      match ownCore with
+      | none => complete := false
+      | some ownCore =>
+        let .ok names := objectScopes slice ownCore
+          | throw (.invalidObjectScope (blockDisplay slice.assembly))
+        for name in names do scopes := scopes.insert name
+  if scopes.isEmpty && complete then throw (.invalidObjectScope "")
   for identity in scopes do
     let covered ← resolvePlatformType prepared "Object" .invalidObjectDefinition objectFields
       identity (prepared.length + 1)
     complete := complete && covered
   return complete
 
-/-- Every platform root class selected by the certified methods declares no instance fields. -/
-def ObjectFieldsBound (images : List PinnedImage) (evidence : List MethodEvidence) : Prop :=
-  (checkObjectFields images evidence).toOption = some true
+/-- Every supplied image agrees with the extraction about System.Object.
+    `complete` records whether the images resolve every root class the certified methods select. -/
+def ObjectFieldsChecked (images : List PinnedImage) (evidence : List MethodEvidence)
+    (complete : Bool) : Prop :=
+  (checkObjectFields images evidence).toOption = some complete
 
-instance (images : List PinnedImage) (evidence : List MethodEvidence) :
-    Decidable (ObjectFieldsBound images evidence) := inferInstanceAs (Decidable (_ = some true))
-
-/-- Every supplied image reachable through a core scope or its forwarders agrees with the
-    extraction about System.Object. Some destination images may be absent. -/
-def SuppliedObjectFieldsValid (images : List PinnedImage) (evidence : List MethodEvidence) : Prop :=
-  ok (checkObjectFields images evidence) = true
-
-instance (images : List PinnedImage) (evidence : List MethodEvidence) :
-    Decidable (SuppliedObjectFieldsValid images evidence) := inferInstanceAs (Decidable (_ = true))
+instance (images : List PinnedImage) (evidence : List MethodEvidence) (complete : Bool) :
+    Decidable (ObjectFieldsChecked images evidence complete) := inferInstanceAs (Decidable (_ = _))
 
 end StrictBinding

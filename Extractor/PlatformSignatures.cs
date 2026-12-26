@@ -45,7 +45,9 @@ internal sealed class PlatformSignatures(PEReader source) : ISignatureTypeProvid
     static bool Check(MetadataReader reader, StringHandle scope, StringHandle name, byte kind)
     {
         if (reader.StringComparer.Equals(scope, "System.Runtime.Intrinsics") &&
-            (reader.StringComparer.Equals(name, "Vector128`1") || reader.StringComparer.Equals(name, "Vector256`1") ||
+            (reader.StringComparer.Equals(name, "Vector64`1") ||
+                reader.StringComparer.Equals(name, "Vector128`1") ||
+                reader.StringComparer.Equals(name, "Vector256`1") ||
                 reader.StringComparer.Equals(name, "Vector512`1")) &&
             kind != (byte)SignatureTypeKind.ValueType)
             throw new InvalidDataException(
@@ -64,13 +66,14 @@ internal sealed class PlatformSignatures(PEReader source) : ISignatureTypeProvid
         TypeReference type = reader.GetTypeReference(handle);
         if (rawTypeKind != (byte)SignatureTypeKind.ValueType &&
             type.ResolutionScope.Kind == HandleKind.AssemblyReference &&
-            reader.StringComparer.Equals(type.Name, "ValueTuple`2") &&
+            (reader.StringComparer.Equals(type.Name, "ValueTuple`2") ||
+             reader.StringComparer.Equals(type.Name, "ValueTuple`3")) &&
             reader.StringComparer.Equals(type.Namespace, "System"))
         {
             var metadata = image ??= new MetadataImage(source);
             if (metadata.AssemblyIdentity((uint)MetadataTokens.GetToken(type.ResolutionScope)) ==
                 PlatformAssemblies.SystemRuntime)
-                throw new InvalidDataException("The platform pair must use a value-type signature.");
+                throw new InvalidDataException("A platform value tuple must use a value-type signature.");
         }
         return Check(reader, type.Namespace, type.Name, rawTypeKind);
     }

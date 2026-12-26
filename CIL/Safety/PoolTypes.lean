@@ -42,6 +42,10 @@ structure PoolState where
   shared : List (CIL.ArrayElement × Nat) := []
   choices : List PoolRentChoice := []
   leases : List PoolLease := []
+  /-- The answers of future `RuntimeHelpers.TryEnsureSufficientExecutionStack` calls, in call
+      order. The model has no stack depth, so the caller supplies each one; an empty supply
+      answers none. -/
+  stackProbes : List Bool := []
 
 /-- Rentals whose ownership has not yet been returned to their originating pool. -/
 def PoolState.outstanding (state : PoolState) : List PoolLease :=
@@ -101,7 +105,8 @@ def PoolState.mapIds (state : PoolState) (mapping : Nat → Nat) : PoolState :=
   { shared := state.shared.map fun binding => (binding.1, mapping binding.2)
     choices := state.choices.map fun choice => { choice with pool := mapping choice.pool }
     leases := state.leases.map fun lease =>
-      { lease with identity := mapping lease.identity, pool := mapping lease.pool } }
+      { lease with identity := mapping lease.identity, pool := mapping lease.pool }
+    stackProbes := state.stackProbes }
 
 /-- Identity renaming retains every pool outcome and ownership obligation. -/
 theorem PoolState.mapIds_id (state : PoolState) : state.mapIds id = state := by

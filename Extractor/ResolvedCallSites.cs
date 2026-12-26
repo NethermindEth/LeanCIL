@@ -58,7 +58,8 @@ internal sealed class ResolvedCallSites
                 code == Code.Callvirt && site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix;
         return code switch
         {
-            Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained => direct.ContainsKey(site),
+            Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained =>
+                direct.ContainsKey(site) || IsModel(site) && GenericMath.TruncatingCall(site),
             Code.Call when TailCalls.IsCall(site) => direct.ContainsKey(site),
             Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site),
             Code.Callvirt => site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&

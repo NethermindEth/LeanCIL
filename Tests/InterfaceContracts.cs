@@ -74,10 +74,44 @@ if (!verified.Contains("Conditional verification: assumes _root_.CIL.Safety.Meth
     throw new InvalidOperationException("Verification did not disclose its assumed interface contracts: " + verified);
 JsonElement report = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(output, "verified.json")));
 JsonElement[] assumed = [.. report.GetProperty("interfaceContracts").EnumerateArray()];
-if (report.GetProperty("contractImports").GetArrayLength() != 2 || assumed.Length != 2 ||
+if (!verified.Contains("Verified assuming unproved contracts:", StringComparison.Ordinal) ||
+    report.GetProperty("assumedContracts").GetArrayLength() != 2 ||
+    report.GetProperty("contractImports").GetArrayLength() != 2 || assumed.Length != 2 ||
     assumed.Any(contract => contract.GetProperty("acceptedVia").GetString() != "assumed-interface-contract"))
     throw new InvalidOperationException("Verification report omitted its assumed interface contracts: " + report);
 Console.WriteLine("PASS caller proof certified conditionally on the assumed interface contracts");
+
+string gates = Path.Combine(directory, "gates.json");
+string proofs = Path.Combine(directory, "GateProofs");
+Directory.CreateDirectory(proofs);
+File.Copy(proof, Path.Combine(proofs, "SizeLimit.lean"));
+File.WriteAllText(gates, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = "GateProofs", outputRoot = "GateOutputs",
+    defaults = new
+    {
+        interfaceSources = new[] { "InterfaceFixture.Contracts=" + Path.GetRelativePath(directory, source) }
+    },
+    gates = new[] { new
+    {
+        name = "limits", assembly = Path.GetRelativePath(directory, app),
+        method = "InterfaceFixture.Rules::" + method, profiles = new[] { "scalar" },
+        proof = "SizeLimit.lean", theorem = "InterfaceFixture.SizeLimit.correctness",
+        interfaceContracts = new[] { enabled, size }
+    } }
+}));
+var plan = Execute([.. cli, "gates", gates, "--plan", "1", "--format", "json", "--changed", source]);
+if (plan.Code != 0 || JsonSerializer.Deserialize<JsonElement>(plan.Stdout).GetProperty("selected")
+    .EnumerateArray().Single().GetString() != "limits/scalar/production")
+    throw new InvalidOperationException("Interface source did not select its gate: " + plan.Output);
+string results = Path.Combine(directory, "results.json");
+string gated = Run([.. cli, "gates", gates, "--results", results]);
+JsonElement row = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(results))
+    .GetProperty("rows").EnumerateArray().Single();
+if (row.GetProperty("status").GetString() != "verified-assuming" ||
+    !gated.Contains("ASSUMING limits/scalar/production", StringComparison.Ordinal))
+    throw new InvalidOperationException("Gate hid its assumed interface contracts: " + gated);
+Console.WriteLine("PASS interface source changes select the gate and the result remains conditional");
 
 // The generated premise module admits only an empty footprint: a getter contract naming memory fails to build.
 string footprinted = Path.Combine(directory, "footprinted");

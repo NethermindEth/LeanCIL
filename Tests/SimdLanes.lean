@@ -1,5 +1,5 @@
 import Tests.Support.IntrinsicMethods
-import CIL.Safety.SymbolicExecution
+import CIL.Safety.IntrinsicExecution
 import CIL.SIMD.PackedLanes
 
 /-!
@@ -11,10 +11,13 @@ where a single repair hop is wrong and on symbolic inputs; intrinsic results on 
 rewrite to their lane values; and a method steps through shift and multiply with them as facts.
 The byte shuffles are pinned on concrete vectors that a bit-7 or lane-crossing mutant fails.
 The AES round is pinned on the FIPS-197 example cipher, which mutants of each round step fail.
+The ARM64 SHA3 steps are pinned on lanes whose top and bottom bits a cross-lane rotation, a
+swapped BCAX mask or an RAX1 rotating the wrong operand would move.
 REV64, the two-table quadword permutation, signed lane comparison and 32-bit lane creation are
 pinned on vectors that a whole-vector reversal, a bit-3 table select, an unsigned comparison
 and a reversed lane order each fail.
 The 128-bit even-lane multiply is pinned on vectors that odd, signed and full products fail.
+ZIP1 and ZIP2 are pinned on vectors that swapped operands fail, and proved lane by lane.
 Its lane products are proved exact and equal to those of the 256-bit multiply.
 -/
 
@@ -145,6 +148,14 @@ example (a0 a1 a2 a3 : W64) :
       some (.v256 (pack256 a3 a2 a1 a0)) := by
   rw [intrinsic_permute4x64 _ (by decide), permute4x64_reverse]
 
+/-- The generic evaluator leaves the control byte expected by the packed lane lemma. -/
+theorem reverse_after_eval (a b c d : W64) :
+    evalIntrinsic (.avx2 .permute4x64) [.v256 (pack256 a b c d), .i32 (BitVec.ofNat 32 27)] =
+      some (.v256 (pack256 d c b a)) := by
+  simp only [cil_eval]
+  rw [permute4x64_reverse]
+#print axioms reverse_after_eval
+
 /-- `Vector256.Sum` of packed lanes. -/
 example (a0 a1 a2 a3 : W64) :
     evalIntrinsic (.vector (.sum64 256)) [.v256 (pack256 a0 a1 a2 a3)] =
@@ -180,7 +191,7 @@ example (x : V512) : (moveMask512 x).getLsbD 8 = false := by
 
 /-- The AVX-512 carry sign from `TernaryLogic` table `0xD4` broadcast to a lane mask. -/
 example (a b : W64) :
-    (ternaryLogic a b (a + b) 0xD4).sshiftRight 63 = mask64 ((a + b).ult a) := by
+    (ternaryLogic a b (a + b) 0xD4#8).sshiftRight 63 = mask64 ((a + b).ult a) := by
   rw [arithmetic_sign_mask, msb_ternary_add]
 
 /-- Subtracting a shifted carry mask adds the carry. -/
@@ -290,7 +301,7 @@ example (x y : V256) :
   exact cascade_add256 x y (i := 2) (by decide)
 
 /-- The borrow sign from `TernaryLogic` table `0x8E` broadcast to a lane mask. -/
-example (a b : W64) : (ternaryLogic a b (a - b) 0x8E).sshiftRight 63 = mask64 (a.ult b) := by
+example (a b : W64) : (ternaryLogic a b (a - b) 0x8E#8).sshiftRight 63 = mask64 (a.ult b) := by
   rw [arithmetic_sign_mask, msb_ternary_subtract]
 
 /-- Lane `i` of `Permute4x64` reads the lane its control bits name. -/
@@ -348,6 +359,27 @@ example (lane0 lane1 lane2 lane3 : Bool) :
   rw [intrinsic_avx512dq_movemask256, moveMask64_pack256_mask64]
 
 /-! ### Stepping a method through the intrinsics -/
+
+/-- A single lane permutation on the supplied stack. -/
+@[cil_code] private def reverseProgram : CIL.Program := [{
+  profile := { architecture := .x64, avx2 := true }
+  code := [.call Tests.IntrinsicMethods.permute, .ret]
+  locals := [], returnsValue := true }]
+
+/-- The same lane lemma rewrites the normalized branch fact and the stepped stack. -/
+theorem reverse_in_guard_and_stack (a b c d : W64) (expected : V256)
+    (branch : permute4x64 (pack256 a b c d) 27#8 = expected) (memory : CIL.Safety.Memory)
+    (finish : Except CIL.Safety.LocatedFault (CIL.Safety.Memory × List CIL.Safety.Value))
+    (rest : CIL.Safety.run reverseProgram 1 0 1 [] { activation := 0, locals := [], owned := [] }
+      [.scalar (.v256 expected)] memory = finish) :
+    CIL.Safety.run reverseProgram 2 0 0 [] { activation := 0, locals := [], owned := [] }
+      [.scalar (.i32 (BitVec.ofInt 32 27)), .scalar (.v256 (pack256 a b c d))] memory =
+        finish := by
+  cil_checked_run_step []
+  rw [permute4x64_reverse] at branch ⊢
+  rw [branch]
+  exact rest
+#print axioms reverse_in_guard_and_stack
 
 /-- Shifts the high halves of one vector down and multiplies them by the low halves of
     another: one partial-product row of a multi-limb multiply. -/
@@ -625,6 +657,47 @@ theorem aes_mutants_rejected :
   decide +kernel
 #print axioms aes_mutants_rejected
 
+/-- Lanes with both edge bits set, so a rotation that crosses lanes or the wrong way shows. -/
+private def sha3Edges : V128 := pack128 0x8000000000000001 0xc000000000000002
+
+/-- Lanes with distinct bit patterns for the other SHA3 operands. -/
+private def sha3Pattern : V128 := pack128 0x0123456789abcdef 0xfedcba9876543210
+
+/-- EOR3, BCAX, RAX1 and XAR evaluate lanewise, with the operand order of the .NET API. -/
+theorem sha3_intrinsics :
+    evalIntrinsic (.armSha3 .xor3) [.v128 sha3Edges, .v128 sha3Pattern, .v128 (~~~0)] =
+      some (.v128 (pack128 0x7edcba9876543211 0xc123456789abcded)) ∧
+    evalIntrinsic (.armSha3 .bitwiseClearXor) [.v128 sha3Edges, .v128 (~~~0), .v128 sha3Pattern] =
+      some (.v128 (pack128 0x7edcba9876543211 0xc123456789abcded)) ∧
+    evalIntrinsic (.armSha3 .rotateLeftBy1AndXor) [.v128 0, .v128 sha3Edges] =
+      some (.v128 (pack128 0x0000000000000003 0x8000000000000005)) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 1] =
+      some (.v128 (pack128 0xc000000000000000 0x6000000000000001)) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 sha3Edges, .i32 63] =
+      some (.v128 0) := by
+  decide +kernel
+#print axioms sha3_intrinsics
+
+/-- XAR's rotation is a constant from 0 to 63; a larger or non-constant one is stuck. -/
+theorem sha3_rotation_range :
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 0] =
+      some (.v128 sha3Edges) ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i32 64] = none ∧
+    evalIntrinsic (.armSha3 .xorRotateRight) [.v128 sha3Edges, .v128 0, .i64 1] = none := by
+  decide +kernel
+#print axioms sha3_rotation_range
+
+/-- The pinned vectors reject a BCAX with value and mask swapped, an RAX1 that rotates its first
+    operand, and an XAR that rotates the whole 128-bit vector or rotates left. -/
+theorem sha3_mutants_rejected :
+    armSha3BitwiseClearXor sha3Edges sha3Pattern (~~~0) ≠
+      armSha3BitwiseClearXor sha3Edges (~~~0) sha3Pattern ∧
+    armSha3RotateLeftBy1AndXor sha3Edges 0 ≠ armSha3RotateLeftBy1AndXor 0 sha3Edges ∧
+    sha3Edges.rotateRight 1 ≠ armSha3XorRotateRight sha3Edges 0 1 ∧
+    map128 (·.rotateLeft 1) sha3Edges ≠ armSha3XorRotateRight sha3Edges 0 1 := by
+  decide +kernel
+#print axioms sha3_mutants_rejected
+
 /-- Bytes 0 to 15 in order, byte zero lowest. -/
 private def countingBytes : V128 := pack128 0x0706050403020100 0x0f0e0d0c0b0a0908
 
@@ -644,6 +717,28 @@ theorem reverseElement8_lane (value : V128) :
   simp only [reverseElement8, map128]
   exact ⟨lane128_0 _ _, lane128_1 _ _⟩
 #print axioms reverseElement8_lane
+
+/-- ZIP1 interleaves the two low lanes and ZIP2 the two high lanes, first operand lowest; a
+    swapped-operand or same-operand ZIP fails these vectors. -/
+theorem zip64_lanes :
+    evalIntrinsic (.advSimd .zipLow64) [.v128 (pack128 1 2), .v128 (pack128 3 4)] =
+      some (.v128 (pack128 1 3)) ∧
+    evalIntrinsic (.advSimd .zipHigh64) [.v128 (pack128 1 2), .v128 (pack128 3 4)] =
+      some (.v128 (pack128 2 4)) ∧
+    zipLow64 (pack128 3 4) (pack128 1 2) ≠ pack128 1 3 ∧
+    zipHigh64 (pack128 1 2) (pack128 1 2) ≠ pack128 2 4 := by
+  decide +kernel
+#print axioms zip64_lanes
+
+/-- Every lane of ZIP1 and ZIP2 for all operands. -/
+theorem zip64_lane (left right : V128) :
+    lane64 (zipLow64 left right) 0 = lane64 left 0 ∧
+    lane64 (zipLow64 left right) 1 = lane64 right 0 ∧
+    lane64 (zipHigh64 left right) 0 = lane64 left 1 ∧
+    lane64 (zipHigh64 left right) 1 = lane64 right 1 := by
+  simp only [zipLow64, zipHigh64]
+  exact ⟨lane128_0 _ _, lane128_1 _ _, lane128_0 _ _, lane128_1 _ _⟩
+#print axioms zip64_lane
 
 /-- Tables 10 to 13 and 20 to 23, and indices whose bits above 2 are set or clear. -/
 private def lowerTable : V256 := pack256 10 11 12 13
@@ -717,6 +812,28 @@ theorem sseMultiplyEven32_lanes :
     zip128 (· * ·) multiplyLeft multiplyRight ≠ sseMultiplyEven32 multiplyLeft multiplyRight := by
   decide +kernel
 #print axioms sseMultiplyEven32_lanes
+
+/-- The high halves are discarded, and the maximum unsigned product retains all 64 bits. -/
+theorem advSimd_widening_lanes :
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.v128 multiplyLeft] =
+      some (.i64 0x00000002FFFFFFFF) ∧
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.v128 multiplyRight] =
+      some (.i64 0x00000004FFFFFFFF) ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32)
+        [.i64 0x00000002FFFFFFFF, .i64 0x00000004FFFFFFFF] =
+      some (.v128 (pack128 0xFFFFFFFE00000001 8)) := by
+  decide +kernel
+#print axioms advSimd_widening_lanes
+
+/-- For every pair of inputs, XTN followed by UMULL gives exact natural products. -/
+theorem advSimd_widening_exact (left right : V128) {index : Nat} (lane : index < 2) :
+    let result := multiplyWideningLower32 (extractNarrowingLower64 left)
+      (extractNarrowingLower64 right)
+    (lane64 result index).toNat =
+      (lane64 left index).toNat % 2 ^ 32 * ((lane64 right index).toNat % 2 ^ 32) := by
+  dsimp only
+  rw [multiplyWideningLower32_extract, lane64_sseMultiplyEven32 _ _ lane, toNat_even_product]
+#print axioms advSimd_widening_exact
 
 /-- SSE2 even-lane products on packed lanes. -/
 example (a0 a1 b0 b1 : W64) :

@@ -90,7 +90,7 @@ var document = $$"""
     ```lean
     {{Identity}}
     example (x : W64) (memory : Memory) :
-        invoke [identity] 4 0 [.scalar (.i64 x)] memory = .ok (memory, [.scalar (.i64 x)]) := by
+        invoke [identity] 4 0 [.scalar (.i64 x)] memory = .ok (memory.enterActivation, [.scalar (.i64 x)]) := by
       cil_checked_steps
     ```
 

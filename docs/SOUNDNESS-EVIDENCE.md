@@ -96,7 +96,8 @@ decodes to `nop`. Closed method construction requires the next raw instruction t
 `ldelema` with a type operand, even at a dead site. The scalar check also applies
 `readOnlyPrefixMatches` to every reachable prefix. Object loads, stores, initializations, copies
 and sizes decode with their type tokens.
-`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand.
+`ObjectOperandsValid` checks the storage shape for each distinct live opcode and operand, and
+refuses every object opcode but `sizeof` that names a struct with span fields.
 For methods with aggregate object instructions, the extractor supplies the named shape fact at
 each site in instruction order. `ObjectOperandsValid.of_sites` checks this sequence against the
 raw body and proves that it covers every distinct operand.
@@ -330,23 +331,20 @@ What `MetadataResolution` and `MetadataBinding` check:
   CoreLib image use allocation-relative references. The four-byte subtraction in the x64
   object-header helper preserves memory and requires the result to stay within its allocation.
   An instance field access needs its owner's definition in a carried slice, which gives the
-  field's index. Lean also binds the two fields of a platform ``ValueTuple`2`` when its generic
-  signature marks the head as a value type and its own `TypeRef` names the supported
+  field's index. Lean also binds the fields of a platform ``ValueTuple`2`` or ``ValueTuple`3``
+  when its generic signature marks the head as a value type and its own `TypeRef` names the supported
   `System.Runtime` assembly with the exact version, culture and public key token.
-  The extractor reads the marker on each signature use. Both arguments must use primitive
+  The extractor reads the marker on each signature use. Every argument must use primitive
   element codes for integers, booleans or chars of the same storage width
   (1, 2, 4 or 8 bytes, including 8 for native integers).
-  The field references must declare `Item1` as `!0` and `Item2` as `!1`, or the check fails
-  with `operandMismatch`. Any other instance field of an owner outside the
-  carried slices, and any other member of the pair, fails with `unboundInstanceField`. A static
-  field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's
-  definition in a carried slice and otherwise fails with `unboundStaticField`; the one exception is
-  System.Runtime's `BitConverter.IsLittleEndian`, admitted only as an `ldsfld`, which the feature
-  check reads as the profile's endianness constant. A static field named through a generic
-  instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation
-  has its own storage. The descriptor of the static site at an access must name the instruction's
-  field operand as its `field`. For ordinary statics, `Method.ofClosed?` reads the descriptor
-  from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
+  The field references must declare `Item1` as `!0`, `Item2` as `!1` and `Item3` as `!2`, or the
+  check fails with `operandMismatch`. Any other instance field of an owner outside the
+  carried slices, and any other member of the tuple, fails with `unboundInstanceField`.
+  A static field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's definition in a carried slice and otherwise fails with `unboundStaticField`.
+  The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `string.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
+  A static field named through a generic instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation has its own storage.
+  The descriptor of the static site at an access must name the instruction's field operand as its `field`.
+  For ordinary statics, `Method.ofClosed?` reads the descriptor from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
   It checks a literal against its bytes. An initializer call needs the complete program, where
   `StaticValuesValid` checks that all sites for one storage identity carry the same descriptor,
   including its bytes, initializer, field, scalar signedness, alignment and opaque flag. It executes
@@ -401,8 +399,8 @@ What `MetadataResolution` and `MetadataBinding` check:
   Each named component of a closed type argument resolves from an exactly pinned definition
   or a scoped platform entry with the required generic arity. An instance receiver or inherited field
   still requires a class chain with a supported layout. Constructed aggregate identities include
-  the scope of each argument. A platform `ValueTuple` pair records the primitive assembly of
-  both arguments, including when the pair is nested inside another layout. Runtime scalars and
+  the scope of each argument. A platform `ValueTuple` pair or triple records the primitive assembly
+  of every argument, including when the tuple is nested inside another layout. Runtime scalars and
   strings retain their fixed storage.
   The `RVA` and `ParamList` columns are not read.
 - Generic parameter counts come from `GenericParam` rows. Lean builds the owner index in linear
@@ -475,9 +473,10 @@ reconfirms the initial bytes of RVA fields by checking the physical field signat
 packing and mapped file range. When supplied with the matching platform images, it resolves
 `System.Object` through the core AssemblyRef and any forwarding rows, checks the publisher token
 against each platform image's public key, and checks that every field the root class declares is
-static. For the selected `System.ValueTuple<T1,T2>` layout, the audit follows its own scoped
-TypeRef and forwarding chain. It checks the defining TypeDef's two generic parameters and
-the names and signatures of its two instance fields in physical declaration order.
+static. For each selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2,T3>` layout, the
+audit follows its own scoped TypeRef and forwarding chain. It checks the defining TypeDef's
+generic parameters and the names and signatures of its instance fields in physical declaration
+order.
 For explicit and sequential scalar structs without custom attributes or interfaces, the audit
 compares the entire raw layout with the defining TypeDef, ClassLayout, Field and FieldLayout
 rows. It checks instance field signatures and order, packing, declared size and explicit offsets.
@@ -519,10 +518,11 @@ For a generic method, Lean checks the signature's generic flag and arity, its by
 position of each method type parameter. It reconstructs the owning GenericParam rows in
 ordinal order, with their flags and GenericParamConstraint rows. For a constraint such as
 `IScale<Box<IScale<U, int>>, T>`, Lean checks the outer interface and the physical definition
-and arity of each inner class or interface. Each TypeRef follows its AssemblyRef and any
-ExportedType forwarders to the defining image. Method parameter indices and primitive element
-types come from the TypeSpec in argument order. A missing image or a nested constructed value
-type leaves the catalog uncovered.
+and arity of each inner class or interface.
+Each TypeRef follows its AssemblyRef and any ExportedType forwarders to the defining image.
+The constraint keeps the scope its TypeRef names, so a forwarded `System.Numerics.IBinaryInteger<T>` is System.Runtime's interface.
+Method parameter indices and primitive element types come from the TypeSpec in argument order.
+A missing image or a nested constructed value type leaves the catalog uncovered.
 Each selected method uses the physical image matching its own assembly identity. A single
 extraction can use class tests and local virtual slots in several assemblies. At a foreign class test,
 Lean reads the TypeRef and its enclosing TypeRefs from the caller, checks the full AssemblyRef
@@ -537,15 +537,17 @@ and its assembly-qualified owner. Omitting a foreign override conflicts with the
 target table. The translation certificate also checks that every catalog assembly is pinned.
 Constrained calls, interface dispatch, virtual slots named by external MemberRefs, unsupported
 override forms, additional metadata modules and unsupported signatures leave this fact uncovered.
-With all direct reference images supplied, the audit checks each AssemblyRef against its target's
-name, version, culture and publisher token. It derives the token from the full definition key. It also compares each carried AssemblyRef token with
-the physical row in its source assembly. For scalar static generic calls on top-level classes with
-primitive type arguments, supply both the caller and the producer images. Lean reads the call
-operand, follows its MethodSpec, MemberRef, TypeRef and AssemblyRef, and requires a unique
-matching MethodDef in the producer. Each selected export in the pinned contracts sidecar must
-match the imported slot and the independently audited declaration closure. Every slot must have a
-physical call site. Missing images, unsupported signatures and ambiguous targets leave
-`import-identities` uncovered. `check` hashes each assembly and regenerates the extraction.
+For each pinned assembly, the audit checks its AssemblyRefs against the supplied targets' names, versions, cultures and publisher tokens.
+It derives the token from the full definition key.
+It also compares each carried AssemblyRef token with the physical row in its source assembly.
+A bound constructor can carry an unpinned System.Runtime facade.
+For an unpinned source the audit checks only the physical row, and a missing source image leaves the fact uncovered.
+For scalar static generic calls on top-level classes with primitive type arguments, supply both the caller and the producer images.
+Lean reads the call operand, follows its MethodSpec, MemberRef, TypeRef and AssemblyRef, and requires a unique matching MethodDef in the producer.
+Each selected export in the pinned contracts sidecar must match the imported slot and the independently audited declaration closure.
+Every slot must have a physical call site.
+Missing images, unsupported signatures and ambiguous targets leave `import-identities` uncovered.
+`check` hashes each assembly and regenerates the extraction.
 ### Folded instruction patterns
 
 A fold applies only to its recognized raw sequence with checked entry edges. Different compiler
@@ -673,7 +675,9 @@ pinned framework/toolchain identities.
 
 Ordinary caller verification accepts the implementation-to-contract assertion from published
 certification; it does not reprove the implementation. Sidecar/DLL hashes identify bytes, not
-publisher authenticity. Theorem/statement digests are provenance records. `--force-full-verify`
+publisher authenticity. Theorem/statement digests are provenance records. An
+[assumed](CONTRACT-INTERFACES.md#assumed-contracts) certification has no theorem or statement:
+the publisher's `assumption` text is the only evidence that the implementation meets the contract. `--force-full-verify`
 rechecks reachable proof bundles and composes them with the caller. Those sources execute Lean
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).
@@ -791,12 +795,14 @@ also admitted as the value of a class-typed field or of a reference-array elemen
 admitted in a numeric or managed-reference slot, and its comparison with a managed reference is
 rejected. The raw literal, comparison operation and branch target remain exactly checked.
 
-Each `ldstr` emits the string literal of exactly its own text, typed as an object; no other raw
-opcode emits a literal, and inside a folded `throw` the load emits nothing.
+Each `ldstr` emits the string literal of exactly its own text, typed as an object, and inside a folded `throw` the load emits nothing.
+The only other raw site that emits a literal is an `ldsfld` of System.Runtime's `string.Empty`, which emits `""` and carries no static field evidence.
 
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer
 width and signedness. The scalar certificate requires an object reference for the null guard.
+A primitive `CompareTo(T)` keeps its call the same way; its owner determines width and
+signedness, and the scalar certificate requires a managed reference for the receiver.
 
 ## Exception documentation lint
 

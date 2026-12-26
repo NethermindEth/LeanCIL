@@ -116,13 +116,13 @@ verification.VerifyContractVariant(assembly, "Examples", contractSelector, Path.
       args pair := [.scalar (.i32 pair.1), .scalar (.i32 pair.2)]
       pre pair _ := pair.2 ≠ 0
       footprint _ := []
-      post pair before after values := after = before ∧
+      post pair before after values := after = before.enterActivation ∧
         values = [.scalar (.i32 (BitVec.ofNat 32 (pair.1.toNat / pair.2.toNat)))]
     """, """
     theorem correctness : quotient.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory nonzero
-      apply MethodContract.Holds.intro (c := quotient) (input := (left, right)) memory
-        [.scalar (.i32 (BitVec.ofNat 32 (left.toNat / right.toNat)))] ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := quotient) (input := (left, right)) memory.enterActivation
+        [.scalar (.i32 (BitVec.ofNat 32 (left.toNat / right.toNat)))] ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨4, ExampleProof.correctness_framed memory left right nonzero⟩
     """, """
     /-- The changed multiplication returns 12 for 6 divided by 2. -/

@@ -15,19 +15,57 @@ internal static class ObjectTypes
         (type.Scope is ModuleDefinition || PinnedAssemblies.Active?.ModuleOf(type) is not null);
 
     /// <summary>
-    /// A callvirt with no constrained prefix on a method of a candidate class: a call that checks its
-    /// receiver for null before entering the callee.
+    /// An instantiation of a generic class declared in a pinned assembly, before checking that it is closed and that
+    /// its definition's shape is admitted.
+    /// </summary>
+    internal static bool GenericCandidate(TypeReference type) =>
+        type is GenericInstanceType { IsValueType: false } generic && Candidate(generic.ElementType);
+
+    /// <summary>
+    /// A callvirt with no constrained prefix on a method of a candidate class, or of a candidate generic class
+    /// instantiation: a call that checks its receiver for null before entering the callee.
     /// </summary>
     internal static bool ReceiverCall(Instruction call) =>
         call is { OpCode.Code: Code.Callvirt, Operand: MethodReference callee } &&
-        call.Previous?.OpCode.Code != Code.Constrained && Candidate(callee.DeclaringType) &&
-        callee.DeclaringType.Resolve() is { IsInterface: false };
+        call.Previous?.OpCode.Code != Code.Constrained && Owner(callee) is var owner &&
+        (Candidate(owner) || GenericCandidate(owner)) && owner.Resolve() is { IsInterface: false };
+
+    // A call graph walk replaces a generic callee by its specialization, which keeps the open declaring type.
+    static TypeReference Owner(MethodReference callee) =>
+        callee is MethodDefinition specialized ? MethodSpecialization.DeclaringType(specialized) : callee.DeclaringType;
 
     /// <summary>The type is an admitted class instance type.</summary>
     internal static bool Is(TypeReference type)
     {
         if (!Candidate(type)) return false;
         try { Validate(type); return true; }
+        catch (InvalidDataException) { return false; }
+    }
+
+    /// <summary>
+    /// The type is a closed instantiation of a generic class whose definition has an admitted shape. Its instances
+    /// are object references like those of an admitted class. Only the receiver of a specialized instance method
+    /// holds one: no field access, construction, type test or virtual call on it is admitted.
+    /// </summary>
+    internal static bool ClosedGeneric(TypeReference type)
+    {
+        if (!GenericCandidate(type) || type.ContainsGenericParameter) return false;
+        try { ValidateGeneric(type); return true; }
+        catch (InvalidDataException) { return false; }
+    }
+
+    /// <summary>
+    /// The receiver of an instance method is an object reference: its declaring type, closed for a specialization,
+    /// is an admitted class, a closed generic class or, for an untouched definition, the generic class whose closed
+    /// instantiations are admitted.
+    /// </summary>
+    internal static bool ObjectReceiver(MethodDefinition method)
+    {
+        if (!method.HasThis) return false;
+        var owner = MethodSpecialization.DeclaringType(method);
+        if (Is(owner) || ClosedGeneric(owner)) return true;
+        if (owner is not TypeDefinition { HasGenericParameters: true } || !Candidate(owner)) return false;
+        try { ValidateGeneric(owner); return true; }
         catch (InvalidDataException) { return false; }
     }
 
@@ -39,13 +77,39 @@ internal static class ObjectTypes
     {
         if (!Candidate(type)) throw new InvalidDataException(Unsupported + type.FullName);
         var definition = type.Resolve() ?? throw new InvalidDataException("Unresolved class: " + type.FullName);
+        if (definition.HasGenericParameters && !definition.IsInterface)
+            throw new InvalidDataException(Unsupported + type.FullName +
+                "\n  A generic class is modelled only as the closed receiver of its specialized instance methods.");
+        return Shape(type, definition);
+    }
+
+    /// <summary>
+    /// Rejects a generic class whose closed instances the heap model cannot represent as receivers, naming why. The
+    /// type is a closed instantiation or, for an untouched definition's evidence, the generic definition itself. Its
+    /// definition has the shape <see cref="Validate"/> admits, deriving from System.Object or a non-generic admitted
+    /// class.
+    /// </summary>
+    internal static TypeDefinition ValidateGeneric(TypeReference type)
+    {
+        var element = type is GenericInstanceType instance ? instance.ElementType : type;
+        if (!Candidate(element) || type.IsValueType || type is TypeSpecification and not GenericInstanceType)
+            throw new InvalidDataException(Unsupported + type.FullName);
+        var definition = element.Resolve() ?? throw new InvalidDataException("Unresolved class: " + type.FullName);
+        if (!definition.HasGenericParameters ||
+            type is GenericInstanceType closed && (closed.ContainsGenericParameter ||
+                closed.GenericArguments.Count != definition.GenericParameters.Count))
+            throw new InvalidDataException(Unsupported + type.FullName +
+                "\n  Only a generic class closed over all its type arguments is modelled.");
+        return Shape(type, definition);
+    }
+
+    // The checks a class definition passes whether or not it is generic.
+    static TypeDefinition Shape(TypeReference type, TypeDefinition definition)
+    {
         if (definition.IsInterface)
             throw new InvalidDataException(Unsupported + type.FullName +
                 "\n  Interface-typed values need interface dispatch, which is not modelled (#477). A parameter of an " +
                 "interface outside the extraction can be called through --assume-interface-contract.");
-        if (definition.HasGenericParameters)
-            throw new InvalidDataException(Unsupported + type.FullName +
-                "\n  Generic classes are not modelled.");
         if (definition.IsExplicitLayout)
             throw new InvalidDataException(Unsupported + type.FullName +
                 "\n  Explicit class layout is not modelled.");
@@ -70,13 +134,18 @@ internal static class ObjectTypes
         return definition;
     }
 
-    /// <summary>The admitted base classes of an admitted class, nearest first, excluding System.Object.</summary>
+    /// <summary>
+    /// The admitted base classes of an admitted class or generic receiver class, nearest first, excluding
+    /// System.Object.
+    /// </summary>
     internal static TypeReference[] Bases(TypeReference type)
     {
         if (IsStringDefinition(type)) return [];
         var bases = new List<TypeReference>();
-        // Validate checks the entire lineage, including the assembly identity of its root.
-        for (var parent = Validate(type).BaseType; parent is not null && parent.FullName != "System.Object";
+        // Validation checks the entire lineage, including the assembly identity of its root.
+        var definition = type is GenericInstanceType or TypeDefinition { HasGenericParameters: true }
+            ? ValidateGeneric(type) : Validate(type);
+        for (var parent = definition.BaseType; parent is not null && parent.FullName != "System.Object";
             parent = parent.Resolve().BaseType)
             bases.Add(parent);
         return [.. bases];
@@ -109,22 +178,25 @@ internal static class ObjectTypes
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
 
     /// <summary>
-    /// Object roots include admitted classes, CoreLib Object, strings and supported shared array pools.
+    /// Object roots include admitted classes, closed generic classes, CoreLib Object, strings and supported shared
+    /// array pools.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
-        Is(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
+        Is(type) || ClosedGeneric(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
         InterfaceAssumptions.Opaque(type);
 
     /// <summary>
     /// Class, string, pool and opaque receiver handles live in roots without addressable byte storage.
     /// </summary>
-    internal static bool Rooted(TypeReference type) => Candidate(type) || IsString(type) || ArrayPools.Reference(type) ||
+    internal static bool Rooted(TypeReference type) =>
+        Candidate(type) || GenericCandidate(type) || IsString(type) || ArrayPools.Reference(type) ||
         InterfaceAssumptions.Opaque(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:
     /// a field of this type holds a reference the model can copy, compare and test for null but never dereference,
-    /// since no admitted operation accepts the type as an owner, receiver, argument, local or result.
+    /// since no admitted operation accepts the type as an owner, argument, local or result. A closed generic class is
+    /// admitted only as a receiver, through which no field is accessed.
     /// </summary>
     internal static bool Opaque(TypeReference type) =>
         !type.IsValueType && type is GenericInstanceType or not (TypeSpecification or GenericParameter) &&

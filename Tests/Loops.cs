@@ -251,7 +251,7 @@ theorem decrement_holds : decrementContract.Holds Extracted.program decrement :=
   rintro x m -
   dsimp only [decrementContract]
   cil_contract_steps []
-  exact ⟨Confined.refl _ m, x + 4294967295#32, rfl, by bv_omega⟩
+  exact ⟨Confined.enterActivation _ m, x + 4294967295#32, rfl, by bv_omega⟩
 
 
 """;
@@ -376,7 +376,7 @@ theorem bump_holds : bumpContract.Holds Extracted.program bump := by
     cil_raise_steps []
   · simp only [bumpContract, same, ite_false]
     cil_contract_steps [same]
-    exact ⟨Confined.refl _ m, count - 4294967295#32, rfl, by bv_omega⟩
+    exact ⟨Confined.enterActivation _ m, count - 4294967295#32, rfl, by bv_omega⟩
 
 
 """;

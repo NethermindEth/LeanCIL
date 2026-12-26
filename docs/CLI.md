@@ -154,7 +154,8 @@ constructor fixes (see [static readonly values](OPCODES.md#static-readonly-value
 field is recorded in `staticValues` and reported as a caller assumption that it keeps the value
 its static constructor stored. A field whose value extraction cannot compute is also listed in
 `opaqueStaticValues` and reported as `Unknown static value`; its loads read the caller's static
-binding.
+binding. A primitive array field is reported as keeping the array its static constructor stored,
+with unchanged elements.
 
 The generated Lean source and identity manifest retain the assumptions; `check` reuses them and
 rejects conflicting explicit assumptions. Verification binds the manifest hash, prints the
@@ -199,15 +200,18 @@ leancil extract App.dll 'App.Application::Size(ulong)' artifacts/Size --referenc
   --type-argument 'Lib.Cell, Lib'
 ```
 
-A static method of a generic class can be the entry. `--type-argument` lists the method's own
-type arguments first, then the declaring type's, outer type parameters before inner ones as
-ECMA-335 numbers them; the selector names the open definition:
+A member of a generic type can be the entry.
+`--type-argument` lists the method's own type arguments first, then the declaring type's, outer type parameters before inner ones as ECMA-335 numbers them; the selector names the open definition:
 
 ```sh
 leancil extract App.dll 'App.Algo`1::Run(ulong)' artifacts/Run --type-argument App.Gas
+leancil extract App.dll 'App.Codec`1::Encode(ulong)' artifacts/Encode --type-argument App.Wide
 ```
 
-Instance methods of generic classes are rejected as entries and as callees.
+An instance method of a closed generic struct takes the address of the caller's struct as its receiver, as a struct's instance method does.
+An instance method of a closed generic class, such as `Codec<Wide>.Encode`, takes the object reference its caller supplies.
+See [closed generic class receivers](SOUNDNESS-RUNTIME.md#closed-generic-class-receivers) for what such a receiver admits.
+Either is specialized at its owner's arguments, as entry and as callee, so a runtime type test on an argument folds and a static abstract call resolves for that instantiation.
 Closed generic entries accept supported `Span<T>` and `ReadOnlySpan<T>` parameters and return types, including `in` parameters.
 Their type arguments remain part of the extraction identity; typed contract imports retain their own signature restrictions.
 
@@ -361,6 +365,14 @@ under, the three facts are `not covered` and the reason names each missing ident
 reads the bodies and rows of managed declarations, so an extraction that has declarations reports
 `body-bytes` and `metadata-rows` as `not covered`.
 
+A bound exception constructor carries rows of the runtime's System.Runtime facade and of System.Private.CoreLib, and `identity.json` pins neither.
+The facade is the runtime pack's `System.Runtime.dll`, whose .NET 11.0.0 Windows x64 SHA-256 [the managed constructor evidence](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) gives with CoreLib's.
+Listed in the digest file, the facade is read as a platform image, and its forwarding of System.Object makes CoreLib an image the audits need.
+Without a CoreLib image, `body-bytes`, `metadata-rows`, `static-data`, `object-fields`, `generic-constraints` and `public-key-tokens` are `not covered`, and each reason names CoreLib's identity.
+CoreLib's 18 MB image is beyond the size an image module can elaborate, so a request that lists it fails with a `resource-limit` failure, and these facts stay `not covered` in practice.
+The reference assembly `ref/net11.0/System.Runtime.dll` has the facade's identity but not its rows.
+Supplied in the facade's place, it fails `public-key-tokens` while that module builds, because it lacks the AssemblyRef row the carried facade slice holds.
+
 To check `object-fields`, add the platform reference assembly used at compilation, such as
 `ref/net11.0/System.Runtime.dll`, to the digest file. The audit resolves the version, culture
 and public key token of the core scopes in the certified method evidence. In the corresponding
@@ -369,13 +381,15 @@ declares. A facade that forwards the type also needs the destination image in th
 The audit follows the exact assembly reference recorded in each forwarding row. Static fields are allowed. An instance field fails verification even when the supplied
 image matches its stated digest. Without the required platform image, `object-fields` has
 status `not covered`.
+A carried slice without a core library reference, such as a CoreLib row of a bound constructor, is its own core scope, and only its image shows that it is a platform assembly.
+Without that image, `object-fields` is `not covered`.
 
-For a selected `System.ValueTuple<T1,T2>` layout, the same option checks
-`value-tuple-field-order`. Supply the defining image or the complete forwarding chain for
-the pair's own System.Runtime reference. The audit checks the two generic parameter slots
-and reads the instance fields in declaration order: `Item1` has type `T1` and `Item2` has
-type `T2`. The object and pair can have different forwarding destinations. A missing pair
-destination leaves this fact uncovered. Runtime byte offsets remain a layout assumption.
+For a selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2,T3>` layout, the same
+option checks `value-tuple-field-order`. Supply the defining image or the complete forwarding
+chain for each tuple's own System.Runtime reference. The audit checks the generic parameter
+slots and reads the instance fields in declaration order: `Item1` has type `T1`, `Item2` has
+type `T2` and `Item3` has type `T3`. The object and each tuple can have different forwarding
+destinations. A missing tuple destination leaves this fact uncovered. Runtime byte offsets remain a layout assumption.
 
 For `platform-type-kinds`, supply the defining assembly and any intervening facades for every
 external type in the extraction's platform table. Lean checks each scoped type's flags, base
@@ -436,6 +450,9 @@ has primitive type arguments, Lean reads its own parameter declarations and subs
 arguments at the positions specified by the interface signature. A conflicting declaration fails
 the check. An extraction with no generic selection, an import, an unsupported layout argument
 or an unsupported constraint signature reports `not covered`.
+So does a selected method of an assembly without a supplied image, such as a CoreLib method of a bound constructor.
+A constraint names a forwarded interface, such as `System.Numerics.IBinaryInteger<T>`, by the scope of its TypeRef.
+The audit follows the forwarders only to check the kind and arity of the defining TypeDef.
 
 For `public-key-tokens`, include the image for each direct assembly reference of the selected
 assembly and its pinned references. Lean reads each physical AssemblyRef, compares the tokens
@@ -443,6 +460,8 @@ carried by the extraction with those rows, and computes each publisher token fro
 in the referenced image. The name, version and culture must also match the defining Assembly row. An empty definition key denotes an unsigned assembly. A missing
 target leaves the fact `not covered`. The report records additional images
 used for this check with role `reference`.
+Each AssemblyRef row the evidence carries must also be the row of the image of its slice's assembly, which need not be a pin: a bound constructor carries its System.Runtime facade unpinned.
+A pin or carried assembly without a supplied image leaves the fact `not covered`.
 
 For `member-links`, Lean resolves each MemberRef link the evidence carries again from the images.
 It reads the MemberRef row in the source image and follows its parent TypeRef, TypeDef or generic
@@ -483,6 +502,8 @@ A failed request produces no successful certificate. Once selection and pin matc
 its failure report includes all facts and matched images. A named rejected binding theorem marks
 only its own subject `failed`; this means the check was rejected. Unclassified build/replay,
 resource and integrity failures leave subjects `not covered` with the failure stage and diagnostic.
+Every fact other than `body-bytes`, `metadata-rows` and `static-data` evaluates its check when its module builds, to state the coverage argument.
+A check that rejects the supplied images stops that build, before any kernel replay, and the report marks its fact `failed` with the check's error.
 Selection, digest parsing, pin matching and full-import preflight failures precede the attempt
 and have no binding payload. A failed attempt never reports a fact as trusted or reconfirmed.
 
@@ -742,9 +763,9 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   from a reference field and stores nothing gets a `pre` asking that some object, such as
   `nodeNextTarget`, is held there with the facts it reads, and a `post` stating the result of
   whichever object the field holds; the caller names that object by its own fact that the field
-  holds it, from a store just before the call or a target of its statement. A loop
-  carries the object facts across its iterations, and a `callvirt` in it gets a contract like any
-  other call. A loop's statement assumes the same per-object facts, read from its body and callees
+  holds it, from a store before the call with only calls that store nothing between, or a target
+  of its statement. A loop carries the object facts across its iterations, and a `callvirt` in it
+  gets a contract like any other call. A loop's statement assumes the same per-object facts, read from its body and callees
   in order; when that reading stops, it assumes a fact of every named field of each object, `Owned`
   where the method or a callee stores the field.
 - A call in a straight-line body to a static helper over words gets a contract stub, since what
@@ -752,20 +773,23 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   that tests its arguments or throws, and in a body over words alone, one that only computes as
   well. The helper has 32- or 64-bit integer parameters and result and no locals, and its body
   only computes, tests and throws. The stub is a `MethodContract` whose `pre` is `sorry` and whose
-  `post` is `final = initial ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
+  `post` is `final = initial.enterActivation ∧ sorry`, the helper storing nothing, and a `Holds` theorem against
   the helper's method index in `Extracted.program`, split with `by_cases` on each test. When
   `cil_loop_obligation` fails on a throwing side, its error says that the path is reached unless
   one of the definitions it unfolds rules it out. At the call the caller states `permitted1`,
-  the helper's `pre` of the values passed, as a hole to prove from `assumed`. `cil_contract_steps`
-  composes the call through the contract `with called1 output1 call1`, naming the memory after it,
-  the result and the call's `CallResult`. The proof reads what `post` states of the result as
+  the helper's `pre` of the values passed in the memory the call runs in, as a hole to prove from
+  `assumed`: in a body over words alone, `Memory.empty.enterActivation` for the first call and
+  the memory the previous call returned for each later one. `cil_contract_steps` composes the
+  call through the contract `with stored1 output1 call1`, naming the memory after it, the result
+  and the call's `CallResult`; `kept1` states that memory as the one before the call with the
+  helper's activation entered. The proof reads what `post` states of the result as
   `post1` from `call1.post`, which the postcondition hole's comment cites. A wrong `pre` or `post`
   fails in the `Holds` theorem or at the caller; neither error is silent.
 - A helper that takes an object or keeps integer locals, tests words it names from its arguments,
   fields and locals, and stores nothing gets the same kind of contract. Its `pre` states the facts
   its body needs before the `sorry`: of an object, such as
   `LiveObject memory gauge ∧ Gauge.Limit.Readable memory gauge`, or `memory.WellFormed` for a
-  frame of locals. Its `post` is `final = initial ∧ sorry`, or `sorry` alone when the helper keeps
+  frame of locals. Its `post` is `final = initial.enterActivation ∧ sorry`, or `sorry` alone when the helper keeps
   locals, whose homes are allocated in the memory. Its `Holds` theorem closes each returning side
   with `MethodContract.Holds.returns`. At the call, `permitted1` gives those facts from the
   caller's own and leaves the rest of `pre` as the hole. The helper's `post` reads fields in the
@@ -1475,8 +1499,9 @@ in [batch verification](CONSUMERS.md#batch-verification).
 `leancil export-contracts manifest.json [--output Lib.leancil.contracts] [--bundle directory]`
 checks a library's selected contracts and writes their bound sidecar. See
 [Publishing verified contracts](CONSUMERS.md#publishing-verified-contracts) for
-the manifest, exact theorem guarantee, export restrictions and source bundle.
-All exports must pass before the sidecar is published.
+the manifest, exact theorem guarantee, export restrictions, source bundle and
+[assumed contracts](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods) of native-backed
+or managed methods. All exports must pass before the sidecar is published.
 
 ## Verify with imported contracts
 
@@ -1494,6 +1519,14 @@ certification theorem/statement/digest, `sidecarSha256`, `certificationAuthentic
 obligation. CLI output prints the certification as an unauthenticated sidecar
 record with its sidecar SHA-256, and the obligation. The caller theorem is
 conditional on those imported contracts.
+
+An import that relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts),
+directly or through a proved export's `assumedDependencies`, has `acceptedVia` set to
+`assumed-contract` and lists them in `assumedContracts`; a directly assumed import carries the publisher's
+`assumption` in place of the certification theorem, statement and digest, which are `null`.
+`verified.json` lists every assumed contract in top-level `assumedContracts`, and the assumed
+`contractDependencies` nodes say so too. CLI output starts `Verified assuming unproved contracts`
+and prints each assumption, and `--format json` adds `assumedContracts` beside `result`.
 
 `--force-full-verify` freshly checks the selected library implementations and discharges those
 imports in a concrete linked CIL theorem; `--full-artifact Lib=directory`, repeatable, selects a

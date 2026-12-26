@@ -12,7 +12,8 @@ internal sealed class ImportResolution : IDisposable
     internal sealed record Binding(int Slot, string Identity, string ImplementationPath, string ImplementationSha256,
         string SidecarPath, string SidecarSha256, string InterfaceDigest, string ContractConstant,
         string ClosureDigest, string Signature, int ParameterCount, bool ReturnsValue, string Profile, string ContractKind,
-        string CertificationTheorem, string CertificationStatement, string CertificationStatementDigest, bool IsReferenceAssembly,
+        string? CertificationTheorem, string? CertificationStatement, string? CertificationStatementDigest,
+        string? CertificationAssumption, AssumedContract[] AssumedContracts, bool IsReferenceAssembly,
         StaticIdentityRecord[] StaticIdentities, InitializationAssumption[] InitializationAssumptions,
         string? DefinitionSignature, string[] TypeArguments, ContractMethodSignature? TypedSignature,
         ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts);
@@ -240,7 +241,8 @@ internal sealed class ImportResolution : IDisposable
         if (library.Interface.IsReferenceAssembly &&
             InitializationAssumption.ForProfile(export, profile.Name).Length != 0)
             throw new InvalidDataException("Initialization assumptions require the implementation DLL metadata.");
-        if (!library.Interface.IsReferenceAssembly)
+        if (export.Assumption is not null) ValidateAssumed(library, export, definition, profile);
+        else if (!library.Interface.IsReferenceAssembly)
             ValidateImplementation(library, export, certification, profile);
         MarkUsed(library);
         int slot = bindingSlots.GetValueOrDefault(identity, -1);
@@ -250,7 +252,11 @@ internal sealed class ImportResolution : IDisposable
             bindings.Add(new(slot, identity, Path.GetFullPath(library.Source.ImplementationPath), library.Interface.ImplementationSha256,
                 Path.GetFullPath(library.Source.SidecarPath), library.SidecarSha256, library.Interface.InterfaceDigest,
                 export.ContractConstant, export.ClosureDigest, export.Signature, export.ParameterCount, export.ReturnsValue, profile.Name, export.Kind,
-                certification.Theorem, certification.Statement, certification.StatementDigest, library.Interface.IsReferenceAssembly,
+                certification.Theorem, certification.Statement, certification.StatementDigest, export.Assumption,
+                AssumedContract.Ordered((export.Assumption is { } assumed
+                    ? [new AssumedContract(library.Interface.AssemblyIdentity, identity, assumed)]
+                    : Array.Empty<AssumedContract>()).Concat(export.AssumedDependencies ?? [])),
+                library.Interface.IsReferenceAssembly,
                 certification.StaticIdentities, InitializationAssumption.ForProfile(export, profile.Name),
                 export.DefinitionSignature,
                 export.TypeArguments ?? [], export.TypedSignature, export.Layouts ?? [], metadata.ActualLayouts,
@@ -271,6 +277,66 @@ internal sealed class ImportResolution : IDisposable
             foreach (ContractDependency dependency in selected.Interface.Dependencies)
                 pending.Push(librariesByIdentity[dependency.AssemblyIdentity]);
         }
+    }
+
+    void ValidateAssumed(Library library, ContractExport export, MethodDefinition definition, FeatureProfile profile)
+    {
+        if (library.Interface.IsReferenceAssembly)
+            throw new InvalidDataException("An assumed contract import requires the implementation DLL: " + definition.FullName);
+        (string Identity, string Profile) key = (export.Identity, profile.Name);
+        if (implementationState.GetValueOrDefault(key) == 2) return;
+        ValidateAssumedBody(library.Module, library.Interface.AssemblyIdentity, definition,
+            export.DefinitionSignature ?? export.Signature, export.TypeArguments, profile);
+        implementationState[key] = 2;
+    }
+
+    /// <summary>
+    /// Rejects an assumed contract over <paramref name="definition"/> unless its body reaches a P/Invoke, or it is a
+    /// managed method that is extractable under <paramref name="profile"/> without imports or initialization
+    /// assumptions.
+    /// </summary>
+    /// <remarks>
+    /// For a method that reaches no P/Invoke, the assumption stands in for the proof only: its body still passes the
+    /// admission an extraction would, so it cannot hide unsupported code, a cross-assembly call or mutable static
+    /// state. Static data it reads, such as a constant table, belongs to the implementation the caller pins by
+    /// SHA-256. A body that calls a P/Invoke is not validated at all, so its assumption must cover the managed code
+    /// too.
+    /// </remarks>
+    internal static void ValidateAssumedBody(ModuleDefinition module, string assemblyIdentity, MethodDefinition definition,
+        string signature, string[]? typeArguments, FeatureProfile profile)
+    {
+        if (ReachesPlatformInvoke(definition)) return;
+        try { MetadataValidation.Validate(module, assemblyIdentity, signature, profile, typeArguments: typeArguments); }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException("An assumed contract requires a method whose body reaches a P/Invoke or " +
+                "is admitted under its profile: " + definition.FullName + ": " + error.Message, error);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="method"/> or a method of its own module that its body calls, transitively, is a
+    /// P/Invoke, such as a <c>[DllImport]</c> declaration or the stub a <c>[LibraryImport]</c> method calls.
+    /// </summary>
+    internal static bool ReachesPlatformInvoke(MethodDefinition method)
+    {
+        HashSet<MethodDefinition> visited = [];
+        Stack<MethodDefinition> pending = new([method]);
+        while (pending.TryPop(out MethodDefinition? current))
+        {
+            if (!visited.Add(current)) continue;
+            if (current.IsPInvokeImpl) return true;
+            if (!current.HasBody) continue;
+            foreach (Instruction instruction in current.Body.Instructions)
+            {
+                if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Jmp))
+                    continue;
+                MethodReference? callee = instruction.Operand as MethodReference;
+                if ((callee as GenericInstanceMethod)?.ElementMethod is { } element) callee = element;
+                if (callee is MethodDefinition target && target.Module == method.Module) pending.Push(target);
+            }
+        }
+        return false;
     }
 
     void ValidateImplementation(Library library, ContractExport export, ContractCertification certification, FeatureProfile profile)
@@ -299,6 +365,11 @@ internal sealed class ImportResolution : IDisposable
             if (!actualStatics.SequenceEqual(certifiedStatics))
                 throw new InvalidDataException("Contract import static identities differ from the selected implementation.");
             imports.ValidateStatics(actualStatics);
+            // Every assumed contract the implementation relies on must be named by its pinned export.
+            AssumedContract[] declared = export.AssumedDependencies ?? [];
+            if (imports.AssumedContracts().Any(assumed => !declared.Contains(assumed)))
+                throw new InvalidDataException(
+                    "Contract import relies on assumed contracts its export does not name: " + export.Identity);
             implementationState[key] = 2;
         }
         catch
@@ -307,6 +378,10 @@ internal sealed class ImportResolution : IDisposable
             throw;
         }
     }
+
+    /// <summary>The assumed contracts the bound imports rely on, directly or through their own imports.</summary>
+    internal AssumedContract[] AssumedContracts() =>
+        AssumedContract.Ordered(bindings.SelectMany(binding => binding.AssumedContracts));
 
     internal void ValidateStatics(IEnumerable<StaticIdentityRecord> application) =>
         StaticIdentity.Validate(application.Concat(bindings.SelectMany(binding => binding.StaticIdentities)));
