@@ -838,6 +838,9 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact spanSearchEntries_yields memory_stepRenamed entry member
   · exact spanReverseEntries_yields memory_stepRenamed entry member
   · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact memoryEntries_yields memory_stepRenamed entry member
+  · exact memoryConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact asMemoryEntries_yields memory_stepRenamed entry member
   · exact valueTupleEntries_yields intrinsic_stepRenamed entry member
   · obtain rfl := List.mem_singleton.mp member
     exact ModelEntry.exact_yields.mpr stackProbe_stepRenamed

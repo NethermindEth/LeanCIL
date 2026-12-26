@@ -142,6 +142,20 @@ Array conversions also reject byref-like elements. The three array overloads of
 type and require the exact System.Memory target. Their calls construct writable views using
 the checked array element storage and layout width.
 
+The memory entries bind the byte members of `System.Memory<T>` and `System.ReadOnlyMemory<T>`
+to span operations on the view the memory's `Span` gives: `Span` is the identity on that view,
+and `Length`, `IsEmpty`, `Slice`, `Empty`, the array constructors and conversions and the byte
+array overloads of `MemoryExtensions.AsMemory` reuse the span and array view operations, so their
+bounds and exceptions are those of `ReadOnlySpan<byte>(array, start, length)`. Extracted code can
+form a memory only from an array, `Empty` or `default`. A memory entry argument is supplied as a
+view, which assumes the caller's memory is array-backed or default: the `Span` of a memory over a
+`MemoryManager<T>` runs arbitrary code, and no proof covers such a caller. String-backed memories
+are char-typed and are rejected, as are fields of memory type. Execution uses the same byte view
+for a memory and its span. Lean's `ScalarFlowValid` distinguishes a memory and its address from
+a span and its address, including write access. It checks each live store, call, return and
+stack join against those kinds. `ObjectOperandsValid` checks the exact type of a home that a
+copy, reset or in-place constructor uses. The `Span` getter changes the stack kind explicitly.
+
 The bulk entries bind `Clear` and `Fill` on writable spans and both copy members on writable
 and readonly spans. The receiver is the view on the evaluation stack. The checked memory
 operation uses the closed element width for copies, fills and clears under every profile.
@@ -411,6 +425,11 @@ A known i64 store into an i32/narrow home is a terminal invalid-state case and i
 conversion or successful successor. Unknown values and mismatched homes cannot use that rule.
 Null managed references are distinct from numeric zero. Access faults on null are not automatically
 named throws; only explicit outcome mappings establish a named exception.
+
+A `Memory<byte>` or `ReadOnlyMemory<byte>` entry argument is bound as the view its `Span`
+gives, which assumes the caller's memory is backed by an array or is default. Over a
+`MemoryManager<T>`, `Span` is a virtual call that may throw or return other storage, and the
+model does not describe that caller.
 
 ## Class instances
 

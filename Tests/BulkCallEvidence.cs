@@ -16,14 +16,16 @@ partial class Program
           exact Safety.step_call_model method{{method}} {{pc}} args frame memory
             (prefixes := {}) rfl method{{method}}_model{{pc}} rfl stack
         #print axioms call_step
-        /-- A live call binds the raw declaration and the exact prefix of the emitted instruction. -/
+        /-- A live call binds the raw declaration and the exact prefix of the emitted instruction. A
+            static call is forged as an instance call, since its declared convention is already 0. -/
         theorem call_operand :
             (match method{{method}}Closed.code[{{pc}}]? with
             | some raw => match raw.operand with
               | .call site =>
                 let agrees := fun operand emitted =>
                   runtimeCatalog.siteAgrees environment profile operand emitted none true
-                let forged := { raw with operand := .call { site with declared.convention := 0 } }
+                let convention := if site.declared.convention == 0 then 0x20 else 0
+                let forged := { raw with operand := .call { site with declared.convention := convention } }
                 let call := Instruction.call site.method {}
                 agrees raw call && !agrees forged call && !agrees raw (.call site.method { tail := true })
               | _ => false

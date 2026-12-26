@@ -34,6 +34,8 @@ inductive ScalarKind where
   | opaque
   | array (element : ArrayElement)
   | enumSpan (element : ArrayElement) (writable : Bool) (reference : Bool)
+  /-- A byte memory or the address of its home, distinct from a span with the same access. -/
+  | byteMemory (writable : Bool) (reference : Bool)
   | methodPointer (signature : ManagedSignature)
   | methodTable (signature : ManagedSignature)
   | nativeMethodTable (signature : ManagedSignature)
@@ -48,6 +50,7 @@ def scalarType : TypeExpr → ScalarKind
   | .pointer .void => .other
   | .byref element => match scalarType element with
       | .enumSpan identity writable _ => .enumSpan identity writable true
+      | .byteMemory writable _ => .byteMemory writable true
       | _ => .reference
   | .pointer _ => .reference
   | .array (.object ..) => .object
@@ -58,6 +61,10 @@ def scalarType : TypeExpr → ScalarKind
   | .object .. => .object
   | type@(.apply (.objectConstructor ..) _) =>
     if (arrayPoolElement type).isSome then .object else .other
+  | type@(.apply _ (.primitive .byte)) =>
+    match type.byteMemoryAccess? with
+    | some writable => .byteMemory writable false
+    | none => .other
   | type@(.apply _ element@(.enum ..)) =>
     match spanStorage type, arrayElementType element with
     | some (.span _ writable), some identity => .enumSpan identity writable false
@@ -631,7 +638,10 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       if (signatureBytes name ++ [32]).isPrefixOf signature then scalarType site.returnType
       else .other
     | .byref _ =>
-      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then .reference
+      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then
+        match scalarType site.returnType with
+        | kind@(.byteMemory ..) => kind
+        | _ => .reference
       else .other
     | .enum identity _ =>
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
@@ -917,8 +927,12 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
         value == home || (value == .nullObject &&
           (match home with | .array _ | .methodTable _ | .object => true | _ => false))) ||
         site.returnsValue != (site.returnType != .void) then none else
+      let result := callResult site
+      -- A mismatched external signature must never erase a memory tag to the span kind.
+      if site.returnsValue && (scalarType site.returnType matches .byteMemory ..) &&
+          result != scalarType site.returnType then none else
       return (if opcode == 115 then [scalarType site.declaringType]
-        else if site.returnsValue then [callResult site] else []) ++ stack.drop pops
+        else if site.returnsValue then [result] else []) ++ stack.drop pops
   -- `ret` leaves exactly the return value, of a compatible kind.
   if opcode == 42 then
     if raw.returnType == .void then

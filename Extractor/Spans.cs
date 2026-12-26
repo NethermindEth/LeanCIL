@@ -8,10 +8,19 @@ namespace Nethermind.LeanCIL;
 internal static class Spans
 {
     // Shape checks do not select an architecture or recompute aggregate layouts.
-    internal static bool Is(TypeReference type) =>
+    internal static bool Is(TypeReference type) => IsMemory(type) ||
         type is GenericInstanceType span && span.ElementType.FullName is "System.Span`1" or "System.ReadOnlySpan`1" &&
         span.GenericArguments.Count == 1 &&
         Arrays.Storage(span.GenericArguments[0]) is not null;
+
+    /// <summary>
+    /// <c>Memory&lt;byte&gt;</c> or <c>ReadOnlyMemory&lt;byte&gt;</c>, stored as the byte view its <c>Span</c> gives.
+    /// Only array-backed or empty memories can be built in extracted code.
+    /// </summary>
+    internal static bool IsMemory(TypeReference type) =>
+        type is GenericInstanceType { GenericArguments.Count: 1 } memory &&
+        memory.ElementType.FullName is "System.Memory`1" or "System.ReadOnlyMemory`1" &&
+        memory.GenericArguments[0].MetadataType == MetadataType.Byte;
 
     internal static int? Width(TypeReference type, string architecture) => Is(type)
         ? ElementWidth(((GenericInstanceType)type).GenericArguments[0], architecture) : null;
@@ -35,12 +44,30 @@ internal static class Spans
         return width;
     }
     internal static bool Writable(TypeReference type) =>
-        type is GenericInstanceType { ElementType.FullName: "System.Span`1" };
+        type is GenericInstanceType { ElementType.FullName: "System.Span`1" or "System.Memory`1" };
 
     /// <summary>The array overloads of AsSpan preserve the identity and checked layout of the element.</summary>
     internal static bool ArrayExtension(MethodReference reference, string architecture)
     {
-        if (reference.Name != "AsSpan" || reference.DeclaringType is TypeSpecification ||
+        if (!ArrayOverload(reference, "AsSpan", "System.Span`1") ||
+            Arrays.Storage(((GenericInstanceMethod)reference).GenericArguments[0], architecture) is null) return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
+    /// <summary>The byte-array overloads of AsMemory, which build a writable memory over the array.</summary>
+    internal static bool MemoryExtension(MethodReference reference, string architecture)
+    {
+        if (!ArrayOverload(reference, "AsMemory", "System.Memory`1") ||
+            ((GenericInstanceMethod)reference).GenericArguments[0].MetadataType != MetadataType.Byte) return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
+    // `MemoryExtensions.<name><T>(T[] array[, int start[, int length]])` returning `<result><T>`.
+    static bool ArrayOverload(MethodReference reference, string name, string result)
+    {
+        if (reference.Name != name || reference.DeclaringType is TypeSpecification ||
             reference.DeclaringType.FullName != "System.MemoryExtensions" ||
             reference.HasThis || reference.ExplicitThis ||
             !RuntimeModels.ExactScope(reference.DeclaringType, PlatformAssemblies.SystemMemory) ||
@@ -50,18 +77,13 @@ internal static class Spans
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
-        if (method.Parameters[0].ParameterType is not ArrayType { IsVector: true } array ||
-            array.ElementType != variable || method.ReturnType is not GenericInstanceType result ||
-            result.ElementType.FullName != "System.Span`1" || result.GenericArguments.Count != 1 ||
-            result.GenericArguments[0] != variable ||
-            !RuntimeModels.ExactScope(result.ElementType, PlatformAssemblies.SystemRuntime) ||
-            method.Parameters.Skip(1).Any(parameter => parameter.ParameterType.MetadataType != MetadataType.Int32 ||
-                !RuntimeModels.ExactScope(parameter.ParameterType, PlatformAssemblies.SystemRuntime)))
-            return false;
-
-        if (Arrays.Storage(method.GenericArguments[0], architecture) is null) return false;
-        RuntimeModels.ValidateSignature(reference, architecture);
-        return true;
+        return method.Parameters[0].ParameterType is ArrayType { IsVector: true } array &&
+            array.ElementType == variable && method.ReturnType is GenericInstanceType view &&
+            view.ElementType.FullName == result && view.GenericArguments.Count == 1 &&
+            view.GenericArguments[0] == variable &&
+            RuntimeModels.ExactScope(view.ElementType, PlatformAssemblies.SystemRuntime) &&
+            method.Parameters.Skip(1).All(parameter => parameter.ParameterType.MetadataType == MetadataType.Int32 &&
+                RuntimeModels.ExactScope(parameter.ParameterType, PlatformAssemblies.SystemRuntime));
     }
 
     /// <summary>
@@ -155,17 +177,18 @@ internal static class Spans
             method is GenericInstanceMethod || method.CallingConvention != MethodCallingConvention.Default ||
             method.ReturnType.MetadataType != MetadataType.Void ||
             method.DeclaringType is not GenericInstanceType { GenericArguments.Count: 1 } owner ||
-            owner.ElementType.FullName is not ("System.Span`1" or "System.ReadOnlySpan`1") ||
+            owner.ElementType.FullName is not ("System.Span`1" or "System.ReadOnlySpan`1") && !IsMemory(owner) ||
             !RuntimeModels.ExactScope(owner.ElementType, PlatformAssemblies.SystemRuntime)) return false;
         var element = owner.GenericArguments[0];
         if (ElementWidth(element, architecture) is null) return false;
         var parameters = method.Parameters;
+        var memory = IsMemory(owner);
         var supported = parameters switch
         {
-            [{ ParameterType: ByReferenceType byref }] when OwnerElement(byref.ElementType) =>
+            [{ ParameterType: ByReferenceType byref }] when !memory && OwnerElement(byref.ElementType) =>
                 true,
             [{ ParameterType: PointerType { ElementType.MetadataType: MetadataType.Void } },
-                { ParameterType.MetadataType: MetadataType.Int32 }] =>
+                { ParameterType.MetadataType: MetadataType.Int32 }] when !memory =>
                 true,
             _ when parameters.Count is 1 or 3 && parameters[0].ParameterType is ArrayType { IsVector: true } array &&
                 OwnerElement(array.ElementType) &&
@@ -268,6 +291,43 @@ internal static class Spans
         if (!supported && !(method.Name == "op_Implicit" && writable && parameters.Count == 1 &&
             DeclaredSpan(parameters[0].ParameterType, name) && DeclaredSpan(result, "System.ReadOnlySpan`1")))
             return false;
+        RuntimeModels.ValidateSignature(method, architecture);
+        return true;
+    }
+
+    /// <summary>
+    /// A byte memory member: <c>Span</c>, <c>Length</c>, <c>IsEmpty</c>, <c>Slice</c>, <c>Empty</c>, the array
+    /// conversion and the conversion of a writable memory to a read-only one.
+    /// </summary>
+    internal static bool MemoryMember(MethodReference method, string architecture)
+    {
+        if (!IsMemory(method.DeclaringType) || method.DeclaringType is not GenericInstanceType owner ||
+            method.HasGenericParameters || method is GenericInstanceMethod || method.ExplicitThis ||
+            method.CallingConvention != MethodCallingConvention.Default ||
+            method.HasThis == (method.Name is "get_Empty" or "op_Implicit") ||
+            !RuntimeModels.ExactScope(owner.ElementType, PlatformAssemblies.SystemRuntime)) return false;
+
+        var name = owner.ElementType.FullName;
+        var writable = Writable(owner);
+        var parameters = method.Parameters;
+        var result = method.ReturnType;
+        var supported = method.Name switch
+        {
+            "get_Span" => parameters.Count == 0 &&
+                DeclaredSpan(result, writable ? "System.Span`1" : "System.ReadOnlySpan`1"),
+            "get_Length" => parameters.Count == 0 && result.MetadataType == MetadataType.Int32,
+            "get_IsEmpty" => parameters.Count == 0 && result.MetadataType == MetadataType.Boolean,
+            "Slice" => parameters.Count is 1 or 2 && DeclaredSpan(result, name) &&
+                parameters.All(parameter => parameter.ParameterType.MetadataType == MetadataType.Int32),
+            "get_Empty" => parameters.Count == 0 && DeclaredSpan(result, name),
+            "op_Implicit" => parameters.Count == 1 &&
+                (parameters[0].ParameterType is ArrayType { IsVector: true } array &&
+                    OwnerElement(array.ElementType) && DeclaredSpan(result, name) ||
+                writable && DeclaredSpan(parameters[0].ParameterType, name) &&
+                    DeclaredSpan(result, "System.ReadOnlyMemory`1")),
+            _ => false
+        };
+        if (!supported) return false;
         RuntimeModels.ValidateSignature(method, architecture);
         return true;
     }

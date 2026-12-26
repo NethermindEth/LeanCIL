@@ -95,7 +95,7 @@ theorem spanStorage_ne_field (type : TypeExpr) (width : Nat) (field : FieldType)
   unfold spanStorage
   split
   · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
-  · simp
+  · simp [Option.map_eq_some_iff]
 
 #print axioms spanStorage_ne_field
 

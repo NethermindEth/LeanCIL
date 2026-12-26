@@ -172,6 +172,18 @@ def TypeExpr.isSpanHead : TypeExpr → Bool
     scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1")
   | _ => false
 
+/-- The exact runtime value-type constructor of `Memory<T>` or `ReadOnlyMemory<T>`. -/
+def TypeExpr.isMemoryHead : TypeExpr → Bool
+  | .constructor scope name =>
+    scope == runtimeScope && (name == "System.Memory`1" || name == "System.ReadOnlyMemory`1")
+  | _ => false
+
+/-- Write access of a runtime byte memory. Other memory element types have no storage model. -/
+def TypeExpr.byteMemoryAccess? : TypeExpr → Option Bool
+  | .apply head@(.constructor _ name) (.primitive .byte) =>
+    if head.isMemoryHead then some (name == "System.Memory`1") else none
+  | _ => none
+
 /-- The element of a runtime span application and whether the span is the mutable
     `System.Span`1`. -/
 def TypeExpr.spanApplication? : TypeExpr → Option (TypeExpr × Bool)
