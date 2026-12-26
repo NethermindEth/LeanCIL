@@ -3,6 +3,7 @@ import Lean
 import CIL.Extraction.DecodedMethod
 import CIL.SIMD.UnspecifiedLanes
 import CIL.Safety.IntrinsicExecution
+import CIL.Safety.ResolutionFacts
 import Tests.Support
 import Tests.Support.RawDecoding
 import Tests.ExactIntrinsics.WordContracts
@@ -750,5 +751,36 @@ example : (Safety.invoke [emittedShift] 256 0 [.scalar (.i64 1), .scalar (.i64 6
     (reference := call4.method) 0 1 63
     9223372036854775808 Safety.Memory.empty rfl rfl rfl rfl rfl (by decide)
     (Safety.checked_broadcast_shiftLeft 1 63))
+
+/-- The UInt32 overload with separate start and length bytes. -/
+private def extractField : MethodRef :=
+  let word := TypeExpr.primitive .uint32
+  let byte := TypeExpr.primitive .byte
+  { owner := .atom scope "System.Runtime.Intrinsics.X86.Bmi1" .classType,
+    name := name!"BitFieldExtract", hasThis := false, genericArity := 0,
+    parameters := [word, byte, byte], returnType := word }
+
+/-- The byte-to-Boolean instantiation of Unsafe.BitCast. -/
+private def castBit : MethodRef :=
+  let byte := TypeExpr.primitive .byte
+  let boolean := TypeExpr.primitive .boolean
+  { owner := unsafeOwner, name := name!"BitCast", hasThis := false, genericArity := 2,
+    methodArguments := [byte, boolean], parameters := [byte], returnType := boolean }
+
+/-- Extract bit four of the input, narrow it to a byte and reinterpret it as a Boolean. -/
+@[cil_code] def extractBoolean : Method := {
+  profile := { architecture := .x64, bmi1 := true }
+  code := [.ldarg 0, .ldc_i4 4, .ldc_i4 1, .call extractField, .conv_u1, .call castBit, .ret]
+  locals := [], returnsValue := true }
+
+cil_runtime_models extractBoolean
+
+/-- The checked walk discharges the Boolean bound from the extraction alone. -/
+theorem extract_boolean_cast (bits : W32) (memory : Safety.Memory) :
+    Safety.invoke [extractBoolean] 8 0 [.scalar (.i32 bits)] memory =
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (((Vector.bextr32 bits 4 1).setWidth 8).setWidth 32))]) := by
+  cil_checked_steps []
+#print axioms extract_boolean_cast
 
 end Tests.ExactIntrinsics
