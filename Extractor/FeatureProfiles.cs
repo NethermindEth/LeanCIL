@@ -79,6 +79,29 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
                 "capabilities split a .NET 11 CoreCLR runtime group; see docs/RUNTIME-PROFILES.md");
     }
 
+    private static void CheckFields(string path, JsonElement profile, JsonSerializerOptions options)
+    {
+        var expected = JsonSerializer.SerializeToElement(Scalar, options).EnumerateObject()
+            .Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+        var actual = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in profile.EnumerateObject())
+            if (!actual.Add(field.Name)) duplicates.Add(field.Name);
+
+        List<string> errors = [];
+        Report("missing", expected.Except(actual));
+        Report("unknown", actual.Except(expected));
+        Report("duplicate", duplicates);
+        if (errors.Count != 0)
+            throw new InvalidDataException($"Invalid execution profile '{path}': {string.Join("; ", errors)}");
+
+        void Report(string problem, IEnumerable<string> fields)
+        {
+            var names = fields.Order(StringComparer.Ordinal).Select(field => field == "" ? "\"\"" : field).ToArray();
+            if (names.Length != 0) errors.Add($"{problem} fields: {string.Join(", ", names)}");
+        }
+    }
+
     internal static FeatureProfile Select(string name)
     {
         if (name.StartsWith('@'))
@@ -89,11 +112,7 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
                 UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
             };
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(name[1..]));
-            string[] expected = JsonSerializer.SerializeToElement(Scalar, options).EnumerateObject()
-                .Select(p => p.Name).Order().ToArray();
-            string[] actual = document.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
-            if (!actual.SequenceEqual(expected))
-                throw new InvalidDataException("Execution profile requires every exact capability field");
+            CheckFields(name[1..], document.RootElement, options);
             FeatureProfile selected = document.RootElement.Deserialize<FeatureProfile>(options)
                 ?? throw new InvalidDataException("Missing execution profile");
             selected.Validate();
