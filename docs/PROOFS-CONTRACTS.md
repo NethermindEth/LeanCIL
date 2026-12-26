@@ -1314,6 +1314,7 @@ Its error records the location and memory at the failing operation. After unwind
 retains heap and caller storage and expires local allocations of the exited frames. An explicit object
 throw also retains the raised reference. `invokeWithFaultState_location` proves that projecting the error to its
 location recovers `Safety.invoke` for every program and fuel bound.
+`RaisesLeaving` names a CLR exception together with that unwound memory, and `UnwindContract` adds what a raising callee guarantees of it; see [raise through finally handlers](PROOFS-STEPPING.md#raise-through-finally-handlers).
 
 For the compiled `Throws.Percent(uint)`, the default proof selects the .NET 11 Windows x64
 entry from `Extracted.translation_valid`. The public program contains the decoded caller and
