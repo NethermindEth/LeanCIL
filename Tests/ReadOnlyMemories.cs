@@ -85,8 +85,8 @@ Memory<byte> writable = data;
 var models = new Dictionary<string, (int Pc, string Operation)>(StringComparer.Ordinal)
 {
     ["First"] = (7, ".spanReadOnly"),
-    ["SliceAt"] = (2, ".spanSlice false"),
-    ["RangeLength"] = (3, ".spanSlice true"),
+    ["SliceAt"] = (2, ".spanSlice 1 false false"),
+    ["RangeLength"] = (3, ".spanSlice 1 false true"),
     ["Empty"] = (1, ".observeView .spanEmpty"),
     ["Wrap"] = (1, ".arraySpan .unsigned8 false .whole"),
     ["ConstructInPlace"] = (6, ".spanLength"),
