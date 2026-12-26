@@ -73,6 +73,18 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     exact storeLocal_preserves_static_world _ _ _ _ _ _
       (allocateHome_preserves_static_world _ _ _ _ _ _ hm world allocated) stored
   | resume => exact world
+  | collection _ =>
+    exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors world rfl
+  | @collectionAllocation _ _ allocated _ effect _ =>
+    have created : StaticWorldValid descriptors allocated := by
+      apply PreservesImmutable.world (m := m) (result := allocated) ?_ descriptors world
+        effect.registry
+      intro identity allocation present _
+      have old := (hm.allocations identity allocation present).1
+      exact ⟨(effect.memoryBelow.allocations identity old).trans present,
+        effect.memoryBelow.cells identity old, fun offset => effect.memoryBelow.permissions identity old offset
+        false⟩
+    exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors created rfl
 
 theorem programStep_preserves_static_world {program : CIL.Program} {method pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}

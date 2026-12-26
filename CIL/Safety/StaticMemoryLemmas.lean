@@ -67,7 +67,7 @@ theorem staticReference_preserves_wellFormed (descriptor : CIL.StaticDescriptor)
       cases h
       have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
       refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools
-               frameLabels := hw.frameLabels }
+               collections := hw.collections, frameLabels := hw.frameLabels }
       intro view hv
       simp only [List.mem_cons] at hv
       rcases hv with rfl | hv

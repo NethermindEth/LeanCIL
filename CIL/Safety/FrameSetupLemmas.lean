@@ -915,7 +915,7 @@ theorem Memory.enterActivation_setup (m : Memory) :
     FrameSetup m.nextIdentity m m.enterActivation [] [] := by
   have grows := Nat.le_succ m.nextIdentity
   refine ⟨⟨⟨grows, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
-    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_⟩, rfl, rfl, ?_,
+    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_, fun _ _ => rfl⟩, rfl, rfl, ?_,
     by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩, rfl⟩
   · intro id bound offset
     simp [Memory.enterActivation, Nat.ne_of_lt bound]
@@ -924,6 +924,7 @@ theorem Memory.enterActivation_setup (m : Memory) :
   · intro formed _
     refine ⟨fun id a found => ⟨Nat.lt_of_lt_of_le (formed.allocations id a found).1 grows,
       (formed.allocations id a found).2⟩, ?_, formed.views, formed.pools.mono grows,
+      fun id state held => Nat.lt_of_lt_of_le (formed.collections id state held) grows,
       formed.frameLabels.enterActivation⟩
     intro id offset ref held
     change (if _ then ManagedReference.null else m.slots id offset) = _ at held

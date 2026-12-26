@@ -178,19 +178,19 @@ internal static class ObjectTypes
         AssemblyName.OfScope(type, pins.IdentityMetadata(type.Module)) == PlatformAssemblies.CoreLibrary;
 
     /// <summary>
-    /// Object roots include admitted classes, closed generic classes, CoreLib Object, strings and supported shared
-    /// array pools.
+    /// Object roots include admitted classes, closed generic classes, CoreLib Object, strings,
+    /// supported shared array pools and lists.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
         Is(type) || ClosedGeneric(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
-        InterfaceAssumptions.Opaque(type);
+        Lists.Reference(type) || InterfaceAssumptions.Opaque(type);
 
     /// <summary>
-    /// Class, string, pool and opaque receiver handles live in roots without addressable byte storage.
+    /// Class, string, pool, list and opaque receiver handles live in roots without addressable byte storage.
     /// </summary>
     internal static bool Rooted(TypeReference type) =>
         Candidate(type) || GenericCandidate(type) || IsString(type) || ArrayPools.Reference(type) ||
-        InterfaceAssumptions.Opaque(type);
+        Lists.Reference(type) || InterfaceAssumptions.Opaque(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:

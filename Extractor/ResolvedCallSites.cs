@@ -63,7 +63,8 @@ internal sealed class ResolvedCallSites
             Code.Call when TailCalls.IsCall(site) => direct.ContainsKey(site),
             Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site),
             Code.Callvirt => site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&
-                (site.Operand is MethodReference pool && ArrayPools.CallModel(pool, code) ||
+                (site.Operand is MethodReference pool &&
+                    (ArrayPools.CallModel(pool, code) || Lists.CallModel(pool, code)) ||
                     ObjectTypes.ReceiverCall(site) && (direct.ContainsKey(site) || virtualSlots.ContainsKey(site))),
             Code.Ldftn => direct.ContainsKey(site),
             Code.Calli => site.Operand is CallSite,

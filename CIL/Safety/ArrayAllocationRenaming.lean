@@ -22,6 +22,7 @@ theorem Memory.Renamed.arrayMemory {mapping : AllocationRenaming} {scopes : Nat 
     refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_,
       related.permissions, related.staticBindings, related.stackLimit, related.heapBudget,
       related.slots, related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
       related.frameLabels⟩
     intro other otherBound offset
     have same : mapping.image other = mapping.image identity ↔ other = identity :=
@@ -93,6 +94,7 @@ theorem Memory.Renamed.withHeapBudget {mapping : AllocationRenaming}
   ⟨related.sourceLimit, related.targetLimit, related.allocations, related.cells,
     related.permissions, related.staticBindings, related.stackLimit, rfl, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
     related.frameLabels⟩
 
 #print axioms Memory.Renamed.withHeapBudget

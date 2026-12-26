@@ -136,7 +136,7 @@ internal static class NativeOperands
     // A shared array pool is a call receiver instead, so it loads as an object.
     static bool UnnamedClassField(FieldReference field) =>
         OpaqueClassField(field) && FieldType(field) is GenericInstanceType or { MetadataType: MetadataType.Object } &&
-        !ArrayPools.Reference(FieldType(field));
+        !ArrayPools.Reference(FieldType(field)) && !Lists.Reference(FieldType(field));
 
     // An object reference whose class is outside the model; it only ever reaches a field, a test or a comparison.
     static bool OpaqueClassField(FieldReference field) =>

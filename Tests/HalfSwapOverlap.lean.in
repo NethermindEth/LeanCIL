@@ -118,6 +118,8 @@ private theorem confined (p : Placement) (data : Nat → BitVec 8) :
     with_unfolding_all rfl
   · intro offset _
     with_unfolding_all rfl
+  · intro _
+    with_unfolding_all rfl
 
 private theorem outputs (p : Placement) (data : Nat → BitVec 8) (i : Nat) (bound : i < 32) :
     ((expire (lowWritten p data) 2).cells 0 (dest p + i)).bits = data (24 + (i + 16) % 32) := by
