@@ -177,11 +177,14 @@ destination write, so both overlap directions and self-copy preserve the origina
 preservation for the retained snapshot. Short destinations throw `ArgumentException` or return
 false without a source read or destination write; empty copies require no byte access.
 
-`IndexOfAnyExcept` on a byte span steps by `step_memory_spanIndexOfAnyExcept_eq` (and
-`step_memory_spanIndexOfAnyExcept_home_eq` through a span home). Given the view's validation and
-`view.bytes memory = .ok bytes`, `step_memory_spanIndexOfAnyExcept_of_bytes` pushes
-`indexOfAnyExcept bytes value`, and `indexOfAnyExcept_toInt_neg_iff_of_bytes` turns a negative
-result, as `clt` and `bge` compare it, into every byte equalling the value.
+`IndexOfAnyExcept` on a span of `width`-byte integers steps by `step_memory_spanIndexOfAnyExcept_eq` (and `step_memory_spanIndexOfAnyExcept_home_eq` through a span home).
+An eight-byte element takes an int64 operand and steps by `step_memory_spanIndexOfAnyExcept_i64_eq` and `step_memory_spanIndexOfAnyExcept_i64_home_eq`.
+Given the view's validation, `searchElement width value = .ok element` and `view.bytes memory = .ok bytes`, `step_memory_spanIndexOfAnyExcept_of_bytes` pushes `indexOfAnyExcept (byteElements width view.length bytes) element`.
+`indexOfAnyExcept_toInt_neg_iff_of_bytes` turns a negative result, as `clt` and `bge` compare it, into every element equalling the value's bytes.
+On a byte span, `indexOfAnyExcept_toInt_neg_iff_of_byte` states the same of every byte.
+
+`Reverse` on a byte span steps by `step_memory_spanReverse_eq` (and `step_memory_spanReverse_home_eq` through a span home).
+Given the view's validation, its bytes `read memory target view.length 1 = .ok bytes` and the write of `bytes.reverse` over them, `step_memory_spanReverse_of_bytes` steps to the written memory.
 
 Aggregate and integer-vector spans use the same `SpanView`, indexed references, checked
 loads/stores, byte snapshots and copy rules. Supply the validated element width rather than assuming

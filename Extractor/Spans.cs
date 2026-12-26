@@ -71,10 +71,7 @@ internal static class Spans
     internal static bool SequenceEqual(MethodReference reference, string architecture)
     {
         if (!MemoryExtensionsMethod(reference, "SequenceEqual", MetadataType.Boolean, out var method) ||
-            method.Parameters.Count != 2 ||
-            method.GenericArguments[0].MetadataType is not (MetadataType.Char or MetadataType.SByte or
-                MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
-                MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64))
+            method.Parameters.Count != 2 || !BitwiseEquatable(method.GenericArguments[0]))
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
@@ -84,11 +81,11 @@ internal static class Spans
         return true;
     }
 
-    /// <summary>The single-value IndexOfAnyExcept overloads over a byte span or readonly span.</summary>
+    /// <summary>The single-value IndexOfAnyExcept overloads over a span or readonly span of integers.</summary>
     internal static bool Search(MethodReference reference, string architecture)
     {
         if (!MemoryExtensionsMethod(reference, "IndexOfAnyExcept", MetadataType.Int32, out var method) ||
-            method.GenericArguments[0].MetadataType != MetadataType.Byte)
+            !BitwiseEquatable(method.GenericArguments[0]))
             return false;
 
         var variable = method.ElementMethod.GenericParameters[0];
@@ -98,6 +95,26 @@ internal static class Spans
         RuntimeModels.ValidateSignature(reference, architecture);
         return true;
     }
+
+    /// <summary>The in-place <c>MemoryExtensions.Reverse</c> over a writable byte span.</summary>
+    internal static bool Reverse(MethodReference reference, string architecture)
+    {
+        if (!MemoryExtensionsMethod(reference, "Reverse", MetadataType.Void, out var method) ||
+            method.GenericArguments[0].MetadataType != MetadataType.Byte)
+            return false;
+
+        var variable = method.ElementMethod.GenericParameters[0];
+        if (method.Parameters is not [{ ParameterType: GenericInstanceType span }] ||
+            span.ElementType.FullName != "System.Span`1" || !RuntimeSpanOf(span, variable, readOnlyOnly: false))
+            return false;
+        RuntimeModels.ValidateSignature(reference, architecture);
+        return true;
+    }
+
+    /// <summary>The integer element types whose equality is the equality of their bytes.</summary>
+    static bool BitwiseEquatable(TypeReference element) => element.MetadataType is MetadataType.Char or
+        MetadataType.SByte or MetadataType.Byte or MetadataType.Int16 or MetadataType.UInt16 or MetadataType.Int32 or
+        MetadataType.UInt32 or MetadataType.Int64 or MetadataType.UInt64;
 
     static bool OwnerElement(TypeReference type) =>
         type is GenericParameter { Type: GenericParameterType.Type, Position: 0 };

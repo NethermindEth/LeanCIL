@@ -97,11 +97,11 @@ theorem Memory.Equivalent.spanEqualInstruction {m n : Memory} (same : m.Equivale
     | split
 #print axioms Memory.Equivalent.spanEqualInstruction
 
-/-- Equivalent memories return the same index from a byte span search. -/
+/-- Equivalent memories return the same index from a span search. -/
 theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same : m.Equivalent n)
-    (stack : List Value) :
-    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction stack m)
-      (spanIndexOfAnyExceptInstruction stack n) := by
+    (width : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction width stack m)
+      (spanIndexOfAnyExceptInstruction width stack n) := by
   unfold CIL.Safety.spanIndexOfAnyExceptInstruction SpanView.bytes
   simp only [same.spanValidate, same.read]
   repeat first
@@ -110,6 +110,23 @@ theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same :
     | (apply ResultEquivalent.bind_same; intro)
     | split
 #print axioms Memory.Equivalent.spanIndexOfAnyExceptInstruction
+
+/-- Reversing a byte span preserves equivalent memories. -/
+theorem Memory.Equivalent.spanReverseInstruction {m n : Memory} (same : m.Equivalent n)
+    (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanReverseInstruction stack m)
+      (spanReverseInstruction stack n) := by
+  unfold CIL.Safety.spanReverseInstruction
+  simp only [writeIndexed_eq, same.spanValidate, same.read]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+       intro left right related
+       exact .ok ⟨related, rfl⟩)
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanReverseInstruction
 
 /-- Repeated snapshot writes preserve byte values and masks on equivalent memories. -/
 theorem Memory.Equivalent.spanFillSnapshot {m n : Memory} (same : m.Equivalent n)
@@ -628,7 +645,8 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.spanCopyInstruction _ _ _
     · exact same.spanEqualInstruction _ _
     · exact same.spanFillInstruction _ _ _
-    · exact same.spanIndexOfAnyExceptInstruction _
+    · exact same.spanIndexOfAnyExceptInstruction _ _
+    · exact same.spanReverseInstruction _
     · exact same.arrayFillInstruction _ _ _
     · exact same.wideArithmeticInstruction _ _
     · exact same.wideArithmeticInstruction _ _
