@@ -1400,6 +1400,31 @@ theorem asRef_over_ldflda_of_output_in_snapshot_mode (memory : Memory) (output :
 
 #print axioms asRef_over_ldflda_of_output_in_snapshot_mode
 
+/-- A frameless store of both words through their field addresses. -/
+@[cil_code] private def storePairThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {},
+    .ldarg 2, .stind .i8,
+    .ldarg 0, .ldflda Tests.WordFields.low, .call unsafeAsRefUInt64 {},
+    .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- Writable access suffices for both field addresses, including the one at frame entry. -/
+theorem frameless_field_stores_through_asRef (caller : Memory) (output : Reference)
+    (low high : CIL.W64) (formed : caller.WellFormed)
+    (writable : access caller output 16 1 true = .ok ()) :
+    WP (Execution (fun fuel => invoke [storePairThroughAsRef] fuel 0
+      [.reference (.address output), .scalar (.i64 low), .scalar (.i64 high)] caller))
+      (fun result => Confined [(output, 16)] caller result.1 ∧ result.2 = [] ∧
+        read result.1 output 16 1 =
+          .ok (numberBytes low.toNat 8 ++ numberBytes high.toNat 8)) := by
+  have _ := formed
+  have _ := writable
+  cil_contract_steps []
+  cil_contract_returns
+#print axioms frameless_field_stores_through_asRef
+
 /-- Helper reference for a pure `uint64 -> uint64` helper. -/
 private def pureIncrementRef : CIL.Extraction.MethodRef :=
   let word := CIL.Extraction.TypeExpr.primitive .uint64

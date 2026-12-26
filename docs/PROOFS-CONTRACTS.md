@@ -804,6 +804,7 @@ buffers again:
 | After | Lemma |
 | --- | --- |
 | Any checked write | `ValidCall.after_write` |
+| Issuing an activation identity | `ValidCall.enterActivation` |
 | Frame entry | `after_enterFrame` |
 | Memory that keeps old allocations' access (`AccessBelow`, or `MemoryBelow.accessBelow`) | `after_below` |
 | A call whose footprint the inputs lie `Apart` from | `after_confined` |
@@ -813,6 +814,13 @@ buffers again:
 relations take. `after_write` preserves call validity, but not old input contents when the write
 overlaps them: read all needed input fields before an overlapping write, or prove the required
 contents separately.
+
+When a method enters without allocating homes, `cil_contract_steps` carries the caller's
+`ValidCall` to `memory.enterActivation`. Its argument facts remain available across calls
+with empty footprints. A registered `@[cil_input_below]` read can also cross nested activations
+back to caller memory when the walk proves its allocation is below the caller's watermark.
+For a field store through `Unsafe.AsRef`, well-formedness and writable access to the containing
+buffer suffice to establish formation of the field address.
 
 For a word store through a named output, `cil_contract_steps` first uses supplied checked
 operation facts. If none establishes the store, it derives a successful write from the current
