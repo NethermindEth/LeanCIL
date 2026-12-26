@@ -3207,6 +3207,26 @@ private partial def transportInputsUnderBinders
   | _ => return none
 
 open Lean Meta in
+/-- Lift input equalities through a whole expression, including dependent arguments that
+    must change together. Keep any earlier proof of equality to the original expression. -/
+private def rewriteLeavesByAbstraction (target : Expr)
+    (rewrites : Array (Expr × Expr × Expr)) (previous? : Option Expr := none) :
+    MetaM (Option (Expr × Expr)) := do
+  let mut acc := target
+  let mut eq? := previous?
+  for (leaf, newLeaf, leafEq) in rewrites do
+    let step? ← withLocalDeclD `input (← inferType leaf) fun input => do
+      let body := replaceLeafDAG acc leaf input
+      if body == acc then return none
+      let motive ← mkLambdaFVars #[input] body
+      unless ← isTypeCorrect motive do return none
+      return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
+    if let some (next, proof) := step? then
+      acc := next
+      eq? ← eq?.elim (pure (some proof)) fun prev => some <$> mkEqTrans prev proof
+  return eq?.map (acc, ·)
+
+open Lean Meta in
 /-- Rewrite a set of closed subexpressions in `root` simultaneously via DAG-memoized structural
     congruence (`congrArg` / `congrFun` / `congr` / `funext` / `forall` / `let`), touching only
     the spine from `root` to rewritten leaves and never running `.default` `isTypeCorrect` or
@@ -3271,6 +3291,13 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
     if useFilter && !hasTarget.contains e then return none
     if !e.hasLooseBVars then
       if let some cached := (← memoRef.get)[e]? then return cached
+    -- A condition and its Decidable instance share the same inputs. Simplifying either
+    -- separately can force evaluation of the decision procedure to reconcile their types.
+    if !e.hasLooseBVars && (e.isAppOfArity ``ite 3 ||
+        e.isAppOfArity ``Decidable.decide 2) then
+      if let some result ← withReducible (rewriteLeavesByAbstraction e acceptedRewrites) then
+        memoRef.modify (·.insert e (some result))
+        return some result
     let res ← match e with
       | .mdata md b =>
         if let some (b', eqB) ← go b useFilter then pure (some (.mdata md b', eqB)) else pure none
@@ -3453,8 +3480,8 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
       memoRef.modify (·.insert e res)
     return res
   let first ← go root true
-  let mut acc := (first.map (·.1)).getD root
-  let mut eq? := first.map (·.2)
+  let acc := (first.map (·.1)).getD root
+  let eq? := first.map (·.2)
   let hasRemaining : Bool := Id.run do
     let mut seen : Std.HashSet Expr := {}
     let mut stack := #[acc]
@@ -3471,17 +3498,7 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
       | _ => pure ()
     return false
   unless hasRemaining do return first
-  for (leaf, newLeaf, leafEq) in acceptedRewrites do
-    let step? ← withLocalDeclD `x (← inferType leaf) fun x => do
-      let body := replaceLeafDAG acc leaf x
-      if body == acc then return none
-      let motive ← mkLambdaFVars #[x] body
-      unless ← isTypeCorrect motive do return none
-      return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
-    if let some (next, proof) := step? then
-      acc := next
-      eq? ← eq?.elim (pure (some proof)) fun prev => some <$> mkEqTrans prev proof
-  return eq?.map (acc, ·)
+  rewriteLeavesByAbstraction acc acceptedRewrites eq?
 
 open Lean Meta in
 /-- DAG-memoized core for transporting `@[cil_input_below]` terms (such as `ArgumentView.bytes`,
