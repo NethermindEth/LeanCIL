@@ -501,7 +501,8 @@ theorem storeHolder_memory_below {m result : Memory} {home : Reference} {size : 
   obtain ⟨_, second, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
   apply (write_preserves_memory_below _ _ _ _ _ _ above front).trans
-  apply (write_preserves_memory_below _ _ _ _ _ _ above back).trans
+  let suffix := { home with offset := home.offset + (field.offset + spanFieldSize) }
+  apply (write_preserves_memory_below _ _ suffix _ _ _ above back).trans
   refine ⟨fun _ _ => rfl, ?_, ?_, ?_, fun _ _ => rfl⟩
   · intro id old offset
     have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)

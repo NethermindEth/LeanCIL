@@ -326,8 +326,11 @@ theorem Memory.Renamed.storeHolder (related : Memory.Renamed mapping scopes sour
       (CIL.Safety.storeHolder source home size field bytes view)
       (CIL.Safety.storeHolder target (mapping.reference home) size field bytes
         (mapping.spanView view)) := by
-  simp only [CIL.Safety.storeHolder, AllocationRenaming.spanView]
-  split
+  by_cases mismatch : (bytes.1.length != field.offset ||
+      field.offset + spanFieldSize + bytes.2.length != size ||
+      view.width != field.width || view.writable != field.writable) = true <;>
+    simp only [CIL.Safety.storeHolder, AllocationRenaming.spanView, mismatch, ite_true,
+      Bool.false_eq_true, ite_false]
   · exact .error _
   · apply (related.checkedWrite home bound bytes.1 1 (.address home) field.offset).bind
     intro _ _ first
