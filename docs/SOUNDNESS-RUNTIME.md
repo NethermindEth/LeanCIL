@@ -150,10 +150,11 @@ bounds and exceptions are those of `ReadOnlySpan<byte>(array, start, length)`. E
 form a memory only from an array, `Empty` or `default`. A memory entry argument is supplied as a
 view, which assumes the caller's memory is array-backed or default: the `Span` of a memory over a
 `MemoryManager<T>` runs arbitrary code, and no proof covers such a caller. String-backed memories
-are char-typed and are rejected, as are fields of memory type. A memory and a byte span of the
-same access are the same view in Lean, which therefore cannot tell them apart, while the CLR lays
-them out differently. The extractor refuses a body whose stack flow stores, passes or returns a
-memory where a span is expected, or a span where a memory is, so this separation is trusted to it.
+are char-typed and are rejected, as are fields of memory type. Execution uses the same byte view
+for a memory and its span. Lean's `ScalarFlowValid` distinguishes a memory and its address from
+a span and its address, including write access. It checks each live store, call, return and
+stack join against those kinds. `ObjectOperandsValid` checks the exact type of a home that a
+copy, reset or in-place constructor uses. The `Span` getter changes the stack kind explicitly.
 
 The bulk entries bind `Clear` and `Fill` on writable spans and both copy members on writable
 and readonly spans. The receiver is the view on the evaluation stack. The checked memory

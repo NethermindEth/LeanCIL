@@ -80,6 +80,9 @@ internal static class NativeOperands
                 ? new StackType(array.Kind, new LocalKind.Array(array)) : array.Kind;
         var reference = type is ByReferenceType;
         var value = reference ? ((ByReferenceType)type).ElementType : type;
+        if (Spans.IsMemory(value))
+            return new(reference ? Kind.Reference : Kind.Other,
+                new LocalKind.ByteMemory(Spans.Writable(value), reference));
         if (Spans.Is(value) && value is GenericInstanceType span &&
             EnumTypes.IsEnum(span.GenericArguments[0]))
         {

@@ -4,9 +4,8 @@ using Mono.Cecil.Cil;
 namespace Nethermind.LeanCIL;
 
 /// <summary>
-/// Rejects a body that passes a value between memory and span storage. Lean stores a <c>Memory&lt;byte&gt;</c> or
-/// <c>ReadOnlyMemory&lt;byte&gt;</c> as the byte view its <c>Span</c> gives, so it cannot tell one from a byte span
-/// of the same access, while the CLR lays the two out differently.
+/// Rejects an exchange between memory and span storage before emitting the scalar flow certificate.
+/// Lean independently checks each live transfer against the type of the receiving slot.
 /// </summary>
 internal static class MemoryFlow
 {
