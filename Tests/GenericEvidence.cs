@@ -353,7 +353,8 @@ foreach (var (name, links) in new[] { ("dropped-link", "[]"), ("link-at-wrong-pc
 RejectCall(0, "link-at-non-call", "method1_calls_validated", source => ChangeDefinition(source, "method1Links",
     line => Replaced(line, ":= []", ":= [(0, method0Link1)]")));
 Reject(0, "wrong-environment", source => ChangeDefinition(source, "environment", line =>
-    line.Replace("layouts := computedLayouts", "layouts := #[⟨⟨4, []⟩, 4⟩]")), "method0_environment_validated",
+    line.Replace("layouts := computedLayouts", "layouts := #[⟨⟨4, []⟩, 4, []⟩]")),
+    "method0_environment_validated",
     rflRefused);
 
 foreach (var (selector, index) in samples.Select((selector, index) => (selector, index)))

@@ -83,6 +83,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports and conditional caller verification |
+| `monitor` | unchanged rundown methods, exact external-effect admission, ownership and cleanup proofs |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |

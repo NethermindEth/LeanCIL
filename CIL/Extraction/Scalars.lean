@@ -371,6 +371,13 @@ private def classOwned (instruction : RawInstruction) : Bool :=
   | .field owner _ _ _ false => owner matches .object .. || owner.objectApplication
   | _ => false
 
+/-- An exact runtime root-object type carries object identity, not an unnamed generic class. -/
+private def rootObjectType : TypeExpr → Bool
+  | .object scope name =>
+    (scope == runtimeScope || scope == coreLibraryScope) &&
+      name == ClassName.ofText "System.Object"
+  | _ => false
+
 /-- The kinds a class instance field holding references stores: an opaque reference or null in
     a generic class instance other than a shared array pool, also an object in `System.Object`,
     an object or null otherwise. -/
@@ -729,7 +736,7 @@ private def pushedKind (raw : RawMethod)
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type && (arrayPoolElement type).isNone then
+          opaqueFieldType type && !rootObjectType type && (arrayPoolElement type).isNone then
         return .opaque
       return scalarType type
     -- `ldind.i`, `ldind.i8`, then `ldind.i1` through `ldind.u4` and `sizeof`.

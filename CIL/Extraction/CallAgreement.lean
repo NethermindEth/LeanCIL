@@ -39,7 +39,37 @@ def ModelCatalog.linkedRequirement (catalog : ModelCatalog) (environment : CallL
     else .linked
   | _, _ => .linked
 
-/-- Decode the raw claim using the layouts and profile. -/
+/-- Registered runtime calls retain their checked operand and profile rules. -/
+def ModelCatalog.runtimeRequirement (catalog : ModelCatalog) (environment : CallLayouts)
+    (profile : FeatureProfile) (raw : RawInstruction) : CallRequirement :=
+  let missing := CallRequirement.hole raw.opcode
+  match raw.operand, callOpcode? raw.opcode with
+  | .call site, some opcode =>
+    let overload := (catalog.table.entry? opcode site.method).bind (·.select? site.method)
+    if overload.any (fun selected => selected.operand.bindsSite site &&
+        (selected.resolve environment site.method).any (·.available profile)) then
+      match opcode with
+      | .call => .instruction (.call site.method {})
+      | .callvirt => .instruction (.callvirt site.method)
+      | .newobj => .instruction (.newobj site.method)
+    else missing
+  | _, _ => missing
+
+/-- An explicit static effect preserves the complete closed declaration and raw call operand. -/
+def ModelCatalog.externalSite (catalog : ModelCatalog) (environment : CallLayouts)
+    (raw : RawInstruction) : Bool :=
+  match raw.operand with
+  | .call site =>
+    raw.opcode == 40 && environment.externalCalls.contains site.method &&
+      (catalog.table.entry? .call site.method).isNone &&
+      !site.method.hasThis && site.method.genericArity == 0 &&
+      site.method.methodArguments.isEmpty && site.declared == site.method.signature 0 &&
+      (site.target matches .external _) &&
+      site.parameterCount == site.method.parameters.length && site.ownerArgumentCount == 0 &&
+      site.typeArguments.isEmpty && site.returnsValue == (site.method.returnType != .void)
+  | _ => false
+
+/-- Decode the raw claim using the layouts, profile and explicitly declared external effects. -/
 def ModelCatalog.callRequirement (catalog : ModelCatalog) (environment : CallLayouts)
     (profile : FeatureProfile) (link : Option Link) (raw : RawInstruction) : CallRequirement :=
   let missing := CallRequirement.hole raw.opcode
@@ -48,17 +78,11 @@ def ModelCatalog.callRequirement (catalog : ModelCatalog) (environment : CallLay
   | .link => catalog.linkedRequirement environment profile raw
   | .refused => missing
   | .model =>
-    match raw.operand, callOpcode? raw.opcode with
-    | .call site, some opcode =>
-      let overload := (catalog.table.entry? opcode site.method).bind (·.select? site.method)
-      if overload.any (fun selected => selected.operand.bindsSite site &&
-          (selected.resolve environment site.method).any (·.available profile)) then
-        match opcode with
-        | .call => .instruction (.call site.method {})
-        | .callvirt => .instruction (.callvirt site.method)
-        | .newobj => .instruction (.newobj site.method)
-      else missing
-    | _, _ => missing
+    if catalog.externalSite environment raw then
+      match raw.operand with
+      | .call site => .instruction (.call site.method {})
+      | _ => missing
+    else catalog.runtimeRequirement environment profile raw
 
 /-- The raw decoder supplies an instruction only where a link claims the site. -/
 def CallRequirement.decode (otherwise : Unit → Instruction) : CallRequirement → Instruction
@@ -425,6 +449,21 @@ private theorem linkedRequirement_ne_pop (catalog : ModelCatalog) (environment :
   repeat' first | cases eq | split at eq
 
 /-- `callRequirement` never emits `.pop`. -/
+private theorem runtimeRequirement_ne_pop (catalog : ModelCatalog) (environment : CallLayouts)
+    (profile : FeatureProfile) (raw : RawInstruction) :
+    catalog.runtimeRequirement environment profile raw ≠ .instruction .pop := by
+  intro eq
+  cases operand : raw.operand with
+  | call site =>
+    cases selected : callOpcode? raw.opcode with
+    | none => simp [ModelCatalog.runtimeRequirement, operand, selected] at eq
+    | some operation =>
+      simp only [ModelCatalog.runtimeRequirement, operand, selected] at eq
+      clear selected
+      split at eq <;> cases operation <;> cases eq
+  | _ => simp [ModelCatalog.runtimeRequirement, operand] at eq
+
+/-- Neither a registered call nor an explicit external effect erases a call as a pop. -/
 private theorem callRequirement_ne_pop (catalog : ModelCatalog) (environment : CallLayouts)
     (profile : FeatureProfile) (link : Option Link) (raw : RawInstruction) :
     catalog.callRequirement environment profile link raw ≠ .instruction .pop := by
@@ -434,7 +473,9 @@ private theorem callRequirement_ne_pop (catalog : ModelCatalog) (environment : C
   split at eq
   · exact linkedRequirement_ne_pop catalog environment profile raw eq
   · cases eq
-  · repeat' first | cases eq | split at eq
+  · split at eq
+    · cases operand : raw.operand <;> simp only [operand] at eq <;> cases eq
+    · exact runtimeRequirement_ne_pop catalog environment profile raw eq
 
 /-- `methodInstruction` never replaces a call-family opcode with `.pop`. -/
 theorem methodInstruction_callEmitsNoPop (profile : FeatureProfile) (environment : CallLayouts)

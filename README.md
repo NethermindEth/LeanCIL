@@ -10,6 +10,11 @@ You can prove results for every input satisfying a contract, show that a loop te
 check memory access conditions, or establish a counterexample to an incorrect implementation.
 Proofs can compose previously proved method contracts without unfolding helper bodies.
 
+Explicit [external effects](docs/EXTERNAL-EFFECTS.md) preserve selected runtime calls and
+compose proofs with a consumer-supplied Lean interpretation. The
+[rundown example](Examples/Monitor/RundownGate.cs) retains its unchanged C# object locks;
+its Monitor guarantees are conditional on that interpretation, not verified CLR behavior.
+
 The [buffer-fill example](Examples/Proofs/FillWords.lean) proves an arbitrary-length fill,
 including termination, the resulting contents and preservation outside the writable region.
 The [span-content loop](Examples/Proofs/SpanAllZero.lean) proves whether every element is zero

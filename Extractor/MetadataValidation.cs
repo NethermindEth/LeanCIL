@@ -474,6 +474,7 @@ internal static class MetadataValidation
     internal static void Type(TypeReference type, ModuleDefinition module, bool returns = false, string architecture = "scalar",
         bool strings = false)
     {
+        if (ExternalEffects.Active?.Opaque(type) == true) return;
         if (ManagedPointers.Signature(type) is { } managed)
         {
             ManagedPointers.Validate(managed, module, architecture);

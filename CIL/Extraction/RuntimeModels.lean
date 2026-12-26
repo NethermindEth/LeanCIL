@@ -127,13 +127,15 @@ def siteClaim (environment : LayoutEnvironment) (link : Option Link) (raw : RawI
   match raw.operand with
   | .call site =>
     if link.isSome then .link
-    else if (callOpcode? raw.opcode).any (fun op => claims environment op site.method) then .model
+    else if (callOpcode? raw.opcode).any (fun op => claims environment op site.method) ||
+        raw.opcode == 40 && environment.externalCalls.contains site.method then .model
     else .refused
   | _ => .refused
 
-/-- A modelled opcode and method use the body's runtime environment and require no link. -/
+/-- Runtime models and explicitly assumed static effects require no managed link. -/
 def callModelled (body : Method) (site : CallOpcode × MethodRef) : Bool :=
-  (runtimeModel body.environment site.1 site.2).isSome
+  (runtimeModel body.environment site.1 site.2).isSome ||
+    site.1 == .call && body.environment.externalCalls.contains site.2
 
 open Lean Meta Elab Tactic in
 /-- Each literal table entry occurs at its recorded index in the registered list. -/

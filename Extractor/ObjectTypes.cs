@@ -111,6 +111,7 @@ internal static class ObjectTypes
     /// Object roots include admitted classes, CoreLib Object, strings and supported shared array pools.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
+        ExternalEffects.Active?.Opaque(type) == true ||
         Is(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type);
 
     /// <summary>

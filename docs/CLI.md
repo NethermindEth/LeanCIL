@@ -82,6 +82,11 @@ without `--assembly`.
 
 ## Extract
 
+For explicitly assumed static effects such as Monitor calls, see
+[external effects](EXTERNAL-EFFECTS.md). `--external-effects manifest.json` preserves
+the original compiled instructions and requires a separate effect interpretation in Lean;
+it does not add ordinary runtime semantics or prove the external implementation.
+
 ```text
 leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory
     [profile|@profile.json] [--assembly name-or-identity] [--type-argument Type]...

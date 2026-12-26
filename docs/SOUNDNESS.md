@@ -61,6 +61,12 @@ Extraction reads compiled CIL; it does not prove that the source compiler preser
 specification. JIT correctness, hardware correctness, concurrent interference, GC internals and
 arbitrary runtime versions remain outside the guarantee.
 
+Explicit [external effects](EXTERNAL-EFFECTS.md) are separately interpreted assumptions.
+The opt-in runner preserves checked instructions and exception handling but does not establish
+that the selected runtime implements a consumer's effect relation. A blocked call is pending,
+not a normal return or a termination proof. The Monitor example proves abstract ownership
+consistency and concrete operation controls, not CLR locking or general client refinement.
+
 ## Detailed evidence
 
 The [runtime-call catalog and compiler corpus](COMPILER-COVERAGE.md) make changes to the

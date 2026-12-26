@@ -292,9 +292,11 @@ theorem retainedModelNamesMember (models : ModelCatalog) (environment : LayoutEn
     (accepted : models.siteAgrees environment profile raw (.call target prefixes) = true) :
     target = member.method := by
   simp only [ModelCatalog.siteAgrees, ModelCatalog.agreesAt,
-    ModelCatalog.callRequirement, callLayouts_environment, model, operand, called,
+    ModelCatalog.callRequirement, ModelCatalog.runtimeRequirement,
+    callLayouts_environment, model, operand, called,
     methodTokenCall, callOpcode?, Bool.true_or, beq_self_eq_true, ite_true] at accepted
-  split at accepted <;> simp_all [CallRequirement.accepts]
+  repeat' split at accepted
+  all_goals simp_all [CallRequirement.accepts]
 
 #print axioms retainedModelNamesMember
 
@@ -1141,15 +1143,18 @@ theorem foldOwnsSite_roles (role : Option FoldRole) : foldOwnsSite role = ownsWh
 
 #print axioms foldOwnsSite_roles
 
-/-- An unlinked method-token site that the table does not claim is refused. -/
+/-- An unlinked site with neither a runtime model nor an explicit external declaration
+    is refused. -/
 theorem unclaimedSiteRefused (environment : LayoutEnvironment) (raw : RawInstruction)
     (site : CallSite) (token : methodTokenCall raw.opcode = true)
     (operand : raw.operand = .call site)
     (claims : LayoutEnvironment → CallOpcode → MethodRef → Bool)
     (unclaimed : (callOpcode? raw.opcode).any
-      (fun op => claims environment op site.method) = false) :
+      (fun op => claims environment op site.method) = false)
+    (undeclared : (raw.opcode == 40 && environment.externalCalls.contains site.method) = false) :
     siteClaim environment none raw claims = .refused := by
-  simp [siteClaim, token, operand, unclaimed]
+  simp only [siteClaim, token, operand, unclaimed, undeclared]
+  rfl
 
 #print axioms unclaimedSiteRefused
 

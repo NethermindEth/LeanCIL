@@ -76,6 +76,9 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
 
     internal string Type(TypeReference type) => Type(type, false);
 
+    /// <summary>The exact closed call reference admitted by an external-effects manifest.</summary>
+    internal string ExternalMethod(MethodReference reference) => MethodOperand(reference).Method.ToLean();
+
     /// <summary>The type expression naming a class instance type, as field operations carry it.</summary>
     internal static string ObjectType(TypeReference type) => $".object {Scope(type)} {ClassName(type)}";
 

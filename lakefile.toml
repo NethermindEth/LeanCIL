@@ -30,3 +30,8 @@ root = "CIL.OleanAudit"
 # standalone test library (`Tests.lean`), and individual modules build via `lake build Tests.<Name>`.
 [[lean_lib]]
 name = "Tests"
+
+# The external Monitor contract is an optional consumer example, not a runtime model.
+[[lean_lib]]
+name = "MonitorExamples"
+roots = ["Examples.Monitor.MonitorModel"]

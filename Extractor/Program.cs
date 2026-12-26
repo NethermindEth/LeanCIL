@@ -13,10 +13,12 @@ internal static partial class Program
         "Usage: leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--reference Lib.dll]... [--import Lib.leancil.contracts]... " +
+        "[--external-effects manifest.json] " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
+        "[--external-effects manifest.json] " +
         "[--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--import Lib.leancil.contracts]... " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
@@ -203,13 +205,22 @@ internal static partial class Program
             string? expectedAssembly = null;
             string? assemblyOverride = null;
             ImportOptions importOptions = new();
+            string? externalEffectsPath = null;
             List<string> entryTypeArguments = [];
             List<string> referencePaths = [];
             var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
             var jsonResult = false;
             for (var index = 1; index < args.Length; index++)
             {
-                if (ImportOptions.Names(args[index]))
+                if (args[index] == "--external-effects")
+                {
+                    if (externalEffectsPath != null || ++index == args.Length ||
+                        string.IsNullOrWhiteSpace(args[index]) ||
+                        args[index].StartsWith("--", StringComparison.Ordinal))
+                        throw new ArgumentException("--external-effects requires one explicit manifest.");
+                    externalEffectsPath = Path.GetFullPath(args[index]);
+                }
+                else if (ImportOptions.Names(args[index]))
                 {
                     string option = args[index];
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
@@ -281,6 +292,22 @@ internal static partial class Program
             }
             if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 3)
                 throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
+            if (recorded is { } previousEffects &&
+                previousEffects.TryGetProperty("externalEffects", out JsonElement savedEffects) &&
+                savedEffects.ValueKind != JsonValueKind.Null)
+            {
+                string saved = Path.GetFullPath(savedEffects.GetProperty("path").GetString()!, output);
+                if (externalEffectsPath != null && externalEffectsPath != saved)
+                    throw new InvalidDataException("External-effects selection differs from recorded extraction.");
+                externalEffectsPath = saved;
+            }
+            else if (recorded is not null && externalEffectsPath != null)
+                throw new InvalidDataException("Cannot add external effects to an existing extraction.");
+            using ExternalEffects? externalEffects = externalEffectsPath == null ? null : new(externalEffectsPath);
+            if (recorded is { } recordedEffects && externalEffects != null &&
+                recordedEffects.GetProperty("externalEffects").GetProperty("sha256").GetString() !=
+                    externalEffects.Sha256)
+                throw new InvalidDataException("External-effects manifest changed since extraction.");
             var assemblyPath = recordedCheck
                 ? assemblyOverride ?? Path.GetFullPath(recorded!.Value.GetProperty("assemblyPath").GetString()!, output)
                 : positional[0];
@@ -428,6 +455,12 @@ internal static partial class Program
             string manifest = JsonSerializer.Serialize(new
             {
                 schema = 3,
+                externalEffects = externalEffects == null ? null : new {
+                    path = Path.GetRelativePath(output, externalEffects.Path),
+                    sha256 = externalEffects.Sha256,
+                    boundary = "External calls have no ordinary interpreter semantics; " +
+                        "proofs require explicit effect contracts."
+                },
                 imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
                 {
                     ImplementationPath = Path.GetRelativePath(output, binding.ImplementationPath).Replace('\\', '/'),

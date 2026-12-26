@@ -42,6 +42,7 @@ import Tests.ExtractionGenerics
 import Tests.ExtractionHomeIndexes
 import Tests.ExtractionLayout
 import Tests.ExtractionParameters
+import Tests.ExternalEffects
 import Tests.FeatureEvidence
 import Tests.FeatureExecution
 import Tests.FeatureGetter

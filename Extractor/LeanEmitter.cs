@@ -265,7 +265,10 @@ internal static class LeanEmitter
         layoutEvidence.EmitLayouts(lean, inputs);
         // One shared constant, so each method and its evidence name the tables instead of repeating them.
         const string tables = "{ rawLayouts := rawLayouts, layouts := computedLayouts }";
-        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := {tables}";
+        var external = ExternalEffects.Active?.Reached ?? [];
+        var externalCalls = external.Count == 0 ? "" : ", externalCalls := externalCalls";
+        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := " +
+            tables[..^2] + externalCalls + " }";
         lean.AppendLine($"@[cil_code] {environment}");
         inputs?.AppendLine(environment);
         // The shape facts are written here once every method has been translated, so admission reports its own
@@ -278,6 +281,14 @@ internal static class LeanEmitter
             constructor is not null ? new HashSet<Instruction> { constructor } : package?.Of(method);
         GenericEvidence genericEvidence = new(pinned, layoutEvidence, importResolution,
             managed || package is not null ? "sourceAssemblies" : "assemblies", packagePins: package is not null);
+        if (external.Count != 0)
+        {
+            var definition = "def externalCalls : List Extraction.MethodRef := [" +
+                string.Join(", ", external.Select(genericEvidence.ExternalMethod)) + "]\n";
+            int atEnvironment = lean.ToString().IndexOf("@[cil_code] " + environment, StringComparison.Ordinal);
+            lean.Insert(atEnvironment, definition);
+            inputs?.Insert(0, definition);
+        }
         var importNames = importBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
         genericEvidence.ExternalIdentities.Emit(lean, inputs);
@@ -424,7 +435,10 @@ internal static class LeanEmitter
             // in time linear in the body, so a stepping proof reads a link without evaluating the table lookup.
             lean.AppendLine($"cil_instruction_equations method{n}");
             // A modelled call's step reads its model from the fact the command states for its pc.
-            if (reachable.Any(callSites.IsModel)) lean.AppendLine($"cil_runtime_models method{n}");
+            if (reachable.Any(site => callSites.IsModel(site) &&
+                (site.Operand is not MethodReference reference ||
+                    ExternalEffects.Active?.Admits(reference) != true)))
+                lean.AppendLine($"cil_runtime_models method{n}");
             lean.AppendLine($"cil_resolution_facts method{n}");
         }
         // The platform definitions sit after the shape facts' position, so they go in first.
@@ -529,7 +543,7 @@ internal static class LeanEmitter
                     : $"Extraction.OpaqueLocalsValid.of_closed_none method{n}_decoder_eq ({Decide})";
             lean.AppendLine($"theorem method{n}_opaque_validated : Extraction.OpaqueLocalsValid method{n}Closed method{n} := {opaqueProof}");
             lean.AppendLine($"theorem method{n}_environment_validated : " +
-                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := rfl");
+                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := ⟨by rfl, by rfl⟩");
             lean.AppendLine($"theorem method{n}_declared_validated : " +
                 $"Extraction.DeclaredValid method{n}Closed method{n} := rfl");
             lean.AppendLine($"theorem method{n}_evidence_validated : Extraction.MethodEvidenceValid rawLayouts " +

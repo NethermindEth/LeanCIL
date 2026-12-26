@@ -169,19 +169,19 @@ private def unknown (count : Nat) : Option FeatureState := some ⟨List.replicat
 private def fieldRef (index : Nat) (type : TypeExpr) (name : MetadataName) : FieldRef :=
   { owner := fixture, index := index, type := type, name := name }
 
-/-- `this.F = other.F` for the field `F` at `index` holding `type`, with an opaque reference
-    between the load and the store. -/
-private def copies (index : Nat) (type : TypeExpr) (name : MetadataName) : Bool :=
+/-- `this.F = other.F` for the field `F`, retaining its object or opaque reference kind. -/
+private def copies (index : Nat) (type : TypeExpr) (name : MetadataName)
+    (kind : ScalarKind := .opaque) : Bool :=
   let operand := field index type name
   let raw := method [i 2, i 3, i 123 operand, i 125 operand, i 42]
   let reference := fieldRef index type name
   decide (ScalarFlowValid raw [unknown 0, unknown 1, unknown 2, unknown 2, unknown 0]
-    [some [], some [.object], some [.object, .object], some [.opaque, .object], some []]
+    [some [], some [.object], some [.object, .object], some [kind, .object], some []]
     [.ldarg 0, .ldarg 1, .ldfld reference, .stfld reference, .ret])
 
-/-- A record copy of each such field loads an opaque reference and stores it. -/
+/-- Root-object fields retain object identity; unnamed generic fields retain opaque references. -/
 theorem opaque_fields_copied :
-    copies 0 systemObject name!"O" = true ∧
+    copies 0 systemObject name!"O" .object = true ∧
     copies 1 (classOf listName [int32]) name!"L" = true ∧
     copies 2 (classOf "System.Collections.Generic.IList`1" [int32]) name!"I" = true ∧
     copies 3 (classOf "System.Func`1" [int32]) name!"F" = true := by decide +kernel

@@ -185,7 +185,7 @@ instance (closed : RawMethod) (method : Method) : Decidable (DeclaredValid close
     shares it. -/
 def MethodEnvironmentValid (rawLayouts : List RawLayout) (layouts : Array ComputedLayout)
     (method : Method) : Prop :=
-  method.environment = { rawLayouts := rawLayouts, layouts := layouts }
+  method.environment.rawLayouts = rawLayouts ∧ method.environment.layouts = layouts
 
 /-- Valid signature and environment metadata determine return narrowing independently of code. -/
 theorem returnNarrow_of_shape {rawLayouts : List RawLayout}
@@ -195,10 +195,9 @@ theorem returnNarrow_of_shape {rawLayouts : List RawLayout}
     method.returnNarrow = declaredNarrow rawLayouts closed.returnType := by
   have returns := shape.2.1
   change method.declared = _ at declared
-  change method.environment = _ at environment
   by_cases void : closed.returnType = .void
   · simp [Method.returnNarrow, returns, void, declaredNarrow, typeStorage, typeStorageAt]
-  · simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment]
+  · simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment.1]
 
 #print axioms returnNarrow_of_shape
 
@@ -382,13 +381,12 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
     intro same
     exact unhomed (same ▸ member)
   change method.declared = _ at declared
-  change method.environment = _ at environment
   have closedEq := specialized.2
   rw [closedArguments_eq_list] at closedEq
   simp only [closedArgumentsWith, Option.bind_eq_some_iff, bind, pure, Option.some.injEq]
     at closedEq
   obtain ⟨parameters, mapped, _, _, _, _, rfl⟩ := closedEq
-  simp only [Method.argumentAccess, absent, declared, environment, DeclaredSignature.ofRaw]
+  simp only [Method.argumentAccess, absent, declared, environment.1, DeclaredSignature.ofRaw]
   congr 1
   have entry := getElem?_of_mapM mapped
   by_cases receiver : closed.hasThis
@@ -418,11 +416,11 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
 
 #print axioms argumentAccess_of_evidence
 
--- Generated proofs use `rfl`, which unfolds the two shared constants; deciding this instance
+-- Generated proofs use two `rfl` fields, which unfold the shared constants; deciding this instance
 -- compares the layout tables element by element, once per method.
 instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout) (method : Method) :
     Decidable (MethodEnvironmentValid rawLayouts layouts method) :=
-  inferInstanceAs (Decidable (_ = _))
+  inferInstanceAs (Decidable (_ ∧ _))
 
 /-- One emitted method against its evidence record: every per-method validator, in the
     order generated modules supply their proofs. `pins` are the assemblies the extraction pins,

@@ -257,9 +257,9 @@ instance : ToExpr LayoutEnvironment where
     let layoutType := mkConst ``Extraction.RawLayout
     let rawLayouts := toExpr environment.rawLayouts
     let indexed := mkApp2 (mkConst ``List.toArray [.zero]) layoutType rawLayouts
-    mkApp4 (mkConst ``LayoutEnvironment.mk) rawLayouts (toExpr environment.layouts) indexed
+    mkApp5 (mkConst ``LayoutEnvironment.mk) rawLayouts (toExpr environment.layouts) indexed
       (mkApp2 (mkConst ``Eq.refl [.succ .zero]) (mkApp (mkConst ``Array [.zero]) layoutType)
-        indexed)
+        indexed) (toExpr environment.externalCalls)
   toTypeExpr := mkConst ``LayoutEnvironment
 
 deriving instance ToExpr for Extraction.BodyEvidence
