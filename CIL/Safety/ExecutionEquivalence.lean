@@ -797,13 +797,54 @@ theorem Memory.Equivalent.endFinallyStep {m n : Memory} (same : m.Equivalent n)
 
 #print axioms Memory.Equivalent.endFinallyStep
 
+/-- Equivalent memories start the same constructor or give equivalent runtime model results. -/
+theorem Memory.Equivalent.newobjStep {m n : Memory} (same : m.Equivalent n)
+    (link : Option CIL.Link) (method : CIL.Extraction.MethodRef)
+    (body : CIL.Method) (pc : Nat) (frame : Frame) (stack : List Value) :
+    ResultEquivalent FrameActionEquivalent (newobjStep link method body pc frame stack m)
+      (newobjStep link method body pc frame stack n) := by
+  unfold CIL.Safety.newobjStep constructAggregate constructHolder constructObject
+  dsimp only
+  split <;> try simp only [same.callArguments]
+  all_goals repeat' first
+    | exact same.modelStep _ _ _ _ _
+    | exact .error _
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind (same.allocateObject _ _)
+       intro left right related
+       obtain ⟨object, memory⟩ := left
+       obtain ⟨otherObject, otherMemory⟩ := right
+       obtain ⟨rfl, equivalent⟩ := related
+       apply ResultEquivalent.bind (equivalent.allocateStructFields _ _)
+       intro left right related
+       exact .ok (.call related _ _ _))
+    | split
+  all_goals
+    apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
+    intro left right related
+    obtain ⟨reference, memory⟩ := left
+    obtain ⟨otherReference, otherMemory⟩ := right
+    obtain ⟨rfl, equivalent⟩ := related
+    first
+      | exact .ok (.construct (equivalent.initStructHome _ _ _ _) _ _ _ _ _ _)
+      | (apply ResultEquivalent.bind (equivalent.storeValue _ _)
+         intro left right related
+         exact .ok (.construct related _ _ _ _ _ _))
+      | (apply ResultEquivalent.bind (equivalent.storeLocal _ _)
+         intro left right related
+         obtain ⟨slot, memory⟩ := left
+         obtain ⟨otherSlot, otherMemory⟩ := right
+         obtain ⟨rfl, stored⟩ := related
+         exact .ok (.construct stored _ _ _ _ _ _))
+#print axioms Memory.Equivalent.newobjStep
+
+/-- One instruction on equivalent memories produces equivalent frame actions or the same fault. -/
 theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Value)
     (frame : Frame) (stack : List Value) :
     ResultEquivalent FrameActionEquivalent (step body op pc args frame stack m)
       (step body op pc args frame stack n) := by
   unfold CIL.Safety.step observedCall referenceCompareCall referenceSubtractCall
-    newobjStep constructAggregate constructHolder constructObject
   dsimp only
   split <;> try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
@@ -812,6 +853,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
     same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
   all_goals repeat' first
     | exact same.calliStep _ _ _ _ _
+    | with_reducible exact same.newobjStep _ _ _ _ _ _
     | with_reducible exact same.leaveStep _ _ _ _
     | with_reducible exact same.endFinallyStep _ _ _
     | unfold returnFrom
@@ -825,14 +867,6 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨otherArray, otherMemory⟩ := right
        obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
-    | (apply ResultEquivalent.bind (same.allocateObject _ _)
-       intro left right related
-       obtain ⟨object, memory⟩ := left
-       obtain ⟨otherObject, otherMemory⟩ := right
-       obtain ⟨rfl, equivalent⟩ := related
-       apply ResultEquivalent.bind (equivalent.allocateStructFields _ _)
-       intro left right related
-       exact .ok (.call related _ _ _))
     | (apply ResultEquivalent.bind (same.allocateStack _ _ _)
        intro left right related
        obtain ⟨reference, owner, allocated⟩ := left
@@ -940,23 +974,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨equivalent, rfl⟩ := related
        exact .ok (.next equivalent _ _ _))
     | split
-  all_goals
-    apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
-    intro left right related
-    obtain ⟨reference, memory⟩ := left
-    obtain ⟨otherReference, otherMemory⟩ := right
-    obtain ⟨rfl, equivalent⟩ := related
-    first
-      | exact .ok (.construct (equivalent.initStructHome _ _ _ _) _ _ _ _ _ _)
-      | (apply ResultEquivalent.bind (equivalent.storeValue _ _)
-         intro left right related
-         exact .ok (.construct related _ _ _ _ _ _))
-      | (apply ResultEquivalent.bind (equivalent.storeLocal _ _)
-         intro left right related
-         obtain ⟨slot, memory⟩ := left
-         obtain ⟨otherSlot, otherMemory⟩ := right
-         obtain ⟨rfl, stored⟩ := related
-         exact .ok (.construct stored _ _ _ _ _ _))
+#print axioms Memory.Equivalent.step
 
 /-- Equivalent memories give a program without exception clauses the same run outcome: the same
     fault, or equivalent final memory with the same returned values. -/

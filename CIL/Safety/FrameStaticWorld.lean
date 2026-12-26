@@ -33,6 +33,19 @@ theorem allocateHome_preserves_static_world {alignment : Nat} {reserved : List (
     StaticWorldValid descriptors result := by
   exact (allocateHome_setup _ _ _ _ _ .byte h).staticWorld descriptors hm world
 
+/-- Both byte writes and the protected span assignment preserve the static bindings. -/
+theorem storeHolder_preserves_static_world {descriptors : List CIL.StaticDescriptor}
+    {m result : Memory} {home : Reference} {size : Nat} {field : SpanField}
+    {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (world : StaticWorldValid descriptors m)
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    StaticWorldValid descriptors result := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  have first := (InstructionEffect.write front).staticWorld descriptors world
+  have second := (InstructionEffect.write back).staticWorld descriptors first
+  exact (InstructionEffect.spanField assigned).staticWorld descriptors second
+#print axioms storeHolder_preserves_static_world
+
 theorem storeLocal_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     (m result : Memory) (slot final : LocalSlot) (value : Value)
     (world : StaticWorldValid descriptors m)
@@ -42,11 +55,7 @@ theorem storeLocal_preserves_static_world (descriptors : List CIL.StaticDescript
   all_goals
     repeat' first
       | exact world
-      | solve
-        | obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases (by assumption)
-          have first := (InstructionEffect.write front).staticWorld descriptors world
-          have second := (InstructionEffect.write back).staticWorld descriptors first
-          exact (InstructionEffect.spanField assigned).staticWorld descriptors second
+      | solve | exact storeHolder_preserves_static_world world (by assumption)
       | solve | exact writeSnapshot_preserves_static_world _ _ _ _ _ _ world
                     (checkedAt_ok (by assumption))
       | solve | apply checked_write_preserves_static_world _ _ _ _ _ _ _ _ world; assumption

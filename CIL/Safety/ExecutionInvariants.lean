@@ -910,6 +910,24 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
 
 #print axioms modelStep_contract
 
+/-- Checked binary arithmetic replaces the two operands with a validated scalar and leaves
+    the caller's memory and the rest of its stack unchanged. -/
+private theorem StepContract.binaryScalar {body : CIL.Method} {pc : Nat}
+    {operation : CIL.Instruction} {frame : Frame} {memory : Memory} {action : FrameAction}
+    {left right : CIL.Value} {rest : List Value} {result : ExecutionResult CIL.Value}
+    (executed : ((do
+      let value ← result
+      return FrameAction.next (pc + 1) ((← checkedValue memory (.scalar value)) :: rest)
+        frame memory) : ExecutionResult FrameAction) = .ok action) :
+    StepContract body pc operation frame (.scalar right :: .scalar left :: rest) memory action := by
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | split at executed | cases executed
+  apply StepContract.of_effect (.memory (.ordinary (.unchanged _)))
+  intro _ _ retained
+  exact ValuesValid.cons (checkedValue_valid _ _ _ (by assumption)).2 retained.tail.tail
+
+#print axioms StepContract.binaryScalar
+
 -- The walk splits every arm of both dispatcher matches, argument homes included.
 set_option maxHeartbeats 400000 in
 /-- Every successful checked step has a `StepContract`. The proof walks every dispatcher arm,
@@ -920,8 +938,14 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     StepContract body pc operation frame stack m action := by
   unfold step referenceCompareCall referenceSubtractCall newobjStep
     constructAggregate constructHolder constructObject observedCall initializeSpanHome at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  split at h
+  · cases h
+  split at h
+  all_goals first
+    | exact StepContract.binaryScalar h
+    | try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
+    | solve | cases h
     | solve |
         refine modelStep_contract ?_ (by assumption)
         first
