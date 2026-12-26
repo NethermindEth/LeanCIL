@@ -414,12 +414,13 @@ private def interpolationSegments (handler : Nat) (pending : Bool) :
     At least one formatted value ensures the result is nonempty. -/
 def interpolationFold : List RawInstruction → Option (List FoldRole)
   | address :: literalLength :: holeCount :: constructor :: rest => do
+    let length ← int32Constant? literalLength
+    let count ← int32Constant? holeCount
     let handler ← encodedAddressedLocal address
     guard (handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
     let (roles, units, holes) ← interpolationSegments handler false rest
     -- Forged counts could make the constructor rent more than an array can hold.
-    guard (holes != 0 && int32Constant? literalLength == some (Int.ofNat units) &&
-      int32Constant? holeCount == some (Int.ofNat holes))
+    guard (holes != 0 && length == Int.ofNat units && count == Int.ofNat holes)
     return .interpolation true :: .interpolation false :: .interpolation false ::
       .interpolation false :: roles
   | _ => none
@@ -431,11 +432,11 @@ private inductive FoldHead where
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
   | 20 | 114 | 115 => some .exception
-  | 2 | 3 | 4 | 5 | 14 | 65033 => some .nameArgument
+  | 18 | 65037 => some .handler
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
-  | 18 | 65037 => some .handler
-  | _ => none
+  | 14 | 65033 => some .nameArgument
+  | opcode => if 2 ≤ opcode && opcode ≤ 5 then some .nameArgument else none
 
 /-- The roles of a literal message and a parameter-name load passed to an exception constructor.
     `ArgumentException` takes the message first and `ArgumentOutOfRangeException` takes it last.
