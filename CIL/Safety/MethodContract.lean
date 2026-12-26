@@ -9577,6 +9577,13 @@ theorem numberBytes_zero_eq_replicate (width : Nat) :
 
 #print axioms numberBytes_zero_eq_replicate
 
+/-- A packed vector stores its low lane first, in the same order as four scalar writes. -/
+theorem numberBytes_pack256 (low second third high : CIL.W64) :
+    numberBytes (CIL.Vector.pack256 low second third high).toNat 32 =
+      numberBytes (high ++ third ++ second ++ low).toNat 32 := by
+  rw [CIL.Vector.pack256_eq_append]
+#print axioms numberBytes_pack256
+
 /-- Concatenating two bitvectors shifts the high word left by the low word's bit width. -/
 theorem toNat_append_mul {m n : Nat} (high : BitVec m) (low : BitVec n) :
     (high ++ low).toNat = high.toNat * 2 ^ n + low.toNat := by
@@ -9587,9 +9594,9 @@ theorem toNat_append_mul {m n : Nat} (high : BitVec m) (low : BitVec n) :
 /-- Close a contract return goal with `frameConfined` (or an explicit confinement proof), unfold
     contract and consumer `Prop` postcondition definitions, and close the postcondition when
     `frameReadback` / `frameReadback_*` (including tiled `numberBytes` readbacks via
-    `numberBytes_bitvec_append`), `True`, or a bounded `rfl` closes it. Supplying
-    `using [h1, h2, ...]` additionally substitutes matching `frameReadback*` facts into pure
-    payload equalities and discharges remaining conjuncts with a bounded `simp only`. -/
+    `numberBytes_bitvec_append`), `True`, or a bounded `rfl` closes it. A bounded `simp only`
+    on payloads also handles packed vectors and closed conditionals. With explicit hints,
+    `using [h1, h2, ...]` tries them first and leaves any unproved conjuncts as goals. -/
 syntax "cil_contract_returns" (ppSpace colGt term:max)?
   (ppSpace "using" ppSpace "[" term,* "]")? : tactic
 
@@ -9957,8 +9964,8 @@ private partial def tryCloseReturnPostTerm (readbacks : Array (Expr × Expr)) (t
   return none
 
 open Lean Elab Tactic Meta in
-/-- Discharge a postcondition goal using explicit consumer rewrite hints, splitting conjunctions
-    so trivial and hint-closed conjuncts close while leaving only genuinely unclosed conjuncts. -/
+/-- Split a postcondition and simplify each payload with the supplied rewrites. A conjunct
+    outside the simplifier's reach can still close by direct readback or arithmetic folding. -/
 private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
     (hints : Array Term) (goal : MVarId) : TacticM (List MVarId) := do
   let (goal, target) ← goal.withContext do
@@ -9970,9 +9977,6 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
     else
       pure (goal, raw)
   let t := target.consumeMData
-  if let some prf ← goal.withContext (tryCloseReturnPostTerm readbacks t) then
-    goal.assign prf
-    return []
   if let some #[_, _] := argumentsOf? t ``And 2 then
     let splitGoals ← goal.withContext do
       let saved ← saveState
@@ -9989,7 +9993,7 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
       return openGoals
   -- Reduce a `read ... = .ok expected` conjunct with a matching `frameReadback*` to a pure
   -- payload equality so `simp only` never traverses `read`, `Memory`, or `leaveFrame`.
-  let payloadGoal? ← goal.withContext do
+  let payload? ← goal.withContext do
     if let some (_, tLhs, tRhs) := t.eq? then
       if let some #[_, _, expectedBytes] := argumentsOf? tRhs.consumeMData ``Except.ok 3 then
         for (dExpr, dTy) in readbacks do
@@ -10011,11 +10015,10 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
               (mkConst ``CIL.Safety.Fault) (← inferType baseActual)
             let okSub ← mkCongrArg okFn subMVar
             let fullPrf ← mkEqTrans baseEq okSub
-            goal.assign (mkApp2 (mkConst ``id [Level.zero]) t fullPrf)
-            return some subMVar.mvarId!
+            return some (subMVar.mvarId!, mkApp2 (mkConst ``id [Level.zero]) t fullPrf)
           catch _ => saved.restore
     return none
-  let workGoal := payloadGoal?.getD goal
+  let workGoal := (payload?.map Prod.fst).getD goal
   let savedSimp ← saveState
   let closed ← tryCatchRuntimeEx
     (withTheReader Core.Context
@@ -10025,6 +10028,7 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
       Core.withCurrHeartbeats do
         let rem ← Tactic.run workGoal do
           let mut simpArgs : Array Term := hints ++ #[
+            mkCIdent ``CIL.Safety.numberBytes_pack256,
             mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
             mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
             mkCIdent ``List.append_assoc]
@@ -10035,10 +10039,13 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
             all_goals try first | rfl | exact True.intro | assumption)))
         return rem.isEmpty)
     (fun _ => pure false)
-  if closed then
-    return []
-  savedSimp.restore
-  return [workGoal]
+  if !closed then
+    savedSimp.restore
+    if let some prf ← goal.withContext (tryCloseReturnPostTerm readbacks t) then
+      goal.assign prf
+      return []
+  if let some (_, proof) := payload? then goal.assign proof
+  return if closed then [] else [workGoal]
 
 open Lean Elab Tactic Meta in
 elab_rules : tactic
@@ -10079,13 +10086,21 @@ elab_rules : tactic
             if nm == `frameReadback ||
                 (isWalkTailAlias d && nm.toString.startsWith "frameReadback_") then
               readbacks := readbacks.push (d.toExpr, (← instantiateMVars d.type).consumeMData)
-          let curT ← instantiateMVars (← curG.getType)
-          if let some prf ← tryCloseReturnPostTerm readbacks curT then
+          let hints : Array Term := match hints? with
+            | some terms => terms.getElems
+            | none => #[]
+          if !hints.isEmpty then
+            replaceMainGoal (← closeReturnPostWithHints readbacks hints curG)
+          else if let some prf ← tryCloseReturnPostTerm readbacks (← curG.getType) then
             curG.assign prf
             replaceMainGoal []
-          else if let some hintSeq := hints? then
-            let openGoals ← closeReturnPostWithHints readbacks hintSeq.getElems curG
-            replaceMainGoal openGoals
+          else
+            -- A manual continuation may still need the original read for `rw [frameReadback]`.
+            let saved ← saveState
+            if (← closeReturnPostWithHints readbacks #[] curG).isEmpty then
+              replaceMainGoal []
+            else
+              saved.restore
       remaining := remaining ++ rem
     let stillOpen ← remaining.filterM fun g => return !(← g.isAssigned)
     setGoals stillOpen
