@@ -96,7 +96,7 @@ theorem pack256_eq_append (a0 a1 a2 a3 : W64) :
   grind
 
 @[simp] theorem avx2_permute_incoming (a b c d : W64) :
-    permute4x64 (pack256 a b c d) 0x90 = pack256 a a b c := by
+    permute4x64 (pack256 a b c d) 0x90#8 = pack256 a a b c := by
   simp [permute4x64]
 
 /-- Control `0x1B` reverses the four lanes. -/
@@ -106,7 +106,7 @@ theorem permute4x64_reverse (a0 a1 a2 a3 : W64) :
 #print axioms permute4x64_reverse
 
 @[simp] theorem avx2_blend_incoming (a b c d : W64) :
-    blend32 (pack256 a b c d) 0 3 = pack256 0 b c d := by
+    blend32 (pack256 a b c d) 0 3#8 = pack256 0 b c d := by
   simp only [blend32, lane32]
   dsimp
   rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' (by decide),
@@ -132,7 +132,7 @@ theorem arithmetic_sign_mask (a : W64) :
 
 /-- Truth table `0xD4` is the carry out of `a + b` given the complement `r` of the carry in. -/
 theorem ternary_add (a b r : BitVec n) :
-    ternaryLogic a b r 0xD4 = (a &&& b) ||| ((~~~r) &&& (a ||| b)) := by
+    ternaryLogic a b r 0xD4#8 = (a &&& b) ||| ((~~~r) &&& (a ||| b)) := by
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp [ternaryLogic, List.range_succ, List.foldl_cons, List.foldl_nil,
@@ -144,7 +144,7 @@ theorem ternary_add (a b r : BitVec n) :
 
 /-- Truth table `0x8E` is the borrow out of `a - b` given borrow in `r`. -/
 theorem ternary_subtract (a b r : BitVec n) :
-    ternaryLogic a b r 0x8E = ((~~~a) &&& b) ||| ((~~~(a ^^^ b)) &&& r) := by
+    ternaryLogic a b r 0x8E#8 = ((~~~a) &&& b) ||| ((~~~(a ^^^ b)) &&& r) := by
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
   simp [ternaryLogic, List.range_succ, List.foldl_cons, List.foldl_nil,

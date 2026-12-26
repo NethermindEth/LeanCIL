@@ -34,7 +34,7 @@ def decodeRaw (profile : FeatureProfile) (environment : LayoutEnvironment)
   match instantiateMethod environment.rawLayouts source arguments with
   | none => .error .instantiation
   | some closed =>
-    match closedArguments environment.rawLayouts closed with
+    match closedArguments environment.rawLayouts closed reachable with
     | none => .error .arguments
     | some storage =>
       (Method.ofClosed? profile environment links reachable closed storage).mapError .method
@@ -60,7 +60,7 @@ theorem decodeRaw_toOption (profile : FeatureProfile) (environment : LayoutEnvir
   cases instantiateMethod environment.rawLayouts source arguments with
   | none => rfl
   | some closed =>
-    cases stored : closedArguments environment.rawLayouts closed with
+    cases stored : closedArguments environment.rawLayouts closed reachable with
     | none => simp only [stored, bind, Option.bind]; rfl
     | some storage =>
       simp only [stored, bind, Option.bind]

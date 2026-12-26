@@ -65,8 +65,8 @@ internal static class ExportVerificationSuites
              "Tests/ContractImports/ProfileFamilyProof.lean", "Tests/ContractImports/ProfileFamilyCaller.lean"],
             Standalone: true),
         new("exportsassumed", "assumed", "Tests/AssumedExports.cs", [],
-            "assumed contracts of native-backed methods through export, import, gates and reports", [],
-            ["Tests/AssumedExports.cs"], Standalone: true)
+            "assumed contracts of native-backed and managed methods through export, import, gates and reports", [],
+            ["Tests/AssumedExports.cs", "Tests/ContractImports/SpanCallerProof.lean"], Standalone: true)
     ];
 
     static ExportSuite Entry(string name, string cohort, string description, string[] cases) =>

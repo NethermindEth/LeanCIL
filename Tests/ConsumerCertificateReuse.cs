@@ -277,7 +277,9 @@ partial class Program
                 replaced.Output.Contains("Preparation: " + preparation + "; package:", StringComparison.Ordinal) &&
                 hashes.Success && hashes.Groups[1].Value != hashes.Groups[2].Value &&
                 replaced.Output.Contains("artifact modified=", StringComparison.Ordinal) &&
-                replaced.Output.Contains("trace sha256=", StringComparison.Ordinal);
+                replaced.Output.Contains("trace sha256=", StringComparison.Ordinal) &&
+                replaced.Output.Contains("Lake depHash before=", StringComparison.Ordinal) &&
+                replaced.Output.Contains("import hashes unchanged", StringComparison.Ordinal);
             if (replaced.Code != 1 || !independentOutcomes || !changedArtifactReported ||
                 replaced.Output.Contains("Lean could not prove", StringComparison.Ordinal) ||
                 File.Exists(Path.Combine(output, "verified.json")) ||
