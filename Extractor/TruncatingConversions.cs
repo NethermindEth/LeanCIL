@@ -22,11 +22,13 @@ internal static class TruncatingConversions
         return true;
     }
 
+    // System.Char declares no public CreateTruncating, so it is a source only. It reads as a 16-bit unsigned integer.
     static HashSet<string> Build()
     {
         var calls = new HashSet<string>(StringComparer.Ordinal);
+        string[] sources = [.. RuntimeModels.MathIntegers.Select(integer => integer.Type), "System.Char"];
         foreach (var (target, _, _) in RuntimeModels.MathIntegers)
-        foreach (var (source, _, _) in RuntimeModels.MathIntegers)
+        foreach (var source in sources)
             calls.Add($"{target} {target}::CreateTruncating<{source}>(!!0)");
         return calls;
     }

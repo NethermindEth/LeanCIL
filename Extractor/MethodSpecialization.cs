@@ -98,9 +98,10 @@ internal sealed class MethodSpecialization(ModuleDefinition module, string archi
                     type = modifier.ElementType;
                 }
                 // A constraint naming parameters, such as `T : I<T>`, is checked at these arguments.
-                if (!unmanaged && GenericStructs.DirectInterfaceConstraint(
-                        type.ContainsGenericParameter && type is GenericInstanceType ? Substitute(type) : type,
-                        argument, module))
+                var closedConstraint = type.ContainsGenericParameter && type is GenericInstanceType
+                    ? Substitute(type) : type;
+                if (!unmanaged && (GenericStructs.DirectInterfaceConstraint(closedConstraint, argument, module) ||
+                        GenericMath.Satisfies(closedConstraint, argument)))
                     continue;
                 if (type.FullName != "System.ValueType" ||
                     !RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime))
