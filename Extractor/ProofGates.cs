@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using LeanCIL;
 using Mono.Cecil;
 using Nethermind.LeanCIL;
+using Pe = System.Reflection.PortableExecutable;
+using Srm = System.Reflection.Metadata;
 
 partial class Program
 {
@@ -1347,6 +1349,7 @@ partial class Program
         using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));
         if (ImportFilesOf(identity.RootElement, extraction.Output).Any(changed.Contains)) return true;
         if (!changed.Any(path => Path.GetExtension(path) == ".cs")) return false;
+        if (InlinedConstantChanged(extraction.Assembly, changed)) return true;
         using var module = ModuleDefinition.ReadModule(extraction.Assembly);
         if (Symbols.Read(module, extraction.Assembly, out _) is null) return true;
         if (identity.RootElement.GetProperty("references").GetArrayLength() > 0) return true;
@@ -1358,6 +1361,54 @@ partial class Program
                 changed.Contains(Path.GetFullPath(point.Document.Url)))) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether a changed source declares a value the compiler copies into its users' IL, and an assembly beside
+    /// `assembly` was compiled from it, so a method using the value changed with no sequence point in that source.
+    /// </summary>
+    /// <remarks>
+    /// Constants, enum members and optional parameter defaults may come from any assembly the extracted one was
+    /// compiled against, which need not be among its references. Sources are matched by text, so a comment or
+    /// string can only add a selection, and a removed source counts. Only assemblies with a portable PDB, beside
+    /// `assembly` or embedded, name their sources.
+    /// </remarks>
+    static bool InlinedConstantChanged(string assembly, HashSet<string> changed)
+    {
+        var declaring = changed.Where(path => Path.GetExtension(path) == ".cs" &&
+            (!File.Exists(path) || InlinedConstantDeclaration.IsMatch(File.ReadAllText(path))))
+            .ToHashSet(GatePathComparer);
+        return declaring.Count > 0 && Directory.EnumerateFiles(Path.GetDirectoryName(assembly)!, "*.dll")
+            .Any(path => SourceDocuments(path).Any(document => declaring.Contains(Path.GetFullPath(document))));
+    }
+
+    /// <summary>A possible constant, enum or optional parameter default in a compiled source.</summary>
+    /// <remarks>
+    /// A default may follow a comment or an attribute argument holding any punctuation, so every assignment counts.
+    /// Ordinary assignments can also select the assembly's gates.
+    /// </remarks>
+    [GeneratedRegex(@"\b(?:const|enum|DefaultParameterValue(?:Attribute)?)\b|(?<![=!<>])=(?![=>])")]
+    private static partial Regex InlinedConstantDeclaration { get; }
+
+    /// <summary>The sources the portable PDB of the assembly at `path`, beside it or embedded, records.</summary>
+    static string[] SourceDocuments(string path)
+    {
+        try
+        {
+            using var image = new Pe.PEReader(File.OpenRead(path));
+            if (!image.HasMetadata) return [];
+            var embedded = image.ReadDebugDirectory().FirstOrDefault(entry =>
+                entry.Type == Pe.DebugDirectoryEntryType.EmbeddedPortablePdb);
+            var pdb = Path.ChangeExtension(path, ".pdb");
+            using var provider = embedded.DataSize > 0 ? image.ReadEmbeddedPortablePdbDebugDirectoryData(embedded)
+                : File.Exists(pdb) ? Srm.MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdb))
+                : null;
+            if (provider is null) return [];
+            var reader = provider.GetMetadataReader();
+            return [.. reader.Documents.Select(document => reader.GetString(reader.GetDocument(document).Name))];
+        }
+        // A native image or a Windows PDB names no portable sources.
+        catch (BadImageFormatException) { return []; }
     }
 
     /// <summary>The sidecars and implementations an extraction bound, directly or through other imports.</summary>
