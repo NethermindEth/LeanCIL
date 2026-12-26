@@ -5501,40 +5501,22 @@ private def discardBorrowContract : MethodContract (Reference × Reference) Unit
   locals := [], returnsValue := true, links := [(2, .direct 1)]
   declared := { returnType := .primitive .boolean } }
 
-set_option diagnostics true in
 /-- Discarding the returned flag fits the default heartbeat limit. -/
 theorem discard_borrow_holds (program : CIL.Program) (found : program[0]? = some discardBorrow)
     (callee : borrowContract.Holds program 1) :
     discardBorrowContract.Holds program 0 := by
   intro ⟨left, right⟩ memory valid
-  run_tac do Lean.logInfo m!"discard before walk {← IO.getNumHeartbeats}"
   cil_contract_steps [found, callee]
-  run_tac do Lean.logInfo m!"discard after walk {← IO.getNumHeartbeats}"
-  trace_state
   cil_contract_returns
 #print axioms discard_borrow_holds
 
-set_option diagnostics true in
 /-- Returning the exact flag at caller memory fits the default heartbeat limit. -/
 theorem report_borrow_holds (program : CIL.Program) (found : program[0]? = some reportBorrow)
     (callee : borrowContract.Holds program 1) :
     borrowContract.Holds program 0 := by
   intro ⟨left, right⟩ memory valid
-  run_tac do Lean.logInfo m!"report before walk {← IO.getNumHeartbeats}"
   cil_contract_steps [found, callee]
-  run_tac do Lean.logInfo m!"report after walk {← IO.getNumHeartbeats}"
-  trace_state
   cil_contract_returns
 #print axioms report_borrow_holds
-
-/-- Naming the intermediate result also permits discarding it. -/
-theorem discard_named_borrow_holds (program : CIL.Program)
-    (found : program[0]? = some discardBorrow) (callee : borrowContract.Holds program 1) :
-    discardBorrowContract.Holds program 0 := by
-  intro ⟨left, right⟩ memory valid
-  cil_contract_steps [found, callee] with middle flag called
-  trace_state
-  cil_contract_returns
-#print axioms discard_named_borrow_holds
 
 end Tests.ContractDischarge

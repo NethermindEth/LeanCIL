@@ -3207,26 +3207,6 @@ private partial def transportInputsUnderBinders
   | _ => return none
 
 open Lean Meta in
-/-- Lift input equalities through a whole expression, including dependent arguments that
-    must change together. Keep any earlier proof of equality to the original expression. -/
-private def rewriteLeavesByAbstraction (target : Expr)
-    (rewrites : Array (Expr × Expr × Expr)) (previous? : Option Expr := none) :
-    MetaM (Option (Expr × Expr)) := do
-  let mut acc := target
-  let mut eq? := previous?
-  for (leaf, newLeaf, leafEq) in rewrites do
-    let step? ← withLocalDeclD `input (← inferType leaf) fun input => do
-      let body := replaceLeafDAG acc leaf input
-      if body == acc then return none
-      let motive ← mkLambdaFVars #[input] body
-      unless ← isTypeCorrect motive do return none
-      return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
-    if let some (next, proof) := step? then
-      acc := next
-      eq? ← eq?.elim (pure (some proof)) fun prev => some <$> mkEqTrans prev proof
-  return eq?.map (acc, ·)
-
-open Lean Meta in
 /-- Rewrite a set of closed subexpressions in `root` simultaneously via DAG-memoized structural
     congruence (`congrArg` / `congrFun` / `congr` / `funext` / `forall` / `let`), touching only
     the spine from `root` to rewritten leaves and never running `.default` `isTypeCorrect` or
@@ -3291,13 +3271,6 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
     if useFilter && !hasTarget.contains e then return none
     if !e.hasLooseBVars then
       if let some cached := (← memoRef.get)[e]? then return cached
-    -- A condition and its Decidable instance share the same inputs. Simplifying either
-    -- separately can force evaluation of the decision procedure to reconcile their types.
-    if !e.hasLooseBVars && (e.isAppOfArity ``ite 3 ||
-        e.isAppOfArity ``Decidable.decide 2) then
-      if let some result ← withReducible (rewriteLeavesByAbstraction e acceptedRewrites) then
-        memoRef.modify (·.insert e (some result))
-        return some result
     let res ← match e with
       | .mdata md b =>
         if let some (b', eqB) ← go b useFilter then pure (some (.mdata md b', eqB)) else pure none
@@ -3480,8 +3453,8 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
       memoRef.modify (·.insert e res)
     return res
   let first ← go root true
-  let acc := (first.map (·.1)).getD root
-  let eq? := first.map (·.2)
+  let mut acc := (first.map (·.1)).getD root
+  let mut eq? := first.map (·.2)
   let hasRemaining : Bool := Id.run do
     let mut seen : Std.HashSet Expr := {}
     let mut stack := #[acc]
@@ -3498,7 +3471,17 @@ private partial def rewriteLeavesCongrDAG (root : Expr)
       | _ => pure ()
     return false
   unless hasRemaining do return first
-  rewriteLeavesByAbstraction acc acceptedRewrites eq?
+  for (leaf, newLeaf, leafEq) in acceptedRewrites do
+    let step? ← withLocalDeclD `x (← inferType leaf) fun x => do
+      let body := replaceLeafDAG acc leaf x
+      if body == acc then return none
+      let motive ← mkLambdaFVars #[x] body
+      unless ← isTypeCorrect motive do return none
+      return some (replaceLeafDAG acc leaf newLeaf, ← mkCongrArg motive leafEq)
+    if let some (next, proof) := step? then
+      acc := next
+      eq? ← eq?.elim (pure (some proof)) fun prev => some <$> mkEqTrans prev proof
+  return eq?.map (acc, ·)
 
 open Lean Meta in
 /-- DAG-memoized core for transporting `@[cil_input_below]` terms (such as `ArgumentView.bytes`,
@@ -6344,8 +6327,7 @@ open Lean Elab Tactic Meta in
     also unpacks remaining `SpanView.validate`, `read`, or `form` conjuncts restated at `before`;
     otherwise lifts any such conjunct mentioning `output` across `output = e`.
     Returns `true` iff `after = before` was rewritten. -/
-private def rewriteCallPostTarget (callName : Name)
-    (flags? : Option (IO.Ref (Array FVarId))) : TacticM Bool := withMainContext do
+private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainContext do
   let some callDecl := (← getLCtx).findFromUserName? callName | return false
   let callType := (← instantiateMVars callDecl.type).consumeMData
   let some #[inTy, outTy, contract, progExpr, mIdxExpr, inExpr, beforeMem, afterMem, outExpr] :=
@@ -6366,8 +6348,6 @@ private def rewriteCallPostTarget (callName : Name)
     let postTy := mkAppN (mkConst ``CIL.Safety.MethodContract.post)
       #[inTy, outTy, contract, inExpr, beforeMem, afterMem, outExpr]
     let postW ← reduceContractPostType postTy
-    if (← getOptions).getBool `diagnostics false then
-      dbg_trace "call post reduced {← IO.getNumHeartbeats}"
     let mut work : Array (Expr × Expr) :=
       #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
     let mut memEq? : Option Expr := none
@@ -6426,10 +6406,11 @@ private def rewriteCallPostTarget (callName : Name)
       if let some #[l, r] := argumentsOf? pt ``And 2 then
         work := work.push (mkApp3 (mkConst ``And.right) l r curProof, r)
         work := work.push (mkApp3 (mkConst ``And.left) l r curProof, l)
-      else if let some (_, lhs, rhs) := pt.eq? then
+      else if let some (eqTy, lhs, rhs) := pt.eq? then
         let l := lhs.consumeMData
         let r := rhs.consumeMData
-        if memEq?.isNone && afterFVar?.isSome then
+        -- Comparing a returned flag with the entry memory can evaluate its entire condition.
+        if memEq?.isNone && afterFVar?.isSome && (← whnf eqTy).isConstOf ``Memory then
           if (← exprMemEq l afterMem) && (← exprMemEq r beforeMem) then
             let typedEq ← if l == afterMem && r == beforeMem then pure curProof
               else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) curProof)
@@ -6490,14 +6471,6 @@ private def rewriteCallPostTarget (callName : Name)
               if outTyW == outTy then prodExt
               else mkApp2 (mkConst ``id [Level.zero]) eqTy prodExt
             outEq? := some (prodExtTyped, pairVal)
-    -- A later pop can discard the flag. Keep its variable in the stack until the walk ends,
-    -- so checking a step never needs to reduce the condition to compare two stack terms.
-    if let (some flags, some (_, rhs), some output) := (flags?, outEq?, outFVar?) then
-      if (← getOptions).getBool `diagnostics false then
-        dbg_trace "call result {rhs.getAppNumArgs} {rhs.getAppFn} {← IO.getNumHeartbeats}"
-      if rhs.consumeMData.isAppOfArity ``ite 5 && (← whnfR outTy).isAppOfArity ``BitVec 1 then
-        flags.modify (·.push output)
-        outEq? := none
     if let (some (outEq, outRhs), some _) := (outEq?, outFVar?) then
       if let some (newRhs, rwEq) ← transportAllInputsExpr outRhs then
         outEq? := some (← mkEqTrans outEq rwEq, newRhs)
@@ -7032,8 +7005,7 @@ open Lean Elab Tactic Meta in
     When `rewritePurePost` is `true`, rewrites `after = before` (and `output = e`) in the goal
     target for pure calls. -/
 def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
-    (inSnapshotMode : Bool := false) (rewritePurePost : Bool := true)
-    (flags? : Option (IO.Ref (Array FVarId)) := none) : TacticM Unit := do
+    (inSnapshotMode : Bool := false) (rewritePurePost : Bool := true) : TacticM Unit := do
   let lctx ← getLCtx
   let mut candidates : Array Term := #[]
   for f in facts do
@@ -7155,7 +7127,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
           cil_unfold_contracts
           cil_stack_cleanup)))
         let memSubstituted ←
-          if rewritePurePost then rewriteCallPostTarget call.getId flags? else pure false
+          if rewritePurePost then rewriteCallPostTarget call.getId else pure false
         withMainContext do
           let postTarget ← instantiateMVars (← getMainTarget)
           if (postTarget.find? fun e =>
@@ -7356,8 +7328,7 @@ open Lean Elab Tactic Meta in
     `rewritePurePost` is `false`, keeps pure-call outputs and memories unrewritten in the goal
     target for callers using `with`. -/
 def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := false)
-    (rewritePurePost : Bool := true) (flags? : Option (IO.Ref (Array FVarId)) := none) :
-    TacticM Unit := withMainContext do
+    (rewritePurePost : Bool := true) : TacticM Unit := withMainContext do
     -- The lookups read the supplied facts, so they run on the record of those facts.
     let (methodFound, instructionFound, operation) ← withNormalNodes facts <|
       cilFetchedOp ``CIL.Safety.run_next_exists some 4 facts
@@ -7366,7 +7337,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
     withNormalNodes currentFacts do
     if callsCallee operation && !(← unlinkedModelSite operation instructionFound facts) then
       let saved ← saveState
-      try cilContractApply methodFound instructionFound facts inSnapshotMode rewritePurePost flags?
+      try cilContractApply methodFound instructionFound facts inSnapshotMode rewritePurePost
       catch _ =>
         saved.restore
         try cilContractChild methodFound instructionFound facts
@@ -7428,7 +7399,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
                 suppliedForms := suppliedForms.push refExpr
           if extraForms.isEmpty then throw firstErr
           cilContractApply methodFound instructionFound (facts ++ extraForms)
-            inSnapshotMode rewritePurePost flags?
+            inSnapshotMode rewritePurePost
       return
     if operation == ``CIL.Instruction.ret then
       let stepRet (retFacts : Array Term) : TacticM Unit := do
@@ -9346,27 +9317,6 @@ private def prepareContractWalk (facts : Array Term) : TacticM (Array Term) := d
   prepareStepFacts facts
 
 open Lean Elab Tactic Meta in
-/-- Substitute only surviving flags, from the last call back to the first. A branch sees only
-    outputs from its own local context. -/
-private def finishReturnedFlags (flags : Array FVarId) : TacticM Unit := do
-  if flags.isEmpty then return
-  let mut remaining : Array MVarId := #[]
-  for goal in ← getGoals do
-    if ← goal.isAssigned then continue
-    setGoals [goal]
-    for output in flags.reverse do
-      if (← getGoals).isEmpty then break
-      withMainContext do
-        unless (← getLCtx).contains output do return
-        unless (← instantiateMVars (← getMainTarget)).containsFVar output do return
-        let eqs ← callPostOutputEqs (mkFVar output)
-        unless eqs.isEmpty do
-          evalTactic (← `(tactic| simp only [CIL.NarrowKind.extend_ite_one_zero,
-            CIL.NarrowKind.extend_ite_ofNat_one_zero, $[$eqs:term],*]))
-    remaining := remaining ++ (← getGoals).toArray
-  setGoals remaining.toList
-
-open Lean Elab Tactic Meta in
 /-- Execute `cil_contract_steps` on the focused goal: prepare facts, take at least one step,
     then repeat depth-first across resulting subgoals, exposing `lastCall` and `walkBelow` on
     remaining goals. -/
@@ -9376,9 +9326,8 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
   let prepared ← prepareContractWalk facts
-  let flags ← IO.mkRef (#[] : Array FVarId)
   let stepOnce : TacticM Unit :=
-    cilContractStepNormalized prepared (rewritePurePost := rewritePurePost) (flags? := some flags)
+    cilContractStepNormalized prepared (rewritePurePost := rewritePurePost)
   try
     withNormalRun do
       let savedFirst ← saveState
@@ -9408,9 +9357,6 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
     if (diagStr.splitOn "missing `form").length > 1 then
       throwError diag
     throw err
-  finishReturnedFlags (← flags.get)
-  if (← getOptions).getBool `diagnostics false then
-    dbg_trace "walk flags {(← flags.get).size} {← IO.getNumHeartbeats}"
   exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic in
