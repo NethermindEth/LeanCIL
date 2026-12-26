@@ -642,6 +642,17 @@ var invalid = Execute(Extract("extract", assembly, "Examples", "Capabilities::Fl
 if (invalid.Code == 0 || !invalid.Output.Contains("bmi2-only: x86 ISA flags require x86Base64"))
     throw new InvalidOperationException("Profile without X86Base64 was not rejected by name: " + invalid.Output);
 Console.WriteLine("PASS x86 ISA flags without X86Base64 rejected with the rule");
+var badFields = Path.Combine(output, "bad-fields.json");
+File.WriteAllText(badFields, File.ReadAllText(noBase)
+    .Replace("\"armSha3\"", "\"ArmSha3\"")
+    .Replace("\"vector512Accelerated\"", "\"extra\""));
+var rejectedFields = Execute(Extract("extract", assembly, "Examples", "Capabilities::Flags()",
+    Path.Combine(output, "Reject-fields"), "@" + badFields));
+if (rejectedFields.Code == 0 || !rejectedFields.Output.Contains(badFields) ||
+    !rejectedFields.Output.Contains("missing fields: armSha3, vector512Accelerated") ||
+    !rejectedFields.Output.Contains("unknown fields: ArmSha3, extra"))
+    throw new InvalidOperationException("Incomplete profile field diagnostic: " + rejectedFields.Output);
+Console.WriteLine("PASS custom profile names the file and every missing and unknown field");
 Console.WriteLine("PASS raw feature analysis, join/backedge weakening, local eligibility, switches and emitted-code binding");
 
 static partial class FeatureLayoutPattern
