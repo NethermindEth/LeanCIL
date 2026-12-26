@@ -315,6 +315,7 @@ private def inferFlow? (raw : RawMethod) (method : Method)
         | none => some (List.replicate stack.length none)
         | some known => (known[pc]?).join.map (·.stack)
       let after ← scalarTransfer raw op stack role context locals
+        (rawBefore (fun index => (sites[index]?).map Prod.fst) pc)
       let next ← featureSuccessors role pc op features
       let mut todo := pending
       let mut incoming := states

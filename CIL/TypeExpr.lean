@@ -209,6 +209,21 @@ def TypeExpr.objectApplication : TypeExpr → Bool
   | .apply head _ => head.objectApplication
   | _ => false
 
+/-- The scope and name of the class, interface or delegate definition an `apply` chain
+    instantiates, or of that definition itself. -/
+def TypeExpr.objectHead? : TypeExpr → Option (String × ClassName)
+  | .objectConstructor scope name => some (scope, name)
+  | .apply head _ => head.objectHead?
+  | _ => none
+
+/-- The receiver of an instance member of a generic class, as its definition states it: the
+    class applied to its own parameters, numbered after the member's `methodArity` method
+    parameters. -/
+def openClassReceiver (scope : String) (name : ClassName) (methodArity ownerArity : Nat) :
+    TypeExpr :=
+  (List.range ownerArity).foldl (fun head index => .apply head (.parameter (methodArity + index)))
+    (.objectConstructor scope name)
+
 /-- Ordered candidate buckets retain every matching metadata entry. -/
 def groupIndex {α κ : Type} [Ord κ] (key : α → κ) :
     List α → Std.TreeMap κ (List α)

@@ -72,6 +72,11 @@ theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
 @[simp] theorem intrinsic_add128 (a b : V128) :
     evalIntrinsic (.vector (.add64 128)) [.v128 a, .v128 b] =
       some (.v128 (zip128 (· + ·) a b)) := rfl
+/-- The portable `ulong` product keeps the low 64 bits of each lane product. -/
+@[simp] theorem intrinsic_mul128 (a b : V128) :
+    evalIntrinsic (.vector (.mul64 128)) [.v128 a, .v128 b] =
+      some (.v128 (zip128 (· * ·) a b)) := rfl
+#print axioms intrinsic_mul128
 @[simp] theorem intrinsic_lt128 (a b : V128) :
     evalIntrinsic (.vector (.ltu64 128)) [.v128 a, .v128 b] =
       some (.v128 (zip128 (fun x y => mask64 (x.ult y)) a b)) := rfl

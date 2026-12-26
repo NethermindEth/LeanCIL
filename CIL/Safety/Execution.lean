@@ -4,7 +4,9 @@ import CIL.Safety.ArrayAllocation
 import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
+import CIL.Safety.Strings
 import CIL.Safety.ArrayPool
+import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -485,11 +487,24 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
     return .next (pc + 1) values frame memory
+  -- A fresh array stays above the caller's stack.
+  -- The span `ToArray` copies may be a home or a span field's address, read as its view.
+  | .emptyArray element => do
+    let (array, memory) ← emptyArray memory element
+    return .next (pc + 1) (.array array :: stack) frame memory
+  | .spanToArray element => do
+    let operands ← viewOperands frame memory 1 stack
+    let operands ← spanFieldOperands memory 1 operands
+    let (memory, values) ← spanToArrayInstruction element operands memory
+    return .next (pc + 1) values frame memory
   | .stackProbe => match memory.pools.stackProbes with
     | sufficient :: remaining =>
       .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
         (probedMemory memory remaining))
     | [] => .error (.unsupported "Stack probe answer is not supplied")
+  | .stringFill => do
+    let (memory, values) ← stringFillInstruction stack memory
+    return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
     checking the operands the model observes; without one it faults with `unlinkedCall`. -/

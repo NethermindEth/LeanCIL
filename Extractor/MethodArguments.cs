@@ -10,7 +10,8 @@ internal static class MethodArguments
         if (method.HasThis && index == 0)
         {
             var receiver = MethodSpecialization.DeclaringType(method);
-            return ObjectTypes.Is(receiver) ? receiver : new ByReferenceType(receiver);
+            return ObjectTypes.Is(receiver) || ObjectTypes.ClosedGeneric(receiver)
+                ? receiver : new ByReferenceType(receiver);
         }
         var parameter = index - (method.HasThis ? 1 : 0);
         if (parameter < 0 || parameter >= method.Parameters.Count)

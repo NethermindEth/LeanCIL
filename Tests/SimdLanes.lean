@@ -784,6 +784,28 @@ theorem sseMultiplyEven32_lanes :
   decide +kernel
 #print axioms sseMultiplyEven32_lanes
 
+/-- The high halves are discarded, and the maximum unsigned product retains all 64 bits. -/
+theorem advSimd_widening_lanes :
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.v128 multiplyLeft] =
+      some (.i64 0x00000002FFFFFFFF) ∧
+    evalIntrinsic (.advSimd .extractNarrowingLower64) [.v128 multiplyRight] =
+      some (.i64 0x00000004FFFFFFFF) ∧
+    evalIntrinsic (.advSimd .multiplyWideningLower32)
+        [.i64 0x00000002FFFFFFFF, .i64 0x00000004FFFFFFFF] =
+      some (.v128 (pack128 0xFFFFFFFE00000001 8)) := by
+  decide +kernel
+#print axioms advSimd_widening_lanes
+
+/-- For every pair of inputs, XTN followed by UMULL gives exact natural products. -/
+theorem advSimd_widening_exact (left right : V128) {index : Nat} (lane : index < 2) :
+    let result := multiplyWideningLower32 (extractNarrowingLower64 left)
+      (extractNarrowingLower64 right)
+    (lane64 result index).toNat =
+      (lane64 left index).toNat % 2 ^ 32 * ((lane64 right index).toNat % 2 ^ 32) := by
+  dsimp only
+  rw [multiplyWideningLower32_extract, lane64_sseMultiplyEven32 _ _ lane, toNat_even_product]
+#print axioms advSimd_widening_exact
+
 /-- SSE2 even-lane products on packed lanes. -/
 example (a0 a1 b0 b1 : W64) :
     evalIntrinsic (.sse .multiplyEven32) [.v128 (pack128 a0 a1), .v128 (pack128 b0 b1)] =

@@ -274,7 +274,8 @@ def openConstraintValid (layouts : List RawLayout) (arguments : List TypeExpr)
     | _, _ => false
 
 /-- Instantiation preserves instruction encodings, offsets and branch targets exactly.
-    Explicit receiver signatures have no supported instantiation. -/
+    Explicit receiver signatures have no supported instantiation. A generic class member's
+    receiver names the class at the instantiation's arguments. -/
 def instantiateMethod (layouts : List RawLayout) (original : RawMethod)
     (arguments : List TypeExpr) : Option RawMethod := do
   if original.explicitThis || original.ownerArgumentCount != 0 ||
@@ -296,9 +297,10 @@ def instantiateMethod (layouts : List RawLayout) (original : RawMethod)
       | .catch type => (fun closed => { clause with kind := .catch closed }) <$>
           substituteType arguments type
       | .finally => some clause
+    let receiverClass ← original.receiverClass.mapM (substituteType arguments)
     -- Masking with 239 clears the generic calling-convention bit (0x10).
     return { original with
-      returnType, parameters, locals, code, handlers, genericParameters := [],
+      returnType, parameters, locals, code, handlers, receiverClass, genericParameters := [],
       ownerParameters := [],
       ownerArgumentCount := original.ownerParameters.length,
       callingConvention := original.callingConvention &&& 239 }
@@ -313,7 +315,7 @@ theorem instantiateMethod_token {layouts : List RawLayout} {original closed : Ra
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_token
@@ -328,7 +330,7 @@ theorem instantiateMethod_owner {layouts : List RawLayout} {original closed : Ra
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_owner
@@ -343,7 +345,7 @@ theorem instantiateMethod_initLocals {layouts : List RawLayout} {original closed
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_initLocals

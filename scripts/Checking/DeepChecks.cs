@@ -82,9 +82,9 @@ partial class Program
                 var detail = fact switch
                 {
                     BindingFact.ObjectFields => DeepCheckInputs.ObjectFieldDiagnostic(
-                        checkedPins.Where(pin => pin.ObjectCoverage.HasValue)),
+                        checkedPins.Where(pin => pin.ObjectScope)),
                     BindingFact.ValueTupleFieldOrder => DeepCheckInputs.TupleFieldDiagnostic(
-                        checkedPins.Where(pin => pin.TupleCoverage.HasValue)),
+                        checkedPins.Where(pin => pin.TupleScope)),
                     BindingFact.PublicKeyTokens => DeepCheckInputs.ReferenceKeyDiagnostic(checkedPins),
                     _ => null
                 };
@@ -116,7 +116,7 @@ partial class Program
     /// <summary>A generated request's optional subject; a request cannot name both kinds.</summary>
     abstract record BindingSubject
     {
-        internal sealed record Fact(BindingFact Value, bool Complete = true) : BindingSubject;
+        internal sealed record Fact(BindingFact Value) : BindingSubject;
         internal sealed record Image(Sha256Digest Digest) : BindingSubject;
     }
 
@@ -138,9 +138,12 @@ partial class Program
             Profile, Contract, Closure.Digest.ToString()];
     }
 
-    /// <summary>What a run audits: the extraction, the files it pinned and where the generated modules go.</summary>
+    /// <summary>
+    /// What a run audits: the extraction, its pinned files, the generated module directory and the platform checks.
+    /// <paramref name="Uncovered"/> says why a fact cannot be reconfirmed and skips each whole-evidence fact it names.
+    /// </summary>
     sealed record BindingPlan(string Output, BindingImagePin[] Images, int Methods,
-        bool? ObjectFields = null, bool? TupleFields = null, bool? PublicKeys = null,
+        bool ObjectFields = false, bool TupleFields = false, bool PublicKeys = false,
         BindingPublication[]? Imports = null, bool ImportedLayouts = false,
         IReadOnlyDictionary<BindingFact, string>? Uncovered = null)
     {
@@ -273,7 +276,8 @@ partial class Program
     /// </summary>
     DeepSessionContribution BuildDeepSession(string session, string leanPath, string extractedOlean,
         ExtractionIdentity identity, IReadOnlyList<DeepCheckInputs.Pin> matchedPins, Action? sourcesReady = null,
-        string? environment = null, Dictionary<string, AuditedClosure>? checkedClosures = null)
+        string? environment = null, Dictionary<string, AuditedClosure>? checkedClosures = null,
+        DeepCheckAttempt? attempt = null)
     {
         session = Path.GetFullPath(session);
         extractedOlean = Path.GetFullPath(extractedOlean);
@@ -293,11 +297,10 @@ partial class Program
         if (unpinnedLayouts is { Length: > 0 })
             uncovered.Add(BindingFact.ImportedLayouts, "no supplied image is pinned under the implementation digest " +
                 "the import records for the assemblies of its selected layouts: " + string.Join("; ", unpinnedLayouts));
-        BindingPlan plan = new(session, pins, survey.Methods, matchedPins.FirstOrDefault(pin =>
-                pin.ObjectCoverage.HasValue)?.ObjectCoverage, matchedPins.FirstOrDefault(pin =>
-                pin.TupleCoverage.HasValue)?.TupleCoverage, matchedPins.FirstOrDefault(pin =>
-                pin.KeyCoverage.HasValue)?.KeyCoverage, ReadPublishedImports(identity, pinsByIdentity, checkedClosures),
-            unpinnedLayouts is { Length: 0 }, uncovered);
+        BindingPlan plan = new(session, pins, survey.Methods, matchedPins.Any(pin => pin.ObjectScope),
+            matchedPins.Any(pin => pin.TupleScope), matchedPins.Any(pin => pin.KeyCheck),
+            ReadPublishedImports(identity, pinsByIdentity, checkedClosures), unpinnedLayouts is { Length: 0 },
+            uncovered);
         var directory = Path.Combine(session, "BindingAudit");
         if (Directory.Exists(directory))
             throw new InvalidOperationException("Deep-check modules already exist in the session: " + directory);
@@ -318,8 +321,11 @@ partial class Program
         Dictionary<string, string> failures = restored ? new(StringComparer.Ordinal)
             : BuildBindingModules(plan, leanPath);
         if (failures.Count != 0)
+        {
+            RejectCheckedFacts(targets, failures, attempt);
             throw new InvalidOperationException("Deep-check module build failed: " +
                 string.Join("; ", failures.Select(pair => pair.Key + ": " + pair.Value)));
+        }
         string[] modules = [.. targets.Requests.Select(request => request.Module).Distinct(StringComparer.Ordinal)];
         SortedDictionary<string, string> artifacts = new(StringComparer.Ordinal) { ["Extracted"] = extractedOlean };
         foreach (var module in modules.Where(module => module != "Extracted"))
@@ -525,7 +531,7 @@ partial class Program
                 continue;
             var distinct = request.Subject switch
             {
-                BindingSubject.Fact { Complete: true } fact => factTheorems.TryAdd(fact.Value, request.Audit.name),
+                BindingSubject.Fact fact => factTheorems.TryAdd(fact.Value, request.Audit.name),
                 BindingSubject.Image image => imageTheorems.TryAdd(image.Digest, request.Audit.name),
                 _ => true
             };
@@ -567,15 +573,17 @@ partial class Program
         BindingFact.PlatformTypeKinds => "the extraction selects no platform type or a defining or forwarding image is missing",
         BindingFact.EnumUnderlyingTypes => "the extraction selects no enum or a defining or forwarding image is missing",
         BindingFact.ValueTupleFieldOrder => "the supplied images do not cover a selected System.ValueTuple pair or triple",
-        BindingFact.ObjectFields => "the supplied images do not cover the extraction's platform definition of System.Object",
+        BindingFact.ObjectFields => "the supplied images do not cover the extraction's platform definition of " +
+            "System.Object or an assembly whose metadata the evidence carries",
         BindingFact.LayoutContent =>
             "no value layout was selected, or a layout or import lacks physical coverage",
         BindingFact.DispatchCatalogs =>
             "no virtual class slot was selected, or a hierarchy, reference or import lacks physical coverage",
         BindingFact.StaticData => "no checked theorem binds the static field data to the pinned images",
-        BindingFact.GenericConstraints =>
-            "no generic parameter was selected, or a declaration, layout or import lacks physical coverage",
-        BindingFact.PublicKeyTokens => "the supplied images do not cover the extraction pins' AssemblyRef targets",
+        BindingFact.GenericConstraints => "no generic parameter was selected, or a method's assembly, a declaration, " +
+            "layout or import lacks physical coverage",
+        BindingFact.PublicKeyTokens => "the supplied images do not cover the extraction pins, their AssemblyRef " +
+            "targets or an assembly whose metadata the evidence carries",
         BindingFact.ImportIdentities => "no complete check binds every generic call to its pinned producer and published contract",
         BindingFact.ImportedLayouts =>
             "no import selected a layout, or a selected layout has a nested struct field or another form the image " +
@@ -745,7 +753,13 @@ partial class Program
     string BindingToolchainKey(string package) => ContentKey(Sha(Path.Combine(package, "lean-toolchain")) +
         "\n" + Toolchain + "\n" + Sha(LeanExecutable));
 
-    /// <summary>Derives a coverage bit from the physical checks and proves its value for the selected methods.</summary>
+    /// <summary>The text that starts a coverage module's build error when its check rejects the images.</summary>
+    const string CheckRejection = "the check rejects the supplied images: ";
+
+    /// <summary>
+    /// Derives a coverage bit from the physical checks and proves its value for the selected methods.
+    /// A check that rejects the supplied images stops the module's build with its error, not a false theorem.
+    /// </summary>
     static string CoverageSource(string check, string proposition, string theorem, string macro, string module,
         string arguments = "Extracted.platformDefinitions Extracted.methodEvidence",
         string additionalImports = "", string declarations = "", string proof = "by decide +kernel") => $$"""
@@ -758,7 +772,9 @@ partial class Program
 
             open Lean Elab Term in
             elab "{{macro}}%" : term => do
-              return toExpr ((StrictBinding.{{check}} images {{arguments}}).toOption == some true)
+              match StrictBinding.{{check}} images {{arguments}} with
+              | .ok complete => return toExpr complete
+              | .error error => throwError "{{CheckRejection}}{repr error}"
 
             set_option debug.skipKernelTC true in
             /-- Supplied definitions pass the physical check. The last argument records completeness. -/
@@ -809,54 +825,24 @@ partial class Program
             end BindingAudit
 
             """);
-        if (plan.ObjectFields is { } complete)
-            File.WriteAllText(ModuleSource(plan.Output, ObjectFieldsModule), $$"""
-                import BindingAudit.Images
-                import Extracted
-                import StrictBinding.ObjectFields
-
-                namespace BindingAudit
-
-                set_option debug.skipKernelTC true in
-                /-- The supplied reference images agree with these methods about System.Object fields. -/
-                theorem objectFields :
-                    StrictBinding.{{ObjectProposition(complete)}} images Extracted.methodEvidence := by decide +kernel
-
-                end BindingAudit
-
-                """);
-        if (plan.TupleFields is { } pairComplete)
-            File.WriteAllText(ModuleSource(plan.Output, TupleFieldsModule), $$"""
-                import BindingAudit.Images
-                import Extracted
-                import StrictBinding.TupleFields
-
-                namespace BindingAudit
-
-                set_option debug.skipKernelTC true in
-                /-- Each pinned platform tuple declares the selected layout's fields in generic slot order. -/
-                theorem tupleFields : StrictBinding.{{TupleProposition(pairComplete)}} images
-                    Extracted.methodEvidence Extracted.rawLayouts := by decide +kernel
-
-                end BindingAudit
-
-                """);
-        if (plan.PublicKeys is { } keysComplete)
-            File.WriteAllText(ModuleSource(plan.Output, PublicKeysModule), $$"""
-                import BindingAudit.Images
-                import Extracted
-                import StrictBinding.PublicKeys
-
-                namespace BindingAudit
-
-                set_option debug.skipKernelTC true in
-                /-- The supplied reference images carry the keys named by the extraction pins. -/
-                theorem publicKeyTokens : StrictBinding.{{KeyProposition(keysComplete)}} images
-                    Extracted.assemblies Extracted.methodEvidence := by decide +kernel
-
-                end BindingAudit
-
-                """);
+        if (plan.ObjectFields)
+        {
+            File.WriteAllText(ModuleSource(plan.Output, ObjectFieldsModule), CoverageSource(
+                "checkObjectFields", "ObjectFieldsChecked", "objectFields", "objectCoverage", "ObjectFields",
+                "Extracted.methodEvidence"));
+        }
+        if (plan.TupleFields)
+        {
+            File.WriteAllText(ModuleSource(plan.Output, TupleFieldsModule), CoverageSource(
+                "checkTupleFields", "TupleFieldsChecked", "tupleFields", "tupleCoverage", "TupleFields",
+                "Extracted.methodEvidence Extracted.rawLayouts"));
+        }
+        if (plan.PublicKeys)
+        {
+            File.WriteAllText(ModuleSource(plan.Output, PublicKeysModule), CoverageSource(
+                "checkPublicKeys", "PublicKeysChecked", "publicKeyTokens", "keyCoverage", "PublicKeys",
+                "Extracted.assemblies Extracted.methodEvidence"));
+        }
         if (plan.Imports is { } publications)
             File.WriteAllText(ModuleSource(plan.Output, ImportsModule), PublishedImportsSource(publications));
         if (plan.ImportedLayouts)
@@ -920,8 +906,10 @@ partial class Program
     }
 
     /// <summary>
-    /// Why a whole-evidence fact is not checked: the evidence names an assembly no image is pinned under, or
-    /// managed declarations carry bodies and rows that no claim reads. No entry means every such fact is checked.
+    /// Why a whole-evidence fact is not checked: the evidence names an unpinned assembly or has managed declarations.
+    /// No claim reads the bodies and rows of a managed declaration. No entry means every such fact is checked.
+    /// An unpinned assembly also leaves incomplete the checks that read every method's assembly or carried slice.
+    /// Their entries only explain a result that is not reconfirmed.
     /// </summary>
     static Dictionary<BindingFact, string> UncoveredEvidence(EvidenceSurvey survey,
         ILookup<string, BindingImagePin> pinsByIdentity)
@@ -938,8 +926,19 @@ partial class Program
             if (reasons.Any(reason => reason is not null))
                 uncovered.Add(fact, string.Join(", and ", reasons.OfType<string>()));
         }
+        if (unpinned is not null)
+        {
+            foreach (var fact in EveryAssemblyFacts)
+            {
+                uncovered.Add(fact, NotCoveredReason(fact) + "; " + unpinned);
+            }
+        }
         return uncovered;
     }
+
+    /// <summary>The facts whose checks read the image of every method's assembly or of every carried slice.</summary>
+    static readonly BindingFact[] EveryAssemblyFacts =
+        [BindingFact.ObjectFields, BindingFact.GenericConstraints, BindingFact.PublicKeyTokens];
 
     /// <summary>
     /// The assemblies of the layouts import slots selected that no supplied image is pinned under with the digest
@@ -1024,12 +1023,6 @@ partial class Program
             "genericImportCoverage", "GenericImports", "Extracted.profile Extracted.methodEvidence Extracted.imports publications%",
             "\n" + modules, declarations);
     }
-
-    static string KeyProposition(bool complete) => complete ? "PublicKeysBound" : "SuppliedPublicKeysValid";
-
-    static string TupleProposition(bool complete) => complete ? "TupleFieldsBound" : "SuppliedTupleFieldsValid";
-
-    static string ObjectProposition(bool complete) => complete ? "ObjectFieldsBound" : "SuppliedObjectFieldsValid";
 
     static string ModuleSource(string directory, string module) =>
         Path.Combine(directory, module.Replace('.', Path.DirectorySeparatorChar) + ".lean");
@@ -1235,26 +1228,20 @@ partial class Program
         };
         var imagesEq = App(Const("Eq", 1), App(Const("List", 0), pinned), Const("BindingAudit.images"), images);
         List<BindingRequest> platform = [];
-        if (plan.ObjectFields is { } complete)
+        if (plan.ObjectFields)
         {
-            var statement = App(Const("StrictBinding." + ObjectProposition(complete)), Const("BindingAudit.images"),
-                Const("Extracted.methodEvidence"));
-            platform.Add(new(ObjectFieldsModule, new("BindingAudit.objectFields", statement, ApprovedAxioms),
-                new BindingSubject.Fact(BindingFact.ObjectFields, complete)));
+            platform.Add(Coverage(ObjectFieldsModule, "BindingAudit.objectFields", "ObjectFieldsChecked",
+                BindingFact.ObjectFields, "methodEvidence"));
         }
-        if (plan.TupleFields is { } pairComplete)
+        if (plan.TupleFields)
         {
-            var statement = App(Const("StrictBinding." + TupleProposition(pairComplete)), Const("BindingAudit.images"),
-                Const("Extracted.methodEvidence"), Const("Extracted.rawLayouts"));
-            platform.Add(new(TupleFieldsModule, new("BindingAudit.tupleFields", statement, ApprovedAxioms),
-                new BindingSubject.Fact(BindingFact.ValueTupleFieldOrder, pairComplete)));
+            platform.Add(Coverage(TupleFieldsModule, "BindingAudit.tupleFields", "TupleFieldsChecked",
+                BindingFact.ValueTupleFieldOrder, "methodEvidence", "rawLayouts"));
         }
-        if (plan.PublicKeys is { } keysComplete)
+        if (plan.PublicKeys)
         {
-            var statement = App(Const("StrictBinding." + KeyProposition(keysComplete)), Const("BindingAudit.images"),
-                Const("Extracted.assemblies"), Const("Extracted.methodEvidence"));
-            platform.Add(new(PublicKeysModule, new("BindingAudit.publicKeyTokens", statement, ApprovedAxioms),
-                new BindingSubject.Fact(BindingFact.PublicKeyTokens, keysComplete)));
+            platform.Add(Coverage(PublicKeysModule, "BindingAudit.publicKeyTokens", "PublicKeysChecked",
+                BindingFact.PublicKeyTokens, "assemblies", "methodEvidence"));
         }
         if (plan.Imports is { } publications)
         {
@@ -1327,13 +1314,41 @@ partial class Program
             .Append(MemberLinksModule);
         if (plan.Imports is not null) facts = facts.Append(ImportsModule);
         if (plan.ImportedLayouts) facts = facts.Append(ImportedLayoutsModule);
-        if (plan.ObjectFields.HasValue) facts = facts.Append(ObjectFieldsModule);
-        if (plan.TupleFields.HasValue) facts = facts.Append(TupleFieldsModule);
-        if (plan.PublicKeys.HasValue) facts = facts.Append(PublicKeysModule);
+        (bool Selected, string Module)[] platform =
+            [(plan.ObjectFields, ObjectFieldsModule), (plan.TupleFields, TupleFieldsModule),
+                (plan.PublicKeys, PublicKeysModule)];
+        facts = facts.Concat(platform.Where(check => check.Selected).Select(check => check.Module));
         foreach (var module in facts)
             if (failures.ContainsKey(ImagesModule)) failures[module] = "build: " + ImagesModule + " did not build";
             else if (Build(module) is { } pagedError) failures[module] = "build: " + pagedError;
         return failures;
+    }
+
+    /// <summary>
+    /// Marks failed each fact whose coverage module stopped building because its check rejected the supplied images.
+    /// Any other build failure, such as a module whose prerequisite did not build, names no rejected fact.
+    /// </summary>
+    static void RejectCheckedFacts(BindingTargets targets, IReadOnlyDictionary<string, string> failures,
+        DeepCheckAttempt? attempt)
+    {
+        if (attempt is null)
+        {
+            return;
+        }
+        foreach (var request in targets.Requests)
+        {
+            if (request is not { CoveragePredicate: not null, Subject: BindingSubject.Fact fact } ||
+                !failures.TryGetValue(request.Module, out var failure))
+            {
+                continue;
+            }
+            var rejection = failure.IndexOf(CheckRejection, StringComparison.Ordinal);
+            if (rejection >= 0)
+            {
+                attempt.RejectFact(fact.Value, "The check rejected the supplied images while its module built: " +
+                    failure[(rejection + CheckRejection.Length)..]);
+            }
+        }
     }
 
     /// <summary>The content key of the StrictBinding sources below `root`.</summary>

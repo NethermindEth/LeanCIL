@@ -12,6 +12,8 @@ internal sealed record ContractType(string Kind, string Scope, string Name, Cont
     {
         ContractMethodMetadata.RejectModifiers(type);
         if (type is ByReferenceType reference) return new("byref", "", "", Read(reference.ElementType));
+        if (ContractMethodMetadata.PrimitiveSpan(type) is { } span)
+            return new("span", TypeTests.RuntimeScope, span.ElementType.FullName, Read(span.GenericArguments[0]));
         if (type is TypeSpecification or GenericParameter)
             throw new InvalidDataException("Unsupported imported signature type: " + type.FullName);
         if (type.MetadataType == MetadataType.Void) RuntimeModels.ValidateTypeIdentity(type, type.Module);
@@ -30,6 +32,8 @@ internal sealed record ContractType(string Kind, string Scope, string Name, Cont
         "atom" when Head != TypeHead.None =>
             RuntimePrimitive ?? $".atom {IdentityText.Quote(Scope)} {IdentityText.Quote(Name)} {Head.ToLean()}",
         "byref" when Element is not null => ".byref (" + Element.Lean + ")",
+        "span" when Element is not null =>
+            $".apply (.constructor {GenericEvidence.ScopeTerm(Scope)} {IdentityText.Quote(Name)}) ({Element.Lean})",
         _ => throw new InvalidDataException("Invalid imported type metadata.")
     };
 }
@@ -89,6 +93,15 @@ internal static class ContractMethodMetadata
 
     internal static void ValidateType(ContractType type)
     {
+        if (type is not null && type.Kind == "span")
+        {
+            if (type.Scope != TypeTests.RuntimeScope || type.Name is not ("System.Span`1" or "System.ReadOnlySpan`1") ||
+                type.Head != TypeHead.None || type.Element is not { Kind: "atom" } element ||
+                element.Scope != TypeTests.RuntimeScope || !PrimitiveName(element.Name))
+                throw new InvalidDataException("Invalid imported type metadata.");
+            ValidateType(element);
+            return;
+        }
         if (type is null || type.Kind is not ("atom" or "byref" or "void") ||
             (type.Kind == "atom" && (string.IsNullOrWhiteSpace(type.Scope) || string.IsNullOrWhiteSpace(type.Name) ||
                 type.Element is not null || type.Head == TypeHead.None || !Enum.IsDefined(type.Head))) ||
@@ -142,6 +155,15 @@ internal static class ContractMethodMetadata
         if (method is GenericInstanceMethod generic)
             foreach (TypeReference argument in generic.GenericArguments) RejectModifiers(argument);
     }
+
+    /// <summary>A <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> of a primitive integer <c>T</c>, which crosses
+    /// an import boundary as one span value; null for any other type.</summary>
+    internal static GenericInstanceType? PrimitiveSpan(TypeReference type) =>
+        type is GenericInstanceType span && OpenSpan(span) && Primitive(span.GenericArguments[0]) ? span : null;
+
+    static bool OpenSpan(GenericInstanceType span) =>
+        RuntimeModels.ExactScope(span.ElementType, PlatformAssemblies.SystemRuntime) &&
+        span.ElementType.FullName is "System.Span`1" or "System.ReadOnlySpan`1" && span.GenericArguments.Count == 1;
 
     internal static bool Primitive(TypeReference type) => type is not TypeSpecification &&
         RuntimeModels.ExactScope(type, PlatformAssemblies.SystemRuntime) && type.IsValueType &&
@@ -210,14 +232,14 @@ internal static class ContractMethodMetadata
     {
         RejectModifiers(definition, selected: true);
         ModifierTwins.Reject(definition);
-        // An entry may be a static method of a generic class: method arguments come first, then the owner's.
+        // An entry may be a member of a generic type: method arguments come first, then the owner's.
         int ownerArity = definition.DeclaringType.GenericParameters.Count;
-        if ((ownerArity != 0 && (!entry || !definition.IsStatic)) ||
-            definition.GenericParameters.Count + ownerArity != arguments.Length)
+        if ((ownerArity != 0 && !entry) || definition.GenericParameters.Count + ownerArity != arguments.Length)
             throw Shape("Contract method requires an exact closed generic instantiation." +
-                (ownerArity == 0 ? "" : $"\n  Pass {definition.GenericParameters.Count} method type argument(s) " +
-                    $"followed by {ownerArity} for {definition.DeclaringType.FullName}; only static methods " +
-                    "of a generic type can be an entry."), InstantiationKey, definition.FullName);
+                (ownerArity == 0 || !entry ? "" :
+                    $"\n  Pass {definition.GenericParameters.Count} method type argument(s) " +
+                    $"followed by {ownerArity} for {definition.DeclaringType.FullName}."),
+                InstantiationKey, definition.FullName);
         // Imported calls bind across assemblies, so only an entry may close over its own module's value types.
         if (arguments.Any(type => !Primitive(type) && !(entry && type.IsValueType &&
                 (type.Module == definition.Module || PinnedAssemblies.Active?.ModuleOf(type) is not null))))
@@ -376,6 +398,11 @@ internal static class ContractMethodMetadata
         {
             GenericParameter parameter => (parameter.Type == GenericParameterType.Method ? "method:" : "type:") + parameter.Position,
             ByReferenceType reference => "byref:" + Part(OpenType(reference.ElementType)),
+            // Spelled as an entry spells a generic instance, so imports match exported definition identities;
+            // the closed signature, compared separately, still admits only primitive elements.
+            GenericInstanceType span when OpenSpan(span) &&
+                (Primitive(span.GenericArguments[0]) || span.GenericArguments[0] is GenericParameter) =>
+                "generic:" + Part(OpenType(span.ElementType)) + Part("1") + Part(OpenType(span.GenericArguments[0])),
             TypeSpecification => throw new InvalidDataException("Unsupported imported signature type: " + type.FullName),
             _ => "atom:" + Part(LayoutEvidence.Scope(type)) + Part(type.FullName) + (type.IsValueType ? "v" : "r")
         };
