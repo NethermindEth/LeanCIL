@@ -902,7 +902,7 @@ partial class Program
                 leanPath += Path.PathSeparator + deepRoot;
                 deep = BuildDeepSession(deepRoot, leanPath, extractedPaths[0],
                     extractions[members[0]], matchedPins!, () => Stage(proceeding, "deep-check sources"),
-                    ConsumerDeepEnvironment(), checkedClosures);
+                    ConsumerDeepEnvironment(), checkedClosures, deepRun?.Attempt);
                 if (deep.Restored)
                 {
                     deepCacheHits++;
