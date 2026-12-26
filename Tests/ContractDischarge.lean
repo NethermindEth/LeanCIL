@@ -4738,6 +4738,71 @@ theorem cil_contract_returns_unfolds_prop_and_folds_tiled_words :
 
 #print axioms cil_contract_returns_unfolds_prop_and_folds_tiled_words
 
+/-- A single packed store writes the same caller output as the four scalar stores. -/
+@[cil_code] private def packedWriteMethod : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- A vector store satisfies the scalar contract's consumer-defined four-limb postcondition. -/
+theorem cil_contract_returns_packed_words :
+    (MethodContract.mk (Input := Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64)
+      (Output := Unit)
+      (fun p => [.reference (.address p.1),
+        .scalar (.v256 (CIL.Vector.pack256 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2))])
+      (fun _ => [])
+      (fun p m => ValidCall m [] [wideView p.1])
+      (fun p => [(p.1, 32)])
+      (fun p _ final _ => wordPost p.1 (fourWords p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) final)).Holds
+      [packedWriteMethod] 0 := by
+  intro ⟨outRef, w0, w1, w2, w3⟩ caller valid
+  have found : ([packedWriteMethod] : CIL.Program)[0]? = some packedWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_packed_words
+
+/-- The closed condition selects the written limbs before the payload comparison. -/
+theorem cil_contract_returns_conditional_words
+    (caller : Memory) (outRef : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef]) :
+    WP (Execution (fun fuel => invoke [fourWordWriteMethod] fuel 0
+      [.reference (.address outRef), .scalar (.i64 w0), .scalar (.i64 w1),
+        .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (bif fourWordWriteMethod.returnsValue then
+          numberBytes (fourWords w3 w2 w1 w0).toNat 32
+        else numberBytes (fourWords w0 w1 w2 w3).toNat 32)) := by
+  have _ := valid
+  have found : ([fourWordWriteMethod] : CIL.Program)[0]? = some fourWordWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_conditional_words
+
+open CIL.Vector in
+/-- Lane rewrites in a two-output postcondition still see the packed vector under each lane. -/
+theorem cil_contract_returns_using_lane_hints
+    (caller : Memory) (low high : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [wordView low, wordView high])
+    (distinct : List.Pairwise (· ≠ ·) [low.allocation, high.allocation]) :
+    WP (Execution (fun fuel => invoke [twoOutputStoreMethod] fuel 0
+      [.reference (.address low), .reference (.address high),
+        .scalar (.i64 (lane64 (pack256 w0 w1 w2 w3) 0)),
+        .scalar (.i64 (lane64 (pack256 w0 w1 w2 w3) 3))] caller))
+      (fun result =>
+        Confined [(low, 8), (high, 8)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 low 8 1 = .ok (numberBytes w0.toNat 8) ∧
+        read result.1 high 8 1 = .ok (numberBytes w3.toNat 8)) := by
+  have _ := valid
+  have _ := distinct
+  cil_contract_steps []
+  cil_contract_returns using [lane256_0, lane256_3]
+
+#print axioms cil_contract_returns_using_lane_hints
+
 private def fourWordWriteRightContract :
     MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
   args p := fourWordWriteContract.args p
