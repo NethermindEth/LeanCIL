@@ -91,6 +91,9 @@ def narrowValue (kind : Option NarrowKind) (value : Value) : Option Value :=
 inductive LocalKind where
   | narrow (kind : NarrowKind)
   | aggregate (size : Fin (2^64))
+  /-- A byref-like struct of `size` bytes holding the span fields `spans`. Byte access to a span
+      field faults, so only field instructions reach it. -/
+  | structWithSpans (size : Fin (2^64)) (spans : List SpanField)
   /-- A span root stores provenance rather than serializing a managed pointer into bytes. -/
   | span (width : Nat) (writable : Bool)
   /-- A typed array root keeps its shape and reference without encoding object headers. -/
@@ -334,6 +337,41 @@ structure StaticInitializer where
   construct : Bool := false
   deriving DecidableEq, Repr
 
+/-- An instruction of the part of a static constructor that builds a readonly array field: the
+    constant length and `newarr`, then `dup; ldc index; ldc value; conversions; stelem` stores. -/
+inductive StaticArrayStep where
+  | ldc_i4 (value : W32)
+  | ldc_i8 (value : W64)
+  | conv_i8 | conv_u8 | conv_i4 | conv_u4 | conv_i | conv_u
+  | dup
+  | newarr (element : Extraction.TypeExpr)
+  | stelem (kind : NumericKind)
+  | stelem_any (element : Extraction.TypeExpr)
+  deriving DecidableEq, Repr
+
+/-- The instruction a static array step runs. -/
+def StaticArrayStep.instruction : StaticArrayStep → Instruction
+  | .ldc_i4 value => .ldc_i4 value
+  | .ldc_i8 value => .ldc_i8 value
+  | .conv_i8 => .conv_i8
+  | .conv_u8 => .conv_u8
+  | .conv_i4 => .conv_i4
+  | .conv_u4 => .conv_u4
+  | .conv_i => .conv_i
+  | .conv_u => .conv_u
+  | .dup => .dup
+  | .newarr element => .newarr element
+  | .stelem kind => .stelem kind
+  | .stelem_any element => .stelem_any element
+
+/-- How a static constructor built a readonly array field: `code` allocates the array and stores
+    its elements, and `data`, when present, is the field data `RuntimeHelpers.InitializeArray`
+    then copies over all of it. -/
+structure StaticArrayInitializer where
+  code : List StaticArrayStep
+  data : Option (List (BitVec 8)) := none
+  deriving DecidableEq, Repr
+
 /-- A static field the method reads: its bytes as extracted, and where they came from. `field` is
     the field as the instruction at the site names it, which metadata binding ties to its row;
     `identity` keys the field's storage. -/
@@ -341,7 +379,7 @@ structure StaticDescriptor where
   identity : Nat
   field : Extraction.FieldRef
   bytes : List (BitVec 8)
-  /-- `some` for a value fixed by its static constructor, `none` for RVA data. -/
+  /-- `some` for a value fixed by its static constructor, `none` for RVA data or an array. -/
   initializer : Option StaticInitializer := none
   /-- Integer fields use their byte width and this signed-load flag; aggregates use `none`. -/
   scalar : Option Bool := none
@@ -351,9 +389,11 @@ structure StaticDescriptor where
   /-- A constructor-fixed value extraction cannot compute. Loads read the caller's static binding
       and fault without one; `bytes` gives only the width and its contents are never read. -/
   opaqueValue : Bool := false
-  /-- For an opaque field holding an array of this element: its storage is one class slot whose
-      reference a load reads as `ldfld` reads an array field. -/
+  /-- A primitive array field. An opaque field holds one reference slot. A computed field
+      provides immutable storage for the elements. -/
   array : Option ArrayElement := none
+  /-- For a computed array, the constructor code `StaticValuesValid` reruns to rebuild `bytes`. -/
+  arrayInitializer : Option StaticArrayInitializer := none
   deriving DecidableEq, Repr
 
 /-- How `this` reaches an instance method: an object reference for a class method, a managed

@@ -47,14 +47,14 @@ def rawLayouts : List RawLayout := [
 
 /-- The layouts CoreCLR computes for `rawLayouts`. -/
 def computedLayouts : Array ComputedLayout := #[
-  ⟨{ size := 4, fields := [{ offset := 0, width := 4 }] }, 4⟩,
+  ⟨{ size := 4, fields := [{ offset := 0, width := 4 }] }, 4, []⟩,
   ⟨{ size := 12, fields := [{ offset := 0, width := 2 }, { offset := 4, width := 4 },
-    { offset := 8, width := 4, aggregate := true }] }, 4⟩,
-  ⟨{ size := 4, fields := [{ offset := 0, width := 4 }] }, 4⟩,
+    { offset := 8, width := 4, aggregate := true }] }, 4, []⟩,
+  ⟨{ size := 4, fields := [{ offset := 0, width := 4 }] }, 4, []⟩,
   ⟨{ size := 64, fields := [{ offset := 0, width := 32 }, { offset := 32, width := 16 },
-    { offset := 48, width := 4 }] }, 32⟩,
+    { offset := 48, width := 4 }] }, 32, []⟩,
   ⟨{ size := 16, fields := [{ offset := 0, width := 12, aggregate := true },
-    { offset := 12, width := 4 }] }, 4⟩]
+    { offset := 12, width := 4 }] }, 4, []⟩]
 
 theorem layouts_valid : LayoutsValid rawLayouts computedLayouts .x64 := by decide +kernel
 #print axioms layouts_valid
@@ -81,7 +81,7 @@ theorem sizeof_forgeries :
       initLocals := false, maxStack := 1, genericParameters := []
       code := [{ site with operand := .type forged }] }
     ¬ ObjectOperandsValid raw [true] body ∧
-      ¬ LayoutsValid rawLayouts (computedLayouts.set! 0 ⟨⟨12, [⟨0, 4, false⟩]⟩, 4⟩) .x64 ∧
+      ¬ LayoutsValid rawLayouts (computedLayouts.set! 0 ⟨⟨12, [⟨0, 4, false⟩]⟩, 4, []⟩) .x64 ∧
       scalarEmissionMatches none none site [] (.sizeof inner) = true ∧
       scalarEmissionMatches none none site [] (.sizeof pair) = false := by
   decide +kernel

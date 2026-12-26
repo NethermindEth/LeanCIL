@@ -59,6 +59,26 @@ theorem Memory.Equivalent.staticInstruction {m n : Memory} (same : m.Equivalent 
 
 #print axioms Memory.Equivalent.staticInstruction
 
+/-- Equivalent memories give equivalent results for an array field load. -/
+theorem Memory.Equivalent.staticArrayLoad {m n : Memory} (same : m.Equivalent n)
+    (descriptor : CIL.StaticDescriptor) (element : CIL.ArrayElement) :
+    ResultEquivalent MemoryFirstEquivalent (CIL.Safety.staticArrayLoad descriptor element m)
+      (CIL.Safety.staticArrayLoad descriptor element n) := by
+  unfold CIL.Safety.staticArrayLoad
+  apply ResultEquivalent.bind (same.staticReference _)
+  intro left right related
+  obtain ⟨memory, reference⟩ := left
+  obtain ⟨otherMemory, otherReference⟩ := right
+  obtain ⟨equivalent, rfl⟩ := related
+  simp only [checkedAt, equivalent.arrayValidate]
+  repeat first
+    | exact .ok ⟨equivalent, rfl⟩
+    | exact .error _
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+
+#print axioms Memory.Equivalent.staticArrayLoad
+
 /-- Equivalent memories give equivalent results for `ldsfld`. -/
 theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (pc : Nat) :
@@ -69,6 +89,7 @@ theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
   all_goals repeat first
     | exact .ok ⟨same, rfl⟩
     | exact .error _
+    | exact same.staticArrayLoad _ _
     | (apply ResultEquivalent.bind (same.staticReference _)
        intro left right related
        obtain ⟨memory, reference⟩ := left

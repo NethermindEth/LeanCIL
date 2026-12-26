@@ -200,20 +200,23 @@ private def localStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
   | .aggregate identity _ => ownedBy scope identity
   | _ => false
 
-/-- Loads and addresses bind immutable storage. A store does not decode, so its position stays
-    a hole and a method with a reachable store is refused. -/
+/-- Loads and addresses bind immutable storage; an array field is only loaded. A store does not
+    decode, so its position stays a hole and a method with a reachable store is refused. -/
 private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner : String)
     (descriptor : StaticDescriptor) (opcode : Nat) : Option Instruction := do
   let field := descriptor.field
   guard (localStaticOwner methodOwner field.owner && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
-  if descriptor.scalar.isNone && descriptor.array.isNone then
-    guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)
-  if descriptor.opaqueValue then
+  if descriptor.array.isSome then
     guard (opcode == 126 && initializerYields [] descriptor)
   else
-    let init ← descriptor.initializer
-    guard (init.literal.isNone || initializerYields [] descriptor)
+    if descriptor.scalar.isNone then
+      guard (environment.valueShape field.type == .aggregate descriptor.bytes.length)
+    if descriptor.opaqueValue then
+      guard (opcode == 126 && initializerYields [] descriptor)
+    else
+      let init ← descriptor.initializer
+      guard (init.literal.isNone || initializerYields [] descriptor)
   guard (opcode == 126 || opcode == 127)
   Instruction.staticField? opcode field
 
@@ -224,6 +227,9 @@ private def staticInstruction (profile : FeatureProfile) (environment : CallLayo
   if let some word := platformField raw then
     guard (profile.littleEndian && site.isNone)
     return .ldc_i4 word
+  if emptyStringLoad raw then
+    guard site.isNone
+    return .ldstr ""
   let data ← site
   let field := data.descriptor.field
   guard (raw.operand == .field field.owner field.index field.type field.name true)
@@ -238,7 +244,8 @@ private def staticInstruction (profile : FeatureProfile) (environment : CallLayo
   | _ => none
 
 /-- A call's raw claim determines its required instruction. Occupied pcs keep the linked
-    prefixes for the managed-call checks. An unlinked lowering cannot discard a prefix. -/
+    prefixes for the managed-call checks.
+    An unlinked site decodes through the runtime table only where `modelSite` holds. -/
 def methodInstruction (profile : FeatureProfile) (environment : CallLayouts)
     (methodOwner : String) (statics : Std.TreeMap Nat StaticFieldSite) (occupied : Std.TreeSet Nat)
     (roles : Array (Option FoldRole)) (reachable : Array Bool) :
@@ -252,7 +259,7 @@ def methodInstruction (profile : FeatureProfile) (environment : CallLayouts)
     else if occupied.contains pc then
       (runtimeCatalog.linkedRequirement environment profile raw).decode
         (fun _ => Instruction.ofRaw previous raw)
-    else if previous.any (isPrefixOpcode ·.opcode) then .unadmitted raw.opcode
+    else if !modelSite previous raw then .unadmitted raw.opcode
     else
       (runtimeCatalog.callRequirement environment profile none raw).decode
         (fun _ => Instruction.ofRaw previous raw)

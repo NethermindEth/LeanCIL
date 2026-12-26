@@ -962,19 +962,55 @@ def walkTailCallIdx? (decl : LocalDecl) : Option Nat :=
     | _ => none
   | _ => none
 
+open Lean in
+/-- `memory` followed by each memory it entered an activation from, innermost last. -/
+partial def enteredFrom (memory : Expr) (found : Array Expr := #[]) : Array Expr :=
+  let found := found.push memory.consumeMData
+  match argumentsOf? memory.consumeMData ``CIL.Safety.Memory.enterActivation 1 with
+  | some #[inner] => enteredFrom inner found
+  | _ => found
+
+open Lean in
+/-- `memory` without its outer `Memory.enterActivation` applications, and how many it had. -/
+def peelActivations (memory : Expr) : Expr × Nat := Id.run do
+  let mut base := memory.consumeMData
+  let mut layers := 0
+  while base.isAppOfArity ``CIL.Safety.Memory.enterActivation 1 do
+    base := base.appArg!.consumeMData
+    layers := layers + 1
+  return (base, layers)
+
 open Lean Meta in
-/-- Fast equality check for memory expressions: returns `true` immediately on pointer equality and
-    `false` immediately on distinct non-let free variables, falling back to `isDefEq` only when
-    needed. -/
+/-- Whether two memories provably differ without unfolding either: one enters more activations
+    over the same base, so its next identity is larger, or one is a variable without a value that
+    the other neither mentions nor can unfold into through a metavariable or let-bound variable.
+    Comparing such a pair by `isDefEq` would only unfold the other side to fail. -/
+def memoriesApart (a b : Expr) : MetaM Bool := do
+  let lctx ← getLCtx
+  let unbound (free : FVarId) := (lctx.find? free).any (!·.isLet)
+  -- A walk compares its fresh memory variable with the variables from earlier calls.
+  if let (.fvar left, .fvar right) := (a, b) then
+    return left != right && unbound left && unbound right
+  let (aBase, aLayers) := peelActivations a
+  let (bBase, bLayers) := peelActivations b
+  if aLayers != bLayers && aBase == bBase then return true
+  let apart (memory other : Expr) :=
+    memory.isFVar && unbound memory.fvarId! && !other.hasMVar &&
+      !other.containsFVar memory.fvarId! &&
+      !other.hasAnyFVar fun free => (lctx.find? free).any (·.isLet)
+  return apart a b || apart b a
+
+open Lean Meta in
+/-- Whether `a` and `b` can be the same memory: `true` on syntactic equality, `false` on
+    memories `memoriesApart` separates, and `isDefEq` otherwise. Unifying two distinct memories
+    unfolds the reads, writes and activations that build them, at a cost that grows with every
+    memory a walk has passed. -/
 def exprMemEq (a b : Expr) : MetaM Bool := do
   if a == b then return true
   let a := a.consumeMData
   let b := b.consumeMData
   if a == b then return true
-  if a.isFVar && b.isFVar then
-    let lctx ← getLCtx
-    if let (some da, some db) := (lctx.find? a.fvarId!, lctx.find? b.fvarId!) then
-      if !da.isLet && !db.isLet then return false
+  if ← memoriesApart a b then return false
   withNewMCtxDepth (isDefEq a b)
 
 open Lean Elab Tactic Meta in

@@ -164,7 +164,7 @@ theorem field_store_literal_conversion (left right : CIL.W64)
 theorem branch_nonzero_literal (word unrelated : CIL.W64) (memory : Memory)
     (_unrelated : unrelated ≠ 0#64) (nonzero : word ≠ 0#64) :
     invoke [truthBranchBody (.brtrue 4)] 5 0 [.scalar (.i64 word)] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 2)]) := by
   fail_if_success (cil_checked_steps [_unrelated]; done)
   cil_checked_steps [nonzero]
 #print axioms branch_nonzero_literal
@@ -172,7 +172,7 @@ theorem branch_nonzero_literal (word unrelated : CIL.W64) (memory : Memory)
 /-- A positive 32-bit case fact uses the same literal spelling for a zero branch. -/
 theorem branch_zero_literal (word : CIL.W32) (memory : Memory) (zero : word = 0#32) :
     invoke [truthBranchBody (.brfalse 4)] 5 0 [.scalar (.i32 word)] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 2)]) := by
   cil_checked_steps [zero]
 #print axioms branch_zero_literal
 
@@ -181,7 +181,7 @@ theorem branch_truth_fact (word unrelated : CIL.W32) (memory : Memory)
     (_unrelated : CIL.truth (.i32 unrelated) = some false)
     (truth : CIL.truth (.i32 word) = some false) :
     invoke [truthBranchBody (.brfalse 4)] 5 0 [.scalar (.i32 word)] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 2)]) := by
   fail_if_success (cil_checked_steps [_unrelated]; done)
   cil_checked_steps [truth]
 #print axioms branch_truth_fact
@@ -190,14 +190,14 @@ theorem branch_truth_fact (word unrelated : CIL.W32) (memory : Memory)
 theorem branch_truth_fact_fallback (word unrelated : CIL.W64) (memory : Memory)
     (_unrelated : CIL.truth (.i64 unrelated) = some false) (nonzero : word ≠ 0#64) :
     invoke [truthBranchBody (.brtrue 4)] 5 0 [.scalar (.i64 word)] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 2)]) := by
   cil_checked_steps [_unrelated, nonzero]
 #print axioms branch_truth_fact_fallback
 
 /-- A closed zero operand decides the negative branch condition without a supplied guard. -/
 theorem branch_closed_zero (memory : Memory) :
     invoke [truthBranchBody (.brtrue 4)] 5 0 [.scalar (.i32 0)] memory =
-      .ok (memory, [.scalar (.i64 1)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 1)]) := by
   cil_checked_steps []
 #print axioms branch_closed_zero
 
@@ -211,7 +211,7 @@ theorem branch_narrowed_literal (index : CIL.W32) (length : Nat) (memory : Memor
     (inside : index.toInt < (BitVec.ofNat 32 length).toInt) :
     invoke [narrowedBranchBody] 7 0
       [.scalar (.i32 index), .scalar (.i64 (BitVec.ofNat 64 length))] memory =
-      .ok (memory, [.scalar (.i64 2)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 2)]) := by
   cil_checked_steps [inside]
 #print axioms branch_narrowed_literal
 

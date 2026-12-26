@@ -6,6 +6,7 @@
 #:include ../scripts/Checking/LeanDiagnostics.cs
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
+#:include ContractSidecars.cs
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -69,7 +70,7 @@ theorem correctness : MethodContract.Holds ImportFixture.addOne Extracted.progra
   rintro value memory formed
   dsimp only [ImportFixture.addOne, MethodContract.Returns]
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps
@@ -212,16 +213,7 @@ var full = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consumer, 
 if (full.Code != 1 || !full.Output.Contains("initialization assumptions", StringComparison.Ordinal) ||
     File.Exists(Path.Combine(caller, "verified.json")))
     throw new InvalidOperationException("Full mode accepted a runtime initialization premise: " + full.Output);
-void Resign(JsonObject changed)
-{
-    var descriptor = new JsonObject();
-    foreach (var field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity",
-        "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = changed[field]!.DeepClone();
-    changed["interfaceDigest"] = ContentKey(descriptor.ToJsonString());
-    foreach (var certification in changed["certifications"]!.AsArray())
-        certification!["interfaceDigest"] = changed["interfaceDigest"]!.DeepClone();
-}
+void Resign(JsonObject changed) => BindContractInterface(changed);
 void Reject(Action<JsonObject> mutate, string marker)
 {
     var changed = JsonNode.Parse(original)!.AsObject();

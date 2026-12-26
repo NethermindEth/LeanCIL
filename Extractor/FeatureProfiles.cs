@@ -9,7 +9,7 @@ internal enum Feature
 {
     AdvSimd, Sse2, Ssse3, Sse42, Avx, Avx2, Avx512F, Avx512FVL, Bmi1,
     Sse41, Avx512DQ, Avx512DQVL, Bmi2, ArmBase64, Vector256Accelerated,
-    X86Base64, Vector128Accelerated, Avx512Vbmi, Aes, ArmAes
+    X86Base64, Vector128Accelerated, Avx512Vbmi, Aes, ArmAes, ArmSha3, Vector512Accelerated
 }
 
 // Runtime-visible capabilities for .NET 11 CoreCLR, including runtime disabling.
@@ -21,7 +21,7 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
     bool Sse41 = false, bool Avx512DQ = false, bool Avx512DQVL = false,
     bool Bmi2 = false, bool ArmBase64 = false, bool Vector256Accelerated = false,
     bool X86Base64 = false, bool Vector128Accelerated = false, bool Avx512Vbmi = false,
-    bool Aes = false, bool ArmAes = false)
+    bool Aes = false, bool ArmAes = false, bool ArmSha3 = false, bool Vector512Accelerated = false)
 {
     internal static FeatureProfile Scalar { get; } = new("scalar", "scalar", 64, true);
 
@@ -38,6 +38,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
         Feature.Vector256Accelerated => Vector256Accelerated,
         Feature.X86Base64 => X86Base64, Feature.Vector128Accelerated => Vector128Accelerated,
         Feature.Avx512Vbmi => Avx512Vbmi, Feature.Aes => Aes, Feature.ArmAes => ArmAes,
+        Feature.ArmSha3 => ArmSha3,
+        Feature.Vector512Accelerated => Vector512Accelerated,
         _ => throw new InvalidDataException($"Unknown feature: {feature}")
     };
 
@@ -59,7 +61,9 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
             // VBMI (.NET 11's AVX512v2 group) requires AVX-512, but x64-v4 machines differ on it.
             (Avx512Vbmi && !Avx512F) ||
             // AES is its own group on each architecture and requires only that architecture's base.
-            (ArmAes && !ArmBase64))
+            (ArmAes && !ArmBase64) ||
+            // ARM64 SHA3 is its own group too, requiring only ArmBase.
+            (ArmSha3 && !ArmBase64))
             throw new InvalidDataException($"Invalid execution profile: {Name}");
         // Every x86 ISA class derives from X86Base.
         if ((Sse2 || Ssse3 || Sse42 || Avx || Avx2 || Avx512F || Avx512FVL || Bmi1 || Sse41 || Avx512DQ || Avx512DQVL ||
@@ -69,9 +73,33 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
             Avx2 != Bmi1 || Avx2 != Bmi2 ||
             Avx512F != Avx512FVL || Avx512F != Avx512DQ || Avx512F != Avx512DQVL ||
             AdvSimd != ArmBase64 || Vector128Accelerated != (Sse2 || AdvSimd) ||
-            (Vector256Accelerated && !Avx2))
+            (Vector256Accelerated && !Avx2) ||
+            (Vector512Accelerated && (!Avx512F || !Vector256Accelerated)))
             throw new InvalidDataException($"Invalid execution profile: {Name}: " +
                 "capabilities split a .NET 11 CoreCLR runtime group; see docs/RUNTIME-PROFILES.md");
+    }
+
+    private static void CheckFields(string path, JsonElement profile, JsonSerializerOptions options)
+    {
+        var expected = JsonSerializer.SerializeToElement(Scalar, options).EnumerateObject()
+            .Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+        var actual = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in profile.EnumerateObject())
+            if (!actual.Add(field.Name)) duplicates.Add(field.Name);
+
+        List<string> errors = [];
+        Report("missing", expected.Except(actual));
+        Report("unknown", actual.Except(expected));
+        Report("duplicate", duplicates);
+        if (errors.Count != 0)
+            throw new InvalidDataException($"Invalid execution profile '{path}': {string.Join("; ", errors)}");
+
+        void Report(string problem, IEnumerable<string> fields)
+        {
+            var names = fields.Order(StringComparer.Ordinal).Select(field => field == "" ? "\"\"" : field).ToArray();
+            if (names.Length != 0) errors.Add($"{problem} fields: {string.Join(", ", names)}");
+        }
     }
 
     internal static FeatureProfile Select(string name)
@@ -84,11 +112,7 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
                 UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
             };
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(name[1..]));
-            string[] expected = JsonSerializer.SerializeToElement(Scalar, options).EnumerateObject()
-                .Select(p => p.Name).Order().ToArray();
-            string[] actual = document.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
-            if (!actual.SequenceEqual(expected))
-                throw new InvalidDataException("Execution profile requires every exact capability field");
+            CheckFields(name[1..], document.RootElement, options);
             FeatureProfile selected = document.RootElement.Deserialize<FeatureProfile>(options)
                 ?? throw new InvalidDataException("Missing execution profile");
             selected.Validate();
@@ -102,6 +126,7 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
             // .NET 11 enables x86-64-v3 (AVX2 with BMI1/BMI2) and v4 (AVX-512 F/DQ/VL) only as whole groups.
             // x86-64-v4 excludes VBMI, so x64-v4 covers only deployments where Avx512Vbmi is unsupported.
             // No x86-64 level includes AES, so every built-in covers only deployments without it.
+            // .NET 11 caps the vector width at 256 bits on some AVX-512 CPUs, so x64-v4 leaves Vector512 off.
             "x64-v3" or "x64-v4" => new(name, "x64", 64, true,
                 Sse2: true, Ssse3: true, Sse41: true, Sse42: true, Avx: true, Avx2: true, Bmi1: true, Bmi2: true,
                 Avx512F: name == "x64-v4", Avx512FVL: name == "x64-v4", Avx512DQ: name == "x64-v4", Avx512DQVL: name == "x64-v4",
@@ -120,7 +145,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
         avx512DQVL := {{Bool(Avx512DQVL)}}, bmi2 := {{Bool(Bmi2)}}, armBase64 := {{Bool(ArmBase64)}},
         vector256Accelerated := {{Bool(Vector256Accelerated)}},
         x86Base64 := {{Bool(X86Base64)}}, vector128Accelerated := {{Bool(Vector128Accelerated)}},
-        avx512Vbmi := {{Bool(Avx512Vbmi)}}, aes := {{Bool(Aes)}}, armAes := {{Bool(ArmAes)}} }
+        avx512Vbmi := {{Bool(Avx512Vbmi)}}, aes := {{Bool(Aes)}}, armAes := {{Bool(ArmAes)}},
+        armSha3 := {{Bool(ArmSha3)}}, vector512Accelerated := {{Bool(Vector512Accelerated)}} }
         """.ReplaceLineEndings(" ");
 
     internal static string LeanFeature(Feature feature) =>
@@ -193,6 +219,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
         {
             "System.Runtime.Intrinsics.Vector128" when reference.Name == "get_IsHardwareAccelerated" => Feature.Vector128Accelerated,
             "System.Runtime.Intrinsics.Vector256" when reference.Name == "get_IsHardwareAccelerated" => Feature.Vector256Accelerated,
+            "System.Runtime.Intrinsics.Vector512" when reference.Name == "get_IsHardwareAccelerated" =>
+                Feature.Vector512Accelerated,
             _ when reference.Name != "get_IsSupported" => throw new InvalidDataException($"Unclassified feature getter: {reference.FullName}"),
             // .NET 11 sets AdvSimd_Arm64 exactly when AdvSimd is set on ARM64; see docs/RUNTIME-PROFILES.md.
             "System.Runtime.Intrinsics.Arm.AdvSimd" or "System.Runtime.Intrinsics.Arm.AdvSimd/Arm64" => Feature.AdvSimd,
@@ -216,6 +244,8 @@ internal sealed record FeatureProfile(string Name, string Architecture, int Nati
             // .NET 11 sets each 64-bit Aes variant exactly when its base Aes is set; see docs/RUNTIME-PROFILES.md.
             "System.Runtime.Intrinsics.X86.Aes" or "System.Runtime.Intrinsics.X86.Aes/X64" => Feature.Aes,
             "System.Runtime.Intrinsics.Arm.Aes" or "System.Runtime.Intrinsics.Arm.Aes/Arm64" => Feature.ArmAes,
+            // .NET 11 sets Sha3_Arm64 exactly when Sha3 is set; see docs/RUNTIME-PROFILES.md.
+            "System.Runtime.Intrinsics.Arm.Sha3" or "System.Runtime.Intrinsics.Arm.Sha3/Arm64" => Feature.ArmSha3,
             _ => throw new InvalidDataException($"Unclassified feature getter: {reference.FullName}")
         };
     }

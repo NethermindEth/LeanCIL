@@ -9,28 +9,38 @@ namespace Nethermind.LeanCIL;
 // Readonly fields have one unconditional store, from a literal, M(constants) or new T(constants).
 // Lean rechecks stored bytes; recognizing the constructor store remains trusted.
 // A scalar whose stored value cannot be computed is opaque: proofs read it from the caller's memory.
-// A primitive array field is always opaque: its binding is a class slot holding the caller's array.
+// A primitive array field stores a new array, zeroed or filled from constants; Lean reruns the fill.
 internal static partial class StaticValues
 {
     // Opaque values carry zero bytes that give only the width; no initializer is extracted.
+    // An array value names its element's Lean term, carries every element's bytes and the Lean term of the
+    // initializer that Lean reruns to rebuild them.
     internal sealed record Value(FieldDefinition Field, MethodDefinition? Initializer, string[] Arguments,
-        byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false);
+        byte[] Bytes, string? Literal = null, bool Construct = false, bool Opaque = false,
+        string? ArrayElement = null, string? ArrayInitializer = null);
 
-    // BitConverter.IsLittleEndian is a profile constant, never a module static value.
+    // BitConverter.IsLittleEndian is a profile constant and String.Empty the interned empty literal.
+    // Neither is a module static value.
     internal static bool IsLoad(Instruction instruction) => instruction.OpCode.Code == Code.Ldsfld &&
-        !FeatureProfile.PlatformFieldQuery((FieldReference)instruction.Operand) ||
+        !FeatureProfile.PlatformFieldQuery((FieldReference)instruction.Operand) &&
+        !StringModels.EmptyFieldQuery((FieldReference)instruction.Operand) ||
         instruction.OpCode.Code == Code.Ldsflda && instruction.Operand is FieldReference reference &&
         reference.Resolve() is { } field && (field.Attributes & FieldAttributes.HasFieldRVA) == 0;
 
     /// <summary>Whether a scalar field's loads sign-extend, or null for an aggregate or array field.</summary>
     internal static bool? ScalarSign(FieldDefinition field) =>
-        MetadataValidation.IsAggregate(field.FieldType, field.Module) || ArrayElement(field) is not null ? null :
+        ArrayElementOf(field) is not null || MetadataValidation.IsAggregate(field.FieldType, field.Module) ? null :
             EnumTypes.Storage(field.FieldType).FullName is "System.SByte" or "System.Int16";
 
     static int Width(FieldDefinition field, string architecture) =>
-        ArrayElement(field) is not null ? ObjectSlot : MetadataValidation.IsAggregate(field.FieldType, field.Module)
+        ArrayElementOf(field) is { } element ? element.Width :
+        MetadataValidation.IsAggregate(field.FieldType, field.Module)
             ? MetadataValidation.Layout(field.FieldType, field.Module, architecture)
             : MetadataValidation.PrimitiveWidth(field.FieldType);
+
+    /// <summary>The element of a field typed as a one-dimensional array of an integer, Boolean or Char.</summary>
+    internal static Arrays.Element? ArrayElementOf(FieldDefinition field) =>
+        field.FieldType is ArrayType { IsVector: true } array ? Arrays.Primitive(array.ElementType) : null;
 
     static bool ThreadStatic(FieldDefinition field) =>
         field.CustomAttributes.Any(attribute => attribute.AttributeType.FullName == "System.ThreadStaticAttribute");
@@ -50,13 +60,6 @@ internal static partial class StaticValues
             return Enumerable.Range(0, width).Select(index => (byte)(word.Bits >> (8 * index))).ToArray();
         throw Unsupported(field, "Its initializer does not return a complete value of the field's storage type.");
     }
-
-    /// <summary>The element of a one-dimensional array of a primitive the field holds, or null.</summary>
-    internal static Arrays.Element? ArrayElement(FieldDefinition field) =>
-        field.FieldType is ArrayType { IsVector: true } array ? Arrays.Primitive(array.ElementType) : null;
-
-    // The model's class slot, which holds an array field's reference.
-    const int ObjectSlot = ObjectTypes.FieldSlot;
 
     abstract record Slot;
     sealed record Word(int Width, ulong Bits) : Slot;
@@ -87,10 +90,9 @@ internal static partial class StaticValues
             field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
-            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  " +
-                "Only same-assembly static readonly integer, enum, reference-free struct or primitive array " +
-                "fields are loaded.");
-        RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly " +
+                "static readonly integer, enum, reference-free struct or primitive array fields are loaded.");
+        if (ArrayElementOf(field) is null) RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
         _ = Width(field, architecture);
         return field;
     }
@@ -117,8 +119,8 @@ internal static partial class StaticValues
             throw Unsupported(field, $"It is also stored outside its static constructor, in {writer.FullName}.");
         if (context.AddressTaken(field, constructor) is { } addressMethod)
             throw Unsupported(field, $"Its address is taken during initialization, in {addressMethod.FullName}.");
-        if (ArrayElement(field) is not null)
-            return new(field, null, [], new byte[ObjectSlot], Opaque: true);
+        if (ArrayElementOf(field) is { } element)
+            return ComputedArray(field, element, context, constructor, code, store);
         try
         {
             return Computed(field, module, architecture, context, constructorIndex, code, store);

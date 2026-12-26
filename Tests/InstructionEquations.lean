@@ -100,7 +100,7 @@ theorem sse42_returns (program : CIL.Program) (index callee : Nat) (avx2 : Bool)
     (scalar : avx2 = false) (found : program[index]? = some (dispatchBody true avx2 callee))
     (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke program 5 index [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 right)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 right)]) := by
   cil_checked_steps [scalar]
 
 /-- info: 'Tests.InstructionEquations.sse42_returns' depends on axioms: [propext, Quot.sound] -/
@@ -112,7 +112,7 @@ theorem scalar_returns (program : CIL.Program) (index callee : Nat) (sse42 avx2 
     (scalar : avx2 = false) (found : program[index]? = some (dispatchBody sse42 avx2 callee))
     (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke program 5 index [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if sse42 then right else left))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (if sse42 then right else left))]) := by
   cases sse42 <;> cil_checked_steps [scalar]
 
 /-- info: 'Tests.InstructionEquations.scalar_returns' depends on axioms: [propext, Quot.sound] -/
@@ -122,13 +122,13 @@ theorem scalar_returns (program : CIL.Program) (index callee : Nat) (sse42 avx2 
 example (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [dispatchBody false false 0] 5 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 left)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 left)]) :=
   scalar_returns _ 0 0 false false rfl rfl memory left right
 
 example (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [dispatchBody true false 0] 5 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 right)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 right)]) :=
   scalar_returns _ 0 0 true false rfl rfl memory left right
 
 /-- `return Callee(a);` with the callee index as a parameter: its call site's link is a table

@@ -27,7 +27,8 @@ namespace ProofGuide
 theorem checked_arithmetic (memory : CIL.Safety.Memory) (left right : CIL.W32) :
     CIL.Safety.invoke [arithmeticMethod] 9 0
       [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
+      .ok (memory.enterActivation,
+        [.scalar (.i32 (if left + (right <<< 1) > 0 then 1 else 0))]) := by
   cil_checked_steps
 #print axioms checked_arithmetic
 
@@ -169,7 +170,7 @@ monadic binds. The tactics accept these fact forms:
 | A read stated at a closed width, such as `read memory home (localWidth (.aggregate 32)) 1` | Fact preparation derives its load at the numeral width an opcode carries |
 | A successful write, such as `write memory target (numberBytes word.toNat 8) 1 = .ok after` | Fact preparation derives the step of each store that writes those bytes: `stind.i8` for eight bytes, plus `stind.i` when a body the goal or a hypothesis reaches may hold one; narrow `stind` and typed scalar transfers for one, two or four |
 | A value known only as `argument : CIL.Value`, loaded as an argument or passed to a call | `numericValue argument = true`; preparation also states it over the unfolded definition, the form the checked value test has when the step reaches it |
-| `bitcastByteBool`, whose operand must be `0` or `1` | None for a comparison result `if c then 1 else 0`; for any other int32, `bits.toNat ≤ 1`. The fact may bound a value inside width changes, as `field.toNat ≤ 1` does for the operand `(field.setWidth 8).setWidth 32` |
+| `bitcastByteBool`, whose operand must be `0` or `1` | No hint for a comparison result `if c then 1 else 0` or a one-bit extraction `bextr32 bits start 1`. Other int32 values need `bits.toNat ≤ 1`. The bound carries through width changes such as `(field.setWidth 8).setWidth 32`. |
 | A symbolic reference | Its formation equation; the equation stays usable without splitting the reference |
 
 A branch whose condition the facts do not decide leaves the condition in the program counter,
@@ -325,6 +326,14 @@ checked `read`, `write`, `add` and formation equations instead of evaluator defi
 - Reference shapes `.null` and `.address r` normalize in the shared closed set, so a successful
   `add` fact on a known address needs no extra reference-conversion fact.
 - Manual proofs can apply the matching opcode or operation equation directly.
+
+A `BinaryPrimitives` read on a byte span steps by `step_memory_binaryRead_eq` to the span's
+validation, its width and length checks, a `loadTransfer` of the integer and `endianValue`, for
+every width, signedness and byte order. `step_memory_tryBinaryRead_eq` steps the `TryRead` form
+to the same load, or the zero default on a short span, stored through its output reference.
+Supply the span's `SpanView.validate` fact and a `loadTransfer` fact, which
+`loadTransfer_scalar_of_loadValue` builds from a `loadValue` fact, and pass `endianValue` to
+reduce the byte order of a known width.
 
 A decoded call to a hardware feature getter pushes `1` or `0` according to `body.profile.evaluate f`. For a known feature,
 `cil_step` reduces that expression to the profile field; a symbolic `f` stays
@@ -674,6 +683,7 @@ tactic only continues, such as the loop path after `cil_loop_advance` or the con
 | `measure` | the measure's decrease at a back edge | `cil_loop_recurse`, `cil_loop_continue` |
 | `precondition.<callee>` | the callee contract's precondition | `cil_loop_call`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_contract_call`, `cil_formed_call`, `cil_certified_call`, `cil_contract_certified_call`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise`, `cil_contract_steps`, `cil_contract_construct` |
 | `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
+| `issued` | the current frame's activation is at most the caller memory's `nextIdentity` (when not discharged from context) | `cil_contract_construct` |
 | `staticWorld` | the caller memory's static world | `cil_contract_certified_call` |
 | `raises` | the callee's `raises` equation | `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise` |
 | `postcondition`, `postcondition.part<n>` | the postcondition at a return, or its `n`th conjunct | `cil_loop_finish`, `cil_contract_steps` |

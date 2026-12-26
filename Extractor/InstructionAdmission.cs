@@ -44,9 +44,18 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         if (code == Code.Constrained)
         {
             var next = site.Next ?? throw new InvalidDataException("Constrained prefix has no call");
+            if (GenericMath.TruncatingCall(next))
+            {
+                if (instructions.IsTarget(next))
+                {
+                    throw new InvalidDataException("Branch bypasses constrained receiver prefix");
+                }
+                return;
+            }
             ConstrainedCalls.Resolve(method, next, instructions, profile.Architecture);
             return;
         }
+        if (GenericMath.TruncatingCall(site)) return;
         if (site.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, code))
         {
             return;
@@ -74,7 +83,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             case Code.Ldfld or Code.Stfld or Code.Ldflda:
                 CheckField(site);
                 return;
-            case Code.Ldsfld when FeatureProfile.PlatformField((FieldReference)site.Operand) is not null:
+            case Code.Ldsfld when FeatureProfile.PlatformField((FieldReference)site.Operand) is not null ||
+                StringModels.EmptyField((FieldReference)site.Operand):
                 return;
             case Code.Ldsfld or Code.Ldsflda or Code.Ldtoken when site.Operand is FieldReference:
                 StaticData.FieldOf(site, method.Module, profile.Architecture);
@@ -132,6 +142,9 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         var operand = (FieldReference)site.Operand;
         var field = operand.Resolve() ?? throw new InvalidDataException("Unresolved field");
         var code = site.OpCode.Code;
+        if (ObjectTypes.GenericCandidate(operand.DeclaringType))
+            throw new InvalidDataException("Unsupported field of a generic class instance: " + operand.FullName +
+                "\n  The heap model locates fields of non-generic classes only.");
         if (ObjectTypes.Candidate(operand.DeclaringType))
             ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
         else
@@ -180,12 +193,18 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             return;
         }
         if (code == Code.Call && RuntimeModels.CallModel(reference, profile) ||
-            code == Code.Newobj && Spans.ConstructorOperation(reference, profile.Architecture)) return;
+            code == Code.Newobj && RuntimeModels.NewobjModel(reference, profile.Architecture)) return;
         RuntimeModels.ValidateCallScope(reference);
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),
             methods[method], methods);
         if (code != Code.Newobj) return;
         if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
-        else layouts.Size(MethodSpecialization.DeclaringType(target));
+        else
+        {
+            var constructed = MethodSpecialization.DeclaringType(target);
+            if (layouts.AggregateLayout(constructed).Spans.Count > 0)
+                MetadataValidation.ByValue(constructed, method.Module, profile.Architecture);
+            layouts.Size(constructed);
+        }
     }
 }

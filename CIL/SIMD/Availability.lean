@@ -29,6 +29,7 @@ def Intrinsic.available (profile : FeatureProfile) : Intrinsic → Bool
   | .x86Base _ => profile.x86Base64
   | .aes _ => profile.aes
   | .armAes _ => profile.armAes
+  | .armSha3 _ => profile.armSha3
   | .avx512DQ .moveMask64 | .avx512DQ .moveMask512 => profile.avx512DQ
   | .avx512DQ .mul64 =>
     profile.avx512DQ && profile.avx512DQVL && profile.avx512F && profile.avx512FVL

@@ -98,7 +98,8 @@ private def constraintTypeName (images : List PreparedImage) (image : PreparedIm
   let some text := name.signatureName? | throw (.constraintMismatch token)
   return scope ++ "::" ++ text
 
-/-- A reference-type constructor in a constraint. The outer application requires an interface.
+/-- A reference-type constructor in a constraint, named by the scope its reference spells.
+    The outer application requires an interface.
     Each nested application checks its own defining TypeDef, including any forwarders. -/
 private def constraintHead (images : List PreparedImage) (image : PreparedImage)
     (head arity : Nat) (requireInterface : Bool) : Except AuditError (String × ClassName) := do
@@ -116,7 +117,8 @@ private def constraintHead (images : List PreparedImage) (image : PreparedImage)
   unless arity > 0 && count == arity &&
       (kind == .interface || (!requireInterface && kind == .classType)) do
     throw .uncoveredConstraint
-  return (defining.identity, name)
+  let some reference := spelled? scope.spelling | throw (.tables .invalidUtf8)
+  return (reference, name)
 
 /-- Method parameters anywhere in a reference-type application make the constraint open.
     Its blob length bounds the depth of the decoded signature. -/
@@ -331,10 +333,11 @@ private def constraintCovered (check : Except AuditError Unit) : Except AuditErr
   | .error .uncoveredConstraint => .ok false
   | .error err => .error err
 
-/-- Compare the method and owner declarations against the MethodDef and its owning TypeDef. -/
+/-- Compare the method and owner declarations against the MethodDef and its owning TypeDef.
+    A method of an assembly with no supplied image leaves its claim uncovered. -/
 private def checkMethodConstraints (images : List PreparedImage) (item : MethodEvidence) :
     Except AuditError Bool := do
-  let image ← located images item.assembly.identity
+  let some image := images.find? (·.assembly == item.assembly.identity) | return false
   let token := item.original.token
   let method ← constraintCovered (parameterDeclarations image token item.original.genericParameters images)
   let owner ← constraintCovered (do
@@ -404,14 +407,22 @@ theorem GenericConstraintsChecked.physical {images : List PinnedImage}
       obtain ⟨value, found, read⟩ := read_member member declarationsRead
       have yes : value = true := List.all_eq_true.mp complete.1.2 value found
       unfold checkMethodConstraints at read
-      obtain ⟨image, located, read⟩ := CIL.Safety.except_bind_ok read
-      obtain ⟨method, methodRead, read⟩ := CIL.Safety.except_bind_ok read
-      obtain ⟨owner, ownerRead, joined⟩ := CIL.Safety.except_bind_ok read
-      have both := Bool.and_eq_true_iff.mp ((Except.ok.inj joined).trans yes)
-      have ownerOK := constraintCovered_ok (both.2 ▸ ownerRead)
-      obtain ⟨declaring, declared, parameters⟩ := CIL.Safety.except_bind_ok ownerOK
-      exact ⟨image, declaring, located, declared, constraintCovered_ok (both.1 ▸ methodRead),
-        parameters⟩
+      cases selected : prepared.find? (·.assembly == item.assembly.identity) with
+      | none =>
+        simp only [selected] at read
+        cases (Except.ok.inj read).trans yes
+      | some image =>
+        simp only [selected] at read
+        have locatedImage : located prepared item.assembly.identity = .ok image := by
+          simp only [located, selected]
+          rfl
+        obtain ⟨method, methodRead, read⟩ := CIL.Safety.except_bind_ok read
+        obtain ⟨owner, ownerRead, joined⟩ := CIL.Safety.except_bind_ok read
+        have both := Bool.and_eq_true_iff.mp ((Except.ok.inj joined).trans yes)
+        have ownerOK := constraintCovered_ok (both.2 ▸ ownerRead)
+        obtain ⟨declaring, declared, parameters⟩ := CIL.Safety.except_bind_ok ownerOK
+        exact ⟨image, declaring, locatedImage, declared,
+          constraintCovered_ok (both.1 ▸ methodRead), parameters⟩
     · intro layout member
       obtain ⟨value, found, read⟩ := read_member member interfacesRead
       have yes : value = true := List.all_eq_true.mp complete.2 value found

@@ -60,8 +60,7 @@ foreach (var method in runtime.GetMethods().Where(method => method.Name.StartsWi
     evidence.Add(proof, "PASS runtime and certified scalar value: " + method.Name);
 }
 
-// Static readonly primitive arrays load the caller's array; bound to the constructor's contents,
-// every load and store agrees with the runtime.
+// Limbs can be written after initialization. Table keeps its checked initializer in the same method.
 const string arraysType = "Examples.StaticArrays";
 var arrays = Assembly.Load(File.ReadAllBytes(assembly)).GetType(arraysType)!;
 string ArrayBytes(string field)
@@ -89,6 +88,10 @@ foreach (var (name, parameters, cases) in arrayCases)
     var output = Path.Combine(root, "Array-" + name);
     Run(["dotnet", ExtractorPath, "extract", assembly, $"StaticArrays::{name}({parameters})", output,
         "--assume-initialized", arraysType]);
+    using var identity = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
+    if (identity.RootElement.GetProperty("opaqueStaticValues").EnumerateArray().Single().GetString()
+        != "System.Int64[] Examples.StaticArrays::Limbs")
+        throw new Exception("Only Limbs should require the caller's array binding");
     var claims = new List<string>();
     foreach (var arguments in cases)
     {
@@ -113,10 +116,9 @@ foreach (var (name, parameters, cases) in arrayCases)
           ((Extracted.program.flatMap (·.staticSites.map Prod.snd)).find?
             (·.field.name == name)).elim 0 (·.identity)
 
-        /-- Caller memory holding the arrays the static constructor stores. -/
+        /-- The current contents of Limbs. Table needs no caller binding. -/
         def bound : CIL.Safety.Memory := CIL.Safety.Memory.boundStaticArrays
-          [(fieldIdentity name!"Limbs", {{ArrayBytes("Limbs")}}),
-           (fieldIdentity name!"Table", {{ArrayBytes("Table")}})]
+          [(fieldIdentity name!"Limbs", {{ArrayBytes("Limbs")}})]
 
         theorem static_arrays : {{string.Join(" ∧\n    ", claims)}} := by
           {{tactic}}
@@ -148,7 +150,7 @@ foreach (var (method, marker) in new[]
     ("Rectangular", "Unsupported field type: System.Int64[0...,0...]"),
     ("Mutable", "Unsupported static field load"),
     ("Twice", "stores it 2 times"),
-    ("Address", "Unsupported static field address")
+    ("Address", "Its array has an unsupported use")
 })
 {
     var result = Execute(["dotnet", ExtractorPath, "extract", assembly, $"StaticArrayRejections::{method}()",

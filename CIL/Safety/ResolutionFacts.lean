@@ -911,9 +911,8 @@ def structFieldProof? (owner : Body) (field : Expr) : TermElabM (Option Expr) :=
   let structFound := mkAppN (mkConst ``CIL.LayoutEnvironment.structField?_eq)
     #[environment, parentExpr, indexExpr, held, metadata, declared, layout, computed, rawFound,
       fieldFound, heldKind, checked, entryFound]
-  let signed := mkApp (mkConst ``CIL.Extraction.signedField) declaredType
   return mkAppN (mkConst ``CIL.LayoutEnvironment.fieldShape_struct)
-    #[environment, field, parentExpr, computed, signed, ownerStorage, structFound]
+    #[environment, field, parentExpr, computed, declaredType, ownerStorage, structFound]
 
 /-- A proof that `environment.fieldShape field` is the slot of a class field holding an array
     of an admitted struct, read through the layout suffixes; `none` for any other field. -/

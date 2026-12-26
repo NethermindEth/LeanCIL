@@ -52,7 +52,7 @@ def loopFrameHome? (footprint memory home : Expr) :
     TacticM (Option (Expr × Expr × Nat)) := withMainContext do
   for (proof, type) in ← loopFrameFacts footprint do
     let #[_, _, current, _, slots, _] := type.getAppArgs | continue
-    unless ← withNewMCtxDepth (isDefEq current memory) do continue
+    unless ← exprMemEq current memory do continue
     for (index, slot) in ← listEntries slots do
       let slot ← whnf slot
       unless slot.isAppOfArity ``LocalSlot.bytes 2 do continue
@@ -132,17 +132,6 @@ macro "cil_caller_grows" : tactic => `(tactic| first
   | (apply CIL.Safety.Confined.grows; with_reducible assumption)
   | (apply CIL.Safety.Confined.grows; apply CIL.Safety.LoopFrame.confined
      with_reducible assumption))
-
-/-- Whether `left` and `right` can be the same memory. Two different local variables never are,
-    and deciding that by unification unfolds the reads and writes that mention them, which costs
-    more with every memory a walk has passed, so they are told apart syntactically. -/
-def memoryMatches (left right : Expr) : MetaM Bool := do
-  if left == right then return true
-  if left.isFVar && right.isFVar then
-    let leftDeclaration ← left.fvarId!.getDecl
-    let rightDeclaration ← right.fvarId!.getDecl
-    if !leftDeclaration.isLet && !rightDeclaration.isLet then return false
-  withNewMCtxDepth (isDefEq left right)
 
 /-- The variables stepping walks introduced: the memory each store or call produced and the
     home each snapshot store found. It lives in the environment, so a backtracked step forgets
@@ -239,7 +228,7 @@ def loopCarryFacts (memory : Expr) (carry : LoopCarried → Ident → TacticM (O
       let some carried := loopCarriedHeads.find? fun carried =>
         carried.head == head && carried.arity == type.getAppNumArgs | continue
       let some carriedMemory := argument? type carried.memory | continue
-      unless ← memoryMatches carriedMemory memory do continue
+      unless ← exprMemEq carriedMemory memory do continue
       found := found.push (carried, declaration)
     return found
   let produced ← producedByWalk memory
@@ -362,7 +351,7 @@ def loopFrameStore (facts : Array Term) (layouts : Array Expr) (footprint : Expr
       let frames ← loopFrameFacts footprint
       let some (proof, _) ← frames.findM? fun (_, type) => do
           let #[_, _, current, _, slots, _] := type.getAppArgs | return false
-          unless ← withNewMCtxDepth (isDefEq current memory) do return false
+          unless ← exprMemEq current memory do return false
           let some slot := (← listEntries slots)[index]? | return false
           return (← whnf slot.2).isAppOfArity ``LocalSlot.bytes 2
         | return false
@@ -442,7 +431,7 @@ def loopFrameAt? (memory : Expr) : TacticM (Option (Expr × Expr)) := withMainCo
   let frames ← loopFrameFacts footprint
   let found ← frames.findM? fun (_, type) => do
     let some current := argument? type 2 | return false
-    withNewMCtxDepth (isDefEq current memory)
+    exprMemEq current memory
   found.mapM fun (proof, type) => return (← instantiateMVars proof, ← instantiateMVars type)
 
 /-- The entry's `setup` equation for frames entered from `caller`, in scope by any name or as a

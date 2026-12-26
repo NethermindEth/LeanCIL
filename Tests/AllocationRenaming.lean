@@ -46,6 +46,11 @@ theorem caller_formed : caller.WellFormed := by
     exact ⟨_, rfl, by decide⟩
   case slots => exact fun _ _ _ held => nomatch held
   case pools => exact fun _ member => nomatch member
+  case frameLabels =>
+    exact .of_unlabeled fun identity allocation found label equal => by
+      simp only [caller] at found
+      split at found <;> cases found
+      cases equal
 #print axioms caller_formed
 
 /-- The caller binds no string literals. -/
@@ -65,17 +70,23 @@ theorem private_then_paired : ∃ privateMemory sourceAfter targetAfter,
     allocate privateMemory (home 2) = .ok (2, targetAfter) ∧
     MemoryBelow 1 caller targetAfter ∧ sourceAfter.nextIdentity = 2 ∧
     targetAfter.nextIdentity = 3 := by
-  have initial := Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools
+  have initial :=
+    Memory.RenamedBelow.refl caller scopes caller_literals caller_formed.pools
+      caller_formed.frameLabels
   obtain ⟨privateMemory, privateAllocated, privateRelated⟩ :=
     initial.skipTarget caller_formed (home 1) (by decide)
   have privateFormed := allocate_preserves_wellFormed caller privateMemory (home 1) 1
-    caller_formed privateAllocated
+    caller_formed privateAllocated (fun _ kind => by cases kind; decide)
   have next : privateMemory.nextIdentity = 2 := privateRelated.targetLimit.symm
   have descriptors : Allocation.Related scopes (home 1) (home 2) :=
     ⟨.frame (Or.inr ⟨rfl, rfl⟩), rfl, rfl, rfl⟩
   obtain ⟨sourceAfter, targetAfter, sourceAllocated, targetAllocated, related⟩ :=
     privateRelated.allocate caller_formed privateFormed (by simp [caller])
-      (home 1) (home 2) descriptors (by decide)
+      (home 1) (home 2) descriptors (by decide) (labels := by
+        intro sourceLabel targetLabel sourceKind targetKind
+        cases sourceKind
+        cases targetKind
+        exact AllocationRenaming.labelsOrdered_limits _)
   refine ⟨privateMemory, sourceAfter, targetAfter, privateAllocated, sourceAllocated, ?_, ?_,
     related.sourceLimit.symm, related.targetLimit.symm⟩
   · simpa only [next] using targetAllocated
@@ -129,7 +140,8 @@ theorem entry_ready : UnmodeledFrame sourceBody ∧ UnmodeledFrame targetBody :=
     | rfl
     | (intro kind member
        simp only [sourceBody, targetBody, List.mem_cons, List.not_mem_nil, or_false] at member
-       rcases member with rfl | rfl | rfl <;> simp [localWidth, nativeLimit])
+       rcases member with rfl | rfl | rfl <;>
+         refine ⟨localWidth_bounded _, ?_, ?_⟩ <;> intro _ _ equal <;> cases equal)
 #print axioms entry_ready
 
 /-- The actual frame allocator establishes non-trailing local and ownership correspondence. -/
@@ -142,7 +154,8 @@ theorem interleaved_frames :
       Frame.Renamed indices later (enterScopes Eq 1 1) sourceFrame targetFrame := by
   have selected : indices.Selects Eq sourceBody.localKinds targetBody.localKinds :=
     .skip CIL.LocalKind.word32 (.keep rfl (.skip CIL.LocalKind.word32 .nil))
-  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools).enterFrameUnmodeled
+  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
+    caller_formed.frameLabels).enterFrameUnmodeled
     caller_formed
     caller_formed
     (by simp [caller]) entry_ready.1 entry_ready.2 indices selected [] []
@@ -151,13 +164,14 @@ theorem interleaved_frames :
 /-- Independent source execution allocates only its retained word64 home. -/
 theorem source_frame_shape :
     (enterFrame sourceBody [] caller).map (fun result => (result.1.locals, result.2.nextIdentity)) =
-      .ok ([.bytes .word64 ⟨1, 0⟩], 2) := rfl
+      .ok ([.bytes .word64 ⟨2, 0⟩], 3) := rfl
 #print axioms source_frame_shape
 
-/-- Independent target execution allocates both dead homes and relocates the live home to two. -/
+/-- Independent target execution allocates both dead homes and relocates the live home to
+    allocation three. -/
 theorem target_frame_shape :
     (enterFrame targetBody [] caller).map (fun result => (result.1.locals, result.2.nextIdentity)) =
-      .ok ([.bytes .word32 ⟨1, 0⟩, .bytes .word64 ⟨2, 0⟩, .bytes .word32 ⟨3, 0⟩], 4) := rfl
+      .ok ([.bytes .word32 ⟨2, 0⟩, .bytes .word64 ⟨3, 0⟩, .bytes .word32 ⟨4, 0⟩], 5) := rfl
 #print axioms target_frame_shape
 
 /-- The reachable Multiply helper's extracted word64 zero remains an initialized retained home. -/
@@ -186,7 +200,8 @@ theorem initialized_helper_frames :
   have sourceEntry : ∃ frame after, enterFrame initializedSource [] caller = .ok (frame, after) :=
     ⟨_, _, rfl⟩
   obtain ⟨frame, after, entered⟩ := sourceEntry
-  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools).enterFrameInitialized
+  exact (Memory.Renamed.refl caller Eq caller_literals caller_formed.pools
+    caller_formed.frameLabels).enterFrameInitialized
     caller_formed
     caller_formed
     (by simp [caller]) sourceReady targetReady indices selected [] [] entered
@@ -202,5 +217,14 @@ theorem distinct_target_activations :
     enterScopes (enterScopes Eq 1 1) 1 2 1 2 :=
   ⟨enterScopes_existing _ _ _ _ _ (enterScopes_new _ _ _), enterScopes_new _ _ _⟩
 #print axioms distinct_target_activations
+
+/-- A home labelled with an activation the counter has not passed leaves memory that is not well
+    formed, so allocating a frame home requires its activation to be issued. -/
+theorem unissued_home_unformed :
+    ∃ reference result, allocateHome Memory.empty 1 1 = .ok (reference, result) ∧
+      ¬ result.WellFormed := by
+  refine ⟨_, _, rfl, fun formed => ?_⟩
+  exact absurd (formed.frameLabels 0 1 rfl) (by decide)
+#print axioms unissued_home_unformed
 
 end Tests.AllocationRenaming
