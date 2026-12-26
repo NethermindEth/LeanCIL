@@ -92,6 +92,8 @@ theorem framed (data : Nat → BitVec 8) :
     with_unfolding_all rfl
   · intro offset _
     with_unfolding_all rfl
+  · intro _
+    with_unfolding_all rfl
 #print axioms framed
 
 /-- Each output byte comes from the opposite half of the original input. -/

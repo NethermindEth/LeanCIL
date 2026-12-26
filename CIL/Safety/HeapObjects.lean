@@ -9,7 +9,8 @@ allocation whose kind records the object's runtime type (`formObject`). It carri
 position, so code can neither observe nor forge one, and since allocation identities are never
 reused, reference equality compares identities alone. `CIL/Safety/Execution.lean` uses these
 observations for `ceq`, `beq`, `bne.un`, `brtrue`, `brfalse` and `cgt.un` against null, and
-`allocateObject` for `newobj`, which charges each instance to `Memory.heapBudget`.
+`allocateObject` for `newobj`, which charges each instance to `Memory.heapBudget`. A struct-typed
+field gets its own allocation (`allocateStructFields`), which its slot holds.
 -/
 
 namespace CIL.Safety
@@ -208,6 +209,26 @@ def allocateObject (memory : Memory) (type : RuntimeType) (size : Nat) :
     (allocate memory ⟨.object type, ⟨size, objectAlignment, []⟩, true, [size]⟩)
   return (⟨identity, 0⟩,
     { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) })
+
+/-- A fresh `size`-byte heap allocation for a struct-typed class field: live, zeroed, fully
+    readable and writable, and charged to the heap budget like the instance that holds it. -/
+def allocateFieldStorage (memory : Memory) (size : Nat) :
+    ExecutionResult (Reference × Memory) := do
+  if size > memory.heapBudget.getD size then
+    .error (.allocationFailure size (memory.heapBudget.getD size)) else pure ()
+  let (identity, allocated) ← checkedAt .null size
+    (allocate memory ⟨.managedHeap, ⟨size, objectAlignment, []⟩, true, [size]⟩)
+  return (⟨identity, 0⟩,
+    { arrayMemory allocated identity size with heapBudget := memory.heapBudget.map (· - size) })
+
+/-- Gives each struct-typed field of the instance `object`, listed by field index and struct
+    size, a fresh allocation of its own, which the field's slot then holds. -/
+def allocateStructFields (object : Reference) : List (Nat × Nat) → Memory → ExecutionResult Memory
+  | [], memory => .ok memory
+  | (index, size) :: rest, memory => do
+    let (storage, memory) ← allocateFieldStorage memory size
+    allocateStructFields object rest
+      (setSlot memory ⟨object.allocation, objectFieldOffset index⟩ (.address storage))
 
 /-- The runtime type of an array of `element` references. System.Array and System.Object are
     left out of its bases, as System.Object is left out of a class's. -/

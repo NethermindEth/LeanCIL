@@ -341,6 +341,8 @@ private def modeledExternalLayoutPrefixes : List (List UInt8) := by
     let expression <- Lean.Elab.Term.elabTerm
       (<- `([runtimeScope ++ "::System.Span`1<",
             runtimeScope ++ "::System.ReadOnlySpan`1<",
+            runtimeScope ++ "::System.Memory`1<",
+            runtimeScope ++ "::System.ReadOnlyMemory`1<",
             layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector128`1<",
             layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector256`1<",
             layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector512`1<"].map
@@ -356,6 +358,8 @@ private theorem modeledExternalLayoutPrefixes_eq :
     modeledExternalLayoutPrefixes =
       [runtimeScope ++ "::System.Span`1<",
        runtimeScope ++ "::System.ReadOnlySpan`1<",
+       runtimeScope ++ "::System.Memory`1<",
+       runtimeScope ++ "::System.ReadOnlyMemory`1<",
        layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector128`1<",
        layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector256`1<",
        layoutIntrinsicsScope ++ "::System.Runtime.Intrinsics.Vector512`1<"].map
@@ -375,6 +379,8 @@ private def modeledExternalLeadByte : UInt8 := 83
 private def modeledExternalDeclarations : List (List TypeLevel) :=
   [[⟨name!"System", name!"Span`1"⟩],
    [⟨name!"System", name!"ReadOnlySpan`1"⟩],
+   [⟨name!"System", name!"Memory`1"⟩],
+   [⟨name!"System", name!"ReadOnlyMemory`1"⟩],
    [⟨name!"System.Runtime.Intrinsics", name!"Vector128`1"⟩],
    [⟨name!"System.Runtime.Intrinsics", name!"Vector256`1"⟩],
    [⟨name!"System.Runtime.Intrinsics", name!"Vector512`1"⟩]]
@@ -603,7 +609,7 @@ private def closeLayoutTypeKind (table : LayoutTable) : TypeExpr → TypeExpr ×
     let (closedOwner, classHead) := closeLayoutTypeKind table owner
     let type := .apply closedOwner (closeLayoutTypeKind table argument).1
     if classHead then (type, true) else
-    if closedOwner.isSpanHead then (type, false) else
+    if closedOwner.isSpanHead || closedOwner.isMemoryHead then (type, false) else
     match table.owner type with
     | some index =>
       (.aggregate ((table.entry index).map RawLayout.identity |>.getD "") index, false)

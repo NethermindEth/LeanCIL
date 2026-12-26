@@ -34,6 +34,8 @@ inductive ScalarKind where
   | opaque
   | array (element : ArrayElement)
   | enumSpan (element : ArrayElement) (writable : Bool) (reference : Bool)
+  /-- A byte memory or the address of its home, distinct from a span with the same access. -/
+  | byteMemory (writable : Bool) (reference : Bool)
   | methodPointer (signature : ManagedSignature)
   | methodTable (signature : ManagedSignature)
   | nativeMethodTable (signature : ManagedSignature)
@@ -48,6 +50,7 @@ def scalarType : TypeExpr → ScalarKind
   | .pointer .void => .other
   | .byref element => match scalarType element with
       | .enumSpan identity writable _ => .enumSpan identity writable true
+      | .byteMemory writable _ => .byteMemory writable true
       | _ => .reference
   | .pointer _ => .reference
   | .array (.object ..) => .object
@@ -57,7 +60,11 @@ def scalarType : TypeExpr → ScalarKind
   | type@(.functionPointer ..) => (managedSignature type).map ScalarKind.methodPointer |>.getD .other
   | .object .. => .object
   | type@(.apply (.objectConstructor ..) _) =>
-    if (arrayPoolElement type).isSome then .object else .other
+    if (arrayPoolElement type).isSome || (listElement type).isSome then .object else .other
+  | type@(.apply _ (.primitive .byte)) =>
+    match type.byteMemoryAccess? with
+    | some writable => .byteMemory writable false
+    | none => .other
   | type@(.apply _ element@(.enum ..)) =>
     match spanStorage type, arrayElementType element with
     | some (.span _ writable), some identity => .enumSpan identity writable false
@@ -84,7 +91,8 @@ def receiverKind (owner : TypeExpr) (constrained : Bool := false) : ScalarKind :
   match owner with
   | .object .. => .object
   | _ => if owner == .atom runtimeScope "System.Object" .classType ||
-        (arrayPoolElement owner).isSome || !constrained && owner.objectApplication then .object
+        (arrayPoolElement owner).isSome || (listElement owner).isSome ||
+        !constrained && owner.objectApplication then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -374,18 +382,18 @@ private def classOwned (instruction : RawInstruction) : Bool :=
   | _ => false
 
 /-- The kinds a class instance field holding references stores: an opaque reference or null in
-    a generic class instance other than a shared array pool, also an object in `System.Object`,
-    an object or null otherwise. -/
+    a generic class instance other than a shared array pool or a list, also an object in
+    `System.Object`, an object or null otherwise. -/
 private def storedReferences (type : TypeExpr) : List ScalarKind :=
-  if (arrayPoolElement type).isSome then [.object, .nullObject]
+  if (arrayPoolElement type).isSome || (listElement type).isSome then [.object, .nullObject]
   else if type.objectApplication then [.opaque, .nullObject]
   else if opaqueFieldType type then [.opaque, .object, .nullObject]
   else [.object, .nullObject]
 
 /-- `ldfld` and `stfld` of a class instance field emit the instruction the raw one
     decodes to after `previous`, naming the field its operand names, on an object or null
-    receiver. Class field addresses have no storage model. A stored class or class array must be
-    an object or null, a stored value array one
+    receiver; `ldflda` only of a struct-typed field, which has its own allocation. A stored class
+    or class array must be an object or null, a stored value array one
     of the field's element, and a stored integer of the field's stack kind (`word32` up to 4
     bytes, `word64` or `native` for 8), so `classFieldStore` never meets a word of the other
     width; the step resolves the slot and faults on a field type without one. -/
@@ -393,6 +401,8 @@ private def classFieldMatches (previous : Option RawInstruction) (instruction : 
     (stack : List ScalarKind) (emitted : Instruction) (skipEncoding : Bool) : Bool :=
   (skipEncoding || valueEncodingMatches previous instruction emitted) && match emitted, stack with
   | .ldfld _, receiver :: _ => receiver ∈ [.object, .nullObject]
+  | .ldflda field, receiver :: _ =>
+    (field.type matches .aggregate ..) && receiver ∈ [.object, .nullObject]
   | .stfld field, value :: receiver :: _ =>
     receiver ∈ [.object, .nullObject] &&
       (!referenceFieldType field.type || value ∈ storedReferences field.type) &&
@@ -629,7 +639,10 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       if (signatureBytes name ++ [32]).isPrefixOf signature then scalarType site.returnType
       else .other
     | .byref _ =>
-      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then .reference
+      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then
+        match scalarType site.returnType with
+        | kind@(.byteMemory ..) => kind
+        | _ => .reference
       else .other
     | .enum identity _ =>
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
@@ -733,7 +746,8 @@ private def pushedKind (raw : RawMethod)
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type && (arrayPoolElement type).isNone then
+          opaqueFieldType type && (arrayPoolElement type).isNone &&
+          (listElement type).isNone then
         return .opaque
       return scalarType type
     -- `ldind.i`, `ldind.i8`, then `ldind.i1` through `ldind.u4` and `sizeof`.
@@ -915,8 +929,12 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
         value == home || (value == .nullObject &&
           (match home with | .array _ | .methodTable _ | .object => true | _ => false))) ||
         site.returnsValue != (site.returnType != .void) then none else
+      let result := callResult site
+      -- A mismatched external signature must never erase a memory tag to the span kind.
+      if site.returnsValue && (scalarType site.returnType matches .byteMemory ..) &&
+          result != scalarType site.returnType then none else
       return (if opcode == 115 then [scalarType site.declaringType]
-        else if site.returnsValue then [callResult site] else []) ++ stack.drop pops
+        else if site.returnsValue then [result] else []) ++ stack.drop pops
   -- `ret` leaves exactly the return value, of a compatible kind.
   if opcode == 42 then
     if raw.returnType == .void then

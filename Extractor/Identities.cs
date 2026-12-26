@@ -647,6 +647,9 @@ internal static class PlatformAssemblies
     /// <summary>System.Runtime.Intrinsics.</summary>
     internal static readonly AssemblyName SystemRuntimeIntrinsics = Signed("System.Runtime.Intrinsics", OpenKeyToken);
 
+    /// <summary>System.Collections, the reference assembly of <c>List&lt;T&gt;</c>.</summary>
+    internal static readonly AssemblyName SystemCollections = Signed("System.Collections", MicrosoftKeyToken);
+
     /// <summary>System.Private.CoreLib, which defines the types System.Runtime forwards.</summary>
     internal static readonly AssemblyName CoreLibrary = Signed("System.Private.CoreLib", CoreLibraryKeyToken);
 
@@ -656,7 +659,7 @@ internal static class PlatformAssemblies
 
     /// <summary>The modelled platform assemblies a reference's simple name can claim.</summary>
     internal static readonly ImmutableArray<AssemblyName> Modelled =
-        [SystemRuntime, SystemMemory, SystemRuntimeIntrinsics];
+        [SystemRuntime, SystemMemory, SystemRuntimeIntrinsics, SystemCollections];
 
     /// <summary>The platform assemblies an earlier framework reference binds to.</summary>
     static readonly ImmutableArray<AssemblyName> Bindable = [SystemRuntime, CoreLibrary, SystemMemory,

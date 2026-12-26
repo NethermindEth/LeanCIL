@@ -3,6 +3,7 @@ import CIL.Safety.NativeMethodTableRenaming
 import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
 import CIL.Safety.PoolRenaming
+import CIL.Safety.CollectionRenaming
 import CIL.Safety.ArrayResultRenaming
 import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.StringRenaming
@@ -720,6 +721,34 @@ theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CI
 
 #print axioms arrayPool_stepRenamed
 
+/-- List calls keep their related contents while construction extends the allocation map. -/
+theorem list_stepRenamed (operation : CIL.ListOperation) (owner : CIL.Extraction.TypeExpr)
+    (element : CIL.ArrayElement) :
+    (CIL.RuntimeModel.list operation owner element).StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed
+    targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact ⟨mapping, .refl _, .error _⟩
+  rename_i guarded
+  clear guarded observable
+  obtain ⟨later, extension, result⟩ := related.listInstruction (indices := indices) formed
+    targetFormed staticBounds operation owner element stack bounds
+  refine ⟨later, extension, ?_⟩
+  generalize listInstruction operation owner element stack source = left at result ⊢
+  generalize listInstruction operation owner element (stack.map (indices.value mapping)) target =
+    right at result ⊢
+  cases result with
+  | error fault => exact .error fault
+  | @ok left right same =>
+    obtain ⟨memory, values⟩ := left
+    obtain ⟨otherMemory, otherValues⟩ := right
+    obtain ⟨memories, rfl⟩ := same
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+    exact .ok (.next memories (frames.extend extension (fun _ _ proof => proof)))
+
+#print axioms list_stepRenamed
+
 /-- Related memories hold the same stack probe answers, since renaming keeps them. -/
 theorem Memory.Renamed.stackProbes {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
     {source target : Memory} (related : Memory.Renamed mapping scopes source target) :
@@ -797,6 +826,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   repeat' rcases listed with rfl | listed
   all_goals first
     | exact arrayPoolEntries_yields arrayPool_stepRenamed entry member
+    | exact listEntries_yields list_stepRenamed entry member
     | exact arrayResultEntries_yields emptyArray_stepRenamed spanToArray_stepRenamed entry member
     | (obtain rfl := List.mem_singleton.mp member
        exact ModelEntry.exact_yields.mpr stringFill_stepRenamed)
@@ -838,6 +868,9 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   · exact spanSearchEntries_yields memory_stepRenamed entry member
   · exact spanReverseEntries_yields memory_stepRenamed entry member
   · exact spanConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact memoryEntries_yields memory_stepRenamed entry member
+  · exact memoryConstructorEntries_yields memory_stepRenamed spanInPlace_stepRenamed entry member
+  · exact asMemoryEntries_yields memory_stepRenamed entry member
   · exact valueTupleEntries_yields intrinsic_stepRenamed entry member
   · obtain rfl := List.mem_singleton.mp member
     exact ModelEntry.exact_yields.mpr stackProbe_stepRenamed

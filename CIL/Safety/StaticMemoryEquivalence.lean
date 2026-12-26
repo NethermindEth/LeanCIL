@@ -44,7 +44,7 @@ theorem Memory.Equivalent.staticReference {m n : Memory} (same : m.Equivalent n)
     refine ⟨?_, rfl⟩
     refine ⟨equivalent.allocations, ?_, ?_, equivalent.nextIdentity, ?_,
         equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
-        equivalent.pools⟩
+        equivalent.pools, equivalent.collections⟩
     · simp only [equivalent.cells]
     · exact (equivalent.prependView _).permissions
     · simp only [equivalent.staticBindings]
@@ -95,7 +95,7 @@ theorem Memory.Equivalent.staticLoad {m n : Memory} (same : m.Equivalent n)
        obtain ⟨memory, reference⟩ := left
        obtain ⟨otherMemory, otherReference⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
-       simp only [checkedAt, equivalent.read]
+       simp only [checkedAt, equivalent.read, equivalent.loadArraySlot]
        repeat first
          | exact .ok ⟨equivalent, rfl⟩
          | exact .error _

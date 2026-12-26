@@ -136,7 +136,8 @@ internal static class RuntimeModels
     private static bool IsModeledValueType(string name) => name is "System.UInt64" or "System.Int64" or
         "System.SByte" or "System.Int16" or "System.UInt16" or "System.Char" or
         "System.UInt32" or "System.Int32" or "System.Byte" or "System.Boolean" or "System.Double" or "System.Single" or
-        "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or "System.RuntimeFieldHandle" or
+        "System.IntPtr" or "System.UIntPtr" or "System.ReadOnlySpan`1" or "System.Span`1" or
+        "System.ReadOnlyMemory`1" or "System.Memory`1" or "System.RuntimeFieldHandle" or
         "System.Runtime.Intrinsics.Vector64`1" or "System.Runtime.Intrinsics.Vector128`1" or
         "System.Runtime.Intrinsics.Vector256`1" or "System.Runtime.Intrinsics.Vector512`1" or
         "System.ValueTuple`2" or "System.ValueTuple`3" or "System.Nullable`1" or WideIntegers.Name;
@@ -144,6 +145,7 @@ internal static class RuntimeModels
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
             ? PlatformAssemblies.SystemMemory :
+        name == "System.Collections.Generic.List`1" ? PlatformAssemblies.SystemCollections :
         name.StartsWith("System.Runtime.Intrinsics.", StringComparison.Ordinal)
             ? PlatformAssemblies.SystemRuntimeIntrinsics : PlatformAssemblies.SystemRuntime;
 
@@ -225,6 +227,8 @@ internal static class RuntimeModels
         if (Spans.Search(reference, profile.Architecture)) return true;
         if (Spans.Reverse(reference, profile.Architecture)) return true;
         if (Spans.Member(reference, profile.Architecture)) return true;
+        if (Spans.MemoryExtension(reference, profile.Architecture)) return true;
+        if (Spans.MemoryMember(reference, profile.Architecture)) return true;
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;
         if (Arrays.Fill(reference, profile.Architecture)) return true;

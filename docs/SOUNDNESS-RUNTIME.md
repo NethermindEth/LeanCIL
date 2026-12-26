@@ -142,6 +142,20 @@ Array conversions also reject byref-like elements. The three array overloads of
 type and require the exact System.Memory target. Their calls construct writable views using
 the checked array element storage and layout width.
 
+The memory entries bind the byte members of `System.Memory<T>` and `System.ReadOnlyMemory<T>`
+to span operations on the view the memory's `Span` gives: `Span` is the identity on that view,
+and `Length`, `IsEmpty`, `Slice`, `Empty`, the array constructors and conversions and the byte
+array overloads of `MemoryExtensions.AsMemory` reuse the span and array view operations, so their
+bounds and exceptions are those of `ReadOnlySpan<byte>(array, start, length)`. Extracted code can
+form a memory only from an array, `Empty` or `default`. A memory entry argument is supplied as a
+view, which assumes the caller's memory is array-backed or default: the `Span` of a memory over a
+`MemoryManager<T>` runs arbitrary code, and no proof covers such a caller. String-backed memories
+are char-typed and are rejected, as are fields of memory type. Execution uses the same byte view
+for a memory and its span. Lean's `ScalarFlowValid` distinguishes a memory and its address from
+a span and its address, including write access. It checks each live store, call, return and
+stack join against those kinds. `ObjectOperandsValid` checks the exact type of a home that a
+copy, reset or in-place constructor uses. The `Span` getter changes the stack kind explicitly.
+
 The bulk entries bind `Clear` and `Fill` on writable spans and both copy members on writable
 and readonly spans. The receiver is the view on the evaluation stack. The checked memory
 operation uses the closed element width for copies, fills and clears under every profile.
@@ -361,12 +375,18 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 `StaticValuesValid` checks literal bytes or executes the recorded initializer once per field
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
-caller's binding.
+caller's binding. An opaque array descriptor names the element of its field's primitive array type
+and spans one class slot. Its binding is still live immutable static storage, so the registry
+invariants are unchanged. A load reads the slot's reference through the array-field load, so a
+proof holds for every array the caller binds, including one that aliases another binding.
+Direct element stores outside constructors require this binding. The caller supplies the
+current contents, which can differ from the constructor's values.
 
 A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
 when its static constructor stores a new array of constant length, zeroed, filled only from field
 data by `RuntimeHelpers.InitializeArray` or filled by constant element stores, and does not
-otherwise load the field. The descriptor carries every element's bytes and the constructor's
+otherwise load the field. For fixed contents the descriptor carries the element bytes and the
+constructor's
 allocation and element-store instructions, with the field data `InitializeArray` copies.
 `StaticValuesValid` checks the element type against the field type, reruns those instructions in
 the interpreter from empty memory, and requires the array they return to hold exactly the bytes,
@@ -376,7 +396,7 @@ image's, as for other RVA fields. A load pushes a view of the field's immutable 
 element store through it faults rather than being modelled.
 
 The runtime array is a heap object, so `readonly` protects only the reference. The extractor
-checks, and Lean does not, that its elements stay those the constructor stored: the field must be
+checks that a computed array's elements stay those the constructor stored. The field must be
 private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
 reaches it; the module declares no `[UnsafeAccessor]` method, which could reach it without a
 field instruction; no method of the module takes its address; and outside the static constructor
@@ -406,6 +426,11 @@ conversion or successful successor. Unknown values and mismatched homes cannot u
 Null managed references are distinct from numeric zero. Access faults on null are not automatically
 named throws; only explicit outcome mappings establish a named exception.
 
+A `Memory<byte>` or `ReadOnlyMemory<byte>` entry argument is bound as the view its `Span`
+gives, which assumes the caller's memory is backed by an array or is default. Over a
+`MemoryManager<T>`, `Span` is a virtual call that may throw or return other storage, and the
+model does not describe that caller.
+
 ## Class instances
 
 An admitted class is non-generic, derives from `System.Object` in `System.Runtime` directly or
@@ -429,8 +454,9 @@ reference its raw operand names, and its step resolves the slot from the field's
 (`Method.fieldShape`); that the raw index counts the fields of the declaring class's bases first
 is metadata the extractor decodes. The model's layout needs no correspondence with CoreCLR's
 layout because code cannot observe it: the extractor refuses a method with `ldflda` on a class
-field at admission, a hand-written body holding one faults as `unsupported` when stepped, and
-object references have no integer form. Each access checks that the field's
+field at admission, except a [struct-typed field](#struct-typed-class-fields), whose address is
+the start of an allocation of its own; a hand-written body holding one faults as `unsupported`
+when stepped, and object references have no integer form. Each access checks that the field's
 declaring class is in the allocation's lineage, so a field of a base class is reached on every
 derived instance and a field of an unrelated class on none, and a null receiver throws
 `NullReferenceException`, as `ldfld` and `stfld` do; a null byref keeps its distinct
@@ -454,6 +480,8 @@ linked `.aggregate`, that the link's bases are those the constructor's raw metho
 class, inherited fields included. `newobj` of an abstract class is rejected by name, as the runtime rejects it. A derived
 constructor's chained call to its base's constructor is an ordinary instance `call` with the new
 instance as receiver ([DerivedObject](../Examples/Proofs/DerivedObject.lean)).
+The link also lists, by field index, the size of each struct-typed field, which `newobj` gives an
+allocation of its own ([struct-typed class fields](#struct-typed-class-fields)).
 Inside an admitted constructor, `call System.Object::.ctor()` with the exact `System.Runtime`
 scope stays a call with no link, and its runtime model only consumes the receiver: the runtime's
 constructor has no effect on an instance. The model entry matches that exact method reference, so
@@ -543,6 +571,8 @@ receiver throws `System.NullReferenceException` in the caller (ECMA-335 III.3.19
 
 An unlinked `callvirt` can select the exact external `ArrayPool<T>.Rent` or `Return` model for a supported primitive element type.
 The receiver must match the runtime's shared-pool binding. See [array pool assumptions and ownership](ARRAYPOOL.md).
+An unlinked `callvirt` of `List<T>.Count`, `Add`, the indexer or `Clear`, and an unlinked
+`newobj` of its parameterless or capacity constructor, select their [list models](#lists).
 
 A virtual link maps each admitted class derived from the slot's class to the body for its
 instances. Lean checks the slot reference, the signature and virtual attributes of its
@@ -569,8 +599,8 @@ against a pinned catalog class that is no interface
 
 Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
 It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
-It rejects `newobj` of an abstract class, byrefs to class instances, field addresses on class instances, and element addresses and typed element accesses on arrays of class references.
-It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types.
+It rejects `newobj` of an abstract class, byrefs to class instances, addresses of class fields other than [struct-typed fields](#struct-typed-class-fields), and element addresses and typed element accesses on arrays of class references.
+It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types except for those struct-typed fields.
 It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
 It rejects the address of a class receiver, local or argument.
 
@@ -599,6 +629,71 @@ The extractor rejects by name the construction of a generic class, access to its
 A field of its type holds an opaque reference, which no call takes as its receiver.
 The extractor rejects locals of that type.
 The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
+## Lists
+
+`System.Collections.Generic.List<T>` from `System.Collections` has runtime models when `T` is an
+integer, Boolean or Char primitive. Its members are not extracted from the runtime's bodies.
+Lean runs them over the memory's collection table (`Memory.collections`), keyed by allocation
+identity:
+
+- `new List<T>()` and `new List<T>(capacity)` allocate an object of the closed class with no field
+  bytes and record empty contents. A negative capacity throws `ArgumentOutOfRangeException`, and a
+  capacity above the array length limit throws `OutOfMemoryException`. The capacity is otherwise
+  not observable.
+- `Count` returns the number of elements. `Add` appends one, and throws `OutOfMemoryException`
+  once the list holds the array length limit. `Clear` empties the contents.
+- The indexer reads or replaces the element at an index. An index that is negative, or at least
+  `Count`, throws `ArgumentOutOfRangeException`, as .NET 11's indexer does.
+- A null receiver throws `NullReferenceException`, as the virtual call does.
+
+Elements are kept as numbers in the element's width, truncating an `int32` argument as `stelem`
+does. On read, the indexer truncates even caller-supplied numbers to the element width before
+sign- or zero-extending them to the stack width. `Count` rejects caller-supplied lengths above
+the array length limit as invalid state. Allocation and renaming lemmas carry the table with
+its allocation, so a proof about an instance is independent of its allocated identity.
+
+The list instance has zero modeled payload bytes. Neither it nor the contents consume
+`Memory.heapBudget`. A list's contents occupy logical offset zero in the contract footprint.
+A range covering that offset allows the contents to change without granting any byte access.
+The model keeps no capacity and no version. Enumeration,
+`foreach`, `CollectionsMarshal.AsSpan` and other views of the storage, members other than those
+above, interface calls, and reference, floating-point, enum and struct elements are rejected at
+extraction.
+
+## Struct-typed class fields
+
+A class field typed as a non-generic, reference-free struct that is not byref-like has storage of
+its own: `newobj` gives each such field, after the instance (`allocateStructFields`), a fresh live
+heap allocation exactly as long as the struct's checked layout, zeroed, with authority over all
+of it and its end as a sentinel, charged to any heap budget like the instance. The field's slot
+holds the origin of that allocation, as a [value-array field](#value-array-fields) holds its
+array's. `ldfld` copies the struct's bytes out of the allocation and `stfld` overwrites them, as
+for a struct field reached through a reference. `ldflda` gives a writable reference to offset 0
+of the allocation, so reading or writing through it, a span over it or `Unsafe.Add` from it are
+bounded by the field: past the struct's last byte faults on the field's own allocation rather
+than reaching the instance's next field. Since the address names the field's allocation and not
+the instance's, `Unsafe.ByteOffset` between fields never exposes the model's field offsets.
+
+Each access checks that the slot holds offset 0 of a live heap allocation whose size is the
+struct's (`fieldStorage`). A null slot is a field the constructor gave no storage and is
+`unsupported`; anything else is an ill-typed state. Lean
+resolves the field's struct and its size from the method's checked layout environment
+(`LayoutEnvironment.classSlot`), and rechecks `ldflda` on a class owner only for a field typed as
+a struct. Which fields get storage is bound to metadata: a class constructor's definition lists
+each such field by model index and struct (`RawMethod.objectStructFields`), and Lean resolves the
+signature of every instance field of the class and its bases and requires the list to be exactly
+the fields holding a struct of the class's own assembly whose non-generic layout the extraction
+declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the constructor checks
+each listed size against the struct's computed layout, and the `.object` link of every
+construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
+A struct field of another assembly, or one without a declared layout, gets no storage, so any
+access to it is `unsupported`. For a caller-supplied instance, each struct-typed field is assumed
+to hold the origin of a separate allocation of the struct's size whose bytes represent that field.
+The model does not enforce distinctness across slots. Proofs that rely on it must state it as a
+precondition, including for fields on distinct instances.
+
+The extractor admits these fields in [ClassStructFields](../Examples/Assembly/ClassStructFields.cs).
+Generic structs, structs from imported layouts and inline arrays are not admitted as class fields.
 
 ## Arrays of class references
 

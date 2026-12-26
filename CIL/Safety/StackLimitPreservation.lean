@@ -104,12 +104,15 @@ theorem ArrayAllocationEffect.stackLimit {memory result : Memory} {view : ArrayV
 theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : RuntimeType}
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.stackLimit = memory.stackLimit := by
-  cases effect with
+  induction effect with
   | fresh _ allocation initialized =>
     have kept := allocate_stackLimit allocation
     rcases initialized with rfl | ⟨bytes, written⟩
     · exact kept
     · exact (write_stackLimit written).trans kept
+  | field _ _ allocation ih =>
+    have kept := allocate_stackLimit allocation
+    exact kept.trans ih
 
 /-- Array pool operations and stack probes leave the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :
@@ -148,6 +151,8 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
   | localHome allocated stored =>
     exact (storeLocal_stackLimit stored).trans (allocateHome_stackLimit allocated)
   | resume => rfl
+  | collection _ => rfl
+  | collectionAllocation effect _ => exact effect.stackLimit
 
 /-- A successful step leaves the stack limit unchanged. -/
 theorem step_preserves_stackLimit (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)

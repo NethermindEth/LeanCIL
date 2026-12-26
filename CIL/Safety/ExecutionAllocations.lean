@@ -56,7 +56,8 @@ theorem step_ownedAbove (body : CIL.Method) (operation : CIL.Instruction) (pc : 
         rcases List.mem_cons.mp member with rfl | member
         · exact (allocateHome_fresh _ _ _ _ _ allocated).2.1 ▸ bound
         · exact old id member
-    | arrayAllocation | arrayCopy | objectAllocation | pool | memory | store | resume => exact old
+    | arrayAllocation | arrayCopy | objectAllocation | pool | memory | store | resume | collection
+    | collectionAllocation => exact old
     | valueHome allocated _ | localHome allocated _ =>
       intro id member
       rcases List.mem_cons.mp member with rfl | member

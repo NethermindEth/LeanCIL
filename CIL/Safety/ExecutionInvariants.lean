@@ -9,6 +9,7 @@ import CIL.Safety.ArrayResultLemmas
 import CIL.Safety.ArrayPoolEffects
 import CIL.Safety.ObjectAllocationLemmas
 import CIL.Safety.SpanConstructionLemmas
+import CIL.Safety.CollectionEffects
 import CIL.Safety.StringLemmas
 
 /-!
@@ -35,18 +36,66 @@ def FrameAction.frameAfter (action : FrameAction) (current : Frame) : Frame :=
   | .next _ _ frame _ | .construct _ _ _ frame _ _ _ | .raise _ _ frame _ => frame
   | .call _ _ _ _ | .tailCall _ _ _ | .returned _ _ => current
 
+/-- The runtime type of the closed class a list constructor creates, with no bases. -/
+def modelCreatedType : CIL.RuntimeModel → Option RuntimeType
+  | .list (.create _) owner _ => some ⟨owner, []⟩
+  | _ => none
+
 /-- The runtime type of the instance an instruction at `pc` of `body` creates: `newobj` an
-    instance of its constructor's owner with the bases an `.object` link at `pc` states, and
-    `newarr` of an element the body's layouts give a class reference shape the array type of that
-    class; no other instruction, and `newobj` under no `.object` link, creates an instance. -/
+    instance of its constructor's owner with the bases an `.object` link at `pc` states, a call
+    with no link the instance its runtime model creates, and `newarr` of an element the body's
+    layouts give a class reference shape the array type of that class; no other instruction
+    creates an instance. -/
 def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option RuntimeType
   | .newobj constructor => match body.linkAt pc with
-    | some (.object _ bases _) => some ⟨constructor.owner, bases⟩
+    | some (.object _ bases _ _) => some ⟨constructor.owner, bases⟩
+    | none =>
+      (CIL.Extraction.runtimeModel body.environment .newobj constructor).bind modelCreatedType
     | _ => none
+  | .call method _ => match body.linkAt pc with
+    | none => (CIL.Extraction.runtimeModel body.environment .call method).bind modelCreatedType
+    | some _ => none
+  | .callvirt method => match body.linkAt pc with
+    | none =>
+      (CIL.Extraction.runtimeModel body.environment .callvirt method).bind modelCreatedType
+    | some _ => none
   | .newarr element => match body.elementShape element with
     | .reference element => some (referenceArrayType element)
     | _ => none
   | _ => none
+
+/-- An unlinked `newobj` creates the instance its runtime model creates. -/
+theorem objectSiteType_newobj {body : CIL.Method} {pc : Nat}
+    {constructor : CIL.Extraction.MethodRef} (unlinked : body.linkAt pc = none) :
+    ∀ found type, CIL.Extraction.runtimeModel body.environment .newobj constructor = some found →
+      modelCreatedType found = some type →
+      objectSiteType body pc (.newobj constructor) = some type := by
+  intro found type modelled made
+  simp only [objectSiteType, unlinked, modelled, Option.bind_some, made]
+
+#print axioms objectSiteType_newobj
+
+/-- An unlinked `call` creates the instance its runtime model creates. -/
+theorem objectSiteType_call {body : CIL.Method} {pc : Nat} {method : CIL.Extraction.MethodRef}
+    {prefixes : CIL.CallPrefixes} (unlinked : body.linkAt pc = none) :
+    ∀ found type, CIL.Extraction.runtimeModel body.environment .call method = some found →
+      modelCreatedType found = some type →
+      objectSiteType body pc (.call method prefixes) = some type := by
+  intro found type modelled made
+  simp only [objectSiteType, unlinked, modelled, Option.bind_some, made]
+
+#print axioms objectSiteType_call
+
+/-- An unlinked `callvirt` creates the instance its runtime model creates. -/
+theorem objectSiteType_callvirt {body : CIL.Method} {pc : Nat}
+    {method : CIL.Extraction.MethodRef} (unlinked : body.linkAt pc = none) :
+    ∀ found type, CIL.Extraction.runtimeModel body.environment .callvirt method = some found →
+      modelCreatedType found = some type →
+      objectSiteType body pc (.callvirt method) = some type := by
+  intro found type modelled made
+  simp only [objectSiteType, unlinked, modelled, Option.bind_some, made]
+
+#print axioms objectSiteType_callvirt
 
 /-- A step's memory and frame changes, with successful primitive operations as evidence.
     Value-stack validity is independent of this effect classification.
@@ -90,6 +139,16 @@ inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instructi
   /-- Leaving a protected range or finally handler changes only the pending resumptions. -/
   | resume {resumptions : List (Nat × Resumption)} :
       StepEffect body site operation frame m { frame with resumptions } m
+  /-- A collection model replaces the contents of an instance that already holds some. -/
+  | collection {id previous state} (held : m.collections id = some previous) :
+      StepEffect body site operation frame m frame (setCollection m id state)
+  /-- A collection constructor creates its instance, of the type `objectSiteType` gives, and
+      starts its contents. -/
+  | collectionAllocation {type object allocated state}
+      (effect : ObjectAllocationEffect m type object allocated)
+      (created : objectSiteType body site operation = some type) :
+      StepEffect body site operation frame m frame
+        (setCollection allocated object.allocation state)
 
 /-- A step keeps memory well formed when its frame's activation is issued, so every home it
     allocates carries an issued label. -/
@@ -112,6 +171,10 @@ theorem StepEffect.wellFormed {body : CIL.Method} {site : Nat} {operation : CIL.
     exact storeLocal_preserves_wellFormed _ _ _ _ _
       (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated issued) stored
   | resume => exact hm
+  | collection held => exact setCollection_wellFormed hm (hm.collectionIssued held) _
+  | collectionAllocation effect _ =>
+    have ready := effect.wellFormed hm
+    exact setCollection_wellFormed ready (effect.issued ready) _
 
 /-- A step keeps the activation of the frame it continues with. -/
 theorem StepEffect.activation {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
@@ -142,6 +205,10 @@ theorem StepEffect.wellFormed_of_owned {body : CIL.Method} {site : Nat}
   | store _ stored => exact storeLocal_preserves_wellFormed _ _ _ _ _ hm stored
   | valueHome | localHome => exact (List.cons_ne_self _ _ same).elim
   | resume => exact hm
+  | collection held => exact setCollection_wellFormed hm (hm.collectionIssued held) _
+  | collectionAllocation effect _ =>
+    have ready := effect.wellFormed hm
+    exact setCollection_wellFormed ready (effect.issued ready) _
 #print axioms StepEffect.wellFormed_of_owned
 
 theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
@@ -163,6 +230,8 @@ theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL
     exact (allocateHome_fresh _ _ _ _ _ allocated).1.trans
       (storeLocal_extends_allocations _ _ _ _ _ stored)
   | resume => exact .refl _
+  | collection _ => exact setCollection_extension _ _ _
+  | collectionAllocation effect _ => exact effect.allocations.trans (setCollection_extension _ _ _)
 
 /-- A value loaded from a local is valid in the memory it was loaded from. -/
 theorem loadLocal_result_valid (m : Memory) (slot : LocalSlot) (value : Value)
@@ -480,19 +549,20 @@ theorem StepContract.arrayAllocation {body : CIL.Method} {site : Nat} {operation
 #print axioms StepContract.arrayAllocation
 
 /-- `newobj` under an `.object` link hands the constructor a fresh instance of its owner with the
-    link's bases ahead of arguments checked before the allocation, and leaves the same instance
-    under the caller's remaining stack. -/
+    link's bases, its struct-typed fields given their own storage, ahead of arguments checked
+    before the allocation, and leaves the same instance under the caller's remaining stack. -/
 theorem StepContract.objectAllocation {body : CIL.Method} {site : Nat} {frame : Frame}
-    {stack arguments : List Value} {memory result : Memory} {object : Reference}
+    {stack arguments : List Value} {memory allocated result : Memory} {object : Reference}
     {constructor : CIL.Extraction.MethodRef} {bases : List CIL.Extraction.TypeExpr}
-    {size linkedSize index callee argc : Nat}
-    (linked : body.linkAt site = some (.object index bases linkedSize))
+    {size linkedSize index callee argc : Nat} {linkedFields fields : List (Nat × Nat)}
+    (linked : body.linkAt site = some (.object index bases linkedSize linkedFields))
     (checked : (stack.take argc).reverse.mapM (callArgument frame memory) = .ok arguments)
-    (success : allocateObject memory ⟨constructor.owner, bases⟩ size = .ok (object, result)) :
+    (success : allocateObject memory ⟨constructor.owner, bases⟩ size = .ok (object, allocated))
+    (stored : allocateStructFields object fields allocated = .ok result) :
     StepContract body site (.newobj constructor) frame stack memory
       (.call callee (.object (.address object) :: arguments)
         (.object (.address object) :: stack.drop argc) result) := by
-  have effect := allocateObject_effect success
+  have effect := allocateStructFields_effect (allocateObject_effect success) stored
   apply StepContract.of_effect
     (.objectAllocation effect (.inl (by simp only [objectSiteType, linked])))
   intro hm extension retained
@@ -612,11 +682,13 @@ theorem fieldLoad_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef)
     InstructionContract memory result stack values := by
   unfold fieldLoad at executed
   split at executed
-  · exact classFieldLoad_contract _ _ _ _ _ _ _ executed
-  · exact loadValueField_contract _ _ _ _ _ _ _ executed
-  · exact loadAggregateField_contract _ _ _ _ _ _ executed
-  · exact loadSpanFieldValue_contract _ _ _ _ _ _ _ executed
-  · cases executed
+  all_goals first
+    | exact classStructLoad_contract _ _ _ _ _ _ _ executed
+    | exact classFieldLoad_contract _ _ _ _ _ _ _ executed
+    | exact loadValueField_contract _ _ _ _ _ _ _ executed
+    | exact loadAggregateField_contract _ _ _ _ _ _ executed
+    | exact loadSpanFieldValue_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldLoad_contract
 
 /-- An instance field store that succeeds preserves checked effects and stack validity. -/
@@ -626,11 +698,13 @@ theorem fieldStore_contract (body : CIL.Method) (field : CIL.Extraction.FieldRef
     InstructionContract memory result stack values := by
   unfold fieldStore at executed
   split at executed
-  · exact classFieldStore_contract _ _ _ _ _ _ _ executed
-  · exact storeValueField_contract _ _ _ _ _ _ executed
-  · exact storeAggregateField_contract _ _ _ _ _ _ executed
-  · exact storeSpanFieldValue_contract _ _ _ _ _ _ _ executed
-  · cases executed
+  all_goals first
+    | exact classStructStore_contract _ _ _ _ _ _ _ executed
+    | exact classFieldStore_contract _ _ _ _ _ _ _ executed
+    | exact storeValueField_contract _ _ _ _ _ _ executed
+    | exact storeAggregateField_contract _ _ _ _ _ _ executed
+    | exact storeSpanFieldValue_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldStore_contract
 
 /-- An instance field address that succeeds preserves checked effects and stack validity. -/
@@ -640,11 +714,11 @@ theorem fieldReference_contract (body : CIL.Method) (field : CIL.Extraction.Fiel
     InstructionContract memory result stack values := by
   unfold fieldReference at executed
   split at executed
-  · exact structFieldAddress_contract _ _ _ _ _ executed
-  · exact structFieldAddress_contract _ _ _ _ _ executed
-  · exact spanFieldReference_contract _ _ _ _ _ _ _ executed
-  · cases executed
-  · cases executed
+  all_goals first
+    | exact structFieldAddress_contract _ _ _ _ _ executed
+    | exact classStructAddress_contract _ _ _ _ _ _ _ executed
+    | exact spanFieldReference_contract _ _ _ _ _ _ _ executed
+    | cases executed
 #print axioms fieldReference_contract
 
 /-- Pool calls retain the frame and preserve valid values while tracking rental obligations. -/
@@ -670,6 +744,53 @@ theorem StepContract.arrayPool {body : CIL.Method} {site pc : Nat}
        exact ValuesValid.cons (sharedPool_valid (by assumption)) retained)
 
 #print axioms StepContract.arrayPool
+
+/-- A kept list element is a number on the evaluation stack. -/
+theorem listValue_numeric (element : CIL.ArrayElement) (number : Nat) :
+    numericValue (listValue element number) = true := by
+  unfold listValue
+  split <;> rfl
+
+#print axioms listValue_numeric
+
+/-- List calls retain the frame and push only valid values. A constructor creates the instance
+    `objectSiteType` names; every other member reads or replaces existing contents. -/
+theorem StepContract.list {body : CIL.Method} {site pc : Nat}
+    {operation : CIL.Instruction} {listOperation : CIL.ListOperation}
+    {owner : CIL.Extraction.TypeExpr} {element : CIL.ArrayElement} {frame : Frame}
+    {memory result : Memory} {stack values : List Value}
+    (created : ∀ capacity, listOperation = .create capacity →
+      objectSiteType body site operation = some ⟨owner, []⟩)
+    (executed : listInstruction listOperation owner element stack memory = .ok (result, values)) :
+    StepContract body site operation frame stack memory (.next pc values frame result) := by
+  unfold listInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | (cases executed; done)
+    | split at executed
+  all_goals cases executed
+  all_goals subst_vars
+  all_goals first
+    | (obtain ⟨allocated, effect, same, valid⟩ := createList_effect (by assumption)
+       rw [same]
+       refine StepContract.of_effect (.collectionAllocation effect (created _ rfl)) ?_
+       intro _ _ retained
+       first
+         | exact ValuesValid.cons valid retained
+         | exact ValuesValid.cons valid retained.tail)
+    | (refine StepContract.of_effect (.collection (listItems_held (by assumption))) ?_
+       intro _ _ retained
+       first
+         | exact retained.tail
+         | exact retained.tail.tail
+         | exact retained.tail.tail.tail)
+    | (refine StepContract.of_effect (.memory (.ordinary (.unchanged _))) ?_
+       intro _ _ retained
+       first
+         | exact ValuesValid.cons rfl retained.tail
+         | exact ValuesValid.cons (listValue_numeric _ _) retained.tail.tail)
+
+#print axioms StepContract.list
 
 /-- `Array.Empty<T>()` leaves a fresh, valid empty array above the caller's stack. -/
 theorem StepContract.emptyArray {body : CIL.Method} {site : Nat} {operation : CIL.Instruction}
@@ -730,6 +851,8 @@ theorem StepContract.stringFill {body : CIL.Method} {site pc : Nat}
 theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
     {operation : CIL.Instruction}
+    (created : ∀ found type, model = some found → modelCreatedType found = some type →
+      objectSiteType body pc operation = some type)
     (executed : modelStep model body pc frame stack memory = .ok action) :
     StepContract body pc operation frame stack memory action := by
   unfold modelStep observedCall runModel intrinsicCall featureCall referenceCompareCall
@@ -738,6 +861,10 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
   repeat' first | split at executed | cases executed
   all_goals first
     | exact StepContract.arrayPool (by assumption)
+    | (apply StepContract.list _ (by assumption)
+       intro capacity same
+       apply created
+       all_goals first | assumption | rfl | (subst_vars; rfl))
     | exact StepContract.emptyArray (by assumption)
     | exact StepContract.viewed (by assumption) (StepContract.spanFields (by assumption)
         (StepContract.spanToArray (by assumption)))
@@ -775,7 +902,12 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     constructAggregate constructObject observedCall initializeSpanHome at h
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
-    | solve | exact modelStep_contract (by assumption)
+    | solve |
+        refine modelStep_contract ?_ (by assumption)
+        first
+          | exact objectSiteType_newobj (by assumption)
+          | exact objectSiteType_call (by assumption)
+          | exact objectSiteType_callvirt (by assumption)
     | solve | apply calliStep_contract; assumption
     | solve | exact StepContract.resumes (leaveStep_resumes h)
     | solve | exact StepContract.resumes (endFinallyStep_resumes h)
@@ -790,7 +922,8 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     | solve | exact .stackAllocation (by assumption)
     | solve | exact .arrayAllocation (by assumption)
     | solve | exact .newarr (by assumption)
-    | solve | exact .objectAllocation (by assumption) (by assumption) (by assumption)
+    | solve |
+        exact .objectAllocation (by assumption) (by assumption) (by assumption) (by assumption)
     | solve |
         apply StepContract.viewed (by assumption)
         apply StepContract.staticInstruction

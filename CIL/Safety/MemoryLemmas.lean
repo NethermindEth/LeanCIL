@@ -143,7 +143,7 @@ theorem write_preserves_wellFormed (m result : Memory) (r : Reference)
   · cases h
   · cases h
     refine { allocations := hm.allocations, views := ?_, slots := hm.slots, pools := hm.pools
-             frameLabels := hm.frameLabels }
+             collections := hm.collections, frameLabels := hm.frameLabels }
     intro view hv
     have included :
         view ∈ ⟨r.allocation, r.offset, bytes.length, true, false⟩ :: m.views := by
@@ -167,6 +167,7 @@ theorem setSlot_preserves_wellFormed {m : Memory} {field : Reference} {value : M
   allocations := hm.allocations
   views := hm.views
   pools := hm.pools
+  collections := hm.collections
   frameLabels := hm.frameLabels
   slots id offset reference held := by
     simp only [setSlot] at held
@@ -269,6 +270,7 @@ theorem expire_preserves_wellFormed (m : Memory) (id : AllocationId)
     · exact ⟨a, by simp [expire, he, ha], bounds⟩
   case slots => exact hm.slots
   case pools => exact hm.pools
+  case collections => exact hm.collections
   case frameLabels => exact hm.frameLabels.mono (Memory.frameLabel_expire m id) (Nat.le_refl _)
 
 /-- Allocation keeps memory well formed; a frame allocation needs an issued activation label,
@@ -312,6 +314,8 @@ theorem allocate_preserves_wellFormed (m result : Memory) (a : Allocation)
         · simp only [he, ite_false] at held
           exact Nat.lt_succ_of_lt (hm.slots other offset reference held)
       case pools => exact hm.pools.mono (Nat.le_succ _)
+      case collections =>
+        exact fun id state held => Nat.lt_succ_of_lt (hm.collections id state held)
       case frameLabels => exact labels
 
 /-- Allocation leaves the references held by existing allocations unchanged. -/

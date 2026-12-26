@@ -28,6 +28,18 @@ theorem write_slots {m result : Memory} {r : Reference} {bytes : List (BitVec 8)
   · cases h; rfl
 #print axioms write_slots
 
+/-- A byte write leaves the collection table unchanged. -/
+theorem write_collections {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
+    {alignment : Nat} (h : write m r bytes alignment = .ok result) :
+    result.collections = m.collections := by
+  unfold write at h
+  cases ha : access m r bytes.length alignment true <;>
+    simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  · cases h
+  · cases h
+    rfl
+#print axioms write_collections
+
 /-- A checked write records exactly its write view and allocates nothing. -/
 theorem write_views_nextIdentity {memory result : Memory} {reference : Reference}
     {bytes : List (BitVec 8)} {alignment : Nat}

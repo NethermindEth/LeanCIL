@@ -46,6 +46,7 @@ theorem caller_formed : caller.WellFormed := by
     exact ⟨_, rfl, by decide⟩
   case slots => exact fun _ _ _ held => nomatch held
   case pools => exact fun _ member => nomatch member
+  case collections => exact fun _ _ held => nomatch held
   case frameLabels =>
     exact .of_unlabeled fun identity allocation found label equal => by
       simp only [caller] at found
