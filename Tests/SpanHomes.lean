@@ -194,7 +194,8 @@ private def targetFrame : Frame :=
 /-- `shift` relates the two frames under the identity allocation map of `memory`. -/
 private theorem shiftedFrames :
     Frame.Renamed shift (.identity memory.nextIdentity) Eq sourceFrame targetFrame :=
-  ⟨rfl, .skip _ (.keep ⟨fun _ held => by cases held; exact Nat.zero_lt_one, rfl⟩ .nil), .nil, rfl⟩
+  ⟨rfl, .skip _ (.keep ⟨fun _ held => by cases held; exact Nat.zero_lt_one, rfl⟩ .nil), .nil, rfl,
+    AllocationRenaming.identity_labelsOrdered (by decide)⟩
 
 /-- `Frame.Renamed.spanView` reads the home of source slot 0 and its relocation, the home of
     target slot 1, as one renamed view; both reads give the view the slot holds, and the shifted
@@ -212,7 +213,11 @@ theorem shifted_home_renamed :
     (invoke [passesHomeShifted, reader] 32 0 [view 2, view 1] memory).map Prod.snd =
       .ok [.scalar (.i32 1)] :=
   ⟨shiftedFrames.spanView (Memory.Renamed.refl memory Eq
-      (fun _ member => nomatch member) (fun _ member => nomatch member))
+      (fun _ member => nomatch member) (fun _ member => nomatch member)
+      (.of_unlabeled fun identity allocation found label equal => by
+        simp only [memory] at found
+        split at found <;> cases found
+        cases equal))
       (.spanHome 0) trivial, rfl, rfl, rfl, rfl⟩
 #print axioms shifted_home_renamed
 
@@ -418,10 +423,12 @@ private def byValueRaw (address call : RawInstruction) : RawMethod :=
 /-- No scalar certificate admits `byValueRaw address call` when `address` pushes an address: pc 0
     must hand pc 1 exactly that address, and `call` refuses it at the by-value parameter. -/
 private theorem byValue_refused {address call : RawInstruction}
+    (noDispatch : ∀ live, nativeDispatchContext (byValueRaw address call) live = {})
     (roles : foldRoles (byValueRaw address call).code =
       [none, none, none])
     (pushes : scalarTransfer (byValueRaw address call) address [] = some [.reference])
-    (calls : scalarTransfer (byValueRaw address call) call [.reference] = none)
+    (calls : scalarTransfer (byValueRaw address call) call [.reference] (previous := some address) =
+      none)
     (successor : ∀ stack, featureSuccessors none 0 address stack = some [1])
     (notStore : ∀ stack emitted,
       scalarStoreFault (byValueRaw address call) address stack emitted = false)
@@ -445,14 +452,16 @@ private theorem byValue_refused {address call : RawInstruction}
   rw [notStore] at first
   obtain ⟨after, successors, transferred, successorsAt, reached⟩ :=
     first.resolve_left Bool.false_ne_true
-  rw [pushes, Option.some.injEq] at transferred
+  have entryBefore : rawBefore ((byValueRaw address call).code[·]?) 0 = none := rfl
+  rw [entryBefore, noDispatch, pushes, Option.some.injEq] at transferred
   rw [successor, Option.some.injEq] at successorsAt
   subst transferred successorsAt
   obtain ⟨_, _, second⟩ := valid.transfer_at rfl (by rw [roles]; rfl) featureAt1
     (reached 1 (List.mem_singleton_self 1)) emittedAt1
   rw [callNotStore] at second
   obtain ⟨_, _, refused, _⟩ := second.resolve_left Bool.false_ne_true
-  rw [calls] at refused
+  have callBefore : rawBefore ((byValueRaw address call).code[·]?) 1 = some address := rfl
+  rw [callBefore, noDispatch, calls] at refused
   cases refused
 #print axioms byValue_refused
 
@@ -467,11 +476,11 @@ theorem home_at_by_value_parameter_refused (features : FeatureCertificate)
     ¬ ScalarFlowValid
       (byValueRaw ⟨0, 18, .local 0⟩ (instanceTakes 115 name!".ctor" ".ctor" intSpan))
       features certificate code :=
-  ⟨byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  ⟨byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code,
-    byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code,
-    byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code⟩
 #print axioms home_at_by_value_parameter_refused
 

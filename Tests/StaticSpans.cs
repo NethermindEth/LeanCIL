@@ -30,9 +30,9 @@ string Result(string value, string args = "[]") =>
 Prove("First", assembly, "StaticSpans::First()", Result(".ok [.scalar (.i32 1)]"));
 Prove("Last", assembly, "StaticSpans::Last()", Result(".ok [.scalar (.i32 16)]"));
 Prove("PastEnd", assembly, "StaticSpans::PastEnd()",
-    Result(".error ⟨0, 4, .memory .outsideAllocation (.address ⟨0, 16⟩) 1⟩"));
+    Result(".error ⟨0, 4, .memory .outsideAllocation (.address ⟨2, 16⟩) 1⟩"));
 Prove("Write", assembly, "StaticSpans::Write()",
-    Result(".error ⟨0, 3, .memory .unwritable (.address ⟨0, 0⟩) 1⟩"));
+    Result(".error ⟨0, 3, .memory .unwritable (.address ⟨2, 0⟩) 1⟩"));
 
 // The proved value must come from the assembly's RVA blob, so changing the blob changes the theorem.
 var tampered = Path.Combine(root, "Tampered", "Examples.dll");

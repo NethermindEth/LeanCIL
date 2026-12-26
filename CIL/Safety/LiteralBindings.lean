@@ -31,6 +31,9 @@ theorem InstructionEffect.literals {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
+  | spanField success =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok success
+    rfl
 #print axioms InstructionEffect.literals
 
 /-- Resolving a static reference may allocate and bind a static, never a literal. -/
@@ -71,12 +74,19 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
     | fresh _ _ allocation =>
       have literals := allocate_literals allocation
       exact literals
+  | arrayCopy effect copied =>
+    cases effect with
+    | fresh _ _ allocation =>
+      have literals := allocate_literals allocation
+      exact copied.literals.trans literals
   | pool effect => exact effect.literals
   | objectAllocation effect _ =>
     cases effect with
-    | fresh _ allocation =>
+    | fresh _ allocation initialized =>
       have literals := allocate_literals allocation
-      exact literals
+      rcases initialized with rfl | ⟨bytes, written⟩
+      · exact literals
+      · exact (write_literals written).trans literals
   | stackAllocation effect =>
     cases effect with
     | empty => rfl

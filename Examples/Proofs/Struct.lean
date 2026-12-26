@@ -32,18 +32,25 @@ theorem framed (memory : Memory) (x : CIL.W64) (wellFormed : memory.WellFormed) 
   obtain ⟨tagged, storeTag, tagSnapshots, tagFormed, tagBelow, -, tagForm, tagValues, tagWrite⟩ :=
     payloadSnapshots.store_field homes payloadFormed slot rfl payloadReady
       Extracted.layout0_valid (by decide) rfl payloadValues (fieldIndex := 1) rfl (.i32 3) rfl
-  have loaded := tagSnapshots.load_field tagFormed slot rfl Extracted.layout0_valid rfl tagValues
+  have inHelper := tagSnapshots.after_below tagged.enterActivation_setup.below tagFormed
+  have loaded := inHelper.load_field (tagged.enterActivation_setup.wellFormed tagFormed) slot rfl
+    Extracted.layout0_valid rfl tagValues
     (fieldIndex := 0) rfl rfl
+  have taggedNext : tagged.nextIdentity = entered.nextIdentity :=
+    (write_nextIdentity tagWrite).trans ((write_nextIdentity payloadWrite).trans
+      (write_nextIdentity zeroWrite))
+  have kept := tagged.enterActivation_setup.below.weaken
+    (taggedNext.symm ▸ enter.entryMemory.grown)
   rw [exists_comm]
   simp only [exists_and_right]
-  refine ⟨leaveFrame (entry.frame memory reference) tagged,
-    ?_, Confined.frame_round_trip enter.setup (zeroBelow.trans (payloadBelow.trans tagBelow)) ?_⟩
+  refine ⟨leaveFrame (entry.frame memory reference) tagged.enterActivation,
+    ?_, Confined.frame_round_trip enter.setup
+      (zeroBelow.trans (payloadBelow.trans (tagBelow.trans kept))) ?_⟩
   · cil_checked_steps [enter.setup, zeroStep, storePayload, storeTag, loaded, localAddress,
       entry.frame,
       access_reference_valid _ _ _ _ _ enter.numeric0.writable, zeroForm, payloadForm, tagForm,
       numericOfWidth]
-  · rw [write_nextIdentity tagWrite, write_nextIdentity payloadWrite, write_nextIdentity zeroWrite]
-    exact Nat.le_refl _
+  · exact Nat.le_trans (Nat.le_of_eq taggedNext.symm) tagged.enterActivation_setup.fresh.1.next
 
 #print axioms framed
 

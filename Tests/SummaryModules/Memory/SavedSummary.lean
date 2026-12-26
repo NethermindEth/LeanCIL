@@ -26,10 +26,15 @@ theorem checked :
   apply DecodedSummary.of_translation Reference.translation_valid ⟨0, by decide⟩
     Reference.program_method0 (listed := .of_sites [0] (by decide) (by decide) rfl)
   rintro ⟨place, old⟩ memory ⟨ready, loaded⟩
-  obtain ⟨final, written, stored, readback⟩ := store_word64 (old + 2) ready
+  have enteredReady : access memory.enterActivation place 8 1 true = .ok () := by
+    simpa only [access_enterActivation] using ready
+  have enteredLoaded : read memory.enterActivation place 8 1 = .ok (numberBytes old.toNat 8) := by
+    simpa only [read_enterActivation] using loaded
+  obtain ⟨final, written, stored, readback⟩ := store_word64 (old + 2) enteredReady
   refine MethodContract.Holds.intro final () ?_
-    (Confined.write written (by simp [contract])) readback
-  cil_checked_steps [loaded, stored, access_reference_valid _ _ _ _ _ ready,
-    checkedValue_address _ _ (access_reference_valid _ _ _ _ _ ready)]
+    ((Confined.enterActivation _ memory).trans (Confined.write written (by simp [contract])))
+    readback
+  cil_checked_steps [enteredLoaded, stored, access_reference_valid _ _ _ _ _ enteredReady,
+    checkedValue_address _ _ (access_reference_valid _ _ _ _ _ enteredReady)]
 #print axioms checked
 end SavedSummary

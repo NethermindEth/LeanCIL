@@ -51,7 +51,7 @@ partial class Program
                     /-- The fixed-width getter returns the host-observed count and preserves caller memory. -/
                     theorem correctness (memory : CIL.Safety.Memory) :
                         CIL.Safety.invoke Extracted.program 3 0 [] memory =
-                          .ok (memory, [.scalar (.i32 {{count}})]) := by
+                          .ok (memory.enterActivation, [.scalar (.i32 {{count}})]) := by
                       with_unfolding_all rfl
                     #print axioms correctness
                     end ExampleProof

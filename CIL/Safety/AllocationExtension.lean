@@ -50,6 +50,16 @@ theorem write_extends_allocations (m result : Memory) (r : Reference) (bytes : L
   · cases h
     exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
 
+/-- A checked write changes bytes and authority only, never the allocation table. -/
+theorem write_allocations (m result : Memory) (r : Reference) (bytes : List (BitVec 8))
+    (alignment : Nat) (h : write m r bytes alignment = .ok result) :
+    result.allocations = m.allocations := by
+  unfold write at h
+  cases ha : access m r bytes.length alignment true <;>
+    simp only [ha, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  · cases h
+  · cases h; rfl
+
 theorem expire_preserves_older_allocations (m : Memory) (id watermark : AllocationId)
     (fresh : watermark ≤ id) (other : AllocationId) (old : other < watermark) :
     (expire m id).allocations other = m.allocations other := by

@@ -66,6 +66,8 @@ attribute [cil_side_proc ↓] checkedNumericValue
   split <;> simp
 #print axioms toNat_ite_ofNat_one_zero_le_one
 
+attribute [cil_side] CIL.Vector.bextr32_one_le_one
+
 /-- Changing the width of a canonical Boolean leaves one, so a bound on a narrower or wider
     operand carries through each `setWidth` around it. -/
 @[cil_side] theorem toNat_setWidth_le_one {width : Nat} (target : Nat) (bits : BitVec width)

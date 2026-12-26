@@ -1,5 +1,6 @@
 import CIL.Extraction.Constrained
 import CIL.Extraction.ValueDecoding
+import CIL.Extraction.CallAgreement
 import Tests.Support
 import Tests.Support.FixtureAssembly
 
@@ -783,5 +784,124 @@ theorem cast_emitted_as_isinst_rejected :
     ¬ ConstrainedCallsValid [dogEntry] [⟨[], castRaw, fixturePin⟩] castRaw [true, true, true]
       { castEmitted with code := [.ldarg 0, .isinst dogClass, .ret] } := by decide +kernel
 #print axioms cast_emitted_as_isinst_rejected
+
+/-- `INumberBase<byte>.CreateTruncating<ushort>`, as a site on the closed `byte` states it. -/
+private def truncatingSite : CallSite := {
+  declared := createTruncatingDeclaration,
+  method := {
+    owner := numberBase .byte, name := name!"CreateTruncating", hasThis := false,
+    genericArity := 1, returnType := .primitive .byte, parameters := [.primitive .uint16],
+    methodArguments := [.primitive .uint16] },
+  name := "CreateTruncating", target := .external "System.Runtime::CreateTruncating",
+  typeArguments := [.primitive .uint16], parameterCount := 1, returnsValue := true }
+/-- `ldarg.0; constrained. byte; call CreateTruncating<ushort>; ret`. -/
+private def truncatingRaw : RawMethod := { raw with
+  parameters := [.primitive .uint16],
+  code := [⟨0, 2, .none⟩, ⟨1, 65046, .type (.primitive .byte)⟩, ⟨7, 40, .call truncatingSite⟩,
+    ⟨12, 42, .none⟩] }
+private def truncatingMethods : List SpecializedMethod := [⟨[], truncatingRaw, fixturePin⟩]
+private def truncatingLive := [true, true, true, true]
+/-- The decoded body: the prefix is dropped and the call keeps its method, with no link. -/
+private def truncatingCode : List Instruction :=
+  [.ldarg 0, .nop, .call truncatingSite.method {}, .ret]
+private def truncatingEmitted : Method := {
+  locals := [], returnsValue := true, code := truncatingCode }
+
+/-- The slot on `byte` runs the conversion `byte` runs for its own `CreateTruncating`. -/
+theorem truncating_slot_model :
+    runtimeModel {} .call truncatingSite.method =
+      some (.intrinsic (.scalar (.createTruncating 16 false 8 false)) 1) := by decide +kernel
+#print axioms truncating_slot_model
+
+/-- Under `constrained. byte` the slot decodes to a call of its method, which has a model.
+    Lowering keeps the call, and the window accepts it unlinked. -/
+theorem truncating_call_valid :
+    methodCode .scalar {} [] truncatingLive truncatingRaw = truncatingCode ∧
+    (lowerConstrainedRaw [] truncatingRaw).code =
+      [⟨0, 2, .none⟩, ⟨1, 0, .none⟩, ⟨7, 40, .call truncatingSite⟩, ⟨12, 42, .none⟩] ∧
+    ConstrainedCallsValid [] truncatingMethods truncatingRaw truncatingLive truncatingEmitted := by
+  decide +kernel
+#print axioms truncating_call_valid
+
+/-- The slot's call with no prefix before it. -/
+private def unprefixedRaw : RawMethod := { truncatingRaw with
+  code := [⟨0, 2, .none⟩, ⟨1, 40, .call truncatingSite⟩, ⟨6, 42, .none⟩] }
+/-- The slot's call under `constrained. sbyte`, which `INumberBase<byte>` does not name. -/
+private def otherReceiverRaw : RawMethod := { truncatingRaw with
+  code := truncatingRaw.code.set 1 ⟨1, 65046, .type (.primitive .sbyte)⟩ }
+
+/-- The same call with no prefix decodes to a hole, and so does one under another receiver. -/
+theorem truncating_call_requires_receiver :
+    methodCode .scalar {} [] [true, true, true] unprefixedRaw =
+      [.ldarg 0, .unadmitted 40, .ret] ∧
+    methodCode .scalar {} [] truncatingLive otherReceiverRaw =
+      [.ldarg 0, .nop, .unadmitted 40, .ret] := by decide +kernel
+#print axioms truncating_call_requires_receiver
+
+/-- The window refuses a link, a kept prefix, another method and a prefix on another type. -/
+theorem truncating_call_mismatches_rejected :
+    ¬ ConstrainedCallsValid [] truncatingMethods truncatingRaw truncatingLive
+      { truncatingEmitted with links := [(2, .direct 0)] } ∧
+    ¬ ConstrainedCallsValid [] truncatingMethods truncatingRaw truncatingLive
+      { truncatingEmitted with code := [.ldarg 0, .nop,
+        .call truncatingSite.method { constrained := some (.primitive .byte) }, .ret] } ∧
+    ¬ ConstrainedCallsValid [] truncatingMethods truncatingRaw truncatingLive
+      { truncatingEmitted with code := [.ldarg 0, .nop,
+        .call { truncatingSite.method with name := name!"CreateSaturating" } {}, .ret] } ∧
+    ¬ ConstrainedCallsValid [] truncatingMethods otherReceiverRaw truncatingLive
+      truncatingEmitted := by decide +kernel
+#print axioms truncating_call_mismatches_rejected
+
+/-- The `call` of `truncatingSite` at offset 7. -/
+private def truncatingCallRaw : RawInstruction := ⟨7, 40, .call truncatingSite⟩
+
+/-- The slot takes its instruction from the runtime table only after `constrained. byte`.
+    No prefix, another receiver, a `callvirt` and a `tail.` prefix leave it a hole.
+    A call of any other owner takes it only with no prefix. -/
+theorem truncating_slot_requires_prefix :
+    modelSite (some ⟨1, 65046, .type (.primitive .byte)⟩) truncatingCallRaw = true ∧
+    modelSite none truncatingCallRaw = false ∧
+    modelSite (some ⟨1, 65046, .type (.primitive .sbyte)⟩) truncatingCallRaw = false ∧
+    modelSite (some ⟨1, 65046, .type (.primitive .byte)⟩) ⟨7, 111, .call truncatingSite⟩ = false ∧
+    modelSite (some ⟨1, 0xFE14, .none⟩) truncatingCallRaw = false ∧
+    modelSite none ⟨7, 40, .call site⟩ = true ∧
+    modelSite (some ⟨1, 65046, .type receiver⟩) ⟨7, 40, .call site⟩ = false ∧
+    (runtimeCatalog.callRequirement (LayoutEnvironment.callLayouts {}) .scalar none
+      truncatingCallRaw).accepts true (.call truncatingSite.method {}) = true := by decide +kernel
+#print axioms truncating_slot_requires_prefix
+
+/-- Only `INumberBase<self>` itself names an integer primitive `self`.
+    A non-integer argument, another interface, a nested application and another scope name none. -/
+theorem number_base_owner_exact :
+    numberBaseSelf (numberBase .char) = some .char ∧
+    numberBaseSelf (numberBase .uintPtr) = some .uintPtr ∧
+    numberBaseSelf (numberBase .double) = none ∧
+    numberBaseSelf (numberBase .boolean) = none ∧
+    numberBaseSelf (genericMathInterface "System.Numerics.IBinaryInteger`1" .byte) = none ∧
+    numberBaseSelf (.apply (.apply numberBaseHead (.primitive .byte)) (.primitive .byte)) = none ∧
+    numberBaseSelf (.apply (.objectConstructor fixtureScope "System.Numerics.INumberBase`1")
+      (.primitive .byte)) = none := by decide +kernel
+#print axioms number_base_owner_exact
+
+/-- `IBinaryInteger<!!0>` holds for an integer primitive at `!!0`, `char` and `nint` among them.
+    It fails for a floating-point or Boolean primitive.
+    It fails for an interface closed over another primitive and for another runtime interface. -/
+theorem generic_math_constraints :
+    let binaryInteger : TypeExpr :=
+      .apply (.objectConstructor runtimeScope "System.Numerics.IBinaryInteger`1") (.parameter 0)
+    openConstraintValid [] [.primitive .byte] (.primitive .byte) binaryInteger = true ∧
+    openConstraintValid [] [.primitive .char] (.primitive .char) binaryInteger = true ∧
+    openConstraintValid [] [.primitive .intPtr] (.primitive .intPtr) binaryInteger = true ∧
+    openConstraintValid [] [.primitive .byte] (.primitive .byte)
+      (.apply numberBaseHead (.parameter 0)) = true ∧
+    openConstraintValid [] [.primitive .double] (.primitive .double) binaryInteger = false ∧
+    openConstraintValid [] [.primitive .boolean] (.primitive .boolean) binaryInteger = false ∧
+    openConstraintValid [] [.primitive .byte, .primitive .int32] (.primitive .byte)
+      (.apply (.objectConstructor runtimeScope "System.Numerics.IBinaryInteger`1")
+        (.parameter 1)) = false ∧
+    openConstraintValid [] [.primitive .byte] (.primitive .byte)
+      (.apply (.objectConstructor runtimeScope "System.IComparable`1") (.parameter 0)) = false := by
+  decide +kernel
+#print axioms generic_math_constraints
 
 end Tests.ConstrainedEvidence

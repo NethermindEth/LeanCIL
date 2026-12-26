@@ -114,6 +114,17 @@ def armEncrypt := member "Arm.Aes" name!"Encrypt" vector128Byte [vector128Byte, 
 theorem armEncrypt_model (env : LayoutEnvironment) :
     runtimeModel env .call armEncrypt = some (.intrinsic (.armAes .encrypt) 2) := rfl
 
+/-- The closed vector operand of the SHA3 intrinsics. -/
+def vector128UInt64 := vectorOf 128 .uint64
+
+cil_value_shape layouts vector128UInt64
+
+def sha3Xor := member "Arm.Sha3" name!"Xor" vector128UInt64
+  [vector128UInt64, vector128UInt64, vector128UInt64]
+
+theorem sha3Xor_model (env : LayoutEnvironment) :
+    runtimeModel env .call sha3Xor = some (.intrinsic (.armSha3 .xor3) 3) := rfl
+
 def ternaryLogic := member "X86.Avx512F/VL" name!"TernaryLogic" vector256UInt64 [vector256UInt64, vector256UInt64, vector256UInt64, byte]
 
 theorem ternaryLogic_model (env : LayoutEnvironment) :
@@ -129,5 +140,11 @@ def shuffle128 := member "X86.Ssse3" name!"Shuffle" vector128Byte [vector128Byte
 
 theorem shuffle128_model (env : LayoutEnvironment) :
     runtimeModel env .call shuffle128 = some (.intrinsic (.sse .shuffleBytes) 2) := rfl
+
+def zipHigh := member "Arm.AdvSimd/Arm64" name!"ZipHigh" (vectorOf 128 .uint64)
+  [vectorOf 128 .uint64, vectorOf 128 .uint64]
+
+theorem zipHigh_model (env : LayoutEnvironment) :
+    runtimeModel env .call zipHigh = some (.intrinsic (.advSimd .zipHigh64) 2) := rfl
 
 end Tests.IntrinsicMethods

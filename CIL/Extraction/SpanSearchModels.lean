@@ -1,10 +1,12 @@
 import CIL.Extraction.SpanModels
 
 /-!
-# Byte span searches of MemoryExtensions
+# Integer span searches of MemoryExtensions
 
-The single-value `IndexOfAnyExcept` overloads over byte spans run as a checked memory operation
-that reads the whole span.
+The single-value `IndexOfAnyExcept` overloads over integer spans run as a checked memory operation.
+It reads the whole span.
+For an integer element type, `IEquatable<T>.Equals` is bitwise equality.
+The search therefore compares the bytes of each element with those of the value.
 -/
 
 namespace CIL.Extraction
@@ -19,15 +21,21 @@ private def operand (writable : Bool) : ModelOperand :=
   let target := s!"{spanMemoryScope}::System.Int32 System.MemoryExtensions::IndexOfAnyExcept"
   memoryExtensionsOperand "IndexOfAnyExcept" (signature writable) s!"{target}({span}<!!0>,!!0)"
 
-/-- Only a static generic method closed over `byte` with this signature selects the overload. -/
-private def overload (writable : Bool) : ModelOverload :=
-  let byte := TypeExpr.primitive .byte
-  { operand := operand writable
-    accepts := fun method => method.methodArguments == [byte] &&
-      method.memoryExtension name!"IndexOfAnyExcept" (signature writable byte)
-    resolve := fun _ _ => some (.memory .spanIndexOfAnyExcept) }
+/-- The search reads `width` bytes per element of the view. -/
+private def operation (method : MethodRef) : Option MemoryOp := do
+  let [.primitive element] := method.methodArguments | none
+  _root_.guard (bitwiseEquatable element)
+  return .spanIndexOfAnyExcept (← spanElementWidth (.primitive element))
 
-/-- The reserved member admits the readonly and writable byte span receivers. -/
+/-- Only a static generic method with this closed signature selects the overload. -/
+private def overload (writable : Bool) : ModelOverload :=
+  { operand := operand writable
+    accepts := fun method => match method.methodArguments with
+      | [element] => method.memoryExtension name!"IndexOfAnyExcept" (signature writable element)
+      | _ => false
+    resolve := fun _ method => RuntimeModel.memory <$> operation method }
+
+/-- The reserved member admits the readonly and writable span receivers. -/
 def spanSearchEntries : List ModelEntry :=
   [{ opcode := .call, owner := memoryExtensions, name := name!"IndexOfAnyExcept", ownsName := true,
      overloads := [false, true].map overload }]
@@ -41,8 +49,8 @@ theorem spanSearchEntries_yields {property : RuntimeModel → Prop}
   subst entry
   obtain ⟨row, selected, resolved⟩ := Option.bind_eq_some_iff.mp found
   obtain ⟨writable, _, rfl⟩ := List.mem_map.mp (ModelEntry.select?_mem selected)
-  cases resolved
-  exact memory _
+  obtain ⟨operation, _, rfl⟩ := Option.map_eq_some_iff.mp resolved
+  exact memory operation
 
 #print axioms spanSearchEntries_yields
 

@@ -23,6 +23,19 @@ structure SpanContents (memory : Memory) (view : SpanView) (width : Nat)
     | .null => values = []
     | .address base => Contents memory base width values
 
+/-- Frame entry preserves every element of the span. -/
+theorem SpanContents.enterActivation {memory : Memory} {view : SpanView} {width : Nat}
+    {values : List (BitVec (8 * width))} (span : SpanContents memory view width values) :
+    SpanContents memory.enterActivation view width values := by
+  refine ⟨span.elementWidth, span.length, ?_⟩
+  have contents := span.contents
+  cases base : view.reference with
+  | null => simpa only [base] using contents
+  | address ref =>
+    rw [base] at contents
+    exact Contents.enterActivation contents
+#print axioms SpanContents.enterActivation
+
 /-- An addressed view valid in well-formed memory names an allocation below its watermark. -/
 theorem SpanView.allocation_below {view : SpanView} {memory : Memory} {base : Reference}
     (valid : view.validate memory = .ok ()) (wellFormed : memory.WellFormed)

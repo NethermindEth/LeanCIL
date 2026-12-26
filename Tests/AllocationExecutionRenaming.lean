@@ -23,6 +23,7 @@ theorem initial_formed : initial.WellFormed where
   views := AllocationRenaming.caller_formed.views
   slots := AllocationRenaming.caller_formed.slots
   pools := AllocationRenaming.caller_formed.pools
+  frameLabels := AllocationRenaming.caller_formed.frameLabels
 #print axioms initial_formed
 
 /-- Two retained declarations are interleaved with three private numeric homes. -/
@@ -70,7 +71,8 @@ theorem bodies_related (code : List CIL.Instruction) (links : List (Nat × CIL.L
     | rfl
     | (intro kind member
        simp only [sourceBody, targetBody, List.mem_cons, List.not_mem_nil, or_false] at member
-       rcases member with rfl | rfl | rfl | rfl | rfl <;> simp [localWidth, nativeLimit])
+       rcases member with rfl | rfl | rfl | rfl | rfl <;>
+         refine ⟨localWidth_bounded _, ?_, ?_⟩ <;> intro _ _ equal <;> cases equal)
 #print axioms bodies_related
 
 /-- Changing a retained initializer cannot satisfy the declaration correspondence. -/
@@ -109,7 +111,7 @@ def callerLinks : List (Nat × CIL.Link) := [(2, .direct 1)]
 /-- The inserted nonzero initializer really writes the fresh private home during frame entry. -/
 theorem private_initializer_readback :
     (enterFrame (targetBody childCode []) [] initial).map
-      (fun result => read result.2 ⟨1, 0⟩ 8 1) = .ok (.ok (numberBytes 17 8)) := by rfl
+      (fun result => read result.2 ⟨2, 0⟩ 8 1) = .ok (.ok (numberBytes 17 8)) := by rfl
 #print axioms private_initializer_readback
 
 /-- A returned child value is stored before later dynamic allocation changes fresh identities. -/
@@ -177,14 +179,15 @@ theorem source_throws :
       .error ⟨0, 7, .thrown .invalidOperation⟩ := by rfl
 #print axioms source_throws
 
-/-- The source has consumed five fresh identities across both frames and dynamic storage. -/
-theorem source_allocation_count : sourceFinal.nextIdentity = 6 := rfl
+/-- The source has consumed seven fresh identities including both frame labels and
+    dynamic storage. -/
+theorem source_allocation_count : sourceFinal.nextIdentity = 8 := rfl
 #print axioms source_allocation_count
 
-/-- Independent target execution consumes eleven identities, including six private dead homes. -/
+/-- Independent target execution consumes thirteen identities, including six private dead homes. -/
 theorem target_allocation_count :
     (invoke (targetProgram returningCode) fuel 0 [] initial).map
-      (fun result => result.1.nextIdentity) = .ok 12 := rfl
+      (fun result => result.1.nextIdentity) = .ok 14 := rfl
 #print axioms target_allocation_count
 
 /-- The checked public transfer proves actual target execution and its caller-memory postcondition.
@@ -260,6 +263,28 @@ theorem changed_callee_rejected :
   intro equal; cases equal
 #print axioms changed_callee_rejected
 
+/-- A callee invoked from inside an entered frame transfers its scalar result. The entered memory
+    holds the caller's frame label, and `invoke_scalars` takes it from `WellFormed` alone. -/
+theorem invoke_scalars_after_entry {sourceProgram targetProgram : CIL.Program}
+    (programs : ProgramRenaming sourceProgram targetProgram) {caller : CIL.Method}
+    {callerArguments arguments : List Value} {memory entered final : Memory} {frame : Frame}
+    (formed : memory.WellFormed) (statics : memory.StaticBindingsBounded)
+    (literals : memory.LiteralsBounded)
+    (entry : enterFrame caller callerArguments memory = .ok (frame, entered))
+    {fuel method : Nat} {values : List CIL.Value}
+    (success : invoke sourceProgram fuel method arguments entered =
+      .ok (final, values.map Value.scalar)) :
+    ∃ targetFinal, invoke targetProgram fuel method arguments entered =
+      .ok (targetFinal, values.map Value.scalar) ∧
+      BytesBelow entered.nextIdentity final targetFinal ∧
+      SlotsAgreeBelow entered.nextIdentity final targetFinal := by
+  have setup := enterFrame_setup _ _ _ _ _ entry
+  exact programs.invoke_scalars (enterFrame_preserves_wellFormed _ _ _ _ _ formed entry)
+    (enterFrame_staticBindingsBounded statics entry)
+    (fun binding member => Nat.lt_of_lt_of_le (literals binding (setup.literals ▸ member))
+      setup.fresh.1.next) success
+#print axioms invoke_scalars_after_entry
+
 end Tests.AllocationExecutionRenaming
 
 namespace Tests.InitializedLocalControls
@@ -275,7 +300,7 @@ def inserted (kind : CIL.LocalKind) (initial : CIL.Value) : CIL.Method := {
 
 /-- The compact method's checked execution succeeds for arbitrary caller memory. -/
 theorem compact_returns (memory : Memory) :
-    invoke [compact] 3 0 [] memory = .ok (memory, [.scalar (.i32 7)]) := by rfl
+    invoke [compact] 3 0 [] memory = .ok (memory.enterActivation, [.scalar (.i32 7)]) := by rfl
 #print axioms compact_returns
 
 /-- A valid initializer supplies the existing ordinary-frame width requirements. -/
@@ -285,10 +310,13 @@ theorem inserted_ready (kind : CIL.LocalKind) (initial : CIL.Value)
   intro selected member
   have same : selected = kind := List.mem_singleton.mp member
   subst selected
-  refine ⟨localWidth_bounded kind, ?_⟩
-  intro width writable same
-  subst kind
-  exact fits.1
+  refine ⟨localWidth_bounded kind, ?_, ?_⟩
+  · intro width writable same
+    subst kind
+    exact fits.1
+  · intro size spans same
+    subst kind
+    exact fits.1
 #print axioms inserted_ready
 
 /-- The exact operand map permits any admitted initializer for the one deleted declaration. -/
@@ -330,7 +358,7 @@ theorem inserted_preserves_caller (kind : CIL.LocalKind) (initial : CIL.Value)
     ∃ final, invoke [inserted kind initial] 3 0 [] memory =
       .ok (final, [.scalar (.i32 7)]) ∧ MemoryBelow memory.nextIdentity memory final := by
   exact (inserted_related kind initial fits).invoke_confined formed statics literals
-    (values := [.i32 7]) (compact_returns memory) (.refl _ _)
+    (values := [.i32 7]) (compact_returns memory) memory.enterActivation_setup.below
 #print axioms inserted_preserves_caller
 
 end Tests.InitializedLocalControls

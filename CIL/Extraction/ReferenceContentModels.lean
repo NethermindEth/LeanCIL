@@ -24,18 +24,25 @@ private def querySignature (method : MethodRef) : Bool :=
   !method.hasThis && method.genericArity == 1 && method.methodArguments.length == 1 &&
     method.signature 0x10 == queryDeclaration
 
-/-- Field storage binds a primitive, enum or aggregate. Vectors must have integer lanes. -/
-private def queryValue (storage : TypeExpr → Option StorageType) (method : MethodRef) :
+/-- Field storage binds a primitive, enum or aggregate. Vectors must have integer lanes. A struct
+    holding a span field holds a managed reference, so .NET answers `true` and no constant here
+    applies. -/
+private def queryValue (layoutAt : Nat → Option RawLayout) (method : MethodRef) :
     Option W32 := do
   let [element] := method.methodArguments | none
-  guard ((storage element matches some (.field _)) || (integerVectorWidth element).isSome)
+  let referenceFree : Bool := match typeStorageAt layoutAt element with
+    | some (.field (.aggregate index)) => (layoutAt index).any (!·.holdsSpans)
+    | some (.field _) => true
+    | _ => (integerVectorWidth element).isSome
+  guard referenceFree
   return 0
 
 /-- The query's single reserved overload reads storage through the checked layout index. -/
 private def queryEntry : ModelEntry :=
   let row : ModelOverload :=
     { operand := queryOperand, accepts := querySignature
-      resolve := fun reader method => RuntimeModel.constant <$> queryValue reader.storage method }
+      resolve := fun reader method =>
+        RuntimeModel.constant <$> queryValue (layoutAt? reader.indexedRaw) method }
   { opcode := .call, owner := queryOwner, name := name!"IsReferenceOrContainsReferences",
     overloads := [row], ownsName := true }
 
@@ -46,7 +53,7 @@ def referenceContentEntries := [queryEntry]
 def referenceContentFact (layouts : Array RawLayout) (site : CallSite) : Option W32 := do
   guard (site.method.name == queryEntry.name && site.method.owner == queryOwner &&
     querySignature site.method && queryOperand.bindsSite site)
-  queryValue (typeStorageAt (layouts[·]?)) site.method
+  queryValue (layouts[·]?) site.method
 
 /-- The reference-content query resolves only to a constant model. -/
 theorem referenceContentEntries_yields {property : RuntimeModel → Prop}

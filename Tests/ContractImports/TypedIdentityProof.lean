@@ -8,7 +8,7 @@ theorem correctness : TypedImportInterface.identity.Holds Extracted.program 0 :=
   intro value memory formed
   dsimp only [TypedImportInterface.identity, MethodContract.Returns]
   refine MethodContract.Holds.intro (c := TypedImportInterface.identity) (input := value)
-    memory value ?_ (Confined.refl _ memory) rfl
+    memory.enterActivation value ?_ (Confined.enterActivation _ memory) rfl
   cil_checked_steps
 
 #print axioms correctness

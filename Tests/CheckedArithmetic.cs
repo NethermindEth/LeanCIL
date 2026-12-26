@@ -130,7 +130,7 @@ foreach (var width in new[] { 32, 64 })
           args input := [.scalar (.i{{width}} input.1), .scalar (.i{{width}} input.2)]
           pre input _ := input.1.toNat + input.2.toNat < 2^{{width}}
           footprint _ := []
-          post input before after values := after = before ∧
+          post input before after values := after = before.enterActivation ∧
             values = [.scalar (.i{{width}} (BitVec.ofNat {{width}} (input.1.toNat + input.2.toNat)))]
         """;
     var fromExample = width == 32 ? "⟨4, ExampleProof.correctness_framed memory x y fits⟩" :
@@ -140,10 +140,10 @@ foreach (var width in new[] { 32, 64 })
         theorem correctness : contract.Holds Extracted.program 0 := by
           rintro ⟨x, y⟩ memory fits
           have returned : ∃ fuel, invoke Extracted.program fuel 0 (contract.args (x, y)) memory =
-              .ok (memory, [.scalar (.i{{width}} (BitVec.ofNat {{width}} (x.toNat + y.toNat)))]) :=
+              .ok (memory.enterActivation, [.scalar (.i{{width}} (BitVec.ofNat {{width}} (x.toNat + y.toNat)))]) :=
             {{fromExample}}
           obtain ⟨fuel, ran⟩ := returned
-          exact ⟨fuel, _, ran, Confined.refl _ _, _, rfl, rfl, rfl⟩
+          exact ⟨fuel, _, ran, Confined.enterActivation _ _,  _, rfl, rfl, rfl⟩
         """;
     const string counterexample = """
         /-- Two minus one returns one where the checked addition contract requires three. -/

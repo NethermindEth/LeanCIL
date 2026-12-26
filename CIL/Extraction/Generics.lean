@@ -6,6 +6,7 @@ import CIL.Extraction.DistinctIndex
 import CIL.Extraction.LinkIndex
 import CIL.Imports
 import CIL.Extraction.Assemblies
+import CIL.Extraction.GenericMath
 
 /-!
 # Raw methods, generic instantiation and call binding
@@ -256,8 +257,9 @@ where
     | .apply constructor argument, suffix => collect constructor (argument :: suffix)
     | head, suffix => (head, suffix)
 
-/-- An interface constraint naming generic parameters holds when its closure at `arguments`
-    is among the direct interfaces of the constrained argument's layout. -/
+/-- An interface constraint naming generic parameters is closed at `arguments`.
+    It holds when the closure is among the direct interfaces of the constrained argument's layout.
+    It also holds for a generic-math interface closed over the integer primitive it constrains. -/
 def openConstraintValid (layouts : List RawLayout) (arguments : List TypeExpr)
     (argument constraint : TypeExpr) : Bool :=
   match substituteType arguments constraint with
@@ -268,10 +270,12 @@ def openConstraintValid (layouts : List RawLayout) (arguments : List TypeExpr)
     | some identity, .aggregate argumentIdentity index => match layouts[index]? with
       | some layout => layout.identity == argumentIdentity && layout.interfaces.contains identity
       | none => false
+    | _, .primitive primitive => genericMathConstraint closed primitive
     | _, _ => false
 
 /-- Instantiation preserves instruction encodings, offsets and branch targets exactly.
-    Explicit receiver signatures have no supported instantiation. -/
+    Explicit receiver signatures have no supported instantiation. A generic class member's
+    receiver names the class at the instantiation's arguments. -/
 def instantiateMethod (layouts : List RawLayout) (original : RawMethod)
     (arguments : List TypeExpr) : Option RawMethod := do
   if original.explicitThis || original.ownerArgumentCount != 0 ||
@@ -293,9 +297,10 @@ def instantiateMethod (layouts : List RawLayout) (original : RawMethod)
       | .catch type => (fun closed => { clause with kind := .catch closed }) <$>
           substituteType arguments type
       | .finally => some clause
+    let receiverClass ← original.receiverClass.mapM (substituteType arguments)
     -- Masking with 239 clears the generic calling-convention bit (0x10).
     return { original with
-      returnType, parameters, locals, code, handlers, genericParameters := [],
+      returnType, parameters, locals, code, handlers, receiverClass, genericParameters := [],
       ownerParameters := [],
       ownerArgumentCount := original.ownerParameters.length,
       callingConvention := original.callingConvention &&& 239 }
@@ -310,7 +315,7 @@ theorem instantiateMethod_token {layouts : List RawLayout} {original closed : Ra
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_token
@@ -325,7 +330,7 @@ theorem instantiateMethod_owner {layouts : List RawLayout} {original closed : Ra
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_owner
@@ -340,7 +345,7 @@ theorem instantiateMethod_initLocals {layouts : List RawLayout} {original closed
   · cases instantiated
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at instantiated
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := instantiated
     rfl
 
 #print axioms instantiateMethod_initLocals
@@ -386,7 +391,7 @@ theorem branchTargets_contains (raw : List RawInstruction) (pc : Nat) :
 
 #print axioms branchTargets_contains
 
-/-- The unique raw managed indirect signature and native locals directly consumed as targets. -/
+/-- The unique live managed indirect signature and native locals directly consumed as targets. -/
 structure NativeDispatchContext where
   signature : Option ManagedSignature := none
   pointerLocals : List Nat := []
@@ -397,12 +402,18 @@ def nativeDispatchInteger : TypeExpr → Bool
   | .primitive .intPtr | .primitive .uintPtr => true
   | _ => false
 
-/-- Derive callable homes from raw call sites, never from emitted kinds or numerical values. -/
-def nativeDispatchContext (raw : RawMethod) : NativeDispatchContext := Id.run do
+/-- Resolve native table and pointer storage from live raw `calli` sites. A dead load cannot
+    supply a target even when a branch enters the following call. -/
+def nativeDispatchContext (raw : RawMethod) (reachable : List Bool) :
+    NativeDispatchContext := Id.run do
+  if !raw.code.any (fun instruction => instruction.opcode == 41) then return {}
   let mut signature : Option ManagedSignature := none
   let mut locals := []
   let mut previous : Option RawInstruction := none
-  for instruction in raw.code do
+  for (instruction, live) in raw.code.zip reachable do
+    if !live then
+      previous := none
+      continue
     if instruction.opcode == 41 then
       let .indirectCall result parameters false false 0 := instruction.operand | return {}
       let current : ManagedSignature := ⟨callableType result, parameters.map callableType⟩
@@ -442,19 +453,22 @@ def closedArgumentsWith (layouts : List RawLayout) (closed : RawMethod)
   return ⟨(if closed.hasThis then [receiver] else []) ++ parameters, locals, code⟩
 
 /-- Closed argument and local storage, including typed span views, and argument accesses, with
-    the locals a `calli` consumes read from a `Std.TreeSet` built once per body. -/
-def closedArguments (layouts : List RawLayout) (closed : RawMethod) : Option RawArguments :=
-  let context := nativeDispatchContext closed
+    the locals a live `calli` consumes read from a `Std.TreeSet` built once per body. -/
+def closedArguments (layouts : List RawLayout) (closed : RawMethod) (reachable : List Bool) :
+    Option RawArguments :=
+  let context := nativeDispatchContext closed reachable
   closedArgumentsWith layouts closed context
     (Std.TreeSet.ofList context.pointerLocals compare).contains
 
 /-- Reading pointer locals from a set built once gives exactly the storage that scanning the
     pointer local list at each local gives. -/
-theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod) :
-    closedArguments layouts closed = closedArgumentsWith layouts closed
-      (nativeDispatchContext closed) (nativeDispatchContext closed).pointerLocals.contains := by
-  have pointer : (Std.TreeSet.ofList (nativeDispatchContext closed).pointerLocals
-      compare).contains = (nativeDispatchContext closed).pointerLocals.contains := by
+theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod)
+    (reachable : List Bool) :
+    closedArguments layouts closed reachable = closedArgumentsWith layouts closed
+      (nativeDispatchContext closed reachable)
+      (nativeDispatchContext closed reachable).pointerLocals.contains := by
+  have pointer : (Std.TreeSet.ofList (nativeDispatchContext closed reachable).pointerLocals
+      compare).contains = (nativeDispatchContext closed reachable).pointerLocals.contains := by
     funext index
     rw [Std.TreeSet.contains_ofList]
   dsimp only [closedArguments]
@@ -463,26 +477,27 @@ theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod) 
 #print axioms closedArguments_eq_list
 
 /-- `closed` is `original` instantiated at `arguments`, and `parameterInput` is the
-    argument metadata derived from it. -/
+    argument metadata derived from its live sites under the feature-flow mask. -/
 def SpecializationValid (layouts : List RawLayout) (original : RawMethod)
-    (arguments : List TypeExpr) (closed : RawMethod) (parameterInput : RawArguments) : Prop :=
+    (arguments : List TypeExpr) (closed : RawMethod) (reachable : List Bool)
+    (parameterInput : RawArguments) : Prop :=
   instantiateMethod layouts original arguments = some closed ∧
-  closedArguments layouts closed = some parameterInput
+  closedArguments layouts closed reachable = some parameterInput
 
 instance (layouts : List RawLayout) (original : RawMethod) (arguments : List TypeExpr)
-    (closed : RawMethod) (parameterInput : RawArguments) :
-    Decidable (SpecializationValid layouts original arguments closed parameterInput) :=
+    (closed : RawMethod) (reachable : List Bool) (parameterInput : RawArguments) :
+    Decidable (SpecializationValid layouts original arguments closed reachable parameterInput) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
 theorem validated_specialization {layouts : List RawLayout} {original closed : RawMethod}
-    {arguments : List TypeExpr} {parameterInput : RawArguments}
-    (valid : SpecializationValid layouts original arguments closed parameterInput) :
+    {arguments : List TypeExpr} {reachable : List Bool} {parameterInput : RawArguments}
+    (valid : SpecializationValid layouts original arguments closed reachable parameterInput) :
     instantiateMethod layouts original arguments = some closed := valid.1
 
 theorem validated_closed_arguments {layouts : List RawLayout} {original closed : RawMethod}
-    {arguments : List TypeExpr} {parameterInput : RawArguments}
-    (valid : SpecializationValid layouts original arguments closed parameterInput) :
-    closedArguments layouts closed = some parameterInput := valid.2
+    {arguments : List TypeExpr} {reachable : List Bool} {parameterInput : RawArguments}
+    (valid : SpecializationValid layouts original arguments closed reachable parameterInput) :
+    closedArguments layouts closed reachable = some parameterInput := valid.2
 
 
 /-- One entry of the program's method table: type arguments, closed body and assembly pin of the
