@@ -308,7 +308,7 @@ theorem Memory.Renamed.stepFieldLoad {indices : LocalIndexMap} {mapping : Alloca
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldLoad at observable ⊢
     rw [shape]
-    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
+    rcases resolved : sourceBody.fieldShape field with _ | _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
@@ -355,7 +355,7 @@ theorem Memory.Renamed.stepFieldStore {indices : LocalIndexMap} {mapping : Alloc
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldStore at observable ⊢
     rw [shape]
-    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
+    rcases resolved : sourceBody.fieldShape field with _ | _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
@@ -402,7 +402,7 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
     simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
     unfold fieldReference at observable ⊢
     rw [shape]
-    rcases resolved : sourceBody.fieldShape field with _ | _ | ⟨_, _ | _ | _ | _⟩ | _
+    rcases resolved : sourceBody.fieldShape field with _ | _ | _ | ⟨_, _ | _ | _ | _⟩ | _
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
