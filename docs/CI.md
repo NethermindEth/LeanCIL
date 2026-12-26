@@ -18,7 +18,7 @@ artifacts are kept for 14 days.
 | `prepare` | `Prepare certified Lean library` | 20 minutes | Installs the toolchain and reuses or builds the [certified library](#certified-library) |
 | `tools` | `Build extractor, examples and shared fixtures` | 10 minutes | Tests suite helpers and builds the tools every suite job restores |
 | `suites` | `Verify (<suites>)` | Per group, at least 30 minutes | Runs one group of suites; at most eight jobs run at once |
-| `proof-cost` | `Proof cost` | 10 minutes | Compares or publishes [proof cost](#proof-cost) rows |
+| `proof-cost` | `Proof cost report` (`Proof cost` on pushes) | 10 minutes | Compares or publishes [proof cost](#proof-cost) rows |
 | `verify` | `Build and verify` | 5 minutes | The [required check](#required-check) |
 
 `prepare`, `tools` and `suites` are skipped when selection reports that no suite is needed. In that case,
@@ -217,7 +217,7 @@ fixture identity.
 
 ## Proof cost
 
-On a pull request the `Proof cost` job compares the head's measurements with rows published by
+On a pull request the `Proof cost report` job compares the head's measurements with rows published by
 `main`. Each source has its own table in the job summary. The preferred baseline is the first
 parent of the PR's merge commit. If that commit lacks compatible rows for a source, the job
 checks up to ten earlier commits along the first-parent history, nearest first. It stops when
@@ -295,7 +295,7 @@ that measure.
 
 ### Comparison
 
-`Proof cost` waits for the suites and measures nothing: on a pull request it downloads the head's
+The report waits for the suites. On a pull request it downloads the head's
 rows and the published rows and compares every source before it fails for any of them.
 
 | Case | Result |
@@ -303,9 +303,9 @@ rows and the published rows and compares every source before it fails for any of
 | A row's heartbeats grow by more than 5% and by more than 50,000 | fails |
 | A module's olean grows by more than 5% and by more than 4,096 bytes | fails |
 | A proof measured at the base cannot be measured at the head | fails |
-| A source has a published base and no head rows, or the head has nothing measured | fails |
+| A selected source has missing or empty head rows | fails |
 | Smaller changes, improvements, and added, removed, renamed or edited-unnamed rows | reported only |
-| No compatible rows for a source in the search | names the source as **not compared** and fails the advisory check |
+| No compatible rows for a source in the search | neutral `Proof cost` check naming the missing sources, unless a comparison failed |
 
 Both conditions of a threshold must hold, so a small proof that grows by 5% and a large module
 that grows by a small share both pass. The thresholds lie above rerun noise: reruns of one tree
@@ -314,10 +314,18 @@ differ by a few dozen heartbeats in millions and in no olean byte
 the same rows at the base and the head.
 
 A push still running or cancelled, a changed measurer, or a stacked PR based on another branch
-can leave a source without compatible rows. The job reports each missing comparison separately
-from measured regressions. It never builds a second tree.
+can leave a source without compatible rows. The report marks those sources **not compared**.
+It never builds a second tree. A measured regression still fails the report even if another
+source lacks a baseline.
 
-`Proof cost` is a separate check and not part of `Build and verify`, so a regression shows as a
+When only baselines are missing, the report appends `-uncompared-<sources>` to the
+`proof-cost-<attempt>` artifact name. After verification finishes, `proof-cost-status.yml`
+reads the artifact names for that attempt and posts a neutral `Proof cost` check on the PR
+head. Its title lists the missing sources. This workflow runs from the default branch so fork
+PRs can receive a check without granting write access to PR code. It never downloads the
+artifacts or checks out the PR.
+
+The report is independent of `Build and verify`, so a regression shows as a
 failed check on the PR without blocking a merge the reviewer has accepted. A manual run of the
 workflow on a commit `main` has published compares that tree with `main`'s rows for it, which
 reports the measurement noise between two runs.

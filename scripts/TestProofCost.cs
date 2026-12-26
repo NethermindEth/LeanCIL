@@ -449,17 +449,43 @@ Require(NearestRows(["core"], candidates, "measurer", commit =>
     commit == merge ? incompatible : nearer)["core"].Commit == nearest,
     "a publication by another measurer cannot mask compatible ancestor rows");
 var missingOutput = Path.Combine(scratch, "missing");
-var originalOut = Console.Out;
-try
+var stepOutput = Path.Combine(scratch, "github-output");
+(int Code, string Log) RunReport(params string[] publication)
 {
-    Console.SetOut(TextWriter.Null);
-    Require(ProofCostReport.Run(["report", "--sources", "[\"core\"]", "--merge-base", merge, "--head-rows",
-        Path.Combine(scratch, "head"), "--output", missingOutput]) == 1,
-        "a run with no eligible base never reports success");
+    File.WriteAllText(stepOutput, "");
+    var originalOut = Console.Out;
+    using var log = new StringWriter();
+    try
+    {
+        Console.SetOut(log);
+        var code = ProofCostReport.Run(["report", "--sources", "[\"core\",\"loops\"]", "--merge-base", merge,
+            "--head-rows", Path.Combine(scratch, "head"), "--output", missingOutput,
+            "--github-output", stepOutput, .. publication]);
+        return (code, log.ToString());
+    }
+    finally { Console.SetOut(originalOut); }
 }
-finally { Console.SetOut(originalOut); }
-Require(File.ReadAllText(Path.Combine(missingOutput, "core.md")).Contains("core — not compared"),
+var absent = RunReport();
+Require(absent.Code == 0 && !absent.Log.Contains("Proof cost passed") &&
+    File.ReadAllText(stepOutput) == "uncompared=core,loops\n",
+    "no eligible base requests a neutral check naming every source");
+Require(File.ReadAllText(Path.Combine(missingOutput, "core.md")).Contains("core (not compared)"),
     "the report names the source that could not be compared");
+var compatible = Bundle(merge, MeasurerKey(), "core");
+string[] publicationArgs = ["--published", compatible.Path, "--sha256", compatible.Digest];
+Require(RunReport(publicationArgs).Code == 0 && File.ReadAllText(stepOutput) == "uncompared=loops\n",
+    "a partial comparison names only the missing source");
+RowsFile("head", "core", Proof("core", 12_000_000));
+Require(RunReport(publicationArgs).Code == 1 && File.ReadAllText(stepOutput) == "",
+    "a measured regression takes precedence over missing baselines");
+RowsFile("head", "core", Proof("core", 10_000_000));
+var complete = Bundle(merge, MeasurerKey(), "core", "loops");
+var measured = RunReport("--published", complete.Path, "--sha256", complete.Digest);
+Require(measured.Code == 0 && measured.Log.Contains("2 sources compared") && File.ReadAllText(stepOutput) == "",
+    "a complete comparison passes without requesting a neutral check");
+RowsFile("head", "loops");
+Require(RunReport().Code == 1 && File.ReadAllText(stepOutput) == "",
+    "a missing baseline cannot hide an empty head measurement");
 
 // The measurement reads a verified output's proof only from a certificate a default run accepts.
 var certificateRoot = Path.Combine(scratch, "certificates");

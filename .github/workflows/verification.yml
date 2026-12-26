@@ -476,7 +476,7 @@ jobs:
   # A main push publishes its rows. Other runs compare each source with the nearest main
   # publication on the base's first-parent history, without measuring a second tree.
   proof-cost:
-    name: Proof cost
+    name: ${{ github.event_name == 'push' && 'Proof cost' || 'Proof cost report' }}
     needs: [select, suites]
     if: >-
       ${{ !cancelled() && needs.select.outputs.cost-sources != '' && needs.select.outputs.cost-sources != '[]' }}
@@ -508,6 +508,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/head-rows
       - name: Compare proof cost with the nearest published rows
+        id: compare
         if: github.event_name != 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -516,11 +517,13 @@ jobs:
           --merge-base "$(git rev-parse "$BASE")" --head-rows "$RUNNER_TEMP/head-rows"
           --repository "$GITHUB_REPOSITORY" --workflow verification.yml --downloads "$RUNNER_TEMP/published-rows"
           --accepted scripts/ProofCost/proof-cost-accepted.json --output "$RUNNER_TEMP/proof-cost" --github-summary
+          --github-output "$GITHUB_OUTPUT"
       - name: Upload proof cost measurements
         if: always() && github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proof-cost-${{ github.run_attempt }}
+          # The neutral check reads only the artifact name, including the attempt on reruns.
+          name: proof-cost-${{ github.run_attempt }}${{ steps.compare.outputs.uncompared && format('-uncompared-{0}', steps.compare.outputs.uncompared) || '' }}
           path: |
             ${{ runner.temp }}/proof-cost/
             ${{ runner.temp }}/published-rows/

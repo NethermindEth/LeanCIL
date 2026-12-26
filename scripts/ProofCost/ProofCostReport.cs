@@ -979,7 +979,7 @@ internal static partial class ProofCostReport
           ProofCost.cs report --sources <json array> --merge-base <commit> --head-rows <directory>
               --output <directory> [--accepted <json>] [--published <json> --sha256 <digest> |
               --repository <owner/name> --workflow <file> --downloads <directory>]
-              [--threshold-percent <number>] [--github-summary]
+              [--threshold-percent <number>] [--github-summary] [--github-output <file>]
         """;
 
     internal static int Run(string[] args)
@@ -1071,6 +1071,9 @@ internal static partial class ProofCostReport
             case "report":
             {
                 var sources = JsonSerializer.Deserialize<string[]>(Required("--sources")) ?? [];
+                if (sources.Any(source => source != LibrariesSource &&
+                    !VerificationSuites.ProofSuites.Contains(source)))
+                    throw new ArgumentException("Unrecognized proof cost source");
                 var accepted = AcceptedIncreases();
                 var mergeBase = Required("--merge-base");
                 string[] commits = [mergeBase];
@@ -1086,8 +1089,9 @@ internal static partial class ProofCostReport
                 }
                 else download = _ => One("--published") is { } path ? (path, Required("--sha256")) : null;
                 var bases = NearestRows(sources, commits, measurer, download);
+                var headRows = Required("--head-rows");
                 var reports = Report(sources, bases.ToDictionary(pair => pair.Key, pair => pair.Value.Rows),
-                    Required("--head-rows"), accepted, Threshold());
+                    headRows, accepted, Threshold());
                 var output = Required("--output");
                 var compared = reports.Where(report => report.Comparison is not null)
                     .Select(report => (report.Source, Comparison: report.Comparison!)).ToArray();
@@ -1098,7 +1102,7 @@ internal static partial class ProofCostReport
                 {
                     comparison?.UnusedAccepted.Clear();
                     var report = comparison is null
-                        ? $"## Proof cost of {Cell(source)} — not compared\n\n" +
+                        ? $"## Proof cost of {Cell(source)} (not compared)\n\n" +
                             $"No compatible rows found starting at merge base `{mergeBase}`. " +
                             $"Checked {commits.Length} commit(s) in first-parent order.\n\n"
                         : Markdown(comparison, source, mergeBase, bases[source].Commit);
@@ -1109,13 +1113,29 @@ internal static partial class ProofCostReport
                 if (compared.Length > 0) Summarize(string.Join('\n', UnusedLines(unused)) + "\n");
                 var failed = compared.Where(report => report.Comparison.Failed).Select(report => report.Source)
                     .ToArray();
+                if (failed.Length > 0)
+                {
+                    Console.WriteLine("Proof cost failed for: " + string.Join(", ", failed));
+                    return 1;
+                }
                 var missing = sources.Where(source => !bases.ContainsKey(source)).ToArray();
                 if (missing.Length > 0)
-                    Console.WriteLine("::error title=Proof cost not compared::No compatible baseline for " +
-                        string.Join(", ", missing) + ". This advisory check is separate from Build and verify.");
-                if (failed.Length > 0) Console.WriteLine("Proof cost failed for: " + string.Join(", ", failed));
-                if (failed.Length > 0 || missing.Length > 0) return 1;
-                Console.WriteLine($"Proof cost passed: {compared.Length} sources compared.");
+                {
+                    // Without base rows Compare cannot flag a missing head measurement.
+                    foreach (var source in missing)
+                    {
+                        var head = SourceFile(headRows, source);
+                        if (File.Exists(head) && Read([head]).Rows.Count > 0) continue;
+                        Console.WriteLine($"::error title=Proof cost of {source}::Nothing was measured at the head.");
+                        return 1;
+                    }
+                    Console.WriteLine("::notice title=Proof cost not compared::No compatible baseline for " +
+                        string.Join(", ", missing) + $". Compared {compared.Length} of {sources.Length} sources.");
+                    if (One("--github-output") is { } path)
+                        File.AppendAllText(path, $"uncompared={string.Join(',', missing)}\n");
+                }
+                else if (compared.Length > 0)
+                    Console.WriteLine($"Proof cost passed: {compared.Length} sources compared.");
                 return 0;
             }
             case "publish":
