@@ -89,7 +89,7 @@ private def MemoryMember.operation (member : MemoryMember) (writable : Bool)
   | .span => return if writable then .spanReinterpret 1 1 true else .spanReadOnly
   | .length => return .spanLength
   | .isEmpty => return .observeView .spanEmpty
-  | .slice counted => return .spanSlice counted
+  | .slice counted => return .spanSlice 1 writable counted
   | .empty => return .spanEmpty 1 writable
   | .readOnly => return .spanReadOnly
   | .array =>
