@@ -1242,11 +1242,15 @@ static void CheckGateClaims()
     })
         if (problem?.Contains(expected, StringComparison.Ordinal) != true)
             throw new InvalidOperationException($"A gate claim was not refused with \"{expected}\": {problem}");
-    var imported = JsonDocument.Parse("""
-        { "entry": "Entry()", "methods": [ { "signature": "Entry()" } ], "imports": [ { "slot": 1 } ] }
-        """).RootElement;
-    if (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", new IdentityExtractor::Program.AuditClaim(
-        "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, usesImports: true), imported) is { } refused)
-        throw new InvalidOperationException("A Holds under the generated import premise was refused: " + refused);
+    foreach (var slots in new[] { "imports", "interfaceContracts" })
+    {
+        using var imported = JsonDocument.Parse($$"""
+            { "entry": "Entry()", "methods": [ { "signature": "Entry()" } ], "{{slots}}": [ { "slot": 0 } ] }
+            """);
+        var claim = new IdentityExtractor::Program.AuditClaim(
+            "CIL.Safety.MethodContract.Holds", "Extracted.program", 0, usesImports: true);
+        if (IdentityExtractor::Program.GateClaimProblem("Gate.correctness", claim, imported.RootElement) is { } refused)
+            throw new InvalidOperationException($"A Holds under the premise from {slots} was refused: {refused}");
+    }
     Console.WriteLine("PASS gate theorems state a contract's Holds of the entry method they name");
 }
