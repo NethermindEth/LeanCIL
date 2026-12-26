@@ -145,7 +145,7 @@ theorem Memory.Renamed.constructHolder {indices : LocalIndexMap} {mapping : Allo
           [(field.offset, spanFieldSize)] (by
             intro slot member
             obtain rfl := List.mem_singleton.mp member
-            exact ⟨by decide, within⟩)
+            exact ⟨show 0 < spanFieldSize by decide, within⟩)
       have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
         rw [← related.sourceLimit]
         exact Nat.lt_succ_self _

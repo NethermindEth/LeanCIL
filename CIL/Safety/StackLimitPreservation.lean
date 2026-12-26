@@ -150,7 +150,9 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
     exact (storeValue_stackLimit stored).trans (allocateHome_stackLimit allocated)
   | localHome allocated stored =>
     exact (storeLocal_stackLimit stored).trans (allocateHome_stackLimit allocated)
-  | holderHome allocated => exact allocateHome_stackLimit allocated
+  | holderHome allocated =>
+    have preserved := allocateHome_stackLimit allocated
+    exact preserved
   | resume => rfl
   | collection _ => rfl
   | collectionAllocation effect _ => exact effect.stackLimit
