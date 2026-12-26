@@ -41,6 +41,10 @@ using (var module = ModuleDefinition.ReadModule(At("Examples/Assembly/bin/Exampl
     processor.InsertBefore(first, Instruction.Create(OpCodes.Stloc, numeric));
     processor.InsertBefore(first, Instruction.Create(OpCodes.Ldloc, numeric));
     processor.InsertBefore(first, Instruction.Create(OpCodes.Pop));
+    // A dead call with a different signature must leave the live table and numeric local intact.
+    processor.Emit(OpCodes.Ldloc, numeric);
+    processor.Emit(OpCodes.Calli, new CallSite(module.TypeSystem.Int32));
+    processor.Emit(OpCodes.Ret);
     var instructions = dispatch.Body.Instructions;
     var load = instructions.Single(instruction => instruction.OpCode.Code == Code.Ldind_I);
     if (load.Previous?.OpCode.Code != Code.Add) throw new InvalidOperationException("Missing native table offset");

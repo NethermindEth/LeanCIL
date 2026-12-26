@@ -334,6 +334,9 @@ When a composed call returns a `CallResult` in snapshot mode:
   any natural number, such as a remainder `(high * 2^64 + low) % d`: the home then remembers the
   word `BitVec.ofNat (8 * w) n` (`read_numberBytes_bitVec_ofNat`), so a later load of the home,
   and a later call taking it as an argument, see that word.
+  To bound the caller's watermark, the walk uses the current memory's `WellFormed` proof and
+  the first visible byte slot in `WritableHomes`, even after reference slots. If no byte slot
+  is visible, it can still use a bound in scope or a chain of memory growth facts.
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
@@ -589,11 +592,15 @@ Prove a contract with these lemmas:
   [defs]`, or `cil_contract_returns framed using [defs]`, defaulting `framed` to `frameConfined`)
   applies `MethodContract.Holds.returns` (supplying `()` for `Unit` outputs) or pairs `framed` on
   raw `WP` postconditions, unfolds `MethodContract.post` and consumer `Prop` postcondition
-  definitions, folds tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat`
-  sums, bridges `BitVec.ofNat 64 (byteNumber (view.bytes mem))` to `view.word mem 0`
-  (`ArgumentView.ofNat_byteNumber_eq_word`), and closes matching conjuncts from `frameReadback` /
-  `frameReadback_*`, `True`, bounded `rfl`, or the supplied `using [defs]` while leaving any
-  unclosed conjuncts (such as branching `if`/`else` clauses) as remaining goals.
+  definitions, and checks matching `frameReadback` / `frameReadback_*` facts, `True` and bounded
+  `rfl`. It folds tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat` sums.
+  A single 32-byte store of `pack256 a b c d` also matches the payload for `d ++ c ++ b ++ a`.
+  The bare form and `using []` both try bounded payload simplification when direct matching
+  fails. This handles closed `bif` conditions and bridges `BitVec.ofNat 64 (byteNumber
+  (view.bytes mem))` to `view.word mem 0` via `ArgumentView.ofNat_byteNumber_eq_word`. If the
+  postcondition stays open, the original reads remain available for manual rewrites.
+  With nonempty `using [defs]`, the tactic tries the supplied rewrites on each conjunct first
+  and leaves any unproved conjuncts as goals.
 - `cil_contract_rfl` closes a contract postcondition equality (directly, on tiled `numberBytes`
   readbacks, or against a matching `frameReadback*`) using bounded structural comparison with
   reducible unfolding and ground evaluation, failing fast with the first differing `actual` vs
@@ -800,6 +807,7 @@ buffers again:
 | After | Lemma |
 | --- | --- |
 | Any checked write | `ValidCall.after_write` |
+| Issuing an activation identity | `ValidCall.enterActivation` |
 | Frame entry | `after_enterFrame` |
 | Memory that keeps old allocations' access (`AccessBelow`, or `MemoryBelow.accessBelow`) | `after_below` |
 | A call whose footprint the inputs lie `Apart` from | `after_confined` |
@@ -809,6 +817,13 @@ buffers again:
 relations take. `after_write` preserves call validity, but not old input contents when the write
 overlaps them: read all needed input fields before an overlapping write, or prove the required
 contents separately.
+
+When a method enters without allocating homes, `cil_contract_steps` carries the caller's
+`ValidCall` to `memory.enterActivation`. Its argument facts remain available across calls
+with empty footprints. A registered `@[cil_input_below]` read can also cross nested activations
+back to caller memory when the walk proves its allocation is below the caller's watermark.
+For a field store through `Unsafe.AsRef`, well-formedness and writable access to the containing
+buffer suffice to establish formation of the field address.
 
 For a word store through a named output, `cil_contract_steps` first uses supplied checked
 operation facts. If none establishes the store, it derives a successful write from the current

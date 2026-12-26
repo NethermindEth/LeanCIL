@@ -15,7 +15,7 @@ internal static class NativeOperands
         ArraySigned64, ArrayUnsigned64, ArrayNativeInt, ArrayNativeUInt, ArrayBoolean, ArrayCharacter, ArrayComposite
     }
 
-    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming);
+    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming, NativeDispatch Dispatch);
 
     /// <summary>
     /// A stack slot's type. A callable pointer or table is named by its metadata alone, so its kind is read from
@@ -90,6 +90,12 @@ internal static class NativeOperands
         return PrimitiveType(type);
     }
 
+    // A specialized body returns exactly its declared kind, or a null literal for a class, array or method table result.
+    // Lean's ScalarFlowValid accepts that null at every ret. The word64 and native mixture it also accepts stays refused.
+    static bool SpecializedReturnFits(StackType actual, StackType declared) =>
+        actual == declared || actual == Kind.NullObject && (declared.Kind is Kind.Object or Kind.MethodTable ||
+            declared.Metadata is LocalKind.Array || Arrays.StackKind(declared.Kind) is not null);
+
     static StackType CallableType(IMethodSignature signature, bool table = false)
     {
         var evidence = new CallableSignature(signature);
@@ -147,7 +153,7 @@ internal static class NativeOperands
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
     {
-        var dispatch = NativeDispatch.For(method);
+        var dispatch = new NativeDispatch(method, reachable);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
@@ -307,8 +313,8 @@ internal static class NativeOperands
             {
                 var returned = MethodReturns.Runtime(method.ReturnType);
                 var actual = returned.MetadataType != MetadataType.Void ? Pop() : Kind.Other;
-                if (MethodSpecialization.Source(method) is not null &&
-                    (stack.Count != 0 || (returned.MetadataType != MetadataType.Void && actual != Type(returned))))
+                if (MethodSpecialization.Source(method) is not null && (stack.Count != 0 ||
+                    (returned.MetadataType != MetadataType.Void && !SpecializedReturnFits(actual, Type(returned)))))
                     throw new InvalidDataException($"Unsupported generic return stack type: {method.FullName}");
             }
             else
@@ -398,6 +404,6 @@ internal static class NativeOperands
             if (instruction.OpCode.FlowControl is not (FlowControl.Return or FlowControl.Branch or FlowControl.Throw))
                 Successor(instruction.Next);
         }
-        return new Certificate(incoming);
+        return new Certificate(incoming, dispatch);
     }
 }

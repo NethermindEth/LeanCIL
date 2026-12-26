@@ -228,6 +228,19 @@ private def walk (environment : Environment) (roots : List Name) (serialize : Bo
     else break
   return entries
 
+/-- The partial `f._unsafe_rec` that `Lean.Elab.addAndCompilePartialRec` adds to run a safe
+    definition `f` defined by structural or well-founded recursion. The kernel lets no safe
+    declaration name a partial one, so it cannot enter a contract's meaning. It needs the
+    declaration metadata and the `recExt` tag, which a kernel replay does not keep. -/
+private def compilerAuxiliary (environment : Environment) (name : Name) : Bool :=
+  match name with
+  | .str base "_unsafe_rec" =>
+    match environment.find? base, environment.find? name with
+    | some (.defnInfo parent), some (.defnInfo child) =>
+      parent.safety == .safe && child.safety == .partial && Meta.recExt.isTagged environment base
+    | _, _ => false
+  | _ => false
+
 /-- Declarations owned by the selected modules, including private and auxiliary declarations.
     Current-file declarations are found in the environment rather than imported catalogs. -/
 def interfaceDeclarations (environment : Environment) (interfaceModules : Array Name) :
@@ -258,7 +271,8 @@ def interfaceDeclarations (environment : Environment) (interfaceModules : Array 
 def validateInterfaceDeclarations (environment : Environment) (interfaceModules : Array Name) :
     Except String Unit := do
   if interfaceModules.isEmpty then return
-  discard <| walk environment (interfaceDeclarations environment interfaceModules) false
+  let declarations := interfaceDeclarations environment interfaceModules
+  discard <| walk environment (declarations.filter (!compilerAuxiliary environment ·)) false
 
 /-- Checks complete interface declarations selected from the replayed module ownership map.
 The caller supplies every declaration, including private and unused declarations. -/

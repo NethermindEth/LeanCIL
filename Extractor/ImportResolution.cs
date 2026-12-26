@@ -230,7 +230,7 @@ internal sealed class ImportResolution : IDisposable
         if (library.Interface.IsReferenceAssembly &&
             InitializationAssumption.ForProfile(export, profile.Name).Length != 0)
             throw new InvalidDataException("Initialization assumptions require the implementation DLL metadata.");
-        if (export.Assumption is not null) ValidateAssumed(library, definition);
+        if (export.Assumption is not null) ValidateAssumed(library, export, definition, profile);
         else if (!library.Interface.IsReferenceAssembly)
             ValidateImplementation(library, export, certification, profile);
         MarkUsed(library);
@@ -268,15 +268,39 @@ internal sealed class ImportResolution : IDisposable
         }
     }
 
-    // The P/Invoke check only requires that the body reaches native code. None of its IL is validated, so the
-    // export's behaviour rests on its stated assumption alone.
-    static void ValidateAssumed(Library library, MethodDefinition definition)
+    void ValidateAssumed(Library library, ContractExport export, MethodDefinition definition, FeatureProfile profile)
     {
         if (library.Interface.IsReferenceAssembly)
             throw new InvalidDataException("An assumed contract import requires the implementation DLL: " + definition.FullName);
-        if (!ReachesPlatformInvoke(definition))
-            throw new InvalidDataException("An assumed contract certification requires a method whose body reaches a P/Invoke: " +
-                definition.FullName);
+        (string Identity, string Profile) key = (export.Identity, profile.Name);
+        if (implementationState.GetValueOrDefault(key) == 2) return;
+        ValidateAssumedBody(library.Module, library.Interface.AssemblyIdentity, definition,
+            export.DefinitionSignature ?? export.Signature, export.TypeArguments, profile);
+        implementationState[key] = 2;
+    }
+
+    /// <summary>
+    /// Rejects an assumed contract over <paramref name="definition"/> unless its body reaches a P/Invoke, or it is a
+    /// managed method that is extractable under <paramref name="profile"/> without imports or initialization
+    /// assumptions.
+    /// </summary>
+    /// <remarks>
+    /// For a method that reaches no P/Invoke, the assumption stands in for the proof only: its body still passes the
+    /// admission an extraction would, so it cannot hide unsupported code, a cross-assembly call or mutable static
+    /// state. Static data it reads, such as a constant table, belongs to the implementation the caller pins by
+    /// SHA-256. A body that calls a P/Invoke is not validated at all, so its assumption must cover the managed code
+    /// too.
+    /// </remarks>
+    internal static void ValidateAssumedBody(ModuleDefinition module, string assemblyIdentity, MethodDefinition definition,
+        string signature, string[]? typeArguments, FeatureProfile profile)
+    {
+        if (ReachesPlatformInvoke(definition)) return;
+        try { MetadataValidation.Validate(module, assemblyIdentity, signature, profile, typeArguments: typeArguments); }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException("An assumed contract requires a method whose body reaches a P/Invoke or " +
+                "is admitted under its profile: " + definition.FullName + ": " + error.Message, error);
+        }
     }
 
     /// <summary>

@@ -4762,9 +4762,10 @@ private def cilPrepareOutputAddress (program methodIdx instruction opcode memory
                                 #[call, viewTerm,
                                   ← `(List.mem_of_getElem? (i := $(quote position)) rfl),
                                   deltaTerm, ← `(by dsimp only; first | decide | omega)])
-                          let memTerm ← Term.exprToSyntax memory
+                          -- Match the memory left by `form_enterActivation` in the step goal.
+                          let memTerm ← Term.exprToSyntax (peelActivations memory).1
                           let refTerm ← Term.exprToSyntax topRef
-                          let formed ← `(show form $memTerm $refTerm = .ok $refTerm from $proof)
+                          let formed ← `(@id (form $memTerm $refTerm = .ok $refTerm) $proof)
                           if let some (fact, _) ← assertLoopFact `cilOutputFact formed #[] then
                             return facts.push fact
                           saved.restore

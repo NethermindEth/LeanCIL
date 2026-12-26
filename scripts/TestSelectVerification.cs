@@ -207,6 +207,7 @@ Test("test entry points", () =>
             "AggregateSpanFill", "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);
@@ -493,6 +494,7 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/ContractImports/SpanCallerProof.lean"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =
@@ -636,15 +638,17 @@ Test("certified library binding, main republication and observability", () =>
         "--runs artifacts/verification-suites.json",
         "name: proof-cost-head-rows-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         "pattern: proof-cost-head-rows-*",
-        // A pull request compares with the rows main published for its merge base, bound to that commit.
+        // The proof cost job searches the checked-out history and authenticates rows from main.
+        "fetch-depth: 12", "Compare proof cost with the nearest published rows",
         "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
-        "published=(--published \"" + dollar + "RUNNER_TEMP/published-rows/proof-cost-rows.json\" --sha256 \"" +
-            dollar + "PUBLISHED_SHA256\")",
+        "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
+            dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",
         // Later runs find main's rows by this job and artifact name and by the digest the job logs.
-        "    name: Proof cost\n", "needs: [select, suites]",
+        "github.event_name == 'push' && 'Proof cost' || 'Proof cost report'", "needs: [select, suites]",
+        "--github-output \"" + dollar + "GITHUB_OUTPUT\"",
+        "format('-uncompared-{0}', steps.compare.outputs.uncompared)",
         "name: proof-cost-rows-" + dollar + "{{ github.run_id }}-" + dollar + "{{ github.run_attempt }}",
-        "--proof-cost-rows \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
         "archive-sha256: " + dollar + "{{ steps.pack-library.outputs.archive-sha256 || " +
             "steps.donor.outputs.archive-sha256 }}",
         "ARCHIVE_SHA256: " + dollar + "{{ needs.prepare.outputs.archive-sha256 }}",
@@ -659,6 +663,12 @@ Test("certified library binding, main republication and observability", () =>
         "VERIFICATION_SUITES: " + dollar + "{{ toJSON(matrix.suites) }}",
         "dotnet artifacts/verification-fixtures/LibraryArchive/LibraryArchive.dll restore" })
         Require(workflow.Contains(text, StringComparison.Ordinal), "Missing workflow binding: " + text);
+    var status = File.ReadAllText(Path.Combine(root, ".github/workflows/proof-cost-status.yml"));
+    Require(status.Contains("workflow_run:") && status.Contains("github.event.workflow_run.head_sha") &&
+        status.Contains("proof-cost-" + dollar + "ATTEMPT-uncompared-") && status.Contains("conclusion=neutral") &&
+        status.Contains(string.Join('|', new[] { "libraries" }.Concat(VerificationSuites.ProofSuites))) &&
+        !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
+        "The neutral check must recognize every proof source without checking out or downloading PR content");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");

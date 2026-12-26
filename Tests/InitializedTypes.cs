@@ -62,15 +62,18 @@ if (report.GetProperty("initializedTypes")[0].GetString() != type)
     throw new InvalidOperationException("Verification report omitted initialization precondition.");
 Console.WriteLine("PASS initialization opt-in, helper boundaries, readonly static reads, artifact identity and proof reporting");
 
-// Each mutation invalidates a condition for skipping the initialization assumption.
 const string singletons = "FreshSingletons::Twice(ulong)";
-Run(Command(singletons));
-Run([.. cli, "check", output]);
-if (JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(manifestPath)).GetProperty("initializedTypes")
-    .GetArrayLength() != 0)
+// Proof measurement needs the original extraction alongside its verification record.
+var singletonOutput = Path.Combine(output, "FreshSingletons");
+Run([.. cli, "extract", assembly, singletons, singletonOutput]);
+Run([.. cli, "check", singletonOutput]);
+var singletonManifest = File.ReadAllText(Path.Combine(singletonOutput, "identity.json"));
+var singletonIdentity = JsonSerializer.Deserialize<JsonElement>(singletonManifest);
+if (singletonIdentity.GetProperty("initializedTypes").GetArrayLength() != 0)
 {
     throw new InvalidOperationException("An unobservable static constructor recorded an initialization assumption.");
 }
+
 foreach (var mutation in new[] { "foreignField", "mutableField", "extraInstruction", "instanceField", "finalizer",
     "ownInitializer", "constructorWork" })
 {

@@ -744,10 +744,11 @@ private def pushedKind (raw : RawMethod)
 
 /-- The stack kinds after `instruction`, with local slots read through `locals`, or `none` if
     its operands have the wrong kinds. `previous` is the raw instruction before it, whose
-    `constrained.` prefix passes a call's receiver by address. -/
+    `constrained.` prefix passes a call's receiver by address. Standalone sites have no
+    native dispatch evidence unless supplied with a context. -/
 def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (role : Option FoldRole := none)
-    (context : NativeDispatchContext := nativeDispatchContext raw)
+    (context : NativeDispatchContext := {})
     (locals : ScalarLocals := .ofLists raw context)
     (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
@@ -936,7 +937,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     site needs no successor. -/
 def scalarStoreFault (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (emitted : Instruction)
-    (locals : ScalarLocals := .ofLists raw (nativeDispatchContext raw)) : Bool :=
+    (locals : ScalarLocals := .ofLists raw {}) : Bool :=
   ((do
     if instruction.opcode ∉ [10, 11, 12, 13, 19, 65038] then none else
     let index ← localIndex instruction
@@ -1010,7 +1011,7 @@ private def checkScalarSite (raw : RawMethod)
     stack, and passes every site check. -/
 def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
     (certificate : ScalarCertificate) (code : List Instruction) : Prop :=
-  let context := nativeDispatchContext raw
+  let context := nativeDispatchContext raw (features.map Option.isSome)
   let locals := ScalarLocals.indexed raw context
   let rawAt := (FlowIndex.ofList raw.code).get?
   raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
@@ -1060,8 +1061,8 @@ theorem ScalarFlowValid_iff_list (raw : RawMethod)
       raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
       raw.code.length = code.length ∧ certificate[0]? = some (some []) ∧
       all3 (fun (instruction, feature) stack emitted =>
-          checkScalarSite raw (nativeDispatchContext raw)
-            (ScalarLocals.ofLists raw (nativeDispatchContext raw))
+          checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+            (ScalarLocals.ofLists raw (nativeDispatchContext raw (features.map Option.isSome)))
             (fun target => raw.code[target]?)
             (fun after target => match features[target]? with
             | some (some _) => certificate[target]? == some (some after)
@@ -1187,8 +1188,9 @@ private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCer
     (roleAt : (foldRoles raw.code)[pc]? = some role)
     (featureAt : features[pc]? = some (some feature))
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
-    checkScalarSite raw (nativeDispatchContext raw)
-      (ScalarLocals.indexed raw (nativeDispatchContext raw)) (FlowIndex.ofList raw.code).get?
+    checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+      (ScalarLocals.indexed raw (nativeDispatchContext raw (features.map Option.isSome)))
+      (FlowIndex.ofList raw.code).get?
       (fun after target => match (features.zip certificate)[target]? with
         | some (some _, incoming) => incoming == some after
         | _ => false)
@@ -1271,6 +1273,7 @@ theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertifi
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     ∃ state, feature = some state ∧ (scalarStoreFault raw instruction stack emitted = true ∨
       ∃ after successors, scalarTransfer raw instruction stack role
+          (nativeDispatchContext raw (features.map Option.isSome))
           (previous := rawBefore (raw.code[·]?) pc) = some after ∧
         featureSuccessors role pc instruction state.stack = some successors ∧
         ∀ target ∈ successors, certificate[target]? = some (some after)) := by

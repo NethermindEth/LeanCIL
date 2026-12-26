@@ -3,6 +3,7 @@ import CIL.Safety.NativeMethodTableRenaming
 import CIL.Safety.SpanHomeRenaming
 import CIL.Safety.SpanConstructionLemmas
 import CIL.Safety.PoolRenaming
+import CIL.Safety.ArrayResultRenaming
 import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.StringRenaming
 
@@ -553,6 +554,74 @@ theorem spanInPlace_stepRenamed (constructor : CIL.SpanConstructor) :
 
 #print axioms spanInPlace_stepRenamed
 
+/-- `Array.Empty<T>()` extends the allocation correspondence with its fresh empty array. -/
+theorem emptyArray_stepRenamed (element : CIL.ArrayElement) :
+    (CIL.RuntimeModel.emptyArray element).StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed
+    targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact ⟨mapping, .refl _, .error _⟩
+  obtain ⟨later, extension, result⟩ :=
+    related.emptyArray formed targetFormed staticBounds element
+  refine ⟨later, extension, ?_⟩
+  generalize emptyArray source element = left at result ⊢
+  generalize emptyArray target element = right at result ⊢
+  cases result with
+  | error fault => exact .error fault
+  | @ok left right same =>
+    obtain ⟨view, memory⟩ := left
+    obtain ⟨otherView, otherMemory⟩ := right
+    obtain ⟨rfl, memories⟩ := same
+    simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+    rw [← indices.values_extends extension stack bounds]
+    exact .ok (.next memories (frames.extend extension (fun _ _ proof => proof)))
+
+#print axioms emptyArray_stepRenamed
+
+/-- `ToArray` reads the corresponding span and pairs the fresh arrays that take its bytes. -/
+theorem spanToArray_stepRenamed (element : CIL.ArrayElement) :
+    (CIL.RuntimeModel.spanToArray element).StepRenamed := by
+  intro indices mapping scopes source target sourceFrame targetFrame related frames formed
+    targetFormed staticBounds sourceBody targetBody metadata pc stack bounds observable
+  simp only [modelStep, observedCall, indices.unspecifiedOperands mapping, runModel]
+  split
+  · exact ⟨mapping, .refl _, .error _⟩
+  apply (frames.viewOperands related 1 stack bounds).bindExtending
+  intro viewed otherViewed _ operandsRelated
+  obtain ⟨rfl, viewedBounds⟩ := operandsRelated
+  apply (related.spanFieldOperandsResult (indices := indices) formed 1 viewed
+    viewedBounds).bindExtending
+  intro fielded otherFielded _ fieldedRelated
+  obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
+  cases fielded with
+  | nil => exact ⟨mapping, .refl _, .error _⟩
+  | cons value rest =>
+    cases value with
+    | bufferSpan view =>
+      have viewBound : view.reference.Below mapping.sourceLimit :=
+        fieldedBounds _ (List.mem_cons_self ..)
+      have restBounds : ∀ value ∈ rest, value.Below mapping.sourceLimit := fun value member =>
+        fieldedBounds value (List.mem_cons_of_mem _ member)
+      simp only [spanToArrayInstruction, List.map_cons, LocalIndexMap.value]
+      obtain ⟨later, extension, result⟩ :=
+        related.spanToArray formed targetFormed staticBounds element view viewBound
+      refine ⟨later, extension, ?_⟩
+      generalize spanToArray source element view = left at result ⊢
+      generalize spanToArray target element (mapping.spanView view) = right at result ⊢
+      cases result with
+      | error fault => exact .error fault
+      | @ok left right same =>
+        obtain ⟨array, memory⟩ := left
+        obtain ⟨otherArray, otherMemory⟩ := right
+        obtain ⟨rfl, memories⟩ := same
+        simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
+        rw [← indices.values_extends extension rest restBounds]
+        exact .ok (.next memories (frames.extend extension (fun _ _ proof => proof)))
+    | _ => exact ⟨mapping, .refl _, .error _⟩
+
+#print axioms spanToArray_stepRenamed
+
 /-- Pool calls preserve checked ownership while Rent extends the allocation correspondence. -/
 theorem arrayPool_stepRenamed (operation : CIL.ArrayPoolOperation) (element : CIL.ArrayElement) :
     (CIL.RuntimeModel.arrayPool operation element).StepRenamed := by
@@ -728,6 +797,7 @@ theorem runtimeModel_stepRenamed {environment : CIL.LayoutEnvironment}
   repeat' rcases listed with rfl | listed
   all_goals first
     | exact arrayPoolEntries_yields arrayPool_stepRenamed entry member
+    | exact arrayResultEntries_yields emptyArray_stepRenamed spanToArray_stepRenamed entry member
     | (obtain rfl := List.mem_singleton.mp member
        exact ModelEntry.exact_yields.mpr stringFill_stepRenamed)
     | apply fixedEntry_stepRenamed

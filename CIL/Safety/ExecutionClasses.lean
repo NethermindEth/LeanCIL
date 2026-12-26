@@ -158,6 +158,8 @@ theorem StepEffect.classesConsistent {catalog : List RuntimeType} {body : CIL.Me
     after.ClassesConsistent catalog := by
   cases effect with
   | arrayAllocation effect => exact consistent.kept effect.objectsKept
+  | arrayCopy effect copied =>
+    exact consistent.kept (effect.objectsKept.trans copied.objectsKept)
   | pool effect => exact consistent.kept effect.objectsKept
   | objectAllocation effect created =>
     rcases created with created | rfl

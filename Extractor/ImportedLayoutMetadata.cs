@@ -63,9 +63,10 @@ internal static class ImportedLayoutMetadata
         foreach (TypeReference parameter in CallReturnType.Parameters(method))
         {
             ContractMethodMetadata.RejectModifiers(parameter);
-            if (ContractMethodMetadata.Primitive(parameter)) continue;
+            if (ContractMethodMetadata.Primitive(parameter) || ContractMethodMetadata.PrimitiveSpan(parameter) is not null)
+                continue;
             if (parameter is not ByReferenceType reference)
-                throw new InvalidDataException("Imported structs require managed-reference parameters: " + parameter.FullName);
+                throw new InvalidDataException("Imported structs require managed-reference parameters (or spans of primitive integers): " + parameter.FullName);
             if (!ContractMethodMetadata.Primitive(reference.ElementType)) roots.Add(Definition(reference.ElementType, selected));
         }
         TypeReference returned = CallReturnType.Resolve(method);

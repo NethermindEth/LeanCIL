@@ -391,6 +391,32 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_shared
 
+/-- A modeled `Array.Empty<T>()` pushes its fresh empty array above the caller's stack. -/
+@[cil_step] theorem modelStep_emptyArray (element : CIL.ArrayElement) (stack : List Value) :
+    modelStep (some (.emptyArray element)) body pc frame stack memory = (do
+      let (view, result) ← emptyArray memory element
+      return .next (pc + 1) (.array view :: stack) frame result) := by
+  dsimp only [modelStep, observedCall, runModel, CIL.RuntimeModel.observerCount,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases emptyArray memory element with
+  | error => rfl
+  | ok pair => cases pair; rfl
+
+#print axioms modelStep_emptyArray
+
+/-- A modeled `ToArray` replaces the span view on top of the stack with its fresh copy. -/
+@[cil_step] theorem modelStep_spanToArray (element : CIL.ArrayElement) (view : SpanView)
+    (rest : List Value) :
+    modelStep (some (.spanToArray element)) body pc frame (.bufferSpan view :: rest) memory = (do
+      let (array, result) ← spanToArray memory element view
+      return .next (pc + 1) (.array array :: rest) frame result) := by
+  simp only [modelStep, observedCall, runModel, spanToArrayInstruction,
+    CIL.RuntimeModel.observerCount, viewOperands, spanFieldOperands, spanFieldOperand, spanView,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, Bool.or_false,
+    Bool.false_eq_true, ite_false, bind_assoc, pure_bind]
+
+#print axioms modelStep_spanToArray
+
 /-- A modeled Rent pushes its fresh array while preserving unrelated stack values. -/
 @[cil_step] theorem modelStep_arrayPool_rent (element : CIL.ArrayElement)
     (receiver : ManagedReference) (minimumLength : BitVec 32) (rest : List Value) :
