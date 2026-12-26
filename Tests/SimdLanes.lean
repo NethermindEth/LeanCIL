@@ -1,5 +1,5 @@
 import Tests.Support.IntrinsicMethods
-import CIL.Safety.SymbolicExecution
+import CIL.Safety.IntrinsicExecution
 import CIL.SIMD.PackedLanes
 
 /-!
