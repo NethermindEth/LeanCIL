@@ -37,10 +37,12 @@ def depositContract : MethodContract (Reference × W64) where
 theorem deposit_holds : depositContract.Holds Extracted.program deposit := by
   rintro ⟨account, amount⟩ memory owned
   dsimp only [depositContract] at owned
+  have entered := owned.frame (Confined.enterActivation [] memory) (by simp)
   obtain ⟨after, written, framed, held⟩ :=
-    owned.store (Account.Balance.of memory account + amount)
-  refine MethodContract.Holds.intro after [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [written]
+    entered.1.store (Account.Balance.of memory account + amount)
+  refine MethodContract.Holds.intro after [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [written, entered.2]
 
 #print axioms deposit_holds
 

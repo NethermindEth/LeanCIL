@@ -64,6 +64,23 @@ try
     if (selectedTheorem.theorems[0].error is not { } theoremError ||
         !theoremError.Contains("Unapproved proof axioms", StringComparison.Ordinal))
         throw new InvalidOperationException("An empty interface selection bypassed the requested theorem audit.");
+    // The compiler's partial `_unsafe_rec` of a recursive definition is not part of the interface.
+    CompileInterface("def interfaceRecursive : Nat → Nat\n  | 0 => 0\n  | n + 1 => interfaceRecursive n\n");
+    if (verification.AuditOleans(root, ["InterfaceAudit"], [], interfaces: ["InterfaceAudit"]).interfaces?.error is
+        { } recursiveError)
+        throw new InvalidOperationException("A selected interface rejected a recursive definition: " + recursiveError);
+    // A kernel replay lists the auxiliary among the module's declarations without declaring it.
+    if (verification.AuditOleans(root, ["InterfaceAudit"], [], interfaces: ["InterfaceAudit"],
+            replayTargets: ["InterfaceAudit"]).interfaces?.error is { } replayedError)
+        throw new InvalidOperationException("A replayed interface rejected a recursive definition: " + replayedError);
+    // A declared unsafe child bearing the suffix, under a nonrecursive definition, is not the compiler's.
+    CompileInterface("def interfacePlain : Nat := 1\nunsafe def interfacePlain._unsafe_rec : Nat := 1\n");
+    foreach (string[]? replay in new string[]?[] { null, ["InterfaceAudit"] })
+        if (verification.AuditOleans(root, ["InterfaceAudit"], [], interfaces: ["InterfaceAudit"],
+                replayTargets: replay).interfaces?.error is not { } declaredError ||
+            !declaredError.Contains("Unsafe or partial declaration", StringComparison.Ordinal))
+            throw new InvalidOperationException("An interface accepted a declared unsafe `_unsafe_rec`: " +
+                (replay is null ? "ordinary" : "replayed") + " audit");
     CompileInterface("unsafe def interfaceUnsafe : Nat := 1\n");
     var unsafeInterface = verification.AuditOleans(root, ["InterfaceAudit"], [], interfaces: ["InterfaceAudit"]);
     if (unsafeInterface.interfaces?.error is not { } unsafeError ||

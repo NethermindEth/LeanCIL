@@ -1,0 +1,45 @@
+name: Proof cost status
+
+on:
+  workflow_run:
+    workflows: [Verification]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/verification.yml' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+    steps:
+      # Fork runs have read-only tokens. Never check out their code or download their artifacts.
+      - name: Report missing baselines on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          names=$(gh api --paginate "$api/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')
+          prefix="proof-cost-$ATTEMPT-uncompared-"
+          source='(libraries|core|loops|outlines|outlines-components)'
+          while IFS= read -r name; do
+            [[ $name == "$prefix"* ]] || continue
+            missing=${name#"$prefix"}
+            [[ $missing =~ ^$source(,$source){0,4}$ ]] || continue
+            gh api --method POST "$api/check-runs" --silent \
+              -f name='Proof cost' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion=neutral \
+              -f details_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT" \
+              -f "output[title]=Not compared: ${missing//,/, }" \
+              -f 'output[summary]=No compatible baseline was published for these sources. See the proof cost report.'
+            break
+          done <<< "$names"

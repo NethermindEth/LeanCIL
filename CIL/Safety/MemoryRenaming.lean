@@ -1,4 +1,5 @@
 import CIL.Safety.AllocationScopes
+import CIL.Safety.MemoryLemmas
 
 /-!
 # Memory observations under allocation renaming
@@ -38,6 +39,12 @@ structure Memory.Renamed (mapping : AllocationRenaming) (scopes : Nat → Nat �
   /-- Collection contents hold no references, so an instance keeps them under its image. -/
   collections : ∀ identity, identity < mapping.sourceLimit →
     target.collections (mapping.image identity) = source.collections identity
+  /-- Corresponding frame allocations carry labels that split mapped identities alike, so a
+      lifetime check comparing a label with an identity agrees. -/
+  frameLabels : ∀ identity, identity < mapping.sourceLimit → ∀ sourceLabel targetLabel,
+    source.frameLabel identity = some sourceLabel →
+    target.frameLabel (mapping.image identity) = some targetLabel →
+    mapping.LabelsOrdered sourceLabel targetLabel
 
 /-- Every string literal the caller binds names an identity already issued. -/
 def Memory.LiteralsBounded (memory : Memory) : Prop :=
@@ -45,10 +52,11 @@ def Memory.LiteralsBounded (memory : Memory) : Prop :=
 
 /-- Identical caller memory is related by the initial identity map. -/
 theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
-    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity) :
+    (literals : memory.LiteralsBounded) (pools : memory.pools.Bounded memory.nextIdentity)
+    (labels : memory.FrameLabelsBounded) :
     Memory.Renamed (.identity memory.nextIdentity) scopes memory memory := by
   refine ⟨rfl, rfl, ?_, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_, rfl, rfl, ?_, ?_, literals,
-    (PoolState.mapIds_id memory.pools).symm, pools, fun _ _ => rfl⟩
+    (PoolState.mapIds_id memory.pools).symm, pools, fun _ _ => rfl, ?_⟩
   · intro identity _
     change Option.Rel (Allocation.Related scopes) (memory.allocations identity)
       (memory.allocations identity)
@@ -61,6 +69,11 @@ theorem Memory.Renamed.refl (memory : Memory) (scopes : Nat → Nat → Prop)
       simp [held, AllocationRenaming.managedReference, AllocationRenaming.reference,
         AllocationRenaming.identity]
   · simp [AllocationRenaming.reference, AllocationRenaming.identity]
+  · intro identity _ sourceLabel targetLabel sourceFound targetFound
+    change memory.frameLabel identity = some targetLabel at targetFound
+    rw [sourceFound] at targetFound
+    cases targetFound
+    exact AllocationRenaming.identity_labelsOrdered (labels identity sourceLabel sourceFound)
 #print axioms Memory.Renamed.refl
 
 /-- Renaming preserves whether an issued rental has already been returned. -/
@@ -166,7 +179,8 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
-    related.collections⟩
+    related.collections,
+    related.frameLabels⟩
   intro identity bound
   have lift : ∀ left right, Option.Rel (Allocation.Related before) left right →
       Option.Rel (Allocation.Related after) left right := by
@@ -176,4 +190,16 @@ theorem Memory.Renamed.extendScopes {mapping : AllocationRenaming}
     | some descriptor => exact .some (descriptor.extend extension)
   exact lift _ _ (related.allocations identity bound)
 #print axioms Memory.Renamed.extendScopes
+/-- Labels a renaming orders name activations that both related memories have issued. -/
+theorem Memory.Renamed.labelsIssued {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop}
+    {source target : Memory} (related : Memory.Renamed mapping scopes source target)
+    {sourceLabel targetLabel : Nat} (labels : mapping.LabelsOrdered sourceLabel targetLabel) :
+    sourceLabel ≤ source.nextIdentity ∧ targetLabel ≤ target.nextIdentity := by
+  have sourceIssued := labels.issued
+  have targetIssued := mapping.bounded _ labels.issued
+  rw [related.sourceLimit] at sourceIssued
+  rw [labels.mapped, related.targetLimit] at targetIssued
+  exact ⟨Nat.le_of_lt sourceIssued, Nat.le_of_lt targetIssued⟩
+#print axioms Memory.Renamed.labelsIssued
+
 end CIL.Safety

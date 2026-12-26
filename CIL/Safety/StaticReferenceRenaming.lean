@@ -89,7 +89,8 @@ private theorem initializedStatic_related {mapping : AllocationRenaming}
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_, views.permissions,
     ?_, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
-      related.collections⟩
+      related.collections,
+    related.frameLabels⟩
   · intro queried queryBound offset
     have identities : mapping.image queried = mapping.image identity ↔ queried = identity :=
       ⟨mapping.injective _ _ queryBound bound, congrArg mapping.image⟩

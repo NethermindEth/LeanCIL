@@ -45,7 +45,12 @@ theorem formed_of_view {views : List View} (inside : views = [⟨0, 0, size, tru
     views := fun view member => ?_
     slots := fun _ _ _ held => nomatch held
     pools := fun _ member => False.elim (List.not_mem_nil member)
-    collections := fun _ _ held => nomatch held }
+    collections := fun _ _ held => nomatch held
+    frameLabels := .of_unlabeled fun _ _ found _ kind => by
+      simp only [sample] at found
+      split at found
+      · cases found; cases kind
+      · cases found }
   · by_cases zero : id = 0
     · subst zero
       simp only [sample, ite_true, Option.some.injEq] at found

@@ -177,11 +177,11 @@ theorem enterFrame_deadLocals {expected actual : CIL.Method} {map : List Nat}
     embeds.embeds.opaqueVectorLocals
   have roots := embeds.dead
   have selected : makeSelectedLocals memory.nextIdentity actual.opaqueVectorLocals
-      actual.localKinds actual.locals memory =
+      actual.localKinds actual.locals memory.enterActivation =
         padSlots (actual.localKinds.drop expected.localKinds.length)
           (actual.locals.drop expected.locals.length) <$> makeSelectedLocals
           memory.nextIdentity actual.opaqueVectorLocals expected.localKinds expected.locals
-          memory := by
+          memory.enterActivation := by
     conv => lhs; rw [embeds.localKinds, embeds.locals]
     unfold makeSelectedLocals
     split

@@ -34,9 +34,12 @@ def relaneContract : MethodContract (Reference × Reference × Nat) where
 /-- `Relane` meets its contract: one `stfld` of the field's slot. -/
 theorem correctness : relaneContract.Holds Extracted.program relane := by
   rintro ⟨tiles, lanes, length⟩ memory ⟨owned, whole⟩
-  obtain ⟨stored, framed, held⟩ := owned.store_whole whole
-  refine MethodContract.Holds.intro _ [] ?_ framed ⟨rfl, held⟩
-  cil_checked_steps [stored, whole.valid]
+  have entered := owned.after_confined (Confined.enterActivation [] memory) (by simp)
+  have enteredWhole := whole.after_confined (Confined.enterActivation [] memory)
+  obtain ⟨stored, framed, held⟩ := entered.store_whole enteredWhole
+  refine MethodContract.Holds.intro _ [] ?_
+    ((Confined.enterActivation _ _).trans framed) ⟨rfl, held⟩
+  cil_checked_steps [stored, enteredWhole.valid, whole.valid]
 
 #print axioms correctness
 

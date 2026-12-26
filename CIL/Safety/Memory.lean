@@ -150,6 +150,19 @@ def Allocation.valid (a : Allocation) : Bool :=
     a.layout.referenceSlots.all
       (fun slot => decide (0 < slot.2) && decide (slot.1 + slot.2 ≤ a.layout.size))
 
+/-- The activation label of the frame allocation `identity`, or `none` for other storage. -/
+def Memory.frameLabel (memory : Memory) (identity : AllocationId) : Option Nat :=
+  match memory.allocations identity with
+  | some allocation => match allocation.kind with
+    | .frame activation => some activation
+    -- Listing the other kinds keeps the match, and so `WellFormed`, free of `propext`.
+    | .managedHeap | .callerStack | .immutableStatic | .object _ => none
+  | none => none
+
+/-- Every frame allocation carries a label already issued. -/
+def Memory.FrameLabelsBounded (memory : Memory) : Prop :=
+  ∀ identity label, memory.frameLabel identity = some label → label < memory.nextIdentity
+
 /-- The invariants every reachable memory keeps: allocations, views and field references name
     existing, well-formed storage. -/
 structure Memory.WellFormed (m : Memory) : Prop where
@@ -166,6 +179,9 @@ structure Memory.WellFormed (m : Memory) : Prop where
   pools : m.pools.Bounded m.nextIdentity
   /-- Only issued identities hold collection contents, so a fresh instance starts without any. -/
   collections : ∀ id state, m.collections id = some state → id < m.nextIdentity
+  /-- Every frame allocation names an activation the counter has passed, so executions that
+      number fresh storage differently order frame labels alike. -/
+  frameLabels : m.FrameLabelsBounded
 
 /-- Memory with no allocations or views is well formed. -/
 theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
@@ -174,6 +190,9 @@ theorem Memory.empty_wellFormed : Memory.empty.WellFormed where
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
   collections _ _ held := nomatch held
+  frameLabels _ _ found := nomatch found
+/-- info: 'CIL.Safety.Memory.empty_wellFormed' does not depend on any axioms -/
+#guard_msgs in
 #print axioms Memory.empty_wellFormed
 
 /-- The allocation `id`, failing if it is missing or has expired. -/

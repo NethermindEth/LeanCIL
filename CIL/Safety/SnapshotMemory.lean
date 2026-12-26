@@ -78,7 +78,8 @@ theorem writeSnapshot_preserves_wellFormed (m result : Memory) (r : Reference)
       views := preserved.views
       slots := preserved.slots
       pools := preserved.pools
-      collections := preserved.collections }
+      collections := preserved.collections
+      frameLabels := preserved.frameLabels }
 
 theorem writeSnapshot_extends_allocations (m result : Memory) (r : Reference)
     (bytes : List (BitVec 8 × Bool)) (alignment : Nat)

@@ -15,7 +15,7 @@ namespace CIL.Safety
 theorem PoolEffect.registry {before after : Memory} (effect : PoolEffect before after) :
     after.staticBindings = before.staticBindings := by
   cases effect with
-  | unchanged | release => rfl
+  | unchanged | release | probe => rfl
   | rent allocation _ _ _ _ => exact allocation.registry
 
 #print axioms PoolEffect.registry
@@ -24,7 +24,7 @@ theorem PoolEffect.registry {before after : Memory} (effect : PoolEffect before 
 theorem PoolEffect.literals {before after : Memory} (effect : PoolEffect before after) :
     after.literals = before.literals := by
   cases effect with
-  | unchanged | release => rfl
+  | unchanged | release | probe => rfl
   | rent allocation _ _ _ _ =>
     cases allocation with
     | fresh _ _ allocated =>
@@ -39,7 +39,7 @@ theorem PoolEffect.objectsKept {before after : Memory} (effect : PoolEffect befo
     ObjectsKept before after := by
   cases effect with
   | unchanged => exact .refl _
-  | release => exact .of_allocations rfl
+  | release | probe => exact .of_allocations rfl
   | rent allocation _ _ _ _ =>
     cases allocation with
     | fresh _ _ allocated =>
@@ -73,6 +73,7 @@ theorem PoolEffect.immutable {before after : Memory} (effect : PoolEffect before
       cases kind
     exact ⟨found, (fun offset => returnedMemory_other before lease clear identity offset other),
       fun offset => returnedMemory_otherAuthority before lease clear false ⟨identity, offset⟩ other⟩
+  | probe => exact fun _ _ present _ => ⟨present, fun _ => rfl, fun _ => rfl⟩
 
 #print axioms PoolEffect.immutable
 

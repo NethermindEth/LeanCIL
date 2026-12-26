@@ -39,6 +39,8 @@ theorem targetOwner :
 theorem supported :
     platformGetterModel (getter "Vector256" "get_IsHardwareAccelerated") =
       some (.feature .vector256Accelerated) ∧
+    platformGetterModel (getter "Vector512" "get_IsHardwareAccelerated") =
+      some (.feature .vector512Accelerated) ∧
     platformGetterModel (getter "X86.Sse41" "get_IsSupported") = some (.feature .sse41) ∧
     platformGetterModel (getter "Arm.ArmBase/Arm64" "get_IsSupported") =
       some (.feature .armBase64) ∧
@@ -49,13 +51,17 @@ theorem supported :
     platformGetterModel (getter "X86.Aes" "get_IsSupported") = some (.feature .aes) ∧
     platformGetterModel (getter "X86.Aes/X64" "get_IsSupported") = some (.feature .aes) ∧
     platformGetterModel (getter "Arm.Aes" "get_IsSupported") = some (.feature .armAes) ∧
-    platformGetterModel (getter "Arm.Aes/Arm64" "get_IsSupported") = some (.feature .armAes) := by
+    platformGetterModel (getter "Arm.Aes/Arm64" "get_IsSupported") = some (.feature .armAes) ∧
+    platformGetterModel (getter "Arm.Sha3" "get_IsSupported") = some (.feature .armSha3) ∧
+    platformGetterModel (getter "Arm.Sha3/Arm64" "get_IsSupported") =
+      some (.feature .armSha3) := by
   decide +kernel
 #print axioms supported
 
 /-- A syntactically similar identity cannot change the exact admitted feature class or member. -/
 theorem wrong_names :
     platformGetterModel (getter "Vector256" "get_IsSupported") = none ∧
+    platformGetterModel (getter "Vector512" "get_IsSupported") = none ∧
     platformGetterModel (getter "X86.Sse41X" "get_IsSupported") = none ∧
     platformGetterModel (getter "X86.Sse41" "get_IsSupportedX") = none ∧
     platformGetterModel (getter "X86.Ssé41" "get_IsSupported") = none := by decide +kernel
@@ -69,7 +75,8 @@ theorem unclassified_nested :
     platformGetterModel (getter "X86.Avx512Vbmi2/VL" "get_IsSupported") = none ∧
     platformGetterModel (getter "X86.Avx512Vbmi/VL" "get_IsHardwareAccelerated") = none ∧
     platformGetterModel (getter "X86.Pclmulqdq" "get_IsSupported") = none ∧
-    platformGetterModel (getter "X86.Aes/X86" "get_IsSupported") = none := by
+    platformGetterModel (getter "X86.Aes/X86" "get_IsSupported") = none ∧
+    platformGetterModel (getter "Arm.SveSha3" "get_IsSupported") = none := by
   decide +kernel
 #print axioms unclassified_nested
 
@@ -101,6 +108,15 @@ theorem aes_profiles :
     ¬ { FeatureProfile.scalar with armAes := true }.Valid := by
   decide +kernel
 #print axioms aes_profiles
+
+/-- SHA3 needs only ArmBase: an ARM64 profile may declare it, an x64 or scalar profile may not. -/
+theorem sha3_profiles :
+    { armProfile with armSha3 := true }.Valid ∧
+    { armProfile with armAes := true, armSha3 := true }.Valid ∧
+    ¬ { v3Profile with armSha3 := true }.Valid ∧
+    ¬ { FeatureProfile.scalar with armSha3 := true }.Valid := by
+  decide +kernel
+#print axioms sha3_profiles
 
 /-- Truncation, an incorrect assembly and trailing signature bytes all fail exact matching. -/
 theorem wrong_prefix_or_tail :
@@ -151,9 +167,10 @@ theorem getter_decoding :
     (["Arm.AdvSimd", "Arm.AdvSimd/Arm64", "Arm.ArmBase/Arm64", "X86.Sse2", "X86.Ssse3",
       "X86.Sse41", "X86.Sse42", "X86.Avx", "X86.Avx2", "X86.Avx512F", "X86.Avx512F/VL",
       "X86.Avx512DQ", "X86.Avx512DQ/VL", "X86.Avx512Vbmi", "X86.Avx512Vbmi/VL", "X86.Aes",
-      "X86.Aes/X64", "Arm.Aes", "Arm.Aes/Arm64", "X86.Bmi1", "X86.Bmi2/X64", "X86.X86Base/X64"].all
+      "X86.Aes/X64", "Arm.Aes", "Arm.Aes/Arm64", "Arm.Sha3", "Arm.Sha3/Arm64", "X86.Bmi1",
+      "X86.Bmi2/X64", "X86.X86Base/X64"].all
       (fun owner => Tests.ModelOperands.checks (getter owner "get_IsSupported"))) = true ∧
-    (["Vector128", "Vector256"].all (fun owner =>
+    (["Vector128", "Vector256", "Vector512"].all (fun owner =>
       Tests.ModelOperands.checks (getter owner "get_IsHardwareAccelerated"))) = true ∧
     ([sizeGetter .intPtr, sizeGetter .uintPtr, processWidth].all
         Tests.ModelOperands.checks) = true := by
@@ -257,6 +274,30 @@ theorem reference_content_boundary :
     query (.apply (.constructor runtimeScope "System.ReadOnlySpan`1") integer) = none ∧
     query (.aggregate "missing" 0) = none := by decide +kernel
 #print axioms reference_content_boundary
+
+/-- The raw row of `Tests::Holder` with `fields`: by-ref-like, so it may declare a span field. -/
+private def holderRow (fields : List RawField) : RawLayout :=
+  { identity := "Tests::Holder", explicit := false, byRefLike := true, packing := 0,
+    declaredSize := 0, fields }
+
+/-- `Tests::Holder` at layout index 0. -/
+private def holderType : TypeExpr := .aggregate "Tests::Holder" 0
+
+/-- A span field holds a managed reference, so .NET answers `true` for its struct and neither
+    the feature flow nor the runtime model may fold the query to `false`; the same struct with
+    16 plain bytes in place of the span still answers `false`. -/
+theorem reference_content_span_holder :
+    let spanHolder := holderRow [{ type := .span 1 false }, { type := .signed32 }]
+    let plainHolder := holderRow [{ type := .signed64 }, { type := .signed64 },
+      { type := .signed32 }]
+    let query := fun row => referenceContentFact #[row] (referenceQuery holderType)
+    let decode := fun row =>
+      Tests.ModelOperands.decoded (referenceQuery holderType) { rawLayouts := [row] }
+    query spanHolder = none ∧ query plainHolder = some 0 ∧
+      decode spanHolder = liveHoleAt 0 40 ∧
+      decode plainHolder = .ok [.call (referenceQuery holderType).method {}] := by
+  decide +kernel
+#print axioms reference_content_span_holder
 
 /-- A malformed query or an argument with managed references cannot acquire a model. -/
 theorem reference_decoding :

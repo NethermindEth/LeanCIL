@@ -64,7 +64,7 @@ theorem Memory.Renamed.constructAggregate {indices : LocalIndexMap} {mapping : A
       obtain ⟨targetOperands, targetChecked, rfl⟩ := checks.success
       obtain ⟨sourceHome, targetHome, sourceMade, targetMade, homes⟩ :=
         related.allocateHome sourceFormed targetFormed staticBounds sourceFrame.activation
-          targetFrame.activation size 1 frames.activation size.isLt (by decide)
+          targetFrame.activation size 1 frames.activation frames.labels size.isLt (by decide)
       have freshBound : source.nextIdentity < mapping.allocate.sourceLimit := by
         rw [← related.sourceLimit]
         exact Nat.lt_succ_self _

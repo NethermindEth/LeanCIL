@@ -21,7 +21,7 @@ theorem Memory.Renamed.setCollection {mapping : AllocationRenaming} {scopes : Na
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, related.cells,
     related.permissions, related.staticBindings, related.stackLimit, related.heapBudget,
     related.slots, related.literals, related.literalsIssued, related.pools, related.poolsIssued,
-    ?_⟩
+    ?_, related.frameLabels⟩
   intro other otherBound
   have same : mapping.image other = mapping.image id ↔ other = id :=
     ⟨mapping.injective _ _ otherBound bound, congrArg mapping.image⟩

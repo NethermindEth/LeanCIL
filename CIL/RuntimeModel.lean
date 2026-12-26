@@ -3,13 +3,13 @@ import CIL.Instructions
 /-!
 # Runtime models
 
-A runtime model is the meaning the checked interpreter gives a call to a runtime library method
-whose body is not extracted: an intrinsic, a checked memory helper, a hardware feature test, a
-constant, a reference comparison or subtraction, an unaligned typed transfer, `Unsafe.SkipInit`,
-the `System.Object` constructor, a span constructor run in place on a span local, a shared array
-pool or a `List<T>` member.
-`CIL.Safety.runModel` executes a model, and `MemoryOp.callReached` names the memory operations
-no opcode emits.
+A runtime model is the meaning the checked interpreter gives a call to an unextracted method.
+It is an intrinsic, a checked memory helper, a hardware feature test or a constant.
+It is a reference comparison or subtraction, an unaligned typed transfer or `Unsafe.SkipInit`.
+It is the `System.Object` constructor or a span constructor run in place on a span local.
+It is an array-pool operation, a list operation, a stack probe or a string constructor.
+`CIL.Safety.runModel` executes a model.
+`MemoryOp.callReached` names the memory operations no opcode emits.
 -/
 
 namespace CIL
@@ -75,22 +75,33 @@ inductive RuntimeModel where
   /-- A `List<T>` member of the closed class `owner` over reference-free scalar `element`s, whose
       contents live in the memory's collection table. -/
   | list (operation : ListOperation) (owner : Extraction.TypeExpr) (element : ArrayElement)
+  /-- `Array.Empty<T>()`: an empty array of a reference-free element type. -/
+  | emptyArray (element : ArrayElement)
+  /-- `ToArray` on a span of `element`: a fresh array that holds a copy of the span. -/
+  | spanToArray (element : ArrayElement)
+  /-- `RuntimeHelpers.TryEnsureSufficientExecutionStack`: the next answer the caller supplies,
+      since the model has no stack depth to decide it. -/
+  | stackProbe
+  /-- `new string(char, int)`: a fresh string of the count's copies of the character. -/
+  | stringFill
   deriving DecidableEq, Repr
 
 /-- Operands a model observes; the checked interpreter rejects the call when any of them has
     unspecified bits. Intrinsics count none, since they decide themselves which bits they read. -/
 def RuntimeModel.observerCount : RuntimeModel → Nat
-  | .intrinsic .. | .feature _ | .constant _ | .objectConstructor => 0
+  | .intrinsic .. | .feature _ | .constant _ | .objectConstructor | .stackProbe => 0
   | .memory operation => operation.argumentCount
   | .spanInPlace constructor => constructor.operation.argumentCount
   | .referenceCompare _ | .referenceSubtract => 2
   | .typedTransfer _ store => if store then 2 else 1
   | .skipInit | .typeFromHandle => 1
-  | .typeEquality _ => 2
+  | .typeEquality _ | .stringFill => 2
   | .arrayPool .shared _ => 0
   | .arrayPool .rent _ => 2
   | .arrayPool .release _ => 3
   | .list operation _ _ => operation.argumentCount
+  | .emptyArray _ => 0
+  | .spanToArray _ => 1
 
 /-- Whether `profile` may run `model`: an intrinsic must be available in it, and every other
     model runs under any profile. -/
@@ -104,16 +115,17 @@ def RuntimeModel.available (profile : FeatureProfile) : RuntimeModel → Bool
 def MemoryOp.callReached : MemoryOp → Bool
   -- Views, spans and their observations
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
-  | .spanIndexOfAnyExcept
+  | .spanIndexOfAnyExcept _ | .spanReverse
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
-  | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
+  | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => true
   -- Transfers and wide arithmetic
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..
   | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _ => true
   -- References, bit casts and guards
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
-  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. => true
+  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .primitiveCompare .. => true
+  | .nullable .. => true
   -- Opcode meanings: blocks, vector loads and stores, arrays
   | .copyBlock _ | .initBlock _
   | .load128 | .load256 | .load512 | .store128 | .store256 | .store512 => false

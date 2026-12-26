@@ -10,7 +10,8 @@ Clearing guarantees concern retained storage; discarded buffers have no erasure 
 
 namespace CIL.Safety
 
-/-- A pool step either grants a fresh array or consumes an existing managed rental's authority. -/
+/-- A pool step grants a fresh array, consumes an existing managed rental's authority or consumes
+    a supplied stack probe answer. -/
 inductive PoolEffect (before : Memory) : Memory → Prop where
   | unchanged : PoolEffect before before
   | rent {view allocated} (allocation : ArrayAllocationEffect before view allocated)
@@ -21,6 +22,9 @@ inductive PoolEffect (before : Memory) : Memory → Prop where
       (present : before.allocations lease.identity = some allocation)
       (managed : allocation.kind = .managedHeap) :
       PoolEffect before (returnedMemory before lease clear)
+  | probe (sufficient : Bool) (remaining : List Bool)
+      (probes : before.pools.stackProbes = sufficient :: remaining) :
+      PoolEffect before (probedMemory before remaining)
 
 /-- Renting and returning never change the lifetime or layout of an existing allocation. -/
 theorem PoolEffect.allocations {before after : Memory} (effect : PoolEffect before after) :
@@ -28,7 +32,7 @@ theorem PoolEffect.allocations {before after : Memory} (effect : PoolEffect befo
   cases effect with
   | unchanged => exact .refl _
   | rent allocation _ _ _ _ => exact ⟨allocation.allocations.next, allocation.allocations.lookup⟩
-  | release => exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+  | release | probe => exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
 
 #print axioms PoolEffect.allocations
 
@@ -39,7 +43,7 @@ theorem PoolEffect.wellFormed {before after : Memory} (effect : PoolEffect befor
   | unchanged => exact formed
   | @rent view allocated allocation choice remaining cells choices =>
     have ready := allocation.wellFormed formed
-    refine ⟨ready.allocations, ready.slots, ready.views, ?_, ready.collections⟩
+    refine ⟨ready.allocations, ready.slots, ready.views, ?_, ready.collections, ready.frameLabels⟩
     have next : allocated.nextIdentity = before.nextIdentity + 1 := by
       cases allocation with
       | fresh _ _ allocated =>
@@ -70,7 +74,7 @@ theorem PoolEffect.wellFormed {before after : Memory} (effect : PoolEffect befor
       rw [kept] at previous
       exact Nat.lt_succ_of_lt (formed.pools identity (by simp [PoolState.identities, previous]))
   | release lease clear allocation present managed =>
-    refine ⟨formed.allocations, formed.slots, ?_, ?_, formed.collections⟩
+    refine ⟨formed.allocations, formed.slots, ?_, ?_, formed.collections, formed.frameLabels⟩
     · intro view member
       exact formed.views view (List.mem_filter.mp member).1
     · have same : (returnedMemory before lease clear).pools.identities =
@@ -79,6 +83,9 @@ theorem PoolEffect.wellFormed {before after : Memory} (effect : PoolEffect befor
       intro identity member
       rw [same] at member
       exact formed.pools identity member
+  | probe =>
+    exact ⟨formed.allocations, formed.slots, formed.views, formed.pools,
+    formed.collections, formed.frameLabels⟩
 
 #print axioms PoolEffect.wellFormed
 

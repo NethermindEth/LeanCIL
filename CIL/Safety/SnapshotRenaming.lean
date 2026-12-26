@@ -26,7 +26,8 @@ theorem Memory.Renamed.writeSnapshot {mapping : AllocationRenaming}
   refine ⟨written.sourceLimit, written.targetLimit, written.allocations, ?_,
     written.permissions, written.staticBindings, written.stackLimit, written.heapBudget,
     written.slots, written.literals, written.literalsIssued, written.pools, written.poolsIssued,
-    written.collections⟩
+    written.collections,
+    written.frameLabels⟩
   intro identity identityBound offset
   have identities : mapping.image identity = mapping.image reference.allocation ↔
       identity = reference.allocation :=

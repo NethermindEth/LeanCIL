@@ -22,7 +22,7 @@ var poolModel = extractor.GetType("Nethermind.LeanCIL.ArrayPools", true)!.GetMet
 var listModel = extractor.GetType("Nethermind.LeanCIL.Lists", true)!.GetMethod("CallModel", flags)!;
 var identityImage = extractor.GetType("Nethermind.LeanCIL.RuntimeModels", true)!.GetMethod("IdentityImage", flags)!;
 var select = extractor.GetType("Nethermind.LeanCIL.FeatureProfile", true)!.GetMethod("Select", flags)!;
-// No built-in declares AES, so each architecture's widest built-in is also probed with its AES flag.
+// No built-in declares AES or SHA3, so each architecture's widest built-in is also probed with them.
 object Declaring(string name, string flag)
 {
     var profile = JsonSerializer.SerializeToNode(select.Invoke(null, [name]),
@@ -35,7 +35,8 @@ object Declaring(string name, string flag)
     return select.Invoke(null, ["@" + path])!;
 }
 var profiles = new[] { "scalar", "x64-v4", "arm64-advsimd" }.Select(name => select.Invoke(null, [name]))
-    .Append(Declaring("x64-v4", "aes")).Append(Declaring("arm64-advsimd", "armAes")).ToArray();
+    .Append(Declaring("x64-v4", "aes")).Append(Declaring("arm64-advsimd", "armAes"))
+    .Append(Declaring("arm64-advsimd", "armSha3")).ToArray();
 var toolchain = RestoreCompilerToolchain();
 var admitted = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
 var instances = new SortedSet<string>(StringComparer.Ordinal);

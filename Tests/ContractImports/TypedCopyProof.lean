@@ -25,6 +25,11 @@ theorem caller_formed : caller.WellFormed where
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
   collections _ _ held := nomatch held
+  frameLabels := .of_unlabeled fun _ _ found _ kind => by
+    simp only [caller] at found
+    split at found
+    · cases found; cases kind
+    · cases found
   views view member := by
     simp only [caller, List.mem_singleton] at member
     subst view
@@ -41,8 +46,9 @@ theorem correctness : TypedImportInterface.copy.Holds Extracted.program 0 := by
   rintro ⟨source, destination, value⟩ memory ⟨formed, readable, writable⟩
   dsimp only [TypedImportInterface.copy, MethodContract.Returns] at *
   have width : (numberBytes value.toNat 8).length = 8 := by simp [numberBytes]
-  obtain ⟨result, wrote⟩ := write_succeeds (bytes := numberBytes value.toNat 8)
-    (by simpa only [width] using writable)
+  obtain ⟨result, wrote⟩ := write_succeeds (m := memory.enterActivation)
+    (bytes := numberBytes value.toNat 8)
+    (by simpa only [width, access_enterActivation] using writable)
   have readback := write_readback _ _ _ _ _ wrote
   rw [width] at readback
   have sourceForm := access_reference_valid _ _ _ _ _ (read_access readable)
@@ -56,7 +62,8 @@ theorem correctness : TypedImportInterface.copy.Holds Extracted.program 0 := by
   have loaded := load_word64_of_read readable
   refine MethodContract.Holds.intro (c := TypedImportInterface.copy)
     (input := (source, destination, value)) result () ?_
-    (Confined.write wrote (by simp [TypedImportInterface.copy, width])) readback
+    ((Confined.enterActivation _ memory).trans
+      (Confined.write wrote (by simp [TypedImportInterface.copy, width]))) readback
   cil_checked_steps [checkedValue, numericValue, instruction, formValue, checkedAt,
     sourceForm, destinationForm, sourceAddress, destinationAddress, loaded, wrote,
     referenceAt, ordinaryAccessAlignment, Except.mapError, Bind.bind, Except.bind,

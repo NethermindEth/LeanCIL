@@ -189,7 +189,7 @@ foreach (var scenario in new[] { "local", "argument", "return", "call", "field",
     var parameter = scenario == "argument" ? "System." + typeName : inputWidth == 64 ? "long" : "int";
     var fault = scenario switch
     {
-        "uninitialized" => $"⟨0, 0, .memory .uninitialized (.address ⟨0, 0⟩) {bits / 8}⟩",
+        "uninitialized" => $"⟨0, 0, .memory .uninitialized (.address ⟨1, 0⟩) {bits / 8}⟩",
         "wide-store" => "⟨0, 1, .invalidState⟩",
         _ => null
     };

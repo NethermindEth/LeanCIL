@@ -2,6 +2,7 @@ import CIL.Safety.Collections
 import CIL.Safety.ObjectAllocationLemmas
 import CIL.Safety.ImmutableMemory
 import CIL.Safety.ObjectsKept
+import CIL.Safety.InstructionMemoryLemmas
 
 /-!
 # What a collection update preserves
@@ -27,6 +28,7 @@ theorem setCollection_wellFormed {memory : Memory} (formed : memory.WellFormed)
   slots := formed.slots
   views := formed.views
   pools := formed.pools
+  frameLabels := formed.frameLabels
   collections other held present := by
     simp only [setCollection] at present
     split at present
@@ -56,11 +58,8 @@ theorem setCollection_objectsKept (memory : Memory) (id : AllocationId) (state :
 /-- The instance an allocation creates has an issued identity. -/
 theorem ObjectAllocationEffect.issued {memory result : Memory} {type : RuntimeType}
     {object : Reference} (effect : ObjectAllocationEffect memory type object result)
-    (formed : result.WellFormed) : object.allocation < result.nextIdentity := by
-  cases effect with
-  | fresh _ allocation =>
-    have lookup := allocation_lookup _ _ _ _ allocation
-    exact (formed.allocations _ _ lookup).1
+    (formed : result.WellFormed) : object.allocation < result.nextIdentity :=
+  formObject_issued effect.object_valid formed
 #print axioms ObjectAllocationEffect.issued
 
 /-- A collection update keeps which objects form. -/
