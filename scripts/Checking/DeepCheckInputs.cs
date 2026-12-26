@@ -80,10 +80,15 @@ internal sealed class DeepCheckInputs
         internal PEReader OpenPe() => new(new MemoryStream(bytes, writable: false));
     }
 
-    /// <summary>An extraction pin matched by digest; its display identity does not select the image.</summary>
+    /// <summary>
+    /// An extraction pin matched by digest; its display identity does not select the image.
+    /// <paramref name="ObjectScope"/> marks an image that resolves System.Object for the object-fields check.
+    /// <paramref name="TupleScope"/> marks an image on a selected tuple's forwarding chain.
+    /// <paramref name="KeyCheck"/> on the first pin selects the publisher-token check.
+    /// Lean decides the coverage of each check from the images.
+    /// </summary>
     internal sealed record Pin(string Identity, Image Image, bool Platform = false,
-        bool? ObjectCoverage = null, bool? TupleCoverage = null, bool? KeyCoverage = null,
-        bool Reference = false);
+        bool ObjectScope = false, bool TupleScope = false, bool KeyCheck = false, bool Reference = false);
 
     readonly Dictionary<Sha256Digest, Image> byDigest;
 
@@ -213,7 +218,9 @@ internal sealed class DeepCheckInputs
             pins.Add(new(identity, image, Reference: true));
         }
         if (matched.Count > 0 || malformed)
-            pins[0] = pins[0] with { KeyCoverage = !malformed && matched.Count == required.Count };
+        {
+            pins[0] = pins[0] with { KeyCheck = true };
+        }
     }
 
     /// <summary>Follow top-level TypeRefs from extraction pins through supplied forwarding images.
@@ -330,8 +337,6 @@ internal sealed class DeepCheckInputs
             }
 
         FollowForwarders(required, "Object");
-        var objectsComplete = required.All(available.Contains);
-        var tuplesComplete = tuples.All(available.Contains);
         foreach (var name in required.Union(tuples).Order(StringComparer.Ordinal))
         {
             if (available[name].SingleOrDefault() is { } image && !direct.Contains(image.Digest))
@@ -342,8 +347,8 @@ internal sealed class DeepCheckInputs
             var pin = pins[index];
             pins[index] = pin with
             {
-                ObjectCoverage = required.Contains(pin.Identity) ? objectsComplete : null,
-                TupleCoverage = tuples.Contains(pin.Identity) ? tuplesComplete : null
+                ObjectScope = required.Contains(pin.Identity),
+                TupleScope = tuples.Contains(pin.Identity)
             };
         }
 

@@ -131,7 +131,10 @@ Unknown properties, duplicate JSON properties, missing fields and invalid digest
 forms are rejected. Methods must be static, non-virtual, public or protected, non-P/Invoke and
 non-generic. Instance, constructor, function pointer and virtual call sites are rejected.
 Import signatures must use supported parameter and result types with matching assembly-scoped
-type identities. Profiles must name an exact built-in profile; custom profiles are not admitted.
+type identities. A parameter may be a primitive integer, a byref to one or to a struct the
+library defines (see [typed imports](TYPED-IMPORTS.md)), or a `Span<T>` or `ReadOnlySpan<T>` of a
+primitive integer `T`, which crosses the boundary as one `.bufferSpan` value; a result is `void`
+or a primitive integer. Profiles must name an exact built-in profile; custom profiles are not admitted.
 
 For an implementation DLL, the selected export is validated with its independently pinned
 direct dependencies and its explicitly declared initialization assumptions, unless its
@@ -252,8 +255,9 @@ rejected; run `leancil extract` again.
 ## Assumed contracts
 
 A method whose body leaves managed code, such as a zkVM accelerator that calls a `[DllImport]` or
-`[LibraryImport]` function, has no IL that an implementation proof could cover. Its publisher can
-[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-methods):
+`[LibraryImport]` function, has no IL that an implementation proof could cover, and a managed
+method's proof may not exist yet. Its publisher can
+[export its contract as an assumption](CONSUMERS.md#assumed-contracts-of-native-backed-or-managed-methods):
 the export and its certification records both carry `assumption`, the publisher's statement of why
 the contract is trusted, and the certification has no `theorem`, `statement` or `statementDigest`.
 The interface digest covers the export's `assumption`, so the caller's pinned digest fixes whether
@@ -262,11 +266,12 @@ each export is assumed: a certification whose `assumption` differs from its expo
 An assumed certification records no static identities, and its export has no initialization
 assumptions. On import it passes every metadata, signature, visibility, profile, implementation
 SHA-256, interface digest and closure check that a proved one passes. It requires the
-implementation DLL, and the selected method, or a method of its own module that its body calls
-transitively, must be a P/Invoke; a managed method cannot be assumed. Taking a method's address
-is not a call. This check establishes only that the body reaches native code, not that its
-behaviour comes from it: none of the body's IL is validated, so the contract rests on the
-publisher's assumption alone.
+implementation DLL. Either the selected method, or a method of its own module that its body calls
+transitively, is a P/Invoke; or the method is managed, and its body passes extraction admission
+under the profile with no imports or initialization assumptions, so only the proof is skipped.
+Taking a method's address is not a call. The P/Invoke check establishes only that the body
+reaches native code, not that its behaviour comes from it: none of that body's IL is validated, so
+its contract rests on the publisher's assumption alone.
 
 A proved export whose extraction imports an assumed contract, directly or through its own imports,
 lists each one in `assumedDependencies` (`assemblyIdentity`, `identity`, `assumption`), also under

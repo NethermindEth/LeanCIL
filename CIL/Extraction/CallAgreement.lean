@@ -227,6 +227,9 @@ private def staticInstruction (profile : FeatureProfile) (environment : CallLayo
   if let some word := platformField raw then
     guard (profile.littleEndian && site.isNone)
     return .ldc_i4 word
+  if emptyStringLoad raw then
+    guard site.isNone
+    return .ldstr ""
   let data ← site
   let field := data.descriptor.field
   guard (raw.operand == .field field.owner field.index field.type field.name true)

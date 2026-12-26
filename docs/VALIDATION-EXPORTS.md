@@ -417,8 +417,9 @@ These regressions cover joint replay:
 - A two-request consumer fixture rewrites a compiled extraction artifact during proof
   compilation, after warming both clean requests. For both authenticated-restored and freshly
   built preparation, the changed request reports extraction integrity, distinct before/after
-  hashes and build provenance, removes its stale certificate, and fails even when proof rejection
-  was expected. The unrelated request verifies.
+  hashes and unchanged Lake import hashes, removes its stale certificate, and fails even when proof
+  rejection was expected. The unrelated request verifies. The artifact snapshot check also compares
+  direct and transitive import changes and handles missing or malformed traces.
 - The component-reuse and support-union fixtures skip their framework-only warmup verification
   when `LEANCIL_CERTIFIED_LIBRARY` is supplied. Their batches authenticate that library and
   verify every request with success caching disabled.

@@ -3,7 +3,7 @@ using Mono.Cecil;
 
 partial class Program
 {
-    /// <summary>Generic structs and static methods of generic classes across their own SDK-built Lib and
+    /// <summary>Generic structs and members of generic classes across their own SDK-built Lib and
     /// App pair, run by the assemblies suite after the non-generic cases; returns the App and Lib it built.</summary>
     static (string App, string Lib) CheckGenericAssemblies()
     {
@@ -284,10 +284,12 @@ partial class Program
             app, Entry("Holding"), Reference(lib));
         RejectedExtract("reference type argument", "Unsupported type: System.String",
             app, Entry("ReferenceArgument"), Reference(lib));
-        RejectedExtract("instance method of a generic class", "Unsupported generic method signature or body",
+        RejectedExtract("construction of a generic class", "Unsupported construction of a generic class",
             app, Entry("LocalInstance"), Reference(lib));
-        RejectedExtract("instance entry of a generic class", "only static methods of a generic type can be an entry",
-            app, "GenericFixture.Instance`1::Get(ulong)", "--type-argument", "GenericFixture.Mine");
+        // An instance method of a closed generic class is an entry on a receiver its caller supplies.
+        Run([.. cli, "extract", app, "GenericFixture.Instance`1::Get(ulong)", fixture.Artifact("InstanceEntry"),
+            "--type-argument", "GenericFixture.Mine"]);
+        Console.WriteLine("PASS instance entry of a closed generic class");
         RejectedExtract("open generic class entry", "followed by 1 for GenericFixture.LocalAlgo`1", app, localRun);
         RejectedExtract("static field of a generic class", "Unsupported static field load", app, Entry("LocalStatic"));
         string Table(string method, string signature) => $"GenericFixture.Application::{method}(method {signature},";
