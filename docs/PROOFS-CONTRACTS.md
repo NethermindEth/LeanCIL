@@ -334,6 +334,9 @@ When a composed call returns a `CallResult` in snapshot mode:
   any natural number, such as a remainder `(high * 2^64 + low) % d`: the home then remembers the
   word `BitVec.ofNat (8 * w) n` (`read_numberBytes_bitVec_ofNat`), so a later load of the home,
   and a later call taking it as an argument, see that word.
+  To bound the caller's watermark, the walk uses the current memory's `WellFormed` proof and
+  the first visible byte slot in `WritableHomes`, even after reference slots. If no byte slot
+  is visible, it can still use a bound in scope or a chain of memory growth facts.
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot

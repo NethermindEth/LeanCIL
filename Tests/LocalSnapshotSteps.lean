@@ -13,6 +13,22 @@ namespace Tests.LocalSnapshotSteps
 
 open CIL.Safety
 
+-- Distinct memory variables are separate, but a local abbreviation still names the same memory.
+open Lean Meta in
+run_meta do
+  let memory := mkConst ``CIL.Safety.Memory
+  withLocalDeclD `caller memory fun caller => withLocalDeclD `called memory fun called => do
+    if (← cilStartsAt called caller) || !(← cilStartsAt caller caller) then
+      throwError "the walk selected the wrong call memory"
+    withLetDecl `alias memory caller fun alias => do
+      unless (← cilStartsAt caller alias) && (← exprMemEq caller alias) do
+        throwError "the walk rejected a let-bound memory alias"
+    let enter := mkConst ``CIL.Safety.Memory.enterActivation
+    let entered := mkApp enter caller
+    let nested := mkApp enter entered
+    unless peelActivations nested == (caller, 2) && !(← cilStartsAt entered nested) do
+      throwError "the walk confused two activation depths"
+
 /-- Store both inputs, read the vector, and return the stored int32. -/
 @[cil_code] def storeBoth : CIL.Method := {
   code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1, .ldloc 0, .pop, .ldloc 1, .ret]
@@ -1063,6 +1079,38 @@ theorem private_home_helper_call_in_snapshot_mode (memory : Memory) (home0 home1
   rfl
 
 #print axioms private_home_helper_call_in_snapshot_mode
+
+/-- Alternating stores and helper calls to the byte home after a reference slot. -/
+@[cil_code] def repeatedHomeCalls : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldloc 1, .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.reference, .word64], returnsValue := true
+  links := [(4, .direct 1), (9, .direct 1), (14, .direct 1), (19, .direct 1),
+    (24, .direct 1), (29, .direct 1)] }
+
+/-- Each call retains caller memory below the entry watermark, even without a growth chain
+    from the caller to the entered memory. The last helper's write determines the result. -/
+theorem repeated_home_calls_keep_caller (caller entered : Memory) (home : Reference)
+    (homes : WritableHomes entered caller.nextIdentity repeatedHomeCalls.localKinds
+      [.root none, .bytes .word64 home])
+    (formed : entered.WellFormed) (kept : MemoryBelow caller.nextIdentity caller entered)
+    (helper : writeHomeContract.Holds [repeatedHomeCalls, writeHomeHelper] 1)
+    (first updated : BitVec 64) :
+    WP (Execution (fun fuel => run [repeatedHomeCalls, writeHomeHelper] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 updated)]
+      ⟨0, [.root none, .bytes .word64 home], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 updated)] ∧
+        MemoryBelow caller.nextIdentity caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
+  exact ⟨rfl, kept⟩
+
+#print axioms repeated_home_calls_keep_caller
 
 /-- A method that stores a local, calls a helper writing an external output reference, and
     reloads the local. -/
