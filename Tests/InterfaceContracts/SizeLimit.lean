@@ -8,13 +8,15 @@ import ExtractedImports
 namespace InterfaceFixture.SizeLimit
 open CIL.Safety
 
-/-- `SizeLimit` returns a non-negative limit and changes no memory. -/
+/-- Only the caller and the getters it invokes issue identities. A skipped getter yields zero. -/
 def limit : MethodContract Reference CIL.W32 where
   args receiver := [.object (.address receiver)]
   results value := [.scalar (.i32 value)]
   pre receiver memory := Contracts.Live receiver memory
   footprint _ := []
-  post _ initial final value := final = initial ∧ 0 ≤ value.toInt
+  post _ initial final value :=
+    let afterFlag := initial.enterActivation.enterActivation
+    0 ≤ value.toInt ∧ ((final = afterFlag ∧ value = 0) ∨ final = afterFlag.enterActivation)
 
 /-- Whatever flag the first getter returns, the result is zero or a size the second allows. -/
 theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
@@ -28,23 +30,25 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
   apply WP.enter found (by cil_checked_side [formed]) (by rfl)
   apply WP.step found Extracted.method0_instruction0 (by cil_checked_step [formed])
   apply WP.call found Extracted.method0_instruction1
-    (by cil_checked_step [formed, Contracts.enabled]) (enabled receiver memory live)
-  rintro final values ⟨-, flag, rfl, rfl⟩
+    (by cil_checked_step [formed, Contracts.enabled])
+    (enabled receiver memory.enterActivation live)
+  rintro final values ⟨first, flag, rfl, rfl⟩
+  have preserved := (Confined.enterActivation [] memory).trans first
   by_cases zero : flag = 0
   · subst zero
     apply WP.step found Extracted.method0_instruction2 (by cil_checked_step [])
     apply WP.step found Extracted.method0_instruction3 (by cil_checked_step [])
     apply WP.returned found Extracted.method0_instruction4 (by cil_checked_step []) (by rfl)
-    exact ⟨Confined.refl _ _, 0, rfl, rfl, by decide⟩
-  · apply WP.step found Extracted.method0_instruction2 (by cil_checked_step [zero])
-    have taken : (flag != 0) = true := by simpa using zero
-    simp only [taken, ite_true]
+    exact ⟨preserved, 0, rfl, by decide, Or.inl ⟨rfl, rfl⟩⟩
+  · have truth : CIL.truth (.i32 flag) = some true := by simp [CIL.truth]; exact zero
+    apply WP.step found Extracted.method0_instruction2 (by cil_checked_step [truth])
     apply WP.step found Extracted.method0_instruction5 (by cil_checked_step [formed])
     apply WP.call found Extracted.method0_instruction6
-      (by cil_checked_step [formed, Contracts.maxSize]) (size receiver final live)
-    rintro final values ⟨-, value, rfl, rfl, bounded⟩
+      (by cil_checked_step [formed, Contracts.maxSize])
+      (size receiver memory.enterActivation.enterActivation live)
+    rintro final values ⟨second, value, rfl, rfl, bounded⟩
     apply WP.returned found Extracted.method0_instruction7 (by cil_checked_step []) (by rfl)
-    exact ⟨Confined.refl _ _, value, rfl, rfl, bounded⟩
+    exact ⟨preserved.trans second, value, rfl, bounded, Or.inr rfl⟩
 #print axioms correctness
 
 /-- A null receiver throws `NullReferenceException` at the first `callvirt`, before any
