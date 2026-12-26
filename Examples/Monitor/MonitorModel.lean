@@ -1,4 +1,4 @@
-import CIL.Safety.ExternalExecution
+import CIL.Safety.ExternalEffects
 import CIL.Safety.CheckedMemoryFacts
 
 /-!
@@ -173,7 +173,7 @@ def enterEffect (arguments : List Value) (memory : Memory) (world : World) : Eff
     | .error failure => .raised memory world failure none
     | .ok () =>
       match acquire world.thread (world.locks object.allocation) with
-      | none => .blocked
+      | none => .blocked memory world
       | some lock =>
         match checkedAt (.address flag) 1 (write memory flag [1] 1) with
         | .error failure => .raised memory world failure none
@@ -200,8 +200,7 @@ def handler (methods : Methods) : Handler World := fun method arguments memory w
 theorem enter_preserves (arguments : List Value) (memory : Memory) (world : World)
     (valid : world.Valid) :
     match enterEffect arguments memory world with
-    | .returned _ next _ | .raised _ next _ _ => next.Valid
-    | .blocked => True := by
+    | .returned _ next _ | .raised _ next _ _ | .blocked _ next => next.Valid := by
   cases parsed : enterArguments arguments with
   | none => simpa only [enterEffect, parsed] using valid
   | some pair =>
@@ -215,7 +214,7 @@ theorem enter_preserves (arguments : List Value) (memory : Memory) (world : Worl
       | ok ignored =>
         cases ignored
         cases acquired : acquire world.thread (world.locks object.allocation) with
-        | none => trivial
+        | none => exact valid
         | some lock =>
           cases written : checkedAt (.address flag) 1 (write memory flag [1] 1) with
           | error failure => exact valid
@@ -227,8 +226,7 @@ theorem enter_preserves (arguments : List Value) (memory : Memory) (world : Worl
 theorem exit_preserves (arguments : List Value) (memory : Memory) (world : World)
     (valid : world.Valid) :
     match exitEffect arguments memory world with
-    | .returned _ next _ | .raised _ next _ _ => next.Valid
-    | .blocked => True := by
+    | .returned _ next _ | .raised _ next _ _ | .blocked _ next => next.Valid := by
   cases parsed : exitArguments arguments with
   | none => simpa only [exitEffect, parsed] using valid
   | some object =>
@@ -252,7 +250,7 @@ theorem handler_preserves (methods : Methods) : (handler methods).Preserves Worl
     cases effect : enterEffect arguments memory world with
     | returned => simpa only [effect] using preserved
     | raised => simpa only [effect] using preserved
-    | blocked => trivial
+    | blocked => simpa only [effect] using preserved
   · simp only [enters, ite_false]
     by_cases exits : method = methods.exit
     · simp only [exits, ite_true]
@@ -260,7 +258,7 @@ theorem handler_preserves (methods : Methods) : (handler methods).Preserves Worl
       cases effect : exitEffect arguments memory world with
       | returned => simpa only [effect] using preserved
       | raised => simpa only [effect] using preserved
-      | blocked => trivial
+      | blocked => simpa only [effect] using preserved
     · simpa only [exits, ite_false] using valid
 
 #print axioms handler_preserves

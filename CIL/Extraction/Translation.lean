@@ -163,7 +163,9 @@ instance (closed : RawMethod) (method : Method) :
 theorem MethodShapeValid.of_closed {profile : FeatureProfile} {environment : LayoutEnvironment}
     {links : List (Nat × Link)} {reachable : List Bool} {closed : RawMethod}
     {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method)
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method)
     (validProfile : profile.Valid)
     (statics : methodShapeInstructions closed method = true) :
     MethodShapeValid closed method := by
@@ -181,11 +183,10 @@ def DeclaredValid (closed : RawMethod) (method : Method) : Prop :=
 instance (closed : RawMethod) (method : Method) : Decidable (DeclaredValid closed method) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- The method's environment is the program's layout tables, so every method of one extraction
-    shares it. -/
+/-- Every method shares the exact program layout environment, including its positional index. -/
 def MethodEnvironmentValid (rawLayouts : List RawLayout) (layouts : Array ComputedLayout)
     (method : Method) : Prop :=
-  method.environment.rawLayouts = rawLayouts ∧ method.environment.layouts = layouts
+  method.environment = { rawLayouts := rawLayouts, layouts := layouts }
 
 /-- Valid signature and environment metadata determine return narrowing independently of code. -/
 theorem returnNarrow_of_shape {rawLayouts : List RawLayout}
@@ -193,11 +194,12 @@ theorem returnNarrow_of_shape {rawLayouts : List RawLayout}
     (shape : MethodShapeValid closed method) (declared : DeclaredValid closed method)
     (environment : MethodEnvironmentValid rawLayouts layouts method) :
     method.returnNarrow = declaredNarrow rawLayouts closed.returnType := by
+  change method.environment = { rawLayouts := rawLayouts, layouts := layouts } at environment
   have returns := shape.2.1
   change method.declared = _ at declared
   by_cases void : closed.returnType = .void
   · simp [Method.returnNarrow, returns, void, declaredNarrow, typeStorage, typeStorageAt]
-  · simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment.1]
+  ·   simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment]
 
 #print axioms returnNarrow_of_shape
 
@@ -386,7 +388,8 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
   simp only [closedArgumentsWith, Option.bind_eq_some_iff, bind, pure, Option.some.injEq]
     at closedEq
   obtain ⟨parameters, mapped, _, _, _, _, rfl⟩ := closedEq
-  simp only [Method.argumentAccess, absent, declared, environment.1, DeclaredSignature.ofRaw]
+  change method.environment = { rawLayouts := rawLayouts, layouts := layouts } at environment
+  simp only [Method.argumentAccess, absent, declared, environment, DeclaredSignature.ofRaw]
   congr 1
   have entry := getElem?_of_mapM mapped
   by_cases receiver : closed.hasThis
@@ -416,11 +419,11 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
 
 #print axioms argumentAccess_of_evidence
 
--- Generated proofs use two `rfl` fields, which unfold the shared constants; deciding this instance
+-- Generated proofs use `rfl`, which unfolds the shared constants; deciding this instance
 -- compares the layout tables element by element, once per method.
 instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout) (method : Method) :
     Decidable (MethodEnvironmentValid rawLayouts layouts method) :=
-  inferInstanceAs (Decidable (_ ∧ _))
+  inferInstanceAs (Decidable (_ = _))
 
 /-- One emitted method against its evidence record: every per-method validator, in the
     order generated modules supply their proofs. `pins` are the assemblies the extraction pins,
@@ -434,13 +437,13 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
   MethodLayoutsValid rawLayouts layouts method item.layoutUses ∧
   FeatureFlowValid rawLayouts.toArray (evidenceConstants all) (linkIndex method) item.closed
     method.profile item.featureStates item.reachable method.code ∧
-  ManagedCallsValid (specializationTable all) imports (callModelled method)
+  ManagedCallsValid (specializationTable all) imports (callAdmitted method)
     (lowerConstrainedRaw item.dispatchTypes item.closed) item.reachable method ∧
   LayoutUsesComplete rawLayouts item.closed item.parameterInput item.reachable item.layoutUses ∧
   MethodShapeValid item.closed method ∧
   UnsafeCallsValid item.closed item.reachable method.code ∧
   Method.ofClosed? method.profile method.environment item.links item.reachable item.closed
-    item.parameterInput = .ok method ∧
+    item.parameterInput method.externalCalls = .ok method ∧
   OpaqueLocalsValid item.closed method ∧
   ObjectOperandsValid item.closed item.reachable method ∧
   ScalarFlowValid item.closed item.featureStates item.scalarStates method.code ∧
@@ -472,7 +475,7 @@ theorem MethodEvidenceValid.links_eq {rawLayouts layouts pins platform all impor
 theorem MethodEvidenceValid.decoded {rawLayouts layouts pins platform all imports item method}
     (valid : MethodEvidenceValid rawLayouts layouts pins platform all imports item method) :
     Method.ofClosed? method.profile method.environment item.links item.reachable item.closed
-      item.parameterInput = .ok method := by
+      item.parameterInput method.externalCalls = .ok method := by
   obtain ⟨-, -, -, -, -, -, -, -, decoded, -⟩ := valid
   exact decoded
 
@@ -502,7 +505,8 @@ theorem MethodEvidenceValid.code_eq {rawLayouts : List RawLayout}
     {imports : List ImportSlot} {item : MethodEvidence} {method : Method}
     (valid : MethodEvidenceValid rawLayouts layouts pins platform all imports item method) :
     method.code =
-      methodCode method.profile method.environment method.links item.reachable item.closed := by
+      methodCode method.profile method.environment method.links item.reachable item.closed
+        method.externalCalls := by
   have decoded := valid.decoded
   rw [valid.links_eq] at decoded
   exact (Method.ofClosed?_fields decoded).1
@@ -522,7 +526,8 @@ theorem MethodEvidenceValid.feature_checked
     (codeAt : method.code[pc]? = some emitted) :
     featureOpMatchesAt rawLayouts.toArray item.closed role instruction emitted
       (rawBefore (item.closed.code[·]?) pc) = true :=
-  valid.2.2.2.1.instruction_checked (valid.code_eq.trans (methodCode_eq ..)) rawAt roleAt stateAt
+  valid.2.2.2.1.instruction_checked (valid.code_eq.trans
+    (methodCode_eq _ _ _ _ _ method.externalCalls)) rawAt roleAt stateAt
     codeAt
 
 #print axioms MethodEvidenceValid.feature_checked
@@ -541,7 +546,8 @@ theorem MethodEvidenceValid.scalar_checked
     (codeAt : method.code[pc]? = some emitted) :
     scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted =
       true :=
-  valid.2.2.2.2.2.2.2.2.2.2.2.1.instruction_checked (valid.code_eq.trans (methodCode_eq ..)) rawAt
+  valid.2.2.2.2.2.2.2.2.2.2.2.1.instruction_checked (valid.code_eq.trans
+    (methodCode_eq _ _ _ _ _ method.externalCalls)) rawAt
     roleAt featureAt stackAt codeAt
 
 #print axioms MethodEvidenceValid.scalar_checked
@@ -559,7 +565,8 @@ theorem MethodEvidenceValid.indirect_checked
     (stackAt : item.scalarStates[pc]? = some (some stack))
     (codeAt : method.code[pc]? = some emitted) :
     indirectSiteWindow (item.closed.code[·]?) pc instruction emitted = true :=
-  valid.2.2.2.2.2.2.2.2.2.2.2.1.indirect_checked (valid.code_eq.trans (methodCode_eq ..)) rawAt
+  valid.2.2.2.2.2.2.2.2.2.2.2.1.indirect_checked (valid.code_eq.trans
+    (methodCode_eq _ _ _ _ _ method.externalCalls)) rawAt
     roleAt featureAt stackAt codeAt
 
 #print axioms MethodEvidenceValid.indirect_checked
@@ -583,7 +590,7 @@ theorem MethodEvidenceValid.siteClaimTotal {rawLayouts : List RawLayout}
     {pc : Nat} {raw : RawInstruction} (atRaw : item.closed.code[pc]? = some raw)
     (atLive : item.reachable[pc]? = some true) :
     SiteClaimTotal method.environment (method.linkAt pc) raw true
-      ((foldRoles item.closed.code)[pc]?.join) := by
+      ((foldRoles item.closed.code)[pc]?.join) method.externalCalls := by
   exact valid.modelsAgree.siteClaimTotal atRaw atLive
 
 #print axioms MethodEvidenceValid.siteClaimTotal

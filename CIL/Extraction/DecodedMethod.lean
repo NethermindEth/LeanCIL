@@ -23,33 +23,78 @@ namespace CIL.Extraction
 /-- The method a raw definition denotes at its type arguments, with the supplied link table. -/
 def _root_.CIL.Method.ofRaw? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (source : RawMethod)
-    (arguments : List TypeExpr) : Option Method := do
+    (arguments : List TypeExpr) (externalCalls : List MethodRef := []) : Option Method := do
   let closed ← instantiateMethod environment.rawLayouts source arguments
   let storage ← closedArguments environment.rawLayouts closed
-  (Method.ofClosed? profile environment links reachable closed storage).toOption
+  (Method.ofClosed? profile environment links reachable closed storage externalCalls).toOption
 
 /-- A validated specialization gives the closed definition and storage for raw decoding. -/
 theorem SpecializationValid.ofRaw?_eq_ofClosed? {environment : LayoutEnvironment}
     {source closed : RawMethod} {arguments : List TypeExpr} {storage : RawArguments}
     (valid : SpecializationValid environment.rawLayouts source arguments closed storage)
-    (profile : FeatureProfile) (links : List (Nat × Link)) (reachable : List Bool) :
-    Method.ofRaw? profile environment links reachable source arguments =
-      (Method.ofClosed? profile environment links reachable closed storage).toOption := by
+    (profile : FeatureProfile) (links : List (Nat × Link)) (reachable : List Bool)
+    (externalCalls : List MethodRef := []) :
+    Method.ofRaw? profile environment links reachable source arguments externalCalls =
+      (Method.ofClosed? profile environment links reachable closed storage
+        externalCalls).toOption := by
   simp only [Method.ofRaw?, valid.1, valid.2, bind, Option.bind]
 
 #print axioms SpecializationValid.ofRaw?_eq_ofClosed?
+
+/-- Raw decoding retains exactly the external declarations supplied by its caller. -/
+theorem _root_.CIL.Method.ofRaw?_externalCalls {profile : FeatureProfile}
+    {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
+    {source : RawMethod} {arguments : List TypeExpr} {externalCalls : List MethodRef}
+    {method : Method}
+    (decoded : Method.ofRaw? profile environment links reachable source arguments externalCalls =
+      some method) : method.externalCalls = externalCalls := by
+  unfold Method.ofRaw? at decoded
+  cases instantiated : instantiateMethod environment.rawLayouts source arguments with
+  | none => simp [instantiated] at decoded
+  | some closed =>
+    simp only [instantiated, bind, Option.bind] at decoded
+    cases stored : closedArguments environment.rawLayouts closed with
+    | none => simp [stored] at decoded
+    | some storage =>
+      simp only [stored] at decoded
+      cases result : Method.ofClosed? profile environment links reachable closed storage
+          externalCalls with
+      | error failure => simp [result, Except.toOption] at decoded
+      | ok body =>
+        simp only [result, Except.toOption, Option.some.injEq] at decoded
+        cases decoded
+        exact Method.ofClosed?_externalCalls result
+
+#print axioms Method.ofRaw?_externalCalls
 
 /-- The method pinned body bytes denote with link table `links`: `checkBody` checks the
     definition's metadata, and the code, init flag and exception clauses are the ones decoded
     from the bytes. -/
 def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (body : BodyEvidence)
-    (original : RawMethod) (arguments : List TypeExpr) : Option Method := do
+    (original : RawMethod) (arguments : List TypeExpr) (externalCalls : List MethodRef := []) :
+    Option Method := do
   let decoded ← (checkBody body original arguments).toOption
   Method.ofRaw? profile environment links reachable
     { original with
       code := decoded.code, initLocals := decoded.initLocals, handlers := decoded.handlers }
-    arguments
+    arguments externalCalls
+
+/-- Reading the original body bytes does not change the explicit call declarations. -/
+theorem _root_.CIL.Method.ofBody?_externalCalls {profile : FeatureProfile}
+    {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
+    {body : BodyEvidence} {original : RawMethod} {arguments : List TypeExpr}
+    {externalCalls : List MethodRef} {method : Method}
+    (decoded : Method.ofBody? profile environment links reachable body original arguments
+      externalCalls = some method) : method.externalCalls = externalCalls := by
+  unfold Method.ofBody? at decoded
+  cases checked : checkBody body original arguments with
+  | error failure => simp [checked, Except.toOption] at decoded
+  | ok originalBody =>
+    simp only [checked, Except.toOption, bind, Option.bind] at decoded
+    exact Method.ofRaw?_externalCalls decoded
+
+#print axioms Method.ofBody?_externalCalls
 
 /-- Find a unique matching type row in a carried slice. Forwarders are resolved against
 the referenced assembly's identity columns before the implementation is searched. -/
@@ -181,7 +226,7 @@ theorem MethodEvidenceValid.maskValid {rawLayouts layouts pins platform all impo
     item.MaskValid all method := by
   obtain ⟨specialized, -, -, features, -, -, -, -, -, -, -, -, -, body, environment, -⟩ := valid
   unfold MethodEvidence.MaskValid
-  rw [environment.1]
+  rw [environment]
   exact ⟨body.2.2.2.2.2.2.2, specialized.1, features⟩
 
 #print axioms MethodEvidenceValid.maskValid
@@ -193,7 +238,7 @@ def programBindingsValid (evidence : List MethodEvidence) (program : Program)
   decide (StaticValuesValid program ∧ StaticIdentitiesValid program (evidence.map (·.body))) &&
     (evidence.zip program).all fun (item, method) =>
       decide (item.MaskValid evidence method ∧
-        ManagedCallsValid methods imports (callModelled method)
+        ManagedCallsValid methods imports (callAdmitted method)
           (lowerConstrainedRaw item.dispatchTypes item.closed) item.reachable method ∧
         ConstrainedCallsValid item.dispatchTypes methods item.closed item.reachable method)
 
@@ -298,16 +343,17 @@ theorem _root_.CIL.Method.ofBody?_of_decodes {pins : List AssemblyPin} {platform
     {signature : String} {profile : FeatureProfile} {environment : LayoutEnvironment}
     {links : List (Nat × Link)} {reachable : List Bool}
     {calls : BodyImports}
-    (decodes : BodyDecodes pins platform pin body original arguments signature calls) :
-    Method.ofBody? profile environment links reachable body original arguments =
-      Method.ofRaw? profile environment links reachable original arguments := by
+    (decodes : BodyDecodes pins platform pin body original arguments signature calls)
+    (externalCalls : List MethodRef := []) :
+    Method.ofBody? profile environment links reachable body original arguments externalCalls =
+      Method.ofRaw? profile environment links reachable original arguments externalCalls := by
   obtain ⟨decoded, checks, sameCode, sameInit, sameHandlers⟩ := BodyDecodes.code decodes
   unfold Method.ofBody?
   rw [checks]
   show Method.ofRaw? profile environment links reachable
     { original with
       code := decoded.code, initLocals := decoded.initLocals, handlers := decoded.handlers }
-    arguments = _
+    arguments externalCalls = _
   rw [sameCode, sameInit, sameHandlers]
 
 #print axioms Method.ofBody?_of_decodes
@@ -316,14 +362,15 @@ theorem _root_.CIL.Method.ofBody?_of_decodes {pins : List AssemblyPin} {platform
 theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all imports item method}
     (valid : MethodEvidenceValid rawLayouts layouts pins platform all imports item method) :
     Method.ofBody? method.profile method.environment item.links item.reachable item.body
-      item.original item.arguments = some method := by
+      item.original item.arguments method.externalCalls = some method := by
   have decoded := valid.decoded
   obtain ⟨specialized, -, -, -, -, -, -, -, -, -, -, -, -, body, environment, -⟩ := valid
   have storage : SpecializationValid method.environment.rawLayouts item.original item.arguments
       item.closed item.parameterInput := by
-    rw [environment.1]
+    rw [environment]
     exact specialized
-  rw [Method.ofBody?_of_decodes body, storage.ofRaw?_eq_ofClosed?, decoded]
+  rw [Method.ofBody?_of_decodes body method.externalCalls,
+    storage.ofRaw?_eq_ofClosed? (externalCalls := method.externalCalls), decoded]
   rfl
 
 #print axioms MethodEvidenceValid.ofBody?
@@ -332,8 +379,10 @@ theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all import
 theorem _root_.CIL.Method.ofClosed?_code {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method) :
-    method.code = methodCode profile environment links reachable closed :=
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) :
+    method.code = methodCode profile environment links reachable closed externalCalls :=
   (Method.ofClosed?_fields decoded).1
 
 #print axioms Method.ofClosed?_code

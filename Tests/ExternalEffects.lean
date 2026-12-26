@@ -1,4 +1,5 @@
 import CIL.Safety.ExternalExecution
+import CIL.Extraction.CallAdmission
 
 /-! Checks that a pending external effect never becomes a successful CIL return. -/
 
@@ -13,19 +14,49 @@ private def acquire : MethodRef :=
 /-- The call and return stay in the compiled instruction stream. -/
 private def body : CIL.Method :=
   { code := [.call acquire {}, .ret], returnsValue := false, locals := [],
-    environment := { externalCalls := [acquire] } }
+    externalCalls := [acquire] }
 
 /-- A caller stopped at its unexecuted external call. -/
 private def waiting : State Unit :=
   { memory := Memory.empty, world := (),
     thread := .running [⟨0, 0, [], ⟨0, [], [], 0, []⟩, []⟩] }
 
+/-- The original static operand, independently of any external interpretation. -/
+private def callSite : RawInstruction :=
+  ⟨0, 40, .call {
+    method := acquire, name := "Acquire",
+    target := .external "ExternalExample::System.Void Lock::Acquire()",
+    typeArguments := [], ownerArgumentCount := 0, parameterCount := 0,
+    returnsValue := false, declared := acquire.signature 0 }⟩
+
+/-- An explicit declaration is an external admission, never a builtin runtime model. -/
+theorem declared_not_modelled :
+    siteClaim {} none callSite runtimeModels.claims [acquire] = .external ∧
+      callModelled body (.call, acquire) = false ∧
+      callAdmitted body (.call, acquire) = true := by
+  exact ⟨rfl, rfl, rfl⟩
+#print axioms declared_not_modelled
+
+/-- Without a declaration, the same exact operand remains refused. -/
+theorem undeclared_refused : siteClaim {} none callSite = .refused := by
+  rfl
+#print axioms undeclared_refused
+
 /-- A blocked call retains the exact instruction and continuation, at every positive bound. -/
 theorem pending (fuel : Nat) :
-    run [body] (fun _ _ _ _ => .blocked) (fuel + 1) waiting = .blocked waiting := by
+    run [body] (fun _ _ memory world => .blocked memory world) (fuel + 1) waiting =
+      .blocked waiting := by
   rfl
 
 #print axioms pending
+
+/-- A wait-like effect can change external state while retaining the exact pending caller. -/
+theorem pending_changes_world (fuel : Nat) :
+    run [body] (fun _ _ memory _ => .blocked memory 1) (fuel + 1)
+      ⟨Memory.empty, 0, waiting.thread⟩ =
+      .blocked ⟨Memory.empty, 1, waiting.thread⟩ := by
+  rfl
+#print axioms pending_changes_world
 
 /-- The ordinary checked interpreter does not execute an assumed external call as a no-op. -/
 theorem ordinary_refuses :

@@ -197,6 +197,9 @@ theorem addition_rejects_extra_home :
       { addMethod with parameterHomes := [(0, .word64)] } := by
   intro valid
   have body := valid.ofBody?
+  change Method.ofBody? addMethod.profile addMethod.environment addEvidence.links
+    addEvidence.reachable addEvidence.body addEvidence.original addEvidence.arguments =
+      some { addMethod with parameterHomes := [(0, .word64)] } at body
   have original : Method.ofBody? addMethod.profile addMethod.environment addEvidence.links
       addEvidence.reachable addEvidence.body addEvidence.original addEvidence.arguments =
       some addMethod := by decide +kernel

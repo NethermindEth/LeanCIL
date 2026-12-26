@@ -193,20 +193,23 @@ internal static class LeanEmitter
         Math.Max(BaseHeartbeats, HeartbeatsPerInstruction * instructions + HeartbeatsPerCall * calls);
 
     /// <summary>The closed decoder and its specialization determine the method and every code position.</summary>
-    static void EmitDecodedMethod(StringBuilder lean, int n, string fields, StringBuilder? decoderInputs)
+    static void EmitDecodedMethod(StringBuilder lean, int n, string fields, StringBuilder? decoderInputs,
+        bool hasExternalCalls)
     {
         var method = $"method{n}";
         var decoderArgs = $"profile {FrameMetadata.EnvironmentLean} method{n}Links {method}Reachable";
-        var closedDecoder = $"Method.ofClosed? {decoderArgs} {method}Closed {method}RawArguments";
+        var declarations = hasExternalCalls ? " externalCalls" : "";
+        var closedDecoder = $"Method.ofClosed? {decoderArgs} {method}Closed {method}RawArguments{declarations}";
         decoderInputs?.AppendLine($"cil_decoded_method {method} := {closedDecoder}");
-        var rawDecoder = $"Method.ofRaw? {decoderArgs} {method}Original {method}TypeArgumentsRaw";
+        var rawDecoder = $"Method.ofRaw? {decoderArgs} {method}Original {method}TypeArgumentsRaw{declarations}";
         const string equality = "Extraction.SpecializationValid.ofRaw?_eq_ofClosed?";
         var environment = $"(environment := {FrameMetadata.EnvironmentLean})";
-        var evidence = $"{method}_specialization_validated profile method{n}Links {method}Reachable";
+        var evidence = $"{method}_specialization_validated profile method{n}Links {method}Reachable{declarations}";
         var closedProof = $"(congrArg Except.toOption {method}_decoder_eq)";
         var proof = $"Eq.trans ({equality} {environment} {evidence}) {closedProof}";
-        var inputs = $"{decoderArgs} {method}Closed {method}RawArguments {method}";
-        var code = $"Extraction.methodCode {decoderArgs} {method}Closed";
+        var calls = hasExternalCalls ? "externalCalls" : "[]";
+        var inputs = $"{decoderArgs} {method}Closed {method}RawArguments {method} {calls}";
+        var code = $"Extraction.methodCode {decoderArgs} {method}Closed{declarations}";
         var codeProof = $"@Method.ofClosed?_code {inputs} {method}_decoder_eq";
         lean.AppendLine($"""
             cil_decoded_method {method} {fields}:= {closedDecoder}
@@ -266,9 +269,7 @@ internal static class LeanEmitter
         // One shared constant, so each method and its evidence name the tables instead of repeating them.
         const string tables = "{ rawLayouts := rawLayouts, layouts := computedLayouts }";
         var external = ExternalEffects.Active?.Reached ?? [];
-        var externalCalls = external.Count == 0 ? "" : ", externalCalls := externalCalls";
-        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := " +
-            tables[..^2] + externalCalls + " }";
+        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := " + tables;
         lean.AppendLine($"@[cil_code] {environment}");
         inputs?.AppendLine(environment);
         // The shape facts are written here once every method has been translated, so admission reports its own
@@ -421,7 +422,7 @@ internal static class LeanEmitter
                 FeatureEvidence.Emit(lean, m, n, featureCertificate);
                 continue;
             }
-            EmitDecodedMethod(lean, n, namedOperands, inputs);
+            EmitDecodedMethod(lean, n, namedOperands, inputs, external.Count != 0);
 
             const string layoutTables = "Extraction.MethodLayoutsValid rawLayouts computedLayouts";
             var layoutCheck = $"{layoutTables} method{n} method{n}LayoutUses";
@@ -435,9 +436,7 @@ internal static class LeanEmitter
             // in time linear in the body, so a stepping proof reads a link without evaluating the table lookup.
             lean.AppendLine($"cil_instruction_equations method{n}");
             // A modelled call's step reads its model from the fact the command states for its pc.
-            if (reachable.Any(site => callSites.IsModel(site) &&
-                (site.Operand is not MethodReference reference ||
-                    ExternalEffects.Active?.Admits(reference) != true)))
+            if (reachable.Any(callSites.IsModel))
                 lean.AppendLine($"cil_runtime_models method{n}");
             lean.AppendLine($"cil_resolution_facts method{n}");
         }
@@ -504,7 +503,8 @@ internal static class LeanEmitter
                 $"Extraction.UnsafeCallsValid method{n}Closed method{n}Reachable method{n}.code := " +
                 $"Extraction.UnsafeCallsValid.of_closed method{n}_decoder_eq method{n}_features_validated");
             lean.AppendLine($"theorem method{n}_calls_validated : Extraction.ManagedCallsValid " +
-                $"specializedMethods imports (Extraction.callModelled method{n}) " +
+                $"specializedMethods imports (Extraction." +
+                $"{(external.Count == 0 ? "callModelled" : "callAdmitted")} method{n}) " +
                 $"(Extraction.lowerConstrainedRaw method{n}DispatchTypes " +
                 $"method{n}Closed) method{n}Reachable method{n} := {Decide}");
         }
@@ -543,7 +543,7 @@ internal static class LeanEmitter
                     : $"Extraction.OpaqueLocalsValid.of_closed_none method{n}_decoder_eq ({Decide})";
             lean.AppendLine($"theorem method{n}_opaque_validated : Extraction.OpaqueLocalsValid method{n}Closed method{n} := {opaqueProof}");
             lean.AppendLine($"theorem method{n}_environment_validated : " +
-                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := ⟨by rfl, by rfl⟩");
+                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := by rfl");
             lean.AppendLine($"theorem method{n}_declared_validated : " +
                 $"Extraction.DeclaredValid method{n}Closed method{n} := rfl");
             lean.AppendLine($"theorem method{n}_evidence_validated : Extraction.MethodEvidenceValid rawLayouts " +

@@ -49,8 +49,9 @@ def firstLiveHole : Nat → List Bool → List Instruction → Option MethodDeco
     requires supported local kinds, valid argument homes and accesses, and valid prefixes. -/
 def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (closed : RawMethod)
-    (storage : RawArguments) : Except MethodDecodeError Method :=
-  let code := methodCode profile environment links reachable closed
+    (storage : RawArguments) (externalCalls : List MethodRef := []) :
+    Except MethodDecodeError Method :=
+  let code := methodCode profile environment links reachable closed externalCalls
   if let some failure := firstLiveHole 0 reachable code then .error failure else
   match storage.locals.mapM (storageKind environment.layouts),
       expectedHomes environment.layouts storage reachable with
@@ -63,7 +64,7 @@ def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : Layout
       locals := localKinds.map (LocalKind.initialValue closed.initLocals),
       opaqueVectorLocals := rawOpaqueLocals closed reachable,
       parameterHomes := parameterHomes, declared := DeclaredSignature.ofRaw closed,
-      environment := environment, links := links,
+      environment := environment, externalCalls := externalCalls, links := links,
       staticSites := closed.staticDescriptors,
       returnsValue := closed.returnType != .void, handlers := closed.handlers }
   | _, _ => .error .invalidFrame
@@ -72,25 +73,47 @@ def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : Layout
 theorem _root_.CIL.Method.ofClosed?_fields {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method) :
-    method.code = methodCode profile environment links reachable closed ∧
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) :
+    method.code = methodCode profile environment links reachable closed externalCalls ∧
       method.staticSites = closed.staticDescriptors := by
   unfold Method.ofClosed? at decoded
-  cases failure : firstLiveHole 0 reachable (methodCode profile environment links reachable closed)
+  cases failure : firstLiveHole 0 reachable
+      (methodCode profile environment links reachable closed externalCalls)
     <;> simp only [failure] at decoded
   repeat' split at decoded
   all_goals first | contradiction | (cases decoded; exact ⟨rfl, rfl⟩)
 
 #print axioms Method.ofClosed?_fields
 
+/-- Closed decoding retains exactly the separately supplied external declarations. -/
+theorem _root_.CIL.Method.ofClosed?_externalCalls {profile : FeatureProfile}
+    {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
+    {closed : RawMethod} {storage : RawArguments} {method : Method}
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) : method.externalCalls = externalCalls := by
+  unfold Method.ofClosed? at decoded
+  cases failure : firstLiveHole 0 reachable
+      (methodCode profile environment links reachable closed externalCalls)
+    <;> simp only [failure] at decoded
+  repeat' split at decoded
+  all_goals first | contradiction | (cases decoded; rfl)
+
+#print axioms Method.ofClosed?_externalCalls
+
 /-- Closed decoding keeps the exception clauses of the raw method. -/
 theorem _root_.CIL.Method.ofClosed?_handlers {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method) :
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) :
     method.handlers = closed.handlers := by
   unfold Method.ofClosed? at decoded
-  cases failure : firstLiveHole 0 reachable (methodCode profile environment links reachable closed)
+  cases failure : firstLiveHole 0 reachable
+      (methodCode profile environment links reachable closed externalCalls)
     <;> simp only [failure] at decoded
   repeat' split at decoded
   all_goals first | contradiction | (cases decoded; rfl)
@@ -124,13 +147,15 @@ private theorem firstLiveHole_ne_none {start pc opcode : Nat} {reachable : List 
 /-- Successful closed decoding rules out every reachable hole at its instruction index. -/
 theorem _root_.CIL.Method.ofClosed?_no_live_hole {profile environment links reachable}
     {closed storage} {method : Method} {pc opcode : Nat}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method)
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method)
     (active : reachable[pc]? = some true) :
     method.code[pc]? ≠ some (.unadmitted opcode) := by
   intro hole
   rw [(Method.ofClosed?_fields decoded).1] at hole
   cases found : firstLiveHole 0 reachable
-      (methodCode profile environment links reachable closed) with
+      (methodCode profile environment links reachable closed externalCalls) with
   | none => exact firstLiveHole_ne_none active hole found
   | some failure => simp [Method.ofClosed?, found] at decoded
 
@@ -138,15 +163,18 @@ theorem _root_.CIL.Method.ofClosed?_no_live_hole {profile environment links reac
 
 /-- A feature-checked mask and successful decoding discharge every runtime call comparison. -/
 theorem RuntimeModelsAgree.of_closed {closed storage reachable layouts constants linkAt certificate}
-    {method : Method}
+    {method : Method} {externalCalls : List MethodRef}
     (decoded : Method.ofClosed? method.profile method.environment method.links reachable closed
-      storage = .ok method) (features : FeatureFlowValid layouts constants linkAt closed
+      storage externalCalls = .ok method)
+    (features : FeatureFlowValid layouts constants linkAt closed
       method.profile certificate reachable method.code) :
     RuntimeModelsAgree closed reachable method := by
   have maskSize : closed.code.length = reachable.length := by
     rw [features.2.2.1, List.length_map, features.1]
   have codeSize := features.2.1.symm
+  have declarations := Method.ofClosed?_externalCalls decoded
   refine ⟨maskSize, codeSize, ?_⟩
+  rw [declarations]
   apply all3_of_getElem? (by simpa using maskSize) (by simpa using codeSize)
   rintro pc ⟨raw, index⟩ live emitted zipped active found
   simp only [List.getElem?_zipIdx] at zipped
@@ -179,13 +207,15 @@ theorem ParameterHomesValid.of_closed {profile : FeatureProfile}
     {environment : LayoutEnvironment} {layouts : Array ComputedLayout}
     {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method)
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method)
     (sameLayouts : environment.layouts = layouts := by rfl) :
     ParameterHomesValid layouts storage reachable method := by
   subst sameLayouts
   unfold Method.ofClosed? at decoded
   cases failure : firstLiveHole 0 reachable
-      (methodCode profile environment links reachable closed)
+      (methodCode profile environment links reachable closed externalCalls)
     <;> simp only [failure] at decoded
   case some => cases decoded
   case none =>
@@ -210,11 +240,13 @@ theorem ParameterHomesValid.of_closed {profile : FeatureProfile}
 private theorem _root_.CIL.Method.ofClosed?_opaqueLocals {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method) :
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) :
     method.opaqueVectorLocals = rawOpaqueLocals closed reachable := by
   unfold Method.ofClosed? at decoded
   cases failure : firstLiveHole 0 reachable
-      (methodCode profile environment links reachable closed)
+      (methodCode profile environment links reachable closed externalCalls)
     <;> simp only [failure] at decoded
   repeat' split at decoded
   all_goals first | contradiction | (cases decoded; rfl)
@@ -226,7 +258,9 @@ private theorem _root_.CIL.Method.ofClosed?_opaqueLocals {profile : FeatureProfi
 theorem OpaqueLocalsValid.of_closed_none {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method)
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method)
     (noEligible : hasEligibleOpaqueLocal closed = false) :
     OpaqueLocalsValid closed method := by
   have slotsEmpty : method.opaqueVectorLocals = [] :=
@@ -245,9 +279,9 @@ theorem OpaqueLocalsValid.of_closed_none {profile : FeatureProfile}
 
 /-- Closed decoding never replaces a live call-family opcode with `pop`. -/
 theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants linkAt certificate}
-    {method : Method}
+    {method : Method} {externalCalls : List MethodRef}
     (decoded : Method.ofClosed? method.profile method.environment method.links reachable closed
-      storage = .ok method)
+      storage externalCalls = .ok method)
     (features : FeatureFlowValid layouts constants linkAt closed method.profile certificate
       reachable method.code) :
     UnsafeCallsValid closed reachable method.code := by
@@ -257,7 +291,8 @@ theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants l
   refine ⟨maskSize, codeSize, ?_⟩
   apply all3_of_getElem? maskSize codeSize
   intro pc raw live emitted found _ atCode
-  rw [(Method.ofClosed?_fields decoded).1, methodCode_eq,
+  rw [(Method.ofClosed?_fields decoded).1,
+    methodCode_eq method.profile method.environment method.links reachable closed externalCalls,
     Instruction.ofRawCode_getElem? closed.code pc _, Instruction.ofRawAt, found] at atCode
   cases atCode
   cases live
@@ -266,7 +301,7 @@ theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants l
       method.environment.callLayouts closed.owner (firstEntryIndex closed.staticFields)
       (Std.TreeSet.ofList (method.links.map Prod.fst) compare)
       (foldRoles closed.code).toArray reachable.toArray pc
-      (rawBefore (closed.code[·]?) pc) raw
+      (rawBefore (closed.code[·]?) pc) raw externalCalls
 
 #print axioms UnsafeCallsValid.of_closed
 
@@ -274,14 +309,16 @@ theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants l
 theorem _root_.CIL.Method.ofClosed?_shape {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    (decoded : Method.ofClosed? profile environment links reachable closed storage = .ok method) :
+    {externalCalls : List MethodRef}
+    (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
+      .ok method) :
     method.profile = profile ∧
     method.returnsValue = (closed.returnType != .void) ∧
     method.locals = method.localKinds.map (LocalKind.initialValue closed.initLocals) ∧
     rawPrefixesValid closed.returnType closed.code = true := by
   unfold Method.ofClosed? at decoded
   cases failure : firstLiveHole 0 reachable
-      (methodCode profile environment links reachable closed)
+      (methodCode profile environment links reachable closed externalCalls)
     <;> simp only [failure] at decoded
   repeat' split at decoded
   all_goals first

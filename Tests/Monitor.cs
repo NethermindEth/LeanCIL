@@ -72,7 +72,7 @@ using var verification = new Program();
 string Proof(string output, string control, bool lockSafety = true)
 {
     var proof = Path.Combine(output, "Proof.lean");
-    File.WriteAllText(proof, "import Extracted\n" +
+    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.ExternalExecution\n" +
         File.ReadAllText(Path.Combine(fixture, "MonitorModel.lean")) + "\n" +
         (lockSafety ? File.ReadAllText(Path.Combine(fixture, "LockSafety.lean")) + "\n" : "") +
         File.ReadAllText(Path.Combine(fixture, "GateMemory.lean")) + "\n" +
@@ -109,3 +109,64 @@ verification.Verify(mutantAssembly, "Monitor", "VeilKindExample.RundownClient::T
     Proof(mutantOutput, "MissingRelease", lockSafety: false), mutantOutput,
     theorem: "RundownProof.correctness", existingArtifacts: true);
 Console.WriteLine("PASS removing Exit still extracts, but provably violates the original release expectation");
+
+var surface = new List<(string Selector, string[] Parameters, string ReturnType, string Assembly, string Signature)>();
+using (var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(assembly))))
+{
+    foreach (var method in module.Types.Single(type => type.FullName == "MonitorExample.MonitorCalls")
+        .Methods.Where(method => method.IsPublic && method.IsStatic))
+    {
+        var call = (MethodReference)method.Body.Instructions.Single(instruction =>
+            instruction.OpCode == OpCodes.Call && instruction.Operand is MethodReference member &&
+            member.DeclaringType.FullName == "System.Threading.Monitor").Operand;
+        var parameters = method.Parameters.Select(parameter => parameter.ParameterType.FullName).ToArray();
+        surface.Add(($"MonitorExample.MonitorCalls::{method.Name}({string.Join(',', parameters)})",
+            parameters, method.ReturnType.FullName,
+            ((AssemblyNameReference)call.DeclaringType.Scope).FullName, call.FullName));
+    }
+}
+var runtimeMethods = typeof(System.Threading.Monitor).GetMethods(
+    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static |
+    System.Reflection.BindingFlags.DeclaredOnly).Where(method =>
+        method.GetParameters().All(parameter => parameter.ParameterType != typeof(TimeSpan)))
+    .Select(method => $"{method.ReturnType.FullName} {method.DeclaringType!.FullName}::{method.Name}" +
+        $"({string.Join(',', method.GetParameters().Select(parameter => parameter.ParameterType.FullName))})")
+    .ToHashSet(StringComparer.Ordinal);
+if (!runtimeMethods.SetEquals(surface.Select(method => method.Signature)))
+    throw new InvalidOperationException("The primitive Monitor fixture does not cover the public runtime surface.");
+var surfaceDescriptor = At("artifacts/Monitor/surface-effects.json");
+File.WriteAllText(surfaceDescriptor, JsonSerializer.Serialize(new {
+    schema = 1, opaqueTypes = new[] { "System.Object" },
+    calls = surface.Select(method => new { assembly = method.Assembly, signature = method.Signature })
+}));
+foreach (var method in surface)
+{
+    var output = At("artifacts/Monitor/Surface/" + method.Selector.Split("::")[1].Split('(')[0]);
+    Run(["dotnet", ExtractorPath, "extract", assembly, method.Selector, output,
+        "--external-effects", surfaceDescriptor]);
+    Run(["dotnet", ExtractorPath, "check", output]);
+    var arguments = string.Join(",\n        ", method.Parameters.Select(type => type switch {
+        "System.Object" => ".object (.address ⟨0, 0⟩)",
+        "System.Int32" => ".scalar (.i32 17)",
+        "System.Boolean" => ".scalar (.i32 1)",
+        "System.Boolean&" => ".reference (.address ⟨1, 0⟩)",
+        _ => throw new InvalidOperationException("Unsupported probe parameter: " + type)
+    }));
+    var results = method.ReturnType switch {
+        "System.Void" => "",
+        "System.Boolean" => ".scalar (.i32 1)",
+        "System.Int64" => ".scalar (.i64 1)",
+        _ => throw new InvalidOperationException("Unsupported probe return: " + method.ReturnType)
+    };
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.ExternalExecution\n" +
+        File.ReadAllText(Path.Combine(fixture, "SurfaceProbe.lean")) +
+        "\nnamespace SurfaceProof\n" +
+        "/-- The compiled call preserves checked argument and return marshalling. -/\n" +
+        $"theorem correctness : observation exercise =\n" +
+        $"    some (⟨1, [\n        {arguments}]⟩, [{results}]) := by rfl\n" +
+        "#print axioms correctness\nend SurfaceProof\n");
+    verification.Verify(assembly, "Monitor", method.Selector, proof, output,
+        theorem: "SurfaceProof.correctness", existingArtifacts: true);
+}
+Console.WriteLine($"PASS all {surface.Count} public primitive Monitor signatures extract and compose externally");

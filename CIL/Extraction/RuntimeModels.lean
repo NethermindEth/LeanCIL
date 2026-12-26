@@ -112,30 +112,9 @@ theorem runtimeModels_exactHardware (environment : LayoutEnvironment) (method : 
 
 #print axioms runtimeModels_exactHardware
 
-/-- The mechanism responsible for a method-token call site. -/
-inductive SiteClaim where
-  | link
-  | model
-  | refused
-  deriving DecidableEq, Repr
-
-/-- A link claims its pc first, followed by a model family or resolving overload. -/
-def siteClaim (environment : LayoutEnvironment) (link : Option Link) (raw : RawInstruction)
-    (claims : LayoutEnvironment → CallOpcode → MethodRef → Bool := runtimeModels.claims) :
-    SiteClaim :=
-  if !methodTokenCall raw.opcode then .refused else
-  match raw.operand with
-  | .call site =>
-    if link.isSome then .link
-    else if (callOpcode? raw.opcode).any (fun op => claims environment op site.method) ||
-        raw.opcode == 40 && environment.externalCalls.contains site.method then .model
-    else .refused
-  | _ => .refused
-
-/-- Runtime models and explicitly assumed static effects require no managed link. -/
+/-- A builtin runtime model supplies the call without a managed link. -/
 def callModelled (body : Method) (site : CallOpcode × MethodRef) : Bool :=
-  (runtimeModel body.environment site.1 site.2).isSome ||
-    site.1 == .call && body.environment.externalCalls.contains site.2
+  (runtimeModel body.environment site.1 site.2).isSome
 
 open Lean Meta Elab Tactic in
 /-- Each literal table entry occurs at its recorded index in the registered list. -/

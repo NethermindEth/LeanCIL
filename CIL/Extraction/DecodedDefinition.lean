@@ -257,9 +257,9 @@ instance : ToExpr LayoutEnvironment where
     let layoutType := mkConst ``Extraction.RawLayout
     let rawLayouts := toExpr environment.rawLayouts
     let indexed := mkApp2 (mkConst ``List.toArray [.zero]) layoutType rawLayouts
-    mkApp5 (mkConst ``LayoutEnvironment.mk) rawLayouts (toExpr environment.layouts) indexed
+    mkApp4 (mkConst ``LayoutEnvironment.mk) rawLayouts (toExpr environment.layouts) indexed
       (mkApp2 (mkConst ``Eq.refl [.succ .zero]) (mkApp (mkConst ``Array [.zero]) layoutType)
-        indexed) (toExpr environment.externalCalls)
+        indexed)
   toTypeExpr := mkConst ``LayoutEnvironment
 
 deriving instance ToExpr for Extraction.BodyEvidence
@@ -393,7 +393,7 @@ private initialize layoutIdentityCache : EnvExtension (NameMap (Std.HashMap Expr
 /-- Decoded aggregate names share the raw layout's spelling during model and operand checks. -/
 private def decodedLayoutIdentities (decoder : Expr) (method : Method) :
     MetaM (Std.HashMap Expr Expr) := do
-  let_expr CIL.Method.ofClosed? _ environment _ _ _ _ := decoder | return {}
+  let_expr CIL.Method.ofClosed? _ environment _ _ _ _ _ := decoder | return {}
   let .const name _ := environment | return {}
   if method.environment.rawLayouts.isEmpty then return {}
   if let some identities := (layoutIdentityCache.getState (← getEnv)).find? name then
@@ -418,6 +418,7 @@ def methodTerm (passed : Array Expr) (method : Method) : MetaM Expr := do
     (`staticSites, toExpr method.staticSites),
     (`opaqueVectorLocals, toExpr method.opaqueVectorLocals),
     (`parameterHomes, toExpr method.parameterHomes), (`declared, toExpr method.declared),
+    (`externalCalls, toExpr method.externalCalls),
     (`links, toExpr method.links), (`returnsValue, toExpr method.returnsValue),
     (`handlers, toExpr method.handlers)]
   let mut fields := #[]
@@ -477,7 +478,7 @@ def proveByReduction (name : Name) (doc : String) (statement : Expr) : MetaM Uni
 /-- The decoder's constant arguments and its declared signature with the raw parameter types. -/
 private def decoderFields (decoder : Expr) : MetaM (Array Expr) := do
   let inputs := decoder.getAppArgs.filter (·.isConst)
-  let_expr Method.ofClosed? _ _ _ _ closed _ := decoder | return inputs
+  let_expr Method.ofClosed? _ _ _ _ closed _ _ := decoder | return inputs
   let signature ← kernelWhnf (mkApp (mkConst ``DeclaredSignature.ofRaw) closed)
   let fields ← signature.getAppArgs.mapM kernelWhnf
   return inputs.push (mkAppN signature.getAppFn fields)

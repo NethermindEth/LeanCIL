@@ -12,6 +12,7 @@ internal sealed class ResolvedCallSites
     readonly Dictionary<Instruction, VirtualDispatch.Entry[]> virtualSlots = [];
     readonly Dictionary<MethodDefinition, string> instanceLinks = [];
     readonly HashSet<Instruction> modelCalls = [];
+    readonly HashSet<Instruction> externalCalls = [];
 
     internal void Add(Instruction site, MethodDefinition target)
     {
@@ -24,6 +25,11 @@ internal sealed class ResolvedCallSites
     internal void AddModel(Instruction site) => modelCalls.Add(site);
 
     internal bool IsModel(Instruction site) => modelCalls.Contains(site);
+
+    /// <summary>A declared external site has no managed target or builtin runtime model.</summary>
+    internal void AddExternal(Instruction site) => externalCalls.Add(site);
+
+    internal bool IsExternal(Instruction site) => externalCalls.Contains(site);
 
     /// <summary>The closed managed target selected for this site and its extraction index.</summary>
     internal (MethodDefinition Method, int Index) Target(Instruction site,
@@ -58,7 +64,8 @@ internal sealed class ResolvedCallSites
             Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained =>
                 direct.ContainsKey(site) || IsModel(site) && GenericMath.TruncatingCall(site),
             Code.Call when TailCalls.IsCall(site) => direct.ContainsKey(site),
-            Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site),
+            Code.Call => direct.ContainsKey(site) || IsModel(site) || IsExternal(site),
+            Code.Newobj => direct.ContainsKey(site) || IsModel(site),
             Code.Callvirt => site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&
                 (site.Operand is MethodReference pool && ArrayPools.CallModel(pool, code) ||
                     ObjectTypes.ReceiverCall(site) && (direct.ContainsKey(site) || virtualSlots.ContainsKey(site))),

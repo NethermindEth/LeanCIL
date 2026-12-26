@@ -1,4 +1,5 @@
 import CIL.Safety.Execution
+import CIL.Safety.ExternalEffects
 
 /-!
 # Contract-backed external execution
@@ -10,17 +11,6 @@ its continuation and is not a normal return or a runtime exception.
 
 namespace CIL.Safety.External
 open CIL.Extraction
-
-/-- An external effect returns, raises with its fault-state memory, or remains pending. -/
-inductive Effect (World : Type) where
-  | returned (memory : Memory) (world : World) (values : List Value)
-  | raised (memory : Memory) (world : World) (fault : ExecutionFault)
-      (object : Option Reference)
-  | blocked
-
-/-- A consumer-supplied interpretation of an exact method reference and checked arguments. -/
-abbrev Handler (World : Type) :=
-  MethodRef → List Value → Memory → World → Effect World
 
 /-- One activation, including the original CIL program counter and finally resumptions. -/
 structure Activation where
@@ -87,7 +77,7 @@ def enter (program : CIL.Program) (method : Nat) (args : List Value) (memory : M
 /-- An external outcome resumes the original caller or meets its original exception handlers. -/
 def resumeEffect (program : CIL.Program) (state : State World) (activation : Activation)
     (callers : List Activation) (method : MethodRef) : Effect World → Progress World
-  | .blocked => .blocked state
+  | .blocked memory world => .blocked { state with memory, world }
   | .raised memory world failure object =>
     .advanced (fail (program[·]?) activation callers memory world failure object)
   | .returned memory world values =>
@@ -124,7 +114,7 @@ def step (program : CIL.Program) (handler : Handler World) (state : State World)
       | some instruction =>
         if let .call method callPrefixes := instruction then
           if !callPrefixes.tail && body.linkAt activation.pc == none &&
-              body.environment.externalCalls.contains method &&
+              body.externalCalls.contains method &&
               (runtimeModel body.environment .call method).isNone then
             if activation.stack.length < method.argumentCount then fault .invalidState none else
             match (activation.stack.take method.argumentCount).reverse.mapM
@@ -193,14 +183,6 @@ def Preserves (program : CIL.Program) (handler : Handler World) (invariant : Sta
     match step program handler state with
     | .advanced next | .blocked next | .settled next => invariant next
 
-/-- An external interpretation preserves an invariant of its abstract world on both return
-    and exceptional outcomes. A pending call has no effects. -/
-def Handler.Preserves (handler : Handler World) (invariant : World → Prop) : Prop :=
-  ∀ method args memory world, invariant world →
-    match handler method args memory world with
-    | .returned _ next _ | .raised _ next _ _ => invariant next
-    | .blocked => True
-
 /-- Unwinding changes checked memory and continuations, never the external model's world. -/
 theorem unwind_world (lookup : Nat → Option CIL.Method) (world : World)
     (activations : List Activation) (fault : FaultState) :
@@ -260,12 +242,11 @@ theorem resumeEffect_preserves (program : CIL.Program) (state : State World)
     (activation : Activation) (callers : List Activation) (method : MethodRef)
     (invariant : World → Prop) (initial : invariant state.world) (effect : Effect World)
     (preserved : match effect with
-      | .returned _ next _ | .raised _ next _ _ => invariant next
-      | .blocked => True) :
+      | .returned _ next _ | .raised _ next _ _ | .blocked _ next => invariant next) :
     match resumeEffect program state activation callers method effect with
     | .advanced next | .blocked next | .settled next => invariant next.world := by
   cases effect with
-  | blocked => exact initial
+  | blocked => exact preserved
   | raised => simpa only [resumeEffect, fail_world] using preserved
   | returned memory world values =>
     unfold resumeEffect
@@ -315,7 +296,7 @@ theorem step_preserves_world (program : CIL.Program) (handler : Handler World)
           ·
             simp only [step, thread, found, fetched]
             by_cases external : (!callPrefixes.tail && body.linkAt activation.pc == none &&
-                body.environment.externalCalls.contains method &&
+                body.externalCalls.contains method &&
                 (runtimeModel body.environment .call method).isNone) = true
             · simp only [external, ite_true]
               by_cases short : activation.stack.length < method.argumentCount

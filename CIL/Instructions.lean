@@ -433,8 +433,6 @@ structure LayoutEnvironment where
   /-- The raw table in positional order for model lookups during execution and validation. -/
   indexedRaw : Array Extraction.RawLayout := rawLayouts.toArray
   index_eq : indexedRaw = rawLayouts.toArray := by rfl
-  /-- Explicit external effects; ordinary execution still refuses these calls. -/
-  externalCalls : List Extraction.MethodRef := []
   deriving DecidableEq, Repr
 
 /-- Where the call-family instruction at one pc goes. Every entry is checked against the call
@@ -548,6 +546,8 @@ structure Method where
   declared : DeclaredSignature := {}
   /-- Program-wide layouts, the same value for every method of an extraction. -/
   environment : LayoutEnvironment := {}
+  /-- Explicit call declarations, separate from layouts and builtin runtime semantics. -/
+  externalCalls : List Extraction.MethodRef := []
   /-- Call-family pc to link; the first entry for a pc wins. -/
   links : List (Nat × Link) := []
   returnsValue : Bool

@@ -94,7 +94,8 @@ internal static class OutlineInstructions
         if (i.OpCode.Code is Code.Call or Code.Newobj || receiverCall)
         {
             var r = (MethodReference)i.Operand;
-            if (i.OpCode.Code == Code.Call && RuntimeModels.CallModel(r, profile))
+            if (i.OpCode.Code == Code.Call &&
+                (RuntimeModels.CallModel(r, profile) || callSites.IsExternal(i)))
                 return;
             if (i.OpCode.Code == Code.Newobj && RuntimeModels.NewobjModel(r, profile.Architecture))
                 return;

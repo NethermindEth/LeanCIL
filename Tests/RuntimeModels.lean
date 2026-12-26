@@ -1118,7 +1118,7 @@ theorem linkedVirtualClaim (environment : LayoutEnvironment) (link : Link) (offs
 theorem unlinkedVirtualClaim (environment : LayoutEnvironment) (offset : Nat) (site : CallSite) :
     SiteClaimTotal environment none ⟨offset, 111, .call site⟩ true ↔
       runtimeModels.claims environment .callvirt site.method = true := by
-  simp [SiteClaimTotal, foldOwnsSite, siteClaim, methodTokenCall, callOpcode?]
+  simp [SiteClaimTotal, foldOwnsSite, siteClaim, methodTokenCall, callOpcode?, externalSite]
 
 #print axioms unlinkedVirtualClaim
 
@@ -1143,18 +1143,15 @@ theorem foldOwnsSite_roles (role : Option FoldRole) : foldOwnsSite role = ownsWh
 
 #print axioms foldOwnsSite_roles
 
-/-- An unlinked site with neither a runtime model nor an explicit external declaration
-    is refused. -/
+/-- An unlinked site with no runtime claim is refused without external declarations. -/
 theorem unclaimedSiteRefused (environment : LayoutEnvironment) (raw : RawInstruction)
     (site : CallSite) (token : methodTokenCall raw.opcode = true)
     (operand : raw.operand = .call site)
     (claims : LayoutEnvironment → CallOpcode → MethodRef → Bool)
     (unclaimed : (callOpcode? raw.opcode).any
-      (fun op => claims environment op site.method) = false)
-    (undeclared : (raw.opcode == 40 && environment.externalCalls.contains site.method) = false) :
+      (fun op => claims environment op site.method) = false) :
     siteClaim environment none raw claims = .refused := by
-  simp only [siteClaim, token, operand, unclaimed, undeclared]
-  rfl
+  simp [siteClaim, token, operand, unclaimed, externalSite]
 
 #print axioms unclaimedSiteRefused
 

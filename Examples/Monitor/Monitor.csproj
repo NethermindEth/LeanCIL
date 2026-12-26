@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="RundownGate.cs" />
+    <Compile Include="MonitorCalls.cs" />
   </ItemGroup>
 </Project>

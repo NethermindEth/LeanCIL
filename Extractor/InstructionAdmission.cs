@@ -188,7 +188,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
                 InstructionOperands.ValidateVirtualTarget(entry, methods, methods[method]);
             return;
         }
-        if (code == Code.Call && RuntimeModels.CallModel(reference, profile) ||
+        if (code == Code.Call &&
+            (RuntimeModels.CallModel(reference, profile) || ExternalEffects.IsDeclaredCall(site)) ||
             code == Code.Newobj && RuntimeModels.NewobjModel(reference, profile.Architecture)) return;
         RuntimeModels.ValidateCallScope(reference);
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),

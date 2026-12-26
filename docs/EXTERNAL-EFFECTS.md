@@ -40,13 +40,22 @@ identity. Other overloads, instance calls and unsupported types remain rejected.
 Registered runtime models retain precedence; an external declaration does not replace one.
 
 The native descriptor's path and SHA-256 are recorded in `identity.json`. `check` reopens it
-and rejects drift. The generated environment records each admitted typed method reference.
+and rejects drift. The decoded method records its explicit external-call declarations.
 The Lean decoder checks the original static call shape and metadata; it does not erase a
 call, substitute an arbitrary implementation, or grant a runtime guarantee from a digest.
 Root `System.Object` field loads now retain the object-reference scalar kind needed by
 object locals. Unnamed generic class fields remain opaque.
 
+Call admission is separate from runtime semantics. Managed links, builtin models and external
+declarations have distinct claims in `CIL.Extraction.CallAdmission`. A declaration never makes
+`callModelled` true. Layout environments contain only layout metadata and retain their original
+whole-environment validation.
+
 ## Proof interface
+
+Import `CIL.Safety.ExternalEffects` for the contract vocabulary independently of the execution
+driver. Monitor ownership, wait queues, clocks, scheduling and runtime correspondence belong
+to the consumer, not this module.
 
 `CIL.Safety.External.Handler World` interprets the exact `MethodRef`, checked arguments,
 caller memory and consumer-owned abstract world. It returns one `Effect World`:
@@ -55,7 +64,9 @@ caller memory and consumer-owned abstract world. It returns one `Effect World`:
   and values;
 - `raised memory world fault object`: use the original exception clauses and unwind
   continuations; a runtime exception in a protected region needs its exception object;
-- `blocked`: preserve the entire original continuation and state.
+- `blocked memory world`: retain the original caller continuation while recording the effect's
+  new memory and world. A consumer can release ownership and register a waiter without
+  completing the call; retrying the same continuation can later reacquire and return.
 
 `External.enter` uses the selected compiled method's argument and frame checks.
 `External.step` delegates ordinary instructions to the checked CIL step and reuses handler
@@ -69,8 +80,27 @@ explicitly unsupported in this first runner.
 
 `Handler.Preserves`, `step_preserves_world` and `run_preserves` compose an invariant of the
 external world across checked execution. The invariant must be proved for normal and
-exceptional external outcomes. These theorems do not infer protected-memory invariants,
+exceptional outcomes and state-changing pending effects. These theorems do not infer protected-memory invariants,
 runtime correspondence or progress.
+
+`ExternalExecutionAgreement` proves that undeclared calls cannot select an external handler,
+and that handler-free local normal executions agree with the original checked interpreter,
+including their final memory. The extra execution step observes settlement after recording
+the return. This is not a general equivalence proof for managed calls, exceptions or constructors.
+
+## Monitor API coverage
+
+The mechanism admits every public Monitor operation family with primitive parameters:
+Enter, Exit, TryEnter with millisecond timeouts and optional acquisition flags, Wait with
+millisecond timeouts and exit-context flags, Pulse, PulseAll, IsEntered and the contention
+counter getter. The native suite checks the fixture against the runtime's public signatures.
+Its synthetic consumer probes verify argument order, result marshalling and actual handler
+invocation, not the meaning of Monitor operations.
+
+TimeSpan overloads remain unsupported in this scope. Adding interpretations of the covered
+operations requires consumer code and explicit declarations, not new builtin Monitor models.
+In particular, the core defines no waiting or notification policy: stateful pending effects
+provide the boundary needed for a consumer-owned Wait/Pulse model.
 
 ## Monitor example
 

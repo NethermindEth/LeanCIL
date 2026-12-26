@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 
 namespace Nethermind.LeanCIL;
 
@@ -56,6 +57,11 @@ internal sealed class ExternalEffects : IDisposable
             reached.Add(reference);
         return true;
     }
+
+    /// <summary>An unprefixed static declaration is admission only, never a runtime model.</summary>
+    internal static bool IsDeclaredCall(Instruction site) =>
+        site.OpCode.Code == Code.Call && site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&
+        site.Operand is MethodReference reference && Active?.Admits(reference) == true;
 
     internal bool Opaque(TypeReference type) =>
         type.MetadataType == MetadataType.Object && type is not TypeSpecification &&

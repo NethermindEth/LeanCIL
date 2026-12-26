@@ -209,11 +209,6 @@ internal static class RuntimeModels
     /// </summary>
     internal static bool CallModel(MethodReference reference, FeatureProfile profile)
     {
-        return BuiltinCallModel(reference, profile) || ExternalEffects.Active?.Admits(reference) == true;
-    }
-
-    private static bool BuiltinCallModel(MethodReference reference, FeatureProfile profile)
-    {
         if (Nullables.Member(reference, false, profile.Architecture)) return true;
         if (ArrayPools.CallModel(reference, Mono.Cecil.Cil.Code.Call))
         {

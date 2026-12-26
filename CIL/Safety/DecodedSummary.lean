@@ -124,7 +124,7 @@ def DecodedAt (program : CIL.Program) (evidence : List MethodEvidence)
     instantiateMethod environment.rawLayouts item.original arguments = some item.closed ∧
     item.BodyBound ∧ ∃ method, program[index]? = some method ∧
       Method.ofBody? profile environment item.links item.reachable item.body item.original
-        item.arguments = some method ∧ item.MaskValid evidence method
+        item.arguments method.externalCalls = some method ∧ item.MaskValid evidence method
 
 /-- An entire decoded program binds each recorded method to its pinned body and valid mask. -/
 theorem DecodedAt.of_decoded {program : CIL.Program} {evidence : List MethodEvidence}
@@ -138,7 +138,9 @@ theorem DecodedAt.of_decoded {program : CIL.Program} {evidence : List MethodEvid
       item.arguments := by
   obtain ⟨method, present, decodes⟩ :=
     bodyMap_getElem (Option.filter_eq_some_iff.mp decoded).1 found
-  exact ⟨item, found, rfl, rfl, rfl, instantiated, body, method, present, decodes,
+  have declarations := Method.ofBody?_externalCalls decodes
+  exact ⟨item, found, rfl, rfl, rfl, instantiated, body, method, present,
+    by simpa only [declarations] using decodes,
     decodedProgram?_maskValid decoded found present⟩
 
 #print axioms DecodedAt.of_decoded

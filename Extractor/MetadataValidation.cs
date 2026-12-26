@@ -1017,6 +1017,11 @@ internal static class MetadataValidation
                             callSites?.AddModel(instruction);
                             return;
                         }
+                        if (ExternalEffects.IsDeclaredCall(instruction))
+                        {
+                            callSites?.AddExternal(instruction);
+                            return;
+                        }
                         RuntimeModels.ValidateCallScope(reference);
                         CallSite(instruction, reference);
                     }))
