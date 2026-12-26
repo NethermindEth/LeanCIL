@@ -972,9 +972,13 @@ partial def enteredFrom (memory : Expr) (found : Array Expr := #[]) : Array Expr
 
 open Lean in
 /-- `memory` without its outer `Memory.enterActivation` applications, and how many it had. -/
-def peelActivations (memory : Expr) : Expr × Nat :=
-  let chain := enteredFrom memory
-  (chain.back!, chain.size - 1)
+def peelActivations (memory : Expr) : Expr × Nat := Id.run do
+  let mut base := memory.consumeMData
+  let mut layers := 0
+  while base.isAppOfArity ``CIL.Safety.Memory.enterActivation 1 do
+    base := base.appArg!.consumeMData
+    layers := layers + 1
+  return (base, layers)
 
 open Lean Meta in
 /-- Whether two memories provably differ without unfolding either: one enters more activations
@@ -982,11 +986,14 @@ open Lean Meta in
     the other neither mentions nor can unfold into through a metavariable or let-bound variable.
     Comparing such a pair by `isDefEq` would only unfold the other side to fail. -/
 def memoriesApart (a b : Expr) : MetaM Bool := do
+  let lctx ← getLCtx
+  let unbound (free : FVarId) := (lctx.find? free).any (!·.isLet)
+  -- A walk compares its fresh memory variable with the variables from earlier calls.
+  if let (.fvar left, .fvar right) := (a, b) then
+    return left != right && unbound left && unbound right
   let (aBase, aLayers) := peelActivations a
   let (bBase, bLayers) := peelActivations b
   if aLayers != bLayers && aBase == bBase then return true
-  let lctx ← getLCtx
-  let unbound (free : FVarId) := (lctx.find? free).any (!·.isLet)
   let apart (memory other : Expr) :=
     memory.isFVar && unbound memory.fvarId! && !other.hasMVar &&
       !other.containsFVar memory.fvarId! &&

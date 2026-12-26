@@ -33,6 +33,16 @@ theorem CompleteWritableHomes.after_write {before after : Memory} {lower : Nat} 
 
 #print axioms CompleteWritableHomes.after_write
 
+/-- A writable byte slot lies between the homes' lower bound and the next allocation. -/
+private theorem snapshot_home_bound {memory : Memory} {lower : Nat} {kinds slots}
+    (homes : WritableHomes memory lower kinds slots) (formed : memory.WellFormed)
+    (index : Nat) (kind : CIL.LocalKind) (home : Reference)
+    (slot : slots[index]? = some (.bytes kind home)) : lower ≤ memory.nextIdentity :=
+  Nat.le_trans (homes.home_bound index kind home slot)
+    (Nat.le_of_lt (formed.access_bound (homes.writable_at slot)))
+
+#print axioms snapshot_home_bound
+
 /-- Any memory-preserving extension (`MemoryBelow before.nextIdentity before after`) keeps every
     writable home in `before` writable in `after`. -/
 theorem WritableHomes.after_below {before after : Memory} {lower : Nat} {kinds slots}
@@ -669,22 +679,6 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
   let belowProof ← Term.elabTerm below none
   let before ← snapshotWrittenMemory writeProof
   let producedMemory ← producedByWalk before
-  -- Non-walk memories where homes are stated, whose chains to the current memory a later store
-  -- reads; excluding walk-produced memories prevents quadratic `MemoryBelow`/`AccessBelow` growth.
-  let mut homeMemories : Array Expr := #[]
-  for declaration in ← getLCtx do
-    if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
-    let type := declaration.type
-    let mem? : Option Expr :=
-      if type.isAppOfArity ``CompleteWritableHomes 4 || type.isAppOfArity ``NumericHomes 4 ||
-          type.isAppOfArity ``WritableHomes 4 then
-        some type.appFn!.appFn!.appFn!.appArg!
-      else if type.isAppOfArity ``LoopFrame 6 then
-        some (type.getArg! 2)
-      else none
-    if let some hMem := mem? then
-      if !(← producedByWalk hMem) then
-        homeMemories := homeMemories.push hMem
   let mut carriedDirectHomes := false
   let mut carriedDirectWorld := false
   let mut loopFrameAtBefore : Array Expr := #[]
@@ -799,7 +793,7 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
         let source ← argumentAt snapshotReader type 1
         let isWalkEvidence :=
           isSnapshotStoreName declaration.userName || declaration.userName.hasMacroScopes
-        if isWalkEvidence && (← producedByWalk source) && !homeMemories.contains source then
+        if isWalkEvidence && (← producedByWalk source) then
           if isSupersededBy producedMemory declaration.userName ||
               declaration.userName.hasMacroScopes then
             scope.superseded.modify (·.push declaration.fvarId)
@@ -2440,6 +2434,26 @@ private partial def reduceSnapshotChain (chain : Expr) (depth : Nat := 8) : Meta
     return mkApp3 chain.getAppFn rest' slot remembered'
   return chain
 
+/-- The caller's allocation bound at a call with a byte home in the current memory.
+    A slot list without a visible byte home still needs the memory growth evidence. -/
+private def snapshotHomeBound? (homes formed before : Expr) : MetaM (Option Expr) := do
+  let type ← instantiateMVars (← inferType homes)
+  let some #[memory, _, _, slots] := argumentsOf? type ``WritableHomes 4 | return none
+  unless ← exprMemEq memory before do return none
+  let mut remaining := slots
+  let mut index := 0
+  repeat
+    let some #[_, slot, tail] := argumentsOf? (← whnf remaining) ``List.cons 3 | return none
+    if let some #[kind, home] := argumentsOf? (← whnf slot) ``LocalSlot.bytes 2 then
+      let value := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``LocalSlot)
+        (mkApp2 (mkConst ``LocalSlot.bytes) kind home)
+      let lookup ← mkAppM ``GetElem?.getElem? #[slots, mkNatLit index]
+      let slotEq := mkApp2 (mkConst ``id [Level.zero]) (← mkEq lookup value) (← mkEqRefl value)
+      return some (← mkAppM ``snapshot_home_bound
+        #[homes, formed, mkNatLit index, kind, home, slotEq])
+    remaining := tail
+    index := index + 1
+
 /-- Carry `WellFormed`, `StaticWorldValid`, `CompleteWritableHomes`, `WritableHomes`, and (when
     the call's footprint consists solely of private local homes above `boundary`, or is empty)
     `MemoryBelow`, `ValidCall`, `AccessBelow`, caller reads, and caller buffers across a composed
@@ -2701,16 +2715,16 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
   let some fAfter := formedAfter | return none
   let savedBelow ← saveState
   try
-    -- Prove `boundary ≤ before.nextIdentity` via `proveNextIdentityLe` first, falling back to
-    -- `WritableHomes.home_bound` + `formedBefore.access_bound` built directly as `Expr`s.
     let within? : Option Expr ← do
       let bNext := mkApp (mkConst ``Memory.nextIdentity) before
       if ← withNewMCtxDepth (isDefEq boundary bNext) then
         pure (some (← mkAppM ``Nat.le_refl #[boundary]))
       else
-        let mut found : Option Expr := none
-        if let some #[bSrc] := argumentsOf? boundary.consumeMData ``Memory.nextIdentity 1 then
-          found ← proveNextIdentityLe bSrc before
+        -- The first byte home bounds the watermark without replaying all previous writes.
+        let mut found ← try snapshotHomeBound? homesExpr formedBefore before catch _ => pure none
+        if found.isNone then
+          if let some #[source] := argumentsOf? boundary.consumeMData ``Memory.nextIdentity 1 then
+            found ← proveNextIdentityLe source before
         if found.isNone then
           for d in ← getLCtx do
             if d.isImplementationDetail then continue
@@ -2719,34 +2733,6 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
               if (← withNewMCtxDepth (isDefEq lhs boundary)) &&
                   (← withNewMCtxDepth (isDefEq rhs bNext)) then
                 found := some d.toExpr; break
-        if found.isNone then
-          let homesType ← instantiateMVars (← inferType homesExpr)
-          let whInfo? : Option (Expr × Expr) ←
-            if let some #[_, _, _, hSlots] := argumentsOf? homesType ``WritableHomes 4 then
-              pure (some (homesExpr, hSlots))
-            else if let some #[_, _, _, hSlots] :=
-                argumentsOf? homesType ``CompleteWritableHomes 4 then
-              pure (some (← mkAppM ``CompleteWritableHomes.writable #[homesExpr], hSlots))
-            else if let some #[_, _, _, hSlots] := argumentsOf? homesType ``NumericHomes 4 then
-              pure (some (← mkAppM ``NumericHomes.writable #[homesExpr], hSlots))
-            else pure none
-          if let some (whExpr, hSlots) := whInfo? then
-            for (idx, slotExpr) in ← (try listEntries hSlots catch _ => pure #[]) do
-              if let some #[kindExpr, homeRef] :=
-                  argumentsOf? (← whnf slotExpr) ``LocalSlot.bytes 2 then
-                try
-                  let optSome := mkApp2 (mkConst ``Option.some [Level.zero])
-                    (mkConst ``LocalSlot) (mkApp2 (mkConst ``LocalSlot.bytes) kindExpr homeRef)
-                  let getElemApp ← mkAppM ``GetElem?.getElem? #[hSlots, mkNatLit idx]
-                  let slotEqType ← mkEq getElemApp optSome
-                  let slotEq := mkApp2 (mkConst ``id [Level.zero]) slotEqType (← mkEqRefl optSome)
-                  let hb ← mkAppM ``WritableHomes.home_bound
-                    #[whExpr, mkNatLit idx, kindExpr, homeRef, slotEq]
-                  let wr ← mkAppM ``WritableHomes.writable_at #[whExpr, slotEq]
-                  let accB ← mkAppM ``Memory.WellFormed.access_bound #[formedBefore, wr]
-                  found := some (← mkAppM ``Nat.le_trans #[hb, ← mkAppM ``Nat.le_of_lt #[accB]])
-                  break
-                catch _ => pure ()
         pure found
     let some withinExpr := within? | savedBelow.restore; return none
     let abovePred := Expr.lam `entry entryTy
@@ -2798,30 +2784,12 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
         match (← getLCtx).findFromUserName? belowIdent.getId with
         | some decl => decl.toExpr
         | none => callBelowProof
-      -- Collect non-walk home memories so we only chain `MemoryBelow`/`AccessBelow` starting at
-      -- non-walk memories, preventing quadratic growth across calls and stores.
-      let mut homeMemories : Array Expr := #[]
-      for declaration in ← getLCtx do
-        if declaration.isImplementationDetail || isWalkTailAlias declaration then continue
-        let t := declaration.type
-        let mem? : Option Expr :=
-          if t.isAppOfArity ``CompleteWritableHomes 4 || t.isAppOfArity ``NumericHomes 4 ||
-              t.isAppOfArity ``WritableHomes 4 then
-            some t.appFn!.appFn!.appFn!.appArg!
-          else if t.isAppOfArity ``LoopFrame 6 then
-            some (t.getArg! 2)
-          else none
-        if let some hMem := mem? then
-          if !(← producedByWalk hMem) then
-            homeMemories := homeMemories.push hMem
       let mut belowChains : Array (Expr × Expr) := #[]
       if ← withNewMCtxDepth (isDefEq (mkApp (mkConst ``Memory.nextIdentity) before) boundary) then
         belowChains := belowChains.push (before, callBelowExpr)
-      let snapshotDecls := (← getLCtx).decls.toArray
       let mut chainedCallers : Array Expr := #[]
-      for decl? in snapshotDecls do
-        let some decl := decl? | continue
-        if decl.isImplementationDetail || isWalkTailAlias decl then continue
+      for decl in declarationsFrom (← getLCtx) (← memoryWindowStart before) do
+        if isWalkTailAlias decl then continue
         let type := (← instantiateMVars decl.type).consumeMData
         let innerSaved ← saveState
         try
@@ -2829,7 +2797,7 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
             if (← exprMemEq m before) && (← withNewMCtxDepth (isDefEq w boundary)) then
               let isWalkEvidence :=
                 isSnapshotStoreName decl.userName || decl.userName.hasMacroScopes
-              if isWalkEvidence && (← producedByWalk src) && !homeMemories.contains src then
+              if isWalkEvidence && (← producedByWalk src) then
                 if isSupersededBy producedMemory decl.userName || decl.userName.hasMacroScopes then
                   scope.superseded.modify (·.push decl.fvarId)
                 continue
@@ -2860,7 +2828,7 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
             if (← exprMemEq m before) && (← withNewMCtxDepth (isDefEq w boundary)) then
               let isWalkEvidence :=
                 isSnapshotStoreName decl.userName || decl.userName.hasMacroScopes
-              if isWalkEvidence && (← producedByWalk src) && !homeMemories.contains src then
+              if isWalkEvidence && (← producedByWalk src) then
                 if isSupersededBy producedMemory decl.userName || decl.userName.hasMacroScopes then
                   scope.superseded.modify (·.push decl.fvarId)
                 continue
@@ -2908,12 +2876,15 @@ private def carryFactsAcrossCall (scope : SnapshotScope) (callDecl : LocalDecl)
       -- `CallingConditions`) whose source memory has a `MemoryBelow` chain to `after`, always
       -- under a fresh non-shadowing `localValid` name and deduplicated by `(inputs, outputs)`.
       withMainContext do
+        if belowChains.isEmpty then return
         let mut carriedValid : Array (Expr × Expr) := carriedValidDirect
-        let validDecls := (← getLCtx).decls.toArray
+        let context ← getLCtx
         let mut validCandidates : Array (Expr × Expr × Expr × Expr) := #[]
-        for step in [:validDecls.size] do
-          let some decl := validDecls[validDecls.size - 1 - step]! | continue
+        for step in [:context.numIndices] do
+          let some decl := context.decls[context.numIndices - 1 - step]! | continue
           if decl.isImplementationDetail then continue
+          unless decl.type.hasMVar || propTypeMayHaveHead env decl.type #[``ValidCall] do
+            continue
           let type := (← instantiateMVars decl.type).consumeMData
           if let some #[vMem, inputs, outputs] := argumentsOf? type ``ValidCall 3 then
             validCandidates := validCandidates.push (decl.toExpr, vMem, inputs, outputs)
@@ -3376,19 +3347,18 @@ private def snapshotEvidenceAt (memory : Expr) (facts : Array Term) : TacticM Bo
         (d.userName.eraseMacroScopes != `snapshotAccess &&
           propTypeMayHaveHead env type #[``CIL.Safety.access])
     let context ← getLCtx
-    let hasValidCall := context.any fun d =>
-      !d.isImplementationDetail && isCallerEvidence d d.type
+    let mut hasBelow := false
     for declaration in declarationsFrom context (← memoryWindowStart memory) do
       let type := (← instantiateMVars declaration.type).consumeMData
       unless mentions type do continue
-      if isCallerEvidence declaration type ||
-          (hasValidCall && type.isAppOfArity ``MemoryBelow 3) ||
-          !(objectEvidenceIn type).isEmpty then return true
+      if isCallerEvidence declaration type || !(objectEvidenceIn type).isEmpty then return true
+      if type.isAppOfArity ``MemoryBelow 3 then hasBelow := true
     for fact in facts do
       unless fact.raw.isIdent do continue
       let some declaration := context.findFromUserName? fact.raw.getId | continue
       if mentions (← instantiateMVars declaration.type) then return true
-    return false
+    return hasBelow && context.any fun d =>
+      !d.isImplementationDetail && isCallerEvidence d d.type
 
 /-- For each private local home whose address is currently on the evaluation stack and whose
     snapshot remembers a concrete value, materialize `read memory home <width> 1 = .ok ...` so a
