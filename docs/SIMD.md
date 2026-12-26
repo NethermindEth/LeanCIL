@@ -40,7 +40,7 @@ the model's semantics and makes no claim about how a JIT implements them.
 | API / operation | Accepted element types / overloads | Model |
 | --- | --- | --- |
 | `Vector128<T>.Count`, `Vector256<T>.Count` | `T = byte`, `int`, `uint`, `long`, `ulong` | Fixed vector width divided by element width, returned as `int`; independent of hardware acceleration and available under `scalar` |
-| `Vector128<T>` / `Vector256<T>` operators `+`, `-` | `T = ulong` | Per-lane wrapping 64-bit addition/subtraction |
+| `Vector128<T>` / `Vector256<T>` operators `+`, `-`, `*` | `T = ulong`, two vector operands | Per-lane wrapping 64-bit addition, subtraction and multiplication. A product keeps the low 64 bits of each lane product |
 | Operators `&`, `\|`, `^`, `~` | `T = byte`, `int`, `uint`, `long`, `ulong` | Bitwise operations on the complete vector |
 | Operator `==` | `T = byte`, `int`, `uint`, `long`, `ulong` | Boolean equality of all bits; `!=` is not mapped |
 | `Vector128.LessThan<ulong>`, `Vector256.LessThan<ulong>` | Two vectors of `ulong` | Unsigned per-lane comparison; each result lane is all ones or zero |
@@ -75,7 +75,7 @@ Vector64 locals, method parameters, fields and other element types remain unsupp
 
 The 128-bit `^` on `ulong` lanes and the four [SHA3](#arm64-sha3) instructions accept an operand whose upper lane is unspecified. They compute the low lane from the operands' low lanes and leave the result's upper lane unspecified, so a later read, comparison, store or return of that lane still faults. [UnspecifiedLanes.lean](../CIL/SIMD/UnspecifiedLanes.lean) proves that, for every possible upper lane of every such operand, the instruction's whole-vector result has the same low lane. Other whole-vector operations, including `&`, `|` and `~`, still fault on an unspecified lane.
 
-No other element types or operators are implied. In particular, portable vector multiplication is present as a Lean operation but has no generic vector-operator mapping in the extractor. Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 64/128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
+No other element types or operators are implied. Of the `*` overloads, only the product of two `ulong` vectors is mapped: products with a scalar operand and products of other element types are rejected. Vector512 is limited to bitwise/equality operators, the rows naming it and the [vector storage](OPCODES.md#vector-storage-and-fields) instructions, and there is no general vector load/store API coverage beyond the byte-span `Create` and typed 64/128/256-bit `LoadUnsafe`/`StoreUnsafe` rows. `Vector256.Create<ulong>(ReadOnlySpan<ulong>)` and vector transfers of other element types or widths are not mapped. The specific vector `ldobj`/`stobj` cases are documented in the [opcode table](OPCODES.md).
 
 The managed-reference `LoadUnsafe` and `StoreUnsafe` overloads require neither vector alignment nor natural element alignment.
 The .NET implementations in [Vector128](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector128.cs) and [Vector256](https://github.com/dotnet/dotnet/blob/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f/src/runtime/src/libraries/System.Private.CoreLib/src/System/Runtime/Intrinsics/Vector256.cs) use `Unsafe.ReadUnaligned` and `Unsafe.WriteUnaligned`, with `Unsafe.Add<T>` for element offsets.
@@ -240,7 +240,7 @@ Byte controls are consumed by the Lean evaluator as `i32` values in 0 to 255; ot
 
 The extraction inventory comes from [RuntimeModels.cs](../Extractor/RuntimeModels.cs) and [FeatureProfiles.cs](../Extractor/FeatureProfiles.cs). Operand checks and operation evaluation are defined in [Intrinsics.lean](../CIL/SIMD/Intrinsics.lean), with bit-level functions in the [SIMD modules](../CIL/SIMD).
 
-A Lean definition without an extractor mapping, such as portable vector multiplication, is not extractable. These tables describe implemented support, not exhaustive testing of every overload or universal correctness of user methods. See [validation](VALIDATION.md) for the suites that test it and the [opcode table](OPCODES.md) for non-intrinsic CIL support.
+A Lean definition without an extractor mapping is not extractable. These tables describe implemented support, not exhaustive testing of every overload or universal correctness of user methods. See [validation](VALIDATION.md) for the suites that test it and the [opcode table](OPCODES.md) for non-intrinsic CIL support.
 
 `initobj` of a `Vector128<T>`, `Vector256<T>` or `Vector512<T>` over `byte`, `int`, `uint`, `long`
 or `ulong` clears 16, 32 or 64 bytes; [vector storage](OPCODES.md#vector-storage-and-fields)

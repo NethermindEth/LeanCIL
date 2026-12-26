@@ -491,6 +491,8 @@ private def otherVectorSlots (width : Nat) : List HardwareSlot :=
      [signature openVector [openVector, openVector] (.vector (.add64 width)) words] true,
    portableSlot width name!"op_Subtraction" "op_Subtraction"
      [signature openVector [openVector, openVector] (.vector (.sub64 width)) words] true,
+   portableSlot width name!"op_Multiply" "op_Multiply"
+     [signature openVector [openVector, openVector] (.vector (.mul64 width)) words] true,
    portableSlot width name!"Equals" "Equals"
      [signature openVector [openVector, openVector] (.vector (.eq64 width)) words,
       signature openVector [openVector, openVector] (.vector (.eq8 width)) [.byte]],

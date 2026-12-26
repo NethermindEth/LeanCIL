@@ -500,7 +500,7 @@ internal static class RuntimeModels
             string memberVector = Vector(width, "!0");
             string owner = $"System.Runtime.Intrinsics.Vector{width}";
             string genericOwner = Vector(width, "System.UInt64");
-            foreach (var name in new[] { "op_Addition", "op_Subtraction" })
+            foreach (var name in new[] { "op_Addition", "op_Subtraction", "op_Multiply" })
                 if (signature == $"{memberVector} {genericOwner}::{name}({memberVector},{memberVector})")
                     return true;
             if (signature == $"{genericVector} {owner}::LessThan<System.UInt64>({genericVector},{genericVector})")

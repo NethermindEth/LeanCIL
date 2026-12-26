@@ -222,6 +222,7 @@ internal static class HardwareExamples
             if (width == 512) continue;
             Portable("op_Addition", "add64", true, false, V, V, V);
             Portable("op_Subtraction", "sub64", true, false, V, V, V);
+            Portable("op_Multiply", "mul64", true, false, V, V, V);
             Portable("Equals", "eq64", false, true, V, V, V);
             Portable("LessThan", "ltu64", false, true, V, V, V);
             Portable("Sum", "sum64", false, true, element => element, V);
@@ -231,7 +232,7 @@ internal static class HardwareExamples
             foreach (var target in new[] { byteType, doubleType, int32, int64, single, uint32, uint64 })
                 Portable($"As{target.Name}", "reinterpret", false, true, _ => V(target), V);
         }
-        if (examples.Count != 96) throw new InvalidDataException($"Expected 96 hardware slots, found {examples.Count}");
+        if (examples.Count != 98) throw new InvalidDataException($"Expected 98 hardware slots, found {examples.Count}");
         module.Write(output);
         return examples;
     }

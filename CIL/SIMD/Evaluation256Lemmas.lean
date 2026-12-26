@@ -17,6 +17,11 @@ namespace CIL.Vector
 @[simp] theorem intrinsic_sub256 (a b : V256) :
     evalIntrinsic (.vector (.sub64 256)) [.v256 a, .v256 b] =
       some (.v256 (zip256 (· - ·) a b)) := rfl
+/-- The portable `ulong` product keeps the low 64 bits of each lane product. -/
+@[simp] theorem intrinsic_mul256 (a b : V256) :
+    evalIntrinsic (.vector (.mul64 256)) [.v256 a, .v256 b] =
+      some (.v256 (zip256 (· * ·) a b)) := rfl
+#print axioms intrinsic_mul256
 @[simp] theorem intrinsic_lt256 (a b : V256) :
     evalIntrinsic (.vector (.ltu64 256)) [.v256 a, .v256 b] =
       some (.v256 (zip256 (fun x y => mask64 (x.ult y)) a b)) := rfl

@@ -27,7 +27,8 @@ namespace CIL
 /-- Portable vector operations with software semantics on every target.
     `width` is the vector width in bits; lanes are 64 bits unless named otherwise. -/
 inductive VectorIntrinsic where
-  | add64 (width : Nat) | sub64 (width : Nat) | ltu64 (width : Nat) | eq64 (width : Nat)
+  | add64 (width : Nat) | sub64 (width : Nat) | mul64 (width : Nat)
+  | ltu64 (width : Nat) | eq64 (width : Nat)
   | lt64 (width : Nat)
   | equalsAll (width : Nat)
   | band (width : Nat) | bor (width : Nat) | bxor (width : Nat) | bnot (width : Nat)
@@ -238,6 +239,7 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   -- Portable vectors at any width: lanewise arithmetic and comparisons, bitwise operations.
   | .vector (.add64 w), xs => binaryLanes w (· + ·) xs
   | .vector (.sub64 w), xs => binaryLanes w (· - ·) xs
+  | .vector (.mul64 w), xs => binaryLanes w (· * ·) xs
   | .vector (.ltu64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.ult b)) xs
   | .vector (.lt64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a.slt b)) xs
   | .vector (.eq64 w), xs => binaryLanes w (fun a b => Vector.mask64 (a == b)) xs

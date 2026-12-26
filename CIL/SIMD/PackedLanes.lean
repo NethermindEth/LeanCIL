@@ -68,6 +68,14 @@ theorem lane64_zip256 (f : W64 → W64 → W64) (x y : V256) {i : Nat} (lane : i
   | 3, _ => exact lane256_3 _ _ _ _
 #print axioms lane64_zip256
 
+/-- Lane `i` of a 128-bit lanewise operation is the operation on lane `i`. -/
+theorem lane64_zip128 (f : W64 → W64 → W64) (x y : V128) {i : Nat} (lane : i < 2) :
+    lane64 (zip128 f x y) i = f (lane64 x i) (lane64 y i) := by
+  match i, lane with
+  | 0, _ => exact lane128_0 _ _
+  | 1, _ => exact lane128_1 _ _
+#print axioms lane64_zip128
+
 /-- Lane `i` of a lanewise map is the map of lane `i`. -/
 theorem lane64_map256 (f : W64 → W64) (x : V256) {i : Nat} (lane : i < 4) :
     lane64 (map256 f x) i = f (lane64 x i) := by

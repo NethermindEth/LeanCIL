@@ -12,6 +12,7 @@
 #:include RejectedEvidence.cs
 #:include ModelOperandChecks.cs
 #:include ByteMaskChecks.cs
+#:include VectorProductChecks.cs
 #:include VectorCountChecks.cs
 #:include VectorUnsafeChecks.cs
 #:include PinnedMetadata.cs
@@ -40,6 +41,12 @@ if (args is ["--vector-transfers"])
     CheckVectorUnsafe(verification);
     return;
 }
+if (args is ["--vector-products"])
+{
+    Run(["dotnet", "build", At("Examples/Assembly"), "-c", "Release"]);
+    CheckVectorProducts(verification);
+    return;
+}
 if (args is ["--vector-counts"])
 {
     Run(["dotnet", "build", At("Examples/Assembly"), "-c", "Release"]);
@@ -49,6 +56,7 @@ if (args is ["--vector-counts"])
 CheckVectorCounts(verification);
 CheckVectorUnsafe(verification);
 CheckByteMasks(verification);
+CheckVectorProducts(verification);
 Run(["lake", "build", "Tests.ExactIntrinsics", "Tests.HalfSwapContract"], verification.CheckoutPackage());
 string assembly = At("Examples/Assembly/bin/Examples.dll");
 using ModuleDefinition metadata = ModuleDefinition.ReadModule(assembly);
