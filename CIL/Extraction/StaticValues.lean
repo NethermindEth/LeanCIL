@@ -4,7 +4,8 @@ import CIL.Safety.Execution
 # Static readonly values
 
 A `static readonly` integer, enum or struct field set once by its static constructor loads
-as a constant, and a primitive array field loads as a read-only view of its stored elements.
+as a constant. A primitive array with fixed contents loads as a read-only view. A writable
+array loads from the caller's reference slot.
 The extractor records the literal, call or construction with constant arguments that produced
 the value, or the constructor code that built the array. `StaticValuesValid` checks literal
 storage or reruns the initializer in the interpreter from empty memory and requires exactly the
@@ -42,11 +43,12 @@ def staticStoredBytes (descriptor : StaticDescriptor) (value : Value) : Option (
   | _, _ => none
 
 /-- Scalar storage has the width and extension of its field. An aggregate has no scalar flag, and
-    an array descriptor names the element of a field typed as an array of a primitive. -/
+    an array descriptor names its primitive element. An opaque array occupies one slot. -/
 def staticStorageMatches (type : TypeExpr) (descriptor : StaticDescriptor) : Bool :=
   match descriptor.array with
   | some element => (type matches .array (.primitive _)) &&
-      valueArrayFieldElement type == some element && descriptor.scalar.isNone
+      valueArrayFieldElement type == some element && descriptor.scalar.isNone &&
+      (!descriptor.opaqueValue || descriptor.bytes.length == objectFieldSlot)
   | none =>
     match objectFieldShape type with
     | some (width, signed) => descriptor.bytes.length == width && descriptor.scalar == some signed
@@ -104,13 +106,13 @@ def constructorYields (program : Program) (descriptor : StaticDescriptor)
     | _ => return false
   else return false
 
-/-- Initializers reproduce exactly the descriptor's bytes; RVA descriptors have none. An opaque
-    scalar has no initializer and only zero bytes, so no value can be pinned through it. An
-    array descriptor's bytes are rebuilt by its recorded constructor code. -/
+/-- Opaque scalars and array slots have no initializer and only zero placeholder bytes.
+    Computed arrays must reproduce their bytes from the recorded constructor code. -/
 private def initializerYieldsIn (stripped : Thunk Program) (descriptor : StaticDescriptor) : Bool :=
-  if let some element := descriptor.array then staticArrayBytesValid element descriptor
-  else if descriptor.opaqueValue then
-    descriptor.initializer.isNone && descriptor.scalar.isSome && descriptor.bytes.all (· == 0)
+  if descriptor.opaqueValue then
+    descriptor.initializer.isNone && descriptor.arrayInitializer.isNone &&
+      (descriptor.scalar.isSome != descriptor.array.isSome) && descriptor.bytes.all (· == 0)
+  else if let some element := descriptor.array then staticArrayBytesValid element descriptor
   else match descriptor.initializer with
   | none => true
   | some init =>

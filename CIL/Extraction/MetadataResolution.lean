@@ -1623,11 +1623,17 @@ def Frame.admits (frame : Frame) (type : ResolvedType) (expr : TypeExpr) : Bool 
   typeAdmits frame (resolveFuel + 2) type expr
 
 /-- A method parameter can carry a root object reference when its signature spells
-    ELEMENT_TYPE_OBJECT in the frame's core library. -/
+    ELEMENT_TYPE_OBJECT in the frame's core library, or an opaque object reference when it names
+    an interface, as the platform table states it, of an assembly outside the carried slices. -/
 def Frame.admitsParameter (frame : Frame) (type : ResolvedType) (expr : TypeExpr) : Bool :=
   match type, expr with
   | .primitive 0x1C, .object scope name =>
     frame.corlib == some (bytesOf scope) && name.levels == [⟨name!"System", name!"Object"⟩]
+  -- No lineage is recorded for such a type, so only a null check or an interface slot reads it.
+  | .named named, .object scope name =>
+    frame.admits type expr ||
+      named.kind == .interfaceType && !named.pinned && named.scope == bytesOf scope &&
+        declarationMatches name.levels named.parts && !named.fixedStorage
   | _, _ => frame.admits type expr
 
 /-- Whether the extractor's type names the type a class instance field holds: as `admits` does,

@@ -89,7 +89,8 @@ internal static class LeanEmitter
     // An opaque value names no initializer; its zero bytes fix only the load width.
     static StaticSite OpaqueSite(int pc, FieldRef reference, StaticValues.Value value) =>
         new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
-            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field)));
+            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field),
+                StaticValues.ArrayElementOf(value.Field)?.Expression));
 
     static StaticSite SiteOf(Instruction i, int pc, FieldRef reference, MethodDefinition method,
         IReadOnlyDictionary<MethodDefinition, int> methodIndices, FeatureProfile profile)
@@ -276,19 +277,24 @@ internal static class LeanEmitter
         // The shape facts are written here once every method has been translated, so admission reports its own
         // refusals first, and every method's components see them.
         IReadOnlyList<ImportResolution.Binding> importBindings = importResolution?.Bindings ?? [];
-        var constructor = ManagedConstructorPackage.Site(methods, profile, importBindings.Count);
+        IReadOnlyList<InterfaceAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
+        var slotCount = importBindings.Count + interfaceBindings.Count;
+        var constructor = ManagedConstructorPackage.Site(methods, profile, slotCount);
         var managed = constructor is not null;
-        var package = ManagedConstructorPackage.Bind(methods, profile, importBindings.Count);
+        var package = ManagedConstructorPackage.Bind(methods, profile, slotCount);
         IReadOnlySet<Instruction>? BoundSites(MethodDefinition method) =>
             constructor is not null ? new HashSet<Instruction> { constructor } : package?.Of(method);
         GenericEvidence genericEvidence = new(pinned, layoutEvidence, importResolution,
             managed || package is not null ? "sourceAssemblies" : "assemblies", packagePins: package is not null);
         var importNames = importBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
+        var interfaceNames = interfaceBindings.Select(binding =>
+            genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
         genericEvidence.ExternalIdentities.Emit(lean, inputs);
-        var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot));
+        var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot)
+            .Concat(interfaceBindings.Zip(interfaceNames, ImportResolution.LeanInterfaceSlot)));
         lean.AppendLine($"""def imports : List ImportSlot := [{slots}]""");
-        if (importBindings.Count != 0)
+        if (slotCount != 0)
             lean.AppendLine("""
                 /-- The package's checked call slots and published layout identities. -/
                 def importIndex : Extraction.ImportSlotIndex := .ofList imports
@@ -513,7 +519,7 @@ internal static class LeanEmitter
             " signatures : List String := methodEvidence.map Extraction.MethodEvidence.signature");
         lean.AppendLine("theorem signatures_length : signatures.length = program.length := " +
             (package is null ? "rfl" : "by cil_kernel_rfl"));
-        var signatures = string.Join(", ", importNames);
+        var signatures = string.Join(", ", importNames.Concat(interfaceNames));
         lean.AppendLine($"def importSignatures : List String := [{signatures}]");
         lean.AppendLine("theorem importSignatures_length : importSignatures.length = imports.length := rfl");
         lean.AppendLine("theorem statics_validated : Extraction.StaticValuesValid program := " + Decide);

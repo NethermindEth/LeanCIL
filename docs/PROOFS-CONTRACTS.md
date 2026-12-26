@@ -1544,6 +1544,12 @@ an extraction made without `--import` has no slots, so its `Extracted.imports` a
 `Extracted.importSignatures` are empty. The [interface guide](CONTRACT-INTERFACES.md) describes
 extracting against an imported interface.
 
+A `callvirt` of an interface member with an
+[assumed contract](CONTRACT-INTERFACES.md#assumed-interface-contracts) also calls an import slot,
+after checking its receiver for null. Step it with `WP.call` and the slot's contract from
+`Extracted.ImportsHold`, as for a published import; a null receiver needs no contract, since the
+call throws `NullReferenceException` first.
+
 The identity checks that bind a slot to a certified library implementation are not part of this
 rule; the next section describes relocating a library into the slot.
 

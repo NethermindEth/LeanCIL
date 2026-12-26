@@ -26,9 +26,8 @@ internal static partial class StaticValues
         if (context.LoadedDuringInitialization(field, constructor) is { } reader)
             throw Unsupported(field,
                 $"It is loaded during initialization, in {reader.FullName}, which can change its elements.");
-        if (context.ArrayMutator(field, constructor) is { } user)
-            throw Unsupported(field, $"Its array is used other than by ldlen, ldelem or a ReadOnlySpan conversion, " +
-                $"in {user.FullName}, which can change its elements.");
+        if (context.UnsupportedArrayUse(field, constructor, element, out var written) is { } user)
+            throw Unsupported(field, $"Its array has an unsupported use in {user.FullName}.");
         var allocation = store - 1;
         while (allocation >= 0 && code[allocation].OpCode.Code != Code.Newarr) allocation--;
         if (allocation < 1 || code[allocation].Operand is not TypeReference created ||
@@ -44,6 +43,8 @@ internal static partial class StaticValues
         byte[]? data = null;
         for (var index = allocation + 1; index < store;)
             index = Fill(field, element, code, index, store, bytes, steps, ref data);
+        // The initializer fixes the reference. After an element store only the caller knows its contents.
+        if (written) return new(field, null, [], new byte[ObjectTypes.FieldSlot], Opaque: true);
         var dataTerm = data is null ? "" : ", data := some " + StaticData.LeanBytes(data);
         return new(field, null, [], bytes, ArrayElement: element.Expression,
             ArrayInitializer: $"{{ code := [{string.Join(", ", steps)}]{dataTerm} }}");

@@ -5,7 +5,8 @@ import CIL.ImportMetadata
 
 Methods of another assembly that an extraction calls without a body. Each slot pins the
 callee's identity and calling shape; its behaviour comes from a published contract whose
-canonical closure the verifier matches against `closureDigest`.
+canonical closure the verifier matches against `closureDigest`, or, for an interface member,
+from a contract the caller assumes of every implementation.
 -/
 
 namespace CIL
@@ -20,6 +21,9 @@ structure ImportSlot where
   returnsValue : Bool
   signature : Option Extraction.ImportSignature := none
   layouts : Extraction.ImportLayoutCatalog := {}
+  /-- The slot stands for every implementation of an instance member, which a `callvirt` reaches
+      after its receiver null check; its contract is assumed, not published. -/
+  interfaceDispatch : Bool := false
   deriving DecidableEq, Repr
 
 end CIL
