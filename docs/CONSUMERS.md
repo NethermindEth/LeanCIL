@@ -809,7 +809,13 @@ If a proof build changes an extraction's compiled module, verification fails at
 `extraction integrity` and issues no certificate for that request. The diagnostic names each
 changed module part with its before/after SHA-256 hashes, whether preparation restored or built
 the certificate, the isolated package path, and artifact/trace modification times and trace
-hashes. A timestamp alone does not establish why Lake rebuilt a module.
+hashes. It compares Lake's `depHash` and the import hashes recorded in the two module traces.
+The first changed direct import takes priority over a changed transitive import group.
+For example, `CIL.Runtime.ProgramEntry:importAllArts` identifies that module's import artifacts,
+while `CIL.Runtime.ProgramEntry transitive imports (legacy)` covers its dependencies.
+An unchanged import list can accompany a new `depHash` when another build input changes.
+Import details can be unavailable for missing, malformed or large traces (over 1 MiB).
+These values help investigate a rebuild. Only the compiled part hashes decide this integrity check.
 
 ## Portable support across machines
 

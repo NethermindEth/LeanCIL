@@ -65,6 +65,102 @@ partial class Program
             .Where(path => Path.GetFileName(path).Contains(".olean", StringComparison.Ordinal))
             .Select(path => (Path.GetRelativePath(directory, path).Replace('\\', '/'), path)));
 
+    // Lake's import hashes are diagnostic only. The verifier still compares every compiled part by SHA-256.
+    sealed record ExtractionBuildState(string Description, string? DepHash, Dictionary<string, string>? Imports)
+    {
+        // Traces can contain arbitrarily large build logs. Retain only the small dependency records.
+        const int MaxTraceBytes = 1024 * 1024;
+
+        public static ExtractionBuildState Capture(string stem)
+        {
+            var trace = stem + ".trace";
+            string hash = "missing";
+            byte[]? bytes = null;
+            try
+            {
+                if (File.Exists(trace))
+                {
+                    using var file = File.OpenRead(trace);
+                    var length = file.Length;
+                    if (length <= MaxTraceBytes)
+                    {
+                        bytes = new byte[length];
+                        file.ReadExactly(bytes);
+                        hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+                    }
+                    else hash = Sha(trace);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                hash = "unreadable";
+                bytes = null;
+            }
+            var description = "artifact modified=" + File.GetLastWriteTimeUtc(stem + ".olean").ToString("O") +
+                ", trace sha256=" + hash + ", trace modified=" + File.GetLastWriteTimeUtc(trace).ToString("O");
+            return bytes is null ? new(description, null, null) : ReadInputs(description, bytes);
+        }
+
+        static JsonElement Group(JsonElement entries, string name)
+        {
+            if (entries.ValueKind == JsonValueKind.Array)
+                foreach (var entry in entries.EnumerateArray())
+                    if (entry.ValueKind == JsonValueKind.Array && entry.GetArrayLength() == 2 &&
+                        entry[0].ValueKind == JsonValueKind.String && entry[0].ValueEquals(name))
+                        return entry[1];
+            return default;
+        }
+
+        static string? Hash(JsonElement value) =>
+            value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 16 } hash &&
+            hash.All(char.IsAsciiHexDigit) ? hash : null;
+
+        static ExtractionBuildState ReadInputs(string description, byte[] trace)
+        {
+            string? depHash = null;
+            try
+            {
+                using var document = JsonDocument.Parse(trace);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("depHash", out var hash) ||
+                    !root.TryGetProperty("inputs", out var inputs)) return new(description, null, null);
+                depHash = Hash(hash);
+                var entries = Group(Group(inputs, "deps"), "imports");
+                if (entries.ValueKind != JsonValueKind.Array) return new(description, depHash, null);
+                Dictionary<string, string> imports = new(StringComparer.Ordinal);
+                foreach (var entry in entries.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() != 2 ||
+                        entry[0].ValueKind != JsonValueKind.String || entry[0].GetString() is not { } name ||
+                        name.Length is 0 or > 512 || Hash(entry[1]) is not { } digest ||
+                        !imports.TryAdd(name, digest))
+                        return new(description, depHash, null);
+                }
+                return new(description, depHash, imports);
+            }
+            // A malformed string escape can fail while JsonElement decodes an otherwise valid JSON token.
+            catch (Exception error) when (error is JsonException or InvalidOperationException)
+            {
+                return new(description, depHash, null);
+            }
+        }
+
+        public string CompareInputs(ExtractionBuildState after)
+        {
+            var summary = $"Lake depHash before={DepHash ?? "unavailable"}, after={after.DepHash ?? "unavailable"}";
+            if (Imports is null || after.Imports is null) return summary + ", import hashes unavailable";
+            // An artifact hash identifies a direct input. A transitive hash covers a whole import closure.
+            var changed = Imports.Keys.Union(after.Imports.Keys, StringComparer.Ordinal)
+                .Where(key => Imports.GetValueOrDefault(key) != after.Imports.GetValueOrDefault(key))
+                .OrderByDescending(key => key.Contains(":import", StringComparison.Ordinal))
+                .FirstOrDefault();
+            if (changed is null) return summary + ", import hashes unchanged";
+            return summary + ", first changed import " + JsonSerializer.Serialize(changed) +
+                $" before={Imports.GetValueOrDefault(changed, "missing")}" +
+                $", after={after.Imports.GetValueOrDefault(changed, "missing")}";
+        }
+    }
+
     /// <summary>Counts each compiled module's recorded parts in one pass.</summary>
     static Dictionary<string, int> ConsumerArtifactCounts(IEnumerable<string> paths)
     {
@@ -698,29 +794,27 @@ partial class Program
             Dictionary<string, SortedDictionary<string, string>> ExtractionArtifacts() => certificateModules.ToDictionary(
                 module => module, module => ConsumerModuleParts(Path.Combine(generatedPackage,
                     ".lake/build/lib/lean", module.Replace('.', '/') + ".olean")), StringComparer.Ordinal);
-            string ExtractionBuildState(string module)
-            {
-                var path = Path.Combine(generatedPackage, ".lake/build/lib/lean", module.Replace('.', '/'));
-                var trace = path + ".trace";
-                return "artifact modified=" + File.GetLastWriteTimeUtc(path + ".olean").ToString("O") +
-                    ", trace sha256=" + (File.Exists(trace) ? Sha(trace) : "missing") +
-                    ", trace modified=" + File.GetLastWriteTimeUtc(trace).ToString("O");
-            }
+            ExtractionBuildState BuildState(string module) => ExtractionBuildState.Capture(
+                Path.Combine(generatedPackage, ".lake/build/lib/lean", module.Replace('.', '/')));
             var checkedExtractionArtifacts = ExtractionArtifacts();
-            var checkedBuildStates = certificateModules.ToDictionary(module => module, ExtractionBuildState);
+            var checkedBuildStates = certificateModules.ToDictionary(module => module, BuildState);
             void RequireExtractionArtifacts()
             {
                 var changes = new List<string>();
                 foreach (var (module, current) in ExtractionArtifacts())
                 {
                     var accepted = checkedExtractionArtifacts[module];
+                    ExtractionBuildState? after = null;
                     foreach (var part in accepted.Keys.Union(current.Keys, StringComparer.Ordinal))
                     {
                         var beforeHash = accepted.GetValueOrDefault(part, "missing");
                         var afterHash = current.GetValueOrDefault(part, "missing");
                         if (beforeHash == afterHash) continue;
+                        var before = checkedBuildStates[module];
+                        after ??= BuildState(module);
                         changes.Add($"{module}{part}: sha256 before={beforeHash}, after={afterHash}\n" +
-                            $"  before: {checkedBuildStates[module]}\n  after: {ExtractionBuildState(module)}");
+                            $"  before: {before.Description}\n  after: {after.Description}\n" +
+                            $"  {before.CompareInputs(after)}");
                     }
                 }
                 if (changes.Count == 0) return;
