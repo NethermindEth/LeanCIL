@@ -37,7 +37,7 @@ def Link.relocate (f : Nat → Nat) : Link → Link
   | .virtual targets => .virtual (targets.map fun (type, method) => (type, f method))
   | .aggregate constructor size => .aggregate (f constructor) size
   | .holder constructor size field => .holder (f constructor) size field
-  | .object constructor bases size => .object (f constructor) bases size
+  | .object constructor bases size fields => .object (f constructor) bases size fields
   | .indirect catalog => .indirect (catalog.map (ManagedTarget.relocate f))
 
 /-- A relocated link enters exactly the renamed methods of the original. -/

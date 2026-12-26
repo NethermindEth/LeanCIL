@@ -1615,6 +1615,79 @@ theorem storeAggregateField_contract (offset size : Nat) (stack values : List Va
     | split at executed
 #print axioms storeAggregateField_contract
 
+/-- The storage a struct-typed class field holds is a reference that forms. -/
+theorem fieldStorage_formed {memory : Memory} {field storage : Reference} {size : Nat}
+    (found : fieldStorage memory field size = .ok storage) :
+    form memory storage = .ok storage := by
+  unfold fieldStorage at found
+  simp only [Bind.bind, Except.bind] at found
+  repeat' first
+    | solve
+      | have formed := checkedAt_ok found
+        have same := form_returns_input _ _ _ formed
+        subst same
+        exact formed
+    | cases found
+    | split at found
+#print axioms fieldStorage_formed
+
+/-- A contract for a stack derived from `stack` holds for `stack` when the derived stack is
+    valid whenever `stack` is. -/
+theorem InstructionContract.restack {m result : Memory} {stack other values : List Value}
+    (contract : InstructionContract m result other values)
+    (valid : ValuesValid m stack → ValuesValid m other) :
+    InstructionContract m result stack values :=
+  ⟨contract.effect, fun hm inputs => contract.values hm (valid inputs)⟩
+#print axioms InstructionContract.restack
+
+/-- A struct-typed class field load preserves checked effects and stack validity. -/
+theorem classStructLoad_contract (owner : CIL.Extraction.TypeExpr) (offset size : Nat)
+    (stack values : List Value) (memory result : Memory)
+    (executed : classStructLoad owner offset size stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold classStructLoad at executed
+  simp only [Bind.bind, Except.bind] at executed
+  repeat' first
+    | solve
+      | exact (loadAggregateField_contract _ _ _ _ _ _ executed).restack fun inputs =>
+          ValuesValid.cons (fieldStorage_formed (by assumption)) inputs.tail
+    | cases executed
+    | split at executed
+#print axioms classStructLoad_contract
+
+/-- A struct-typed class field store preserves checked effects and stack validity. -/
+theorem classStructStore_contract (owner : CIL.Extraction.TypeExpr) (offset size : Nat)
+    (stack values : List Value) (memory result : Memory)
+    (executed : classStructStore owner offset size stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold classStructStore at executed
+  simp only [Bind.bind, Except.bind] at executed
+  repeat' first
+    | solve
+      | exact (storeAggregateField_contract _ _ _ _ _ _ executed).restack fun inputs =>
+          ValuesValid.cons inputs.head
+            (ValuesValid.cons (fieldStorage_formed (by assumption)) inputs.tail.tail)
+    | cases executed
+    | split at executed
+#print axioms classStructStore_contract
+
+/-- A struct-typed class field address leaves memory unchanged and pushes a reference that
+    forms. -/
+theorem classStructAddress_contract (owner : CIL.Extraction.TypeExpr) (offset size : Nat)
+    (stack values : List Value) (memory result : Memory)
+    (executed : classStructAddress owner offset size stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold classStructAddress at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.unchanged _) fun retained =>
+          ValuesValid.cons (fieldStorage_formed (by assumption)) retained.tail
+    | cases executed
+    | split at executed
+#print axioms classStructAddress_contract
+
 /-- A successful field displacement preserves memory and returns a valid reference. -/
 theorem structFieldAddress_contract (offset : Nat) (stack values : List Value) (m result : Memory)
     (h : structFieldAddress offset stack m = .ok (result, values)) :

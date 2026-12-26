@@ -195,7 +195,8 @@ def ImportSlotIndex.forLinks (imports : ImportSlotIndex) (methodCount : Nat)
       return (pc, <- slots.get? (target - methodCount))
     { calls, layouts := imports.layouts }
 
-/-- Each mention of an imported method in the instruction stream is a call at its linked pc. -/
+/-- Each mention of an imported method in the instruction stream is a call at its linked pc, or
+    exactly a `callvirt` when the slot stands for every implementation of an interface member. -/
 def BodyImports.checkUses (bound : BodyImports)
     (identities : Std.TreeMap (List Nat) ImportSlot) (code : List RawInstruction) : Bool :=
   let positions := Std.TreeMap.ofList bound.calls
@@ -203,12 +204,15 @@ def BodyImports.checkUses (bound : BodyImports)
     match instruction.operand, positions[pc]? with
     | .call site, expected =>
       match site.target, expected with
-      | .external name, some slot => instruction.opcode == 0x28 && slot.identity == name
+      | .external name, some slot =>
+        (!slot.interfaceDispatch && instruction.opcode == 0x28 ||
+          slot.interfaceDispatch && instruction.opcode == 0x6F) && slot.identity == name
       | .external name, none => !identities.contains (bytesOf name)
       | .managed _, slot => slot.isNone
     | _, slot => slot.isNone
 
-/-- Every use of a registered import identity has its own direct call at its linked pc. -/
+/-- Every use of a registered import identity has its own direct call at its linked pc; an
+    interface slot admits only a `callvirt` there, and any other slot only a `call`. -/
 theorem BodyImports.checked_call_has_link {bound : BodyImports}
     {identities : Std.TreeMap (List Nat) ImportSlot} {code : List RawInstruction}
     {instruction : RawInstruction} {pc : Nat} {site : CallSite} {identity : String}
@@ -218,7 +222,9 @@ theorem BodyImports.checked_call_has_link {bound : BodyImports}
     (target : site.target = .external identity)
     (registered : identities.contains (bytesOf identity) = true) :
     Exists fun slot => (Std.TreeMap.ofList bound.calls)[pc]? = some slot /\
-      instruction.opcode = 0x28 /\ slot.identity = identity := by
+      (slot.interfaceDispatch = false /\ instruction.opcode = 0x28 \/
+        slot.interfaceDispatch = true /\ instruction.opcode = 0x6F) /\
+      slot.identity = identity := by
   unfold BodyImports.checkUses at checked
   have accepted := List.all_eq_true.mp checked (instruction, pc) atPc
   cases entry : (Std.TreeMap.ofList bound.calls)[pc]? with

@@ -177,6 +177,7 @@ theorem storage_formed : storage.WellFormed where
     · simp [storage, zero] at found
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   frameLabels := .of_unlabeled fun _ _ found _ kind => by
     simp only [storage] at found
     split at found

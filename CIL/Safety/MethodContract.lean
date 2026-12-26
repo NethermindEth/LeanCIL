@@ -37,8 +37,9 @@ def Outside (footprint : List (Reference × Nat)) (id offset : Nat) : Prop :=
   ∀ entry ∈ footprint,
     id ≠ entry.1.allocation ∨ offset < entry.1.offset ∨ entry.1.offset + entry.2 ≤ offset
 
-/-- What a call may change in memory that existed before it: bytes, field references and read
-    authority inside `footprint`. Allocations and write authority are kept everywhere. -/
+/-- A call preserves earlier bytes, reference fields, collection contents and read authority
+    outside its footprint. A collection's contents have logical offset zero. Allocation metadata
+    and write authority are kept everywhere. -/
 structure Confined (footprint : List (Reference × Nat)) (before after : Memory) : Prop where
   grows : before.nextIdentity ≤ after.nextIdentity
   allocations : ∀ id, id < before.nextIdentity → after.allocations id = before.allocations id
@@ -50,11 +51,13 @@ structure Confined (footprint : List (Reference × Nat)) (before after : Memory)
     permitted after false ⟨id, offset⟩ = permitted before false ⟨id, offset⟩
   slots : ∀ id, id < before.nextIdentity → ∀ offset, Outside footprint id offset →
     after.slots id offset = before.slots id offset
+  collections : ∀ id, id < before.nextIdentity → Outside footprint id 0 →
+    after.collections id = before.collections id
 
 theorem Confined.refl (footprint : List (Reference × Nat)) (m : Memory) :
     Confined footprint m m :=
   ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl,
-    fun _ _ _ _ => rfl⟩
+    fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 /-- Issuing a frame identity keeps every byte and permission below the caller's watermark. -/
 theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory : Memory) :
@@ -64,7 +67,8 @@ theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory :
     entry.below.cells id old offset,
     fun id old offset => entry.below.permissions id old offset true,
     fun id old offset _ => entry.below.permissions id old offset false,
-    fun id old offset _ => entry.below.slots id old offset⟩
+    fun id old offset _ => entry.below.slots id old offset,
+    fun id old _ => entry.below.collections id old⟩
 #print axioms Confined.enterActivation
 
 theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last : Memory}
@@ -81,7 +85,9 @@ theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last 
     fun id bound offset outside => (right.readable id (old bound) offset outside).trans
       (left.readable id bound offset outside),
     fun id bound offset outside => (right.slots id (old bound) offset outside).trans
-      (left.slots id bound offset outside)⟩
+      (left.slots id bound offset outside),
+    fun id bound outside => (right.collections id (old bound) outside).trans
+      (left.collections id bound outside)⟩
 
 /-- A method body confined from its entered activation is confined from the caller's memory. -/
 theorem Confined.fromEntered {footprint : List (Reference × Nat)} {memory final : Memory}
@@ -99,7 +105,8 @@ theorem Confined.widen {small large : List (Reference × Nat)} {before after : M
     fun id bound offset outside => framed.cells id bound offset (narrow outside),
     framed.writable,
     fun id bound offset outside => framed.readable id bound offset (narrow outside),
-    fun id bound offset outside => framed.slots id bound offset (narrow outside)⟩
+    fun id bound offset outside => framed.slots id bound offset (narrow outside),
+    fun id bound outside => framed.collections id bound (narrow outside)⟩
 
 /-- Memory left untouched below a watermark covering every old allocation is confined to
     any footprint. -/
@@ -113,7 +120,8 @@ theorem Confined.ofMemoryBelow {footprint : List (Reference × Nat)} {before aft
     fun id bound offset _ => preserved.cells id (old bound) offset,
     fun id bound offset => preserved.permissions id (old bound) offset true,
     fun id bound offset _ => preserved.permissions id (old bound) offset false,
-    fun id bound offset _ => preserved.slots id (old bound) offset⟩
+    fun id bound offset _ => preserved.slots id (old bound) offset,
+    fun id bound _ => preserved.collections id (old bound)⟩
 
 /-- A method that uses only fresh storage during execution leaves every caller allocation,
     byte, object slot and access permission unchanged when its frame retires. -/
@@ -152,7 +160,8 @@ theorem Confined.nil_memoryBelow {before after : Memory} (framed : Confined [] b
       cases writing
       · exact framed.readable id bound offset fun _ member => nomatch member
       · exact framed.writable id bound offset,
-    fun id bound offset => framed.slots id bound offset (fun _ member => nomatch member)⟩
+    fun id bound offset => framed.slots id bound offset (fun _ member => nomatch member),
+    fun id bound => framed.collections id bound (fun _ member => nomatch member)⟩
 #print axioms Confined.nil_memoryBelow
 
 /-- A memory-preserving extension with a growing watermark is confined to the empty footprint. -/
@@ -164,7 +173,8 @@ theorem Confined.of_memoryBelow {before after : Memory}
     fun id bound offset _ => kept.cells id bound offset,
     fun id bound offset => kept.permissions id bound offset true,
     fun id bound offset _ => kept.permissions id bound offset false,
-    fun id bound offset _ => kept.slots id bound offset⟩
+    fun id bound offset _ => kept.slots id bound offset,
+    fun id bound _ => kept.collections id bound⟩
 #print axioms Confined.of_memoryBelow
 
 /-- Interval `inner` lies wholly inside interval `outer` of the same allocation. -/
@@ -191,7 +201,8 @@ theorem Confined.widen_within {small large : List (Reference × Nat)} {before af
     fun id bound offset outside => framed.cells id bound offset (narrow outside),
     framed.writable,
     fun id bound offset outside => framed.readable id bound offset (narrow outside),
-    fun id bound offset outside => framed.slots id bound offset (narrow outside)⟩
+    fun id bound offset outside => framed.slots id bound offset (narrow outside),
+    fun id bound outside => framed.collections id bound (narrow outside)⟩
 
 /-- Footprint entries in identities allocated after `before`, such as a callee's locals,
     can be dropped. -/
@@ -207,7 +218,8 @@ theorem Confined.forget_fresh {fresh footprint : List (Reference × Nat)} {befor
     fun id bound offset o => framed.cells id bound offset (outside bound o),
     framed.writable,
     fun id bound offset o => framed.readable id bound offset (outside bound o),
-    fun id bound offset o => framed.slots id bound offset (outside bound o)⟩
+    fun id bound offset o => framed.slots id bound offset (outside bound o),
+    fun id bound o => framed.collections id bound (outside bound o)⟩
 
 /-- A step that keeps all memory older than `first` keeps `Confined` when the watermark at `last`
     is still at or above `first`'s, as `WritableHomes.lower_le_nextIdentity` shows for a frame
@@ -225,7 +237,9 @@ theorem Confined.then_below_since {footprint : List (Reference × Nat)}
     fun id bound offset outside => (preserved.permissions id bound offset false).trans
       (framed.readable id bound offset outside),
     fun id bound offset outside =>
-      (preserved.slots id bound offset).trans (framed.slots id bound offset outside)⟩
+      (preserved.slots id bound offset).trans (framed.slots id bound offset outside),
+    fun id bound outside =>
+      (preserved.collections id bound).trans (framed.collections id bound outside)⟩
 
 /-- A step that keeps all memory older than `first`, such as frame entry or teardown,
     keeps `Confined`. -/
@@ -252,7 +266,7 @@ theorem Confined.setSlot {footprint : List (Reference × Nat)} {m : Memory} {fie
     {width : Nat} (value : ManagedReference) (member : (field, width) ∈ footprint)
     (positive : 0 < width) : Confined footprint m (setSlot m field value) := by
   refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl,
-    fun _ _ _ _ => rfl, ?_⟩
+    fun _ _ _ _ => rfl, ?_, fun _ _ _ => rfl⟩
   intro id _ offset outside
   simp only [CIL.Safety.setSlot]
   by_cases sameId : id = field.allocation
@@ -267,6 +281,22 @@ theorem Confined.setSlot {footprint : List (Reference × Nat)} {m : Memory} {fie
   · simp only [sameId, ite_false]
 #print axioms Confined.setSlot
 
+/-- Replacing a caller's collection requires a footprint covering its logical offset zero.
+    This location grants no byte access. -/
+theorem Confined.setCollection {footprint : List (Reference × Nat)} {memory : Memory}
+    {id : AllocationId} (state : CollectionState)
+    (covered : id < memory.nextIdentity → ¬ Outside footprint id 0) :
+    Confined footprint memory (CIL.Safety.setCollection memory id state) := by
+  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl,
+    fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, ?_⟩
+  intro other old outside
+  have different : other ≠ id := by
+    intro same
+    subst other
+    exact covered old outside
+  simp [CIL.Safety.setCollection, different]
+#print axioms Confined.setCollection
+
 /-- A checked write inside the footprint keeps every other byte and all write authority. -/
 theorem Confined.write {footprint : List (Reference × Nat)} {m result : Memory} {r : Reference}
     {bytes : List (BitVec 8)} {alignment : Nat}
@@ -280,7 +310,8 @@ theorem Confined.write {footprint : List (Reference × Nat)} {m result : Memory}
     rw [← writeViews_permitted m r bytes.length writing q]
     simp only [permitted, shape.1]
   refine ⟨Nat.le_of_eq shape.2.symm, fun id _ => by rw [write_allocations _ _ _ _ _ h],
-    ?_, ?_, ?_, fun id _ offset _ => by rw [write_slots h]⟩
+    ?_, ?_, ?_, fun id _ offset _ => by rw [write_slots h],
+    fun id _ _ => congrFun (write_collections h) id⟩
   · intro id _ offset outside
     exact write_outside _ _ _ _ _ _ _ h (outside _ member)
   · intro id _ offset
@@ -353,7 +384,10 @@ theorem Confined.trans_covered {footprint stepFootprint : List (Reference × Nat
         (left.readable id bound offset outside),
     fun id bound offset outside =>
       (right.slots id (old bound) offset (stepOutside bound outside)).trans
-        (left.slots id bound offset outside)⟩
+        (left.slots id bound offset outside),
+    fun id bound outside =>
+      (right.collections id (old bound) (stepOutside bound outside)).trans
+        (left.collections id bound outside)⟩
 
 /-- A write to a fresh allocation (`first.nextIdentity ≤ r.allocation`) after a confined prefix
     preserves `Confined footprint first`. -/
@@ -984,7 +1018,10 @@ theorem Confined.across_frame {footprint inner : List (Reference × Nat)}
         (entryBelow.permissions id bound offset false)),
     fun id bound offset outside => (exitBelow.slots id bound offset).trans
       ((framed.slots id (old bound) offset (narrow bound outside)).trans
-        (entryBelow.slots id bound offset))⟩
+        (entryBelow.slots id bound offset)),
+    fun id bound outside => (exitBelow.collections id bound).trans
+      ((framed.collections id (old bound) (narrow bound outside)).trans
+        (entryBelow.collections id bound))⟩
 
 #print axioms Confined.across_frame
 

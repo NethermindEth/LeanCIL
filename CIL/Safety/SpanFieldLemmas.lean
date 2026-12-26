@@ -161,6 +161,7 @@ theorem storeSpanField_wellFormed {memory result : Memory} {field : Reference} {
     allocations := saved.allocations
     slots := saved.slots
     pools := saved.pools
+    collections := saved.collections
     frameLabels := saved.frameLabels
     views := ?_ }
   intro grant member
@@ -354,7 +355,7 @@ theorem Memory.Equivalent.spanFieldWrite {m n : Memory} (same : m.Equivalent n)
     (CIL.Safety.spanFieldWrite m field view).Equivalent
       (CIL.Safety.spanFieldWrite n field view) := by
   refine ⟨same.allocations, ?_, ?_, same.nextIdentity, same.staticBindings, same.stackLimit,
-    same.heapBudget, ?_, same.literals, same.pools⟩
+    same.heapBudget, ?_, same.literals, same.pools, same.collections⟩
   · simp only [CIL.Safety.spanFieldWrite, setSlot, same.cells]
   · intro writing reference
     change permitted { setSlot m field view.reference with

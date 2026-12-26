@@ -62,6 +62,7 @@ on manual dispatch in `.github/workflows/self-admission.yml` across six parallel
 | Referenced assemblies and pins | `assemblies`, `evidence`, `dispatch`, `exportstyped` |
 | Class-instance proofs over linked objects | `pool`, `evidence` |
 | ArrayPool runtime calls and rental cleanup | `arraypool`, `evidence` |
+| `List<T>` runtime models and the collection table | `evidence` |
 | Loop contracts, runtime comparisons and control-flow validation | `loops` |
 | Generated proof outlines | `outlines`, `outlines-components` |
 | Shared stepping, return and contract tactics | `loops`, `outlines`, `outlines-components`, examples, and `Tests.Automation`, `Tests.StoreFacts`, `Tests.MethodContract`, `Tests.CodeAt`; compare [proof cost](#proof-cost) with the base |
@@ -83,6 +84,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports and conditional caller verification |
+| `interfaces` | interface calls through assumed contracts and conditional caller verification |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |

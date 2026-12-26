@@ -80,6 +80,9 @@ internal static class NativeOperands
                 ? new StackType(array.Kind, new LocalKind.Array(array)) : array.Kind;
         var reference = type is ByReferenceType;
         var value = reference ? ((ByReferenceType)type).ElementType : type;
+        if (Spans.IsMemory(value))
+            return new(reference ? Kind.Reference : Kind.Other,
+                new LocalKind.ByteMemory(Spans.Writable(value), reference));
         if (Spans.Is(value) && value is GenericInstanceType span &&
             EnumTypes.IsEnum(span.GenericArguments[0]))
         {
@@ -133,7 +136,7 @@ internal static class NativeOperands
     // A shared array pool is a call receiver instead, so it loads as an object.
     static bool UnnamedClassField(FieldReference field) =>
         OpaqueClassField(field) && FieldType(field) is GenericInstanceType or { MetadataType: MetadataType.Object } &&
-        !ArrayPools.Reference(FieldType(field));
+        !ArrayPools.Reference(FieldType(field)) && !Lists.Reference(FieldType(field));
 
     // An object reference whose class is outside the model; it only ever reaches a field, a test or a comparison.
     static bool OpaqueClassField(FieldReference field) =>
@@ -319,18 +322,8 @@ internal static class NativeOperands
             }
             else
             {
-                var pops = instruction.OpCode.StackBehaviourPop switch
-                {
-                    StackBehaviour.Pop0 => 0,
-                    StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
-                    StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or
-                        StackBehaviour.Popi_popi8 or StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or
-                        StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
-                    StackBehaviour.Popi_popi_popi or StackBehaviour.Popref_popi_popi or
-                        StackBehaviour.Popref_popi_popi8 or StackBehaviour.Popref_popi_popr4 or
-                        StackBehaviour.Popref_popi_popr8 or StackBehaviour.Popref_popi_popref => 3,
-                    _ => throw new InvalidDataException($"Unsupported native stack effect: {instruction}")
-                };
+                var pops = StackEffects.FixedPops(instruction.OpCode) ??
+                    throw new InvalidDataException($"Unsupported native stack effect: {instruction}");
                 var popped = new List<StackType>();
                 for (var index = 0; index < pops; index++) popped.Add(Pop());
                 var pushes = instruction.OpCode.StackBehaviourPush;

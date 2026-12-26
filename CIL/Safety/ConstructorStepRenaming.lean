@@ -211,7 +211,7 @@ theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : Allocatio
         bounds
     · exact related.constructHolder frames sourceFormed targetFormed staticBounds _ _ _ _ stack
         bounds
-    · exact related.constructObject frames sourceFormed targetFormed staticBounds _ _ _ _ stack
+    · exact related.constructObject frames sourceFormed targetFormed staticBounds _ _ _ _ _ stack
         bounds observable
 
 #print axioms Memory.Renamed.stepNewobj

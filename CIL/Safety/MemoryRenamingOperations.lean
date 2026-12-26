@@ -19,6 +19,7 @@ theorem Memory.Renamed.prependView {mapping : AllocationRenaming} {scopes : Nat 
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, related.cells, ?_,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
     related.frameLabels⟩
   intro reference referenceBound writing
   change (viewContains (mapping.view view) (mapping.reference reference) &&
@@ -40,6 +41,7 @@ theorem Memory.Renamed.prependPrivateView {mapping : AllocationRenaming}
   refine ⟨related.sourceLimit, related.targetLimit, related.allocations, related.cells, ?_,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
     related.frameLabels⟩
   intro reference bound writing
   have excluded : viewContains view (mapping.reference reference) = false := by
@@ -59,6 +61,7 @@ theorem Memory.Renamed.expire {mapping : AllocationRenaming} {scopes : Nat → N
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
     fun other bound sourceLabel targetLabel sourceFound targetFound =>
       related.frameLabels other bound sourceLabel targetLabel (by simpa using sourceFound)
         (by simpa using targetFound)⟩
@@ -88,6 +91,7 @@ theorem Memory.Renamed.expirePrivate {mapping : AllocationRenaming} {scopes : Na
   refine ⟨related.sourceLimit, related.targetLimit, ?_, related.cells, related.permissions,
     related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
     related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
     fun other bound sourceLabel targetLabel sourceFound targetFound =>
       related.frameLabels other bound sourceLabel targetLabel sourceFound
         (by simpa using targetFound)⟩
@@ -114,6 +118,7 @@ theorem Memory.Renamed.write {mapping : AllocationRenaming} {scopes : Nat → Na
     refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_, ?_,
       related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
       related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
       related.frameLabels⟩
     · intro identity identityBound offset
       have identities : mapping.image identity = mapping.image reference.allocation ↔
@@ -148,6 +153,7 @@ theorem Memory.Renamed.writePrivate {mapping : AllocationRenaming} {scopes : Nat
     refine ⟨related.sourceLimit, related.targetLimit, related.allocations, ?_, ?_,
       related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
       related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+      related.collections,
       related.frameLabels⟩
     · intro identity bound offset
       simp only [privateHome identity bound, false_and, ite_false]

@@ -3,7 +3,8 @@
 Read this page to verify a caller against a contract that a separately compiled library
 publishes in a sidecar file, `Lib.leancil.contracts`. It covers the `extract` options, the
 sidecar schema, the form the caller theorem must have and what the result does and does not
-establish. Publishing a sidecar is in
+establish, and how to call an interface member through a contract the caller
+[assumes](#assumed-interface-contracts). Publishing a sidecar is in
 [publishing verified contracts](CONSUMERS.md#publishing-verified-contracts); generic instances
 and struct references are in [typed imports](TYPED-IMPORTS.md).
 
@@ -246,9 +247,11 @@ A `verified.json` certificate lists `imports` accepted via `published-certificat
 obligations.
 Hashes and certification records never discharge those assumptions.
 
-`identity.json` schema 3 records each slot's identity, implementation path/hash,
+`identity.json` schema 4 records each slot's identity, implementation path/hash,
 kind, sidecar path/hash, interface digest, contract constant and closure digest.
-It also hashes each generated interface source. The final extraction recheck
+It also hashes each generated interface source, and records each
+[assumed interface contract](#assumed-interface-contracts) with its slot and the options that
+named it. The final extraction recheck
 runs before a successful report is published. A manifest of another schema is
 rejected; run `leancil extract` again.
 
@@ -288,6 +291,69 @@ import also carries its `assumption` and no certification theorem or statement. 
 `assumedContracts` and `deploymentObligation`. The CLI prints `Verified assuming unproved
 contracts` and each assumption, and a gate row has status `verified-assuming`. Forced full
 verification rejects an import that is assumed or relies on an assumed contract.
+
+## Assumed interface contracts
+
+A caller that receives an interface from an assembly outside the extraction can call its members
+through contracts it states itself. No implementation is named or pinned: each contract is assumed
+of every implementation the runtime can select, so the caller's result is conditional on it and no
+check ever discharges it.
+Each member is one linked method in the model, so the assumption also covers determinism: each
+call's result and effect are determined by the receiver, the arguments and the modelled memory,
+and two calls on the same receiver with unchanged memory return the same value. An
+implementation whose result depends on state outside the model, such as a mutable static or
+another thread's writes, does not meet it.
+
+```
+leancil extract App.dll 'App.Rules::SizeLimit(Spec.ILimits)' extracted scalar \
+  --assume-interface-contract 'Spec.ILimits::get_IsEnabled()=Contracts.enabled' \
+  --assume-interface-contract 'Spec.ILimits::get_MaxSize()=Contracts.maxSize' \
+  --assume-interface-source Contracts=Contracts.lean
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--assume-interface-contract 'Type::Member(parameters)=Module.constant'` | The `MethodContract` assumed of every implementation of an instance member, named as in a method selector. The contract's first argument is the receiver. |
+| `--assume-interface-source Module=path.lean` | The Lean source that declares the contracts. Required when a contract is given, and rejected without one. |
+
+The extractor resolves each selector against the assembly references of the input and its
+pinned assemblies. An unqualified declaring type must name exactly one assembly. To select
+among assemblies with the same type name, prefix the selector with its assembly scope, as in
+`[Spec,1.0.0.0]Spec.ILimits::get_MaxSize()=Contracts.maxSize`. For a signed or non-neutral
+assembly, use `[name,version,culture,publicKeyToken]`, with `neutral` for an empty culture
+and `null` for an absent token. Both the receiver and the member must belong to that assembly.
+
+The admitted shape is narrow:
+
+- The declaring type's assembly is neither selected, pinned with `--reference`, nor a platform
+  assembly. The extractor does not read that assembly: the platform table states the type as a
+  nongeneric interface, and Lean admits a parameter of it only at that kind. The statement is
+  part of the assumption; the strict audit checks it when the assembly's image is supplied. The
+  contract covers every body the runtime can select for the member, whatever its declaring type.
+- The member is a nongeneric instance member of a nongeneric type, with the default calling
+  convention, called by an unprefixed `callvirt`. A `constrained.` call keeps the
+  constrained-call resolution it has without the options.
+- Values of the type are admitted only as parameters. A local, field, return value or array
+  element of the type remains unsupported.
+- Every member a method calls on such a type needs a contract; the extraction fails at the first
+  call of a member without one.
+- A contract must be a `MethodContract` whose footprint is empty for every input, for members
+  that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
+  verification fails for a contract whose footprint is not definitionally `[]`.
+
+Each member gets an import slot after the published imports' slots. The `callvirt` checks its
+receiver: a null receiver throws `NullReferenceException` before any implementation runs.
+Otherwise it calls the slot, whose behavior is exactly what `Extracted.ImportsHold` assumes. The
+caller theorem has the conditional form of the previous section, and the audit rebuilds the
+premise from `identity.json` in the same way.
+
+`check` replays the recorded options; passing them again is rejected. Verification reports each
+contract on the CLI as an assumed interface contract and lists it in `verified.json` under
+`interfaceContracts`, accepted via `assumed-interface-contract`, beside its premise in
+`contractImports`. Each assumption also appears in `assumedContracts` alongside any assumptions
+from published imports. Gates report `verified-assuming` for a caller that relies on one.
+An extraction with an assumed interface contract cannot export contracts and
+cannot use full implementation verification, since nothing discharges the assumption.
 
 ## Transitive imports
 

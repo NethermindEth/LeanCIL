@@ -389,10 +389,10 @@ structure StaticDescriptor where
   /-- A constructor-fixed value extraction cannot compute. Loads read the caller's static binding
       and fault without one; `bytes` gives only the width and its contents are never read. -/
   opaqueValue : Bool := false
-  /-- `some` for a field holding an array of `bytes.length / width` elements the static
-      constructor fixed: loads push a view of the read-only storage instead of a scalar. -/
+  /-- A primitive array field. An opaque field holds one reference slot. A computed field
+      provides immutable storage for the elements. -/
   array : Option ArrayElement := none
-  /-- For an array field, the constructor code `StaticValuesValid` reruns to rebuild `bytes`. -/
+  /-- For a computed array, the constructor code `StaticValuesValid` reruns to rebuild `bytes`. -/
   arrayInitializer : Option StaticArrayInitializer := none
   deriving DecidableEq, Repr
 
@@ -447,8 +447,10 @@ inductive Link where
   | aggregate (constructor : Nat) (size : Fin (2^64))
   /-- A constructor whose temporary has one reserved span field. -/
   | holder (constructor : Nat) (size : Fin (2^64)) (field : SpanField)
-  /-- `newobj` of a class: its constructor, admitted bases nearest first, and field bytes. -/
+  /-- `newobj` of a class: its constructor, admitted bases nearest first, field bytes, and the
+      index and struct size of each struct-typed field, which gets its own zeroed allocation. -/
   | object (constructor : Nat) (bases : List Extraction.TypeExpr) (size : Nat)
+      (fields : List (Nat × Nat))
   /-- The body whose managed identity an `ldftn` pushes. Taking its address enters no body. -/
   | address (method : Nat)
   /-- `calli`: the bodies a method pointer of the site's signature may name. -/
@@ -458,7 +460,7 @@ inductive Link where
 /-- Every method index a link may enter. -/
 def Link.callees : Link → List Nat
   | .direct method | .aggregate method _ | .holder method _ _
-  | .object method _ _ => [method]
+  | .object method _ _ _ => [method]
   | .virtual targets => targets.map Prod.snd
   | .address _ => []
   | .indirect catalog => catalog.map ManagedTarget.method
