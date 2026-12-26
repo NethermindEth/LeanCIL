@@ -383,6 +383,15 @@ theorem allocated_storeLocal_reference_valid (m home result : Memory) (activatio
     (allocateHome_fresh _ _ _ _ _ allocation).2.2)]
   exact allocateHome_reference_valid _ _ _ _ _ allocation
 
+/-- The zeroed holder temporary retains its allocated reference. -/
+theorem allocated_holder_reference_valid {before home : Memory} {activation size : Nat}
+    {reference : Reference} {field : SpanField}
+    (allocated : allocateHome before activation size 1 [(field.offset, spanFieldSize)] =
+      .ok (reference, home)) :
+    form (initStructHome home reference size [field] true) reference = .ok reference :=
+  allocateHome_reference_valid before home activation size reference allocated
+#print axioms allocated_holder_reference_valid
+
 /-- Every value the action carries is valid in its memory: the new stack, the returned
     values, or a child's arguments together with the caller stack left behind. -/
 def FrameAction.LiveValues (action : FrameAction) : Prop :=
@@ -890,7 +899,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
                   | apply localAddress_result_valid; assumption
                   | apply allocated_store_reference_valid <;> assumption
                   | apply allocated_storeLocal_reference_valid <;> assumption
-                  | exact allocateHome_reference_valid _ _ _ _ _ (by assumption)
+                  | apply allocated_holder_reference_valid; assumption
                 · first
                   | exact retained
                   | exact retained.drop _
