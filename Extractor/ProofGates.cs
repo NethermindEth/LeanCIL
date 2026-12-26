@@ -1352,8 +1352,7 @@ partial class Program
         // proof author's own and may be unsatisfiable.
         if (claim.usesImports is not { } usesImports)
             return $"{theorem}'s audit did not report whether it holds under an import premise.";
-        if (usesImports && (!identity.TryGetProperty("imports", out var imports) ||
-            imports.GetArrayLength() == 0))
+        if (usesImports && ImportSlots(identity).Length == 0)
             return $"{theorem} requires an import premise but the extraction has no imports.";
         if (claim.program != ExtractedProgram)
             return $"{theorem} states {claim.contract} of {
