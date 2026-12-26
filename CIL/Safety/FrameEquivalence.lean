@@ -95,7 +95,7 @@ theorem Memory.Equivalent.storeHolder {m n : Memory} (same : m.Equivalent n)
     (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) :
     ResultEquivalent Memory.Equivalent (CIL.Safety.storeHolder m home size field bytes view)
       (CIL.Safety.storeHolder n home size field bytes view) := by
-  unfold CIL.Safety.storeHolder
+  simp only [CIL.Safety.storeHolder]
   split
   · exact .error _
   · apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
@@ -116,7 +116,10 @@ theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
   | bytes kind reference => simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot]
   | opaque128 value => cases value <;> rfl
   | structWithSpans size spans reference =>
-    simp only [CIL.Safety.loadLocal, same.loadHolder]
+    rcases spans with _ | ⟨field, _ | rest⟩
+    · rfl
+    · exact same.loadHolder reference size field
+    · rfl
   | span width writable value =>
     cases value <;> simp only [CIL.Safety.loadLocal, same.spanValidate]
   | array element value =>

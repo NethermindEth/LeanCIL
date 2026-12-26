@@ -555,6 +555,7 @@ theorem loadHolder_valid {memory : Memory} {home : Reference} {size : Nat} {fiel
     | solve
       | cases loaded
         exact ⟨loadSpanField_validate (checkedAt_ok (by assumption)), rfl⟩
+    | cases loaded
     | split at loaded
 #print axioms loadHolder_valid
 
@@ -1904,6 +1905,7 @@ theorem transferHolder_contract (size : Nat) (field : SpanField) (stack values :
       | cases executed
         exact InstructionContract.of_effect (.unchanged _) fun retained =>
           ValuesValid.cons (loadHolder_valid (by assumption)).1 retained.tail
+    | cases executed
     | split at executed
 #print axioms transferHolder_contract
 

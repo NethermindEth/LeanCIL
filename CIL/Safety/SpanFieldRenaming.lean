@@ -297,7 +297,7 @@ theorem Memory.Renamed.loadHolder (related : Memory.Renamed mapping scopes sourc
     ResultRenamed mapping (fun left right => right = mapping.value left)
       (CIL.Safety.loadHolder source home size field)
       (CIL.Safety.loadHolder target (mapping.reference home) size field) := by
-  unfold CIL.Safety.loadHolder
+  simp only [CIL.Safety.loadHolder]
   split
   · exact .error _
   · apply (related.checkedRead home bound field.offset 1 (.address home) field.offset).bind
