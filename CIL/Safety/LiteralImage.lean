@@ -14,7 +14,7 @@ def bytesOfString (text : String) : List (BitVec 8) :=
 
 /-- A loader-owned string allocation aligned for object access. -/
 def storage (bytes : List (BitVec 8)) : Allocation :=
-  ⟨.object stringObjectType, ⟨bytes.length, objectAlignment, []⟩, true, []⟩
+  ⟨.object stringType, ⟨bytes.length, objectAlignment, []⟩, true, []⟩
 
 /-- The modeled length field, padding and null terminator take ten bytes in addition to
     the two bytes for each UTF-16 code unit. -/

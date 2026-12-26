@@ -44,7 +44,7 @@ def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option R
   | .newarr element => match body.elementShape element with
     | .reference element => some (referenceArrayType element)
     | _ => none
-  | .newString => some stringObjectType
+  | .newString => some stringType
   | _ => none
 
 /-- A step's memory and frame changes, with successful primitive operations as evidence.
@@ -546,7 +546,7 @@ theorem StepContract.newString {body : CIL.Method} {site : Nat} {frame : Frame}
   split at success
   · cases success
   · have effect := allocateObject_effect success
-    apply StepContract.of_effect (.objectAllocation effect (by simp only [objectSiteType]))
+    apply StepContract.of_effect (.objectAllocation effect (.inl rfl))
     intro _ _ retained
     exact ValuesValid.cons effect.object_valid retained
 
