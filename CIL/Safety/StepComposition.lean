@@ -461,6 +461,20 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_return_null
 
+/-- `new string(char, int)` on its two scalar operands runs as its instruction.
+    Scalar operands are never unspecified, so no observation check remains. -/
+@[cil_step] theorem modelStep_stringFill (count character : BitVec 32) (rest : List Value) :
+    modelStep (some .stringFill) body pc frame
+      (.scalar (.i32 count) :: .scalar (.i32 character) :: rest) memory = (do
+      let (result, values) ←
+        stringFillInstruction (.scalar (.i32 count) :: .scalar (.i32 character) :: rest) memory
+      return .next (pc + 1) values frame result) := by
+  dsimp only [modelStep, observedCall, runModel, CIL.RuntimeModel.observerCount,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, CIL.Value.hasUnspecified]
+  rfl
+
+#print axioms modelStep_stringFill
+
 /-- A call without a link whose method's model is an intrinsic steps as that intrinsic, which
     decides itself which operand bits it reads. -/
 theorem step_call_intrinsic {method : Extraction.MethodRef} {prefixes : CallPrefixes}

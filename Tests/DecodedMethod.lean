@@ -93,6 +93,23 @@ theorem endianFieldDecodes :
 
 #print axioms endianFieldDecodes
 
+/-- `String.Empty` loads the empty literal: only the exact runtime field and only under `ldsfld`.
+    It also needs no static field evidence, which would claim the load reads module storage. -/
+theorem emptyStringFieldDecodes :
+    let field := emptyStringField
+    let wrong := [{ field with owner := .object "Foreign" "System.String" },
+      { field with owner := .object runtimeScope "System.Other" },
+      { field with name := name!"Other" }, { field with type := int32 }]
+    let data : StaticFieldSite :=
+      ⟨{ identity := 3, field, bytes := [0, 0, 0, 0, 0, 0, 0, 0], alignment := 8 }, none⟩
+    fieldCode 126 field = .ok [.ldstr ""] ∧
+      wrong.all (fun other => decide (fieldCode 126 other = liveHoleAt 0 126)) ∧
+      [127, 128].all (fun opcode => decide (fieldCode opcode field = liveHoleAt 0 opcode)) ∧
+      fieldCode 126 field [(0, data)] = liveHoleAt 0 126 := by
+  decide +kernel
+
+#print axioms emptyStringFieldDecodes
+
 /-- Both RVA opcodes bind the descriptor's field and require its complete declared storage. -/
 theorem rvaFieldsDecode :
     let field : FieldRef := ⟨.object "Fixture" "Tables", 1, .atom "Fixture" "Data" .valueType,

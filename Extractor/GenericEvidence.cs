@@ -358,10 +358,13 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             fieldType = fields[index].Type;
         }
         // Lean refuses such an operand at every pc, reachable or not, so the access is a stated blocker.
-        else if (!(instruction.OpCode.Code == Code.Ldsfld && FeatureProfile.PlatformField(field) is not null))
+        else if (!(instruction.OpCode.Code == Code.Ldsfld &&
+            (FeatureProfile.PlatformField(field) is not null || StringModels.EmptyField(field))))
+        {
             throw new InvalidDataException(
                 $"IL_{instruction.Offset:x4}: Unsupported field access: {field.FullName}\n" +
                 "  Its owner has no carried definition, so no metadata row gives the field's position.");
+        }
         // A class field of a type outside the model holds an object reference like an admitted one.
         var heldType = !isStatic && ObjectTypes.Is(field.DeclaringType) && ObjectTypes.Opaque(fieldType) &&
             fieldType is not GenericInstanceType ? ObjectType(fieldType) : Type(fieldType);

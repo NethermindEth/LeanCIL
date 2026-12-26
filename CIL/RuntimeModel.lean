@@ -3,13 +3,13 @@ import CIL.Instructions
 /-!
 # Runtime models
 
-A runtime model is the meaning the checked interpreter gives a call to a runtime library method
-whose body is not extracted: an intrinsic, a checked memory helper, a hardware feature test, a
-constant, a reference comparison or subtraction, an unaligned typed transfer, `Unsafe.SkipInit`,
-the `System.Object` constructor, a span constructor run in place on a span local, an array-pool
-operation or a stack probe answered by the caller.
-`CIL.Safety.runModel` executes a model, and `MemoryOp.callReached` names the memory operations
-no opcode emits.
+A runtime model is the meaning the checked interpreter gives a call to an unextracted method.
+It is an intrinsic, a checked memory helper, a hardware feature test or a constant.
+It is a reference comparison or subtraction, an unaligned typed transfer or `Unsafe.SkipInit`.
+It is the `System.Object` constructor or a span constructor run in place on a span local.
+It is an array-pool operation, a stack probe answered by the caller or a string constructor.
+`CIL.Safety.runModel` executes a model.
+`MemoryOp.callReached` names the memory operations no opcode emits.
 -/
 
 namespace CIL
@@ -66,6 +66,8 @@ inductive RuntimeModel where
   /-- `RuntimeHelpers.TryEnsureSufficientExecutionStack`: the next answer the caller supplies,
       since the model has no stack depth to decide it. -/
   | stackProbe
+  /-- `new string(char, int)`: a fresh string of the count's copies of the character. -/
+  | stringFill
   deriving DecidableEq, Repr
 
 /-- Operands a model observes; the checked interpreter rejects the call when any of them has
@@ -77,7 +79,7 @@ def RuntimeModel.observerCount : RuntimeModel → Nat
   | .referenceCompare _ | .referenceSubtract => 2
   | .typedTransfer _ store => if store then 2 else 1
   | .skipInit | .typeFromHandle => 1
-  | .typeEquality _ => 2
+  | .typeEquality _ | .stringFill => 2
   | .arrayPool .shared _ => 0
   | .arrayPool .rent _ => 2
   | .arrayPool .release _ => 3

@@ -9,6 +9,7 @@ import CIL.Safety.ArrayResultLemmas
 import CIL.Safety.ArrayPoolEffects
 import CIL.Safety.ObjectAllocationLemmas
 import CIL.Safety.SpanConstructionLemmas
+import CIL.Safety.StringLemmas
 
 /-!
 # What one checked step may change
@@ -47,10 +48,11 @@ def objectSiteType (body : CIL.Method) (pc : Nat) : CIL.Instruction → Option R
     | _ => none
   | _ => none
 
-/-- A step's memory and frame changes, with successful primitive operations as
-    evidence. Value-stack validity is independent of this effect classification. Only the
-    `operation` executed at `site` may create an instance, and only of the type
-    `objectSiteType` gives it there. -/
+/-- A step's memory and frame changes, with successful primitive operations as evidence.
+    Value-stack validity is independent of this effect classification.
+    Only the `operation` executed at `site` may create an instance.
+    It has the type `objectSiteType` gives it there, or it is a string from a string constructor.
+-/
 inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instruction) (frame : Frame)
     (m : Memory) :
     Frame → Memory → Prop where
@@ -63,7 +65,7 @@ inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instructi
   | pool {result} (effect : PoolEffect m result) :
       StepEffect body site operation frame m frame result
   | objectAllocation {type object result} (effect : ObjectAllocationEffect m type object result)
-      (created : objectSiteType body site operation = some type) :
+      (created : objectSiteType body site operation = some type ∨ type = stringType) :
       StepEffect body site operation frame m frame result
   | stackAllocation {reference final result}
       (effect : StackAllocationEffect m frame reference final result) :
@@ -491,7 +493,8 @@ theorem StepContract.objectAllocation {body : CIL.Method} {site : Nat} {frame : 
       (.call callee (.object (.address object) :: arguments)
         (.object (.address object) :: stack.drop argc) result) := by
   have effect := allocateObject_effect success
-  apply StepContract.of_effect (.objectAllocation effect (by simp only [objectSiteType, linked]))
+  apply StepContract.of_effect
+    (.objectAllocation effect (.inl (by simp only [objectSiteType, linked])))
   intro hm extension retained
   exact ⟨ValuesValid.cons effect.object_valid
       (callArguments_preserved _ _ _ _ _ hm extension checked),
@@ -526,7 +529,7 @@ theorem StepContract.newarr {body : CIL.Method} {site : Nat} {frame : Frame}
       obtain ⟨size, created⟩ := newReferenceArray_allocation allocated
       have effect := allocateObject_effect created
       apply StepContract.of_effect (.objectAllocation effect
-        (by simp only [objectSiteType, shaped]))
+        (.inl (by simp only [objectSiteType, shaped])))
       intro _ _ retained
       exact ValuesValid.cons effect.object_valid retained.tail
   | method signature => simp [shaped, allocateElements] at success
@@ -702,6 +705,27 @@ theorem StepContract.spanToArray {body : CIL.Method} {site : Nat} {operation : C
 
 #print axioms StepContract.spanToArray
 
+/-- `new string(char, int)` replaces its two arguments with the interned literal or a fresh string.
+    Memory is unchanged in the first case. -/
+theorem StepContract.stringFill {body : CIL.Method} {site pc : Nat}
+    {operation : CIL.Instruction} {frame : Frame} {stack values : List Value}
+    {memory result : Memory}
+    (executed : stringFillInstruction stack memory = .ok (result, values)) :
+    StepContract body site operation frame stack memory (.next pc values frame result) := by
+  unfold stringFillInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | split at executed | cases executed
+  all_goals first
+    | (have contract := stringLiteralInstruction_contract _ _ _ _ _ (by assumption)
+       exact ⟨.memory (.ordinary contract.effect),
+         fun formed valid => contract.values formed valid.tail.tail⟩)
+    | (have effect := allocateString_effect (by assumption)
+       apply StepContract.of_effect (.objectAllocation effect (.inr rfl))
+       intro _ _ retained
+       exact ValuesValid.cons effect.object_valid retained.tail.tail)
+
+#print axioms StepContract.stringFill
+
 /-- A runtime model preserves the caller's frame and has the checked effect of its operation. -/
 theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     {pc : Nat} {frame : Frame} {stack : List Value} {memory : Memory} {action : FrameAction}
@@ -717,6 +741,7 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
     | exact StepContract.emptyArray (by assumption)
     | exact StepContract.viewed (by assumption) (StepContract.spanFields (by assumption)
         (StepContract.spanToArray (by assumption)))
+    | exact StepContract.stringFill (by assumption)
     | (apply StepContract.spanInPlace <;> first | assumption | rfl)
     | exact StepContract.instruction (memoryInstruction_contract _ _ _ _ _ (by assumption))
     | exact StepContract.instruction (observedTransfer_contract _ _ _ _ _ _ (by assumption))

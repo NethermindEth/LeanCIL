@@ -30,6 +30,7 @@ import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
 import CIL.Extraction.ArrayResultModels
 import CIL.Extraction.StackProbeModel
+import CIL.Extraction.StringModels
 
 /-!
 # Runtime model resolution
@@ -78,6 +79,7 @@ def modelFamilies : List (List ModelEntry) := [
   spanConstructorEntries,
   valueTupleEntries,
   [stackProbeEntry],
+  [stringFillEntry],
 ]
 
 /-- The runtime methods with a model. -/

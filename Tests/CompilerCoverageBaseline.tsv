@@ -795,9 +795,11 @@ Examples:System.Span`1<System.Runtime.Intrinsics.Vector128`1<System.UInt64>> Exa
 Examples:System.Span`1<System.UInt32> Examples.ReinterpretedSpans::Words(System.Span`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Span`1<System.UIntPtr> Examples.MemorySpans::ArrayAsSpanRange(System.UIntPtr[],System.Int32,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Guards::Required(System.String)	A	A	A	A	A	A	A	A
+Examples:System.String Examples.Strings::Empty()	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::OrNone(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Pick(System.Boolean,System.String,System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Relabel(Examples.Labelled,System.String)	A	A	A	A	A	A	A	A
+Examples:System.String Examples.Strings::Stars(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.String[] Examples.ArrayPooling::ReferenceElements(System.Int32)	B	B	B	B	B	B	B	B
 Examples:System.String[] Examples.ArrayResults::EmptyStrings()	B	B	B	B	B	B	B	B
 Examples:System.String[] Examples.TagArrays::Create(System.Int32)	A	A	A	A	A	A	A	A

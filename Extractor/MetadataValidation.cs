@@ -981,6 +981,15 @@ internal static class MetadataValidation
                         skipped.Add(instruction);
                     continue;
                 }
+                if (instruction.OpCode.Code == Code.Ldsfld && instruction.Operand is FieldReference empty &&
+                    StringModels.EmptyFieldQuery(empty))
+                {
+                    if (!Check(method, instruction, () => StringModels.EmptyField(empty), named: true))
+                    {
+                        skipped.Add(instruction);
+                    }
+                    continue;
+                }
                 if (StaticValues.IsLoad(instruction) && instruction.Operand is FieldReference loaded)
                 {
                     if (!Check(method, instruction, () => StaticLoad(instruction, loaded), named: true))

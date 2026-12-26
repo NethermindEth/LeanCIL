@@ -339,15 +339,12 @@ What `MetadataResolution` and `MetadataBinding` check:
   (1, 2, 4 or 8 bytes, including 8 for native integers).
   The field references must declare `Item1` as `!0`, `Item2` as `!1` and `Item3` as `!2`, or the
   check fails with `operandMismatch`. Any other instance field of an owner outside the
-  carried slices, and any other member of the tuple, fails with `unboundInstanceField`. A static
-  field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's
-  definition in a carried slice and otherwise fails with `unboundStaticField`; the one exception is
-  System.Runtime's `BitConverter.IsLittleEndian`, admitted only as an `ldsfld`, which the feature
-  check reads as the profile's endianness constant. A static field named through a generic
-  instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation
-  has its own storage. The descriptor of the static site at an access must name the instruction's
-  field operand as its `field`. For ordinary statics, `Method.ofClosed?` reads the descriptor
-  from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
+  carried slices, and any other member of the tuple, fails with `unboundInstanceField`.
+  A static field access by `ldsfld`, `ldsflda`, `stsfld` or a field `ldtoken` likewise needs its owner's definition in a carried slice and otherwise fails with `unboundStaticField`.
+  The two exceptions are admitted only as an `ldsfld` (`platformConstantKind?`): System.Runtime's `BitConverter.IsLittleEndian`, whose owner's platform definition must state the byte order and which the feature check reads as the profile's endianness constant, and System.Runtime's `string.Empty`, whose owner's platform definition must be a class and which decodes to `ldstr ""`.
+  A static field named through a generic instantiation of its owner fails with `instantiatedStaticField`, since each closed instantiation has its own storage.
+  The descriptor of the static site at an access must name the instruction's field operand as its `field`.
+  For ordinary statics, `Method.ofClosed?` reads the descriptor from `RawMethod.staticFields` and checks its owner, field index, type, name and scalar storage.
   It checks a literal against its bytes. An initializer call needs the complete program, where
   `StaticValuesValid` checks that all sites for one storage identity carry the same descriptor,
   including its bytes, initializer, field, scalar signedness, alignment and opaque flag. It executes
@@ -788,8 +785,8 @@ also admitted as the value of a class-typed field or of a reference-array elemen
 admitted in a numeric or managed-reference slot, and its comparison with a managed reference is
 rejected. The raw literal, comparison operation and branch target remain exactly checked.
 
-Each `ldstr` emits the string literal of exactly its own text, typed as an object; no other raw
-opcode emits a literal, and inside a folded `throw` the load emits nothing.
+Each `ldstr` emits the string literal of exactly its own text, typed as an object, and inside a folded `throw` the load emits nothing.
+The only other raw site that emits a literal is an `ldsfld` of System.Runtime's `string.Empty`, which emits `""` and carries no static field evidence.
 
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer

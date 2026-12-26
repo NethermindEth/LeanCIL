@@ -169,10 +169,10 @@ internal static class RuntimeModels
         reference.DeclaringType is { FullName: "System.Object" } owner &&
         ExactScope(owner, PlatformAssemblies.SystemRuntime);
 
-    /// <summary>A modelled <c>newobj</c>: a span, nullable integer or value tuple constructor.</summary>
+    /// <summary>A modelled <c>newobj</c> of a span, nullable integer, value tuple or string.</summary>
     internal static bool NewobjModel(MethodReference reference, string architecture) =>
         Spans.ConstructorOperation(reference, architecture) || Nullables.Member(reference, true, architecture) ||
-        ValueTuples.Constructor(reference, architecture);
+        ValueTuples.Constructor(reference, architecture) || StringModels.FillConstructor(reference, architecture);
 
     /// <summary>
     /// <c>RuntimeHelpers.TryEnsureSufficientExecutionStack()</c>. The model has no stack depth, so each call answers
