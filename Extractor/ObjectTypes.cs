@@ -108,7 +108,8 @@ internal static class ObjectTypes
     {
         if (definition.IsInterface)
             throw new InvalidDataException(Unsupported + type.FullName +
-                "\n  Interface-typed values need interface dispatch, which is not modelled (#477).");
+                "\n  Interface-typed values need interface dispatch, which is not modelled (#477). A parameter of an " +
+                "interface outside the extraction can be called through --assume-interface-contract.");
         if (definition.IsExplicitLayout)
             throw new InvalidDataException(Unsupported + type.FullName +
                 "\n  Explicit class layout is not modelled.");
@@ -181,13 +182,15 @@ internal static class ObjectTypes
     /// array pools.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
-        Is(type) || ClosedGeneric(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type);
+        Is(type) || ClosedGeneric(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
+        InterfaceAssumptions.Opaque(type);
 
     /// <summary>
-    /// Class, string and pool handles live in roots without addressable byte storage.
+    /// Class, string, pool and opaque receiver handles live in roots without addressable byte storage.
     /// </summary>
     internal static bool Rooted(TypeReference type) =>
-        Candidate(type) || GenericCandidate(type) || IsString(type) || ArrayPools.Reference(type);
+        Candidate(type) || GenericCandidate(type) || IsString(type) || ArrayPools.Reference(type) ||
+        InterfaceAssumptions.Opaque(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:
@@ -200,21 +203,26 @@ internal static class ObjectTypes
         !Is(type);
 
     /// <summary>
-    /// The checked operation for <c>ldfld</c> or <c>stfld</c> of an integer, class-typed, class-array or
-    /// value-array field of a class instance, at the model offset of its slot. A class-typed field, admitted or
-    /// opaque, or a field holding an array of a class holds an object reference in its slot, never in bytes; a
-    /// value-array field holds the origin of a whole array of its element type there, a struct element taking its
-    /// width from the target architecture in <paramref name="layouts"/>.
+    /// The checked operation for <c>ldfld</c> or <c>stfld</c> of an integer, class-typed, class-array, value-array
+    /// or struct-typed field of a class instance, at the model offset of its slot, and for <c>ldflda</c> of a
+    /// struct-typed one. A class-typed field, admitted or opaque, or a field holding an array of a class holds an
+    /// object reference in its slot, never in bytes; a value-array field holds the origin of a whole array of its
+    /// element type there, a struct element taking its width from the target architecture in
+    /// <paramref name="layouts"/>; a struct-typed field holds the start of its own allocation of the struct's size.
     /// </summary>
     internal static ClassViews.FieldOperation FieldOperation(FieldReference field, FieldDefinition resolved,
         bool store, bool address, MetadataValidation.LayoutContext layouts)
     {
         var owner = field.DeclaringType;
         Validate(owner);
+        var type = resolved.FieldType;
+        if (StructField(type, layouts))
+            return new(store, GenericEvidence.ObjectType(owner), FieldSlot * layouts.ClassFieldIndex(owner, resolved),
+                ClassViews.FieldKind.Aggregate, layouts.Size(type), false, null);
         if (address)
             throw new InvalidDataException("Unsupported field address on a class instance: " + field.FullName +
-                "\n  Class field offsets are chosen by the model, so no address may observe them.");
-        var type = resolved.FieldType;
+                "\n  Only a struct-typed field has storage of its own; the model chooses the offsets of other " +
+                "class fields, so no address may observe them.");
         var holdsReference = !type.IsValueType && type is not PointerType and not FunctionPointerType;
         var valueArray = Arrays.Of(type, layouts.Architecture);
         if (holdsReference && !Is(type) && !Opaque(type) && !ReferenceArrays.Is(type) && valueArray is null)
@@ -246,17 +254,41 @@ internal static class ObjectTypes
         LeanText.ClassList(Bases(type).Select(GenericEvidence.ObjectType));
 
     /// <summary>
-    /// A concrete class allocation includes its base classes and one slot per inherited or declared instance field.
+    /// A field type that gets its own zeroed allocation in a class instance: a non-generic, reference-free struct
+    /// of this extraction's layouts that is not byref-like.
     /// </summary>
-    internal static (string[] Bases, int Size) AllocationOf(MethodDefinition constructor)
+    internal static bool StructField(TypeReference type, MetadataValidation.LayoutContext layouts) =>
+        type is not TypeSpecification and not GenericParameter && type.IsValueType && !EnumTypes.IsEnum(type) &&
+        layouts.IsLayout(type) && !layouts.IsImported(type) && !MetadataValidation.IsByRefLike(type) &&
+        Sized(type, layouts);
+
+    // A struct holding a reference, or otherwise outside the layout model, has no storage of its own.
+    static bool Sized(TypeReference type, MetadataValidation.LayoutContext layouts)
+    {
+        try { return layouts.Size(type) > 0; }
+        catch (InvalidDataException) { return false; }
+    }
+
+    /// <summary>
+    /// A concrete class allocation includes its base classes, one slot per inherited or declared instance field, and
+    /// the model index and struct size of each struct-typed field, which gets an allocation of its own.
+    /// </summary>
+    internal static (string[] Bases, int Size, (int Index, int Size)[] Structs) AllocationOf(
+        MethodDefinition constructor, MetadataValidation.LayoutContext layouts)
     {
         var owner = Validate(constructor.DeclaringType);
         if (owner.IsAbstract)
             throw new InvalidDataException("Unsupported construction of an abstract class: " + owner.FullName +
                 "\n  newobj of an abstract class fails at run time; only its derived classes have instances.");
-        var size = FieldSlot * Fields(owner).Length;
-        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], size);
+        var structs = StructFields(owner, layouts).Select(entry => (entry.Index, layouts.Size(entry.Type))).ToArray();
+        return ([.. Bases(owner).Select(GenericEvidence.ObjectType)], FieldSlot * Fields(owner).Length, structs);
     }
+
+    /// <summary>The model index and type of each instance field of a class that has storage of its own.</summary>
+    internal static (int Index, TypeReference Type)[] StructFields(TypeReference owner,
+        MetadataValidation.LayoutContext layouts) =>
+        [.. Fields(owner).Select((field, index) => (index, field.FieldType))
+            .Where(entry => StructField(entry.FieldType, layouts))];
 
     /// <summary>
     /// A castclass or isinst of an admitted class other than System.Object, which an instance's recorded lineage

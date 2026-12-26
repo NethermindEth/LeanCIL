@@ -327,7 +327,7 @@ SteppingMeasurement Measure(string workload, int requested, bool full)
         "tablecalls" => $" links := {linkTable},",
         "calls" => " links := callLinks,",
         "constructions" => " links := [" +
-            string.Join(", ", Enumerable.Range(0, cycles).Select(cycle => $"({cycle * 2}, .object 1 [] 8)")) + "],",
+            string.Join(", ", Enumerable.Range(0, cycles).Select(cycle => $"({cycle * 2}, .object 1 [] 8 [])")) + "],",
         _ => ""
     };
     var callDefinitions = workload is "calls" or "tablecalls" ? $$"""

@@ -119,6 +119,9 @@ structure RawMethod where
   objectFieldCount : Nat := 0
   /-- The admitted base classes of a class declaring type, nearest first. -/
   objectBases : List TypeExpr := []
+  /-- For a class constructor, the model index, type and layout size of each instance field
+      holding a struct with storage of its own, in index order. -/
+  objectStructFields : List (Nat × TypeExpr × Nat) := []
   /-- Each reachable static access has a descriptor at its instruction index. -/
   staticFields : List (Nat × StaticFieldSite) := []
   /-- The exception clauses of the body in instruction indices, nested clauses first. -/
@@ -564,8 +567,9 @@ def calleeMatchesSite (site : CallSite) (token : Nat) (callee : SpecializedMetho
     of a managed site naming `constructor`, and the linked method is the one the site names. A
     value-type constructor, whose owner is no object or class-headed atom and whose receiver is
     no object, is linked `.aggregate`; a class constructor taking its instance as object receiver
-    is linked `.object` with the class's bases and one slot per instance field. An
-    interface-headed owner is refused. A dead site passes. -/
+    is linked `.object` with the class's bases, one slot per instance field, and the index and
+    size of each struct-typed field its metadata binds. An interface-headed owner is refused.
+    A dead site passes. -/
 def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw : RawInstruction)
     (live : Bool) (link : Option Link) (constructor : MethodRef) : Bool :=
   if !live then true else
@@ -584,10 +588,11 @@ def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw :
           | some callee => calleeMatchesSite site token callee && !isClass &&
             !callee.closed.objectReceiver
           | none => false
-        | .object index bases size => match methods index with
+        | .object index bases size fields => match methods index with
           | some callee => calleeMatchesSite site token callee && isClass &&
             callee.closed.objectReceiver && bases == callee.closed.objectBases &&
-            size == objectFieldOffset callee.closed.objectFieldCount
+            size == objectFieldOffset callee.closed.objectFieldCount &&
+            fields == callee.closed.objectStructFields.map fun (index, _, size) => (index, size)
           | none => false
         | _ => false
       | .external _ => false
@@ -621,6 +626,15 @@ def importSignatureMatches (slot : ImportSlot) (site : CallSite) : Bool :=
     signature.arguments == site.typeArguments && signature.returnType == site.returnType &&
     signature.parameters == site.parameterTypes && signature.supported slot.layouts.actual
 
+/-- An interface slot carries no published signature: its member is nongeneric, is declared by
+    the opaque object type of its receiver, and returns and takes only what an import may carry. -/
+def interfaceSignatureMatches (site : CallSite) : Bool :=
+  site.parameterTypes.length == site.parameterCount &&
+  (site.returnType != .void) == site.returnsValue && site.typeArguments.isEmpty &&
+  (match site.declaringType with | .object .. => true | _ => false) &&
+  (site.returnType == .void || importPrimitive site.returnType) &&
+  site.parameterTypes.all (importParameter [])
+
 /-- An external call must bind exact instance metadata as well as identity and arity. -/
 def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
     (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
@@ -631,6 +645,18 @@ def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportS
     slot.hasThis == site.hasThis && slot.returnsValue == site.returnsValue &&
     count == site.parameterCount + (if site.hasThis then 1 else 0) &&
       importSignatureMatches slot site
+
+/-- A `callvirt` of an external instance member must bind an interface slot with its exact
+    identity, signature and receiver arity; the slot's contract covers every implementation. -/
+def validateInterfaceCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
+    (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
+  opcode == 111 && site.hasThis && methodCount ≤ target &&
+  match imports (target - methodCount) with
+  | none => false
+  | some slot =>
+    slot.interfaceDispatch && slot.hasThis && slot.identity == identity &&
+    slot.parameterCount == site.parameterCount && slot.returnsValue == site.returnsValue &&
+    count == site.parameterCount + 1 && interfaceSignatureMatches site
 
 /-- A callable catalog entry binds stable metadata and its signature to one extracted body. -/
 def managedTargetMatches (methods : Nat → Option SpecializedMethod)
@@ -860,6 +886,10 @@ def validateManagedCallWith (methodCount : Nat)
       | .call method prefixes, some (.direct target) =>
         !prefixes.tail && prefixes.constrained.isNone && method == site.method &&
           validateImportCallWith methodCount imports raw.opcode site identity target
+            method.argumentCount
+      | .callvirt method, some (.direct target) =>
+        method == site.method &&
+          validateInterfaceCallWith methodCount imports raw.opcode site identity target
             method.argumentCount
       | .call .., _ | .callvirt .., _ => false
       | _, _ => true
