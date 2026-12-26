@@ -80,10 +80,15 @@ internal sealed class DeepCheckInputs
         internal PEReader OpenPe() => new(new MemoryStream(bytes, writable: false));
     }
 
-    /// <summary>An extraction pin matched by digest; its display identity does not select the image.</summary>
+    /// <summary>
+    /// An extraction pin matched by digest; its display identity does not select the image.
+    /// <paramref name="ObjectScope"/> marks an image that resolves System.Object for the object-fields check.
+    /// <paramref name="TupleScope"/> marks an image on a selected tuple's forwarding chain.
+    /// <paramref name="KeyCheck"/> on the first pin selects the publisher-token check.
+    /// Lean decides the coverage of each check from the images.
+    /// </summary>
     internal sealed record Pin(string Identity, Image Image, bool Platform = false,
-        bool? ObjectCoverage = null, bool? TupleCoverage = null, bool? KeyCoverage = null,
-        bool Reference = false);
+        bool ObjectScope = false, bool TupleScope = false, bool KeyCheck = false, bool Reference = false);
 
     readonly Dictionary<Sha256Digest, Image> byDigest;
 
@@ -213,7 +218,9 @@ internal sealed class DeepCheckInputs
             pins.Add(new(identity, image, Reference: true));
         }
         if (matched.Count > 0 || malformed)
-            pins[0] = pins[0] with { KeyCoverage = !malformed && matched.Count == required.Count };
+        {
+            pins[0] = pins[0] with { KeyCheck = true };
+        }
     }
 
     /// <summary>Follow top-level TypeRefs from extraction pins through supplied forwarding images.
@@ -313,20 +320,24 @@ internal sealed class DeepCheckInputs
                 if (CoreLibrary(reference)) required.Add(reference.FullName);
             }
         }
-        const string pairName = "ValueTuple`2";
-        // The admitted pair TypeRef has this exact scope (CIL.Extraction.runtimeScope).
-        const string pairScope = "System.Runtime, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
-        const string pairPrefix = pairScope + "::System." + pairName + "<";
-        HashSet<string> pairs = new(StringComparer.Ordinal);
-        if (required.Contains(pairScope) && extraction.TryGetProperty("layoutIdentities", out var layouts) &&
-            layouts.EnumerateArray().Any(layout => layout.GetString()!.StartsWith(pairPrefix, StringComparison.Ordinal)))
-            pairs.Add(pairScope);
+        // The admitted tuple TypeRefs have this exact scope (CIL.Extraction.runtimeScope).
+        const string tupleScope = "System.Runtime, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
+        HashSet<string> tuples = new(StringComparer.Ordinal);
+        if (required.Contains(tupleScope) && extraction.TryGetProperty("layoutIdentities", out var layouts))
+            foreach (var tupleName in TupleNames)
+            {
+                HashSet<string> scopes = new(StringComparer.Ordinal);
+                var prefix = tupleScope + "::System." + tupleName + "<";
+                if (!layouts.EnumerateArray().Any(layout =>
+                        layout.GetString()!.StartsWith(prefix, StringComparison.Ordinal)))
+                    continue;
+                scopes.Add(tupleScope);
+                FollowForwarders(scopes, tupleName);
+                tuples.UnionWith(scopes);
+            }
 
         FollowForwarders(required, "Object");
-        FollowForwarders(pairs, pairName);
-        var objectsComplete = required.All(available.Contains);
-        var pairsComplete = pairs.All(available.Contains);
-        foreach (var name in required.Union(pairs).Order(StringComparer.Ordinal))
+        foreach (var name in required.Union(tuples).Order(StringComparer.Ordinal))
         {
             if (available[name].SingleOrDefault() is { } image && !direct.Contains(image.Digest))
                 pins.Add(new(name, image, Platform: true));
@@ -336,8 +347,8 @@ internal sealed class DeepCheckInputs
             var pin = pins[index];
             pins[index] = pin with
             {
-                ObjectCoverage = required.Contains(pin.Identity) ? objectsComplete : null,
-                TupleCoverage = pairs.Contains(pin.Identity) ? pairsComplete : null
+                ObjectScope = required.Contains(pin.Identity),
+                TupleScope = tuples.Contains(pin.Identity)
             };
         }
 
@@ -426,7 +437,11 @@ internal sealed class DeepCheckInputs
         return null;
     }
 
-    /// <summary>The first declared instance field that disagrees with the pair's names or FIELD VAR signatures.
+    /// <summary>The admitted platform value tuples, whose fields deep verification checks.</summary>
+    // A property rather than a static field, so the type keeps no static constructor and stays self-admitted.
+    static string[] TupleNames => ["ValueTuple`2", "ValueTuple`3"];
+
+    /// <summary>The first declared instance field that disagrees with a tuple's names or FIELD VAR signatures.
     /// The diagnostic accompanies a kernel rejection and plays no part in accepting the image.</summary>
     internal static string? TupleFieldDiagnostic(IEnumerable<Pin> pins)
     {
@@ -437,7 +452,8 @@ internal sealed class DeepCheckInputs
             foreach (var handle in metadata.TypeDefinitions)
             {
                 var type = metadata.GetTypeDefinition(handle);
-                if (!type.GetDeclaringType().IsNil || !metadata.StringComparer.Equals(type.Name, "ValueTuple`2") ||
+                var arity = Array.FindIndex(TupleNames, name => metadata.StringComparer.Equals(type.Name, name)) + 2;
+                if (!type.GetDeclaringType().IsNil || arity < 2 ||
                     !metadata.StringComparer.Equals(type.Namespace, "System")) continue;
                 var slot = 0;
                 foreach (var handleField in type.GetFields())
@@ -446,13 +462,15 @@ internal sealed class DeepCheckInputs
                     if ((field.Attributes & FieldAttributes.Static) != 0) continue;
                     var name = metadata.GetString(field.Name);
                     var signature = metadata.GetBlobBytes(field.Signature);
-                    if (slot >= 2 || name != "Item" + (slot + 1) ||
+                    if (slot >= arity || name != "Item" + (slot + 1) ||
                         signature is not [0x06, 0x13, var parameter] || parameter != slot)
-                        return $"System.ValueTuple`2 in {pin.Identity}, field 0x{MetadataTokens.GetToken(handleField):x8}" +
+                        return $"System.{TupleNames[arity - 2]} in {pin.Identity}, " +
+                            $"field 0x{MetadataTokens.GetToken(handleField):x8}" +
                             $" at instance slot {slot}: {name}, signature {Convert.ToHexStringLower(signature)}.";
                     slot++;
                 }
-                if (slot != 2) return $"System.ValueTuple`2 in {pin.Identity} declares {slot} instance fields.";
+                if (slot != arity)
+                    return $"System.{TupleNames[arity - 2]} in {pin.Identity} declares {slot} instance fields.";
             }
         }
         return null;

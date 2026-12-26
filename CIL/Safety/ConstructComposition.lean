@@ -22,7 +22,7 @@ theorem run_construct_of_invoke {program : CIL.Program} {fuel method pc callee :
     (stepped : step body op pc args frame stack memory =
       .ok (.construct callee arguments rest constructedFrame temporary kind updated))
     (child : invoke program fuel callee arguments updated = .ok (childResult, []))
-    (loaded : loadLocal childResult (.bytes kind temporary) = .ok value)
+    (loaded : loadLocal childResult (constructorSlot kind temporary) = .ok value)
     (continuation : run program fuel method (pc + 1) args constructedFrame (value :: rest)
       childResult = .ok (result, values)) :
     run program (fuel + 1) method pc args frame stack memory = .ok (result, values) := by
@@ -57,7 +57,7 @@ theorem run_construct_exists {program : CIL.Program} {method pc callee : Nat}
     (stepped : step body op pc args frame stack memory =
       .ok (.construct callee arguments rest constructedFrame temporary kind updated))
     (child : ∃ fuel, invoke program fuel callee arguments updated = .ok (childResult, []))
-    (loaded : loadLocal childResult (.bytes kind temporary) = .ok value)
+    (loaded : loadLocal childResult (constructorSlot kind temporary) = .ok value)
     (continuation : ∃ fuel, run program fuel method (pc + 1) args constructedFrame (value :: rest)
       childResult = .ok (result, values)) :
     ∃ fuel, run program fuel method pc args frame stack memory = .ok (result, values) := by

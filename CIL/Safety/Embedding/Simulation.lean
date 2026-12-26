@@ -463,7 +463,7 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
                     cases thrown
                   · rename_i empty
                     simp only [empty]
-                    cases loaded : loadLocal returned.1 (.bytes kind temporary) with
+                    cases loaded : loadLocal returned.1 (constructorSlot kind temporary) with
                     | error _ => simp only [loaded] at h ⊢; subst h; rfl
                     | ok value =>
                       simp only [loaded] at h ⊢
@@ -558,7 +558,8 @@ theorem LiveState.of_descriptors {expected actual : CIL.Program}
     (same : programStaticDescriptors expected = programStaticDescriptors actual)
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory}
     (live : LiveState expected args frame stack m) : LiveState actual args frame stack m :=
-  ⟨live.memory, live.arguments, live.stack, live.references, live.owned, same ▸ live.statics⟩
+  ⟨live.memory, live.arguments, live.stack, live.references, live.owned, same ▸ live.statics,
+    live.issued⟩
 
 /-- An expected invocation certificate is one of the actual program. -/
 theorem InvocationCertificate.of_refines {expected actual : CIL.Program} {maps : Nat → Nat → Nat}

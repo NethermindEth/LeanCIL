@@ -1,13 +1,12 @@
 import CIL.Safety.LocalLoadRenaming
+import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.SnapshotRenaming
-import CIL.Safety.MemoryInstructionRenaming
 
 /-!
-# Local loads and stores under allocation renaming
+# Local stores under allocation renaming
 
-Retained slots keep their exact kind and initialization behavior. Loads read the mapped slot;
-scalar, snapshot and span holder stores update corresponding bytes; root assignments preserve
-mapped reference checks.
+Retained slots keep their exact kind and initialization behavior. Scalar and snapshot
+stores update corresponding bytes; root assignments preserve mapped reference checks.
 -/
 
 namespace CIL.Safety
@@ -40,6 +39,11 @@ theorem Memory.Renamed.loadLocal {mapping : AllocationRenaming}
     cases contents with
     | none => exact .error (.unsupported "Uninitialized opaque vector local")
     | some contents => exact .ok rfl
+  | structWithSpans size spans home =>
+    rcases spans with _ | ⟨field, _ | rest⟩
+    · exact .error _
+    · exact related.loadHolder formed home bound size field
+    · exact .error _
   | span width writable contents =>
     cases contents with
     | none => exact .error .invalidState
@@ -76,11 +80,7 @@ theorem Memory.Renamed.loadLocal {mapping : AllocationRenaming}
       simp only
       cases CIL.Safety.read source reference (localWidth kind) 1 with
       | error fault => exact .error (.memory fault (.address reference) (localWidth kind))
-      | ok bytes =>
-        cases kind <;> first
-          | exact .ok rfl
-          | exact .error .invalidState
-          | exact related.loadHolder formed reference bound _ bytes
+      | ok bytes => cases kind <;> first | exact .ok rfl | exact .error .invalidState
     | some shape =>
       simp only
       cases CIL.Safety.read source reference (localWidth kind) 1 with
@@ -89,11 +89,7 @@ theorem Memory.Renamed.loadLocal {mapping : AllocationRenaming}
           | exact .error (.memory _ (.address reference) (localWidth kind))
           | exact (related.loadSnapshot (.address reference) bound shape).bind _ _
               (fun _ _ equal => by cases equal; exact .ok rfl)
-      | ok bytes =>
-        cases kind <;> first
-          | exact .ok rfl
-          | exact .error .invalidState
-          | exact related.loadHolder formed reference bound _ bytes
+      | ok bytes => cases kind <;> first | exact .ok rfl | exact .error .invalidState
 #print axioms Memory.Renamed.loadLocal
 
 /-- Scalar encoding has no allocation-sensitive result or fault. -/
@@ -138,13 +134,24 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       | exact .error _
       | exact .ok ⟨rfl, related⟩
       | split
+  | structWithSpans size spans reference =>
+    cases value
+    case scalar scalar => cases scalar <;> exact .error _
+    case holder bytes view =>
+      rcases spans with _ | ⟨field, _ | rest⟩
+      · exact .error _
+      · apply (related.storeHolder reference slotBound size field bytes view valueBound).bind
+        intro _ _ kept
+        exact .ok ⟨rfl, kept⟩
+      · exact .error _
+    all_goals exact .error _
   | opaque128 stored =>
     cases value with
     | scalar scalar =>
       cases scalar <;> first | exact .error _ | exact .ok ⟨rfl, related⟩
     | reference _ | span _ _ | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder _ _ | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
   | root stored | readOnlyRoot stored =>
     cases value with
     | reference reference | readOnlyReference reference =>
@@ -155,7 +162,8 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
       exact .ok ⟨rfl, related⟩
     | scalar scalar => cases scalar <;> exact .error _
     | span _ _ | bufferSpan _ | array _ | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _
-    | spanHome _ | holder _ _ | spanField _ _ _ => exact .error _
+    | spanHome _
+    | holder _ _ => exact .error _
   | object stored =>
     cases value with
     | object reference =>
@@ -167,7 +175,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
     | scalar scalar => cases scalar <;> exact .error _
     | reference _ | readOnlyReference _ | span _ _ | bufferSpan _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | spanHome _
-    | holder _ _ | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
   | bytes kind reference =>
     cases value with
     | scalar scalar =>
@@ -189,24 +197,15 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
              (.address reference) (localWidth kind)).bind
            intro left right stored
            exact .ok ⟨rfl, stored⟩)
-    | holder bytes view =>
-      cases kind
-      case holder shape =>
-        dsimp only [CIL.Safety.storeLocal, AllocationRenaming.localSlot,
-          LocalIndexMap.value, Value.hasUnspecified, Bool.and]
-        apply (related.storeHolder reference slotBound shape bytes view valueBound).bind
-        intro left right stored
-        exact .ok ⟨rfl, stored⟩
-      all_goals exact .error _
     | reference _ | span _ _ | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
   | span width writable stored =>
     cases value with
     | scalar scalar => cases scalar <;> exact .error _
     | reference _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder _ _ | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
     | span reference length =>
       cases writable with
       | true => exact .error .invalidState
@@ -249,7 +248,7 @@ theorem Memory.Renamed.storeLocal {indices : LocalIndexMap} {mapping : Allocatio
         · exact .error _
     | span _ _ | readOnlyReference _ | bufferSpan _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | reference _ | spanHome _
-    | holder _ _ | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
     | array view =>
       dsimp only [CIL.Safety.storeLocal, AllocationRenaming.localSlot,
         LocalIndexMap.value, AllocationRenaming.arrayView, Value.hasUnspecified, Bool.and]

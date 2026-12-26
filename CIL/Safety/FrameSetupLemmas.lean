@@ -17,13 +17,14 @@ slot refers to live storage. Each builder (`makeLocal`, `makeParameterHomes`, ..
 
 namespace CIL.Safety
 
-theorem allocateHome_fresh {alignment : Nat} (m result : Memory) (activation width : Nat)
+theorem allocateHome_fresh {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory) (activation width : Nat)
     (r : Reference)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     AllocationExtension m result ∧ r.allocation = m.nextIdentity ∧
       r.allocation < result.nextIdentity := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure] at h
   · cases h
@@ -34,6 +35,16 @@ theorem allocateHome_fresh {alignment : Nat} (m result : Memory) (activation wid
     have ids := allocation_identity_fresh _ _ _ _ ha
     exact ⟨⟨ext.next, ext.lookup⟩, ids.1, by rw [ids.1, ids.2]; exact Nat.lt_succ_self _⟩
 
+/-- A holder store keeps every allocation. -/
+theorem storeHolder_extends_allocations {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    AllocationExtension m result := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  exact (write_extends_allocations _ _ _ _ _ front).trans
+    ((write_extends_allocations _ _ _ _ _ back).trans (storeSpanField_extension assigned))
+#print axioms storeHolder_extends_allocations
+
 theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSlot)
     (value : Value) (h : storeLocal m slot value = .ok (final, result)) :
     AllocationExtension m result := by
@@ -41,9 +52,9 @@ theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSl
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
     | exact .refl m
+    | solve | exact storeHolder_extends_allocations (by assumption)
     | solve | exact write_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
-    | solve | exact (storeHolder_effect (by assumption)).allocations
     | cases h
     | split at h
 
@@ -84,12 +95,13 @@ theorem FrameAllocations.append {m : Memory} {activation : Nat} {left right : Li
   · exact hl id member
   · exact hr id member
 
-theorem allocateHome_owned {alignment : Nat} (m result : Memory) (activation width : Nat)
+theorem allocateHome_owned {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory) (activation width : Nat)
     (r : Reference)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     FrameAllocations result activation [r.allocation] := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure] at h
   · cases h
@@ -102,12 +114,13 @@ theorem allocateHome_owned {alignment : Nat} (m result : Memory) (activation wid
     have lookup := allocation_lookup m _ id memory ha
     exact ⟨_, lookup, rfl, rfl⟩
 
-theorem allocateHome_preserves_caller_memory {alignment : Nat} (m result : Memory)
+theorem allocateHome_preserves_caller_memory {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory)
     (activation width : Nat) (r : Reference)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     MemoryBelow m.nextIdentity m result := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure] at h
   · cases h
@@ -120,13 +133,15 @@ theorem allocateHome_preserves_caller_memory {alignment : Nat} (m result : Memor
     rw [(allocation_identity_fresh _ _ _ _ ha).1]
     exact Nat.le_refl _
 
-/-- Roots and spans retain checked references and extents; byte slots name live storage. -/
+/-- Roots and spans retain checked references and extents; byte and struct slots name live
+    storage. -/
 def LocalSlot.ReferencesValid (m : Memory) : LocalSlot → Prop
   | .methodPointer .. | .methodTable .. => True
   | .root none | .root (some .null) | .readOnlyRoot .null | .opaque128 _ => True
   | .object none | .object (some .null) => True
   | .object (some (.address r)) => formObject m (.address r) = .ok (.object (.address r))
-  | .root (some (.address r)) | .readOnlyRoot (.address r) | .bytes _ r => form m r = .ok r
+  | .root (some (.address r)) | .readOnlyRoot (.address r) | .bytes _ r
+  | .structWithSpans _ _ r => form m r = .ok r
   | .span _ _ none => True
   | .span _ _ (some view) => view.validate m = .ok ()
   | .array _ none => True
@@ -140,7 +155,7 @@ theorem LocalSlot.ReferencesValid.preserve {m result : Memory} {slot : LocalSlot
     (valid : slot.ReferencesValid m) (hm : m.WellFormed) (ext : AllocationExtension m result) :
     slot.ReferencesValid result := by
   cases slot with
-  | bytes kind r => exact ext.preserves_reference hm r r valid
+  | bytes _ r | structWithSpans _ _ r => exact ext.preserves_reference hm r r valid
   | opaque128 _ | methodPointer _ _ | methodTable _ _ => trivial
   | readOnlyRoot reference =>
     cases reference with
@@ -169,12 +184,13 @@ theorem LocalSlot.ReferencesValid.preserve {m result : Memory} {slot : LocalSlot
       | null => exact True.intro
       | address r => exact formObject_preserved valid hm ext
 
-theorem allocateHome_reference_valid {alignment : Nat} (m result : Memory)
+theorem allocateHome_reference_valid {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory)
     (activation width : Nat) (r : Reference)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     form result r = .ok r := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure] at h
   · cases h
@@ -186,11 +202,11 @@ theorem allocateHome_reference_valid {alignment : Nat} (m result : Memory)
     simp [form, liveAllocation, lookup, validPosition, nativeLimit, position,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
 
-/-- Byte homes are allocated after the entry watermark; roots do not own bytes. -/
+/-- Byte and struct homes are allocated after the entry watermark; roots do not own bytes. -/
 def LocalSlot.Above (watermark : Nat) : LocalSlot → Prop
   | .root _ | .readOnlyRoot _ | .opaque128 _ | .span .. | .array ..
   | .methodPointer .. | .methodTable .. | .object _ => True
-  | .bytes _ r => watermark ≤ r.allocation
+  | .bytes _ r | .structWithSpans _ _ r => watermark ≤ r.allocation
 
 theorem write_staticBindings {m result : Memory} {r : Reference} {bytes : List (BitVec 8)}
     {alignment : Nat} (h : write m r bytes alignment = .ok result) :
@@ -213,13 +229,15 @@ theorem writeSnapshot_staticBindings {m result : Memory} {r : Reference}
     have registry := write_staticBindings hw
     exact registry
 
-/-- A span holder store changes bytes and a field slot, never the static registry. -/
-theorem storeHolder_staticBindings {m result : Memory} {home : Reference}
-    {shape : CIL.SpanHolder} {bytes : List (BitVec 8)} {view : SpanView}
-    (h : storeHolder m home shape bytes view = .ok result) :
+/-- A holder store preserves the static registry. -/
+theorem storeHolder_staticBindings {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
     result.staticBindings = m.staticBindings := by
-  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
-  exact (write_staticBindings lengthWritten).trans (write_staticBindings written)
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_staticBindings back).trans (write_staticBindings front)
+#print axioms storeHolder_staticBindings
 
 theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -227,9 +245,9 @@ theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_staticBindings (by assumption)
     | solve | exact write_staticBindings (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_staticBindings (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_staticBindings (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -257,12 +275,15 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     have kept := write_stackLimit hw
     exact kept
 
-/-- A span holder store leaves the stack allocation quota unchanged. -/
-theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
-    {bytes : List (BitVec 8)} {view : SpanView}
-    (h : storeHolder m home shape bytes view = .ok result) : result.stackLimit = m.stackLimit := by
-  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
-  exact (write_stackLimit lengthWritten).trans (write_stackLimit written)
+/-- A holder store preserves the stack quota. -/
+theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.stackLimit = m.stackLimit := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_stackLimit back).trans (write_stackLimit front)
+#print axioms storeHolder_stackLimit
 
 /-- Storing a local leaves the stack allocation quota unchanged. -/
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
@@ -271,9 +292,9 @@ theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {valu
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_stackLimit (by assumption)
     | solve | exact write_stackLimit (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_stackLimit (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -288,11 +309,11 @@ theorem allocate_stackLimit {source target : Memory} {descriptor : Allocation}
 
 /-- Allocating a frame home leaves the stack allocation quota unchanged. -/
 theorem allocateHome_stackLimit {source target : Memory} {activation width alignment : Nat}
-    {reference : Reference}
-    (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
+    {reserved : List (Nat × Nat)} {reference : Reference}
+    (allocated : allocateHome source activation width alignment reserved = .ok (reference, target)) :
     target.stackLimit = source.stackLimit := by
   unfold allocateHome at allocated
-  cases ha : allocate source ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate source ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
       Except.pure] at allocated
   · cases allocated
@@ -323,12 +344,15 @@ theorem writeSnapshot_heapBudget {m result : Memory} {r : Reference}
     have budget := write_heapBudget hw
     exact budget
 
-/-- A span holder store charges nothing to the object heap budget. -/
-theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
-    {bytes : List (BitVec 8)} {view : SpanView}
-    (h : storeHolder m home shape bytes view = .ok result) : result.heapBudget = m.heapBudget := by
-  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
-  exact (write_heapBudget lengthWritten).trans (write_heapBudget written)
+/-- A holder store preserves the heap budget. -/
+theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.heapBudget = m.heapBudget := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_heapBudget back).trans (write_heapBudget front)
+#print axioms storeHolder_heapBudget
 
 /-- Storing a local charges nothing to the object heap budget. -/
 theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {value : Value}
@@ -337,9 +361,9 @@ theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {valu
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_heapBudget (by assumption)
     | solve | exact write_heapBudget (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_heapBudget (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_heapBudget (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -367,12 +391,15 @@ theorem writeSnapshot_literals {m result : Memory} {r : Reference}
     have literals := write_literals hw
     exact literals
 
-/-- A span holder store never rebinds a string literal. -/
-theorem storeHolder_literals {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
-    {bytes : List (BitVec 8)} {view : SpanView}
-    (h : storeHolder m home shape bytes view = .ok result) : result.literals = m.literals := by
-  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
-  exact (write_literals lengthWritten).trans (write_literals written)
+/-- A holder store preserves literal bindings. -/
+theorem storeHolder_literals {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.literals = m.literals := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_literals back).trans (write_literals front)
+#print axioms storeHolder_literals
 
 /-- Storing a local never rebinds a string literal. -/
 theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value : Value}
@@ -381,9 +408,9 @@ theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value 
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_literals (by assumption)
     | solve | exact write_literals (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_literals (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_literals (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -412,13 +439,15 @@ theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}
     have kept := write_objectsKept hw
     exact kept
 
-/-- A span holder store creates no class instance. -/
-theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
-    {bytes : List (BitVec 8)} {view : SpanView}
-    (h : storeHolder m home shape bytes view = .ok result) : ObjectsKept m result := by
-  obtain ⟨_, _, _, _, written, lengthWritten, -, -, -, rfl⟩ := storeHolder_cases h
-  exact (write_objectsKept written).trans
-    ((write_objectsKept lengthWritten).trans (.of_allocations rfl))
+/-- A holder store leaves the class instances unchanged. -/
+theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    ObjectsKept m result := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_objectsKept front).trans ((write_objectsKept back).trans (.of_allocations rfl))
+#print axioms storeHolder_objectsKept
 
 /-- Storing a local creates no class instance. -/
 theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {value : Value}
@@ -426,19 +455,20 @@ theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {val
   unfold storeLocal at h
   repeat' first
     | exact .refl _
+    | solve | exact storeHolder_objectsKept (by assumption)
     | solve | exact write_objectsKept (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_objectsKept (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_objectsKept (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
 /-- A frame home is not an object, so allocating one creates no class instance. -/
-theorem allocateHome_objectsKept {alignment : Nat} {m result : Memory} {activation width : Nat}
-    {r : Reference} (h : allocateHome m activation width alignment = .ok (r, result)) :
+theorem allocateHome_objectsKept {alignment : Nat} {reserved : List (Nat × Nat)}
+    {m result : Memory} {activation width : Nat}
+    {r : Reference} (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     ObjectsKept m result := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
     simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure] at h
   · cases h
@@ -462,18 +492,32 @@ theorem storeLocal_above {m result : Memory} {slot final : LocalSlot} {value : V
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
-/-- A span holder store into a home at or above `watermark` keeps all memory below it. -/
-theorem storeHolder_memory_below {m result : Memory} {home : Reference} {shape : CIL.SpanHolder}
-    {bytes : List (BitVec 8)} {view : SpanView} {watermark : Nat}
-    (above : watermark ≤ home.allocation)
-    (h : storeHolder m home shape bytes view = .ok result) : MemoryBelow watermark m result := by
-  obtain ⟨_, _, field, length, written, lengthWritten, -, fieldHome, lengthField, rfl⟩ :=
-    storeHolder_cases h
-  refine (write_preserves_memory_below _ _ _ _ _ _ above written).trans
-    ((write_preserves_memory_below _ _ _ _ _ _ (by rw [lengthField, fieldHome]; exact above)
-      lengthWritten).trans
-      ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun identity below offset => ?_⟩)
-  simp [CIL.Safety.setSlot, show identity ≠ field.allocation by rw [fieldHome]; omega]
+/-- A holder store affects only the allocation that owns the field. -/
+theorem storeHolder_memory_below {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {watermark : Nat} (above : watermark ≤ home.allocation)
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    MemoryBelow watermark m result := by
+  obtain ⟨_, second, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  apply (write_preserves_memory_below _ _ _ _ _ _ above front).trans
+  apply (write_preserves_memory_below _ _ _ _ _ _ above back).trans
+  refine ⟨fun _ _ => rfl, ?_, ?_, ?_⟩
+  · intro id old offset
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    simp [spanFieldWrite, setSlot, different]
+  · intro id old offset writing
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    let address := { home with offset := home.offset + field.offset }
+    let saved := setSlot second address view.reference
+    change permitted { saved with views := writeViews saved address spanFieldSize }
+      writing ⟨id, offset⟩ = _
+    rw [writeViews_permitted]
+    simp [permitted, viewContains, saved, address, setSlot, Ne.symm different]
+  · intro id old offset
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    simp [spanFieldWrite, setSlot, different]
+#print axioms storeHolder_memory_below
 
 theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {value : Value}
     {watermark : Nat} (above : slot.Above watermark)
@@ -482,10 +526,10 @@ theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {va
   repeat' first
     | contradiction
     | exact .refl _ _
+    | solve | exact storeHolder_memory_below above (by assumption)
     | solve | exact write_preserves_memory_below _ _ _ _ _ _ above (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_preserves_memory_below _ _ _ _ _ _ above
                   (checkedAt_ok (by assumption))
-    | solve | exact storeHolder_memory_below above (by assumption)
     | cases h
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
@@ -537,6 +581,16 @@ theorem storeLocal_preserves_reference_validity (m result : Memory) (slot final 
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- Closes `activation ≤ memory.nextIdentity` when the activation is the counter itself, its
+    predecessor or a hypothesis, as for the homes `enterFrame` and its parts allocate. -/
+macro "cil_activation_issued" : tactic =>
+  `(tactic| first
+    | exact Nat.le_refl _
+    | exact Nat.le_succ _
+    | exact Nat.zero_le _
+    | assumption
+    | omega)
+
 /-- The effects of setup, independent of the traversal that produced the homes.
     Conditional fields preserve the original contracts on malformed input memory. -/
 structure FrameSetup (activation : Nat) (before after : Memory)
@@ -547,8 +601,13 @@ structure FrameSetup (activation : Nat) (before after : Memory)
   registry : after.staticBindings = before.staticBindings
   /-- Frame setup never rebinds a string literal. -/
   literals : after.literals = before.literals
-  wellFormed : before.WellFormed → after.WellFormed
-  references : before.WellFormed → SlotsReferencesValid after slots
+  /-- Setup keeps memory well formed when its homes' activation is issued. -/
+  wellFormed : before.WellFormed →
+    (issued : activation ≤ before.nextIdentity := by cil_activation_issued) → after.WellFormed
+  /-- Setup's slots name valid storage when its homes' activation is issued. -/
+  references : before.WellFormed →
+    (issued : activation ≤ before.nextIdentity := by cil_activation_issued) →
+      SlotsReferencesValid after slots
   above : ∀ slot ∈ slots, slot.Above before.nextIdentity
   /-- Frame homes are not objects, so setup leaves the object heap budget untouched. -/
   budget : after.heapBudget = before.heapBudget
@@ -558,7 +617,7 @@ structure FrameSetup (activation : Nat) (before after : Memory)
   stackLimit : after.stackLimit = before.stackLimit
 
 theorem FrameSetup.empty (activation : Nat) (m : Memory) : FrameSetup activation m m [] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
     by simp [SlotsReferencesValid], by simp, rfl, .refl _, rfl⟩
 
 /-- Compose effects once; clients project their required invariant. -/
@@ -572,12 +631,12 @@ theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
       b.allocations,
     a.below.trans (b.below.weaken a.fresh.1.next), b.registry.trans a.registry,
     b.literals.trans a.literals,
-    fun hm => b.wellFormed (a.wellFormed hm), ?_, ?_, b.budget.trans a.budget,
-    a.objects.trans b.objects, b.stackLimit.trans a.stackLimit⟩
-  · intro hm slot member
+    fun hm issued => b.wellFormed (a.wellFormed hm issued) (Nat.le_trans issued a.fresh.1.next),
+    ?_, ?_, b.budget.trans a.budget, a.objects.trans b.objects, b.stackLimit.trans a.stackLimit⟩
+  · intro hm issued slot member
     rcases List.mem_append.mp member with member | member
-    · exact (a.references hm slot member).preserve (a.wellFormed hm) b.fresh.1
-    · exact b.references (a.wellFormed hm) slot member
+    · exact (a.references hm issued slot member).preserve (a.wellFormed hm issued) b.fresh.1
+    · exact b.references (a.wellFormed hm issued) (Nat.le_trans issued a.fresh.1.next) slot member
   · intro slot member
     rcases List.mem_append.mp member with member | member
     · exact a.above slot member
@@ -589,22 +648,24 @@ theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
       | span _ _ _ => trivial
       | array _ _ => trivial
       | object _ => trivial
-      | bytes _ _ => exact Nat.le_trans a.fresh.1.next bound
+      | bytes _ _ | structWithSpans _ _ _ => exact Nat.le_trans a.fresh.1.next bound
 
-theorem allocateHome_setup {alignment : Nat} (m result : Memory) (activation width : Nat)
+theorem allocateHome_setup {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory) (activation width : Nat)
     (r : Reference) (kind : CIL.LocalKind)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     FrameSetup activation m result [.bytes kind r] [r.allocation] := by
   have fresh := allocateHome_fresh _ _ _ _ _ h
   refine ⟨⟨fresh.1, ?_⟩, allocateHome_owned _ _ _ _ _ h,
     allocateHome_preserves_caller_memory _ _ _ _ _ h, ?_, ?_,
-    fun hm => allocateHome_preserves_wellFormed _ _ _ _ _ hm h, ?_, ?_, ?_,
+    fun hm issued => allocateHome_preserves_wellFormed _ _ _ _ _ hm h issued, ?_, ?_, ?_,
     allocateHome_objectsKept h, allocateHome_stackLimit h⟩
   · intro id member
     obtain rfl := List.mem_singleton.mp member
     exact ⟨Nat.le_of_eq fresh.2.1.symm, fresh.2.2⟩
   · unfold allocateHome at h
-    cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+    cases ha :
+        allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
       simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
         Except.pure] at h
     · cases h
@@ -612,21 +673,23 @@ theorem allocateHome_setup {alignment : Nat} (m result : Memory) (activation wid
       unfold allocate at ha
       repeat' first | rfl | cases ha | split at ha
   · unfold allocateHome at h
-    cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+    cases ha :
+        allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
       simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
         Except.pure] at h
     · cases h
     · cases h
       unfold allocate at ha
       repeat' first | rfl | cases ha | split at ha
-  · intro _ slot member
+  · intro _ _ slot member
     obtain rfl := List.mem_singleton.mp member
     exact allocateHome_reference_valid _ _ _ _ _ h
   · intro slot member
     obtain rfl := List.mem_singleton.mp member
     exact Nat.le_of_eq fresh.2.1.symm
   · unfold allocateHome at h
-    cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ <;>
+    cases ha :
+        allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ <;>
       simp only [ha, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
         Except.pure] at h
     · cases h
@@ -647,29 +710,66 @@ theorem FrameSetup.store {activation : Nat} {before home result : Memory}
     setup.below.trans (storeLocal_memory_below above h),
     (storeLocal_staticBindings h).trans setup.registry,
     (storeLocal_literals h).trans setup.literals,
-    fun hm => storeLocal_preserves_wellFormed _ _ _ _ _ (setup.wellFormed hm) h, ?_, ?_,
+    fun hm issued => storeLocal_preserves_wellFormed _ _ _ _ _ (setup.wellFormed hm issued) h,
+    ?_, ?_,
     (storeLocal_heapBudget h).trans setup.budget,
     setup.objects.trans (storeLocal_objectsKept h), (storeLocal_stackLimit h).trans setup.stackLimit⟩
-  · intro hm slot member
+  · intro hm issued slot member
     obtain rfl := List.mem_singleton.mp member
-    exact storeLocal_preserves_reference_validity _ _ _ _ _ (setup.wellFormed hm)
-      (setup.references hm _ (by simp)) h
+    exact storeLocal_preserves_reference_validity _ _ _ _ _ (setup.wellFormed hm issued)
+      (setup.references hm issued _ (by simp)) h
   · intro slot member
     obtain rfl := List.mem_singleton.mp member
     exact storeLocal_above above h
 
+/-- Creating the bytes of a struct home that setup allocated keeps every setup effect. -/
+theorem FrameSetup.initStructHome {activation : Nat} {before home : Memory}
+    {kind : CIL.LocalKind} {reference : Reference} {owned : List AllocationId} (size : Nat)
+    (spans : List CIL.SpanField) (zero : Bool)
+    (setup : FrameSetup activation before home [.bytes kind reference] owned) :
+    FrameSetup activation before (initStructHome home reference size spans zero)
+      [.bytes kind reference] owned := by
+  have extended := initStructHome_extension home reference size spans zero
+  exact ⟨⟨setup.fresh.1.trans extended, fun id member => setup.fresh.2 id member⟩,
+    fun id member => setup.allocations id member,
+    setup.below.trans (initStructHome_memory_below
+      (by simpa [LocalSlot.Above] using setup.above (.bytes kind reference) (by simp))),
+    setup.registry, setup.literals,
+    fun formed issued => initStructHome_wellFormed (setup.wellFormed formed issued),
+    fun formed issued slot member => (setup.references formed issued slot member).preserve
+      (setup.wellFormed formed issued) extended,
+    setup.above, setup.budget,
+    (fun id allocation type found isObject => setup.objects id allocation type found isObject),
+    setup.stackLimit⟩
+#print axioms FrameSetup.initStructHome
+
+/-- A struct home's setup facts are those of a byte home at the same reference. -/
+theorem FrameSetup.structHome {activation : Nat} {before after : Memory} {kind : CIL.LocalKind}
+    {reference : Reference} {owned : List AllocationId} (size : Fin (2^64))
+    (spans : List CIL.SpanField)
+    (setup : FrameSetup activation before after [.bytes kind reference] owned) :
+    FrameSetup activation before after [.structWithSpans size spans reference] owned :=
+  { setup with
+    references := fun formed issued slot member => by
+      obtain rfl := List.mem_singleton.mp member
+      exact setup.references formed issued (.bytes kind reference) (List.mem_singleton_self _)
+    above := fun slot member => by
+      obtain rfl := List.mem_singleton.mp member
+      exact setup.above (.bytes kind reference) (List.mem_singleton_self _) }
+#print axioms FrameSetup.structHome
+
 theorem FrameSetup.root (activation : Nat) (m : Memory) (r : Option ManagedReference)
     (valid : (LocalSlot.root r).ReferencesValid m) : FrameSetup activation m m [.root r] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 /-- An object local owns no bytes and holds a reference checked against `m`. -/
 theorem FrameSetup.object (activation : Nat) (m : Memory) (r : Option ManagedReference)
     (valid : (LocalSlot.object r).ReferencesValid m) :
     FrameSetup activation m m [.object r] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; exact valid,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.LocalKind)
@@ -680,13 +780,13 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
   split at h
   · split at h <;> first
       | (solve | cases h)
-      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-          by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
+      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _, rfl⟩)
   · split at h <;> first
       | (solve | cases h)
-      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-          by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
+      | (cases h; exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _, rfl⟩)
   · rename_i element
     split at h
@@ -694,16 +794,16 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       · cases h
       rename_i width
       cases h
-      refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id, ?_, ?_, rfl,
-        .refl _, rfl⟩
-      · intro _ entry member
+      refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+        ?_, ?_, rfl, .refl _, rfl⟩
+      · intro _ _ entry member
         obtain rfl := List.mem_singleton.mp member
         exact ArrayView.null_valid element m (by simpa using width)
       · intro entry member
         obtain rfl := List.mem_singleton.mp member
         trivial
     · cases h
-      exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+      exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
         by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
         by simp [LocalSlot.Above], rfl, .refl _, rfl⟩
     · cases h
@@ -713,9 +813,9 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
     · rename_i widthValid
       split at h
       · cases h
-        refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id, ?_, ?_,
-          rfl, .refl _, rfl⟩
-        · intro _ entry member
+        refine ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl,
+          fun hm _ => hm, ?_, ?_, rfl, .refl _, rfl⟩
+        · intro _ _ entry member
           obtain rfl := List.mem_singleton.mp member
           simp_all [LocalSlot.ReferencesValid, SpanView.validate, Bind.bind, Except.bind,
             Pure.pure, Except.pure]
@@ -723,7 +823,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
           obtain rfl := List.mem_singleton.mp member
           trivial
       · cases h
-        exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
+        exact ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
           by simp [SlotsReferencesValid, LocalSlot.ReferencesValid],
           by simp [LocalSlot.Above], rfl, .refl _, rfl⟩
       · cases h
@@ -735,6 +835,19 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
     · cases h; exact .object _ _ _ True.intro
     · cases h; exact .object _ _ _ True.intro
     · cases h
+  · rename_i size spans
+    cases ha : allocateHome m activation size (localAlignment (.structWithSpans size spans))
+        (spans.map CIL.SpanField.slot) <;> simp only [ha, Bind.bind, Except.bind] at h
+    · cases h
+    · rename_i home
+      obtain ⟨reference, memory⟩ := home
+      have setup := allocateHome_setup _ _ _ _ _ (.structWithSpans size spans) ha
+      split at h
+      · cases h; exact (setup.initStructHome _ _ _).structHome size spans
+      · split at h
+        · cases h; exact (setup.initStructHome _ _ _).structHome size spans
+        · cases h
+      · cases h
   all_goals
     cases ha : allocateHome m activation (localWidth kind) (localAlignment kind) <;>
       simp only [ha, Bind.bind, Except.bind] at h
@@ -745,7 +858,7 @@ theorem makeLocal_setup (m result : Memory) (activation : Nat) (kind : CIL.Local
       split at h
       · simp only [Pure.pure, Except.pure] at h
         cases h; exact setup
-      · cases hs : storeLocal memory (.bytes kind reference) (initialHome kind initial) <;>
+      · cases hs : storeLocal memory (.bytes kind reference) (.scalar initial) <;>
           simp only [hs, Pure.pure, Except.pure] at h
         · cases h
         · cases h; exact setup.store hs
@@ -779,8 +892,8 @@ theorem makeLocals_setup (m result : Memory) (activation : Nat) (kinds : List CI
 
 theorem FrameSetup.opaque128 (activation : Nat) (m : Memory) (value : Option Opaque128Value) :
     FrameSetup activation m m [.opaque128 value] [] :=
-  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
-    fun _ slot member => by obtain rfl := List.mem_singleton.mp member; trivial,
+  ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, fun hm _ => hm,
+    fun _ _ slot member => by obtain rfl := List.mem_singleton.mp member; trivial,
     fun slot member => by obtain rfl := List.mem_singleton.mp member; trivial, rfl, .refl _, rfl⟩
 
 theorem makeOpaque128_setup (m result : Memory) (activation : Nat) (initial : CIL.Value)
@@ -885,13 +998,60 @@ theorem makeParameterHomes_setup (m result : Memory) (activation : Nat)
             exact first.append (ih memory' final rest other hr)
     · cases h
 
+/-- Issuing an activation identity keeps frame labels issued. -/
+theorem Memory.FrameLabelsBounded.enterActivation {memory : Memory}
+    (bounded : memory.FrameLabelsBounded) : memory.enterActivation.FrameLabelsBounded :=
+  bounded.mono (fun _ => rfl) (Nat.le_succ _)
+#print axioms Memory.FrameLabelsBounded.enterActivation
+
+/-- Issuing a frame identity preserves every caller allocation and creates no local homes. -/
+theorem Memory.enterActivation_setup (m : Memory) :
+    FrameSetup m.nextIdentity m m.enterActivation [] [] := by
+  have grows := Nat.le_succ m.nextIdentity
+  refine ⟨⟨⟨grows, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
+    ⟨fun _ _ => rfl, ?_, fun _ _ _ _ => rfl, ?_⟩, rfl, rfl, ?_,
+    by simp [SlotsReferencesValid], by simp, rfl, fun _ a _ present kind => ⟨a, present, kind⟩, rfl⟩
+  · intro id bound offset
+    simp [Memory.enterActivation, Nat.ne_of_lt bound]
+  · intro id bound offset
+    simp [Memory.enterActivation, Nat.ne_of_lt bound]
+  · intro formed _
+    refine ⟨fun id a found => ⟨Nat.lt_of_lt_of_le (formed.allocations id a found).1 grows,
+      (formed.allocations id a found).2⟩, ?_, formed.views, formed.pools.mono grows,
+      formed.frameLabels.enterActivation⟩
+    intro id offset ref held
+    change (if _ then ManagedReference.null else m.slots id offset) = _ at held
+    split at held
+    · cases held
+    · exact Nat.lt_of_lt_of_le (formed.slots id offset ref held) grows
+#print axioms Memory.enterActivation_setup
+
+/-- The frame `enterFrame` builds carries the identity the caller's counter held. -/
+theorem enterFrame_activation {body : CIL.Method} {args : List Value} {m result : Memory}
+    {frame : Frame} (h : enterFrame body args m = .ok (frame, result)) :
+    frame.activation = m.nextIdentity := by
+  simp only [enterFrame] at h
+  cases hl : makeSelectedLocals m.nextIdentity body.opaqueVectorLocals body.localKinds
+      body.locals m.enterActivation <;>
+    simp only [hl, Bind.bind, Except.bind] at h
+  · cases h
+  · rename_i locals
+    obtain ⟨slots, owned, memory⟩ := locals
+    cases hp : makeParameterHomes m.nextIdentity body.parameterHomes args memory <;>
+      simp only [hp, Pure.pure, Except.pure] at h
+    · cases h
+    · cases h
+      rfl
+#print axioms enterFrame_activation
+
 /-- Everything `enterFrame` guarantees about the memory it returns and the frame's slots. -/
 theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Memory)
     (frame : Frame) (h : enterFrame body args m = .ok (frame, result)) :
     FrameSetup frame.activation m result frame.locals frame.owned := by
   simp only [enterFrame] at h
+  have start := m.enterActivation_setup
   cases hl : makeSelectedLocals m.nextIdentity body.opaqueVectorLocals body.localKinds
-      body.locals m <;>
+      body.locals m.enterActivation <;>
     simp only [hl, Bind.bind, Except.bind] at h
   · cases h
   · rename_i locals
@@ -902,8 +1062,16 @@ theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Mem
     · rename_i parameters
       obtain ⟨parameters, ids, final⟩ := parameters
       cases h
-      exact (makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
-        (makeParameterHomes_setup _ _ _ _ _ _ _ hp)
+      exact start.append ((makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
+        (makeParameterHomes_setup _ _ _ _ _ _ _ hp))
+
+/-- The frame `enterFrame` builds has an activation its memory's counter has passed. -/
+theorem enterFrame_issued {body : CIL.Method} {args : List Value} {m result : Memory}
+    {frame : Frame} (h : enterFrame body args m = .ok (frame, result)) :
+    frame.activation ≤ result.nextIdentity := by
+  rw [enterFrame_activation h]
+  exact (enterFrame_setup _ _ _ _ _ h).fresh.1.next
+#print axioms enterFrame_issued
 
 /-- Entering a frame charges nothing to the object heap budget, so a caller's grant reaches the
     callee's first `newobj` whole. -/
@@ -924,18 +1092,20 @@ theorem enterFrame_objectsKept {body : CIL.Method} {args : List Value} {m result
 #print axioms makeParameterHomes_setup
 #print axioms enterFrame_setup
 
+/-- A local's home keeps memory well formed when its activation is issued. -/
 theorem makeLocal_preserves_wellFormed (m result : Memory) (activation : Nat)
     (kind : CIL.LocalKind) (initial : CIL.Value) (slot : LocalSlot) (owned : List AllocationId)
-    (hm : m.WellFormed) (h : makeLocal activation kind initial m = .ok (slot, owned, result)) :
-    result.WellFormed := by
-  exact (makeLocal_setup _ _ _ _ _ _ _ h).wellFormed hm
+    (hm : m.WellFormed) (h : makeLocal activation kind initial m = .ok (slot, owned, result))
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) : result.WellFormed := by
+  exact (makeLocal_setup _ _ _ _ _ _ _ h).wellFormed hm issued
 
+/-- Local homes keep memory well formed when their activation is issued. -/
 theorem makeLocals_preserves_wellFormed (m result : Memory) (activation : Nat)
     (kinds : List CIL.LocalKind) (initializers : List CIL.Value)
     (slots : List LocalSlot) (owned : List AllocationId) (hm : m.WellFormed)
-    (h : makeLocals activation kinds initializers m = .ok (slots, owned, result)) :
-    result.WellFormed := by
-  exact (makeLocals_setup _ _ _ _ _ _ _ h).wellFormed hm
+    (h : makeLocals activation kinds initializers m = .ok (slots, owned, result))
+    (issued : activation ≤ m.nextIdentity := by cil_activation_issued) : result.WellFormed := by
+  exact (makeLocals_setup _ _ _ _ _ _ _ h).wellFormed hm issued
 
 #print axioms makeLocal_preserves_wellFormed
 #print axioms makeLocals_preserves_wellFormed
@@ -943,7 +1113,7 @@ theorem makeLocals_preserves_wellFormed (m result : Memory) (activation : Nat)
 theorem enterFrame_preserves_wellFormed (body : CIL.Method) (args : List Value)
     (m result : Memory) (frame : Frame) (hm : m.WellFormed)
     (h : enterFrame body args m = .ok (frame, result)) : result.WellFormed := by
-  exact (enterFrame_setup _ _ _ _ _ h).wellFormed hm
+  exact (enterFrame_setup _ _ _ _ _ h).wellFormed hm (Nat.le_of_eq (enterFrame_activation h))
 
 #print axioms enterFrame_preserves_wellFormed
 

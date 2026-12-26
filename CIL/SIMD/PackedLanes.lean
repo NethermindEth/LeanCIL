@@ -68,6 +68,14 @@ theorem lane64_zip256 (f : W64 → W64 → W64) (x y : V256) {i : Nat} (lane : i
   | 3, _ => exact lane256_3 _ _ _ _
 #print axioms lane64_zip256
 
+/-- Lane `i` of a 128-bit lanewise operation is the operation on lane `i`. -/
+theorem lane64_zip128 (f : W64 → W64 → W64) (x y : V128) {i : Nat} (lane : i < 2) :
+    lane64 (zip128 f x y) i = f (lane64 x i) (lane64 y i) := by
+  match i, lane with
+  | 0, _ => exact lane128_0 _ _
+  | 1, _ => exact lane128_1 _ _
+#print axioms lane64_zip128
+
 /-- Lane `i` of a lanewise map is the map of lane `i`. -/
 theorem lane64_map256 (f : W64 → W64) (x : V256) {i : Nat} (lane : i < 4) :
     lane64 (map256 f x) i = f (lane64 x i) := by
@@ -745,6 +753,36 @@ theorem sseMultiplyEven32_pack128 (a0 a1 b0 b1 : W64) :
   | 1, _ => simp only [lane128_1]
 #print axioms sseMultiplyEven32_pack128
 
+/-- XTN selects the even 32-bit lanes from a pair of 64-bit lanes. -/
+theorem lane32_extractNarrowingLower64 (value : V128) {index : Nat} (lane : index < 2) :
+    lane32 (extractNarrowingLower64 value) index = lane32 value (2 * index) := by
+  match index, lane with
+  | 0, _ | 1, _ =>
+    simp only [extractNarrowingLower64, lane32]
+    ext bit below
+    grind
+#print axioms lane32_extractNarrowingLower64
+
+/-- UMULL extends both operands before multiplying each pair of lanes. -/
+theorem lane64_multiplyWideningLower32 (left right : W64) {index : Nat} (lane : index < 2) :
+    lane64 (multiplyWideningLower32 left right) index =
+      (lane32 left index).zeroExtend 64 * (lane32 right index).zeroExtend 64 := by
+  match index, lane with
+  | 0, _ => exact lane128_0 _ _
+  | 1, _ => exact lane128_1 _ _
+#print axioms lane64_multiplyWideningLower32
+
+/-- Narrowing both operands before UMULL gives the same unsigned products as SSE2 PMULUDQ. -/
+theorem multiplyWideningLower32_extract (left right : V128) :
+    multiplyWideningLower32 (extractNarrowingLower64 left) (extractNarrowingLower64 right) =
+      sseMultiplyEven32 left right := by
+  apply eq_of_lane64_eq128
+  intro index lane
+  rw [lane64_multiplyWideningLower32 _ _ lane, lane32_extractNarrowingLower64 _ lane,
+    lane32_extractNarrowingLower64 _ lane, lane32_even, lane32_even,
+    lane64_sseMultiplyEven32 _ _ lane]
+#print axioms multiplyWideningLower32_extract
+
 /-- The product of two widened 32-bit halves never wraps: it is the exact natural product. -/
 theorem toNat_even_product (a b : W64) :
     ((a.setWidth 32).zeroExtend 64 * (b.setWidth 32).zeroExtend 64).toNat =
@@ -904,7 +942,7 @@ theorem intrinsic_sum128_pack128 (a0 a1 : W64) :
 
 /-- The sign bit of truth table `0xD4` on `a`, `b` and `a + b` is the carry out of `a + b`. -/
 theorem msb_ternary_add (a b : W64) :
-    (ternaryLogic a b (a + b) 0xD4).msb = (a + b).ult a := by
+    (ternaryLogic a b (a + b) 0xD4#8).msb = (a + b).ult a := by
   rw [ternary_add]
   simp only [BitVec.msb_or, BitVec.msb_and, BitVec.msb_not]
   simp only [BitVec.msb_eq_decide, Nat.reduceSub]
@@ -920,7 +958,7 @@ theorem msb_ternary_add (a b : W64) :
 
 /-- The sign bit of truth table `0x8E` on `a`, `b` and `a - b` is the borrow out of `a - b`. -/
 theorem msb_ternary_subtract (a b : W64) :
-    (ternaryLogic a b (a - b) 0x8E).msb = a.ult b := by
+    (ternaryLogic a b (a - b) 0x8E#8).msb = a.ult b := by
   rw [ternary_subtract]
   simp only [BitVec.msb_or, BitVec.msb_and, BitVec.msb_not, BitVec.msb_xor]
   simp only [BitVec.msb_eq_decide, Nat.reduceSub]

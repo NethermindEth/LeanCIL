@@ -1,5 +1,6 @@
 import CIL.Safety.MemoryEquivalence
 import CIL.Safety.Frames
+import CIL.Safety.SpanFieldLemmas
 
 /-!
 # Frame operations respect memory equivalence
@@ -81,69 +82,27 @@ theorem Memory.Equivalent.formObject {m n : Memory} (same : m.Equivalent n)
     CIL.Safety.formObject m r = CIL.Safety.formObject n r := by
   cases r <;> simp only [CIL.Safety.formObject, liveAllocation, same.allocations]
 
-theorem Memory.Equivalent.loadValue {m n : Memory} (same : m.Equivalent n)
-    (reference : ManagedReference) (width : Nat) (signed : Bool) :
-    loadValue m reference width signed = loadValue n reference width signed := by
-  simp only [CIL.Safety.loadValue, same.dereference, same.loadSnapshot]
-
-/-- Equivalent memories hold the same field references and stay equivalent after one changes. -/
-theorem Memory.Equivalent.setSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
-    (value : ManagedReference) :
-    (CIL.Safety.setSlot m field value).Equivalent (CIL.Safety.setSlot n field value) :=
-  ⟨same.allocations, same.cells, same.permissions, same.nextIdentity, same.staticBindings,
-    same.stackLimit, same.heapBudget, by simp only [CIL.Safety.setSlot, same.slots], same.literals,
-    same.pools⟩
-#print axioms Memory.Equivalent.setSlot
-
-/-- Equivalent memories hold the same span field view. -/
-theorem Memory.Equivalent.loadSpanSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
-    (width : Nat) (writable : Bool) :
-    CIL.Safety.loadSpanSlot m field width writable =
-      CIL.Safety.loadSpanSlot n field width writable := by
-  simp only [CIL.Safety.loadSpanSlot, same.access, same.add, same.loadValue, same.slots,
-    same.spanValidate]
-#print axioms Memory.Equivalent.loadSpanSlot
-
-/-- A span field store makes the same checks and changes in equivalent memories. -/
-theorem Memory.Equivalent.storeSpanSlot {m n : Memory} (same : m.Equivalent n)
-    (field : Reference) (view : SpanView) :
-    ResultEquivalent Memory.Equivalent (CIL.Safety.storeSpanSlot m field view)
-      (CIL.Safety.storeSpanSlot n field view) := by
-  unfold CIL.Safety.storeSpanSlot
-  simp only [same.access, same.add]
-  apply ResultEquivalent.bind_same
-  intro
-  apply ResultEquivalent.bind_same
-  intro length
-  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
-  intro left right related
-  rw [related.spanValidate]
-  apply ResultEquivalent.bind_same
-  intro
-  exact .ok (related.setSlot field view.reference)
-#print axioms Memory.Equivalent.storeSpanSlot
-
-/-- A span holder load reads the same field view in equivalent memories. -/
-theorem Memory.Equivalent.loadHolder {m n : Memory} (same : m.Equivalent n) (home : Reference)
-    (shape : CIL.SpanHolder) (bytes : List (BitVec 8)) :
-    CIL.Safety.loadHolder m home shape bytes = CIL.Safety.loadHolder n home shape bytes := by
-  simp only [CIL.Safety.loadHolder, same.add, same.loadSpanSlot]
+/-- Equivalent memories give the same ordinary bytes and view for a holder load. -/
+theorem Memory.Equivalent.loadHolder {m n : Memory} (same : m.Equivalent n)
+    (home : Reference) (size : Nat) (field : SpanField) :
+    CIL.Safety.loadHolder m home size field = CIL.Safety.loadHolder n home size field := by
+  simp only [CIL.Safety.loadHolder, same.read, same.loadSpanField]
 #print axioms Memory.Equivalent.loadHolder
 
-/-- A span holder store makes the same checks and changes in equivalent memories. -/
-theorem Memory.Equivalent.storeHolder {m n : Memory} (same : m.Equivalent n) (home : Reference)
-    (shape : CIL.SpanHolder) (bytes : List (BitVec 8)) (view : SpanView) :
-    ResultEquivalent Memory.Equivalent (CIL.Safety.storeHolder m home shape bytes view)
-      (CIL.Safety.storeHolder n home shape bytes view) := by
-  unfold CIL.Safety.storeHolder checkedAt
+/-- A holder store checks equivalent permissions, type and lifetime in either memory. -/
+theorem Memory.Equivalent.storeHolder {m n : Memory} (same : m.Equivalent n)
+    (home : Reference) (size : Nat) (field : SpanField)
+    (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) :
+    ResultEquivalent Memory.Equivalent (CIL.Safety.storeHolder m home size field bytes view)
+      (CIL.Safety.storeHolder n home size field bytes view) := by
+  unfold CIL.Safety.storeHolder
   split
   · exact .error _
-  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
-  intro left right related
-  simp only [related.add]
-  apply ResultEquivalent.bind_same
-  intro field
-  exact related.storeSpanSlot field view
+  · apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+    intro _ _ first
+    apply ResultEquivalent.bind ((first.write _ _ _).mapError _)
+    intro _ _ second
+    exact (second.storeSpanField _ _).mapError _
 #print axioms Memory.Equivalent.storeHolder
 
 theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
@@ -154,9 +113,10 @@ theorem Memory.Equivalent.loadLocal {m n : Memory} (same : m.Equivalent n)
   | object value => cases value <;> simp only [CIL.Safety.loadLocal, same.formObject]
   | root value => cases value <;> simp only [CIL.Safety.loadLocal, same.formValue]
   | readOnlyRoot value => simp only [CIL.Safety.loadLocal, same.formValue]
-  | bytes kind reference =>
-    simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot, same.loadHolder]
+  | bytes kind reference => simp only [CIL.Safety.loadLocal, same.read, same.loadSnapshot]
   | opaque128 value => cases value <;> rfl
+  | structWithSpans size spans reference =>
+    simp only [CIL.Safety.loadLocal, same.loadHolder]
   | span width writable value =>
     cases value <;> simp only [CIL.Safety.loadLocal, same.spanValidate]
   | array element value =>
@@ -168,10 +128,11 @@ theorem Memory.Equivalent.localAddress {m n : Memory} (same : m.Equivalent n)
   cases slot <;> simp only [CIL.Safety.localAddress, same.formValue]
 
 theorem Memory.Equivalent.allocateHome {m n : Memory} (same : m.Equivalent n)
-    (activation width alignment : Nat) :
+    (activation width alignment : Nat)
+    (reserved : List (Nat × Nat)) :
     ResultEquivalent MemoryLastEquivalent
-      (CIL.Safety.allocateHome m activation width alignment)
-      (CIL.Safety.allocateHome n activation width alignment) := by
+      (CIL.Safety.allocateHome m activation width alignment reserved)
+      (CIL.Safety.allocateHome n activation width alignment reserved) := by
   unfold CIL.Safety.allocateHome checkedAt
   apply ResultEquivalent.bind (same.allocate _ |>.mapError _)
   intro left right related
@@ -179,6 +140,12 @@ theorem Memory.Equivalent.allocateHome {m n : Memory} (same : m.Equivalent n)
   obtain ⟨other, otherMemory⟩ := right
   obtain ⟨rfl, memory⟩ := related
   exact .ok ⟨rfl, memory.prependView _⟩
+
+theorem Memory.Equivalent.initStructHome {m n : Memory} (same : m.Equivalent n)
+    (home : Reference) (size : Nat) (spans : List CIL.SpanField) (zero : Bool) :
+    (CIL.Safety.initStructHome m home size spans zero).Equivalent
+      (CIL.Safety.initStructHome n home size spans zero) :=
+  { same with cells := by simp only [CIL.Safety.initStructHome, same.cells] }
 
 theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     (slot : LocalSlot) (value : Value) :
@@ -203,7 +170,7 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
     | span _ _ => exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | holder _ _ | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
   | root root | readOnlyRoot root =>
     cases value with
     | reference reference | readOnlyReference reference =>
@@ -214,9 +181,9 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
       exact .ok ⟨rfl, same⟩
     | scalar scalar => cases scalar <;> exact .error _
     | span reference length => exact .error _
-    | typeHandle _ | runtimeType _ | bufferSpan _ | array _ | methodPointer _ | methodTable _
-    | object _ | spanHome _ | holder _ _ | spanField _ _ _ =>
-      exact .error _
+    | typeHandle _ | runtimeType _ | bufferSpan _ | array _ | methodPointer _
+    | methodTable _ | object _ | spanHome _
+    | holder _ _ => exact .error _
   | bytes kind reference =>
     cases value with
     | scalar value =>
@@ -238,20 +205,20 @@ theorem Memory.Equivalent.storeLocal {m n : Memory} (same : m.Equivalent n)
            exact .ok ⟨rfl, related⟩)
     | reference reference => exact .error _
     | span reference length => exact .error _
-    | holder bytes view =>
-      cases kind
-      case holder shape =>
-        simp only [CIL.Safety.storeLocal, Value.hasUnspecified, Bool.false_and,
-          Bool.false_eq_true, ↓reduceIte]
-        apply ResultEquivalent.bind (same.storeHolder reference shape bytes view)
-        intro left right related
-        exact .ok ⟨rfl, related⟩
-      all_goals simp only [CIL.Safety.storeLocal, Value.hasUnspecified, Bool.false_and,
-        Bool.false_eq_true, ↓reduceIte]
-      all_goals exact .error _
     | bufferSpan _ | readOnlyReference _ | array _
     | typeHandle _ | runtimeType _ | methodPointer _ | methodTable _ | object _ | spanHome _
-    | spanField _ _ _ => exact .error _
+    | holder _ _ => exact .error _
+  | structWithSpans size spans reference =>
+    cases value
+    case scalar scalar => cases scalar <;> exact .error _
+    case holder bytes view =>
+      rcases spans with _ | ⟨field, _ | rest⟩
+      · exact .error _
+      · apply ResultEquivalent.bind (same.storeHolder reference size field bytes view)
+        intro _ _ related
+        exact .ok ⟨rfl, related⟩
+      · exact .error _
+    all_goals exact .error _
   | span width writable stored =>
     cases value
     case scalar scalar => cases scalar <;> exact .error _
@@ -300,7 +267,18 @@ theorem Memory.Equivalent.makeLocal {m n : Memory} (same : m.Equivalent n)
   | (split
      · exact .error _
      · cases initial <;> first | exact .error _ | exact .ok ⟨rfl, rfl, same⟩)
-  | (apply ResultEquivalent.bind (same.allocateHome _ _ _)
+  | (apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
+     intro left right related
+     obtain ⟨reference, memory⟩ := left
+     obtain ⟨other, otherMemory⟩ := right
+     obtain ⟨rfl, equivalent⟩ := related
+     split
+     · exact .ok ⟨rfl, rfl, equivalent.initStructHome _ _ _ _⟩
+     · split
+       · exact .ok ⟨rfl, rfl, equivalent.initStructHome _ _ _ _⟩
+       · exact .error _
+     · exact .error _)
+  | (apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
      intro left right related
      obtain ⟨reference, memory⟩ := left
      obtain ⟨other, otherMemory⟩ := right
@@ -433,12 +411,20 @@ theorem Memory.Equivalent.makeParameterHomes {m n : Memory} (same : m.Equivalent
       obtain ⟨rfl, rfl, resultEquivalent⟩ := related
       exact .ok ⟨rfl, rfl, resultEquivalent⟩
 
+/-- Equivalent memories issue the same frame identity and clear the same unallocated slots. -/
+theorem Memory.Equivalent.enterActivation {m n : Memory} (same : m.Equivalent n) :
+    m.enterActivation.Equivalent n.enterActivation := by
+  refine { same with cells := ?_, slots := ?_, nextIdentity := congrArg (· + 1) same.nextIdentity }
+  · simp [Memory.enterActivation, same.nextIdentity, same.allocations, same.cells]
+  · simp [Memory.enterActivation, same.nextIdentity, same.allocations, same.slots]
+#print axioms Memory.Equivalent.enterActivation
+
 theorem Memory.Equivalent.enterFrame {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (args : List Value) :
     ResultEquivalent MemoryLastEquivalent (CIL.Safety.enterFrame body args m)
       (CIL.Safety.enterFrame body args n) := by
   simp only [CIL.Safety.enterFrame, same.nextIdentity]
-  apply ResultEquivalent.bind (same.makeSelectedLocals _ _ _ _)
+  apply ResultEquivalent.bind (same.enterActivation.makeSelectedLocals _ _ _ _)
   intro left right related
   obtain ⟨locals, owned, memory⟩ := left
   obtain ⟨otherLocals, otherOwned, otherMemory⟩ := right

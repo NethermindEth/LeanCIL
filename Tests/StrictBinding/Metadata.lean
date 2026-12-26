@@ -70,6 +70,11 @@ theorem physical_culture_binding :
   decide +kernel
 #print axioms physical_culture_binding
 
+/-- A pin without a supplied image leaves the publisher tokens uncovered instead of rejected. -/
+theorem unsupplied_pin_uncovered :
+    (checkPublicKeys [] [⟨StrictFixture.assembly⟩] []).toOption = some false := by decide +kernel
+#print axioms unsupplied_pin_uncovered
+
 /-- A method carrying the fixture's rows and heaps. -/
 private def first : MethodMetadata := { own := StrictFixture.slice }
 

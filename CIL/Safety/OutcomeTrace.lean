@@ -291,7 +291,7 @@ inductive OutcomeTrace (program : CIL.Program) :
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (childTrace : OutcomeTrace program fuel callee 0 arguments childFrame [] childMemory
         (.ok (returned, [])))
-      (refused : loadLocal returned (.bytes kind temporary) = .error fault) :
+      (refused : loadLocal returned (constructorSlot kind temporary) = .error fault) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory
         (.error ⟨⟨method, pc, fault⟩, returned, leaveFrame nextFrame returned, none⟩)
   | constructed {fuel method pc args frame stack memory body op callee arguments rest nextFrame
@@ -303,7 +303,7 @@ inductive OutcomeTrace (program : CIL.Program) :
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (childTrace : OutcomeTrace program fuel callee 0 arguments childFrame [] childMemory
         (.ok (returned, [])))
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : OutcomeTrace program fuel method (pc + 1) args nextFrame (value :: rest) returned
         outcome) :
       OutcomeTrace program (fuel + 1) method pc args frame stack memory outcome
@@ -466,7 +466,7 @@ theorem runFaulting_trace (program : CIL.Program) (fuel method pc : Nat) (args :
                       Bool.not_false, ite_true]
                     exact .constructValued found fetched stepped lookup enter childTrace rfl
                   | nil =>
-                    cases load : loadLocal returned (.bytes kind temporary) with
+                    cases load : loadLocal returned (constructorSlot kind temporary) with
                     | error fault =>
                       simp only [runFaulting, found, fetched, stepped, lookup, enter, childRun,
                         load, Except.mapError, Bind.bind, Except.bind, List.isEmpty_nil,

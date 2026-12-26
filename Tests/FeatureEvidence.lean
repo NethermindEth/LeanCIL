@@ -31,6 +31,9 @@ example : platformGetterModel (intrinsic "X86.X86Base/X64" "get_IsSupported") =
 example : platformGetterModel (intrinsic "Vector128" "get_IsHardwareAccelerated") =
     some (.feature .vector128Accelerated) := by decide +kernel
 example : platformGetterModel (intrinsic "Vector128" "get_IsSupported") = none := by decide +kernel
+example : platformGetterModel (intrinsic "Vector512" "get_IsHardwareAccelerated") =
+    some (.feature .vector512Accelerated) := by decide +kernel
+example : FeatureProfile.scalar.evaluate .vector512Accelerated = false := rfl
 -- Every x86 ISA class derives from X86Base, and X86Base.X64 exists only on x64.
 example : ¬ ({ architecture := .x64, bmi2 := true } : FeatureProfile).Valid := by decide
 example : ¬ ({ architecture := .x64, bmi2 := true, x86Base64 := true } : FeatureProfile).Valid := by decide
@@ -55,6 +58,16 @@ example : ¬ { v3 with avx512F := true, avx512FVL := true }.Valid := by decide
 example : ({ architecture := .arm64, armBase64 := true, advSimd := true, vector128Accelerated := true } : FeatureProfile).Valid := by decide
 example : ¬ ({ architecture := .arm64, armBase64 := true } : FeatureProfile).Valid := by decide
 example : ¬ ({ architecture := .arm64, vector256Accelerated := true } : FeatureProfile).Valid := by decide
+-- Vector512 acceleration requires the AVX-512 group, which neither v3 nor ARM64 has.
+example : ¬ { v3 with vector512Accelerated := true }.Valid := by decide
+example : ¬ ({ architecture := .arm64, vector512Accelerated := true } : FeatureProfile).Valid := by
+  decide
+private def v4 : FeatureProfile :=
+  { v3 with avx512F := true, avx512FVL := true, avx512DQ := true, avx512DQVL := true }
+example : { v4 with vector512Accelerated := true }.Valid := by decide
+-- One preferred vector width gates both, so Vector512 acceleration needs Vector256 acceleration.
+example : ¬ { v4 with vector256Accelerated := false, vector512Accelerated := true }.Valid := by
+  decide
 
 private def raw (code : List RawInstruction) (locals : List TypeExpr := [])
     (returnType : TypeExpr := intType) : RawMethod := {

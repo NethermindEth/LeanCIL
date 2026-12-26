@@ -4,7 +4,9 @@ import CIL.Safety.ArrayAllocation
 import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
+import CIL.Safety.Strings
 import CIL.Safety.ArrayPool
+import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -118,15 +120,21 @@ def checkedValue (m : Memory) : Value → ExecutionResult Value
   | .bufferSpan view => do
     let _ ← checkedAt view.reference 0 (view.validate m)
     return .bufferSpan view
+  | .holder bytes view => do
+    let _ ← checkedAt view.reference 0 (view.validate m)
+    return .holder bytes view
   | .span r length => do
     let _ ← formValue m r
     return .span r length
   | .scalar value => if numericValue value then .ok (.scalar value) else .error .invalidState
-  | .holder bytes view => do
-    let _ ← checkedAt view.reference 0 (view.validate m)
-    return .holder bytes view
   -- A home names a slot of one frame, so no value that crosses a frame boundary is one.
-  | .spanHome _ | .spanField .. => .error .invalidState
+  | .spanHome _ => .error .invalidState
+
+/-- Issuing an activation leaves the storage and type checks on a stack value unchanged. -/
+@[simp] theorem checkedValue_enterActivation (memory : Memory) (value : Value) :
+    checkedValue memory.enterActivation value = checkedValue memory value := by
+  cases value <;> rfl
+#print axioms checkedValue_enterActivation
 
 /-- What a call passes for `value`: for a span home, the view its slot of `frame` holds when the
     call runs; every other value unchanged. A home whose slot holds no view faults. -/
@@ -134,15 +142,13 @@ def spanView (frame : Frame) (memory : Memory) : Value → ExecutionResult Value
   | .spanHome index => match frame.locals[index]? with
     | some (.span width writable view) => loadLocal memory (.span width writable view)
     | _ => .error .invalidState
-  | .spanField field width writable => do
-    return .bufferSpan (← loadSpanSlot memory field width writable)
-  | .holder bytes view => pure (.holder bytes view)
   | .typeHandle type => pure (.typeHandle type)
   | .runtimeType type => pure (.runtimeType type)
   | .scalar value => pure (.scalar value)
   | .reference reference => pure (.reference reference)
   | .span reference length => pure (.span reference length)
   | .bufferSpan view => pure (.bufferSpan view)
+  | .holder bytes view => pure (.holder bytes view)
   | .array view => pure (.array view)
   | .readOnlyReference reference => pure (.readOnlyReference reference)
   | .methodPointer pointer => pure (.methodPointer pointer)
@@ -160,14 +166,14 @@ def callArgument (frame : Frame) (memory : Memory) (value : Value) : ExecutionRe
 def viewOperandCount (operation : CIL.MemoryOp) : Nat :=
   match operation with
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
-  | .spanIndexOfAnyExcept
+  | .spanIndexOfAnyExcept _ | .spanReverse
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
-  | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
+  | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => operation.argumentCount
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..
   | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
-  | .throwIfNull | .zeroGuard .. | .comparisonGuard ..
+  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .primitiveCompare .. | .nullable ..
   | .copyBlock _ | .initBlock _
   | .load128 | .load256 | .load512 | .store128 | .store256 | .store512 => 0
 
@@ -461,6 +467,7 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .intrinsic operation argc => intrinsicCall body.profile operation argc pc frame stack memory
   | .memory operation => do
     let operands ← viewOperands frame memory (viewOperandCount operation) stack
+    let operands ← spanFieldOperands memory (spanFieldOperandCount operation) operands
     let (memory, values) ← memoryInstruction operation operands memory
     return .next (pc + 1) values frame memory
   | .feature feature => featureCall body.profile feature pc frame stack memory
@@ -483,6 +490,24 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .spanInPlace constructor => spanInPlaceCall constructor pc frame stack memory
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
+    return .next (pc + 1) values frame memory
+  -- A fresh array stays above the caller's stack.
+  -- The span `ToArray` copies may be a home or a span field's address, read as its view.
+  | .emptyArray element => do
+    let (array, memory) ← emptyArray memory element
+    return .next (pc + 1) (.array array :: stack) frame memory
+  | .spanToArray element => do
+    let operands ← viewOperands frame memory 1 stack
+    let operands ← spanFieldOperands memory 1 operands
+    let (memory, values) ← spanToArrayInstruction element operands memory
+    return .next (pc + 1) values frame memory
+  | .stackProbe => match memory.pools.stackProbes with
+    | sufficient :: remaining =>
+      .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
+        (probedMemory memory remaining))
+    | [] => .error (.unsupported "Stack probe answer is not supplied")
+  | .stringFill => do
+    let (memory, values) ← stringFillInstruction stack memory
     return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
@@ -562,17 +587,16 @@ theorem modelStep_profile_congr {moved body : CIL.Method} (profile : moved.profi
 
 #print axioms modelStep_profile_congr
 
-/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, a struct field
-    at its checked offset and width through a reference or out of a struct value, or a span field
-    through a reference. A field outside the checked layouts and class slots faults with its
-    reason. -/
+/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
+    field at its checked offset and width through a reference or out of a struct value. A field
+    outside the checked layouts and class slots faults with its reason. -/
 def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .classSlot offset slot => classFieldLoad field.owner offset slot stack memory
   | .value offset width signed => loadValueField offset width signed stack memory
   | .aggregate offset size => loadAggregateField offset size stack memory
-  | .span offset width writable => loadSpanField offset width writable stack memory
+  | .span offset width writable => loadSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `stfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
@@ -583,32 +607,19 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .classSlot offset slot => classFieldStore field.owner offset slot stack memory
   | .value offset width _ => storeValueField offset width stack memory
   | .aggregate offset size => storeAggregateField offset size stack memory
-  | .span offset width writable => storeSpanField offset width writable stack memory
+  | .span offset width writable => storeSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
-/-- `ldflda` of a span field at byte `offset` through a reference to its struct: the field's
-    address, which a call reads as the view the field then holds. A read-only receiver gives the
-    same address, since nothing writes the field through it. -/
-def spanFieldAddress (offset width : Nat) (writable : Bool) (stack : List Value) (m : Memory) :
-    ExecutionResult (Memory × List Value) :=
-  match stack with
-  | .reference (.address r) :: rest | .readOnlyReference (.address r) :: rest => do
-    let field ← checkedAt (.address r) 0 (add m r 1 (BitVec.ofNat 64 offset))
-    return (m, .spanField field width writable :: rest)
-  | .reference .null :: _ | .readOnlyReference .null :: _ =>
-    .error (.memory .nullDereference .null 0)
-  | _ => .error (.unsupported "Not a memory instruction")
-
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
-    offset, read-only through a read-only reference, or a span field's address. A class field's
-    address is never formed; the extractor refuses one at admission, so only a hand-written body
-    steps one. -/
+    offset, read-only through a read-only reference, and for a span field only where the home
+    records the field's declared span type. A class field's address is never formed; the
+    extractor refuses one at admission, so only a hand-written body steps one. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
+  | .span offset width writable => spanFieldReference offset width writable stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
-  | .span offset width writable => spanFieldAddress offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `localloc` of the byte count alone on the stack: fresh storage owned by `frame`, zeroed when
@@ -649,25 +660,39 @@ def initializeSpanHome (pc : Nat) (frame : Frame) (stack : List Value) (memory :
     return .next (pc + 1) rest { frame with locals := frame.locals.set index slot } memory
   | _ => .error (.unsupported "Initialization width")
 
-/-- The zero value of a value-type temporary of `kind`: zero bytes, and for a span holder the
-    empty view in its span field. -/
-def zeroTemporary : CIL.LocalKind → Value
-  | .holder shape =>
-    .holder (List.replicate shape.size.val 0) ⟨.null, 0, shape.width, shape.writable⟩
-  | kind => .scalar (.aggregate (List.replicate (localWidth kind) 0))
-
-/-- `newobj` of a value type: a zeroed temporary of `kind` owned by `frame`, passed by address
-    to `callee` ahead of the `argc` arguments on the stack; the driver pushes the temporary's
-    value once the constructor returns. -/
-def constructAggregate (callee argc : Nat) (kind : CIL.LocalKind) (frame : Frame)
+/-- `newobj` of a value type: a zeroed temporary of `size` bytes owned by `frame`, passed by
+    address to `callee` ahead of the `argc` arguments on the stack; the driver pushes the
+    temporary's value once the constructor returns. -/
+def constructAggregate (callee argc : Nat) (size : Fin (2^64)) (frame : Frame)
     (stack : List Value) (m : Memory) : ExecutionResult FrameAction := do
-  if localWidth kind = 0 || stack.length < argc then .error .invalidState else
+  if size = 0 || stack.length < argc then .error .invalidState else
     let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)
-    let (temporary, memory) ← allocateHome m frame.activation (localWidth kind)
-    let (_, memory) ← storeLocal memory (.bytes kind temporary) (zeroTemporary kind)
+    let (temporary, memory) ← allocateHome m frame.activation size
+    let (_, memory) ← storeLocal memory (.bytes (.aggregate size) temporary)
+      (.scalar (.aggregate (List.replicate size 0)))
     let frame := { frame with owned := temporary.allocation :: frame.owned }
     return .construct callee (.reference (.address temporary) :: arguments)
-      (stack.drop argc) frame temporary kind memory
+      (stack.drop argc) frame temporary (.aggregate size) memory
+
+/-- A holder temporary belongs to the caller. Reserve the field before zeroing the home so
+    the constructor can store only a view that outlives it. -/
+def constructHolder (callee argc : Nat) (size : Fin (2^64)) (field : SpanField) (frame : Frame)
+    (stack : List Value) (m : Memory) : ExecutionResult FrameAction := do
+  if size.val < field.offset + spanFieldSize || stack.length < argc then .error .invalidState
+  else
+    let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)
+    let (temporary, memory) ←
+      allocateHome m frame.activation size 1 [(field.offset, spanFieldSize)]
+    let frame := { frame with owned := temporary.allocation :: frame.owned }
+    return .construct callee (.reference (.address temporary) :: arguments)
+      (stack.drop argc) frame temporary (.structWithSpans size [field])
+      (initStructHome memory temporary size [field] true)
+
+/-- The temporary read after a constructor returns uses the same slot as an ordinary local. -/
+def constructorSlot (kind : LocalKind) (home : Reference) : LocalSlot :=
+  match kind with
+  | .structWithSpans size fields => .structWithSpans size fields home
+  | _ => .bytes kind home
 
 /-- `newobj` of a class: a fresh zeroed instance of `type` with `size` bytes of fields, passed
     to `constructor` as its receiver ahead of the `argc` arguments on the stack, and left on the
@@ -687,8 +712,8 @@ def newobjStep (link : Option CIL.Link) (method : CIL.Extraction.MethodRef)
   let argc := method.parameters.length
   let owner := method.owner
   match link with
-  | some (.aggregate callee size) => constructAggregate callee argc (.aggregate size) frame stack m
-  | some (.holder callee shape) => constructAggregate callee argc (.holder shape) frame stack m
+  | some (.aggregate callee size) => constructAggregate callee argc size frame stack m
+  | some (.holder callee size field) => constructHolder callee argc size field frame stack m
   | some (.object constructor bases size) =>
     constructObject constructor argc ⟨owner, bases⟩ size frame stack m
   | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj method) body pc
@@ -867,9 +892,10 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
     let (array, memory) ← allocateElements (body.elementShape element) length m
     return .next (pc + 1) (array :: rest) frame memory
   -- Object transfers use the checked shape of the instruction's closed type operand. A span load
-  -- reads a home as the view its slot holds when the load runs.
+  -- reads a home or a span field's address as the view it holds when the load runs.
   | .ldobj type, _ =>
     let operands ← viewOperands frame m (if Extraction.spanLocal type then 1 else 0) stack
+    let operands ← spanFieldOperands m (if Extraction.spanLocal type then 1 else 0) operands
     let (memory, values) ← transferObject (body.valueShape type) false operands m
     return .next (pc + 1) values frame memory
   | .stobj type, _ =>
@@ -1210,7 +1236,7 @@ def runFaulting (lookup : Nat → Option CIL.Method) :
       | .ok (memory, result) =>
         if !result.isEmpty then
           .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
           runFaulting lookup fuel method (pc + 1) args frame (value :: rest) memory
     | .ok (.returned result memory) =>
@@ -1342,7 +1368,7 @@ theorem runWith_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
           fun fault => ⟨method, pc, fault⟩
         let (memory, result) ← runWith lookup fuel callee 0 arguments childFrame [] memory
         if !result.isEmpty then .error ⟨method, pc, .invalidState⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨method, pc, fault⟩
           runWith lookup fuel method (pc + 1) args frame (value :: rest) memory
       | .returned result memory =>
@@ -1408,7 +1434,8 @@ theorem runWith_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
               | ok result =>
                 obtain ⟨returned, values⟩ := result
                 dsimp only
-                cases values.isEmpty <;> cases loadLocal returned (.bytes kind temporary) <;> rfl
+                cases values.isEmpty <;>
+                  cases loadLocal returned (constructorSlot kind temporary) <;> rfl
         | returned result updated =>
           dsimp only [Except.mapError, Bind.bind, Except.bind]
           cases result.mapM (checkedValue (leaveFrame frame updated)) <;> rfl
@@ -1449,7 +1476,7 @@ theorem run_succ (program : CIL.Program) (fuel method pc : Nat) (args : List Val
           fun fault => ⟨method, pc, fault⟩
         let (memory, result) ← run program fuel callee 0 arguments childFrame [] memory
         if !result.isEmpty then .error ⟨method, pc, .invalidState⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨method, pc, fault⟩
           run program fuel method (pc + 1) args frame (value :: rest) memory
       | .returned result memory =>

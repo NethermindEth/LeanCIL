@@ -77,12 +77,14 @@ def scalarType : TypeExpr → ScalarKind
   | _ => .other
 
 /-- The stack kind of the receiver of an instance method declared by `owner`: an object
-    reference for a class or `System.Object`, a byref for a value type. -/
-def receiverKind (owner : TypeExpr) : ScalarKind :=
+    reference for a class, an instantiated generic class or `System.Object`, a byref for a value
+    type. A `constrained.` call passes its receiver by address, so the instantiated interface it
+    names takes a byref. -/
+def receiverKind (owner : TypeExpr) (constrained : Bool := false) : ScalarKind :=
   match owner with
   | .object .. => .object
   | _ => if owner == .atom runtimeScope "System.Object" .classType ||
-        (arrayPoolElement owner).isSome then .object
+        (arrayPoolElement owner).isSome || !constrained && owner.objectApplication then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -411,12 +413,14 @@ private def structFieldMatches (previous : Option RawInstruction) (instruction :
     receiver == .reference && storageCompatible value (scalarType field.type)
   | _, _ => false
 
-/-- Only `ldstr` loads a literal, and only its own text; inside a folded throw it emits nothing. -/
+/-- Only `ldstr` loads a literal, and only its own text; inside a folded throw it emits nothing.
+    A load of `String.Empty` loads the empty literal. -/
 private def stringLiteralMatches (role : Option FoldRole) (instruction : RawInstruction)
     (emitted : Instruction) : Bool :=
   match instruction.opcode, instruction.operand, emitted with
   | 114, .text _, .nop => role ∈ [some .head, some .interior]
   | 114, .text text, .ldstr actual => role == none && text == actual
+  | 126, _, .ldstr actual => role == none && actual == "" && emptyStringLoad instruction
   | _, _, _ => false
 
 /-- The decoded `readonly.` rule at one site after `previous`: `readonly.` and `ldelema` emit
@@ -720,7 +724,11 @@ private def pushedKind (raw : RawMethod)
         if (nativeDispatchStorage context type).isSome then none else
           return scalarType (.byref type)
       | _ => none
-    else if instruction.opcode ∈ [124, 127] then some .reference
+    -- `ldflda` of an enum span field pushes the kind its span members take as receiver.
+    else if instruction.opcode == 124 then
+      let .field _ _ type _ _ := instruction.operand | none
+      return scalarType (.byref type)
+    else if instruction.opcode == 127 then some .reference
     -- `ldfld` and `ldsfld`.
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
@@ -735,11 +743,14 @@ private def pushedKind (raw : RawMethod)
     else some .other
 
 /-- The stack kinds after `instruction`, with local slots read through `locals`, or `none` if
-    its operands have the wrong kinds. -/
+    its operands have the wrong kinds. `previous` is the raw instruction before it, whose
+    `constrained.` prefix passes a call's receiver by address. Standalone sites have no
+    native dispatch evidence unless supplied with a context. -/
 def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (role : Option FoldRole := none)
-    (context : NativeDispatchContext := nativeDispatchContext raw)
-    (locals : ScalarLocals := .ofLists raw context) : Option (List ScalarKind) := do
+    (context : NativeDispatchContext := {})
+    (locals : ScalarLocals := .ofLists raw context)
+    (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
   if role matches some (.typeBranch _) then
     let _ :: _ :: tail := stack | none
@@ -889,7 +900,8 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
       then [.word32, .reference] ++
         (if opcode == 40 then [scalarType (.byref site.declaringType)] else []) else
       site.parameterTypes.reverse.map scalarType ++
-        (if opcode != 115 && site.hasThis then [receiverKind site.declaringType] else [])
+        (if opcode != 115 && site.hasThis then
+          [receiverKind site.declaringType (previous.any (·.opcode == 0xFE16))] else [])
     -- A folded throw's literal or null message arguments are never values on the stack.
     let folded := opcode == 115 && role == some .interior
     let inputs := if folded then
@@ -925,7 +937,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     site needs no successor. -/
 def scalarStoreFault (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (emitted : Instruction)
-    (locals : ScalarLocals := .ofLists raw (nativeDispatchContext raw)) : Bool :=
+    (locals : ScalarLocals := .ofLists raw {}) : Bool :=
   ((do
     if instruction.opcode ∉ [10, 11, 12, 13, 19, 65038] then none else
     let index ← localIndex instruction
@@ -988,7 +1000,7 @@ private def checkScalarSite (raw : RawMethod)
       scalarEmissionMatches role (rawBefore rawAt pc) instruction stack emitted
         skipEncoding &&
       (scalarStoreFault raw instruction stack emitted locals ||
-      match scalarTransfer raw instruction stack role context locals,
+      match scalarTransfer raw instruction stack role context locals (rawBefore rawAt pc),
           featureSuccessors role pc instruction feature.stack with
       | some after, some successors =>
         successors.all (successor after)
@@ -999,7 +1011,7 @@ private def checkScalarSite (raw : RawMethod)
     stack, and passes every site check. -/
 def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
     (certificate : ScalarCertificate) (code : List Instruction) : Prop :=
-  let context := nativeDispatchContext raw
+  let context := nativeDispatchContext raw (features.map Option.isSome)
   let locals := ScalarLocals.indexed raw context
   let rawAt := (FlowIndex.ofList raw.code).get?
   raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
@@ -1049,8 +1061,8 @@ theorem ScalarFlowValid_iff_list (raw : RawMethod)
       raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
       raw.code.length = code.length ∧ certificate[0]? = some (some []) ∧
       all3 (fun (instruction, feature) stack emitted =>
-          checkScalarSite raw (nativeDispatchContext raw)
-            (ScalarLocals.ofLists raw (nativeDispatchContext raw))
+          checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+            (ScalarLocals.ofLists raw (nativeDispatchContext raw (features.map Option.isSome)))
             (fun target => raw.code[target]?)
             (fun after target => match features[target]? with
             | some (some _) => certificate[target]? == some (some after)
@@ -1176,8 +1188,9 @@ private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCer
     (roleAt : (foldRoles raw.code)[pc]? = some role)
     (featureAt : features[pc]? = some (some feature))
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
-    checkScalarSite raw (nativeDispatchContext raw)
-      (ScalarLocals.indexed raw (nativeDispatchContext raw)) (FlowIndex.ofList raw.code).get?
+    checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+      (ScalarLocals.indexed raw (nativeDispatchContext raw (features.map Option.isSome)))
+      (FlowIndex.ofList raw.code).get?
       (fun after target => match (features.zip certificate)[target]? with
         | some (some _, incoming) => incoming == some after
         | _ => false)
@@ -1259,7 +1272,9 @@ theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertifi
     (featureAt : features[pc]? = some feature)
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     ∃ state, feature = some state ∧ (scalarStoreFault raw instruction stack emitted = true ∨
-      ∃ after successors, scalarTransfer raw instruction stack role = some after ∧
+      ∃ after successors, scalarTransfer raw instruction stack role
+          (nativeDispatchContext raw (features.map Option.isSome))
+          (previous := rawBefore (raw.code[·]?) pc) = some after ∧
         featureSuccessors role pc instruction state.stack = some successors ∧
         ∀ target ∈ successors, certificate[target]? = some (some after)) := by
   have sites := ((ScalarFlowValid_iff_list raw features certificate code).mp valid).2.2.2.2

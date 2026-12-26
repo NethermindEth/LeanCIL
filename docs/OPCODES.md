@@ -102,17 +102,17 @@ external enum dependencies are not supported.
 | `ldind.i8`, `stind.i8` | Partial | Eight-byte integer load/store through a checked reference. Allocation bounds, permissions, initialization and lifetime rules apply; arbitrary numeric addresses are not accepted. |
 | `ldind.i1`, `ldind.u1`, `ldind.i2`, `ldind.u2`, `ldind.i4`, `ldind.u4` | Partial | One-, two- or four-byte integer loads through a checked reference. Signed narrow loads sign-extend and unsigned loads zero-extend to `i32`; both four-byte forms return the same `i32` bits. Aggregate snapshots and numeric addresses are rejected. |
 | `stind.i1`, `stind.i2`, `stind.i4` | Partial | Store the low one, two or four bytes of an `i32` through a checked reference. Allocation bounds, write permissions and lifetime apply; adjacent bytes remain unchanged. |
-| `ldfld`, `ldflda`, `stfld` | Partial | Fields in same-assembly, validated explicit- or sequential-layout, reference-free value types, and `Item1`/`Item2` of an equal-width primitive `ValueTuple<T1, T2>` (see [value tuples](SOUNDNESS-RUNTIME.md#value-tuples)). Supported field storage is `sbyte`, byte/Boolean, `short`, `ushort`/`char`, 32-bit integer, 64-bit integer, native integer, integer-backed enum or nested reference-free aggregate. Nested snapshots and assignments copy all field bytes, including padding, and a nested struct loaded through a reference keeps uninitialized bytes such as padding as a snapshot with their flags. A scalar field of a snapshot loads when its own bytes are initialized and is `unsupported` otherwise. Narrow stores truncate; narrow loads sign- or zero-extend to `i32` according to field metadata. `ldfld` accepts an aggregate byte snapshot or reference, including a readonly reference; `ldflda` of a readonly reference yields a readonly field reference, and `stfld` through one faults as unwritable. On an admitted [class instance](SOUNDNESS-RUNTIME.md#class-instances), `ldfld` and `stfld` access integer, Boolean, Char and enum fields of its class or any base, fields typed as a class (opaque when the class is outside the model) or as an array of an admitted class or `string`, and [value-array fields](SOUNDNESS-RUNTIME.md#value-array-fields) typed as a single-dimensional array of integers, Booleans, chars, enums, reference-free structs or integer vectors; a null receiver throws `NullReferenceException`. `ldflda` on a class, and a class field of any other type, are refused at admission and fault as `unsupported` when stepped. A [span field of a byref-like struct](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) loads and stores a checked view through a reference to the struct, and `ldflda` of it pushes the field's address, which a call reads as the view the field then holds. A span holder, a struct holding exactly one span field directly, moves whole with its bytes and that field's view through `ldloc`, `stloc`, `ldobj` and construction; whole-value transfer of any other struct holding a span field is unsupported. No other managed objects, auto-layout structs or static fields through these opcodes. |
-| `ldobj`, `stobj` | Partial | Load/store admitted integer types through checked references, with narrow truncation/extension derived from the validated type token. Also copy validated aggregates of 1 to 65,536 bytes or admitted Vector128/256/512 integer values, retaining initialization masks. `ldobj` of a [span holder](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) reads its bytes and its field's revalidated view. No general objects, other reference-bearing storage or floating-point tokens. Native-integer tokens use eight-byte storage. `ldobj` of an admitted span type copies the view addressed by the immediately preceding argument, parameter-address or local-address load, reading a local or parameter home when the load runs; it faults on any operand other than a span view, a null reference with `nullDereference`; span `stobj` is rejected. |
+| `ldfld`, `ldflda`, `stfld` | Partial | Fields in same-assembly, validated explicit- or sequential-layout, reference-free value types, and `Item1`/`Item2` of an equal-width primitive `ValueTuple<T1, T2>`, `Item1`/`Item2`/`Item3` of an equal-width primitive `ValueTuple<T1, T2, T3>` (see [value tuples](SOUNDNESS-RUNTIME.md#value-tuples)). Supported field storage is `sbyte`, byte/Boolean, `short`, `ushort`/`char`, 32-bit integer, 64-bit integer, native integer, integer-backed enum or nested reference-free aggregate. Nested snapshots and assignments copy all field bytes, including padding, and a nested struct loaded through a reference keeps uninitialized bytes such as padding as a snapshot with their flags. A scalar field of a snapshot loads when its own bytes are initialized and is `unsupported` otherwise. Narrow stores truncate; narrow loads sign- or zero-extend to `i32` according to field metadata. `ldfld` accepts an aggregate byte snapshot or reference, including a readonly reference; `ldflda` of a readonly reference yields a readonly field reference, and `stfld` through one faults as unwritable. On an admitted [class instance](SOUNDNESS-RUNTIME.md#class-instances), `ldfld` and `stfld` access integer, Boolean, Char and enum fields of its class or any base, fields typed as a class (opaque when the class is outside the model) or as an array of an admitted class or `string`, and [value-array fields](SOUNDNESS-RUNTIME.md#value-array-fields) typed as a single-dimensional array of integers, Booleans, chars, enums, reference-free structs or integer vectors; a null receiver throws `NullReferenceException`. `ldflda` on a class, and a class field of any other type, are refused at admission and fault as `unsupported` when stepped; the decoder reads no field of a generic class instance. A byref-like struct reached by address may also declare `Span<T>` and `ReadOnlySpan<T>` fields: `stfld` assigns a view after checking that its storage outlives the struct, `ldfld`, `ldflda` and span operations on the field's address read the view the field holds, and `ldflda` faults unless the struct's home records the field's declared span type ([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)). No other managed objects, auto-layout structs or static fields through these opcodes. |
+| `ldobj`, `stobj` | Partial | Load/store admitted integer types through checked references, with narrow truncation/extension derived from the validated type token. Also copy validated aggregates of 1 to 65,536 bytes or admitted Vector128/256/512 integer values, retaining initialization masks. No general objects, reference-bearing storage or floating-point tokens. Native-integer tokens use eight-byte storage. `ldobj` of an admitted span type copies the view addressed by the immediately preceding argument, parameter-address or local-address load, reading a local or parameter home when the load runs; it faults on any operand other than a span view, a null reference with `nullDereference`; span `stobj` is rejected. |
 | `cpobj` | Partial | Copy validated integer, aggregate or admitted Vector128/256/512 integer storage through checked references. Requires initialized readable source and writable destination; self-copy is supported, partial overlap is rejected. No reference-bearing or floating-point tokens. |
 | `initobj` | Partial | Zero the validated width of an admitted integer type, same-assembly explicit- or sequential-layout aggregate, or admitted Vector128/256/512 integer value. A checked `ldloca; initobj` pair resets an admitted span local to its empty view. Byte initialization leaves neighboring storage unchanged. No managed-object initialization. |
-| `ldsfld` | Partial | Value of a same-assembly `static readonly` integer, enum or reference-free struct field that its static constructor fixes, with the declaring type named by `--assume-initialized` (see [static readonly values](#static-readonly-values)). An integer or enum field whose stored value extraction cannot compute is read from the caller's static binding instead (see [unknown readonly values](#unknown-readonly-values)). System.Runtime's `BitConverter.IsLittleEndian` is the profile constant `true`. Other static fields are rejected. |
+| `ldsfld` | Partial | Value of a same-assembly `static readonly` integer, enum or reference-free struct field that its static constructor fixes, with the declaring type named by `--assume-initialized` (see [static readonly values](#static-readonly-values)). An integer or enum field whose stored value extraction cannot compute is read from the caller's static binding instead (see [unknown readonly values](#unknown-readonly-values)). System.Runtime's `BitConverter.IsLittleEndian` is the profile constant `true`, and System.Runtime's `string.Empty` loads the interned empty literal as `ldstr ""` does ([strings](SOUNDNESS-RUNTIME.md#string-literals)). Other static fields are rejected. |
 | `ldsflda` | Partial | Address of validated same-assembly static readonly RVA data, or a constructor-initialized readonly value under the initialization assumption. Uses identity-keyed immutable storage with checked write denial. See [static span tables](#static-span-tables) and [static readonly values](#static-readonly-values). Not arbitrary static fields or mutable global state. |
-| `call` | Partial | Acyclic calls to supported static methods, reference-free struct instance methods (including direct constructor calls) or instance methods and constructors of admitted classes, which run the named body on an object-reference `this` ([class instances](SOUNDNESS-RUNTIME.md#class-instances)), in the same assembly or a pinned `--reference` assembly ([CLI](CLI.md#extract-from-referenced-assemblies)), concrete generic-method specializations, or exact runtime/intrinsic signatures in the allowlist, including integer BinaryPrimitives byte-span transfers and no-read span/array accessors. Closed generic declaring types are admitted for static calls, including nested owners; validated closed sequential structs also admit direct instance methods and constructors. No arbitrary external calls, instance methods of classes that are not admitted or virtual dispatch through `call`. |
-| `newobj` | Partial | Same-assembly constructors of validated reference-free structs: zero-initialize caller-owned storage, invoke the constructor with managed-reference `this`, then return a checked value snapshot. A [span holder](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)'s constructor runs the same way under a `.holder` link, with the field holding the empty view, and returns the holder's bytes and view. An unlinked `newobj` runs the exact external constructor model and pushes its result. This covers `Span<T>` and `ReadOnlySpan<T>` constructors over checked existing storage for supported integer, enum, aggregate and integer-vector elements, from a single reference, `(void*, int)`, an array, or `(array, start, length)`. Also constructors of admitted non-abstract classes, which allocate a fresh [class instance](SOUNDNESS-RUNTIME.md#class-instances) charged to any explicit `Memory.heapBudget` (`allocationFailure` when short) and push it once the constructor returns; the constructor's `System.Object::.ctor()` call runs a runtime model that only consumes its receiver. Unsupported generic constructors and cyclic dependencies are rejected. |
+| `call` | Partial | Acyclic calls to supported static methods, reference-free struct instance methods (including direct constructor calls) or instance methods and constructors of admitted classes, which run the named body on an object-reference `this` ([class instances](SOUNDNESS-RUNTIME.md#class-instances)), in the same assembly or a pinned `--reference` assembly ([CLI](CLI.md#extract-from-referenced-assemblies)), concrete generic-method specializations, or exact runtime/intrinsic signatures in the allowlist, including integer BinaryPrimitives byte-span transfers and no-read span/array accessors. Closed generic declaring types are admitted for static calls, including nested owners; validated closed sequential structs also admit direct instance methods and constructors, and closed generic classes admit non-virtual instance methods on an object-reference `this` ([closed generic class receivers](SOUNDNESS-RUNTIME.md#closed-generic-class-receivers)). No arbitrary external calls, instance methods of classes that are not admitted or virtual dispatch through `call`. |
+| `newobj` | Partial | Same-assembly constructors of validated reference-free structs: zero-initialize caller-owned storage, invoke the constructor with managed-reference `this`, then return a checked value snapshot. An unlinked `newobj` runs the exact external constructor model and pushes its result. This covers `Span<T>` and `ReadOnlySpan<T>` constructors over checked existing storage for supported integer, enum, aggregate and integer-vector elements, from a single reference, `(void*, int)`, an array, or `(array, start, length)`, the item-wise constructor of a [value tuple](SOUNDNESS-RUNTIME.md#value-tuples) pair or triple of one integer type, and System.Runtime's `new string(char, int)`, which throws for a negative count, returns `string.Empty` for zero and otherwise allocates a [created string](SOUNDNESS-RUNTIME.md#created-strings). Also constructors of admitted non-abstract classes, which allocate a fresh [class instance](SOUNDNESS-RUNTIME.md#class-instances) charged to any explicit `Memory.heapBudget` (`allocationFailure` when short) and push it once the constructor returns; the constructor's `System.Object::.ctor()` call runs a runtime model that only consumes its receiver. Unsupported generic constructors, constructors of generic classes and cyclic dependencies are rejected. |
 | `ldtoken` | Partial | A type token pushes its scoped runtime handle in a decided closed type test. A static data field token supplies the field address for `RuntimeHelpers.CreateSpan<T>` (see below). Other tokens are rejected. |
 | `throw` | Partial | Exact `throw new E(...)` with `ldstr`/`ldnull` arguments raises a located `.thrown raised` fault, where `raised` is the `CIL.ExceptionType` member for `E`. An operand-free `throw` reads the top object reference. Null raises `.nullReference`. A live supported exception raises its runtime type. A folded `throw new E(...)` inside a protected range is rejected, since its fault carries no object for a catch to test. A literal-message construction bound to its CoreLib constructor ([bound constructors](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns)) is not folded: `newobj` runs the CoreLib constructor bodies and `throw` raises the object they build. |
-| `constrained.`, `callvirt` | Partial | An adjacent prefix and `callvirt` (instance slot) or `call` (static interface slot) resolve to a concrete struct implementation or the most specific static interface body in the extracted and pinned assemblies. See [constrained struct calls](#constrained-struct-calls). Unprefixed `callvirt` checks the receiver for null. A non-virtual method of an admitted class runs its named body. A virtual method of an admitted class dispatches through a [checked table](SOUNDNESS-EXECUTION.md#virtual-dispatch). External `ArrayPool<T>.Rent` and `Return` select their exact [shared-pool models](ARRAYPOOL.md). |
+| `constrained.`, `callvirt` | Partial | An adjacent prefix and `callvirt` (instance slot) or `call` (static interface slot) resolve to a concrete struct implementation or the most specific static interface body in the extracted and pinned assemblies. See [constrained struct calls](#constrained-struct-calls). Unprefixed `callvirt` checks the receiver for null. A non-virtual method of an admitted class or of a closed generic class runs its named body. A virtual method of an admitted class dispatches through a [checked table](SOUNDNESS-EXECUTION.md#virtual-dispatch). External `ArrayPool<T>.Rent` and `Return` select their exact [shared-pool models](ARRAYPOOL.md). |
 | `castclass`, `isinst` | Partial | Test an object reference, or an opaque reference a field typed `object` or as a generic class instance held, against an admitted class other than `System.Object`: null passes, and an instance whose lineage lacks the class gives null (`isinst`) or throws `System.InvalidCastException` (`castclass`); see [class instances](SOUNDNESS-RUNTIME.md#class-instances). Interfaces, `System.Object`, value types and classes that are not admitted are rejected by name. |
 | `ldftn` | Partial | Exact static same-assembly managed method addresses, retaining scoped identity and closed signature. Callable values have no numeric address representation. See typed indirect dispatch below. |
 | `calli` | Partial | Static default-managed signatures over admitted integer/enum, reference-free aggregate and integer-vector values, and managed references to these types. The pointer must identify an authenticated catalog entry with the exact signature. Ordinary indirect calls select a forward target; tail calls permit cycles. Supplied immutable native tables also admit checked byte offsets and `ldind.i` with authenticated target provenance. No unmanaged conventions or arbitrary numeric targets. |
@@ -379,6 +379,12 @@ type arguments must be closed and match its arity, and the selected override or 
 instantiated at them. The call passes no receiver. `callvirt` never dispatches a static slot and
 `call` never dispatches an instance slot.
 
+A `constrained. P; call` of the runtime's `INumberBase<P>.CreateTruncating<Q>(Q)`, where `P` and `Q` are integer primitives or `char`, has no managed body.
+The call keeps its method without a link and runs the [conversion](#portable-scalar-runtime-helpers) `P.CreateTruncating<Q>` runs.
+This is how a generic helper over `T : IBinaryInteger<T>` narrows or widens a character once it is closed over `byte` or `char`.
+The prefix must name `P` itself: the same call under another type or with no prefix is refused.
+Other generic-math members and floating-point primitives are unsupported.
+
 The Lean certificate resolves the dispatch again from serialized metadata of the pinned
 assemblies ([extraction evidence](SOUNDNESS-EVIDENCE.md#independently-checked-extraction-evidence),
 [pinned referenced assemblies](SOUNDNESS-EVIDENCE.md#pinned-referenced-assemblies)). A branch
@@ -414,13 +420,17 @@ Forming a view, or a reference from one, keeps the backing allocation, lifetime 
 capability, allocates nothing, neither reads nor initializes bytes and grants no byte-access
 authority; other writable aliases can still update a readonly view's memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)). Slicing
-checks signed input ranges and permits an empty view at the allocation end. General ref structs
-are outside this support; see [span reference parameters](#span-reference-parameters) for `in`
-and `ref readonly` spans.
+checks signed input ranges and permits an empty view at the allocation end. Ref structs other
+than spans can hold span fields by address. Single-span holders can also move through
+`ldloc`, `stloc`, `ldobj`, `newobj` and returns
+([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)); see
+[span reference parameters](#span-reference-parameters) for `in` and `ref readonly` spans.
 
 Indexing, length, both `Slice` overloads, `IsEmpty`, `GetPinnableReference` and `Empty` keep their
 direct call. The same rule applies to conversions from an array to either span type and from
 a writable span to a readonly span. Each overload executes its corresponding memory operation.
+`Slice` faults when the receiver holds a view of another element width or access than the call's
+span type.
 
 Aggregate span widths come from the validated target-specific layout, including vector-field
 alignment; vectors use their exact storage width. Indexing yields a checked element reference
@@ -476,6 +486,13 @@ integers, Boolean, character and integer-backed enums. A null array throws
 array, throws `ArgumentOutOfRangeException`. Empty ranges, including at the array end, need no
 write authority. Reference-bearing, aggregate and vector elements are not supported.
 
+`Array.Empty<T>()` returns an empty array of a primitive integer, Boolean or character element.
+The runtime returns one shared array per element type. The model returns a fresh empty array each time, whose identity no admitted operation can tell apart.
+`Span<T>.ToArray()` and `ReadOnlySpan<T>.ToArray()` return a fresh array of the span's length that holds a copy of its elements, for the same element types.
+The model reads every byte of the span, so each must be readable and initialized. It needs no write authority over the span.
+An empty or null span gives an empty array. A length above the array ceiling raises `OutOfMemoryException`, as `newarr` does.
+Enum, floating-point, aggregate, vector and reference elements are unsupported for both calls.
+
 The decoder retains span and array bulk calls. The runtime model uses the closed element type
 when executing the call. `Span<T>.Clear` initializes the whole view, including aggregate and
 vector elements. `Fill` repeats a captured primitive, enum, aggregate or integer-vector value.
@@ -501,11 +518,16 @@ binds for a writable receiver after converting it, compares the two views' bytes
 compare equal; otherwise both ranges must be initialized and readable. Floating-point elements and
 the comparer overloads are not modelled.
 
-`MemoryExtensions.IndexOfAnyExcept<byte>(ReadOnlySpan<byte>, byte)` and its `Span<byte>`
-overload return the index of the first byte other than the value, or -1. The model reads every
-byte of the span, so each must be readable and initialized even past the first mismatch; it
-needs no write authority and leaves memory unchanged. A null empty span returns -1. Other
-element types and the multi-value and `SearchValues` overloads are unsupported.
+`MemoryExtensions.IndexOfAnyExcept<T>(ReadOnlySpan<T>, T)` and its `Span<T>` overload return the index of the first element other than the value, or -1.
+`T` is `char`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong`, whose equality is the equality of their bytes.
+The model reads every byte of the span, so each must be readable and initialized even past the first mismatch.
+It needs no write authority and leaves memory unchanged. A null empty span returns -1.
+Other element types and the multi-value and `SearchValues` overloads are unsupported.
+
+`MemoryExtensions.Reverse<byte>(Span<byte>)` reverses the bytes of the span in place.
+A span of at most one byte is left untouched and needs no access to its storage.
+A longer span must be readable, initialized and writable over its whole extent.
+Other element types are unsupported.
 
 `MemoryMarshal.Read<T>`, `Write<T>`, `TryRead<T>` and `TryWrite<T>` transfer admitted integer,
 aggregate or integer-vector values through byte spans. Short `Read`/`Write` calls raise
@@ -664,6 +686,24 @@ stepping rather than plain `rfl` evaluation. `ldsflda` of an unknown field is re
 aggregate fields whose value cannot be computed. Each such field is listed in
 `opaqueStaticValues`.
 
+#### Readonly primitive arrays
+
+A private (or, in a single-module assembly without `InternalsVisibleTo`, internal) `static
+readonly` field of type `T[]`, where `T` is an integer, Boolean or `char`, is admitted when its
+static constructor stores `new T[n]` for a constant `n`, either filled only by
+`RuntimeHelpers.InitializeArray` from field data of exactly `n` elements or by stores of constant
+elements, and does not otherwise load the field. Its module may declare no `[UnsafeAccessor]`
+method and no method that takes its address, and every other load must reach, in straight-line
+code, the array operand of `ldlen` or `ldelem` or the array parameter of a `ReadOnlySpan<T>`
+conversion or constructor. Its static site has `array := some element`, no initializer,
+the bytes of every element and `arrayInitializer`: the constructor's `ldc`, `newarr`, `dup` and
+element-store instructions, and the field data `InitializeArray` copies. `StaticValuesValid`
+reruns those instructions from empty memory and requires the resulting array, or the field data,
+to hold exactly the bytes. `ldsfld` pushes an array view of the field's immutable storage,
+allocated on first use, so `ldlen`, `ldelem` and spans over it read the stored elements; `stelem`
+through it faults. `ldsflda` of an array field is rejected. The report names each such field with
+the assumption that its elements keep their initial values.
+
 A `[ThreadStatic]` field is rejected on load, and `stsfld` remains rejected for every field.
 
 ## Runtime calls and SIMD
@@ -690,6 +730,8 @@ Static calls on closed same-assembly generic declaring types support nested owne
 owner/method type arguments. Closed same-assembly sequential generic structs admit reference-free
 storage, field accesses, direct instance methods and constructors after substituting their
 owner arguments. Every specialized body's instructions undergo the normal validation.
+A specialized body returns a value of exactly its substituted return kind.
+As in a non-generic method, a null literal may also be the result of a class, array or method-table return.
 
 Generic methods and generic struct owners admit a closed same-assembly interface constraint
 when the concrete struct directly declares that exact interface. Generic methods, including
@@ -699,6 +741,8 @@ arguments and requires the struct to declare the closed interface directly. Disp
 [constrained struct-call rules](#constrained-struct-calls). Unconstrained parameters and admitted
 value-type, default-constructor and unmanaged constraints support the reference-free value
 types above.
+A constraint `IBinaryInteger<T>` or `INumberBase<T>` of the runtime, closed over `T` itself, holds when `T` is an integer primitive or `char`.
+[`CreateTruncating`](#constrained-struct-calls) is the supported generic-math member.
 
 Explicit/auto generic layouts, reference-containing instantiations, reference constraints,
 open interface constraints on generic struct owners, inherited interface matching, boxing and
@@ -748,9 +792,9 @@ translations into reference, memory or vector operations; they do not make those
 supported as a whole.
 
 Managed byte-reference and pointer `Unsafe.ReadUnaligned<T>` and `WriteUnaligned<T>` support
-admitted integer, aggregate and integer-vector storage. The calls run typed load and store models
-with byte alignment, keeping bounds, lifetime, access authority and snapshot initialization
-masks. Readonly source references are accepted; writes require writable references and byte
+admitted integer storage, aggregates without span fields and integer-vector storage. The calls
+run typed load and store models with byte alignment, keeping bounds, lifetime, access authority
+and snapshot initialization masks. Readonly source references are accepted; writes require writable references and byte
 authority. Pointer overloads require allocation-relative references, not numeric addresses.
 `Unsafe.Read<T>(void*)` and `Write<T>(void*, T)` reuse those checked transfers after an alignment
 check. Primitive integers require their storage width; aggregates require their computed layout
@@ -767,7 +811,8 @@ decoder emits the call hole for an `As` site whose arguments lack that storage.
 Both `AsRef` overloads keep their call. Each checks its own external target and open declaration
 and accepts field or vector storage for its element.
 
-`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates and
+`Unsafe.BitCast<TFrom,TTo>` is admitted between equal-size validated unmanaged aggregates (a struct
+with [span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) has no byte value) and
 `Vector128`/`Vector256`/`Vector512` values with `byte`, `int`, `uint`, `long` or `ulong`
 elements, including struct/struct and vector/vector pairs of equal size under any profile.
 The Byte-to-Boolean overload accepts 0 and 1 and rejects other representations. Snapshots keep their
@@ -812,9 +857,14 @@ throw after its head leaves the raw `throw` as an opcode-tagged hole.
 `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` produces `false` for supported primitive
 integer, Boolean, character, integer-enum and integer-vector types and for reference-free
 aggregate layouts, including padded and closed generic ones, and feeds the same branch analysis.
-A validated byref-like aggregate without reference or byref fields is admitted; classes, arrays,
-spans, byref/pointer arguments and unsupported storage are rejected. What the query does and
+A validated byref-like aggregate without reference, byref or span fields is admitted; classes,
+arrays, spans, structs with span fields, byref/pointer arguments and unsupported storage are
+rejected. What the query does and
 does not establish is in [runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
+
+`RuntimeHelpers.TryEnsureSufficientExecutionStack()` pushes the next caller-supplied answer,
+`1` or `0`, since the model has no stack depth. See
+[runtime assumptions](SOUNDNESS-RUNTIME.md#runtime-assumptions).
 
 ## Implementation sources
 
@@ -857,9 +907,12 @@ every admitted hardware profile.
 | `System.UInt32`, `System.UInt64`, `System.UIntPtr` | Static `Log2` | Floor base-two logarithm in the input's integer type; zero input returns zero. |
 | `System.Numerics.BitOperations` | `RoundUpToPowerOf2` on `uint`, `ulong` or `nuint` | Least power of two at least the input; zero for zero input or overflow |
 | `System.Buffers.Binary.BinaryPrimitives` | `ReverseEndianness` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | Reverse bytes within the value; preserve signed return conventions; byte/sbyte are identity operations |
-| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
+| Primitive integer types | Static generic `CreateTruncating<TOther>` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, instantiated at one of the same types or `char` | The unchecked C# cast: the source value, read at its width and signedness, modulo `2^n` for the target's width `n`. `char` is a 16-bit unsigned integer. A narrow result is sign- or zero-extended to `i32` by the target's signedness; `CIL.createTruncating_word64` states that between 64-bit types the bits are kept. |
+| `System.Numerics.INumberBase<TSelf>` | `CreateTruncating<TOther>` under `constrained. TSelf`, where `TSelf` and `TOther` are among the same types or `char` | The conversion `TSelf.CreateTruncating<TOther>` runs, as in the row above. `char` implements the member explicitly, so this is its only form. |
 | `System.ArgumentNullException` | `ThrowIfNull(object, string)` | The call runs a checked guard that raises `ArgumentNullException` for a null argument and otherwise pops both operands; the parameter name is never read |
 | `System.ArgumentOutOfRangeException` | `ThrowIfZero`, `ThrowIfNegative`, `ThrowIfNegativeOrZero`, `ThrowIfEqual`, `ThrowIfNotEqual`, `ThrowIfGreaterThan`, `ThrowIfGreaterThanOrEqual`, `ThrowIfLessThan`, `ThrowIfLessThanOrEqual` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint` | The call runs a checked guard that raises `ArgumentOutOfRangeException` exactly when the integer test holds, comparing unsigned types as unsigned, and otherwise pops its operands; see [argument guards](SOUNDNESS-RUNTIME.md#argument-guards) |
+| Primitive integer types | Instance `CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` | The receiver is read through its reference; the narrow types return the difference of the values and the wide types -1, 0 or 1; see [primitive comparison](SOUNDNESS-RUNTIME.md#primitive-comparison) |
+| `Nullable<T>` over an integer or `bool` | `get_HasValue`, `get_Value`, `GetValueOrDefault()`, `GetValueOrDefault(T)`, and `.ctor(T)` under `call` or `newobj` | The receiver is read through its reference; an empty `Value` throws `InvalidOperationException`; see [nullable integers](SOUNDNESS-RUNTIME.md#nullable-integers) |
 
 Signed 8/16-bit rotations and primitive signed `Log2` are unsupported. A call of a `BitOperations`
 helper, of the same helper on an integer type or of `ReverseEndianness` keeps its `call`, which runs
@@ -907,11 +960,13 @@ truncate, so `sbyte.MinValue / -1` and `short.MinValue / -1` return the wrapped 
 `divRemBits_unsigned` and `divRemBits_narrow_signed` state the exact quotient and remainder,
 and `divRemBits_zero` and `divRemBits_overflow` the faults.
 
-Native-width overloads use the validated 64-bit target. The 128-bit (`Int128` and `UInt128`
-`BigMul`), generic-math helpers other than the integer `CreateTruncating` conversions and other
-unlisted helper overloads are unsupported. The extractor
-validates the exact .NET 11 runtime assembly identity, declaring type, static calling convention
-and signature. Correspondence to the runtime's implementation is an assumption; see
+Native-width overloads use the validated 64-bit target. `Math.BigMul(long, long)` returns its
+exact product as an [`Int128`](#int128).
+`CreateTruncating` supports primitive integer types and `char`.
+`UInt128` `BigMul`, `long.CreateTruncating<Int128>` and other unlisted overloads are unsupported.
+The extractor validates the exact .NET 11 runtime assembly identity, declaring type, static
+calling convention and signature. Correspondence to the runtime's implementation is an assumption.
+See
 [portable bit helpers](SOUNDNESS-RUNTIME.md#portable-bit-helpers).
 
 `BinaryPrimitives.Read{Int,UInt}{16,32,64}{Little,Big}Endian`, their `TryRead` forms,
@@ -922,6 +977,24 @@ ordinary transfers raise `ArgumentOutOfRangeException`; short try-reads write ze
 and return false, and short try-writes return false without modifying memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
 Floating-point and 128-bit span overloads are not admitted.
+
+### Int128
+
+`System.Int128` is admitted as a parameter, local, return and evaluation stack value, held as the
+`v128` of its 16 little-endian bytes, which is how the runtime stores it on every admitted
+profile. It shares the storage of a 128-bit vector but has no layout, so `sizeof`, `cpobj`,
+`initobj`, `ldobj` and `stobj` of it, the `Unsafe` helpers on it, and `Int128` fields, arrays, spans and pointers, are rejected. The modelled calls are, from the pinned .NET runtime source:
+
+| Call | Result |
+| --- | --- |
+| `Math.BigMul(long, long)` | the exact signed product |
+| `+`, `-` (`op_Addition`, `op_Subtraction`) | the sum or difference modulo `2^128` |
+| `>>` (`op_RightShift(Int128, int)`) | an arithmetic shift by the count masked to 7 bits |
+| explicit conversion to `long` | the low 64 bits |
+| implicit conversion from `long` | sign extension |
+
+Each runs the `Int128` scalar intrinsic of `CIL.WideInteger`. Other `Int128` members, checked
+operators and `UInt128` are unsupported.
 
 ### Vector storage and fields
 

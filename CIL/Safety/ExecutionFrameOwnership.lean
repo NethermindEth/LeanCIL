@@ -48,7 +48,17 @@ theorem step_preserves_frame_allocations (body : CIL.Method) (operation : CIL.In
       rcases List.mem_cons.mp member with rfl | member
       · exact new _ (by simp)
       · exact retained id member
-  | arrayAllocation | objectAllocation | pool | memory | store | resume => exact retained
+  | arrayAllocation | arrayCopy | objectAllocation | pool | memory | store | resume =>
+    exact retained
+  | holderHome allocated =>
+    have fresh := allocateHome_fresh _ _ _ _ _ allocated
+    have new := (allocateHome_owned _ _ _ _ _ allocated).preserve
+      (initStructHome_extension _ _ _ _ _)
+      (by intro id member; obtain rfl := List.mem_singleton.mp member; exact fresh.2.2)
+    intro id member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact new _ (by simp)
+    · exact retained id member
   | valueHome allocated stored | localHome allocated stored =>
     have fresh := allocateHome_fresh _ _ _ _ _ allocated
     have new := (allocateHome_owned _ _ _ _ _ allocated).preserve (by

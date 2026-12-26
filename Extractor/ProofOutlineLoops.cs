@@ -513,8 +513,10 @@ internal static partial class ProofOutline
                 var value = Variable(declared[body.Value].Name);
                 lean.Line($"  rintro {pattern} memory writable");
                 lean.Line($"  dsimp only [{name}Contract] at writable");
-                lean.Line($"  obtain ⟨after, wrote, formed, confined, filled⟩ := writable.write_one {value}");
-                lean.Line("  refine MethodContract.Holds.intro after () ?_ confined filled");
+                lean.Line($"  obtain ⟨after, wrote, formed, confined, filled⟩ := writable.enterActivation.write_one {value}");
+                lean.Line(
+                    "  refine MethodContract.Holds.intro after () ?_ ((Confined.enterActivation _ _).trans confined)");
+                lean.Line("    filled");
                 lean.Line($"  cil_checked_steps [{body.Lemma} wrote, formed]");
             }
             else if (spanStore is { } spanBody)
@@ -777,8 +779,7 @@ internal static partial class ProofOutline
 
         /// <summary>Each slot's frame entry at the loop head, from the state values at `root`.</summary>
         string[] SlotTerms(string root) => slots.Select(slot => slot.Home is { } home
-            ? $".bytes {(slot.Kind is LocalKind.Aggregate or LocalKind.Holder
-                ? $"({slot.Kind.ToLean()})" : slot.Kind.ToLean())} {home}"
+            ? $".bytes {(slot.Kind is LocalKind.Aggregate ? $"({slot.Kind.ToLean()})" : slot.Kind.ToLean())} {home}"
             : slot.Components[0].Part == Part.Object
             ? $".object (some {Projection(root, components.IndexOf(slot.Components[0]), components.Count)})"
             : $"{slot.Kind.ToLean()} " +

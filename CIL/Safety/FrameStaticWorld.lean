@@ -25,11 +25,11 @@ theorem FrameSetup.staticWorld {activation : Nat} {before after : Memory}
   exact ⟨(setup.below.allocations id old).trans present, setup.below.cells id old,
     fun offset => setup.below.permissions id old offset false⟩
 
-theorem allocateHome_preserves_static_world {alignment : Nat}
+theorem allocateHome_preserves_static_world {alignment : Nat} {reserved : List (Nat × Nat)}
     (descriptors : List CIL.StaticDescriptor)
     (m result : Memory) (activation width : Nat) (r : Reference) (hm : m.WellFormed)
     (world : StaticWorldValid descriptors m)
-    (h : allocateHome m activation width alignment = .ok (r, result)) :
+    (h : allocateHome m activation width alignment reserved = .ok (r, result)) :
     StaticWorldValid descriptors result := by
   exact (allocateHome_setup _ _ _ _ _ .byte h).staticWorld descriptors hm world
 
@@ -42,10 +42,14 @@ theorem storeLocal_preserves_static_world (descriptors : List CIL.StaticDescript
   all_goals
     repeat' first
       | exact world
+      | solve
+        | obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases (by assumption)
+          have first := (InstructionEffect.write front).staticWorld descriptors world
+          have second := (InstructionEffect.write back).staticWorld descriptors first
+          exact (InstructionEffect.spanField assigned).staticWorld descriptors second
       | solve | exact writeSnapshot_preserves_static_world _ _ _ _ _ _ world
                     (checkedAt_ok (by assumption))
       | solve | apply checked_write_preserves_static_world _ _ _ _ _ _ _ _ world; assumption
-      | solve | exact (storeHolder_effect (by assumption)).staticWorld descriptors world
       | cases h
       | split at h
 

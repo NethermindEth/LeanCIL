@@ -82,7 +82,7 @@ inductive RunVisits (program : CIL.Program) : Nat → Nat → Nat → List Value
       (lookup : program[callee]? = some child)
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (finish : run program fuel callee 0 arguments childFrame [] childMemory = .ok (returned, []))
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : RunVisits program fuel method (pc + 1) args nextFrame (value :: rest) returned
         observed) :
       RunVisits program (fuel + 1) method pc args frame stack m observed
@@ -90,40 +90,46 @@ inductive RunVisits (program : CIL.Program) : Nat → Nat → Nat → List Value
       (step : ProgramStep program method pc args frame stack m (.returned result updated)) :
       RunVisits program (fuel + 1) method pc args frame stack m (leaveFrame frame updated)
 
-/-- Every memory observed along a run from well-formed memory is well-formed. -/
+/-- Every memory observed along a run from well-formed memory and an issued activation is
+    well-formed. -/
 theorem runVisits_wellFormed {program : CIL.Program} {fuel method pc : Nat}
     {args : List Value} {frame : Frame} {stack : List Value} {m observed : Memory}
     (visit : RunVisits program fuel method pc args frame stack m observed)
-    (hm : m.WellFormed) :
+    (hm : m.WellFormed) (issued : frame.activation ≤ m.nextIdentity) :
     observed.WellFormed := by
   induction visit with
   | initial => exact hm
-  | stepped step => exact programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step
-  | next step later ih => exact ih (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step)
-  | entered step call lookup enter =>
+  | stepped step => exact programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued
+  | next step _ ih =>
+    exact ih (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued)
+      (programStep_activation_issued step issued)
+  | entered step _ _ enter =>
     exact enterFrame_preserves_wellFormed _ _ _ _ _
-      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step) enter
-  | child step call lookup enter later ih =>
+      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued) enter
+  | child step _ _ enter _ ih =>
     exact ih (enterFrame_preserves_wellFormed _ _ _ _ _
-      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step) enter)
+      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued) enter)
+      (enterFrame_issued enter)
   | tailChild step _ _ _ _ enter _ ih =>
     exact ih (enterFrame_preserves_wellFormed _ _ _ _ _
       (leaveFrame_preserves_wellFormed _ _
-        (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step)) enter)
+        (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued)) enter)
+      (enterFrame_issued enter)
   | tailExpired step _ _ _ =>
     exact leaveFrame_preserves_wellFormed _ _
-      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step)
-  | callContinue step lookup enter finish later ih =>
-    exact ih (run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _
-      (enterFrame_preserves_wellFormed _ _ _ _ _
-        (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step) enter) finish)
-  | constructContinue step lookup enter finish load later ih =>
-    exact ih (run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _
-      (enterFrame_preserves_wellFormed _ _ _ _ _
-        (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step) enter) finish)
+      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued)
+  | callContinue step _ enter finish _ ih
+  | constructContinue step _ enter finish _ _ ih =>
+    have childFormed := enterFrame_preserves_wellFormed _ _ _ _ _
+      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued) enter
+    exact ih (run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ childFormed finish
+        (enterFrame_issued enter))
+      (Nat.le_trans (programStep_activation_issued step issued)
+        (Nat.le_trans (enterFrame_setup _ _ _ _ _ enter).fresh.1.next
+          (run_ok_trace finish).nextIdentity_le))
   | expired step =>
     exact leaveFrame_preserves_wellFormed _ _
-      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step)
+      (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ hm step issued)
 
 #print axioms runVisits_wellFormed
 

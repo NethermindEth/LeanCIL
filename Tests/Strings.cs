@@ -24,12 +24,65 @@ foreach (var (source, entry) in new[]
     ("Examples/Proofs/StringValues.lean", "Strings::Pick(System.Boolean,System.String,System.String)"),
     ("Examples/Proofs/StringLabel.lean", "Strings::Relabel(Examples.Labelled,System.String)"),
     ("Examples/Proofs/StringLiterals.lean", "Strings::SameText()"),
-    ("Examples/Proofs/StringDefault.lean", "Strings::OrNone(System.String)")
+    ("Examples/Proofs/StringDefault.lean", "Strings::OrNone(System.String)"),
+    ("Examples/Proofs/StringEmpty.lean", "Strings::Empty()"),
+    ("Examples/Proofs/StringFill.lean", "Strings::Stars(System.Int32)")
 })
 {
     var proof = Path.GetFileNameWithoutExtension(source);
     verification.Verify(assembly, "Examples", entry, At(source), Path.Combine(root, proof));
     Console.WriteLine($"PASS {proof}: {entry}");
+}
+
+// String.Empty is the interned literal and new string(char, int) runs its model only as System.Runtime's members.
+// A forged assembly scope or a same-named type of another module is rejected by name.
+foreach (var mutation in new[] { "emptyScope", "emptyType", "fillScope" })
+{
+    var output = Path.Combine(root, "Lookalike-" + mutation);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    var selector = mutation == "fillScope" ? "Strings::Stars(System.Int32)" : "Strings::Empty()";
+    var expected = mutation == "fillScope" ? "System.String::.ctor(System.Char,System.Int32)" :
+        "Only System.Runtime's static readonly String.Empty is the interned empty literal";
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var strings = module.GetType("Examples.Strings");
+        var forgedScope = new AssemblyNameReference("Forged", new Version(11, 0));
+        module.AssemblyReferences.Add(forgedScope);
+        var empty = strings.Methods.Single(method => method.Name == "Empty").Body.Instructions
+            .Single(site => site.OpCode.Code == Code.Ldsfld);
+        var fill = strings.Methods.Single(method => method.Name == "Stars").Body.Instructions
+            .Single(site => site.OpCode.Code == Code.Newobj);
+        switch (mutation)
+        {
+            case "emptyScope":
+                ((FieldReference)empty.Operand).DeclaringType.Scope = forgedScope;
+                break;
+            case "emptyType":
+                const Mono.Cecil.TypeAttributes sealedClass = Mono.Cecil.TypeAttributes.Public |
+                    Mono.Cecil.TypeAttributes.Sealed;
+                const Mono.Cecil.FieldAttributes readonlyStatic = Mono.Cecil.FieldAttributes.Public |
+                    Mono.Cecil.FieldAttributes.Static | Mono.Cecil.FieldAttributes.InitOnly;
+                var forged = new TypeDefinition("System", "String", sealedClass, module.TypeSystem.Object);
+                var forgedField = new FieldDefinition("Empty", readonlyStatic, module.TypeSystem.String);
+                forged.Fields.Add(forgedField);
+                module.Types.Add(forged);
+                empty.Operand = forgedField;
+                break;
+            case "fillScope":
+                ((MethodReference)fill.Operand).DeclaringType.Scope = forgedScope;
+                break;
+            default: throw new InvalidOperationException("Unknown string lookalike fixture: " + mutation);
+        }
+        module.Write(dll);
+    }
+    var result = Execute(["dotnet", ExtractorPath, "extract", dll, selector, output]);
+    if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+        !result.Output.Replace("\r\n", "\n").Contains(expected, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException($"String lookalike accepted or misreported: {mutation}\n{result.Output}");
+    }
+    Console.WriteLine($"PASS string lookalike rejected: {mutation}");
 }
 
 // The compiled #US entry contains controls and both ends of the supplementary scalar range.
@@ -77,19 +130,20 @@ verification.VerifyContractVariant(changedAssembly, "Examples", loadSelector, Pa
       pre expected memory := memory.literals.lookup (text 65536) = some expected ∧
         formObject memory (.address expected) = .ok (.object (.address expected))
       footprint _ := []
-      post expected before after found := after = before ∧ found = expected
+      post expected before after found := after = before.enterActivation ∧ found = expected
     """, """
     theorem correctness : originalLiteral.Holds Extracted.program 0 := by
       intro expected memory ready
       obtain ⟨bound, formed⟩ := ready
-      apply MethodContract.Holds.intro (c := originalLiteral) (input := expected) memory expected ?_
-        (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := originalLiteral) (input := expected) memory.enterActivation expected ?_
+        (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       change ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-        .ok (memory, [.object (.address expected)])
+        .ok (memory.enterActivation, [.object (.address expected)])
       cil_checked_steps [formed]
       have atSite : Extracted.method0.code[4]? = some (.ldstr (text 65536)) := by decide +kernel
       apply Eq.trans (run_next (body := Extracted.method0) rfl atSite (by
-        rw [step_ldstr_eq, literalObject_of_lookup bound, formed]
+        rw [step_ldstr_eq, literalObject_of_lookup (memory := memory.enterActivation) bound,
+          formObject_enterActivation, formed]
         rfl))
       cil_checked_steps [formed]
     """, """

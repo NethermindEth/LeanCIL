@@ -89,6 +89,7 @@ def Intrinsic.requiredFeatures : Intrinsic → List Feature
   | .x86Base _ => [.x86Base64]
   | .aes _ => [.aes]
   | .armAes _ => [.armAes]
+  | .armSha3 _ => [.armSha3]
   | .avx512DQ .moveMask64 | .avx512DQ .moveMask512 => [.avx512DQ]
   | .avx512DQ .mul64 => [.avx512DQ, .avx512DQVL, .avx512F, .avx512FVL]
 

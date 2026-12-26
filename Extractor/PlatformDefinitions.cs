@@ -18,7 +18,7 @@ internal enum PlatformKind
     ObjectRoot,
     ValueTypeRoot,
     EnumRoot,
-    ValuePair,
+    ValueTuple,
     ByteOrder,
 }
 
@@ -49,7 +49,7 @@ internal sealed record PlatformDefinition(ImmutableArray<string> Parts, Platform
         PlatformKind.ObjectRoot => ".objectRoot",
         PlatformKind.ValueTypeRoot => ".valueTypeRoot",
         PlatformKind.EnumRoot => ".enumRoot",
-        PlatformKind.ValuePair => ".valuePair",
+        PlatformKind.ValueTuple => $".valueTuple {Arity}",
         PlatformKind.ByteOrder => ".byteOrder",
         _ => throw new ArgumentOutOfRangeException(nameof(Kind), Kind, null),
     };
@@ -88,7 +88,7 @@ internal static class PlatformDefinitions
 /// The platform definitions an extraction states: one for each platform type a carried <c>TypeRef</c> row or a
 /// stated type argument names, the only places Lean's checks read a platform type's scope and name parts from.
 /// Lean refuses a type outside the carried slices whose definition is missing or of another kind, so a type left
-/// out is a refusal, never an acceptance. The roots, the value pair and the byte-order class are those of
+/// out is a refusal, never an acceptance. The roots, the value tuples and the byte-order class are those of
 /// <paramref name="coreLibrary"/>, the module that defines the run's <c>System.Object</c>. <paramref name="assembly"/>
 /// reads the typed assembly of a reference row of a module, equal for equal columns.
 /// </summary>
@@ -159,7 +159,7 @@ internal sealed class PlatformDefinitions<TAssembly>(
             kind == PlatformKind.EnumType ? PlatformDefinitions.Underlying(type) : 0, type.GenericParameters.Count));
     }
 
-    // The roots, the value pair and the byte-order class by their core-library definitions, any other type by what
+    // The roots, the value tuples and the byte-order class by their core-library definitions, any other type by what
     // it is; the same names defined elsewhere are ordinary types.
     PlatformKind Kind(TypeDefinition type) => (type.Module.Mvid == coreLibrary.Mvid ? type.FullName : null) switch
     {
@@ -167,7 +167,8 @@ internal sealed class PlatformDefinitions<TAssembly>(
         "System.Object" when !type.HasGenericParameters => PlatformKind.ObjectRoot,
         "System.ValueType" when !type.HasGenericParameters => PlatformKind.ValueTypeRoot,
         "System.Enum" when !type.HasGenericParameters => PlatformKind.EnumRoot,
-        "System.ValueTuple`2" when type.GenericParameters.Count == 2 => PlatformKind.ValuePair,
+        "System.ValueTuple`2" when type.GenericParameters.Count == 2 => PlatformKind.ValueTuple,
+        "System.ValueTuple`3" when type.GenericParameters.Count == 3 => PlatformKind.ValueTuple,
         "System.BitConverter" when !type.HasGenericParameters => PlatformKind.ByteOrder,
         _ when type.IsEnum => PlatformKind.EnumType,
         _ when type.IsValueType => PlatformKind.ValueType,

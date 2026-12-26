@@ -132,13 +132,13 @@ verification.VerifyContractVariant(assembly, "Examples", contractSelector, Path.
       args input := [.scalar (.i64 input)]
       pre input _ := input.toNat < 2^32
       footprint _ := []
-      post input before after values := after = before ∧
+      post input before after values := after = before.enterActivation ∧
         values = [.scalar (.i32 (BitVec.ofNat 32 input.toNat))]
     """, """
     theorem correctness : narrow.Holds Extracted.program 0 := by
       intro input memory fits
-      apply MethodContract.Holds.intro (c := narrow) (input := input) memory
-        [.scalar (.i32 (BitVec.ofNat 32 input.toNat))] ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+      apply MethodContract.Holds.intro (c := narrow) (input := input) memory.enterActivation
+        [.scalar (.i32 (BitVec.ofNat 32 input.toNat))] ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
       exact ⟨3, ExampleProof.correctness_framed memory input fits⟩
     """, """
     /-- The eight-bit truncation returns zero for the representable UInt32 value 256. -/

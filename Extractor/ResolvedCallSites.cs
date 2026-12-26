@@ -55,7 +55,8 @@ internal sealed class ResolvedCallSites
             return code == Code.Call && site.Previous?.OpCode.Code != Code.Constrained && !TailCalls.IsCall(site);
         return code switch
         {
-            Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained => direct.ContainsKey(site),
+            Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained =>
+                direct.ContainsKey(site) || IsModel(site) && GenericMath.TruncatingCall(site),
             Code.Call when TailCalls.IsCall(site) => direct.ContainsKey(site),
             Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site),
             Code.Callvirt => site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&
@@ -120,11 +121,14 @@ internal sealed class ResolvedCallSites
         return entries;
     }
 
-    /// <summary>The link of a struct construction: a span holder builds with its field's empty view.</summary>
-    static string ValueLink(TypeReference owner, int index, MetadataValidation.LayoutContext layouts) =>
-        layouts.AggregateLayout(owner) is { SpanFields: true, Holder: { } holder } layout
-            ? $".holder {index} ⟨{layout.Size}, {holder.Offset}, {holder.Width}, {LeanText.Bool(holder.Writable)}⟩"
-            : $".aggregate {index} {layouts.Size(owner)}";
+    /// <summary>A holder constructor needs a temporary with its field reserved.</summary>
+    static string ValueLink(TypeReference owner, int index, MetadataValidation.LayoutContext layouts)
+    {
+        var layout = layouts.AggregateLayout(owner);
+        return layout.Spans is [var field]
+            ? $".holder {index} {layout.Size} {field.ToLean()}"
+            : $".aggregate {index} {layout.Size}";
+    }
 
     string InstanceLink(MethodDefinition constructor, int index)
     {

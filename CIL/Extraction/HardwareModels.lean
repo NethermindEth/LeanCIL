@@ -94,7 +94,7 @@ private def HardwareRow.accepts (row : HardwareRow) (slot : HardwareSlot) (metho
     method.parameters == row.parameters.map (fun type => (operand type).1) &&
       method.returnType == (operand row.result).1 &&
       (row.result != .pair || (match method.returnType with
-        | .aggregate identity _ => identity == integerPairIdentity "System.UInt64"
+        | .aggregate identity _ => identity == integerTupleIdentity 2 "System.UInt64"
         | _ => false))
 
 /-- The open signature and external identity distinguish owner and method binders. -/
@@ -117,7 +117,7 @@ private def HardwareRow.binding (row : HardwareRow) (slot : HardwareSlot) : Mode
 private def HardwareRow.model (row : HardwareRow) (slot : HardwareSlot) (reader : CallLayouts)
     (method : MethodRef) : Option RuntimeModel := do
   let argument ← row.argument slot method
-  guard (row.result != .pair || integerPairResult reader method.returnType .uint64 8)
+  guard (row.result != .pair || integerTupleResult reader method.returnType .uint64 8 2)
   return .intrinsic (row.operation argument.1) row.parameters.length
 
 /-- The row selected by the closed types also supplies the external operand check. -/
@@ -149,6 +149,9 @@ private def f32 := HWType.word .single
 
 /-- The Double hardware signature component. -/
 private def f64 := HWType.word .double
+
+/-- A 64-bit vector in a hardware signature keeps its declared element type. -/
+private def v64 := HWType.vector 64
 
 /-- The element type determines the 128-bit vector signature. -/
 private def v128 := HWType.vector 128
@@ -212,6 +215,26 @@ private def armAdvSimdReverseElement8 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ReverseElement8", "ReverseElement8",
     [signature (v128 u64) [v128 u64] (.advSimd .reverseElement8)], false⟩
 
+/-- The unsigned 64-bit overload of `AdvSimd.ExtractNarrowingLower`. -/
+private def armAdvSimdExtractNarrowingLower : HardwareSlot :=
+  ⟨"Arm.AdvSimd", name!"ExtractNarrowingLower", "ExtractNarrowingLower",
+    [signature (v64 u32) [v128 u64] (.advSimd .extractNarrowingLower64)], false⟩
+
+/-- The unsigned 32-bit overload of `AdvSimd.MultiplyWideningLower`. -/
+private def armAdvSimdMultiplyWideningLower : HardwareSlot :=
+  ⟨"Arm.AdvSimd", name!"MultiplyWideningLower", "MultiplyWideningLower",
+    [signature (v128 u64) [v64 u32, v64 u32] (.advSimd .multiplyWideningLower32)], false⟩
+
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipLow`. -/
+private def armAdvSimdArm64ZipLow : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipLow", "ZipLow",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipLow64)], false⟩
+
+/-- The `ulong` declaration of `Arm.AdvSimd/Arm64.ZipHigh`. -/
+private def armAdvSimdArm64ZipHigh : HardwareSlot :=
+  ⟨"Arm.AdvSimd/Arm64", name!"ZipHigh", "ZipHigh",
+    [signature (v128 u64) [v128 u64, v128 u64] (.advSimd .zipHigh64)], false⟩
+
 /-- The fixed declarations of `X86.Sse2.Multiply`. -/
 private def x86Sse2Multiply : HardwareSlot :=
   ⟨"X86.Sse2", name!"Multiply", "Multiply",
@@ -242,6 +265,21 @@ private def armAesMixColumns : HardwareSlot :=
   ⟨"Arm.Aes", name!"MixColumns", "MixColumns",
     [signature (v128 u8) [v128 u8] (.armAes .mixColumns)], false⟩
 
+/-- The `ulong` declaration of `Arm.Sha3.Xor`. -/
+private def armSha3Xor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"Xor", "Xor",
+    [signature (v128 u64) [v128 u64, v128 u64, v128 u64] (.armSha3 .xor3)], false⟩
+
+/-- The `ulong` declaration of `Arm.Sha3.BitwiseClearXor`. -/
+private def armSha3BitwiseClearXor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"BitwiseClearXor", "BitwiseClearXor",
+    [signature (v128 u64) [v128 u64, v128 u64, v128 u64] (.armSha3 .bitwiseClearXor)], false⟩
+
+/-- The fixed declarations of `Arm.Sha3.BitwiseRotateLeftBy1AndXor`. -/
+private def armSha3BitwiseRotateLeftBy1AndXor : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"BitwiseRotateLeftBy1AndXor", "BitwiseRotateLeftBy1AndXor",
+    [signature (v128 u64) [v128 u64, v128 u64] (.armSha3 .rotateLeftBy1AndXor)], false⟩
+
 /-- The fixed declarations of `X86.Avx512F/VL.PermuteVar4x64x2`. -/
 private def x86Avx512FVLPermuteVar4x64x2 : HardwareSlot :=
   ⟨"X86.Avx512F/VL", name!"PermuteVar4x64x2", "PermuteVar4x64x2",
@@ -259,12 +297,19 @@ private def exactMachineSlots : List HardwareSlot := [
   x86Avx512FCompareGreaterThan,
   x86Avx512DQMoveMask,
   armAdvSimdReverseElement8,
+  armAdvSimdExtractNarrowingLower,
+  armAdvSimdMultiplyWideningLower,
+  armAdvSimdArm64ZipLow,
+  armAdvSimdArm64ZipHigh,
   x86Sse2Multiply,
   x86Ssse3Shuffle,
   x86Avx2Shuffle,
   x86AesEncrypt,
   armAesEncrypt,
   armAesMixColumns,
+  armSha3Xor,
+  armSha3BitwiseClearXor,
+  armSha3BitwiseRotateLeftBy1AndXor,
   x86Avx512FVLPermuteVar4x64x2]
 
 
@@ -272,6 +317,11 @@ private def exactMachineSlots : List HardwareSlot := [
 private def armAdvSimdExtractVector128 : HardwareSlot :=
   ⟨"Arm.AdvSimd", name!"ExtractVector128", "ExtractVector128",
     [signature (v128 u64) [v128 u64, v128 u64, u8] (.advSimd .extract64)], false⟩
+
+/-- The fixed declarations of `Arm.Sha3.XorRotateRight`. -/
+private def armSha3XorRotateRight : HardwareSlot :=
+  ⟨"Arm.Sha3", name!"XorRotateRight", "XorRotateRight",
+    [signature (v128 u64) [v128 u64, v128 u64, u8] (.armSha3 .xorRotateRight)], false⟩
 
 /-- The fixed declarations of `X86.Sse2.ShiftLeftLogical128BitLane`. -/
 private def x86Sse2ShiftLeftLogical128BitLane : HardwareSlot :=
@@ -383,6 +433,7 @@ private def x86X86BaseX64DivRem : HardwareSlot :=
 /-- The other machine hardware slots. -/
 private def otherMachineSlots : List HardwareSlot := [
   armAdvSimdExtractVector128,
+  armSha3XorRotateRight,
   x86Sse2ShiftLeftLogical128BitLane,
   x86Ssse3AlignRight,
   x86Avx2Permute4x64,
@@ -440,6 +491,8 @@ private def otherVectorSlots (width : Nat) : List HardwareSlot :=
      [signature openVector [openVector, openVector] (.vector (.add64 width)) words] true,
    portableSlot width name!"op_Subtraction" "op_Subtraction"
      [signature openVector [openVector, openVector] (.vector (.sub64 width)) words] true,
+   portableSlot width name!"op_Multiply" "op_Multiply"
+     [signature openVector [openVector, openVector] (.vector (.mul64 width)) words] true,
    portableSlot width name!"Equals" "Equals"
      [signature openVector [openVector, openVector] (.vector (.eq64 width)) words,
       signature openVector [openVector, openVector] (.vector (.eq8 width)) [.byte]],

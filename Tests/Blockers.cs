@@ -27,7 +27,7 @@ var source = Path.Combine(directory, "Assembly");
 Directory.CreateDirectory(source);
 File.WriteAllText(Path.Combine(source, "Fixture.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
-<Optimize>true</Optimize></PropertyGroup></Project>
+<Optimize>true</Optimize><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup></Project>
 """);
 var fixture = """
 using System.Runtime.CompilerServices;
@@ -130,8 +130,37 @@ public readonly ref struct State<T> where T : unmanaged
     public T First() => Digits[0];
 }
 
+public ref struct SpanHolder
+{
+    public System.ReadOnlySpan<int> Digits;
+}
+
+public enum Shade : byte { Light, Dark }
+
+public ref struct ShadeHolder
+{
+    public System.Span<Shade> Shades;
+}
+
+public ref struct PointHolder
+{
+    public System.Span<Point> Points;
+}
+
+public struct Raw16
+{
+    public long Low;
+    public long High;
+}
+
 public static class SpanFields
 {
+    public static System.ReadOnlySpan<int> CopyField(ref SpanHolder holder)
+    {
+        ref System.ReadOnlySpan<int> digits = ref holder.Digits;
+        return digits;
+    }
+
     public static byte ReadAfterWrite(byte[] digits, byte replacement)
     {
         var state = new DigitState(digits, 1, digits.Length - 1, 0);
@@ -143,52 +172,35 @@ public static class SpanFields
 
     public static int FirstInt(int[] digits) => new State<int>(digits).First();
 
-    public static byte NestedFirst(byte[] digits) => new Nested(new State<byte>(digits)).First();
+    public static bool HolderReferences() => RuntimeHelpers.IsReferenceOrContainsReferences<SpanHolder>();
 
-    public static int PackedCount()
-    {
-        PackedNested packed = default;
-        return packed.Count;
-    }
+    public static int ShadeCount(ref ShadeHolder holder) => holder.Shades.Length;
 
-    public static int ExplicitCount()
-    {
-        ExplicitNested placed = default;
-        return placed.Count;
-    }
-}
+    public static int PointCount(ref PointHolder holder) => holder.Points.Length;
 
-[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
-public ref struct PackedNested
-{
-    public State<byte> Inner;
-    public int Count;
-}
+    public static Raw16 Forge(byte[] bytes) =>
+        Unsafe.BitCast<SpanHolder, Raw16>(Unsafe.ReadUnaligned<SpanHolder>(ref bytes[0]));
 
-[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit, Size = 24)]
-public ref struct ExplicitNested
-{
-    [System.Runtime.InteropServices.FieldOffset(0)] public State<byte> Inner;
-    [System.Runtime.InteropServices.FieldOffset(16)] public int Count;
-}
+    public static void Disguise(byte[] bytes, Raw16 raw) =>
+        Unsafe.WriteUnaligned(ref bytes[0], Unsafe.BitCast<Raw16, SpanHolder>(raw));
 
-public readonly ref struct Nested
-{
-    public readonly State<byte> Inner;
-
-    public Nested(State<byte> inner) => Inner = inner;
-
-    public byte First() => Inner.First();
+    public static unsafe Raw16 ReadAt(nint address) =>
+        Unsafe.BitCast<SpanHolder, Raw16>(Unsafe.Read<SpanHolder>((void*)address));
 }
 """;
 File.WriteAllText(Path.Combine(source, "Fixture.cs"), fixture);
 Run(["dotnet", "build", Path.Combine(source, "Fixture.csproj"), "-c", "Release"]);
 var assembly = Path.Combine(source, "bin/Fixture.dll");
-var readAfterWrite = Assembly.LoadFile(assembly).GetType("SpanFields", throwOnError: true)!
-    .GetMethod("ReadAfterWrite")!.CreateDelegate<Func<byte[], byte, byte>>();
+var spanFieldsType = Assembly.LoadFile(assembly).GetType("SpanFields", throwOnError: true)!;
+var readAfterWrite = spanFieldsType.GetMethod("ReadAfterWrite")!.CreateDelegate<Func<byte[], byte, byte>>();
 if (readAfterWrite([0, 1, 2], 57) != 57)
 {
     throw new InvalidOperationException("The compiled field reader lost the write through the array alias.");
+}
+// The runtime traces a span field's reference, so the query cannot fold to false for its owner.
+if (!spanFieldsType.GetMethod("HolderReferences")!.CreateDelegate<Func<bool>>()())
+{
+    throw new InvalidOperationException("The runtime no longer reports a span field owner as holding references.");
 }
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
@@ -200,34 +212,92 @@ File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
         new { signature = "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)", profile = "scalar" },
         new { signature = "SpanFields::FirstByte(System.Byte[])", profile = "scalar" },
         new { signature = "SpanFields::FirstInt(System.Int32[])", profile = "scalar" },
-        new { signature = "SpanFields::NestedFirst(System.Byte[])", profile = "scalar" },
-        new { signature = "SpanFields::PackedCount()", profile = "scalar" },
-        new { signature = "SpanFields::ExplicitCount()", profile = "scalar" }
+        new { signature = "SpanFields::HolderReferences()", profile = "scalar" },
+        new { signature = "SpanFields::ShadeCount(ShadeHolder&)", profile = "scalar" },
+        new { signature = "SpanFields::PointCount(PointHolder&)", profile = "scalar" },
+        new { signature = "SpanFields::Forge(System.Byte[])", profile = "scalar" },
+        new { signature = "SpanFields::Disguise(System.Byte[],Raw16)", profile = "scalar" },
+        new { signature = "SpanFields::ReadAt(System.IntPtr)", profile = "scalar" }
     }
 }));
 Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, "--output", spanReport]);
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
 var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
-// A span holder moves whole with its field's view, so constructing one and addressing its field are
-// admitted. A struct holding its span through a nested struct has no whole-value shape, so its
-// construction is refused at the entry that builds it.
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 3 ||
-    spanEntries.Take(3).Any(entry => entry.GetProperty("blockers").GetArrayLength() != 0) ||
-    !spanBlockers.Any(blocker => blocker.GetProperty("construct").GetString() ==
-        "Unsupported construction of a struct holding span fields: Nested"))
+JsonElement ByValueBlocker(string owner) => spanBlockers.Single(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported by-value struct with span fields: " + owner);
+// The query has no model for a span field owner, so the entry that asks it is blocked.
+var holderQuery = spanBlockers.FirstOrDefault(blocker =>
+    blocker.GetProperty("construct").GetString() == "Unsupported reference-content query type: SpanHolder");
+if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetProperty("blockers").EnumerateArray()
+        .Any(id => id.GetString() == holderQuery.GetProperty("id").GetString()))
 {
-    throw new InvalidOperationException("Only a direct span holder may be constructed as a stack value.");
+    throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
-// A struct holding a span field through a nested struct keeps the span's slot aligned only under the same
-// layout rule: packing below eight bytes or explicit layout is refused at the enclosing struct.
-foreach (var (entry, owner) in new[] { (4, "PackedNested"), (5, "ExplicitNested") })
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 5 ||
+    spanEntries[0].GetProperty("status").GetString() != "admitted" ||
+    spanEntries[4].GetProperty("status").GetString() != "admitted")
 {
-    var refused = "Unsupported span field layout: State`1<System.Byte> " + owner + "::Inner";
-    if (!spanEntries[entry].GetProperty("blockers").EnumerateArray().Any(id => spanBlockers.Any(blocker =>
-            blocker.GetProperty("id").GetString() == id.GetString() &&
-            blocker.GetProperty("construct").GetString()!.StartsWith(refused, StringComparison.Ordinal))))
-        throw new InvalidOperationException($"{owner} must be refused for its span field layout.");
+    throw new InvalidOperationException("A span field owner built in place must be admitted.");
+}
+// Lean gives a span of structs no field type, so admission refuses the field instead of every access to it.
+var pointField = spanBlockers.FirstOrDefault(blocker => blocker.GetProperty("construct").GetString() ==
+    "Unsupported span field: System.Span`1<Point> PointHolder::Points");
+if (pointField.ValueKind == JsonValueKind.Undefined || !spanEntries[5].GetProperty("blockers").EnumerateArray()
+        .Any(id => id.GetString() == pointField.GetProperty("id").GetString()))
+{
+    throw new InvalidOperationException("A span field over a struct element must be refused at admission.");
+}
+
+// The admitted owner's home reserves the span field, which its layout row tags by element width.
+var spanExtraction = Path.Combine(directory, "span-field-extraction");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::ReadAfterWrite(System.Byte[],System.Byte)",
+    spanExtraction]);
+var spanLean = File.ReadAllText(Path.Combine(spanExtraction, "Extracted.lean"));
+if (!spanLean.Contains("#[⟨layout0, 8, [⟨0, 1, false⟩]⟩]", StringComparison.Ordinal) ||
+    !spanLean.Contains("{ type := (.span 1 false), offset := none }", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("The span field must be a reserved slot of its owner's home.");
+}
+
+// An enum span field's address is the by-reference enum span kind that get_Length takes as receiver.
+var shadeExtraction = Path.Combine(directory, "span-field-enum");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::ShadeCount(ShadeHolder&)", shadeExtraction]);
+var shadeStates = File.ReadAllLines(Path.Combine(shadeExtraction, "Extracted.lean"))
+    .Single(line => line.StartsWith("def method0ScalarStates", StringComparison.Ordinal));
+if (!shadeStates.Contains("name := name!\"Shade\" } .unsigned8) true true]", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("An enum span field's address must carry its span's kind: " + shadeStates);
+}
+
+// Returning the field through a ref local emits ldflda followed by ldobj of the same span type.
+var copyField = Path.Combine(directory, "span-field-copy");
+Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
+Run(["dotnet", ExtractorPath, "check", copyField]);
+
+// The closed generic constructions use typed temporaries and copy into typed locals.
+if (spanEntries[1].GetProperty("status").GetString() != "admitted" ||
+    spanEntries[2].GetProperty("status").GetString() != "admitted")
+{
+    throw new InvalidOperationException("Both closed single-span holders must be constructible by value.");
+}
+
+// A span field owner read from or written to bytes, or cast to or from them, would carry its span references as bytes.
+var snapshotCalls = ByValueBlocker("SpanHolder").GetProperty("sites").EnumerateArray()
+    .Select(site => site.GetProperty("instruction").GetString()!).ToArray();
+foreach (var transfer in new[]
+{
+    "Unsafe::ReadUnaligned<SpanHolder>", "Unsafe::WriteUnaligned<SpanHolder>", "Unsafe::Read<SpanHolder>",
+    "Unsafe::BitCast<SpanHolder,Raw16>", "Unsafe::BitCast<Raw16,SpanHolder>"
+})
+{
+    if (!snapshotCalls.Any(site => site.Contains(transfer, StringComparison.Ordinal)))
+        throw new InvalidOperationException(
+            "A byte transfer or cast of a span field owner must be refused: " + transfer);
+}
+if (!spanEntries.Skip(6).All(entry => entry.GetProperty("status").GetString() == "blocked"))
+{
+    throw new InvalidOperationException("An entry moving a span field owner as bytes must be blocked.");
 }
 
 int LineOf(string text) => fixture.Split('\n').Select((line, index) => (line, index)).Single(l => l.line.Contains(text)).index + 1;

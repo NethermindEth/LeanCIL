@@ -7,15 +7,18 @@ import CIL.Extraction.CallLayouts
 
 Live object instructions use the storage shape of their closed type operand. A span load or reset
 requires a direct address of the same view, and a span constructor call requires the address of
-its constructed type before its argument pushes.
+its constructed type before its argument pushes. A single-span holder supports a typed load.
+Only `sizeof` may name a struct with multiple spans.
 -/
 
 namespace CIL.Extraction
 
-/-- The storage shapes that an object opcode admits. -/
+/-- The storage shapes that an object opcode admits. `Int128` has vector storage but no layout
+    row, so no object instruction transfers or sizes it. -/
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=
-  objectApplicationAdmitted type && match shape with
-  | .span | .holder _ => opcode == 0x71
+  objectApplicationAdmitted type && !isInt128 type && match shape with
+  | .span => opcode == 0x71
+  | .holder .. => opcode == 0x71 || opcode == 0xfe1c
   | .unsupported _ => false
   | _ => objectOpcode opcode
 
@@ -29,6 +32,9 @@ private def addressedType (parameter localAt : Nat → Option TypeExpr)
 /-- The type of the span home loaded or addressed immediately before a span copy. -/
 private def spanCopySource (parameter localAt : Nat → Option TypeExpr)
     (previous : RawInstruction) : Option TypeExpr := do
+  if previous.opcode == 0x7c then
+    let .field _ _ type _ false := previous.operand | none
+    return type
   match argumentOperation previous with
   | some (.load index) =>
     let .byref type ← parameter index | none
@@ -54,7 +60,7 @@ private def spanConstructorWindow (parameter localAt : Nat → Option TypeExpr)
     (List.range (count + 1)).all fun offset => !targeted (pc - offset)
 
 /-- The live opcode and type pairs in instruction order, after checking span copies, resets and
-    constructor calls. -/
+    constructor calls, and that only `sizeof` names a struct with span fields. -/
 def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
     Option (List (Nat × TypeExpr)) := do
   let targets := Std.TreeSet.ofList (branchTargets raw.code) compare
@@ -79,6 +85,9 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
             previous.bind (addressedType parameter locals.get?) == some type do
           return ← none
       else
+        if current.opcode != 0xfe1c && method.environment.callLayouts.holdsSpans type then
+          unless current.opcode == 0x71 && (method.valueShape type matches .holder ..) do
+            return ← none
         if current.opcode == 0x71 && spanLocal type then
           let source := previous.bind (spanCopySource parameter locals.get?)
           unless !targets.contains pc && source == some type do

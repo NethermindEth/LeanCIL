@@ -445,7 +445,7 @@ theorem step_relabel_newobj (constructor : Extraction.MethodRef) :
     StepRelabel (.newobj constructor) := by
 
   plain_cases
-  unfold newobjStep constructAggregate constructObject at h ⊢
+  unfold newobjStep constructAggregate constructHolder constructObject at h ⊢
   rw [context.link]
   rcases linked : expected.linkAt pc with _ | link
   · simp only [linked] at h
@@ -457,14 +457,14 @@ theorem step_relabel_newobj (constructor : Extraction.MethodRef) :
   simp only [linked] at h ⊢
   cases link
   case aggregate callee size =>
-    by_cases short :
-        (localWidth (.aggregate size) = 0 || stack.length < constructor.parameters.length) = true
+    by_cases short : (size = 0 || stack.length < constructor.parameters.length) = true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       lockstep
-  case holder callee shape =>
+  case holder callee size field =>
     by_cases short :
-        (localWidth (.holder shape) = 0 || stack.length < constructor.parameters.length) = true
+        (size.val < field.offset + spanFieldSize || stack.length < constructor.parameters.length) =
+          true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       lockstep
@@ -1059,7 +1059,7 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
     StepRaise (.newobj constructor) := by
 
   plain_cases
-  unfold newobjStep constructAggregate constructObject at h ⊢
+  unfold newobjStep constructAggregate constructHolder constructObject at h ⊢
   rw [context.link]
   rcases linked : expected.linkAt pc with _ | link
   · simp only [linked] at h
@@ -1068,14 +1068,14 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
   simp only [linked] at h ⊢
   cases link
   case aggregate callee size =>
-    by_cases short :
-        (localWidth (.aggregate size) = 0 || stack.length < constructor.parameters.length) = true
+    by_cases short : (size = 0 || stack.length < constructor.parameters.length) = true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       raise_lockstep
-  case holder callee shape =>
+  case holder callee size field =>
     by_cases short :
-        (localWidth (.holder shape) = 0 || stack.length < constructor.parameters.length) = true
+        (size.val < field.offset + spanFieldSize || stack.length < constructor.parameters.length) =
+          true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       raise_lockstep

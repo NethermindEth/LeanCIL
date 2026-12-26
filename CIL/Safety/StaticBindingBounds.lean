@@ -35,8 +35,10 @@ theorem allocate_staticBindings {source target : Memory} {descriptor : Allocatio
 
 /-- A local home adds storage without changing existing static references. -/
 theorem allocateHome_staticBindings {source target : Memory} {activation width alignment : Nat}
+    {reserved : List (Nat × Nat)}
     {reference : Reference}
-    (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
+    (allocated :
+      allocateHome source activation width alignment reserved = .ok (reference, target)) :
     target.staticBindings = source.staticBindings := by
   unfold allocateHome at allocated
   repeat' first
@@ -51,10 +53,12 @@ theorem allocateHome_staticBindings {source target : Memory} {activation width a
   exact allocate_staticBindings (checkedAt_ok allocation)
 #print axioms allocateHome_staticBindings
 
-/-- Ordinary memory effects never change the static registry. -/
-theorem InstructionEffect.staticBindings {source target : Memory}
-    (effect : InstructionEffect source target) : target.staticBindings = source.staticBindings := by
-  induction effect with
+/-- Ordinary memory effects retain all registry bounds. -/
+theorem InstructionEffect.staticBindingsBounded {source target : Memory}
+    (effect : InstructionEffect source target) (bounded : source.StaticBindingsBounded) :
+    target.StaticBindingsBounded := by
+  apply bounded.preserve ?_ effect.allocations.next
+  cases effect with
   | unchanged => rfl
   | write success => exact write_staticBindings success
   | snapshot success => exact writeSnapshot_staticBindings success
@@ -64,22 +68,18 @@ theorem InstructionEffect.staticBindings {source target : Memory}
   | arraySlot success =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok success
     rfl
-  | spanSlot => rfl
-  | trans _ _ first second => exact second.trans first
-#print axioms InstructionEffect.staticBindings
-
-/-- Ordinary memory effects retain all registry bounds. -/
-theorem InstructionEffect.staticBindingsBounded {source target : Memory}
-    (effect : InstructionEffect source target) (bounded : source.StaticBindingsBounded) :
-    target.StaticBindingsBounded :=
-  bounded.preserve effect.staticBindings effect.allocations.next
+  | spanField success =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok success
+    rfl
 #print axioms InstructionEffect.staticBindingsBounded
 
 /-- Frame-local storage preserves existing registry bounds. -/
 theorem allocateHome_staticBindingsBounded {source target : Memory}
-    {activation width alignment : Nat} {reference : Reference}
+    {activation width alignment : Nat}
+    {reserved : List (Nat × Nat)} {reference : Reference}
     (bounded : source.StaticBindingsBounded)
-    (allocated : allocateHome source activation width alignment = .ok (reference, target)) :
+    (allocated :
+      allocateHome source activation width alignment reserved = .ok (reference, target)) :
     target.StaticBindingsBounded :=
   bounded.preserve (allocateHome_staticBindings allocated)
     (allocateHome_fresh _ _ _ _ _ allocated).1.next
@@ -152,6 +152,9 @@ theorem StepEffect.staticBindingsBounded {body : CIL.Method} {site : Nat}
     (bounded : source.StaticBindingsBounded) : target.StaticBindingsBounded := by
   cases effect with
   | arrayAllocation effect => exact bounded.preserve effect.registry effect.allocations.next
+  | arrayCopy effect copied =>
+    exact copied.staticBindingsBounded
+      (bounded.preserve effect.registry effect.allocations.next)
   | pool effect => exact bounded.preserve effect.registry effect.allocations.next
   | objectAllocation effect => exact bounded.preserve effect.registry effect.allocations.next
   | stackAllocation effect => exact effect.staticBindingsBounded bounded
@@ -165,6 +168,7 @@ theorem StepEffect.staticBindingsBounded {body : CIL.Method} {site : Nat}
   | localHome allocated stored =>
     exact (allocateHome_staticBindingsBounded bounded allocated).preserve
       (storeLocal_staticBindings stored) (storeLocal_extends_allocations _ _ _ _ _ stored).next
+  | holderHome allocated => exact allocateHome_staticBindingsBounded bounded allocated
   | resume => exact bounded
 #print axioms StepEffect.staticBindingsBounded
 

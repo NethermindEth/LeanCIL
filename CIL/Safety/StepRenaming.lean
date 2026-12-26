@@ -90,11 +90,15 @@ theorem stepTransport : StepTransport := by
                 observable.bind_left).bind
            rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
            exact .ok (.next related frames))
-        | (apply (frames.viewOperands memories sourceFormed _ stack bounds).bindWithSuccess
+        | (apply (frames.viewOperands memories _ stack bounds).bindWithSuccess
            intro viewed otherViewed sourceViewed operandsRelated
            obtain ⟨rfl, viewedBounds⟩ := operandsRelated
-           apply (memories.transferObjectResult _ _ sourceFormed viewed viewedBounds
-             (observable.bind_right sourceViewed).bind_left).bind
+           apply (memories.spanFieldOperandsResult (indices := indices) sourceFormed _ viewed
+             viewedBounds).bindWithSuccess
+           intro fielded otherFielded sourceFielded fieldedRelated
+           obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
+           apply (memories.transferObjectResult _ _ sourceFormed fielded fieldedBounds
+             ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left).bind
            rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
            exact .ok (.next related frames))
     case ldelem_any.refl element =>
@@ -129,8 +133,8 @@ theorem stepTransport : StepTransport := by
       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨related, rfl⟩
       exact .ok (.next related frames)
     case ldsfld.refl field =>
-      exact ⟨mapping, .refl mapping, memories.stepLdsfld frames staticBounds sourceBody
-        targetBody metadata field pc arguments stack⟩
+      exact memories.stepLdsfld frames sourceFormed targetFormed staticBounds sourceBody
+        targetBody metadata field pc arguments stack bounds observable
     case ldsflda.refl field =>
       exact memories.stepStaticAddress frames sourceFormed targetFormed staticBounds sourceBody
         targetBody metadata _ (fun _ _ _ _ _ _ => rfl) pc arguments stack bounds

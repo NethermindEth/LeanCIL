@@ -88,6 +88,9 @@ theorem Memory.Renamed.loadSnapshot {mapping : AllocationRenaming}
     | ok bytes => exact .ok rfl
 #print axioms Memory.Renamed.loadSnapshot
 
+
+
+
 /-- Taking a retained local's address preserves its mapped byte home pointer and all checks, and
     a span local's home names the relocated slot. -/
 theorem Memory.Renamed.localAddress {indices : LocalIndexMap} {mapping : AllocationRenaming}
@@ -98,7 +101,7 @@ theorem Memory.Renamed.localAddress {indices : LocalIndexMap} {mapping : Allocat
       (localAddress source index slot)
       (localAddress target (indices.index index) (mapping.localSlot slot)) := by
   cases slot with
-  | bytes kind reference =>
+  | bytes _ reference | structWithSpans _ _ reference =>
     exact (related.formValue (.address reference) bound).imp fun left right formed same => by
       simp only [CIL.Safety.formValue, Bind.bind, Except.bind, checkedAt, Except.mapError]
         at formed

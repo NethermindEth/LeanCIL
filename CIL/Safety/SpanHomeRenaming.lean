@@ -32,8 +32,8 @@ theorem loadLocal_span_below {memory : Memory} {width : Nat} {writable : Bool}
 /-- A home reads the corresponding slot and any other value passes as renamed; the view is
     bounded in the source. -/
 theorem Frame.Renamed.spanView (memories : Memory.Renamed mapping scopes source target)
-    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) (value : Value) (bound : value.Below mapping.sourceLimit) :
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (value : Value)
+    (bound : value.Below mapping.sourceLimit) :
     ResultRenamed mapping
       (fun left right => right = mapping.value left ∧ left.Below mapping.sourceLimit)
       (spanView sourceFrame source value)
@@ -50,26 +50,27 @@ theorem Frame.Renamed.spanView (memories : Memory.Renamed mapping scopes source 
       rcases slots with ⟨bounded, rfl⟩
       cases held with
       | span width writable view =>
-        refine (memories.loadLocal formed (.span width writable view) bounded).imp ?_
-        intro left right loaded same
-        exact ⟨same, loadLocal_span_below bounded loaded⟩
+        cases view with
+        | none => exact .error .invalidState
+        | some view =>
+          dsimp only [CIL.Safety.loadLocal, AllocationRenaming.localSlot, Option.map,
+            AllocationRenaming.spanView]
+          have validated := memories.spanValidate view (bounded view rfl)
+          dsimp only [AllocationRenaming.spanView] at validated
+          rw [validated]
+          split
+          · exact .error .invalidState
+          · cases view.validate source with
+            | error fault => exact .error (.memory fault view.reference 0)
+            | ok value => exact .ok ⟨rfl, bounded view rfl⟩
       | _ => exact .error .invalidState
-  | spanField field width writable =>
-    simp only [CIL.Safety.spanView, LocalIndexMap.value]
-    apply (memories.loadSpanSlot formed field bound width writable).bindWithSuccess
-    intro view mappedView loaded same
-    subst same
-    refine .ok ⟨rfl, ?_⟩
-    rw [memories.sourceLimit]
-    exact (loadSpanSlot_valid loaded).below formed
   | _ => exact .ok ⟨rfl, bound⟩
 #print axioms Frame.Renamed.spanView
 
 /-- Projecting the operands of a span operation reads corresponding slots, keeps the stack
     below them renamed and leaves every projected operand bounded. -/
 theorem Frame.Renamed.viewOperands (memories : Memory.Renamed mapping scopes source target)
-    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) :
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) :
     ∀ (count : Nat) (stack : List Value), (∀ value ∈ stack, value.Below mapping.sourceLimit) →
     ResultRenamed mapping
       (fun left right => right = left.map (indices.value mapping) ∧
@@ -80,12 +81,11 @@ theorem Frame.Renamed.viewOperands (memories : Memory.Renamed mapping scopes sou
   | _ + 1, [], _ => .ok ⟨rfl, fun _ member => nomatch member⟩
   | count + 1, value :: rest, bounds => by
     simp only [CIL.Safety.viewOperands, List.map_cons]
-    apply (frames.spanView memories formed value
-      (bounds value (List.mem_cons_self ..))).bindWithSuccess
+    apply (frames.spanView memories value (bounds value (List.mem_cons_self ..))).bindWithSuccess
     intro first second viewed related
     obtain ⟨same, firstBound⟩ := related
     subst same
-    apply (Frame.Renamed.viewOperands memories frames formed count rest
+    apply (Frame.Renamed.viewOperands memories frames count rest
       (fun other member => bounds other (List.mem_cons_of_mem _ member))).bind
     intro others otherTarget related
     obtain ⟨same, otherBounds⟩ := related
@@ -100,13 +100,13 @@ theorem Frame.Renamed.viewOperands (memories : Memory.Renamed mapping scopes sou
 
 /-- A call argument reads a home's corresponding slot and checks the renamed value. -/
 theorem Frame.Renamed.callArgument (memories : Memory.Renamed mapping scopes source target)
-    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) (value : Value) (bound : value.Below mapping.sourceLimit) :
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (value : Value)
+    (bound : value.Below mapping.sourceLimit) :
     ResultRenamed mapping (fun left right => right = mapping.value left)
       (callArgument sourceFrame source value)
       (callArgument targetFrame target (indices.value mapping value)) := by
   unfold CIL.Safety.callArgument
-  apply (frames.spanView memories formed value bound).bind
+  apply (frames.spanView memories value bound).bind
   intro viewed otherViewed related
   obtain ⟨same, viewedBound⟩ := related
   subst same
@@ -115,8 +115,7 @@ theorem Frame.Renamed.callArgument (memories : Memory.Renamed mapping scopes sou
 
 /-- Checking call arguments one by one keeps them renamed and reports the first fault. -/
 theorem Frame.Renamed.callArguments (memories : Memory.Renamed mapping scopes source target)
-    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (formed : source.WellFormed) (values : List Value)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame) (values : List Value)
     (bounds : ∀ value ∈ values, value.Below mapping.sourceLimit) :
     ResultRenamed mapping (fun left right => right = left.map mapping.value)
       (values.mapM (CIL.Safety.callArgument sourceFrame source))
@@ -126,7 +125,7 @@ theorem Frame.Renamed.callArguments (memories : Memory.Renamed mapping scopes so
   | nil => exact .ok rfl
   | cons value rest induction =>
     simp only [List.map_cons, List.mapM_cons]
-    apply (frames.callArgument memories formed value (bounds value (List.mem_cons_self ..))).bind
+    apply (frames.callArgument memories value (bounds value (List.mem_cons_self ..))).bind
     intro first otherFirst firstRelated
     apply (induction (fun value member => bounds value (List.mem_cons_of_mem _ member))).bind
     intro remaining otherRemaining remainingRelated

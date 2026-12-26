@@ -36,7 +36,7 @@ def Link.relocate (f : Nat → Nat) : Link → Link
   | .address method => .address method
   | .virtual targets => .virtual (targets.map fun (type, method) => (type, f method))
   | .aggregate constructor size => .aggregate (f constructor) size
-  | .holder constructor shape => .holder (f constructor) shape
+  | .holder constructor size field => .holder (f constructor) size field
   | .object constructor bases size => .object (f constructor) bases size
   | .indirect catalog => .indirect (catalog.map (ManagedTarget.relocate f))
 
@@ -274,7 +274,7 @@ theorem step_relocate (f : Nat → Nat) (body : CIL.Method) (op : CIL.Instructio
            exact ite_congr rfl (fun _ => rfl) (fun _ => modelStep_relocate ..))
       cases link <;> try rfl
       all_goals simp only [Option.map_some, CIL.Link.relocate, newobjStep, constructAggregate,
-        constructObject]
+        constructHolder, constructObject]
       all_goals repeat' first
         | rfl
         | (split <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure, Except.map,
@@ -391,7 +391,7 @@ theorem run_relocate {lib linked : CIL.Program} {f : Nat → Nat} (closed : Clos
               | true => simp only [↓reduceIte, LocatedFault.relocateMethod]
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte]
-                cases loadLocal final (.bytes kind temporary) with
+                cases loadLocal final (constructorSlot kind temporary) with
                 | error fault => rfl
                 | ok value => exact ih method (pc + 1) args nextFrame (value :: rest) final bound
         | raise location object raised after => exact (step_ne_raise empty hs).elim

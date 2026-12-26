@@ -74,7 +74,7 @@ theorem makeParameterHome_eq_makeLocal (activation : Nat) (kind : CIL.LocalKind)
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
     (notObject : kind ≠ .object)
-    (notHolder : ∀ shape, kind ≠ .holder shape)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
     (initialized : scalar ≠ .unmodeled) :
     (do
       let (slot, owned, memory) ← makeLocal activation kind .unmodeled m
@@ -87,10 +87,10 @@ theorem makeParameterHome_eq_makeLocal (activation : Nat) (kind : CIL.LocalKind)
   | methodPointer signature => exact (notPointer signature rfl).elim
   | methodTable signature => exact (notTable signature rfl).elim
   | object => exact (notObject rfl).elim
-  | holder shape => exact (notHolder shape rfl).elim
+  | structWithSpans size spans => exact (notStruct size spans rfl).elim
   | _ =>
-    simp only [makeLocal, ite_true, initialized, ite_false, initialHome_of_not_holder notHolder,
-      Bind.bind, Except.bind, Pure.pure, Except.pure]
+    simp only [makeLocal, ite_true, initialized, ite_false, Bind.bind, Except.bind, Pure.pure,
+      Except.pure]
     cases allocateHome m activation (localWidth _) (localAlignment _) with
     | error _ => rfl
     | ok pair => rfl
@@ -108,7 +108,7 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
     (notPointer : ∀ signature, kind ≠ .methodPointer signature)
     (notTable : ∀ signature, kind ≠ .methodTable signature)
     (notObject : kind ≠ .object)
-    (notHolder : ∀ shape, kind ≠ .holder shape)
+    (notStruct : ∀ size spans, kind ≠ .structWithSpans size spans)
     (initialized : scalar ≠ .unmodeled)
     (made : makeLocal activation kind scalar m =
       .ok (.bytes kind reference, [reference.allocation], allocated)) :
@@ -118,7 +118,7 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
         return ((paramIndex, .bytes kind reference) :: homes,
           reference.allocation :: other, memory)) := by
   have stepEq := makeParameterHome_eq_makeLocal activation kind scalar m
-    notReference notSpan notArray notPointer notTable notObject notHolder initialized
+    notReference notSpan notArray notPointer notTable notObject notStruct initialized
   rw [made] at stepEq
   simp only [makeParameterHomes, argAt, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases hAlloc : makeLocal activation kind .unmodeled m with
@@ -616,7 +616,8 @@ private def elabAllocatingEntry (name : Ident)
     -- `makeLocal` equation can apply.
     let unallocated := unallocated.filter fun home =>
       homes[home.before:].any (·.paramIndex.isSome)
-    withAllocatedHomes memory homes 0 memory #[] fun introduced final => do
+    withAllocatedHomes memory homes 0
+        (← `(($memory).enterActivation)) #[] fun introduced final => do
       let references ← (List.range homes.size).toArray.mapM fun position =>
         entryAt "bind_entry" introduced (3 * position)
       let finalValue ← Term.elabTerm final (some (mkConst ``Memory))
@@ -642,9 +643,9 @@ private def elabAllocatingEntry (name : Ident)
         for home in unallocated do
           unless stops.contains home.before do stops := stops.push home.before
         for before in stops do
-          let mut below ← `((⟨MemoryBelow.refl _ _, Nat.le_refl _⟩ :
-            MemoryBelow ($memory).nextIdentity $memory $memory ∧
-              ($memory).nextIdentity ≤ ($memory).nextIdentity))
+          let mut below ← `((⟨($memory).enterActivation_setup.below, Nat.le_succ _⟩ :
+            MemoryBelow ($memory).nextIdentity $memory ($memory).enterActivation ∧
+              ($memory).nextIdentity ≤ ($memory).enterActivation.nextIdentity))
           for home in homes[:before] do
             below ← `(MemoryBelow.makeLocal_after $below $(indexed "made" home.index))
           for fact in facts do
@@ -672,7 +673,7 @@ private def elabAllocatingEntry (name : Ident)
             made := made.push (← `(makeParameterHomes_cons_of_makeLocal $(quote paramIdx)
               (args := $args) (by rfl) (by decide) (by intro _ _ e; cases e)
               (by intro _ e; cases e) (by intro _ e; cases e) (by intro _ e; cases e)
-              (by decide) (by intro _ e; cases e) (by intro e; cases e) $madeId))
+              (by decide) (by intro _ _ e; cases e) (by intro e; cases e) $madeId))
         let normalizer ← allocationSimplifier definitions (facts ++ transported) made
         let outcome ← Term.elabTermEnsuringType (← `(enterFrame $body $args $memory)) none
         Term.synthesizeSyntheticMVarsNoPostponing
@@ -689,7 +690,7 @@ private def elabAllocatingEntry (name : Ident)
         let (``Prod.mk, #[_, _, frame, entered]) := pair.getAppFnArgs
           | throwError "Entry facts leave the allocated frame unresolved"
         if frame.hasMVar then throwError "Entry facts leave the allocated frame unresolved"
-        unless entered == (← instantiateMVars finalValue) do
+        unless ← Meta.isDefEq entered (← instantiateMVars finalValue) do
           throwError "Frame entry allocates storage other than its local homes"
         let homeIds ← references.mapM localOf
         let userIds ← variables.mapM localOf
@@ -713,9 +714,10 @@ private def elabAllocatingEntry (name : Ident)
   elabCommand (← `(attribute [local cil_loop_unfold] $frameName))
   let frameApplied ← `($frameName $(frameParameters ++ homeNames)*)
   let entered := mkIdent `entered
-  let final := match homes.back? with
+  let initialMemory ← `(($memory).enterActivation)
+  let final : Term := match homes.back? with
     | some home => indexed "allocated" home.index
-    | none => memory
+    | none => initialMemory
   -- The frame facts follow the frame's local indices: every slot, a home or not, in order.
   let (slots, kinds) ← liftTermElabM <| Term.elabBinders binders fun _ =>
     withHomeReferences homes.toList do
@@ -867,10 +869,11 @@ private def elabAllocatingEntry (name : Ident)
     let step := indexed "step" home.index
     let allocation ← match home.known with
       | some (number, _, fitsProof) => `(make_numeric_entry_local $progress ($memory).nextIdentity
-          $(home.kind) $(home.value) $number $fitsProof)
+          $(home.kind) $(home.value) $number $fitsProof ($progress).grown)
       | none => `(make_unknown_entry_local $progress ($memory).nextIdentity $(home.kind)
           (by decide) (by intro _ _ equal; cases equal) (by intro _ equal; cases equal)
-          (by intro _ equal; cases equal) (by intro _ equal; cases equal) (by decide))
+          (by intro _ equal; cases equal) (by intro _ equal; cases equal) (by decide)
+          (by intro _ _ equal; cases equal) ($progress).grown)
     steps := steps.push (← `(tactic| obtain ⟨$(indexed "home" home.index):ident,
       $(indexed "allocated" home.index):ident, $(indexed "made" home.index):ident,
       $(evidenceName home):ident, $step:ident⟩ := $allocation))

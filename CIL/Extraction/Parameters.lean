@@ -47,7 +47,7 @@ structure RawArguments where
   deriving DecidableEq, Repr
 
 /-- The frame slot kind for a storage type; small integers keep their narrowing and a
-    struct takes its computed size, which must be below 2^64. -/
+    struct takes its computed size, which must be below 2^64, with its span fields. -/
 def storageKind (layouts : Array ComputedLayout) : StorageType → Option LocalKind
   | .reference => some .reference
   | .array element => some (.array element)
@@ -69,18 +69,19 @@ def storageKind (layouts : Array ComputedLayout) : StorageType → Option LocalK
   | .vector512 => some .vector512
   | .field (.vector128 _) => some .vector128
   | .field (.vector256 _) => some .vector256
-  -- Storage names a span by `.span`; a span field kind only occurs in a layout row.
-  | .field (.span _ _) => none
   | .field .signed8 => some (.narrow .signed8)
   | .field .unsigned8 | .field .boolean => some (.narrow .unsigned8)
   | .field .signed16 => some (.narrow .signed16)
   | .field .unsigned16 | .field .character => some (.narrow .unsigned16)
   | .field .signed32 | .field .unsigned32 => some .word32
   | .field .signed64 | .field .unsigned64 | .field .nativeInt | .field .nativeUInt => some .word64
+  -- A span local has span storage; the field tag only describes a struct member.
+  | .field (.span ..) => none
   | .field (.aggregate index) => do
     let layout ← layouts[index]?
     if bounded : layout.layout.size < 2^64 then
-      return .aggregate ⟨layout.layout.size, bounded⟩
+      return if layout.spans.isEmpty then .aggregate ⟨layout.layout.size, bounded⟩
+        else .structWithSpans ⟨layout.layout.size, bounded⟩ layout.spans
     else none
 
 /-- A live store or address operation requires a home for its argument. -/

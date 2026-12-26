@@ -94,11 +94,7 @@ theorem spanStorage_ne_field (type : TypeExpr) (width : Nat) (field : FieldType)
     spanStorage type width ≠ some (.field field) := by
   unfold spanStorage
   split
-  · intro stored
-    revert stored
-    split
-    · simp
-    · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
+  · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
   · simp
 
 #print axioms spanStorage_ne_field
@@ -676,24 +672,27 @@ inductive FieldShape where
   | value (offset width : Nat) (signed : Bool)
   /-- A nested struct field of a value type: `size` bytes at byte `offset` of the owner. -/
   | aggregate (offset size : Nat)
+  /-- A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct at byte `offset`, with
+      element width `width`, whose bytes the struct's home reserves. -/
+  | span (offset width : Nat) (writable : Bool)
   /-- A class instance field at model offset `offset`; its address is never formed. -/
   | classSlot (offset : Nat) (slot : ClassSlot)
-  /-- A span field of a byref-like struct at byte `offset` over elements of `width` bytes,
-      writable for `Span<T>`. Its reference lives in the memory slot at `offset` and its length
-      in the four bytes at `offset + 8`; its address is never formed. -/
-  | span (offset width : Nat) (writable : Bool)
   /-- A field outside the checked layouts and class slots; an access faults with `reason`. -/
   | unsupported (reason : String)
   deriving DecidableEq, Repr
 
-/-- The shape of a value-type field with checked layout entry `layout`, sign-extended on load
-    when `signed`. -/
-def FieldShape.ofLayout (layout : FieldLayout) (signed : Bool) : FieldShape :=
-  if layout.aggregate then .aggregate layout.offset layout.width
-  else .value layout.offset layout.width signed
+/-- The shape of a value-type field with checked layout entry `layout` and declared tag
+    `declared`: a span, a nested struct, or a value sign-extended on load when its tag is a
+    signed narrow integer. -/
+def FieldShape.ofLayout (layout : FieldLayout) (declared : Extraction.FieldType) : FieldShape :=
+  match declared with
+  | .span width writable => .span layout.offset width writable
+  | _ => if layout.aggregate then .aggregate layout.offset layout.width
+    else .value layout.offset layout.width (Extraction.signedField declared)
 
-/-- The byte offset `ldflda` adds to a struct receiver's address; `none` for a class slot,
-    whose address is never formed, and for an unsupported field. -/
+/-- The byte offset `ldflda` adds to a struct receiver's address when the displacement is its
+    only check; `none` for a span field, whose address also checks the home's record of its
+    type, for a class slot, whose address is never formed, and for an unsupported field. -/
 def FieldShape.structOffset? : FieldShape → Option Nat
   | .value offset .. | .aggregate offset _ => some offset
   | _ => none
@@ -718,30 +717,18 @@ def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extrac
     return .array (.aggregate identity layout.layout.size)
   | _ => classSlotOf type
 
-/-- The checked layout entry of field `index` of the struct at layout `parent`, with whether a
-    load sign-extends it; `none` unless the field is declared with the tag `held` has, a
-    vector's element lane included. -/
+/-- The checked layout entry of field `index` of the struct at layout `parent`, with its declared
+    tag; `none` unless the field is declared with the tag `held` has, a vector's element lane
+    included. -/
 def LayoutEnvironment.structField? (environment : LayoutEnvironment) (parent index : Nat)
-    (held : Extraction.TypeExpr) : Option (FieldLayout × Bool) := do
+    (held : Extraction.TypeExpr) : Option (FieldLayout × Extraction.FieldType) := do
   let metadata ← environment.rawLayouts[parent]?
   let declared ← metadata.fields[index]?
   if Extraction.fieldKind? environment.rawLayouts held != some declared.type then none
   else pure ()
   let layout ← environment.layouts[parent]?
   let computed ← layout.layout.fields[index]?
-  return (computed, Extraction.signedField declared.type)
-
-/-- Why a struct with a span field has no value shape: a byte copy would drop the references
-    its span fields keep in memory slots, so it moves only by address. -/
-def spanFieldsTransfer : String := "Whole-value transfer of a struct with a span field"
-
-/-- Whether a value of `type` keeps a reference in a memory slot: a span, or a struct holding a
-    span field directly or through a nested struct. -/
-def LayoutEnvironment.holdsSpan (environment : LayoutEnvironment) (type : Extraction.TypeExpr) :
-    Bool :=
-  Extraction.spanLocal type || match Extraction.typeStorage environment.rawLayouts type with
-    | some (.field (.aggregate index)) => (environment.rawLayouts[index]?).any (·.spanFields)
-    | _ => false
+  return (computed, declared.type)
 
 /-- How an access to `field` reaches memory. A class owner's field is the slot at the model
     offset of its index; a value-type owner's field is its checked layout entry when the operand
@@ -755,10 +742,7 @@ def LayoutEnvironment.fieldShape (environment : LayoutEnvironment)
   | owner => match Extraction.typeStorage environment.rawLayouts owner with
     | some (.field (.aggregate parent)) =>
       match environment.structField? parent field.index field.type with
-      | some (computed, signed) => match Extraction.spanStorage field.type with
-        | some (.span width writable) => .span computed.offset width writable
-        | _ => if environment.holdsSpan field.type then .unsupported spanFieldsTransfer
-          else FieldShape.ofLayout computed signed
+      | some (computed, declared) => FieldShape.ofLayout computed declared
       | none => .unsupported "Field outside the checked layouts"
     | _ => .unsupported "Field owner is not a value type"
 
@@ -769,13 +753,13 @@ inductive ValueShape where
   | primitive (width : Nat) (signed : Bool)
   /-- A struct of `size` bytes. -/
   | aggregate (size : Nat)
+  /-- A struct whose single span field travels separately from the ordinary bytes. -/
+  | holder (size : Nat) (field : SpanField)
   /-- A vector of `width` bytes. -/
   | vector (width : Nat)
   /-- A span. The address a load reads it through is the view an `in` argument passed; a local's
       home names a slot instead, which the load refuses. -/
   | span
-  /-- A struct holding one span field directly, which moves with its bytes and the field's view. -/
-  | holder (shape : SpanHolder)
   /-- A type outside the checked layouts and primitives; an access faults with `reason`. -/
   | unsupported (reason : String)
   deriving DecidableEq, Repr
@@ -814,22 +798,18 @@ private def nativeLayoutAt? (rows : Array α) (index : Nat) : Option α := rows[
 #print axioms layoutAt?_compiled
 
 /-- How a value of `type` reaches memory: as a span, a vector of its width, a struct sized by its
-    checked layout or a primitive of its width. A struct holding a span field (`spanFields`) has
-    none. -/
+    checked layout or a primitive of its width. -/
 def valueShapeAt (layouts : Array Extraction.ComputedLayout)
     (storage : Extraction.TypeExpr → Option Extraction.StorageType)
-    (spanFields : Nat → Bool) (holder : Nat → Option SpanHolder) (type : Extraction.TypeExpr) :
-    ValueShape :=
+    (type : Extraction.TypeExpr) : ValueShape :=
   if Extraction.spanLocal type then .span else
   match Extraction.integerVectorWidth type with
   | some width => .vector width
   | none => match storage type with
     | some (.field (.aggregate index)) => match layoutAt? layouts index with
-      | some layout =>
-        if spanFields index then match holder index with
-          | some shape => .holder shape
-          | none => .unsupported spanFieldsTransfer
-        else .aggregate layout.layout.size
+      | some layout => match layout.spans with
+        | [field] => .holder layout.layout.size field
+        | _ => .aggregate layout.layout.size
       | none => .unsupported "Value type outside the checked layouts"
     | some (.field kind) => match Extraction.primitiveFieldWidth kind with
       | some width => .primitive width (Extraction.signedField kind)
@@ -842,14 +822,12 @@ def valueShapeAt (layouts : Array Extraction.ComputedLayout)
 /-- The value representation given by the method's checked layout environment. -/
 def LayoutEnvironment.valueShape (environment : LayoutEnvironment)
     (type : Extraction.TypeExpr) : ValueShape :=
-  valueShapeAt environment.layouts (Extraction.typeStorage environment.rawLayouts)
-    (fun index => (environment.rawLayouts[index]?).any (·.spanFields))
-    (Extraction.spanHolderAt environment.rawLayouts environment.layouts) type
+  valueShapeAt environment.layouts (Extraction.typeStorage environment.rawLayouts) type
 
 /-- The bytes a value of the shape occupies; `none` for a span and an unsupported type. -/
 def ValueShape.size? : ValueShape → Option Nat
   | .primitive width _ | .vector width => some width
-  | .aggregate size => some size
+  | .aggregate size | .holder size _ => some size
   | _ => none
 
 /-- How an access to `field` in `body` reaches memory, from the program-wide layouts. -/
@@ -875,12 +853,10 @@ theorem LayoutEnvironment.fieldShape_class_offset {environment : LayoutEnvironme
     · cases shape
   · split at shape
     · split at shape
-      · split at shape
+      · unfold FieldShape.ofLayout at shape
+        split at shape
         · cases shape
-        · split at shape
-          · cases shape
-          · unfold FieldShape.ofLayout at shape
-            split at shape <;> cases shape
+        · split at shape <;> cases shape
       · cases shape
     · cases shape
 
@@ -899,35 +875,19 @@ theorem LayoutEnvironment.fieldShape_class {environment : LayoutEnvironment}
 
 /-- A field of a struct owner resolves to its checked layout entry. -/
 theorem LayoutEnvironment.fieldShape_struct {environment : LayoutEnvironment}
-    {field : Extraction.FieldRef} {parent : Nat} {computed : FieldLayout} {signed : Bool}
+    {field : Extraction.FieldRef} {parent : Nat} {computed : FieldLayout}
+    {declared : Extraction.FieldType}
     (owner : Extraction.typeStorage environment.rawLayouts field.owner =
       some (.field (.aggregate parent)))
-    (found : environment.structField? parent field.index field.type = some (computed, signed))
-    (plain : environment.holdsSpan field.type = false) :
-    environment.fieldShape field = FieldShape.ofLayout computed signed := by
-  have unspanned : Extraction.spanStorage field.type = none := by
-    simp only [LayoutEnvironment.holdsSpan, Bool.or_eq_false_iff] at plain
-    simpa [Extraction.spanLocal] using plain.1
+    (found : environment.structField? parent field.index field.type = some (computed, declared)) :
+    environment.fieldShape field = FieldShape.ofLayout computed declared := by
   unfold LayoutEnvironment.fieldShape
   split
   · next scope name owned =>
       simp [owned, Extraction.typeStorage, Extraction.typeStorageAt] at owner
-  · simp [owner, found, unspanned, plain]
+  · simp [owner, found]
 
 #print axioms LayoutEnvironment.fieldShape_struct
-
-/-- A struct whose checked entry holds no span field keeps no reference in a memory slot. -/
-theorem LayoutEnvironment.holdsSpan_aggregate {environment : LayoutEnvironment}
-    {identity : String} {index : Nat} {metadata : Extraction.RawLayout}
-    (storage : Extraction.typeStorage environment.rawLayouts (.aggregate identity index) =
-      some (.field (.aggregate index)))
-    (found : environment.rawLayouts[index]? = some metadata)
-    (plain : metadata.spanFields = false) :
-    environment.holdsSpan (.aggregate identity index) = false := by
-  simp [LayoutEnvironment.holdsSpan, Extraction.spanLocal, Extraction.spanStorage, storage, found,
-    plain]
-
-#print axioms LayoutEnvironment.holdsSpan_aggregate
 
 /-- A method resolves a field as the environment it shares does. -/
 theorem Method.fieldShape_of_environment {body : Method} {environment : LayoutEnvironment}
@@ -1000,8 +960,7 @@ theorem LayoutEnvironment.structField?_eq {environment : LayoutEnvironment}
     (kind : Extraction.fieldKind? environment.rawLayouts held = some declared.type)
     (checked : environment.layouts.toList[parent]? = some layout)
     (entry : layout.layout.fields[index]? = some computed) :
-    environment.structField? parent index held =
-      some (computed, Extraction.signedField declared.type) := by
+    environment.structField? parent index held = some (computed, declared.type) := by
   rw [Array.getElem?_toList] at checked
   unfold LayoutEnvironment.structField?
   rw [raw]
@@ -1037,18 +996,15 @@ theorem LayoutEnvironment.classSlot_aggregateArray {environment : LayoutEnvironm
 /-- A struct type that is neither a span nor a vector has its checked size. -/
 theorem LayoutEnvironment.valueShape_aggregate {environment : LayoutEnvironment}
     {type : Extraction.TypeExpr} {index : Nat} {layout : Extraction.ComputedLayout}
-    {metadata : Extraction.RawLayout}
     (notSpan : Extraction.spanLocal type = false)
     (notVector : Extraction.integerVectorWidth type = none)
     (storage : Extraction.typeStorage environment.rawLayouts type =
       some (.field (.aggregate index)))
-    (found : environment.rawLayouts[index]? = some metadata)
-    (plain : metadata.spanFields = false)
-    (checked : environment.layouts.toList[index]? = some layout) :
+    (checked : environment.layouts.toList[index]? = some layout)
+    (plain : layout.spans = []) :
     environment.valueShape type = .aggregate layout.layout.size := by
   rw [Array.getElem?_toList] at checked
-  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, found, plain,
-    checked]
+  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, checked, plain]
 
 #print axioms LayoutEnvironment.valueShape_aggregate
 

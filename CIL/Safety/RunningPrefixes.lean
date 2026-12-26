@@ -32,7 +32,7 @@ theorem enter_child_live_state {program : CIL.Program} {method pc : Nat}
     (enter : enterFrame child arguments action.memory = .ok (childFrame, childMemory)) :
     LiveState program arguments childFrame [] childMemory :=
   enterFrame_live_state _ _ _ _ _ _
-    (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ state.memory step)
+    (programStep_preserves_wellFormed _ _ _ _ _ _ _ _ state.memory step state.issued)
     (FrameAction.child_arguments_valid (programStep_live_state step state) call)
     (programStep_preserves_static_world step state.memory state.statics) enter
 
@@ -44,7 +44,7 @@ theorem constructor_resume_live_state (program : CIL.Program) (fuel method : Nat
     (state : LiveState program args parent rest m)
     (setup : enterFrame body childArgs m = .ok (child, entered))
     (finish : run program fuel method 0 childArgs child [] entered = .ok (final, []))
-    (load : loadLocal final (.bytes kind temporary) = .ok value) :
+    (load : loadLocal final (constructorSlot kind temporary) = .ok value) :
     LiveState program args parent (value :: rest) final := by
   have preserved := child_preserves_parent_state _ _ _ _ _ _ _ _ _ _ _ _ _ state setup finish
   exact { preserved with
@@ -126,7 +126,7 @@ inductive RunningVisits (program : CIL.Program) : Nat → Nat → Nat → List V
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (finish : run program fuel callee 0 arguments childFrame [] childMemory =
         .ok (returned, []))
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : RunningVisits program fuel method (pc + 1) args nextFrame (value :: rest)
         returned observedArgs observedFrame observedStack observed) :
       RunningVisits program (fuel + 1) method pc args frame stack m
@@ -195,9 +195,10 @@ theorem run_returned_state (program : CIL.Program) (fuel method pc : Nat)
     (state : LiveState program args frame stack m)
     (h : run program fuel method pc args frame stack m = .ok (final, values)) :
     ReturnedState program final values :=
-  ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ state.memory h,
+  ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ state.memory h state.issued,
     run_result_valid _ _ _ _ _ _ _ _ _ _ h,
-    run_preserves_static_world _ _ _ _ _ _ _ _ _ _ state.memory state.owned state.statics h⟩
+    run_preserves_static_world _ _ _ _ _ _ _ _ _ _ state.memory state.owned state.statics h
+      state.issued⟩
 
 #print axioms enter_child_live_state
 #print axioms constructor_resume_live_state

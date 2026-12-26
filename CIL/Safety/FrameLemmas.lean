@@ -1,5 +1,5 @@
 import CIL.Safety.Frames
-import CIL.Safety.InstructionMemoryLemmas
+import CIL.Safety.SpanFieldLemmas
 
 /-!
 # Frame exit and well-formedness
@@ -36,12 +36,14 @@ theorem formObject_leaveFrame (frame : Frame) (m : Memory) {object : Reference}
 #print axioms leaveFrame_expires_owned
 #print axioms formObject_leaveFrame
 
-theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
+theorem allocateHome_preserves_wellFormed {alignment : Nat} {reserved : List (Nat × Nat)}
+    (m result : Memory)
     (activation width : Nat) (reference : Reference) (hm : m.WellFormed)
-    (h : allocateHome m activation width alignment = .ok (reference, result)) :
-    result.WellFormed := by
+    (h : allocateHome m activation width alignment reserved = .ok (reference, result))
+    (issued : activation ≤ m.nextIdentity) : result.WellFormed := by
   unfold allocateHome at h
-  cases ha : allocate m ⟨.frame activation, ⟨width, alignment, []⟩, true, [width]⟩ with
+  cases ha :
+      allocate m ⟨.frame activation, ⟨width, alignment, reserved⟩, true, [width]⟩ with
   | error fault => simp [ha, checkedAt, Except.mapError, Bind.bind, Except.bind] at h
   | ok value =>
     obtain ⟨id, memory⟩ := value
@@ -49,13 +51,24 @@ theorem allocateHome_preserves_wellFormed {alignment : Nat} (m result : Memory)
       Pure.pure, Except.pure] at h
     cases h
     have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
-    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools }
+      (by intro label kind; cases kind; exact issued)
+    refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools
+             frameLabels := hw.frameLabels }
     intro view hv
     simp only [List.mem_cons] at hv
     rcases hv with rfl | hv
     · have lookup := allocation_lookup m _ id memory ha
       exact ⟨_, lookup, by simp⟩
     · exact hw.views view hv
+
+/-- Frame teardown changes lifetime flags, but never recycles an identity. -/
+theorem leaveFrame_nextIdentity (frame : Frame) (m : Memory) :
+    (leaveFrame frame m).nextIdentity = m.nextIdentity := by
+  unfold leaveFrame
+  generalize frame.owned = ids
+  induction ids generalizing m with
+  | nil => rfl
+  | cons id rest ih => exact ih (expire m id)
 
 theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
     (hm : m.WellFormed) : (leaveFrame frame m).WellFormed := by
@@ -68,6 +81,37 @@ theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
 
 #print axioms allocateHome_preserves_wellFormed
 #print axioms leaveFrame_preserves_wellFormed
+#print axioms leaveFrame_nextIdentity
+
+/-- A successful holder store consists of two checked writes around one field assignment. -/
+theorem storeHolder_cases {memory result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder memory home size field bytes view = .ok result) :
+    ∃ first second,
+      write memory home bytes.1 1 = .ok first ∧
+      write first { home with offset := home.offset + (field.offset + spanFieldSize) }
+        bytes.2 1 = .ok second ∧
+      storeSpanField second { home with offset := home.offset + field.offset } view =
+        .ok result := by
+  unfold storeHolder at stored
+  simp only [Bind.bind, Except.bind] at stored
+  repeat' first
+    | solve
+      | exact ⟨_, _, checkedAt_ok (by assumption), checkedAt_ok (by assumption),
+          checkedAt_ok stored⟩
+    | cases stored
+    | split at stored
+#print axioms storeHolder_cases
+
+/-- A holder store preserves the bounds of every retained reference. -/
+theorem storeHolder_wellFormed {memory result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (formed : memory.WellFormed) (stored : storeHolder memory home size field bytes view =
+      .ok result) : result.WellFormed := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  have first := write_preserves_wellFormed _ _ _ _ _ formed front
+  exact storeSpanField_wellFormed (write_preserves_wellFormed _ _ _ _ _ first back) assigned
+#print axioms storeHolder_wellFormed
 
 theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalSlot)
     (value : Value) (hm : m.WellFormed)
@@ -76,10 +120,10 @@ theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalS
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
     | exact hm
+    | solve | exact storeHolder_wellFormed hm (by assumption)
     | solve | exact write_preserves_wellFormed _ _ _ _ _ hm (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_preserves_wellFormed _ _ _ _ _ hm
                   (checkedAt_ok (by assumption))
-    | solve | exact (storeHolder_effect (by assumption)).wellFormed hm
     | cases h
     | split at h
 #print axioms storeLocal_preserves_wellFormed

@@ -1,4 +1,5 @@
 import CIL.Safety.MemoryInstructionRenaming
+import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.NativeMethodTableRenaming
 
 /-!
@@ -519,33 +520,6 @@ theorem Memory.Renamed.initializeBytesResult {mapping : AllocationRenaming}
   rename_memory_arm
 #print axioms Memory.Renamed.initializeBytesResult
 
-/-- A span holder read through a reference reads the mapped holder and keeps the stack renamed. -/
-theorem Memory.Renamed.transferHolder {indices : LocalIndexMap} {mapping : AllocationRenaming}
-    {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
-    (r : Reference) (bound : r.allocation < mapping.sourceLimit) (shape : CIL.SpanHolder)
-    (rest : List Value) :
-    ResultRenamed mapping
-      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
-        right.2 = left.2.map (indices.value mapping))
-      (do
-        let bytes ← checkedAt (.address r) shape.size.val (CIL.Safety.read source r shape.size.val 1)
-        return (source, (← CIL.Safety.loadHolder source r shape bytes) :: rest))
-      (do
-        let bytes ← checkedAt (.address (mapping.reference r)) shape.size.val
-          (CIL.Safety.read target (mapping.reference r) shape.size.val 1)
-        return (target, (← CIL.Safety.loadHolder target (mapping.reference r) shape bytes) ::
-          rest.map (indices.value mapping))) := by
-  apply (related.checkedRead r bound _ _ (.address r) _).bind
-  intro bytes other same
-  subst same
-  apply (related.loadHolder formed r bound shape bytes).bindWithSuccess
-  intro value mapped loaded same
-  subst same
-  refine .ok ⟨related, ?_⟩
-  simp only [List.map_cons, indices.value_of_not_home mapping (loadHolder_not_spanHome loaded)]
-#print axioms Memory.Renamed.transferHolder
-
 /-- An object transfer preserves the allocation map on every observable result. -/
 theorem Memory.Renamed.transferObjectResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -560,6 +534,17 @@ theorem Memory.Renamed.transferObjectResult {mapping : AllocationRenaming}
       (transferObject shape store (stack.map (indices.value mapping)) target) := by
   unfold transferObject at observable ⊢
   split at observable
+  all_goals try
+    unfold transferHolder at observable ⊢
+    split at observable
+    all_goals first
+      | cases observable
+      | (rename_i home rest
+         have bound : home.allocation < mapping.sourceLimit := bounds _ List.mem_cons_self
+         simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference]
+         apply (related.loadHolder formed home bound _ _).bindWithSuccess
+         rintro value _ loaded rfl
+         exact .ok ⟨related, indices.push_of_not_home mapping rest (loadHolder_valid loaded).2⟩)
   all_goals first
     | exact related.observedTransferResult _ _ formed _ bounds observable
     | exact related.memoryInstructionResult _ formed _ bounds observable
@@ -568,9 +553,7 @@ theorem Memory.Renamed.transferObjectResult {mapping : AllocationRenaming}
     | (split at observable
        all_goals first
          | exact .ok ⟨related, rfl⟩
-         | cases observable
-         | (apply related.transferHolder formed
-            exact bounds _ (List.Mem.head _)))
+         | cases observable)
 #print axioms Memory.Renamed.transferObjectResult
 
 end CIL.Safety

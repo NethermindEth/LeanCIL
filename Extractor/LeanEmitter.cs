@@ -67,18 +67,18 @@ internal static class LeanEmitter
         if (Spans.Width(type, architecture) is { } width) return new LocalKind.Span(width, Spans.Writable(type));
         if (MetadataValidation.IsAggregate(type, module) || layouts?.IsImported(type) == true)
         {
-            var layout = layouts?.AggregateLayout(type)
-                ?? MetadataValidation.AggregateLayout(type, module, architecture);
-            return layout is { SpanFields: true, Holder: { } holder }
-                ? new LocalKind.Holder(layout.Size, holder) : new LocalKind.Aggregate(layout.Size);
+            var aggregate = layouts?.AggregateLayout(type) ??
+                MetadataValidation.AggregateLayout(type, module, architecture);
+            return aggregate.Spans.Count == 0 ? new LocalKind.Aggregate(aggregate.Size)
+                : new LocalKind.StructWithSpans(aggregate.Size, [.. aggregate.Spans]);
         }
         if (Narrow(type) is { } narrow) return new LocalKind.Narrow(narrow);
         return EnumTypes.Storage(type).FullName switch
         {
             "System.Int32" or "System.UInt32" => new LocalKind.Word32(),
             "System.Int64" or "System.UInt64" or "System.IntPtr" or "System.UIntPtr" => new LocalKind.Word64(),
-            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) =>
-                new LocalKind.Vector(128),
+            string s when s.StartsWith("System.Runtime.Intrinsics.Vector128`1<", StringComparison.Ordinal) ||
+                WideIntegers.Is(type) => new LocalKind.Vector(128),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector256`1<", StringComparison.Ordinal) =>
                 new LocalKind.Vector(256),
             string s when s.StartsWith("System.Runtime.Intrinsics.Vector512`1<", StringComparison.Ordinal) =>
@@ -98,6 +98,9 @@ internal static class LeanEmitter
         {
             var value = StaticValues.Resolve((FieldReference)i.Operand, method.Module, profile.Architecture);
             if (value.Opaque) return OpaqueSite(pc, reference, value);
+            if (value.ArrayElement is { } element)
+                return new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
+                    new StaticArrayValue(element, value.ArrayInitializer!));
             int? initializer = value.Initializer is null
                 ? null : methodIndices.GetValueOrDefault(value.Initializer, -1);
             if (initializer < 0)
@@ -199,7 +202,7 @@ internal static class LeanEmitter
         var rawDecoder = $"Method.ofRaw? {decoderArgs} {method}Original {method}TypeArgumentsRaw";
         const string equality = "Extraction.SpecializationValid.ofRaw?_eq_ofClosed?";
         var environment = $"(environment := {FrameMetadata.EnvironmentLean})";
-        var evidence = $"{method}_specialization_validated profile method{n}Links {method}Reachable";
+        var evidence = $"{method}_specialization_validated profile method{n}Links";
         var closedProof = $"(congrArg Except.toOption {method}_decoder_eq)";
         var proof = $"Eq.trans ({equality} {environment} {evidence}) {closedProof}";
         var inputs = $"{decoderArgs} {method}Closed {method}RawArguments {method}";
@@ -303,7 +306,7 @@ internal static class LeanEmitter
             var reachable = featureCertificate.Keys.ToHashSet();
             var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites);
             var parameterIndices = ParameterStorage.Analyze(m, reachable);
-            var dispatch = NativeDispatch.For(m);
+            var dispatch = scalarCertificate.Dispatch;
             LocalKind KindOf(TypeReference type, int? local = null) => dispatch.Kind(type, local) ??
                 Kind(type, m.Module, profile.Architecture, layoutContext);
             ParameterHome[] homes = [.. parameterIndices.Select(index =>
@@ -353,7 +356,7 @@ internal static class LeanEmitter
             inputs?.Append(lean, inputStart, lean.Length - inputStart);
             layoutEvidence.EmitMethod(lean, m, n, reachable, parameterIndices);
             inputStart = lean.Length;
-            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence);
+            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence, dispatch);
             var staticInput = "";
             if (sites.Length != 0)
             {
