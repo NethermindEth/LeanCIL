@@ -59,6 +59,10 @@ inductive RuntimeModel where
   | spanInPlace (constructor : SpanConstructor)
   /-- An exact shared-array-pool operation on a supported reference-free element type. -/
   | arrayPool (operation : ArrayPoolOperation) (element : ArrayElement)
+  /-- `Array.Empty<T>()`: an empty array of a reference-free element type. -/
+  | emptyArray (element : ArrayElement)
+  /-- `ToArray` on a span of `element`: a fresh array that holds a copy of the span. -/
+  | spanToArray (element : ArrayElement)
   /-- `RuntimeHelpers.TryEnsureSufficientExecutionStack`: the next answer the caller supplies,
       since the model has no stack depth to decide it. -/
   | stackProbe
@@ -77,6 +81,8 @@ def RuntimeModel.observerCount : RuntimeModel → Nat
   | .arrayPool .shared _ => 0
   | .arrayPool .rent _ => 2
   | .arrayPool .release _ => 3
+  | .emptyArray _ => 0
+  | .spanToArray _ => 1
 
 /-- Whether `profile` may run `model`: an intrinsic must be available in it, and every other
     model runs under any profile. -/

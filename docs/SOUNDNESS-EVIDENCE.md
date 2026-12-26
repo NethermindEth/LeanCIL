@@ -521,10 +521,11 @@ For a generic method, Lean checks the signature's generic flag and arity, its by
 position of each method type parameter. It reconstructs the owning GenericParam rows in
 ordinal order, with their flags and GenericParamConstraint rows. For a constraint such as
 `IScale<Box<IScale<U, int>>, T>`, Lean checks the outer interface and the physical definition
-and arity of each inner class or interface. Each TypeRef follows its AssemblyRef and any
-ExportedType forwarders to the defining image. Method parameter indices and primitive element
-types come from the TypeSpec in argument order. A missing image or a nested constructed value
-type leaves the catalog uncovered.
+and arity of each inner class or interface.
+Each TypeRef follows its AssemblyRef and any ExportedType forwarders to the defining image.
+The constraint keeps the scope its TypeRef names, so a forwarded `System.Numerics.IBinaryInteger<T>` is System.Runtime's interface.
+Method parameter indices and primitive element types come from the TypeSpec in argument order.
+A missing image or a nested constructed value type leaves the catalog uncovered.
 Each selected method uses the physical image matching its own assembly identity. A single
 extraction can use class tests and local virtual slots in several assemblies. At a foreign class test,
 Lean reads the TypeRef and its enclosing TypeRefs from the caller, checks the full AssemblyRef
@@ -539,15 +540,17 @@ and its assembly-qualified owner. Omitting a foreign override conflicts with the
 target table. The translation certificate also checks that every catalog assembly is pinned.
 Constrained calls, interface dispatch, virtual slots named by external MemberRefs, unsupported
 override forms, additional metadata modules and unsupported signatures leave this fact uncovered.
-With all direct reference images supplied, the audit checks each AssemblyRef against its target's
-name, version, culture and publisher token. It derives the token from the full definition key. It also compares each carried AssemblyRef token with
-the physical row in its source assembly. For scalar static generic calls on top-level classes with
-primitive type arguments, supply both the caller and the producer images. Lean reads the call
-operand, follows its MethodSpec, MemberRef, TypeRef and AssemblyRef, and requires a unique
-matching MethodDef in the producer. Each selected export in the pinned contracts sidecar must
-match the imported slot and the independently audited declaration closure. Every slot must have a
-physical call site. Missing images, unsupported signatures and ambiguous targets leave
-`import-identities` uncovered. `check` hashes each assembly and regenerates the extraction.
+For each pinned assembly, the audit checks its AssemblyRefs against the supplied targets' names, versions, cultures and publisher tokens.
+It derives the token from the full definition key.
+It also compares each carried AssemblyRef token with the physical row in its source assembly.
+A bound constructor can carry an unpinned System.Runtime facade.
+For an unpinned source the audit checks only the physical row, and a missing source image leaves the fact uncovered.
+For scalar static generic calls on top-level classes with primitive type arguments, supply both the caller and the producer images.
+Lean reads the call operand, follows its MethodSpec, MemberRef, TypeRef and AssemblyRef, and requires a unique matching MethodDef in the producer.
+Each selected export in the pinned contracts sidecar must match the imported slot and the independently audited declaration closure.
+Every slot must have a physical call site.
+Missing images, unsupported signatures and ambiguous targets leave `import-identities` uncovered.
+`check` hashes each assembly and regenerates the extraction.
 ### Folded instruction patterns
 
 A fold applies only to its recognized raw sequence with checked entry edges. Different compiler

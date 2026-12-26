@@ -233,7 +233,8 @@ internal static class Spans
         var result = method.ReturnType;
         var element = owner.GenericArguments[0];
         if (method.Name is not ("get_Item" or "get_Length" or "Slice" or "get_IsEmpty" or
-            "GetPinnableReference" or "op_Implicit" or "get_Empty" or "Clear" or "Fill" or "CopyTo" or "TryCopyTo"))
+            "GetPinnableReference" or "op_Implicit" or "get_Empty" or "Clear" or "Fill" or "CopyTo" or "TryCopyTo" or
+            "ToArray"))
             return false;
         if (ElementWidth(element, architecture) is null) return false;
         var supported = method.Name switch
@@ -257,6 +258,8 @@ internal static class Spans
             "GetPinnableReference" when parameters.Count == 0 && ElementReference(result, writable) =>
                 true,
             "get_Empty" when parameters.Count == 0 && DeclaredSpan(result, name) => true,
+            "ToArray" when parameters.Count == 0 && result is ArrayType { IsVector: true } copy &&
+                OwnerElement(copy.ElementType) && Arrays.Primitive(element) is not null => true,
             "op_Implicit" when parameters is [{ ParameterType: ArrayType { IsVector: true } array }] &&
                 OwnerElement(array.ElementType) && DeclaredSpan(result, name) &&
                 Arrays.Storage(element, architecture) is not null => true,

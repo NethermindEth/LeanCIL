@@ -81,25 +81,20 @@ def checkTupleFields (images : List PinnedImage) (evidence : List MethodEvidence
   let used ← [2, 3].filterM fun arity => tupleUsed arity evidence layouts
   if used.isEmpty then return false
   let prepared ← prepare images
-  used.allM fun arity =>
+  -- Missing coverage for one arity must not hide a contradiction at another.
+  let covered ← used.mapM fun arity =>
     resolvePlatformType prepared s!"ValueTuple`{arity}" .invalidTupleDefinition (tupleFields arity)
       runtimeAssembly (prepared.length + 1)
+  return covered.all id
 
-/-- Each selected tuple's defining image declares its instance fields in the expected order. -/
-def TupleFieldsBound (images : List PinnedImage) (evidence : List MethodEvidence)
-    (layouts : List RawLayout) : Prop :=
-  (checkTupleFields images evidence layouts).toOption = some true
+/-- Any supplied part of each selected tuple's forwarding chain agrees with the extraction.
+    Coverage requires a selected tuple and the defining fields of every selected tuple. -/
+def TupleFieldsChecked (images : List PinnedImage) (evidence : List MethodEvidence)
+    (layouts : List RawLayout) (complete : Bool) : Prop :=
+  (checkTupleFields images evidence layouts).toOption = some complete
 
-instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout) :
-    Decidable (TupleFieldsBound images evidence layouts) := inferInstanceAs (Decidable (_ = _))
-
-/-- Any supplied part of the selected forwarding chain agrees with the extraction. -/
-def SuppliedTupleFieldsValid (images : List PinnedImage) (evidence : List MethodEvidence)
-    (layouts : List RawLayout) : Prop :=
-  ok (checkTupleFields images evidence layouts) = true
-
-instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout) :
-    Decidable (SuppliedTupleFieldsValid images evidence layouts) :=
-  inferInstanceAs (Decidable (_ = true))
+instance (images : List PinnedImage) (evidence : List MethodEvidence) (layouts : List RawLayout)
+    (complete : Bool) : Decidable (TupleFieldsChecked images evidence layouts complete) :=
+  inferInstanceAs (Decidable (_ = _))
 
 end StrictBinding

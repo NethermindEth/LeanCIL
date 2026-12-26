@@ -201,6 +201,13 @@ Counts from `0x7fffffc8` through `0x7fffffff` raise `OutOfMemoryException` befor
 For valid lengths, ordinary execution assumes global heap availability. GC and object headers
 remain outside the model. [CoreCLR array allocation](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/gchelpers.cpp)
 
+`Array.Empty<T>()` and `ToArray` on `Span<T>` and `ReadOnlySpan<T>` bind their exact System.Runtime declarations, closed over a primitive integer, Boolean or character element.
+Each allocates as `newarr` does, with the same length ceiling and the same assumption of heap availability.
+The runtime returns one shared empty array per element type, for `Array.Empty<T>()` and for `ToArray` on an empty span alike. The model issues a fresh identity each time.
+No admitted operation observes the difference: value arrays have no identity test, and an empty array yields only end pointers, whose comparison across allocations is unsupported.
+`ToArray` reads the span's whole extent through `SpanView.bytes`, then copies those bytes into the fresh payload with one checked write.
+The runtime allocates before it reads. A span whose bytes the model cannot read therefore faults even when its length would make the runtime throw, and no successful run returns a different array.
+
 Array component sizes range from 1 to 65535 bytes, matching CoreCLR's
 [16-bit component-size field](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/methodtable.h).
 Composite payloads have eight-byte base alignment on the admitted 64-bit targets, independent of

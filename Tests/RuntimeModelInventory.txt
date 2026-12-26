@@ -564,4 +564,7 @@ System.Runtime::T& modreq(System.Runtime.InteropServices.InAttribute) System.Rea
 System.Runtime::T& modreq(System.Runtime.InteropServices.InAttribute) System.ReadOnlySpan`1::get_Item(System.Int32)
 System.Runtime::TTo System.Runtime.CompilerServices.Unsafe::BitCast(TFrom)
 System.Runtime::TTo& System.Runtime.CompilerServices.Unsafe::As(TFrom&)
+System.Runtime::T[] System.Array::Empty()
 System.Runtime::T[] System.Buffers.ArrayPool`1::Rent(System.Int32)
+System.Runtime::T[] System.ReadOnlySpan`1::ToArray()
+System.Runtime::T[] System.Span`1::ToArray()

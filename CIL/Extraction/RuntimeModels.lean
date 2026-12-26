@@ -28,6 +28,7 @@ import CIL.Extraction.SpanConstructorModels
 import CIL.Extraction.ValueTupleModels
 import CIL.Extraction.RuntimeTypeModels
 import CIL.Extraction.ArrayPoolModels
+import CIL.Extraction.ArrayResultModels
 import CIL.Extraction.StackProbeModel
 
 /-!
@@ -45,6 +46,7 @@ def modelFamilies : List (List ModelEntry) := [
   [objectConstructorEntry],
   runtimeTypeEntries,
   arrayPoolEntries,
+  arrayResultEntries,
   vectorEntries,
   vectorHelperEntries,
   hardwareEntries,

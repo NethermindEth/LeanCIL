@@ -343,7 +343,7 @@ theorem Memory.Renamed.rentedMemory {mapping : AllocationRenaming} {scopes : Nat
 #print axioms Memory.Renamed.rentedMemory
 
 /-- Fresh array allocation faults depend on the requested shape, never on allocation names. -/
-private theorem allocateArray_error {mapping : AllocationRenaming} {source target : Memory}
+theorem allocateArray_error {mapping : AllocationRenaming} {source target : Memory}
     (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (element : CIL.ArrayElement) (length : Nat) (fault : ExecutionFault)
     (failed : allocateArray source element length = .error fault) :
