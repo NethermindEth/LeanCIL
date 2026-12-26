@@ -90,6 +90,12 @@ internal static class NativeOperands
         return PrimitiveType(type);
     }
 
+    // A specialized body returns exactly its declared kind, or a null literal for a class, array or method table result.
+    // Lean's ScalarFlowValid accepts that null at every ret. The word64 and native mixture it also accepts stays refused.
+    static bool SpecializedReturnFits(StackType actual, StackType declared) =>
+        actual == declared || actual == Kind.NullObject && (declared.Kind is Kind.Object or Kind.MethodTable ||
+            declared.Metadata is LocalKind.Array || Arrays.StackKind(declared.Kind) is not null);
+
     static StackType CallableType(IMethodSignature signature, bool table = false)
     {
         var evidence = new CallableSignature(signature);
@@ -307,8 +313,8 @@ internal static class NativeOperands
             {
                 var returned = MethodReturns.Runtime(method.ReturnType);
                 var actual = returned.MetadataType != MetadataType.Void ? Pop() : Kind.Other;
-                if (MethodSpecialization.Source(method) is not null &&
-                    (stack.Count != 0 || (returned.MetadataType != MetadataType.Void && actual != Type(returned))))
+                if (MethodSpecialization.Source(method) is not null && (stack.Count != 0 ||
+                    (returned.MetadataType != MetadataType.Void && !SpecializedReturnFits(actual, Type(returned)))))
                     throw new InvalidDataException($"Unsupported generic return stack type: {method.FullName}");
             }
             else

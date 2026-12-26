@@ -47,4 +47,37 @@ public static class ArrayResults
     public static Unsigned8[] EmptyEnums() => Array.Empty<Unsigned8>();
 
     public static Unsigned8[] CopyEnums(ReadOnlySpan<Unsigned8> source) => source.ToArray();
+
+    // The same nullable copy as a plain method, as a member of a closed generic owner and as a closed generic method.
+    public static byte[]? CopyOrNull(ReadOnlySpan<byte> source) => source.Length == 0 ? null : source.ToArray();
+
+    public static byte[]? OwnerCopyOrNull(ReadOnlySpan<byte> source) => NullableCopies<ulong>.Fill(source);
+
+    public static byte[]? MethodCopyOrNull(ReadOnlySpan<byte> source) => NullableCopy<uint>(source);
+
+    private static byte[]? NullableCopy<T>(ReadOnlySpan<byte> source) where T : unmanaged =>
+        source.Length == 0 ? null : source.ToArray();
+}
+
+// A decoder's shape: it fills a stack buffer and returns its copy, or null when the input does not fit.
+public static class NullableCopies<T> where T : unmanaged
+{
+    public static byte[]? Fill(ReadOnlySpan<byte> source)
+    {
+        Span<byte> buffer = stackalloc byte[4];
+        return TryFill(source, buffer) ? buffer.ToArray() : null;
+    }
+
+    private static bool TryFill(ReadOnlySpan<byte> source, Span<byte> buffer)
+    {
+        if (source.Length != buffer.Length)
+        {
+            return false;
+        }
+        for (var index = 0; index < buffer.Length; index++)
+        {
+            buffer[index] = source[index];
+        }
+        return true;
+    }
 }
