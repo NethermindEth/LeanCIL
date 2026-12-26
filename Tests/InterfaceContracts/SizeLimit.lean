@@ -40,8 +40,10 @@ theorem correctness : HoldsGiven Extracted.program Extracted.ImportsHold
     apply WP.step found Extracted.method0_instruction3 (by cil_checked_step [])
     apply WP.returned found Extracted.method0_instruction4 (by cil_checked_step []) (by rfl)
     exact ⟨preserved, 0, rfl, by decide, Or.inl ⟨rfl, rfl⟩⟩
-  · have truth : CIL.truth (.i32 flag) = some true := by simp [CIL.truth]; exact zero
-    apply WP.step found Extracted.method0_instruction2 (by cil_checked_step [truth])
+  · have taken : (flag != 0) = true := by simpa using zero
+    apply WP.step (target := if flag != 0 then 5 else 3) found
+      Extracted.method0_instruction2 (by cil_checked_step [])
+    simp only [taken, ite_true]
     apply WP.step found Extracted.method0_instruction5 (by cil_checked_step [formed])
     apply WP.call found Extracted.method0_instruction6
       (by cil_checked_step [formed, Contracts.maxSize])
