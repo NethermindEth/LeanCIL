@@ -47,7 +47,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed) :
   have firstKept : formObject (objectMemory firstReturned marker 0)
       (.address ⟨entered.nextIdentity, 0⟩) =
         .ok (.object (.address ⟨entered.nextIdentity, 0⟩)) := by
-    rw [formObject_of_allocation ((allocateObject_effect second).below.allocations
+    rw [formObject_of_allocation ((allocateObject_effect second).memoryBelow.allocations
       entered.nextIdentity
         (by simp [firstReturned, Memory.enterActivation, objectMemory] <;> omega))]
     exact firstCreated

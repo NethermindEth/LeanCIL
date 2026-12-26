@@ -197,7 +197,8 @@ internal static class VerificationSelection
         inputs["docs"].UnionWith(WalkthroughInputs(root));
         inputs["evidence"].UnionWith(new[] { "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests",
             "Throws", "SpanTables", "StaticValues", "StaticArrays", "StaticScalarValues", "TranslationAudit",
-            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement" }
+            "MetadataDifferential", "Guards", "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement",
+            "ClassStructFields" }
             .Select(name => $"Tests/{name}.cs"));
         inputs["evidence"].Add("Examples/Proofs/Percent.lean");
         inputs["evidence"].UnionWith(new[] { "ExtractionLayout", "ExtractionParameters", "FeatureEvidence", "ScalarEvidence", "TypeTestEvidence",

@@ -53,8 +53,9 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
     apply PreservesImmutable.world (m := m) (result := result) ?_ descriptors world effect.registry
     intro identity allocation present _
     have old := (hm.allocations identity allocation present).1
-    exact ⟨(effect.below.allocations identity old).trans present, effect.below.cells identity old,
-      fun offset => effect.below.permissions identity old offset false⟩
+    exact ⟨(effect.memoryBelow.allocations identity old).trans present,
+      effect.memoryBelow.cells identity old,
+      fun offset => effect.memoryBelow.permissions identity old offset false⟩
   | stackAllocation effect =>
     cases effect with
     | empty => exact world

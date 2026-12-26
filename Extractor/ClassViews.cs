@@ -9,9 +9,9 @@ namespace Nethermind.LeanCIL;
 // instead of an owner and offset. Each name is checked in Lean against an emitted field access.
 internal static partial class ClassViews
 {
-    /// <summary>What a class instance field holds: a word, an object reference, or the origin of a whole array of
-    /// a value element.</summary>
-    internal enum FieldKind { Word, Reference, Array }
+    /// <summary>What a class instance field holds: a word, an object reference, the origin of a whole array of
+    /// a value element, or the start of its own struct allocation.</summary>
+    internal enum FieldKind { Word, Reference, Array, Aggregate }
 
     /// <summary>A class instance field access: a load or store at model offset `Offset` of an instance of
     /// `Owner`, of a word of `Width` bytes, an object reference, or an array of `Element`.</summary>
@@ -44,6 +44,8 @@ internal static partial class ClassViews
         var resolved = field.Resolve() ?? throw new InvalidDataException("Unresolved field");
         var operation = ObjectTypes.FieldOperation(field, resolved, instruction.OpCode.Code == Code.Stfld,
             address: false, layouts);
+        // Struct-typed fields have no named descriptor yet.
+        if (operation.Kind == FieldKind.Aggregate) return null;
         return new(resolved, field.DeclaringType, method, pc, operation, operand);
     }
 
