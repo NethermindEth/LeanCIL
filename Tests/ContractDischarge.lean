@@ -5383,13 +5383,13 @@ set_option maxHeartbeats 20000 in
 theorem simd_cil_eval_arbitrary_immediates_and_ops
     (a b c : BitVec 256) (x y : BitVec 128) (u : CIL.W32) :
     CIL.evalIntrinsic (.avx512 .ternaryLogic) [.v256 a, .v256 b, .v256 c, .i32 165] =
-      some (.v256 (CIL.Vector.ternaryLogic a b c 165)) ∧
+      some (.v256 (CIL.Vector.ternaryLogic a b c 165#8)) ∧
     CIL.evalIntrinsic (.avx .blend32) [.v256 a, .v256 b, .i32 5] =
-      some (.v256 (CIL.Vector.blend32 a b 5)) ∧
+      some (.v256 (CIL.Vector.blend32 a b 5#8)) ∧
     CIL.evalIntrinsic (.avx512 .alignRight64) [.v256 a, .v256 b, .i32 1] =
       some (.v256 (CIL.Vector.alignRight64 a b 1)) ∧
     CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 a, .i32 0x4E] =
-      some (.v256 (CIL.Vector.permute4x64 a 0x4E)) ∧
+      some (.v256 (CIL.Vector.permute4x64 a 0x4E#8)) ∧
     CIL.evalIntrinsic (.avx512 .geu64) [.v256 a, .v256 b] =
       some (.v256 (CIL.Vector.zip256 (fun l r => CIL.Vector.mask64 (!BitVec.ult l r)) a b)) ∧
     CIL.evalIntrinsic (.avx2 .shl64) [.v256 a, .i32 7] =

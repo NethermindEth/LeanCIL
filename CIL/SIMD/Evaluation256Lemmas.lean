@@ -65,17 +65,17 @@ namespace CIL.Vector
     evalIntrinsic (.vector (.ones 256)) [] = some (.v256 (~~~0)) := rfl
 @[simp] theorem intrinsic_permute256 (a : V256) (n : Nat) (hn : n < 256) :
     evalIntrinsic (.avx2 .permute4x64) [.v256 a, .i32 (BitVec.ofNat 32 n)] =
-      some (.v256 (permute4x64 a (OfNat.ofNat n))) := by
+      some (.v256 (permute4x64 a (BitVec.ofNat 8 n))) := by
   unfold evalIntrinsic
   simp only [immediate_ofNat hn, Bind.bind, Option.bind]
 @[simp] theorem intrinsic_blend256 (a b : V256) (n : Nat) (hn : n < 256) :
     evalIntrinsic (.avx2 .blend32) [.v256 a, .v256 b, .i32 (BitVec.ofNat 32 n)] =
-      some (.v256 (blend32 a b (OfNat.ofNat n))) := by
+      some (.v256 (blend32 a b (BitVec.ofNat 8 n))) := by
   unfold evalIntrinsic
   simp only [immediate_ofNat hn, Bind.bind, Option.bind]
 @[simp] theorem intrinsic_avx_blend256 (a b : V256) (n : Nat) (hn : n < 256) :
     evalIntrinsic (.avx .blend32) [.v256 a, .v256 b, .i32 (BitVec.ofNat 32 n)] =
-      some (.v256 (blend32 a b (OfNat.ofNat n))) := by
+      some (.v256 (blend32 a b (BitVec.ofNat 8 n))) := by
   unfold evalIntrinsic
   simp only [immediate_ofNat hn, Bind.bind, Option.bind]
 @[simp] theorem intrinsic_align256 (a b : V256) (n : Nat) (hn : n < 256) :
@@ -85,7 +85,7 @@ namespace CIL.Vector
   simp only [immediate_ofNat hn, toNat_ofNat8_lt hn, Bind.bind, Option.bind]
 @[simp] theorem intrinsic_ternary256 (a b c : V256) (n : Nat) (hn : n < 256) :
     evalIntrinsic (.avx512 .ternaryLogic) [.v256 a, .v256 b, .v256 c, .i32 (BitVec.ofNat 32 n)] =
-      some (.v256 (ternaryLogic a b c (OfNat.ofNat n))) := by
+      some (.v256 (ternaryLogic a b c (BitVec.ofNat 8 n))) := by
   unfold evalIntrinsic
   simp only [immediate_ofNat hn, Bind.bind, Option.bind]
 @[simp] theorem intrinsic_ashr256 (a : V256) (n : Nat) (hn : n < 64) :
