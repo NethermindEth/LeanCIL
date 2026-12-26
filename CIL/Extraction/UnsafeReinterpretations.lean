@@ -10,21 +10,22 @@ A value cast moves a snapshot of equal width, or a byte into a Boolean.
 
 namespace CIL.Extraction
 
-/-- The two method arguments of a static generic member on the exact Unsafe owner. -/
+/-- The two method arguments of a static generic member on the exact Unsafe owner. `Int128`,
+    which has no layout row, is neither. -/
 private def unsafeTypePair (method : MethodRef) : Option (TypeExpr × TypeExpr) :=
   if method.owner != unsafeOwner || method.hasThis || method.genericArity != 2 then none
   else match method.methodArguments with
-    | [source, target] => some (source, target)
+    | [source, target] =>
+      if isInt128 source || isInt128 target then none else some (source, target)
     | _ => none
 
 /-- The reference cast between two closed types of field or vector storage. A span, array,
     class, byref, pointer or type variable has none, and its reference is not the address of
-    bytes the target can name, so such a site decodes to the hole of its opcode. Nor has a struct
-    with a span field, whose span references are not in its bytes. -/
+    bytes the target can name, so such a site decodes to the hole of its opcode. -/
 private def asOperation (reader : CallLayouts) (method : MethodRef) : Option MemoryOp := do
   let (source, target) ← unsafeTypePair method
   _root_.guard ([source, target].all (fun type =>
-      (reader.storage type).any StorageType.isFieldOrVector && !reader.spanFields type) &&
+      (reader.storage type).any StorageType.isFieldOrVector) &&
     method.parameters == [.byref source] && method.returnType == .byref target)
   return .asRef
 
@@ -66,9 +67,7 @@ theorem unsafeReinterpretEntries_yields {property : RuntimeModel → Prop}
 
 #print axioms unsafeReinterpretEntries_yields
 
-/-- A stored reference helper binds the same signature at the open and closed type arguments.
-    A struct with a span field is refused, since a reference formed from a pointer would name
-    bytes without the memory slots its span references live in. -/
+/-- A stored reference helper binds the same signature at the open and closed type arguments. -/
 private def referenceOverload (name result parameters : String)
     (signature : TypeExpr → OpenSignature) (admitted : StorageType → Bool)
     (operation : MemoryOp) : ModelOverload :=
@@ -76,8 +75,7 @@ private def referenceOverload (name result parameters : String)
     accepts := fun method => (unsafeArgument method).any fun element =>
       method.signature 0x10 == signature element
     resolve := fun reader method => unsafeGuarded
-      (method.methodArguments.any fun type =>
-        (reader.storage type).any admitted && !reader.spanFields type)
+      (method.methodArguments.any fun type => (reader.storage type).any admitted)
       (.memory operation) }
 
 /-- Both AsRef overloads form the reference supplied by the caller. -/

@@ -8,7 +8,7 @@ namespace ExampleProof
 theorem correctness_framed (memory : CIL.Safety.Memory) (x y : W32)
     (fits : x.toNat + y.toNat < 2^32) :
     invoke Extracted.program 4 0 [.scalar (.i32 x), .scalar (.i32 y)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 (x.toNat + y.toNat)))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 (x.toNat + y.toNat)))]) := by
   cil_checked_steps [checkedValues_add_unsigned_i32 fits]
   rfl
 

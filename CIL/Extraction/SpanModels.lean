@@ -49,6 +49,11 @@ def MethodRef.memoryExtension (method : MethodRef) (name : MetadataName)
   !method.hasThis && method.genericArity == 1 && method.owner == memoryExtensions &&
     method.name == name && method.signature 0x10 == signature
 
+/-- The integer element types whose equality is the equality of their bytes. -/
+def bitwiseEquatable : PrimitiveType → Bool
+  | .char | .sbyte | .byte | .int16 | .uint16 | .int32 | .uint32 | .int64 | .uint64 => true
+  | _ => false
+
 /-- The runtime signature spelling of a checked span constructor. -/
 def spanOwnerName? (head : TypeExpr) : Option String :=
   if head == spanHead true then some (spanName true)
@@ -129,7 +134,7 @@ private def SpanMember.operation (member : SpanMember) (writable : Bool)
   match member with
   | .item => return .spanItem width
   | .length => return .spanLength
-  | .slice counted => return .spanSlice counted
+  | .slice counted => return .spanSlice width writable counted
   | .isEmpty => return .observeView .spanEmpty
   | .pinnable => return .observeView .spanPinnable
   | .readOnly => return .spanReadOnly

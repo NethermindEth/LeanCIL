@@ -60,7 +60,7 @@ theorem invoke_broadcastBinary {declared : DeclaredSignature} {environment : Lay
         .v256 (Vector.pack256 right right right right)] = .ok (.v256 bits)) :
     invoke [broadcastBinaryMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 (Vector.lane64 bits lane.toNat))]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 (Vector.lane64 bits lane.toNat))]) := by
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     leftStorage, rightStorage, available, evaluated, checked_broadcast256,
     checked_extract256 bits lane bound]
@@ -94,7 +94,7 @@ theorem invoke_broadcastBinary_word {declared : DeclaredSignature}
         .ok (.v256 (Vector.pack256 word word word word))) :
     invoke [broadcastBinaryMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 left), .scalar (.i64 right)] memory =
-      .ok (memory, [.scalar (.i64 word)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
   simpa only [lane_broadcast256 word lane.toNat bound] using
     invoke_broadcastBinary profile operation lane left right _ memory returnStorage leftStorage
       rightStorage resolved available bound evaluated
@@ -186,7 +186,7 @@ theorem invoke_broadcastShift {declared : DeclaredSignature} {environment : Layo
         .ok (.v256 (Vector.pack256 word word word word))) :
     invoke [broadcastShiftMethod profile reference lane declared environment] 256 0
       [.scalar (.i64 value), .scalar (.i64 count)] memory =
-      .ok (memory, [.scalar (.i64 word)]) := by
+      .ok (memory.enterActivation, [.scalar (.i64 word)]) := by
   cil_checked_steps [returnStorage, Method.returnNarrow, Method.argumentAccess, List.findIdx?_nil,
     valueStorage, countStorage, available, evaluated, checked_broadcast256, checked_scalarUnsafe,
     checked_extract256, lane_broadcast256, bound, Opaque128Value.value]
@@ -222,7 +222,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_create256_broadcast
   CIL.Vector.intrinsic_createScalar64_128 CIL.Vector.intrinsic_createScalar64_256
   CIL.Vector.intrinsic_bextr32
-  CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128
+  CIL.Vector.intrinsic_sub128 CIL.Vector.intrinsic_add128 CIL.Vector.intrinsic_mul128
   CIL.Vector.intrinsic_lt128 CIL.Vector.intrinsic_slt128 CIL.Vector.intrinsic_eq128
   CIL.Vector.intrinsic_and128 CIL.Vector.intrinsic_or128
   CIL.Vector.intrinsic_xor128 CIL.Vector.intrinsic_not128
@@ -232,7 +232,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_adv_extract CIL.Vector.intrinsic_sse_shift
   CIL.Vector.intrinsic_sse_align CIL.Vector.intrinsic_reinterpret128
   CIL.Vector.intrinsic_extract128
-  CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256
+  CIL.Vector.intrinsic_add256 CIL.Vector.intrinsic_sub256 CIL.Vector.intrinsic_mul256
   CIL.Vector.intrinsic_lt256 CIL.Vector.intrinsic_slt256 CIL.Vector.intrinsic_eq256
   CIL.Vector.intrinsic_and256 CIL.Vector.intrinsic_or256
   CIL.Vector.intrinsic_xor256 CIL.Vector.intrinsic_not256

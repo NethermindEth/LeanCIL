@@ -20,11 +20,6 @@ private def operand : ModelOperand :=
   memoryExtensionsOperand "SequenceEqual" signature s!"{spanMemoryScope}::System.Boolean \
     System.MemoryExtensions::SequenceEqual(System.ReadOnlySpan`1<!!0>,System.ReadOnlySpan`1<!!0>)"
 
-/-- The integer element types whose equality is the equality of their bytes. -/
-private def bitwiseEquatable : PrimitiveType → Bool
-  | .char | .sbyte | .byte | .int16 | .uint16 | .int32 | .uint32 | .int64 | .uint64 => true
-  | _ => false
-
 /-- The comparison reads `width` bytes per element of each view. -/
 private def operation (method : MethodRef) : Option MemoryOp := do
   let [.primitive element] := method.methodArguments | none

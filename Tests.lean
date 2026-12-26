@@ -105,7 +105,6 @@ import Tests.ProfileContract
 import Tests.ProfileEmbedding
 import Tests.PublicProofSurface
 import Tests.ReadOnlyArrayReferences
-import Tests.ReadOnlySpanField
 import Tests.ReferenceArrays
 import Tests.ReferenceTests
 import Tests.RegionRun
@@ -131,6 +130,8 @@ import Tests.SpanModels
 import Tests.SpanViews
 import Tests.StackAllocation
 import Tests.StackAllocationEvidence
+import Tests.StackProbe
+import Tests.StringConstruction
 import Tests.StaticFieldSites
 import Tests.StaticValueEvidence
 import Tests.StepFlow

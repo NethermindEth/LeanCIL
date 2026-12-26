@@ -119,4 +119,7 @@ public sealed class Gauge
 
     /// <summary>The level unless it equals a small constant, then the limit: an equality test.</summary>
     public int IsFive() => Level == 5 ? Limit : Level;
+
+    /// <summary>A doubled word saturated at the limit, through two helpers called in turn.</summary>
+    public static int DoubledSmaller(int value, int limit) => Saturate(Doubled(value), limit);
 }

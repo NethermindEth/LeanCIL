@@ -4,7 +4,9 @@ import CIL.Safety.ArrayAllocation
 import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
+import CIL.Safety.Strings
 import CIL.Safety.ArrayPool
+import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -125,6 +127,12 @@ def checkedValue (m : Memory) : Value → ExecutionResult Value
   -- A home names a slot of one frame, so no value that crosses a frame boundary is one.
   | .spanHome _ => .error .invalidState
 
+/-- Issuing an activation leaves the storage and type checks on a stack value unchanged. -/
+@[simp] theorem checkedValue_enterActivation (memory : Memory) (value : Value) :
+    checkedValue memory.enterActivation value = checkedValue memory value := by
+  cases value <;> rfl
+#print axioms checkedValue_enterActivation
+
 /-- What a call passes for `value`: for a span home, the view its slot of `frame` holds when the
     call runs; every other value unchanged. A home whose slot holds no view faults. -/
 def spanView (frame : Frame) (memory : Memory) : Value → ExecutionResult Value
@@ -154,14 +162,14 @@ def callArgument (frame : Frame) (memory : Memory) (value : Value) : ExecutionRe
 def viewOperandCount (operation : CIL.MemoryOp) : Nat :=
   match operation with
   | .observeView _ | .spanReinterpret .. | .spanCopy .. | .spanEqual _ | .spanFill .. | .arrayFill ..
-  | .spanIndexOfAnyExcept
+  | .spanIndexOfAnyExcept _ | .spanReverse
   | .spanCreate | .spanReference | .createSpan _ | .spanItem _ | .spanLength | .spanEmpty ..
-  | .spanFromReference .. | .spanSingleReference .. | .spanSlice _ | .spanReadOnly
+  | .spanFromReference .. | .spanSingleReference .. | .spanSlice .. | .spanReadOnly
   | .arraySpan .. => operation.argumentCount
   | .binaryRead .. | .binaryWrite .. | .marshalRead .. | .marshalWrite .. | .pointerTransfer ..
   | .vectorUnsafe .. | .bigMul64 _ | .divRemOut _
   | .asRef | .add .. | .byteOffset | .bitcastByteBool | .bitcastValue .. | .nullRef | .isNullRef
-  | .throwIfNull | .zeroGuard .. | .comparisonGuard ..
+  | .throwIfNull | .zeroGuard .. | .comparisonGuard .. | .primitiveCompare .. | .nullable ..
   | .copyBlock _ | .initBlock _
   | .load128 | .load256 | .load512 | .store128 | .store256 | .store512 => 0
 
@@ -455,6 +463,7 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .intrinsic operation argc => intrinsicCall body.profile operation argc pc frame stack memory
   | .memory operation => do
     let operands ← viewOperands frame memory (viewOperandCount operation) stack
+    let operands ← spanFieldOperands memory (spanFieldOperandCount operation) operands
     let (memory, values) ← memoryInstruction operation operands memory
     return .next (pc + 1) values frame memory
   | .feature feature => featureCall body.profile feature pc frame stack memory
@@ -477,6 +486,24 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .spanInPlace constructor => spanInPlaceCall constructor pc frame stack memory
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
+    return .next (pc + 1) values frame memory
+  -- A fresh array stays above the caller's stack.
+  -- The span `ToArray` copies may be a home or a span field's address, read as its view.
+  | .emptyArray element => do
+    let (array, memory) ← emptyArray memory element
+    return .next (pc + 1) (.array array :: stack) frame memory
+  | .spanToArray element => do
+    let operands ← viewOperands frame memory 1 stack
+    let operands ← spanFieldOperands memory 1 operands
+    let (memory, values) ← spanToArrayInstruction element operands memory
+    return .next (pc + 1) values frame memory
+  | .stackProbe => match memory.pools.stackProbes with
+    | sufficient :: remaining =>
+      .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
+        (probedMemory memory remaining))
+    | [] => .error (.unsupported "Stack probe answer is not supplied")
+  | .stringFill => do
+    let (memory, values) ← stringFillInstruction stack memory
     return .next (pc + 1) values frame memory
 
 /-- A call whose pc states no link runs `model`, the runtime model its method stands for, after
@@ -556,17 +583,16 @@ theorem modelStep_profile_congr {moved body : CIL.Method} (profile : moved.profi
 
 #print axioms modelStep_profile_congr
 
-/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, a struct field
-    at its checked offset and width through a reference or out of a struct value, or a span field
-    through a reference. A field outside the checked layouts and class slots faults with its
-    reason. -/
+/-- `ldfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
+    field at its checked offset and width through a reference or out of a struct value. A field
+    outside the checked layouts and class slots faults with its reason. -/
 def fieldLoad (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .classSlot offset slot => classFieldLoad field.owner offset slot stack memory
   | .value offset width signed => loadValueField offset width signed stack memory
   | .aggregate offset size => loadAggregateField offset size stack memory
-  | .span offset width writable => loadSpanField offset width writable stack memory
+  | .span offset width writable => loadSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `stfld` of `field` as `body` resolves it: a class slot through the receiver, or a struct
@@ -577,18 +603,19 @@ def fieldStore (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : Li
   | .classSlot offset slot => classFieldStore field.owner offset slot stack memory
   | .value offset width _ => storeValueField offset width stack memory
   | .aggregate offset size => storeAggregateField offset size stack memory
-  | .span offset width writable => storeSpanField offset width writable stack memory
+  | .span offset width writable => storeSpanFieldValue offset width writable stack memory
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `ldflda` of `field` as `body` resolves it: the address of a struct field at its checked
-    offset, read-only through a read-only reference. A class field's address is never formed; the
+    offset, read-only through a read-only reference, and for a span field only where the home
+    records the field's declared span type. A class field's address is never formed; the
     extractor refuses one at admission, so only a hand-written body steps one. -/
 def fieldReference (body : CIL.Method) (field : CIL.Extraction.FieldRef) (stack : List Value)
     (memory : Memory) : ExecutionResult (Memory × List Value) :=
   match body.fieldShape field with
   | .value offset .. | .aggregate offset _ => structFieldAddress offset stack memory
+  | .span offset width writable => spanFieldReference offset width writable stack memory
   | .classSlot .. => .error (.unsupported "Class field address")
-  | .span .. => .error (.unsupported "Span field address")
   | .unsupported reason => .error (.unsupported reason)
 
 /-- `localloc` of the byte count alone on the stack: fresh storage owned by `frame`, zeroed when
@@ -840,9 +867,10 @@ def step (body : CIL.Method) (op : CIL.Instruction) (pc : Nat) (args : List Valu
     let (array, memory) ← allocateElements (body.elementShape element) length m
     return .next (pc + 1) (array :: rest) frame memory
   -- Object transfers use the checked shape of the instruction's closed type operand. A span load
-  -- reads a home as the view its slot holds when the load runs.
+  -- reads a home or a span field's address as the view it holds when the load runs.
   | .ldobj type, _ =>
     let operands ← viewOperands frame m (if Extraction.spanLocal type then 1 else 0) stack
+    let operands ← spanFieldOperands m (if Extraction.spanLocal type then 1 else 0) operands
     let (memory, values) ← transferObject (body.valueShape type) false operands m
     return .next (pc + 1) values frame memory
   | .stobj type, _ =>

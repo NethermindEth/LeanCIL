@@ -6,9 +6,8 @@ import CIL.IntegerArithmetic
 # Scalar intrinsics
 
 Portable integer helpers such as `Math.Min`, `BitOperations.PopCount`,
-`BinaryPrimitives.ReverseEndianness` and the truncating `CreateTruncating` conversions between
-primitive integers. Their results do not depend on the hardware, so every
-profile may evaluate them.
+`BinaryPrimitives.ReverseEndianness`, integer `CreateTruncating` conversions and `Int128`
+operators have hardware-independent results, so every profile may evaluate them.
 -/
 
 namespace CIL
@@ -54,6 +53,20 @@ def ScalarResultWidth.value : ScalarResultWidth → Nat → Value
   | .word32, number => .i32 (BitVec.ofNat 32 number)
   | .word64, number => .i64 (BitVec.ofNat 64 number)
 
+/-- An operation on `System.Int128`, whose two's-complement bits a `v128` holds. -/
+inductive WideInteger where
+  /-- `Math.BigMul(long, long)`: the exact signed product. -/
+  | bigMul
+  /-- `+` and `-`, wrapping modulo `2^128`. -/
+  | add | subtract
+  /-- `>>`: an arithmetic shift by the count modulo 128. -/
+  | shiftRight
+  /-- The explicit conversion to `long`: the low 64 bits. -/
+  | truncate
+  /-- The implicit conversion from `long`: sign extension. -/
+  | widen
+  deriving DecidableEq, Repr
+
 /-- Portable runtime helpers, independent of hardware feature availability. -/
 inductive ScalarIntrinsic where
   | math (operation : IntegerMath) (width : Nat) (signed : Bool)
@@ -70,6 +83,10 @@ inductive ScalarIntrinsic where
   | divRem (width : Nat) (signed : Bool)
   /-- `Math.BigMul(int, int)` or `Math.BigMul(uint, uint)`: the exact 64-bit product. -/
   | bigMul32 (signed : Bool)
+  | int128 (operation : WideInteger)
+  /-- The item-wise constructor of a `ValueTuple` of `arity` integers of `width` bits, whose
+      instance is `size` bytes. -/
+  | valueTuple (width arity size : Nat)
   deriving DecidableEq, Repr
 
 /-- `Math.DivRem(T, T)` as its `ValueTuple<T, T>`: Item1 at offset 0 and Item2 at offset
@@ -88,6 +105,18 @@ where
     let (quotient, remainder) ← result
     return .aggregate (Safety.numberBytes quotient.toNat (w / 8) ++
       Safety.numberBytes remainder.toNat (w / 8))
+
+/-- A value tuple of `arity` integers of `width` bits in `size` bytes: each item truncated to
+    `width` at consecutive multiples of `width / 8` bytes, where CoreCLR's auto layout places
+    items of one width, then zero padding, as a constructed struct's storage starts zeroed. -/
+def evalValueTuple (width arity size : Nat) (items : List Value) : Option Value := do
+  if items.length != arity || size < arity * (width / 8) then none
+  let bytes ← items.mapM fun
+    | .i32 bits => if width == 8 || width == 16 || width == 32 then
+        some (Safety.numberBytes bits.toNat (width / 8)) else none
+    | .i64 bits => if width == 64 then some (Safety.numberBytes bits.toNat 8) else none
+    | _ => none
+  return .aggregate (bytes.flatten ++ List.replicate (size - arity * (width / 8)) 0)
 
 /-- The number of set bits. -/
 def population (x : BitVec w) : Nat := x.cpopNatRec w 0
@@ -138,14 +167,24 @@ def wrapInteger (width : Nat) (signed : Bool) (number : Int) : Option Value :=
   else none
 
 /-- A scalar intrinsic on its stack arguments, first argument first. An unsupported width
-    or ill-typed argument is stuck; counts use their declared result representation. -/
+    or ill-typed argument is stuck; counts use their declared result representation. An
+    `Int128` is the `v128` of its 16 little-endian bytes, as the runtime stores it. -/
 def evalScalarIntrinsic : ScalarIntrinsic → List Value → Option Value
   | .math operation width signed, args =>
     (evalIntegerMath operation width signed args).toOption
   | .divRem width signed, args => (evalDivRem width signed args).toOption
+  | .valueTuple width arity size, args => evalValueTuple width arity size args
   | .bigMul32 signed, [.i32 left, .i32 right] =>
     some (.i64 (BitVec.ofInt 64 (if signed then left.toInt * right.toInt
       else (left.toNat * right.toNat : Nat))))
+  | .int128 .bigMul, [.i64 left, .i64 right] =>
+    some (.v128 (BitVec.ofInt 128 (left.toInt * right.toInt)))
+  | .int128 .add, [.v128 left, .v128 right] => some (.v128 (left + right))
+  | .int128 .subtract, [.v128 left, .v128 right] => some (.v128 (left - right))
+  | .int128 .shiftRight, [.v128 value, .i32 count] =>
+    some (.v128 (value.sshiftRight (count.toNat % 128)))
+  | .int128 .truncate, [.v128 value] => some (.i64 (value.setWidth 64))
+  | .int128 .widen, [.i64 value] => some (.v128 (value.signExtend 128))
   | .isPow2 32 signed, [.i32 x] => some (.i32 (if isPowerOfTwo x signed then 1 else 0))
   | .isPow2 64 signed, [.i64 x] => some (.i32 (if isPowerOfTwo x signed then 1 else 0))
   | .log2 32 result, [.i32 x] => some (result.value x.toNat.log2)

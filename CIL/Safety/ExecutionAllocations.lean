@@ -21,11 +21,6 @@ theorem step_extends_allocations (body : CIL.Method) (operation : CIL.Instructio
     AllocationExtension m action.memory := by
   exact (step_effect _ _ _ _ _ _ _ _ h).allocations
 
-/-- Frame teardown changes lifetime flags, but never recycles an identity. -/
-theorem leaveFrame_nextIdentity (frame : Frame) (m : Memory) :
-    (leaveFrame frame m).nextIdentity = m.nextIdentity :=
-  (expireAll_retained_fields frame.owned m).2.2.2
-
 #print axioms step_extends_allocations
 
 /-- Every allocation the frame owns has an identity at or above `watermark`, so none of them
@@ -61,7 +56,7 @@ theorem step_ownedAbove (body : CIL.Method) (operation : CIL.Instruction) (pc : 
         rcases List.mem_cons.mp member with rfl | member
         · exact (allocateHome_fresh _ _ _ _ _ allocated).2.1 ▸ bound
         · exact old id member
-    | arrayAllocation | objectAllocation | pool | memory | store | resume => exact old
+    | arrayAllocation | arrayCopy | objectAllocation | pool | memory | store | resume => exact old
     | valueHome allocated _ | localHome allocated _ =>
       intro id member
       rcases List.mem_cons.mp member with rfl | member

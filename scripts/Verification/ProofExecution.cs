@@ -579,7 +579,10 @@ partial class Program
         DeploymentDependency[]? contractDependencies = null, string? compositionTheorem = null, string? compositionAudit = null,
         JsonElement[]? initializationAssumptions = null, string[]? opaqueStaticValues = null,
         StatementDefinition[]? specification = null, string[]? libraryModules = null,
-        StatementIdentity? statementIdentity = null, VerifiedRefutation? refutation = null);
+        StatementIdentity? statementIdentity = null, VerifiedRefutation? refutation = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        AssumedContract[]? assumedContracts = null);
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)
@@ -903,7 +906,8 @@ partial class Program
             {
                 stage?.Invoke("deep checks");
                 deep = BuildDeepSession(fresh, leanPath, Path.Combine(fresh, "Extracted.olean"),
-                    extraction, matchedPins!, () => stage?.Invoke("deep-check sources"), extractedKey, checkedClosures);
+                    extraction, matchedPins!, () => stage?.Invoke("deep-check sources"), extractedKey, checkedClosures,
+                    deepRun?.Attempt);
                 if (deep.Restored)
                 {
                     deepCacheHits++;
@@ -1193,7 +1197,8 @@ partial class Program
                 contractDependencies: fullResult?.Dependencies ?? DeploymentDependencies(extraction.Root),
                 compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,
                 initializationAssumptions: InitializationAssumptions(extraction.Root), libraryModules: libraryModules,
-                statementIdentity: statement is null ? null : Identity(proved), refutation: refutation);
+                statementIdentity: statement is null ? null : Identity(proved), refutation: refutation,
+                assumedContracts: AssumedContractsOrNull(extraction.Root));
             RequireContractInterfaceArtifacts(fresh, importModules, acceptedInterfaceArtifacts);
             var deepPublication = deep is null ? null : StageDeepResult(deep, fresh);
             if (!proofRestored) PublishProof();

@@ -48,11 +48,15 @@ object[] Values(Type type) => type == typeof(bool) ? [false, true] :
     type.IsEnum ? new object[] { Enum.ToObject(type, 0), Enum.ToObject(type, -1), Enum.ToObject(type, 127), Enum.ToObject(type, -128) } :
     throw new InvalidOperationException("Unexpected parameter type");
 
-// Universal identity contracts cover direct, repeated and nested generic calls.
-foreach (var method in new[] { "Identity64", "Repeated", "Nested" })
-    examples.Add(new($"GenericMethods::{method}(ulong)",
-        At("Examples/Proofs/GenericIdentity.lean"), Path.Combine(root, method)),
-        () => Console.WriteLine($"PASS {method}: universal identity and caller memory preservation"));
+// Universal identity contracts cover direct, repeated and nested generic calls, each with its frame entries.
+foreach (var (method, proof) in new[]
+{
+    ("Identity64", "Examples/Proofs/GenericIdentity.lean"),
+    ("Repeated", "Examples/Proofs/GenericIdentityTwoCalls.lean"),
+    ("Nested", "Examples/Proofs/GenericIdentityTwoCalls.lean")
+})
+    examples.Add(new($"GenericMethods::{method}(ulong)", At(proof), Path.Combine(root, method)),
+        () => Console.WriteLine($"PASS {method}: universal identity and exact frame entries"));
 // The allocating instance retains its distinct fixed-memory theorem within the batch.
 examples.Add(new("GenericMethods::Instance(ulong)",
     At("Examples/Proofs/GenericInstance.lean"), Path.Combine(root, "Instance")),
@@ -62,7 +66,7 @@ examples.Add(new("GenericMethods::Identity32(int)",
     () => Console.WriteLine("PASS generic Identity32: all scalar inputs in fixed memory"));
 fsharpExamples.Add(new("GenericMethods::Identity64(ulong)",
     At("Examples/Proofs/GenericIdentity.lean"), Path.Combine(root, "FSharpIdentity")),
-    () => Console.WriteLine("PASS F# generic identity and caller memory preservation"));
+    () => Console.WriteLine("PASS F# generic identity and exact frame entries"));
 
 // Independent runtime results cover branches, several instantiations and aggregate storage.
 foreach (var (dll, identity, owner, names) in new[]
@@ -276,3 +280,5 @@ Run(["dotnet", "run", "--file", "Tests/GenericOwners.cs"], streamOutput: true,
     progress: "Closed generic declaring types");
 Run(["dotnet", "run", "--file", "Tests/GenericLayouts.cs"], streamOutput: true,
     progress: "Closed generic struct layouts");
+Run(["dotnet", "run", "--file", "Tests/GenericClasses.cs"], streamOutput: true,
+    progress: "Instance members of closed generic types");

@@ -75,14 +75,15 @@ theorem leaveFrame_stackLimit (frame : Frame) (m : Memory) :
 /-- An ordinary instruction's memory effect leaves the stack limit unchanged. -/
 theorem InstructionEffect.stackLimit {m result : Memory} (effect : InstructionEffect m result) :
     result.stackLimit = m.stackLimit := by
-  induction effect with
+  cases effect with
   | unchanged => rfl
   | write h => exact write_stackLimit h
   | snapshot h => exact writeSnapshot_stackLimit h
   | slot h => exact storeSlot_stackLimit h
   | arraySlot h => exact storeArraySlot_stackLimit h
-  | spanSlot _ => first | rfl | simp [setSlot]
-  | trans _ _ firstKept secondKept => exact secondKept.trans firstKept
+  | spanField h =>
+    obtain ⟨-, rfl⟩ := storeSpanField_ok h
+    rfl
 
 /-- A static-memory instruction's effect leaves the stack limit unchanged. -/
 theorem StaticInstructionEffect.stackLimit {body : CIL.Method} {m result : Memory}
@@ -104,15 +105,17 @@ theorem ObjectAllocationEffect.stackLimit {memory result : Memory} {type : Runti
     {object : Reference} (effect : ObjectAllocationEffect memory type object result) :
     result.stackLimit = memory.stackLimit := by
   cases effect with
-  | fresh _ allocation =>
+  | fresh _ allocation initialized =>
     have kept := allocate_stackLimit allocation
-    exact kept
+    rcases initialized with rfl | ⟨bytes, written⟩
+    · exact kept
+    · exact (write_stackLimit written).trans kept
 
-/-- An array pool rent or release leaves the stack limit unchanged. -/
+/-- Array pool operations and stack probes leave the stack limit unchanged. -/
 theorem PoolEffect.stackLimit {before after : Memory} (effect : PoolEffect before after) :
     after.stackLimit = before.stackLimit := by
   cases effect with
-  | unchanged | release => rfl
+  | unchanged | release | probe => rfl
   | rent allocation _ _ _ _ => exact allocation.stackLimit
 
 /-- A `localloc` charges the frame's `stackBytes`, so it leaves the stack limit unchanged. -/
@@ -134,6 +137,7 @@ theorem StepEffect.stackLimit {body : CIL.Method} {site : Nat} {operation : CIL.
     result.stackLimit = m.stackLimit := by
   cases effect with
   | arrayAllocation effect => exact effect.stackLimit
+  | arrayCopy effect copied => exact copied.stackLimit.trans effect.stackLimit
   | pool effect => exact effect.stackLimit
   | objectAllocation effect => exact effect.stackLimit
   | stackAllocation effect => exact effect.stackLimit

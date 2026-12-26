@@ -72,7 +72,7 @@ internal static class ModelOperandChecks
                         { site with method.genericArity := site.method.genericArity + 1 },
                         { site with method.parameters := (.pointer .void) :: site.parameterTypes.drop 1 },
                         { site with method.returnType := .pointer .void },
-                        { site with declared.convention := 32 },
+                        { site with declared.convention := if site.declared.convention == 32 then 0 else 32 },
                         { site with declared.parameters := .void :: site.declared.parameters },
                         { site with typeArguments := [.primitive .double] },
                         { site with target := .external "Other overload" }]

@@ -332,7 +332,7 @@ theorem Memory.Equivalent.fieldLoad {m n : Memory} (same : m.Equivalent n) (body
   · exact same.classFieldLoad _ _ _ _
   · exact same.loadValueField _ _ _ _
   · exact same.loadAggregateField _ _ _
-  · exact same.loadSpanField _ _ _ _
+  · exact same.loadSpanFieldValue _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldLoad
 
@@ -346,7 +346,7 @@ theorem Memory.Equivalent.fieldStore {m n : Memory} (same : m.Equivalent n) (bod
   · exact same.classFieldStore _ _ _ _
   · exact same.storeValueField _ _ _
   · exact same.storeAggregateField _ _ _
-  · exact same.storeSpanField _ _ _ _
+  · exact same.storeSpanFieldValue _ _ _ _
   · exact .error _
 #print axioms Memory.Equivalent.fieldStore
 
@@ -375,7 +375,7 @@ theorem Memory.Equivalent.fieldReference {m n : Memory} (same : m.Equivalent n)
   split
   · exact same.structFieldAddress _ _
   · exact same.structFieldAddress _ _
-  · exact .error _
+  · exact same.spanFieldReference _ _ _ _
   · exact .error _
   · exact .error _
 #print axioms Memory.Equivalent.fieldReference
@@ -522,6 +522,95 @@ theorem Memory.Equivalent.arrayPoolInstruction {left right : Memory}
 
 #print axioms Memory.Equivalent.arrayPoolInstruction
 
+/-- Consuming the same stack probe answers keeps memories equivalent. -/
+theorem Memory.Equivalent.probed {left right : Memory} (same : left.Equivalent right)
+    (remaining : List Bool) :
+    (probedMemory left remaining).Equivalent (probedMemory right remaining) :=
+  { same with pools := congrArg (fun pools : PoolState => ({ pools with stackProbes := remaining } :
+      PoolState)) same.pools }
+
+#print axioms Memory.Equivalent.probed
+
+/-- An empty array result has the same view on equivalent memories. -/
+theorem Memory.Equivalent.emptyArray {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) :
+    ResultEquivalent MemoryLastEquivalent (emptyArray m element) (emptyArray n element) :=
+  same.allocateArray element 0
+
+#print axioms Memory.Equivalent.emptyArray
+
+/-- `ToArray` reads the same bytes from equivalent memories and copies them alike. -/
+theorem Memory.Equivalent.spanToArray {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) (view : SpanView) :
+    ResultEquivalent MemoryLastEquivalent (spanToArray m element view)
+      (spanToArray n element view) := by
+  have bytes : view.bytes m = view.bytes n := by
+    unfold SpanView.bytes
+    split <;> simp only [same.read]
+  unfold CIL.Safety.spanToArray
+  rw [same.spanValidate, bytes]
+  apply ResultEquivalent.bind_same
+  intro _
+  split
+  · exact .error _
+  apply ResultEquivalent.bind_same
+  intro copied
+  apply ResultEquivalent.bind (same.allocateArray element view.length)
+  rintro ⟨array, allocated⟩ ⟨_, otherAllocated⟩ ⟨rfl, memories⟩
+  dsimp only
+  split
+  · exact .ok ⟨rfl, memories⟩
+  split
+  · exact .error _
+  · apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
+    intro result otherResult related
+    exact .ok ⟨rfl, related⟩
+
+#print axioms Memory.Equivalent.spanToArray
+
+/-- The stack effect of `ToArray` keeps the same values over equivalent memories. -/
+theorem Memory.Equivalent.spanToArrayInstruction {m n : Memory} (same : m.Equivalent n)
+    (element : CIL.ArrayElement) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanToArrayInstruction element stack m)
+      (spanToArrayInstruction element stack n) := by
+  unfold CIL.Safety.spanToArrayInstruction
+  split
+  · apply ResultEquivalent.bind (same.spanToArray element _)
+    rintro ⟨array, memory⟩ ⟨_, otherMemory⟩ ⟨rfl, memories⟩
+    exact .ok ⟨memories, rfl⟩
+  · exact .error _
+
+#print axioms Memory.Equivalent.spanToArrayInstruction
+
+/-- Equivalent memories create equivalent strings at the same identity. -/
+theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
+    (units : List Nat) :
+    ResultEquivalent MemoryLastEquivalent (allocateString m units) (allocateString n units) := by
+  unfold CIL.Safety.allocateString
+  apply ResultEquivalent.bind (same.allocateObject _ _)
+  rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+  apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
+  intro written otherWritten equivalent
+  exact .ok ⟨rfl, equivalent⟩
+
+#print axioms Memory.Equivalent.allocateString
+
+/-- Equivalent memories give `new string(char, int)` the same values and equivalent memory. -/
+theorem Memory.Equivalent.stringFillInstruction {m n : Memory} (same : m.Equivalent n)
+    (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (stringFillInstruction stack m)
+      (stringFillInstruction stack n) := by
+  unfold CIL.Safety.stringFillInstruction
+  repeat' first
+    | exact .error _
+    | exact same.stringLiteralInstruction _ _
+    | (apply ResultEquivalent.bind (same.allocateString _)
+       rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+       exact .ok ⟨memories, rfl⟩)
+    | split
+
+#print axioms Memory.Equivalent.stringFillInstruction
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -533,14 +622,29 @@ theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
   split
   all_goals try split
   all_goals try simp only [same.checkedValue, same.referenceEqual, same.referenceLess,
-    same.referenceSubtract, same.formValue, same.viewOperands]
+    same.referenceSubtract, same.formValue, same.viewOperands, same.spanFieldOperands]
   all_goals repeat' first
     | (apply ResultEquivalent.bind (same.arrayPoolInstruction _ _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.emptyArray _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨rfl, memories⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.spanToArrayInstruction _ _)
+       rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.stringFillInstruction _)
        rintro ⟨_, _⟩ ⟨_, _⟩ ⟨memories, rfl⟩
        exact .ok (.next memories _ _ _))
     | exact .error _
     | exact .ok (.next same _ _ _)
     | exact same.spanInPlaceCall _ _ _ _
+    | (rw [same.pools]
+       cases n.pools.stackProbes with
+       | nil => exact .error _
+       | cons _ remaining => exact .ok (.next (same.probed remaining) _ _ _))
+    | (rw [← same.pools, ‹m.pools.stackProbes = _›]
+       first | exact .error _ | exact .ok (.next (same.probed _) _ _ _))
     | (apply ResultEquivalent.bind_same; intro)
     | (apply ResultEquivalent.bind (same.memoryInstruction _ _)
        intro left right related
@@ -591,7 +695,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
   dsimp only
   split <;> try simp only [same.checkedValue, same.checkedValues, same.loadLocal, same.localAddress,
     same.loadArgument, same.addressArgument, same.callArguments, same.viewOperands,
-    same.referenceNonNull, same.referenceEqual, same.referenceDifference,
+    same.spanFieldOperands, same.referenceNonNull, same.referenceEqual, same.referenceDifference,
     same.referenceLess, same.referenceSubtract, same.objectNonNull, same.objectEqual,
     same.objectAboveNull, same.virtualTarget, same.objectTest, same.throwFault]
   all_goals repeat' first
@@ -723,7 +827,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        exact .ok (.next equivalent _ _ _))
     | split
   all_goals
-    apply ResultEquivalent.bind (same.allocateHome _ _ _)
+    apply ResultEquivalent.bind (same.allocateHome _ _ _ _)
     intro left right related
     obtain ⟨reference, memory⟩ := left
     obtain ⟨otherReference, otherMemory⟩ := right

@@ -5,7 +5,8 @@ import CIL.Instructions
 # Layout uses
 
 A `LayoutUse` names a struct construction, local or parameter home. `MethodLayoutsValid`
-checks its size against the computed layout for the method's architecture. Instance field
+checks its size against the computed layout for the method's architecture, and that a construction
+is of a struct without span fields. Instance field
 instructions carry a typed field reference and read their offset and width from that layout.
 `LayoutUsesComplete` derives the required uses from the raw method.
 -/
@@ -27,44 +28,36 @@ def signedField (kind : FieldType) : Bool := kind == .signed8 || kind == .signed
 
 /-- The site and raw layout index of a struct construction or frame slot. -/
 inductive LayoutUse where
-  /-- A `newobj` of the struct, whose link states the size it allocates. -/
+  /-- A struct construction requires a span-free temporary. The link states its size for a
+      managed constructor and the runtime model checks the layout for an unlinked one. -/
   | size (pc type : Nat)
   | local (slot type : Nat)
   | parameter (slot type : Nat)
   deriving DecidableEq, Repr
 
-/-- Whether no instruction of `code` loads or stores the local `slot` as a whole value. -/
-def localStaysInPlace (code : List Instruction) (slot : Nat) : Bool :=
-  code.all fun
-    | .ldloc index | .stloc index => index != slot
-    | _ => true
-
-/-- Bind independently computed layout data to actual instructions and frame slots. A struct
-    with a span field keeps its span references in memory slots, not in its bytes, so it is
-    never moved as a whole value: no construction pushes one, no parameter is homed by value
-    and no local of its type is loaded or stored whole. -/
+/-- Bind independently computed layout data to actual instructions and frame slots. -/
 def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
     (method : Method) : LayoutUse → Bool
   | .size pc type => (do
-      let metadata ← raw[type]?
+      let _ ← raw[type]?
       let layout ← layouts[type]?
       let operation ← method.code[pc]?
       -- A construction allocates the size its link states; its operand states none.
-      return !metadata.spanFields && operation.constructs && match method.linkAt pc with
+      return operation.constructs && layout.spans.isEmpty && match method.linkAt pc with
         | some (.aggregate _ width) => width.val == layout.layout.size
+        | none => true
         | _ => false).getD false
   | .local slot type => (do
-      let metadata ← raw[type]?
       let layout ← layouts[type]?
       match ← method.localKinds[slot]? with
-      | .aggregate size => return size.val == layout.layout.size &&
-          (!metadata.spanFields || localStaysInPlace method.code slot)
+      | .aggregate size => return size.val == layout.layout.size && layout.spans.isEmpty
+      | .structWithSpans size spans =>
+        return size.val == layout.layout.size && spans == layout.spans
       | _ => return false).getD false
   | .parameter slot type => (do
-      let metadata ← raw[type]?
       let layout ← layouts[type]?
       match (← method.parameterHomes[slot]?).2 with
-      | .aggregate size => return !metadata.spanFields && size.val == layout.layout.size
+      | .aggregate size => return size.val == layout.layout.size
       | _ => return false).getD false
 
 /-- The layout table is valid for the method's architecture and every listed use agrees

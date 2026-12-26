@@ -235,9 +235,10 @@ foreach (var (name, size) in types)
             theorem correctness : contract.Holds Extracted.program 0 := by
               rintro word _ rfl
               refine ⟨8, _, rfl, ?_, _, rfl, ?_⟩
-              · exact Confined.write
-                  (rfl : write (storage word) ⟨1, 0⟩ (numberBytes word.toNat 8) 1 = .ok _)
-                  (by simp [contract, numberBytes])
+              · apply (Confined.enterActivation _ (storage word)).trans
+                exact Confined.write
+                    (rfl : write (storage word).enterActivation ⟨1, 0⟩ (numberBytes word.toNat 8) 1 = .ok _)
+                    (by simp [contract, numberBytes])
               · exact Except.ok.inj (ExampleProof.correctness word)
             """, """
             /-- Reversing the copy reads an uninitialized word from allocation one. -/

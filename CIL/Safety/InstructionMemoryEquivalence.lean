@@ -1,4 +1,5 @@
 import CIL.Safety.FrameEquivalence
+import CIL.Safety.SpanFieldLemmas
 import CIL.Safety.NativeMethodTableEquivalence
 
 /-!
@@ -96,11 +97,11 @@ theorem Memory.Equivalent.spanEqualInstruction {m n : Memory} (same : m.Equivale
     | split
 #print axioms Memory.Equivalent.spanEqualInstruction
 
-/-- Equivalent memories return the same index from a byte span search. -/
+/-- Equivalent memories return the same index from a span search. -/
 theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same : m.Equivalent n)
-    (stack : List Value) :
-    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction stack m)
-      (spanIndexOfAnyExceptInstruction stack n) := by
+    (width : Nat) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanIndexOfAnyExceptInstruction width stack m)
+      (spanIndexOfAnyExceptInstruction width stack n) := by
   unfold CIL.Safety.spanIndexOfAnyExceptInstruction SpanView.bytes
   simp only [same.spanValidate, same.read]
   repeat first
@@ -109,6 +110,23 @@ theorem Memory.Equivalent.spanIndexOfAnyExceptInstruction {m n : Memory} (same :
     | (apply ResultEquivalent.bind_same; intro)
     | split
 #print axioms Memory.Equivalent.spanIndexOfAnyExceptInstruction
+
+/-- Reversing a byte span preserves equivalent memories. -/
+theorem Memory.Equivalent.spanReverseInstruction {m n : Memory} (same : m.Equivalent n)
+    (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (spanReverseInstruction stack m)
+      (spanReverseInstruction stack n) := by
+  unfold CIL.Safety.spanReverseInstruction
+  simp only [writeIndexed_eq, same.spanValidate, same.read]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
+       intro left right related
+       exact .ok ⟨related, rfl⟩)
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanReverseInstruction
 
 /-- Repeated snapshot writes preserve byte values and masks on equivalent memories. -/
 theorem Memory.Equivalent.spanFillSnapshot {m n : Memory} (same : m.Equivalent n)
@@ -422,6 +440,37 @@ private theorem Memory.Equivalent.comparisonGuardInstruction {m n : Memory}
   repeat first | exact .error _ | exact .ok ⟨same, rfl⟩ | split
 #print axioms Memory.Equivalent.comparisonGuardInstruction
 
+/-- A primitive comparison reads its receiver alike from equivalent memories. -/
+private theorem Memory.Equivalent.primitiveCompareInstruction {m n : Memory}
+    (same : m.Equivalent n) (width : Nat) (signed : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (primitiveCompareInstruction width signed stack m)
+      (primitiveCompareInstruction width signed stack n) := by
+  unfold CIL.Safety.primitiveCompareInstruction CIL.Safety.primitiveCompareValue
+  split <;> try simp only [same.loadValue]
+  all_goals repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.primitiveCompareInstruction
+
+/-- A `Nullable<T>` member reads and writes alike in equivalent memories. -/
+private theorem Memory.Equivalent.nullableInstruction {m n : Memory} (same : m.Equivalent n)
+    (operation : CIL.NullableOperation) (width : Nat) (signed : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (nullableInstruction operation width signed stack m)
+      (nullableInstruction operation width signed stack n) := by
+  unfold CIL.Safety.nullableInstruction CIL.Safety.nullableField CIL.Safety.displaceReference
+  split <;> try simp only [same.add, same.loadValue, same.readSnapshot]
+  all_goals repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind ((same.writeSnapshot _ _ _).mapError _)
+       intro left right related
+       exact .ok ⟨related, rfl⟩)
+    | split
+#print axioms Memory.Equivalent.nullableInstruction
+
 /-- Observations depend only on allocation metadata and preserve equivalent memories. -/
 theorem Memory.Equivalent.viewObservationInstruction {m n : Memory} (same : m.Equivalent n)
     (observation : CIL.ViewObservation) (stack : List Value) :
@@ -596,7 +645,8 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.spanCopyInstruction _ _ _
     · exact same.spanEqualInstruction _ _
     · exact same.spanFillInstruction _ _ _
-    · exact same.spanIndexOfAnyExceptInstruction _
+    · exact same.spanIndexOfAnyExceptInstruction _ _
+    · exact same.spanReverseInstruction _
     · exact same.arrayFillInstruction _ _ _
     · exact same.wideArithmeticInstruction _ _
     · exact same.wideArithmeticInstruction _ _
@@ -605,6 +655,8 @@ theorem Memory.Equivalent.memoryInstruction {m n : Memory} (same : m.Equivalent 
     · exact same.throwIfNullInstruction _
     · exact same.zeroGuardInstruction _ _ _ _
     · exact same.comparisonGuardInstruction _ _ _ _
+    · exact same.primitiveCompareInstruction _ _ _
+    · exact same.nullableInstruction _ _ _ _
     · exact same.otherMemoryInstruction _ _
 
 /-- Equivalent memories return the same value from a checked value field. -/
@@ -675,64 +727,49 @@ theorem Memory.Equivalent.storeAggregateField {m n : Memory} (same : m.Equivalen
     | split
 #print axioms Memory.Equivalent.storeAggregateField
 
-/-- Equivalent memories hold the same span field view. -/
-theorem Memory.Equivalent.loadSpanSlot {m n : Memory} (same : m.Equivalent n) (field : Reference)
-    (width : Nat) (writable : Bool) :
-    CIL.Safety.loadSpanSlot m field width writable =
-      CIL.Safety.loadSpanSlot n field width writable := by
-  simp only [CIL.Safety.loadSpanSlot, same.access, same.add, same.loadValue, same.slots,
-    same.spanValidate]
-#print axioms Memory.Equivalent.loadSpanSlot
-
-/-- A span field store makes the same checks and changes in equivalent memories. -/
-theorem Memory.Equivalent.storeSpanSlot {m n : Memory} (same : m.Equivalent n)
-    (field : Reference) (view : SpanView) :
-    ResultEquivalent Memory.Equivalent (CIL.Safety.storeSpanSlot m field view)
-      (CIL.Safety.storeSpanSlot n field view) := by
-  unfold CIL.Safety.storeSpanSlot
-  simp only [same.access, same.add]
-  apply ResultEquivalent.bind_same
-  intro
-  apply ResultEquivalent.bind_same
-  intro length
-  apply ResultEquivalent.bind ((same.write _ _ _).mapError _)
-  intro left right related
-  rw [related.spanValidate]
-  apply ResultEquivalent.bind_same
-  intro
-  exact .ok (related.setSlot field view.reference)
-#print axioms Memory.Equivalent.storeSpanSlot
-
-/-- Equivalent memories read the same span field. -/
-theorem Memory.Equivalent.loadSpanField {m n : Memory} (same : m.Equivalent n)
+/-- Equivalent memories read the same view from a span field. -/
+theorem Memory.Equivalent.loadSpanFieldValue {m n : Memory} (same : m.Equivalent n)
     (offset width : Nat) (writable : Bool) (stack : List Value) :
-    ResultEquivalent MemoryFirstEquivalent (loadSpanField offset width writable stack m)
-      (loadSpanField offset width writable stack n) := by
-  unfold CIL.Safety.loadSpanField
-  simp only [same.add, same.loadSpanSlot]
+    ResultEquivalent MemoryFirstEquivalent (loadSpanFieldValue offset width writable stack m)
+      (loadSpanFieldValue offset width writable stack n) := by
+  unfold CIL.Safety.loadSpanFieldValue CIL.Safety.spanFieldAddress
+  simp only [same.add, same.loadSpanField]
   repeat first
     | exact .error _
     | exact .ok ⟨same, rfl⟩
     | (apply ResultEquivalent.bind_same; intro)
     | split
-#print axioms Memory.Equivalent.loadSpanField
+#print axioms Memory.Equivalent.loadSpanFieldValue
 
-/-- Equivalent memories stay equivalent when the same span field is written. -/
-theorem Memory.Equivalent.storeSpanField {m n : Memory} (same : m.Equivalent n)
+/-- Equivalent memories form the same span field address, or fault alike. -/
+theorem Memory.Equivalent.spanFieldReference {m n : Memory} (same : m.Equivalent n)
     (offset width : Nat) (writable : Bool) (stack : List Value) :
-    ResultEquivalent MemoryFirstEquivalent (storeSpanField offset width writable stack m)
-      (storeSpanField offset width writable stack n) := by
-  unfold CIL.Safety.storeSpanField
+    ResultEquivalent MemoryFirstEquivalent (spanFieldReference offset width writable stack m)
+      (spanFieldReference offset width writable stack n) := by
+  unfold CIL.Safety.spanFieldReference CIL.Safety.spanFieldAddress
+  simp only [same.add, same.spanFieldTyped]
+  repeat first
+    | exact .error _
+    | exact .ok ⟨same, rfl⟩
+    | (apply ResultEquivalent.bind_same; intro)
+    | split
+#print axioms Memory.Equivalent.spanFieldReference
+
+/-- A span field assignment produces equivalent memories. -/
+theorem Memory.Equivalent.storeSpanFieldValue {m n : Memory} (same : m.Equivalent n)
+    (offset width : Nat) (writable : Bool) (stack : List Value) :
+    ResultEquivalent MemoryFirstEquivalent (storeSpanFieldValue offset width writable stack m)
+      (storeSpanFieldValue offset width writable stack n) := by
+  unfold CIL.Safety.storeSpanFieldValue CIL.Safety.spanFieldAddress
   simp only [same.add]
   repeat first
     | exact .error _
-    | exact .ok ⟨same, rfl⟩
-    | (apply ResultEquivalent.bind (same.storeSpanSlot _ _)
+    | (apply ResultEquivalent.bind_same; intro)
+    | (apply ResultEquivalent.bind ((same.storeSpanField _ _).mapError _)
        intro left right related
        exact .ok ⟨related, rfl⟩)
-    | (apply ResultEquivalent.bind_same; intro)
     | split
-#print axioms Memory.Equivalent.storeSpanField
+#print axioms Memory.Equivalent.storeSpanFieldValue
 
 /-- Equivalent memories give the same typed load and equivalent scalar, snapshot and vector stores. -/
 theorem Memory.Equivalent.transferValues {m n : Memory} (same : m.Equivalent n)

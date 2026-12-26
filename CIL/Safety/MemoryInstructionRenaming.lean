@@ -142,17 +142,17 @@ private theorem Memory.Renamed.spanEqualInstructionResult {mapping : AllocationR
   · repeat first | contradiction | cases observable | split at observable
 #print axioms Memory.Renamed.spanEqualInstructionResult
 
-/-- A byte span search reads the same bytes at the renamed view and pushes the same index. -/
+/-- A span search reads the same bytes at the renamed view and pushes the same index. -/
 private theorem Memory.Renamed.spanIndexOfAnyExceptInstructionResult
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target)
+    (related : Memory.Renamed mapping scopes source target) (width : Nat)
     (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
-    (observable : SuccessOrThrow (spanIndexOfAnyExceptInstruction stack source)) :
+    (observable : SuccessOrThrow (spanIndexOfAnyExceptInstruction width stack source)) :
     ResultRenamed mapping
       (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
         right.2 = left.2.map (indices.value mapping))
-      (spanIndexOfAnyExceptInstruction stack source)
-      (spanIndexOfAnyExceptInstruction (stack.map (indices.value mapping)) target) := by
+      (spanIndexOfAnyExceptInstruction width stack source)
+      (spanIndexOfAnyExceptInstruction width (stack.map (indices.value mapping)) target) := by
   unfold CIL.Safety.spanIndexOfAnyExceptInstruction at observable ⊢
   split at observable
   · rename_i value view rest
@@ -166,16 +166,66 @@ private theorem Memory.Renamed.spanIndexOfAnyExceptInstructionResult
     cases address : view.reference
     all_goals simp only [address, ManagedReference.Below] at viewBound
     all_goals simp only [SpanView.bytes, address, AllocationRenaming.managedReference]
+    -- The operand's bytes do not depend on memory, so both sides hold the same result.
+    all_goals
+      cases operand : searchElement width value with
+      | error fault =>
+        obtain rfl := searchElement_error operand
+        simp only [Bind.bind, Except.bind]
+        repeat' first
+          | exact .error _
+          | contradiction
+          | (split <;> try simp only [*])
+      | ok element =>
+        simp only [Bind.bind, Except.bind]
+        repeat' first
+          | exact .ok ⟨related, rfl⟩
+          | exact .error _
+          | contradiction
+          | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
+             intro first second loaded same
+             subst second)
+          | (split <;> try simp only [*, Pure.pure, Except.pure])
+  · repeat first | contradiction | cases observable | split at observable
+
+#print axioms Memory.Renamed.spanIndexOfAnyExceptInstructionResult
+
+/-- A reversal reads the same bytes at the renamed view and writes them back in reverse order. -/
+private theorem Memory.Renamed.spanReverseInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (spanReverseInstruction stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (spanReverseInstruction stack source)
+      (spanReverseInstruction (stack.map (indices.value mapping)) target) := by
+  unfold CIL.Safety.spanReverseInstruction at observable ⊢
+  split at observable
+  · rename_i view rest
+    simp only [List.map_cons, LocalIndexMap.value]
+    dsimp only [AllocationRenaming.spanView]
+    simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+    obtain ⟨viewBound, restBound⟩ := bounds
+    apply (related.checkedSpanValidate view viewBound).bindWithSuccess
+    intro first second validated same
+    subst second
+    cases address : view.reference
+    all_goals simp only [address, ManagedReference.Below] at viewBound
+    all_goals simp only [AllocationRenaming.managedReference, writeIndexed_eq]
     all_goals repeat' first
       | exact .ok ⟨related, rfl⟩
       | exact .error _
       | (apply (related.checkedRead _ (by assumption) _ _ _ _).bindWithSuccess
          intro first second loaded same
          subst second)
-      | (split <;> try simp only [*, Bind.bind, Except.bind, Pure.pure, Except.pure])
+      | (apply (related.checkedWrite _ (by assumption) _ _ _ _).bindWithSuccess
+         intro first second stored memoryRelated
+         exact .ok ⟨memoryRelated, rfl⟩)
+      | (split <;> try simp only [*, Bind.bind, Except.bind])
   · repeat first | contradiction | cases observable | split at observable
-
-#print axioms Memory.Renamed.spanIndexOfAnyExceptInstructionResult
+#print axioms Memory.Renamed.spanReverseInstructionResult
 
 /-- Repeating snapshot bytes preserves allocation renaming and initialization masks. -/
 theorem Memory.Renamed.spanFillSnapshot {mapping : AllocationRenaming}
@@ -897,154 +947,6 @@ theorem Memory.Renamed.classFieldStoreResult {mapping : AllocationRenaming}
     | (split <;> try simp only [*, AllocationRenaming.managedReference, Bind.bind, Except.bind])
 #print axioms Memory.Renamed.classFieldStoreResult
 
-/-- Loading the mapped span field yields the mapped view, or the same fault. -/
-theorem Memory.Renamed.loadSpanSlot {mapping : AllocationRenaming}
-    {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
-    (field : Reference) (bound : field.allocation < mapping.sourceLimit) (width : Nat)
-    (writable : Bool) :
-    ResultRenamed mapping (fun left right => right = mapping.spanView left)
-      (CIL.Safety.loadSpanSlot source field width writable)
-      (CIL.Safety.loadSpanSlot target (mapping.reference field) width writable) := by
-  have held : target.slots (mapping.reference field).allocation
-      (mapping.reference field).offset =
-      mapping.managedReference (source.slots field.allocation field.offset) :=
-    related.slots field.allocation bound field.offset
-  have slotBound : (source.slots field.allocation field.offset).Below mapping.sourceLimit := by
-    cases stored : source.slots field.allocation field.offset with
-    | null => trivial
-    | address reference =>
-      rw [related.sourceLimit]
-      exact formed.slots _ _ _ stored
-  unfold CIL.Safety.loadSpanSlot
-  rw [held]
-  apply (related.checkedAccess field bound _ _ _ (.address field) objectFieldSlot).bind
-  intro _ _ _
-  apply (related.checkedAdd field bound 1 _ (.address field) 0).bindWithSuccess
-  intro length mappedLength added same
-  subst same
-  have lengthBound : length.allocation < mapping.sourceLimit := by
-    rw [related.sourceLimit]
-    exact formed.form_below (checked_add_result_valid _ _ _ _ _ _ _ added)
-  apply (related.loadValue (.address length) lengthBound 4 false).bind
-  intro value mappedValue same
-  rw [← same]
-  cases value with
-  | i32 bits =>
-    apply (related.checkedSpanValidate
-      ⟨source.slots field.allocation field.offset, bits.toNat, width, writable⟩ slotBound 0).bind
-    intro _ _ _
-    exact .ok rfl
-  | _ => exact .error _
-#print axioms Memory.Renamed.loadSpanSlot
-
-/-- Storing the mapped view into the mapped span field relates the memories, or faults alike. -/
-theorem Memory.Renamed.storeSpanSlot {mapping : AllocationRenaming}
-    {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
-    (field : Reference) (bound : field.allocation < mapping.sourceLimit) (view : SpanView)
-    (viewBound : view.reference.Below mapping.sourceLimit) :
-    ResultRenamed mapping (Memory.Renamed mapping scopes)
-      (CIL.Safety.storeSpanSlot source field view)
-      (CIL.Safety.storeSpanSlot target (mapping.reference field) (mapping.spanView view)) := by
-  unfold CIL.Safety.storeSpanSlot
-  apply (related.checkedAccess field bound _ _ _ (.address field) objectFieldSlot).bind
-  intro _ _ _
-  apply (related.checkedAdd field bound 1 _ (.address field) 0).bindWithSuccess
-  intro length mappedLength added same
-  subst same
-  have lengthBound : length.allocation < mapping.sourceLimit := by
-    rw [related.sourceLimit]
-    exact formed.form_below (checked_add_result_valid _ _ _ _ _ _ _ added)
-  apply (related.checkedWrite length lengthBound _ _ (.address length) 4).bind
-  intro written mappedWritten writtenRelated
-  apply (writtenRelated.checkedSpanValidate view viewBound 0).bind
-  intro _ _ _
-  exact .ok (writtenRelated.setSlot field bound view.reference)
-#print axioms Memory.Renamed.storeSpanSlot
-
-/-- Span field loads read the mapped field and leave the related memories as they were. -/
-theorem Memory.Renamed.loadSpanFieldResult {indices : LocalIndexMap}
-    {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
-    (offset width : Nat) (writable : Bool) (stack : List Value)
-    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
-    ResultRenamed mapping
-      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
-        right.2 = left.2.map (indices.value mapping))
-      (loadSpanField offset width writable stack source)
-      (loadSpanField offset width writable (stack.map (indices.value mapping)) target) := by
-  unfold CIL.Safety.loadSpanField
-  rcases stack with _ | ⟨head, rest⟩
-  · exact .error _
-  have headBound := bounds _ (List.mem_cons_self ..)
-  cases head
-  all_goals try exact .error _
-  all_goals
-    rename_i reference
-    cases reference
-  all_goals try exact .error _
-  all_goals
-    rename_i receiver
-    have receiverBound : receiver.allocation < mapping.sourceLimit := headBound
-    simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference]
-    apply (related.checkedAdd receiver receiverBound 1 _ (.address receiver) 0).bindWithSuccess
-    intro field mappedField added same
-    subst same
-    have fieldBound : field.allocation < mapping.sourceLimit := by
-      rw [related.sourceLimit]
-      exact formed.form_below (checked_add_result_valid _ _ _ _ _ _ _ added)
-    apply (related.loadSpanSlot formed field fieldBound width writable).bind
-    intro view mappedView same
-    subst same
-    exact .ok ⟨related, rfl⟩
-#print axioms Memory.Renamed.loadSpanFieldResult
-
-/-- Span field stores write the mapped field and relate the memories after the write. -/
-theorem Memory.Renamed.storeSpanFieldResult {indices : LocalIndexMap}
-    {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
-    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
-    (offset width : Nat) (writable : Bool) (stack : List Value)
-    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
-    ResultRenamed mapping
-      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
-        right.2 = left.2.map (indices.value mapping))
-      (storeSpanField offset width writable stack source)
-      (storeSpanField offset width writable (stack.map (indices.value mapping)) target) := by
-  unfold CIL.Safety.storeSpanField
-  rcases stack with _ | ⟨stored, _ | ⟨holder, rest⟩⟩
-  · exact .error _
-  · cases stored <;> exact .error _
-  have storedBound := bounds _ (List.mem_cons_self ..)
-  have holderBound := bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
-  cases holder
-  all_goals try (cases stored <;> exact .error _)
-  rename_i reference
-  cases reference
-  · cases stored <;> exact .error _
-  rename_i receiver
-  have receiverBound : receiver.allocation < mapping.sourceLimit := holderBound
-  cases stored
-  all_goals try exact .error _
-  rename_i view
-  have viewBound : view.reference.Below mapping.sourceLimit := storedBound
-  simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference,
-    AllocationRenaming.spanView]
-  by_cases mismatch : (view.width != width || (writable && !view.writable)) = true
-  · simp only [if_pos mismatch]
-    exact .error _
-  · simp only [if_neg mismatch]
-    apply (related.checkedAdd receiver receiverBound 1 _ (.address receiver) 0).bindWithSuccess
-    intro field mappedField added same
-    subst same
-    have fieldBound : field.allocation < mapping.sourceLimit := by
-      rw [related.sourceLimit]
-      exact formed.form_below (checked_add_result_valid _ _ _ _ _ _ _ added)
-    apply (related.storeSpanSlot formed field fieldBound view viewBound).bind
-    intro written mappedWritten writtenRelated
-    exact .ok ⟨writtenRelated, rfl⟩
-#print axioms Memory.Renamed.storeSpanFieldResult
-
 
 /-- Looking up a renamed literal table gives the renamed binding. -/
 theorem lookup_renamedLiterals (bindings : List (String × Reference))
@@ -1163,6 +1065,48 @@ private theorem Memory.Renamed.comparisonGuardInstructionResult {mapping : Alloc
     | cases observable
     | split
 #print axioms Memory.Renamed.comparisonGuardInstructionResult
+
+/-- Renaming keeps scalars and the bytes behind a reference, so a primitive comparison returns
+    alike. -/
+private theorem Memory.Renamed.primitiveCompareResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (bound : receiver.Below mapping.sourceLimit)
+    (other : CIL.Value) :
+    ResultRenamed mapping Eq (primitiveCompareValue width signed source receiver other)
+      (primitiveCompareValue width signed target (mapping.managedReference receiver) other) := by
+  unfold CIL.Safety.primitiveCompareValue
+  apply (related.loadValue receiver bound _ _).bind
+  intro first second same
+  subst second
+  split
+  · exact .ok rfl
+  · exact .error _
+#print axioms Memory.Renamed.primitiveCompareResult
+
+/-- A primitive comparison pops a renamed receiver and pushes the same scalar. -/
+private theorem Memory.Renamed.primitiveCompareInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (primitiveCompareInstruction width signed stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (primitiveCompareInstruction width signed stack source)
+      (primitiveCompareInstruction width signed (stack.map (indices.value mapping)) target) := by
+  unfold primitiveCompareInstruction at observable ⊢
+  split at observable
+  all_goals try simp only [List.map_cons, LocalIndexMap.value]
+  all_goals try solve | repeat first | contradiction | cases observable | split at observable
+  all_goals simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+  all_goals repeat' rcases bounds with ⟨_, bounds⟩
+  all_goals
+    apply (related.primitiveCompareResult _ _ _ (by assumption) _).bind
+    intro first second same
+    subst second
+    exact .ok ⟨related, rfl⟩
+#print axioms Memory.Renamed.primitiveCompareInstructionResult
 /-- Copying or initializing bytes commutes with allocation renaming, including the overlap
     check on two bounded references. -/
 theorem Memory.Renamed.blockBytesResult {mapping : AllocationRenaming}
@@ -1531,6 +1475,63 @@ private theorem Memory.Renamed.vectorUnsafeInstructionResult {mapping : Allocati
        exact .ok ⟨memoryRelated, rfl⟩)
 #print axioms Memory.Renamed.vectorUnsafeInstructionResult
 
+/-- The value field of a `Nullable<T>` reads alike behind a renamed receiver. -/
+private theorem Memory.Renamed.nullableFieldResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (width : Nat) (signed : Bool)
+    (receiver : ManagedReference) (bound : receiver.Below mapping.sourceLimit) :
+    ResultRenamed mapping Eq (nullableField width signed source receiver)
+      (nullableField width signed target (mapping.managedReference receiver)) := by
+  unfold CIL.Safety.nullableField
+  apply (related.displaceReference _ bound _ _).bindWithSuccess
+  intro first second sourceStep same
+  have movedBound := displaceReference_below bound sourceStep
+  subst second
+  exact related.loadValue _ movedBound _ _
+#print axioms Memory.Renamed.nullableFieldResult
+
+/-- A `Nullable<T>` member reads and writes the same bytes behind a renamed receiver. -/
+private theorem Memory.Renamed.nullableInstructionResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (operation : CIL.NullableOperation) (width : Nat) (signed : Bool)
+    (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (nullableInstruction operation width signed stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (nullableInstruction operation width signed stack source)
+      (nullableInstruction operation width signed (stack.map (indices.value mapping)) target) := by
+  unfold nullableInstruction at observable ⊢
+  split at observable
+  all_goals try simp only [List.map_cons, LocalIndexMap.value]
+  all_goals try solve | repeat first | contradiction | cases observable | split at observable
+  all_goals clear observable
+  all_goals simp only [List.mem_cons, forall_eq_or_imp, Value.Below] at bounds
+  all_goals repeat' rcases bounds with ⟨_, bounds⟩
+  all_goals repeat first
+    | exact .ok ⟨related, rfl⟩
+    | exact .error _
+    | (apply (related.nullableFieldResult _ _ _ (by assumption)).bind
+       intro first second same
+       subst second
+       exact .ok ⟨related, rfl⟩)
+    | (apply (related.loadValue _ (by assumption) _ _).bind
+       intro first second same
+       subst second)
+    | (apply (mapping.referenceAt _).bindWithSuccess
+       intro first second sourceStep same
+       have addressBound := referenceAt_below (by assumption) sourceStep
+       subst second)
+    | (apply (related.checkedReadSnapshot _ (by assumption) _ _ _ _).bind
+       intro first second same
+       subst second)
+    | (apply (related.checkedWriteSnapshot _ (by assumption) _ _ _ _).bindWithSuccess
+       intro first second sourceStep memoryRelated
+       exact .ok ⟨memoryRelated, rfl⟩)
+    | (split <;> try simp only [*, AllocationRenaming.managedReference, Bind.bind, Except.bind])
+#print axioms Memory.Renamed.nullableInstructionResult
+
 /-- A static span keeps the allocation identity of its base under renaming. -/
 private theorem Memory.Renamed.staticSpanInstructionResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -1597,13 +1598,16 @@ theorem Memory.Renamed.memoryInstructionResult {mapping : AllocationRenaming}
       | with_reducible exact related.spanCopyInstructionResult _ _ _ bounds observable
       | with_reducible exact related.spanEqualInstructionResult _ _ bounds observable
       | with_reducible exact related.spanFillInstructionResult _ _ _ bounds observable
-      | with_reducible exact related.spanIndexOfAnyExceptInstructionResult _ bounds observable
+      | with_reducible exact related.spanIndexOfAnyExceptInstructionResult _ _ bounds observable
+      | with_reducible exact related.spanReverseInstructionResult _ bounds observable
       | with_reducible exact related.arrayFillInstructionResult formed _ _ _ bounds observable
       | with_reducible exact related.wideArithmeticInstructionResult _ _ bounds observable
       | with_reducible exact related.staticSpanInstructionResult _ _ bounds observable
       | with_reducible exact related.throwIfNullInstructionResult _ observable
       | with_reducible exact related.zeroGuardInstructionResult _ _ _ _ observable
       | with_reducible exact related.comparisonGuardInstructionResult _ _ _ _ observable
+      | with_reducible exact related.primitiveCompareInstructionResult _ _ _ bounds observable
+      | with_reducible exact related.nullableInstructionResult _ _ _ _ bounds observable
       | with_reducible exact related.otherMemoryInstructionResult _ formed _ bounds observable
 
 #print axioms Memory.Renamed.memoryInstructionResult

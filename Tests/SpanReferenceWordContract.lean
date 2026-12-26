@@ -31,19 +31,19 @@ def wordContract : MethodContract WordInput (BitVec (8 * 8)) where
   pre input memory := input.view.validate memory = .ok () ∧
     Contents memory input.base 8 input.words ∧ input.words[0]? = some input.first
   footprint _ := []
-  post input before after value := after = before ∧ value = input.first
+  post input before after value := after = before.enterActivation ∧ value = input.first
 
 /-- The compiled `Word` satisfies the contract for every caller sequence and storage. -/
 theorem word_holds : wordContract.Holds Extracted.program 0 := by
   intro input memory permitted
   obtain ⟨valid, contents, selected⟩ := permitted
-  have loaded := contents 0 input.first selected
+  have loaded := contents.enterActivation 0 input.first selected
   simp only [Reference.element_zero] at loaded
   have formed := access_reference_valid _ _ _ _ _ (read_access loaded)
-  have word := contents.load_word selected
+  have word := contents.enterActivation.load_word selected
   simp only [Reference.element_zero] at word
   refine MethodContract.Holds.intro (c := wordContract) (input := input)
-    memory input.first ?_ (Confined.refl _ _) ⟨rfl, rfl⟩
+    memory.enterActivation input.first ?_ (Confined.enterActivation _ _) ⟨rfl, rfl⟩
   cil_supply_fuel
   dsimp only [wordContract]
   simp only [Safety.invoke_eq, Extracted.program_method0]

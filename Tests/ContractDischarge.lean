@@ -545,7 +545,9 @@ theorem rva512_getter_contract_default_maxRecDepth :
     (lookup512Contract [rva512Descriptor]).Holds [rva512SpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
 #print axioms rva512_getter_contract_default_maxRecDepth
@@ -626,7 +628,9 @@ theorem rva512_scalar_let_getter_contract_default_maxRecDepth :
       [rva512ScalarLetSpanGetter] 0 := by
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, staticRead, staticWorld⟩
 
 #print axioms rva512_scalar_let_getter_contract_default_maxRecDepth
@@ -1362,7 +1366,9 @@ theorem rva512_getter_matches_named_table_without_decide :
   intro _ memory ⟨formed, world⟩
   cil_contract_steps []
   guard_hyp staticRead :ₐ read staticMemory staticRef 512 1 = .ok namedTable512
-  exact ⟨Confined.of_memoryBelow staticBelow staticGrown, staticRef, rfl,
+  exact ⟨(Confined.enterActivation _ memory).trans
+    (Confined.of_memoryBelow staticBelow staticGrown),
+    staticRef, rfl,
     staticSpanValid, read_slice_bytes_zero staticFormed staticRead 1 (by decide) (by decide),
     staticRead, staticWorld⟩
 
@@ -3023,6 +3029,42 @@ theorem callee_postcondition_inputs_transported_to_caller_memory
 
 #print axioms callee_postcondition_inputs_transported_to_caller_memory
 
+/-- A caller with no local homes that passes its input directly to a reader. -/
+@[cil_code] private def forwardInput : CIL.Method := {
+  code := [.ldarg 0, .call readInputCalleeRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- A reader may create private storage while returning a word from its caller. -/
+private def readOperand : MethodContract Reference CIL.W64 where
+  args reference := [.reference (.address reference)]
+  results value := [.scalar (.i64 value)]
+  pre reference memory := ValidCall memory [wordView reference] []
+  footprint _ := []
+  post reference memory _ value := value = sampleInputVal reference memory + 1#64
+
+/-- The forwarder can state the reader's result at its own caller memory. -/
+theorem forward_input_from_activation (caller : Memory) (input : Reference)
+    (valid : ValidCall caller [wordView input] [])
+    (callee : readOperand.Holds [forwardInput, stubCallee] 1) :
+    WP (Execution (fun fuel => invoke [forwardInput, stubCallee] fuel 0
+      [.reference (.address input)] caller))
+      (fun result => Confined [] caller result.1 ∧
+        result.2 = [.scalar (.i64 (sampleInputVal input caller + 1#64))]) := by
+  have _ := valid
+  cil_contract_steps [callee]
+  cil_contract_returns
+#print axioms forward_input_from_activation
+
+/-- Two frame identities preserve the same registered read under the caller's bound. -/
+theorem nested_activation_input (caller : Memory) (input : Reference)
+    (valid : ValidCall caller [wordView input] []) :
+    sampleInputVal input caller.enterActivation.enterActivation = sampleInputVal input caller := by
+  have _ := valid
+  cil_transport_inputs
+  rfl
+#print axioms nested_activation_input
+
 /-- Method that returns a 32-byte aggregate from a callee and stores it via `stobj` into a valid
     caller output reference. -/
 private def wideAggType : CIL.Extraction.TypeExpr :=
@@ -3070,6 +3112,29 @@ theorem aggregate_32_stobj_into_valid_output_steps_automatically
   exact ⟨rfl, readback⟩
 
 #print axioms aggregate_32_stobj_into_valid_output_steps_automatically
+
+/-- Two scalar helper calls and an aggregate producer precede a write to caller storage. -/
+@[cil_code] private def helpersThenStore : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [.ldarg 0, .ldarg 1, .call pureAddOneRef {}, .call pureAddOneRef {},
+    .call produceWideAggRef {}, .stobj wideAggType, .ret]
+  locals := [], localKinds := [], returnsValue := false
+  links := [(2, .direct 1), (3, .direct 1), (4, .direct 2)] }
+
+/-- The output stays writable through successive helpers, even when their memories change. -/
+theorem activation_keeps_output_across_calls (caller : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall caller [] [wideView output])
+    (increment : pureAddOneContract.Holds [helpersThenStore, stubCallee, stubCallee] 1)
+    (produce : produceWideAggContract.Holds [helpersThenStore, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke [helpersThenStore, stubCallee, stubCallee] fuel 0
+      [.reference (.address output), .scalar (.i64 word)] caller))
+      (fun result => result.2 = [] ∧
+        read result.1 output 32 1 = .ok (numberBytes (word + 1 + 1 + 1#64).toNat 32)) := by
+  have _ := valid
+  cil_contract_steps [increment, produce]
+  have _ : ValidCall caller.enterActivation [] [wideView output] := by assumption
+  exact ⟨rfl, readback⟩
+#print axioms activation_keeps_output_across_calls
 
 /-- After `cil_contract_construct (snapshots := ...)` and a follow-up snapshot walk executing
     `stloc`, `lastLocalMemory` and `lastLocalWrite` expose stable aliases for the stored-local
@@ -3331,9 +3396,9 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
     (caller : Memory) (x y : CIL.W64)
     (hStep : ∀ fuel,
       run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller =
+        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
       run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller) :
+        ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation) :
     WP (Execution (fun fuel => invoke [emptyFrameHelperMethod] fuel 0
       [.scalar (.i64 x), .scalar (.i64 y)] caller))
       (fun result => result.2 = [.scalar (.i64 (x + y))]) := by
@@ -3342,11 +3407,13 @@ theorem non_allocating_entry_normalizes_empty_frame_locals
   -- Syntactic `rw` succeeds ONLY because `locals` is `[]`, not `List.map Prod.snd []`.
   rw [show (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
+            .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) ↔
       (∃ fuel result returned,
         run [emptyFrameHelperMethod] fuel 0 1 [.scalar (.i64 x), .scalar (.i64 y)]
-          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller = .ok (result, returned) ∧
+          ⟨caller.nextIdentity, [], [], 0, []⟩ [.scalar (.i64 x)] caller.enterActivation =
+            .ok (result, returned) ∧
           returned = [.scalar (.i64 (x + y))]) by
     exact Iff.rfl]
   have _ := hStep
@@ -4730,6 +4797,71 @@ theorem cil_contract_returns_unfolds_prop_and_folds_tiled_words :
 
 #print axioms cil_contract_returns_unfolds_prop_and_folds_tiled_words
 
+/-- A single packed store writes the same caller output as the four scalar stores. -/
+@[cil_code] private def packedWriteMethod : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .stobj vector256UInt64, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- A vector store satisfies the scalar contract's consumer-defined four-limb postcondition. -/
+theorem cil_contract_returns_packed_words :
+    (MethodContract.mk (Input := Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64)
+      (Output := Unit)
+      (fun p => [.reference (.address p.1),
+        .scalar (.v256 (CIL.Vector.pack256 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2))])
+      (fun _ => [])
+      (fun p m => ValidCall m [] [wideView p.1])
+      (fun p => [(p.1, 32)])
+      (fun p _ final _ => wordPost p.1 (fourWords p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2) final)).Holds
+      [packedWriteMethod] 0 := by
+  intro ⟨outRef, w0, w1, w2, w3⟩ caller valid
+  have found : ([packedWriteMethod] : CIL.Program)[0]? = some packedWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_packed_words
+
+/-- The closed condition selects the written limbs before the payload comparison. -/
+theorem cil_contract_returns_conditional_words
+    (caller : Memory) (outRef : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [wideView outRef]) :
+    WP (Execution (fun fuel => invoke [fourWordWriteMethod] fuel 0
+      [.reference (.address outRef), .scalar (.i64 w0), .scalar (.i64 w1),
+        .scalar (.i64 w2), .scalar (.i64 w3)] caller))
+      (fun result =>
+        Confined [(outRef, 32)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 outRef 32 1 = .ok (bif fourWordWriteMethod.returnsValue then
+          numberBytes (fourWords w3 w2 w1 w0).toNat 32
+        else numberBytes (fourWords w0 w1 w2 w3).toNat 32)) := by
+  have _ := valid
+  have found : ([fourWordWriteMethod] : CIL.Program)[0]? = some fourWordWriteMethod := rfl
+  cil_contract_steps [found]
+  cil_contract_returns
+
+#print axioms cil_contract_returns_conditional_words
+
+open CIL.Vector in
+/-- Lane rewrites in a two-output postcondition still see the packed vector under each lane. -/
+theorem cil_contract_returns_using_lane_hints
+    (caller : Memory) (low high : Reference) (w0 w1 w2 w3 : CIL.W64)
+    (valid : ValidCall caller [] [wordView low, wordView high])
+    (distinct : List.Pairwise (· ≠ ·) [low.allocation, high.allocation]) :
+    WP (Execution (fun fuel => invoke [twoOutputStoreMethod] fuel 0
+      [.reference (.address low), .reference (.address high),
+        .scalar (.i64 (lane64 (pack256 w0 w1 w2 w3) 0)),
+        .scalar (.i64 (lane64 (pack256 w0 w1 w2 w3) 3))] caller))
+      (fun result =>
+        Confined [(low, 8), (high, 8)] caller result.1 ∧
+        result.2 = [] ∧
+        read result.1 low 8 1 = .ok (numberBytes w0.toNat 8) ∧
+        read result.1 high 8 1 = .ok (numberBytes w3.toNat 8)) := by
+  have _ := valid
+  have _ := distinct
+  cil_contract_steps []
+  cil_contract_returns using [lane256_0, lane256_3]
+
+#print axioms cil_contract_returns_using_lane_hints
+
 private def fourWordWriteRightContract :
     MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
   args p := fourWordWriteContract.args p
@@ -4819,9 +4951,11 @@ private def wordTransformContract :
 theorem cil_contract_returns_using_bridges_word_and_consumer_defs :
     wordTransformContract.Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
 
 #print axioms cil_contract_returns_using_bridges_word_and_consumer_defs
@@ -4845,9 +4979,11 @@ theorem cil_contract_returns_using_leaves_branching_conjunct
           .ok (numberBytes (consumerMask ((wordView p.1).word before 0)).toNat 8) ∧
         (if flag then True else True))).Holds [wordTransformTwoOutMethod] 0 := by
   intro ⟨inRef, out0, out1⟩ caller pre
+  have inputRead := pre.1.input_word_read_zero_after_below caller.enterActivation_setup.below
+    (wordView inRef) (by simp) (Nat.le_refl 8)
   have found : ([wordTransformTwoOutMethod] : CIL.Program)[0]? =
     some wordTransformTwoOutMethod := rfl
-  cil_contract_steps [found]
+  cil_contract_steps [found, inputRead]
   cil_contract_returns using [consumerWord, consumerMask]
   cases flag <;> trivial
 
@@ -5146,6 +5282,33 @@ theorem subset_input_validCall_discharges_across_confined_call
 
 #print axioms subset_input_validCall_discharges_across_confined_call
 
+-- A call stepped from one memory variable skips evidence that starts at another memory's
+-- entered activation or at a different activation count; a let-bound alias still matches.
+open Lean Meta in
+run_meta do
+  let memory := mkConst ``CIL.Safety.Memory
+  withLocalDeclD `caller memory fun caller => withLocalDeclD `called memory fun called => do
+    let entered := mkApp (mkConst ``CIL.Safety.Memory.enterActivation) caller
+    if (← cilStartsAt called entered) || (← cilStartsAt entered caller) then
+      throwError "evidence from another memory is tried at the call"
+    if (← exprMemEq called entered) || (← exprMemEq entered caller) then
+      throwError "distinct memories compare equal"
+    withLetDecl `alias memory entered fun alias => do
+      unless (← cilStartsAt alias entered) && (← exprMemEq alias entered) do
+        throwError "a let-bound alias of the entered memory is rejected"
+
+-- A formation fact stated before frame entry still reaches a step from the entered activation.
+set_option linter.unusedVariables false in
+open CIL.Safety Lean Elab Tactic in
+example (program : CIL.Program) (frame : Frame) (memory : CIL.Safety.Memory)
+    (reference : Reference) (cilOutputFact : form memory reference = .ok reference) :
+    ∃ outcome, run program 1 0 0 [] frame [.reference (.address reference)]
+      memory.enterActivation = outcome := by
+  run_tac do
+    unless (← cilOutputFacts ``CIL.Instruction.ret).size == 1 do
+      throwError "a formation fact from before frame entry is not retained"
+  exact ⟨_, rfl⟩
+
 /-! ## ARM `AdvSimd` 6-local add-overflow performance & generalized SIMD `@[cil_eval]` -/
 
 private def advSimdExtract128Ref : CIL.Extraction.MethodRef := {
@@ -5220,13 +5383,13 @@ set_option maxHeartbeats 20000 in
 theorem simd_cil_eval_arbitrary_immediates_and_ops
     (a b c : BitVec 256) (x y : BitVec 128) (u : CIL.W32) :
     CIL.evalIntrinsic (.avx512 .ternaryLogic) [.v256 a, .v256 b, .v256 c, .i32 165] =
-      some (.v256 (CIL.Vector.ternaryLogic a b c 165)) ∧
+      some (.v256 (CIL.Vector.ternaryLogic a b c 165#8)) ∧
     CIL.evalIntrinsic (.avx .blend32) [.v256 a, .v256 b, .i32 5] =
-      some (.v256 (CIL.Vector.blend32 a b 5)) ∧
+      some (.v256 (CIL.Vector.blend32 a b 5#8)) ∧
     CIL.evalIntrinsic (.avx512 .alignRight64) [.v256 a, .v256 b, .i32 1] =
       some (.v256 (CIL.Vector.alignRight64 a b 1)) ∧
     CIL.evalIntrinsic (.avx2 .permute4x64) [.v256 a, .i32 0x4E] =
-      some (.v256 (CIL.Vector.permute4x64 a 0x4E)) ∧
+      some (.v256 (CIL.Vector.permute4x64 a 0x4E#8)) ∧
     CIL.evalIntrinsic (.avx512 .geu64) [.v256 a, .v256 b] =
       some (.v256 (CIL.Vector.zip256 (fun l r => CIL.Vector.mask64 (!BitVec.ult l r)) a b)) ∧
     CIL.evalIntrinsic (.avx2 .shl64) [.v256 a, .i32 7] =
@@ -5265,7 +5428,7 @@ theorem avx512_ternaryLogic_arbitrary_immediate_steps
     WP (Execution (fun fuel => invoke [avx512TernaryLogic165Method] fuel 0
       [.scalar (.v256 a), .scalar (.v256 b), .scalar (.v256 c)] caller))
       (fun result =>
-        result.1 = caller ∧
+        result.1 = caller.enterActivation ∧
         result.2 = [.scalar (.v256 (CIL.Vector.ternaryLogic a b c 165))]) := by
   have found : ([avx512TernaryLogic165Method] : CIL.Program)[0]? =
     some avx512TernaryLogic165Method := rfl

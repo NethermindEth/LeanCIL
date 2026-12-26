@@ -203,7 +203,7 @@ def worldPlatform : PlatformTable := platform_table%
   [runtimeType "Object" .objectRoot, runtimeType "Console" .classType,
    runtimeType "ValueType" .valueTypeRoot, runtimeType "Enum" .enumRoot,
    runtimeType "Lazy`1" (.genericClass 1), runtimeType "String" .classType,
-   runtimeType "ValueTuple`2" .valuePair, runtimeType "Math" .classType,
+   runtimeType "ValueTuple`2" (.valueTuple 2), runtimeType "Math" .classType,
    runtimeType "G`1" (.genericClass 1),
    ⟨runtimeAssembly, [bytesOf "System.Runtime.CompilerServices", bytesOf "Unsafe"], .classType⟩]
 

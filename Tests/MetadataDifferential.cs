@@ -294,12 +294,20 @@ var prefix = $$"""
     -- The literals are too deep for the code generator; only the kernel evaluates them.
     noncomputable section
 
+    /-- The assembly and its metadata slice share the same string heap entries. -/
+    def stringEntries : List ByteEntry := {{Entries(strings)}}
+
+    /-- Both views use the same blobs, including their compressed lengths. -/
+    def blobEntries : List ByteEntry := {{Entries(blobs)}}
+
+    /-- Metadata table rows keyed by token. -/
+    def tableRows : List ByteEntry := {{Entries(rows)}}
+
     def slice : MetadataSlice :=
       { assembly :=
           { {{keyToken}}tableHeader := {{Bytes(header)}},
-            assemblyRow := {{Bytes(assemblyRow)}}, strings := {{Entries(strings)}},
-            blobs := {{Entries(blobs)}} },
-        rows :={{Entries(rows)}}, strings := {{Entries(strings)}}, blobs := {{Entries(blobs)}}, corlib := {{corlib}},
+            assemblyRow := {{Bytes(assemblyRow)}}, strings := stringEntries, blobs := blobEntries },
+        rows := tableRows, strings := stringEntries, blobs := blobEntries, corlib := {{corlib}},
         links := [{{linkList}}] }
 
     /-- Scoped definitions supplied by the runtime libraries referenced by this assembly. -/

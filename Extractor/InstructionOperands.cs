@@ -86,14 +86,23 @@ internal static class InstructionOperands
         MetadataValidation.LayoutContext layouts, FeatureProfile profile)
     {
         RuntimeModels.ValidateTypeIdentity(operand, method.Module, profile.Architecture);
-        MetadataValidation.RequireMovable(operand, method.Module, profile.Architecture, site.OpCode.Name);
         if (Spans.Is(operand))
         {
             if (site.OpCode.Code == Code.Initobj) SpanReferences.ValidateReset(site, instructions);
             else if (site.OpCode.Code != Code.Ldobj)
                 throw new InvalidDataException($"Unsupported store to a span home: {site}");
+            else if (site.Previous is { OpCode.Code: Code.Ldflda, Operand: FieldReference field })
+            {
+                var held = MetadataValidation.InstanceFieldOf(field).Type;
+                if (instructions.IsTarget(site) ||
+                    StructuralSignatures.Current.Type(held) != StructuralSignatures.Current.Type(operand))
+                    throw new InvalidDataException($"Unsupported span copy source: {site}");
+            }
             else SpanReferences.ValidateCopy(method, site, instructions);
         }
+        else if (site.OpCode.Code != Code.Sizeof && MetadataValidation.IsAggregate(operand, method.Module) &&
+            layouts.AggregateLayout(operand).Spans.Count > 0)
+            MetadataValidation.ByValue(operand, method.Module, profile.Architecture);
         else if (site.OpCode.Code == Code.Sizeof)
         {
             var size = MetadataValidation.IsAggregate(operand, method.Module) ? layouts.Size(operand) :
@@ -118,12 +127,6 @@ internal static class InstructionOperands
         var type = MetadataValidation.InstanceFieldOf(operand).Type;
         RuntimeModels.ValidateTypeIdentity(type, method.Module, profile.Architecture);
         var aggregate = MetadataValidation.IsAggregate(type, method.Module);
-        if (opcode == Code.Ldflda && MetadataValidation.SpanFieldWidth(type) is not null)
-            throw new InvalidDataException(
-                $"Unsupported address of a span field: {type.FullName} {operand.DeclaringType.FullName}::{operand.Name}" +
-                "\n  A span field's reference lives in a memory slot, so it is read and written only whole.");
-        if (aggregate)
-            MetadataValidation.RequireMovable(type, method.Module, profile.Architecture, "nested field access");
         var width = layouts.FieldSize(type);
         var offset = layouts.FieldOffset(operand.DeclaringType, field);
         var signed = !aggregate && opcode == Code.Ldfld &&

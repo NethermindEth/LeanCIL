@@ -195,7 +195,10 @@ foreach (var (name, element, width) in allocations)
         (match result.2 with
         | [.array view] => view.length == 2 && view.elementType == .{{element}} &&
             view.reference != .null && (view.validate result.1).toOption == some () &&
-            (result.1.allocations 0).map (fun allocation => allocation.layout.alignment) == some {{alignment}} &&
+            (match view.reference with
+             | .address reference => (result.1.allocations reference.allocation).any
+                 (fun allocation => allocation.layout.alignment == {{alignment}})
+             | .null => false) &&
             (view.read result.1 1).toOption == some (List.replicate {{width}} 0)
         | _ => false)
         """.Replace("\n", "\n        ", StringComparison.Ordinal);

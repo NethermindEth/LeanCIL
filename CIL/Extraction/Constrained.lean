@@ -77,6 +77,10 @@ def constrainedSiteWindow (resolve : TypeExpr → CallSite → Option Constraine
       match emitted, resolve receiver site with
       | some emitted, some resolved =>
         selectedImplementation methods receiver site resolved emitted link
+      -- A member of `INumberBase<receiver>` has no managed body; the runtime table models it.
+      | some (.call method prefixes), none =>
+        link.isNone && method == site.method && !prefixes.tail && prefixes.constrained.isNone &&
+          (numberBaseSelf site.method.owner).any fun self => receiver == .primitive self
       | _, _ => false
     -- Unprefixed, a call carries no constrained type.
     | _ => match emitted with

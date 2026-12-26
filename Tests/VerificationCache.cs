@@ -212,7 +212,8 @@ try
     var supplied = Path.Combine(directory, "supplied");
     var suppliedObject = Path.Combine(supplied, ".lake/build/lib/lean/CIL.olean");
     Directory.CreateDirectory(Path.GetDirectoryName(suppliedObject)!);
-    File.WriteAllText(suppliedObject, "producer-checked fixture");
+    File.WriteAllText(suppliedObject, "leancil-library-11111111111111111111111111111111/CIL.lean");
+    File.WriteAllText(Path.Combine(Path.GetDirectoryName(suppliedObject)!, "Helper.olean"), "first helper");
     File.WriteAllText(Path.Combine(supplied, "CIL.lean"), "source");
     File.WriteAllText(Path.Combine(supplied, "library-key.txt"), "toolchain-and-sources");
     File.WriteAllText(Path.Combine(supplied, "cache-manifest.json"), JsonSerializer.Serialize(CacheFiles(supplied)));
@@ -223,6 +224,26 @@ try
         ValidCertifiedLibrary(supplied, trustedDigest, "different toolchain", suppliedSources) ||
         ValidCertifiedLibrary(supplied, trustedDigest, "toolchain-and-sources", new SortedDictionary<string, string> { ["CIL.lean"] = "different source" }))
         throw new Exception("Producer digest/source/toolchain identity checks failed");
+    // Two producers can embed different paths in equal-sized modules under one input key.
+    var rebuilt = Path.Combine(directory, "rebuilt");
+    CopyTree(supplied, rebuilt);
+    var rebuiltObject = Path.Combine(rebuilt, ".lake/build/lib/lean/CIL.olean");
+    File.WriteAllText(rebuiltObject, "leancil-library-22222222222222222222222222222222/CIL.lean");
+    File.WriteAllText(Path.Combine(rebuilt, ".lake/build/lib/lean/Helper.olean"), "other helper");
+    var rebuiltManifest = Path.Combine(rebuilt, "cache-manifest.json");
+    File.WriteAllText(rebuiltManifest, JsonSerializer.Serialize(CacheFiles(rebuilt)));
+    var rebuiltDigest = Sha(rebuiltManifest);
+    bool AcceptsBuild(string path, string digest) =>
+        ValidCertifiedLibrary(path, digest, "toolchain-and-sources", suppliedSources);
+    if (!AcceptsBuild(rebuilt, rebuiltDigest) || AcceptsBuild(rebuilt, trustedDigest) ||
+        AcceptsBuild(supplied, rebuiltDigest))
+        throw new Exception("Same-key builds must each match their own manifest digest");
+    File.Copy(suppliedObject, rebuiltObject, overwrite: true);
+    if (AcceptsBuild(rebuilt, rebuiltDigest) || AcceptsBuild(rebuilt, trustedDigest) ||
+        CopyCertifiedLibrary(rebuilt, Path.Combine(directory, "mixed"), rebuiltDigest,
+            "toolchain-and-sources", suppliedSources))
+        throw new Exception("A mixed library passed with a module from another build");
+    Console.WriteLine("PASS same-key builds reject exchanged manifests and mixed compiled modules");
     var checkedCopy = Path.Combine(directory, "checked-copy");
     if (!OperatingSystem.IsWindows())
     {

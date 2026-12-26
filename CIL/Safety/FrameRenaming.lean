@@ -16,6 +16,9 @@ structure Frame.Renamed (indices : LocalIndexMap) (mapping : AllocationRenaming)
   locals : indices.Selects (LocalSlot.Renamed mapping) source.locals target.locals
   owned : OwnedAllocations mapping source.owned target.owned
   stackBytes : target.stackBytes = source.stackBytes
+  /-- The activations split mapped identities alike, so storage they allocate keeps frame labels
+      ordered. -/
+  labels : mapping.LabelsOrdered source.activation target.activation
 
 /-- Nested calls can extend identity and scope correspondence without rewriting suspended frames. -/
 theorem Frame.Renamed.extend {indices : LocalIndexMap} {earlier later : AllocationRenaming}
@@ -26,7 +29,7 @@ theorem Frame.Renamed.extend {indices : LocalIndexMap} {earlier later : Allocati
     Frame.Renamed indices later after source target := by
   exact ⟨scopeExtension _ _ related.activation,
     related.locals.imp (fun _ _ slots => slots.extend extension),
-    related.owned.extend extension, related.stackBytes⟩
+    related.owned.extend extension, related.stackBytes, related.labels.extend extension⟩
 #print axioms Frame.Renamed.extend
 
 /-- Assignment to a retained local updates its relocated target operand. -/
@@ -40,7 +43,7 @@ theorem Frame.Renamed.setLocal {indices : LocalIndexMap} {mapping : AllocationRe
       { target with
         locals := target.locals.set (indices.index position) (mapping.localSlot slot) } :=
   ⟨related.activation, related.locals.set position bound slot _ ⟨slotBound, rfl⟩,
-    related.owned, related.stackBytes⟩
+    related.owned, related.stackBytes, related.labels⟩
 #print axioms Frame.Renamed.setLocal
 
 /-- A paired dynamic allocation adds corresponding ownership and the same quota charge. -/
@@ -56,7 +59,7 @@ theorem Frame.Renamed.addOwned {indices : LocalIndexMap} {mapping : AllocationRe
         owned := mapping.image identity :: target.owned
         stackBytes := target.stackBytes + reserved } :=
   ⟨related.activation, related.locals, .keep identity bound related.owned,
-    congrArg (· + reserved) related.stackBytes⟩
+    congrArg (· + reserved) related.stackBytes, related.labels⟩
 #print axioms Frame.Renamed.addOwned
 
 end CIL.Safety

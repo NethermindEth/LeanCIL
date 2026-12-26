@@ -66,7 +66,8 @@ theorem staticReference_preserves_wellFormed (descriptor : CIL.StaticDescriptor)
       obtain ⟨id, memory⟩ := allocated
       cases h
       have hw := allocate_preserves_wellFormed _ _ _ _ hm ha
-      refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools }
+      refine { allocations := hw.allocations, views := ?_, slots := hw.slots, pools := hw.pools
+               frameLabels := hw.frameLabels }
       intro view hv
       simp only [List.mem_cons] at hv
       rcases hv with rfl | hv
@@ -238,6 +239,35 @@ theorem staticAt_site {body : CIL.Method} {pc : Nat} {descriptor : CIL.StaticDes
 
 #print axioms staticAt_site
 
+/-- A successful array field load resolved the field's storage and pushed a view of it that is
+    valid in the resulting memory. -/
+theorem staticArrayLoad_ok {descriptor : CIL.StaticDescriptor} {element : CIL.ArrayElement}
+    {memory result : Memory} {value : Value}
+    (loaded : staticArrayLoad descriptor element memory = .ok (result, value)) :
+    ∃ reference, staticReference descriptor memory = .ok (result, reference) ∧
+      value = .array ⟨.address reference, descriptor.bytes.length / element.width, element⟩ ∧
+      (Value.array ⟨.address reference, descriptor.bytes.length / element.width, element⟩).Valid
+        result := by
+  unfold staticArrayLoad at loaded
+  cases resolved : staticReference descriptor memory with
+  | error fault =>
+    (simp only [resolved, Bind.bind, Except.bind] at loaded) <;> cases loaded
+  | ok resolution =>
+    obtain ⟨after, reference⟩ := resolution
+    cases valid : (ArrayView.mk (.address reference) (descriptor.bytes.length / element.width)
+        element).validate after with
+    | error fault =>
+      (simp only [resolved, valid, checkedAt, Except.mapError, Bind.bind, Except.bind] at loaded)
+        <;> cases loaded
+    | ok checked =>
+      cases checked
+      simp only [resolved, valid, checkedAt, Except.mapError, Bind.bind, Except.bind, Pure.pure,
+        Except.pure, Except.ok.injEq, Prod.mk.injEq] at loaded
+      obtain ⟨rfl, rfl⟩ := loaded
+      exact ⟨reference, rfl, rfl, valid⟩
+
+#print axioms staticArrayLoad_ok
+
 /-- A successful `ldsfld` satisfies `StaticInstructionContract` for the value it pushes. -/
 theorem staticLoad_contract (body : CIL.Method) (pc : Nat) (stack : List Value)
     (m result : Memory) (value : Value) (h : staticLoad body pc m = .ok (result, value)) :
@@ -258,6 +288,10 @@ theorem staticLoad_contract (body : CIL.Method) (pc : Nat) (stack : List Value)
             · exact retained
       | cases h
       | split at h
+    all_goals
+      obtain ⟨reference, referenced, rfl, valid⟩ := staticArrayLoad_ok h
+      exact StaticInstructionContract.of_effect (.reference selected referenced)
+        (fun retained => ValuesValid.cons valid retained)
 
 #print axioms staticLoad_contract
 
@@ -299,6 +333,17 @@ theorem staticLoad_initialized {body : CIL.Method} {pc : Nat} {descriptor : CIL.
 
 #print axioms staticLoad_initialized
 
+/-- `ldsfld` of an array field descriptor loads through `staticArrayLoad`. -/
+theorem staticLoad_array {body : CIL.Method} {pc : Nat} {descriptor : CIL.StaticDescriptor}
+    {element : CIL.ArrayElement} {memory : Memory} (site : body.staticAt pc = some descriptor)
+    (computed : descriptor.opaqueValue = false)
+    (uninitialized : descriptor.initializer.isSome = false)
+    (array : descriptor.array = some element) :
+    staticLoad body pc memory = staticArrayLoad descriptor element memory := by
+  simp only [staticLoad, site, computed, uninitialized, array, Bool.false_eq_true, ite_false]
+
+#print axioms staticLoad_array
+
 /-- `ldsflda` or a field `ldtoken` pushes the reference `staticReference` resolves for the
     descriptor bound to its pc. -/
 theorem staticAddress_resolved {body : CIL.Method} {pc : Nat} {descriptor : CIL.StaticDescriptor}
@@ -324,11 +369,15 @@ theorem staticAddress_site {body : CIL.Method} {pc : Nat} {descriptor : CIL.Stat
 theorem staticLoad_not_spanHome {body : CIL.Method} {pc : Nat} {memory : Memory}
     {result : Memory × Value} (loaded : staticLoad body pc memory = .ok result) :
     result.2.isHome = false := by
+  obtain ⟨after, value⟩ := result
   unfold staticLoad at loaded
   repeat' first
     | (cases loaded <;> rfl)
     | split at loaded
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+  all_goals
+    obtain ⟨_, _, rfl, _⟩ := staticArrayLoad_ok loaded
+    rfl
 
 #print axioms staticLoad_not_spanHome
 

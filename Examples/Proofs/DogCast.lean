@@ -28,7 +28,7 @@ theorem dog_casts (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok dog) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.object (.address animal)]) := by
+      .ok (memory.enterActivation, [.object (.address animal)]) := by
   cil_checked_steps [formed, typed, dog, scope, RuntimeType.lineage]
 
 #print axioms dog_casts
@@ -46,7 +46,7 @@ theorem bird_throws (memory : CIL.Safety.Memory) (animal : Reference)
 /-- Null casts to null. -/
 theorem null_casts (memory : CIL.Safety.Memory) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-      .ok (memory, [.object .null]) := by
+      .ok (memory.enterActivation, [.object .null]) := by
   cil_checked_steps
 
 #print axioms null_casts
@@ -56,12 +56,12 @@ theorem correctness (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal))) :
     (runtimeTypeOf memory animal = .ok dog → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.object (.address animal)])) ∧
+        .ok (memory.enterActivation, [.object (.address animal)])) ∧
     (runtimeTypeOf memory animal = .ok bird → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
         .error ⟨0, 1, .thrown .invalidCast⟩) ∧
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-      .ok (memory, [.object .null]) :=
+      .ok (memory.enterActivation, [.object .null]) :=
   ⟨dog_casts memory animal formed, bird_throws memory animal formed, null_casts memory⟩
 
 #print axioms correctness

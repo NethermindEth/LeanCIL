@@ -32,9 +32,9 @@ internal static class ReferenceQueries
         if (MetadataValidation.IsAggregate(element, reference.Module))
         {
             var layouts = new MetadataValidation.LayoutContext(reference.Module, architecture);
-            _ = layouts.Size(element);
-            // A span field holds a byref, so the query answers true, which no model here supplies.
-            MetadataValidation.RequireMovable(element, reference.Module, architecture, "reference-content query");
+            // A span field holds a managed reference, so the runtime answers true, which no model supplies.
+            if (layouts.AggregateLayout(element).Spans.Count > 0)
+                throw new InvalidDataException("Unsupported reference-content query type: " + element.FullName);
         }
         else
         {

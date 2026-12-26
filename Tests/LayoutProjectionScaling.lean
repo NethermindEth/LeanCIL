@@ -25,7 +25,7 @@ def catalog (count : Nat) : List RawLayout := (List.range count).map fun index =
 
 /-- Empty sequential layouts retain their one-byte extent. -/
 def computed (count : Nat) : Array ComputedLayout :=
-  (List.replicate count ⟨⟨1, []⟩, 1⟩).toArray
+  (List.replicate count ⟨⟨1, []⟩, 1, []⟩).toArray
 
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
