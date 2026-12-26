@@ -1,4 +1,5 @@
 #:include ProofProfiler.cs
+#:include ../CI/VerificationRuns.cs
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -229,17 +230,22 @@ internal static partial class ProofCostReport
             $"- {Cell(entry.Group)} `{Cell(entry.Name)}` {entry.Measure} {entry.From:N0} -> {entry.To:N0}")
     ];
 
-    internal static string Markdown(Comparison comparison, string? source = null)
+    internal static string Markdown(Comparison comparison, string? source = null, string? mergeBase = null,
+        string? comparedCommit = null)
     {
         var deciding = Policies.Where(policy => policy.Decides).ToArray();
         var limits = string.Join(" or ", deciding.Select(policy => string.Create(CultureInfo.InvariantCulture,
             $"{policy.Title.ToLowerInvariant()} by more than {comparison.ThresholdPercent:0.##}% and " +
             $"{policy.Floor:N0}")));
         var regressions = comparison.Regressions.ToList();
+        var baseline = comparedCommit is null ? "the merge base" : comparedCommit == mergeBase
+            ? $"merge base `{mergeBase}`"
+            : $"ancestor `{comparedCommit}` of merge base `{mergeBase}`\n\n" +
+                "This comparison includes intervening changes on the base branch.";
         var lines = new List<string>
         {
             source is null ? "## Proof cost against the merge base"
-                : $"## Proof cost of {Cell(source)} against the merge base", "",
+                : $"## Proof cost of {Cell(source)} against {baseline}", "",
             $"Base `{comparison.Base.Tree}`, head `{comparison.Head.Tree}`: {comparison.Head.Rows.Count} rows " +
             $"measured at the head, {comparison.Base.Rows.Count} at the base.", "",
             $"A row fails when it grows in {limits}, unless `{AcceptedFile}` accepts that increase. " +
@@ -898,8 +904,42 @@ internal static partial class ProofCostReport
         return rows.Schema == Schema && rows.Measurer == measurer && rows.Commit == commit ? rows.Sources : none;
     }
 
+    // The checkout includes the synthetic merge commit, the merge base and ten earlier main commits.
+    internal const int MaximumAncestors = 10;
+
+    internal static string[] ComparisonCommits(string mergeBase, string directory)
+    {
+        if (!Regex.IsMatch(mergeBase, "^[0-9a-f]{40}$"))
+            throw new ArgumentException("Expected a full merge base commit");
+        var history = Execute(["git", "rev-list", "--first-parent", $"--max-count={MaximumAncestors + 1}",
+            mergeBase], directory);
+        var commits = history.Output.Split('\n',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (history.Code != 0 || commits.FirstOrDefault() != mergeBase ||
+            commits.Any(commit => !Regex.IsMatch(commit, "^[0-9a-f]{40}$")))
+            throw new InvalidOperationException("Could not read the first-parent history of " + mergeBase);
+        return commits;
+    }
+
+    // Each source keeps the first compatible publication. A partial bundle can fill gaps
+    // without replacing nearer rows, and an invalid digest still stops the comparison.
+    internal static Dictionary<string, (string Commit, Measurement Rows)> NearestRows(
+        IEnumerable<string> sources, IEnumerable<string> commits, string measurer,
+        Func<string, (string Path, string Digest)?> download)
+    {
+        var missing = sources.ToHashSet(StringComparer.Ordinal);
+        var found = new Dictionary<string, (string, Measurement)>(StringComparer.Ordinal);
+        foreach (var commit in commits)
+        {
+            if (missing.Count == 0) break;
+            if (download(commit) is not { } bundle) continue;
+            foreach (var (source, rows) in PublishedRows(bundle.Path, bundle.Digest, measurer, commit))
+                if (rows.Rows.Count > 0 && missing.Remove(source)) found.Add(source, (commit, rows));
+        }
+        return found;
+    }
+
     // One comparison per source that has published base rows, where a source without head rows fails.
-    // A source main published no rows for has no comparison: it is reported and never fails.
     internal static List<(string Source, Comparison? Comparison)> Report(IReadOnlyList<string> sources,
         IReadOnlyDictionary<string, Measurement> baseRows, string headRows, IReadOnlyList<Accepted> accepted,
         double thresholdPercent)
@@ -937,7 +977,8 @@ internal static partial class ProofCostReport
           ProofCost.cs sources --matrix <selection json> [--tree <checkout> --base <commit>] [--output <file>]
           ProofCost.cs publish --rows <directory of <source>.json> --commit <measured commit> --output <json>
           ProofCost.cs report --sources <json array> --merge-base <commit> --head-rows <directory>
-              --output <directory> [--published <json> --sha256 <digest>] [--accepted <json>]
+              --output <directory> [--accepted <json>] [--published <json> --sha256 <digest> |
+              --repository <owner/name> --workflow <file> --downloads <directory>]
               [--threshold-percent <number>] [--github-summary]
         """;
 
@@ -1032,8 +1073,21 @@ internal static partial class ProofCostReport
                 var sources = JsonSerializer.Deserialize<string[]>(Required("--sources")) ?? [];
                 var accepted = AcceptedIncreases();
                 var mergeBase = Required("--merge-base");
-                var reports = Report(sources, PublishedRows(One("--published"), One("--sha256"), MeasurerKey(),
-                    mergeBase), Required("--head-rows"), accepted, Threshold());
+                string[] commits = [mergeBase];
+                var measurer = MeasurerKey();
+                Func<string, (string Path, string Digest)?> download;
+                if (One("--repository") is { } repository)
+                {
+                    commits = ComparisonCommits(mergeBase, Directory.GetCurrentDirectory());
+                    var runs = new VerificationRuns(repository, Required("--workflow"),
+                        message => Console.WriteLine("::warning::" + message));
+                    var directory = Required("--downloads");
+                    download = commit => runs.ProofCostRows(commit, directory);
+                }
+                else download = _ => One("--published") is { } path ? (path, Required("--sha256")) : null;
+                var bases = NearestRows(sources, commits, measurer, download);
+                var reports = Report(sources, bases.ToDictionary(pair => pair.Key, pair => pair.Value.Rows),
+                    Required("--head-rows"), accepted, Threshold());
                 var output = Required("--output");
                 var compared = reports.Where(report => report.Comparison is not null)
                     .Select(report => (report.Source, Comparison: report.Comparison!)).ToArray();
@@ -1044,9 +1098,10 @@ internal static partial class ProofCostReport
                 {
                     comparison?.UnusedAccepted.Clear();
                     var report = comparison is null
-                        ? $"## Proof cost of {Cell(source)} against the merge base\n\n" +
-                            $"No rows published for merge base `{mergeBase}`; not compared.\n\n"
-                        : Markdown(comparison, source);
+                        ? $"## Proof cost of {Cell(source)} — not compared\n\n" +
+                            $"No compatible rows found starting at merge base `{mergeBase}`. " +
+                            $"Checked {commits.Length} commit(s) in first-parent order.\n\n"
+                        : Markdown(comparison, source, mergeBase, bases[source].Commit);
                     Write(Path.Combine(output, source + ".md"), report);
                     if (comparison is not null) Write(SourceFile(output, source), ComparisonJson(comparison));
                     Summarize(report);
@@ -1054,10 +1109,14 @@ internal static partial class ProofCostReport
                 if (compared.Length > 0) Summarize(string.Join('\n', UnusedLines(unused)) + "\n");
                 var failed = compared.Where(report => report.Comparison.Failed).Select(report => report.Source)
                     .ToArray();
-                Console.WriteLine(failed.Length > 0 ? "Proof cost failed for: " + string.Join(", ", failed)
-                    : $"Proof cost passed: {compared.Length} sources compared, " +
-                        $"{reports.Count - compared.Length} without rows published for merge base {mergeBase}.");
-                return failed.Length == 0 ? 0 : 1;
+                var missing = sources.Where(source => !bases.ContainsKey(source)).ToArray();
+                if (missing.Length > 0)
+                    Console.WriteLine("::error title=Proof cost not compared::No compatible baseline for " +
+                        string.Join(", ", missing) + ". This advisory check is separate from Build and verify.");
+                if (failed.Length > 0) Console.WriteLine("Proof cost failed for: " + string.Join(", ", failed));
+                if (failed.Length > 0 || missing.Length > 0) return 1;
+                Console.WriteLine($"Proof cost passed: {compared.Length} sources compared.");
+                return 0;
             }
             case "publish":
             {

@@ -638,15 +638,15 @@ Test("certified library binding, main republication and observability", () =>
         "--runs artifacts/verification-suites.json",
         "name: proof-cost-head-rows-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         "pattern: proof-cost-head-rows-*",
-        // A pull request compares with the rows main published for its merge base, bound to that commit.
+        // The proof cost job searches the checked-out history and authenticates rows from main.
+        "fetch-depth: 12", "Compare proof cost with the nearest published rows",
         "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
-        "published=(--published \"" + dollar + "RUNNER_TEMP/published-rows/proof-cost-rows.json\" --sha256 \"" +
-            dollar + "PUBLISHED_SHA256\")",
+        "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
+            dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",
         // Later runs find main's rows by this job and artifact name and by the digest the job logs.
         "    name: Proof cost\n", "needs: [select, suites]",
         "name: proof-cost-rows-" + dollar + "{{ github.run_id }}-" + dollar + "{{ github.run_attempt }}",
-        "--proof-cost-rows \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
         "archive-sha256: " + dollar + "{{ steps.pack-library.outputs.archive-sha256 || " +
             "steps.donor.outputs.archive-sha256 }}",
         "ARCHIVE_SHA256: " + dollar + "{{ needs.prepare.outputs.archive-sha256 }}",

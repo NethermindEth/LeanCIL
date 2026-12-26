@@ -367,8 +367,7 @@ Require(Misattributed(members, [("Undeclared/Drain", noon.AddSeconds(90))]).Sing
     undeclared.Contains("verified by outlines-components, which does not declare it"),
     "an output a proof suite wrote outside its directories cannot be attributed and fails that suite");
 
-// One job reports every source. Without published base rows a source is not compared and cannot fail,
-// which is the only way to pass uncompared: with a base, missing head rows are a failure.
+// The job reports every source, including missing base rows and missing head measurements.
 RowsFile("head", "core", Proof("slow", 12_000_000));
 RowsFile("head", "loops", Proof("fresh", 9_000_000));
 var reports = Report(["core", "loops", "libraries", "outlines-components"], baseRows, Path.Combine(scratch, "head"), [],
@@ -384,6 +383,83 @@ Require(reports["outlines-components"] is { Failed: true } unmeasured &&
 Require(Report(["core", "loops"], PublishedRows(null, null, "measurer", "base commit"),
     Path.Combine(scratch, "head"), [], DefaultThresholdPercent).All(report => report.Comparison is null),
     "a merge base main published nothing for compares no source");
+
+// Git's first parent is the base branch even when it is older than a merged side branch.
+var historyDirectory = Directory.CreateDirectory(Path.Combine(scratch, "history")).FullName;
+string Git(params string[] args)
+{
+    var result = Execute(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", .. args],
+        historyDirectory);
+    if (result.Code != 0) throw new InvalidOperationException(result.Output);
+    return result.Output.Trim();
+}
+Git("init", "--quiet");
+var emptyTree = Git("write-tree");
+string Commit(string label, params string[] parents) =>
+    Git(["commit-tree", emptyTree, "-m", label, .. parents.SelectMany(parent => new[] { "-p", parent })]);
+var root = Commit("root");
+var side = Commit("side", root);
+var nearest = Commit("nearest", root);
+var merge = Commit("merge", nearest, side);
+var candidates = ComparisonCommits(merge, historyDirectory);
+var tip = merge;
+for (var index = 0; index <= MaximumAncestors; index++)
+    tip = Commit("newer", tip);
+var bounded = ComparisonCommits(tip, historyDirectory);
+Require(bounded.Length == MaximumAncestors + 1 && bounded[0] == tip && !bounded.Contains(merge),
+    "a long history stops at the configured number of ancestors");
+// Git makes loose objects read-only, which would prevent scratch cleanup on Windows.
+if (OperatingSystem.IsWindows())
+    foreach (var file in Directory.EnumerateFiles(historyDirectory, "*", SearchOption.AllDirectories))
+        File.SetAttributes(file, FileAttributes.Normal);
+Require(candidates.SequenceEqual([merge, nearest, root]), "a sibling push cannot donate proof cost rows");
+
+(string Path, string Digest) Bundle(string commit, string measurer, params string[] sources)
+{
+    var file = Path.Combine(scratch, commit + ".json");
+    var rows = new SortedDictionary<string, Measurement>(StringComparer.Ordinal);
+    foreach (var source in sources) rows.Add(source, Tree(commit, Proof(source, 10_000_000)));
+    var publication = new Published(Schema, measurer, commit, rows);
+    File.WriteAllText(file, JsonSerializer.Serialize(publication, ProofCostReport.Json));
+    return (file, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file))));
+}
+var nearer = Bundle(nearest, "measurer", "core");
+var older = Bundle(root, "measurer", "core", "libraries");
+var lookups = new List<string>();
+var selectedRows = NearestRows(["core", "libraries"], candidates, "measurer", commit =>
+{
+    lookups.Add(commit);
+    return commit == merge ? null : commit == nearest ? nearer : older;
+});
+Require(lookups.SequenceEqual(candidates) && selectedRows["core"].Commit == nearest &&
+    selectedRows["libraries"].Commit == root, "a missing base uses the nearest compatible rows per source");
+var fallback = Compare(selectedRows["core"].Rows, Tree("head", Proof("core", 12_000_000)), []);
+var heading = Markdown(fallback, "core", merge, selectedRows["core"].Commit);
+Require(fallback.Failed && heading.Contains($"ancestor `{nearest}` of merge base `{merge}`"),
+    "an ancestor comparison names both commits and still detects regressions");
+var current = Bundle(merge, "measurer", "core");
+Require(NearestRows(["core"], candidates, "measurer", commit =>
+    commit == merge ? current : throw new InvalidOperationException("unneeded lookup"))["core"].Commit == merge,
+    "a complete merge base stops the search");
+var empty = Bundle(merge, "measurer");
+Require(NearestRows(["core"], candidates, "measurer", commit =>
+    commit == merge ? empty : nearer)["core"].Commit == nearest, "an empty publication does not stop the search");
+var incompatible = Bundle(merge, "changed measurer", "core");
+Require(NearestRows(["core"], candidates, "measurer", commit =>
+    commit == merge ? incompatible : nearer)["core"].Commit == nearest,
+    "a publication by another measurer cannot mask compatible ancestor rows");
+var missingOutput = Path.Combine(scratch, "missing");
+var originalOut = Console.Out;
+try
+{
+    Console.SetOut(TextWriter.Null);
+    Require(ProofCostReport.Run(["report", "--sources", "[\"core\"]", "--merge-base", merge, "--head-rows",
+        Path.Combine(scratch, "head"), "--output", missingOutput]) == 1,
+        "a run with no eligible base never reports success");
+}
+finally { Console.SetOut(originalOut); }
+Require(File.ReadAllText(Path.Combine(missingOutput, "core.md")).Contains("core — not compared"),
+    "the report names the source that could not be compared");
 
 // The measurement reads a verified output's proof only from a certificate a default run accepts.
 var certificateRoot = Path.Combine(scratch, "certificates");

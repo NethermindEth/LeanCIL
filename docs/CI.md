@@ -217,10 +217,12 @@ fixture identity.
 
 ## Proof cost
 
-On a pull request the `Proof cost` job compares what each proof costs at the head with what
-`main` measured at the merge base and puts one table per source in its summary. The base is the
-first parent of the PR's merge commit, so `main`'s own changes are never attributed to the PR,
-and there is no checked-in baseline.
+On a pull request the `Proof cost` job compares the head's measurements with rows published by
+`main`. Each source has its own table in the job summary. The preferred baseline is the first
+parent of the PR's merge commit. If that commit lacks compatible rows for a source, the job
+checks up to ten earlier commits along the first-parent history, nearest first. It stops when
+it has rows for every selected source. Each table names the commit used. An ancestor comparison
+also names the merge base because it includes intervening changes on the base branch.
 
 ### Measures
 
@@ -283,14 +285,13 @@ compares that source fails the comparison.
 
 A run measures only its own tree. A push to `main` measures every source, and its `Proof cost` job
 gathers the sources that hold rows into one artifact and logs its digest; the artifact omits a
-suite that failed on `main` or left no rows and holds the rows of the suites that passed. A PR
-run takes those rows as its base when the push run of its merge base published them: the run must
-be a push of that commit on `main`, which is what reusing a certified library without replay
-requires of its producer, the file must have the digest that job logged, and its rows must come
-from the same measurer and from that commit. The measurer includes `scripts/ProofCost.lean`,
-`scripts/ProofCost/ProofProfiler.cs`, `scripts/ProofCost/ProofCostReport.cs`, the shared helpers in
-`scripts/Verification/Verification.cs`, the row schema and the two workflow steps that measure. No other run
-supplies a base, and no pull request run measures a base.
+suite that failed on `main` or left no rows and holds the rows of the suites that passed. Each
+candidate must come from a push of that commit on `main`, with the same producer checks as
+certified library reuse without replay. The file must match the digest logged by the publishing
+job. Its schema, measurer and commit must match the comparison. The measurer includes
+`scripts/ProofCost.lean`, `scripts/ProofCost/ProofProfiler.cs`, `scripts/ProofCost/ProofCostReport.cs`,
+the shared helpers under `scripts/Verification/`, the row schema and the two workflow steps
+that measure.
 
 ### Comparison
 
@@ -304,7 +305,7 @@ rows and the published rows and compares every source before it fails for any of
 | A proof measured at the base cannot be measured at the head | fails |
 | A source has a published base and no head rows, or the head has nothing measured | fails |
 | Smaller changes, improvements, and added, removed, renamed or edited-unnamed rows | reported only |
-| `main` published no rows for the source | reported as `No rows published for merge base <commit>; not compared`; does not fail |
+| No compatible rows for a source in the search | names the source as **not compared** and fails the advisory check |
 
 Both conditions of a threshold must hold, so a small proof that grows by 5% and a large module
 that grows by a small share both pass. The thresholds lie above rerun noise: reruns of one tree
@@ -312,9 +313,9 @@ differ by a few dozen heartbeats in millions and in no olean byte
 ([measurements](performance/ProofCost.md)). A module's totals decide only while the module holds
 the same rows at the base and the head.
 
-`main` has published no rows while the push run of the merge base is running or was cancelled,
-when the PR changes the measurer, and for the parent branch of a stacked pull request. A source
-passes without a comparison only in those cases.
+A push still running or cancelled, a changed measurer, or a stacked PR based on another branch
+can leave a source without compatible rows. The job reports each missing comparison separately
+from measured regressions. It never builds a second tree.
 
 `Proof cost` is a separate check and not part of `Build and verify`, so a regression shows as a
 failed check on the PR without blocking a merge the reviewer has accepted. A manual run of the
