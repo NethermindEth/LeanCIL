@@ -25,11 +25,13 @@ partial class Program
         string? assembly = null, GateBuild? build = null, GateVariant[]? variants = null,
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null,
+        string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
-        Dictionary<string, string>? importInterfaceSha256 = null);
+        Dictionary<string, string>? importInterfaceSha256 = null,
+        string[]? interfaceContracts = null, string[]? interfaceSources = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -108,7 +110,7 @@ partial class Program
         internal required string Method, ExtractionProfile;
         /// <summary>The gate's contract imports as `extract` arguments, with paths resolved.</summary>
         internal required string[] Imports;
-        /// <summary>The sidecars and implementations the gate names, whose change selects the row.</summary>
+        /// <summary>Changes to named sidecars, implementations or interface sources select this row.</summary>
         internal required string[] ImportFiles;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
@@ -844,6 +846,8 @@ partial class Program
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
                 typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
+                interfaceSources = gate.interfaceSources ?? defaults.interfaceSources,
                 imports = gate.imports ?? defaults.imports,
                 importImplementations = gate.importImplementations ?? defaults.importImplementations,
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
@@ -857,7 +861,7 @@ partial class Program
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
-            var imports = GateImports(gate, directory);
+            var (imports, interfaces) = GateImports(gate, directory);
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -945,8 +949,8 @@ partial class Program
                     ExpectedProgram = program, ProgramOf = programOf, RefutationProof = refutationProof,
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
-                    Imports = [.. imports.Arguments()],
-                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values],
+                    Imports = [.. imports.Arguments(), .. interfaces.Arguments()],
+                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values, .. interfaces.Sources.Values],
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -960,11 +964,17 @@ partial class Program
     /// The contract imports a gate names, as the `extract` options of the same names; sidecar and implementation
     /// paths are relative to the manifest's directory.
     /// </summary>
-    static ImportOptions GateImports(ProofGateEntry gate, string directory)
+    static (ImportOptions, InterfaceAssumptions) GateImports(ProofGateEntry gate, string directory)
     {
         var options = new ImportOptions();
+        var interfaces = new InterfaceAssumptions();
         try
         {
+            foreach (var contract in gate.interfaceContracts ?? [])
+                interfaces.Add(InterfaceAssumptions.ContractOption, contract);
+            foreach (var source in gate.interfaceSources ?? [])
+                interfaces.Add(InterfaceAssumptions.SourceOption, source, directory);
+            interfaces.Validate();
             foreach (var sidecar in gate.imports ?? []) options.Add("--import", sidecar, directory);
             foreach (var (option, values) in new[]
             {
@@ -977,7 +987,7 @@ partial class Program
         {
             throw new InvalidDataException("Invalid contract import of gate " + gate.name + ": " + error.Message);
         }
-        return options;
+        return (options, interfaces);
     }
 
     /// <summary>Checks the variant chains and binds each comparison to its row in the same profile.</summary>
