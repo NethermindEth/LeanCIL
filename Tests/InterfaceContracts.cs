@@ -110,6 +110,13 @@ string gates = Path.Combine(directory, "gates.json");
 string proofs = Path.Combine(directory, "GateProofs");
 Directory.CreateDirectory(proofs);
 File.Copy(proof, Path.Combine(proofs, "SizeLimit.lean"));
+File.Copy(At("lean-toolchain"), Path.Combine(proofs, "lean-toolchain"));
+File.WriteAllText(Path.Combine(proofs, "lakefile.toml"),
+    "name = \"interface-gate\"\n[[require]]\nname = \"leancil\"\ngit = " +
+    JsonSerializer.Serialize(Root.Replace('\\', '/')) + "\nrev = " +
+    JsonSerializer.Serialize(Run(["git", "rev-parse", "HEAD"]).Trim()) +
+    "\n[[lean_lib]]\nname = \"SizeLimit\"\n");
+Run(["lake", "update"], proofs);
 File.WriteAllText(gates, JsonSerializer.Serialize(new
 {
     schema = 1, proofRoot = "GateProofs", outputRoot = "GateOutputs",
