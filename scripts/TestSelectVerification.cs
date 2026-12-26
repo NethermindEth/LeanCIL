@@ -206,6 +206,7 @@ Test("test entry points", () =>
             "AggregateSpanFill", "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);

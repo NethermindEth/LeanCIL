@@ -227,6 +227,7 @@ internal static class RuntimeModels
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;
         if (Arrays.Fill(reference, profile.Architecture)) return true;
+        if (Arrays.Empty(reference, profile.Architecture)) return true;
         if (StaticSpanModel(reference, profile.Architecture)) return true;
         if (MarshalModels.CallModel(reference, profile.Architecture)) return true;
         if (BinaryModels.CallModel(reference, profile.Architecture)) return true;

@@ -5,6 +5,7 @@ import CIL.Safety.StaticMemory
 import CIL.Safety.ReferenceObservations
 import CIL.Safety.HeapObjects
 import CIL.Safety.ArrayPool
+import CIL.Safety.ArrayResults
 import CIL.Safety.NativeMethodTables
 import CIL.Resolution
 import CIL.RuntimeModel
@@ -484,6 +485,16 @@ def runModel (body : CIL.Method) (model : CIL.RuntimeModel) (pc : Nat) (frame : 
   | .spanInPlace constructor => spanInPlaceCall constructor pc frame stack memory
   | .arrayPool operation element => do
     let (memory, values) ← arrayPoolInstruction operation element stack memory
+    return .next (pc + 1) values frame memory
+  -- A fresh array stays above the caller's stack.
+  -- The span `ToArray` copies may be a home or a span field's address, read as its view.
+  | .emptyArray element => do
+    let (array, memory) ← emptyArray memory element
+    return .next (pc + 1) (.array array :: stack) frame memory
+  | .spanToArray element => do
+    let operands ← viewOperands frame memory 1 stack
+    let operands ← spanFieldOperands memory 1 operands
+    let (memory, values) ← spanToArrayInstruction element operands memory
     return .next (pc + 1) values frame memory
   | .stackProbe => match memory.pools.stackProbes with
     | sufficient :: remaining =>
