@@ -368,7 +368,7 @@ theorem parameterStorage_narrow (layouts : List RawLayout) (context : NativeDisp
 theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Array ComputedLayout}
     {original closed : RawMethod} {typeArguments : List TypeExpr} {raw : RawArguments}
     {reachable : List Bool} {method : Method} {index : Nat} {type : StorageType}
-    (specialized : SpecializationValid rawLayouts original typeArguments closed raw)
+    (specialized : SpecializationValid rawLayouts original typeArguments closed reachable raw)
     (declared : DeclaredValid closed method)
     (environment : MethodEnvironmentValid rawLayouts layouts method)
     (homes : ParameterHomesValid layouts raw reachable method)
@@ -431,7 +431,8 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
     (pins : List AssemblyPin) (platform : PlatformTable) (all : List MethodEvidence)
     (imports : List ImportSlot)
     (item : MethodEvidence) (method : Method) : Prop :=
-  SpecializationValid rawLayouts item.original item.arguments item.closed item.parameterInput ∧
+  SpecializationValid rawLayouts item.original item.arguments item.closed item.reachable
+    item.parameterInput ∧
   ParameterHomesValid layouts item.parameterInput item.reachable method ∧
   MethodLayoutsValid rawLayouts layouts method item.layoutUses ∧
   FeatureFlowValid rawLayouts.toArray (evidenceConstants all) (linkIndex method) item.closed
@@ -643,7 +644,8 @@ def managedDeclarationValid (layouts : List RawLayout) (pins : List AssemblyPin)
     (platform : PlatformTable) (item : MethodEvidence) : Bool :=
   decide (BodyDecodes pins platform item.assembly item.body item.original item.arguments
     item.signature) &&
-  decide (SpecializationValid layouts item.original item.arguments item.closed item.parameterInput) &&
+  decide (SpecializationValid layouts item.original item.arguments item.closed []
+    item.parameterInput) &&
   item.featureStates.isEmpty && item.dispatchTypes.isEmpty &&
   decide (item.body.layoutDeclarations = layoutDeclarations layouts)
 

@@ -15,7 +15,7 @@ internal static class NativeOperands
         ArraySigned64, ArrayUnsigned64, ArrayNativeInt, ArrayNativeUInt, ArrayBoolean, ArrayCharacter, ArrayComposite
     }
 
-    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming);
+    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming, NativeDispatch Dispatch);
 
     /// <summary>
     /// A stack slot's type. A callable pointer or table is named by its metadata alone, so its kind is read from
@@ -153,7 +153,7 @@ internal static class NativeOperands
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
     {
-        var dispatch = NativeDispatch.For(method);
+        var dispatch = new NativeDispatch(method, reachable);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
@@ -404,6 +404,6 @@ internal static class NativeOperands
             if (instruction.OpCode.FlowControl is not (FlowControl.Return or FlowControl.Branch or FlowControl.Throw))
                 Successor(instruction.Next);
         }
-        return new Certificate(incoming);
+        return new Certificate(incoming, dispatch);
     }
 }
