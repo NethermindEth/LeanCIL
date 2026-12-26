@@ -584,7 +584,7 @@ def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw :
     match raw.operand with
     | .call site => site.method == constructor && match site.target with
       | .managed token => match link with
-        | .aggregate index _ => match methods index with
+        | .aggregate index _ | .holder index .. => match methods index with
           | some callee => calleeMatchesSite site token callee && !isClass &&
             !callee.closed.objectReceiver
           | none => false

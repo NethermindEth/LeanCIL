@@ -47,7 +47,7 @@ internal abstract record LocalKind
         internal override InitialValue Initial() => new(InitialKind.Aggregate, Size);
     }
 
-    /// <summary>A byref-like struct holding span fields; only its address and its fields are used.</summary>
+    /// <summary>A byref-like struct whose home reserves every span field.</summary>
     internal sealed record StructWithSpans(int Size, ValueList<MetadataValidation.SpanFieldInfo> Spans) : LocalKind
     {
         internal override string ToLean() =>

@@ -290,6 +290,58 @@ theorem Memory.Renamed.storeSpanField (related : Memory.Renamed mapping scopes s
   exact .ok (related.spanFieldWrite field bound view)
 #print axioms Memory.Renamed.storeSpanField
 
+/-- The ordinary byte ranges are invariant and the view names the corresponding buffer. -/
+theorem Memory.Renamed.loadHolder (related : Memory.Renamed mapping scopes source target)
+    (formed : source.WellFormed) (home : Reference) (bound : home.allocation < mapping.sourceLimit)
+    (size : Nat) (field : SpanField) :
+    ResultRenamed mapping (fun left right => right = mapping.value left)
+      (CIL.Safety.loadHolder source home size field)
+      (CIL.Safety.loadHolder target (mapping.reference home) size field) := by
+  simp only [CIL.Safety.loadHolder]
+  split
+  · exact .error _
+  · apply (related.checkedRead home bound field.offset 1 (.address home) field.offset).bind
+    rintro front _ rfl
+    let address := { home with offset := home.offset + field.offset }
+    apply ((related.loadSpanField formed address bound).checkedAt (.address address)
+      spanFieldSize).bind
+    rintro view _ rfl
+    by_cases mismatch : (view.width != field.width || view.writable != field.writable) = true
+    · simp only [AllocationRenaming.spanView, mismatch, ite_true]
+      exact .error _
+    · simp only [AllocationRenaming.spanView, mismatch, Bool.false_eq_true, ite_false]
+      let stop := field.offset + spanFieldSize
+      let tail := { home with offset := home.offset + stop }
+      apply (related.checkedRead tail bound (size - stop) 1 (.address tail) (size - stop)).bind
+      rintro back _ rfl
+      exact .ok rfl
+#print axioms Memory.Renamed.loadHolder
+
+/-- A holder store checks the same byte ranges and reference lifetime in related memories. -/
+theorem Memory.Renamed.storeHolder (related : Memory.Renamed mapping scopes source target)
+    (home : Reference) (bound : home.allocation < mapping.sourceLimit)
+    (size : Nat) (field : SpanField) (bytes : List (BitVec 8) × List (BitVec 8))
+    (view : SpanView) (viewBound : view.reference.Below mapping.sourceLimit) :
+    ResultRenamed mapping (Memory.Renamed mapping scopes)
+      (CIL.Safety.storeHolder source home size field bytes view)
+      (CIL.Safety.storeHolder target (mapping.reference home) size field bytes
+        (mapping.spanView view)) := by
+  by_cases mismatch : (bytes.1.length != field.offset ||
+      field.offset + spanFieldSize + bytes.2.length != size ||
+      view.width != field.width || view.writable != field.writable) = true <;>
+    simp only [CIL.Safety.storeHolder, AllocationRenaming.spanView, mismatch, ite_true,
+      Bool.false_eq_true, ite_false]
+  · exact .error _
+  · apply (related.checkedWrite home bound bytes.1 1 (.address home) field.offset).bind
+    intro _ _ first
+    let tail := { home with offset := home.offset + (field.offset + spanFieldSize) }
+    apply (first.checkedWrite tail bound bytes.2 1 (.address tail) bytes.2.length).bind
+    intro _ _ second
+    let address := { home with offset := home.offset + field.offset }
+    exact (second.storeSpanField address bound view viewBound).checkedAt (.address address)
+      spanFieldSize
+#print axioms Memory.Renamed.storeHolder
+
 /-- A field address formed from a bounded struct address is itself bounded. -/
 private theorem spanFieldAddress_below (related : Memory.Renamed mapping scopes source target)
     (formed : source.WellFormed) {receiver field : Reference} {offset : Nat}

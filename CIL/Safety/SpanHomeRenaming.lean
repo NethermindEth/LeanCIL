@@ -50,9 +50,19 @@ theorem Frame.Renamed.spanView (memories : Memory.Renamed mapping scopes source 
       rcases slots with ⟨bounded, rfl⟩
       cases held with
       | span width writable view =>
-        refine (memories.loadLocal (.span width writable view) bounded).imp ?_
-        intro left right loaded same
-        exact ⟨same, loadLocal_span_below bounded loaded⟩
+        cases view with
+        | none => exact .error .invalidState
+        | some view =>
+          dsimp only [CIL.Safety.loadLocal, AllocationRenaming.localSlot, Option.map,
+            AllocationRenaming.spanView]
+          have validated := memories.spanValidate view (bounded view rfl)
+          dsimp only [AllocationRenaming.spanView] at validated
+          rw [validated]
+          split
+          · exact .error .invalidState
+          · cases view.validate source with
+            | error fault => exact .error (.memory fault view.reference 0)
+            | ok value => exact .ok ⟨rfl, bounded view rfl⟩
       | _ => exact .error .invalidState
   | _ => exact .ok ⟨rfl, bound⟩
 #print axioms Frame.Renamed.spanView

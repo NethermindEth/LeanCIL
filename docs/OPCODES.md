@@ -421,7 +421,8 @@ capability, allocates nothing, neither reads nor initializes bytes and grants no
 authority; other writable aliases can still update a readonly view's memory
 ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)). Slicing
 checks signed input ranges and permits an empty view at the allocation end. Ref structs other
-than spans are supported only as holders of span fields used by address
+than spans can hold span fields by address. Single-span holders can also move through
+`ldloc`, `stloc`, `ldobj`, `newobj` and returns
 ([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)); see
 [span reference parameters](#span-reference-parameters) for `in` and `ref readonly` spans.
 

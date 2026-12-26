@@ -14,6 +14,8 @@ using System.Reflection;
 using Mono.Cecil;
 
 // Byref-like cursors keep a span in a field: the constructor stores it, and each method loads it back.
+// Cursors also move whole: returned from a constructing call, copied between locals and read through a
+// reference, each copy carrying the view with its own position.
 using var verification = new Program();
 var assembly = At("Examples/Assembly/bin/Examples.dll");
 var root = At("artifacts/SpanFieldCursors");
@@ -52,7 +54,9 @@ foreach (var method in metadata.GetType("Examples.SpanFieldCursors").Methods.Whe
         foreach (var length in new[] { 2, 5 })
             claims.Add($"({Run(name, length, false, "memory")}).map Prod.snd = " +
                 $".ok [.scalar (.i32 {read(Bytes().AsSpan(1, length))})]");
-        claims.Add(Faults(Run(name, name == "SumTwo" ? 1 : 0, false, "memory"), ".thrown _"));
+        // Every reader but RemainingAfterOne reads a second element, through a moved cursor for those
+        // that copy, open or peek one, so a one-byte span runs past its end.
+        claims.Add(Faults(Run(name, name == "RemainingAfterOne" ? 0 : 1, false, "memory"), ".thrown _"));
         claims.Add(Faults(Run(name, 2, false, "uninitialized"), ".memory .uninitialized _ _"));
     }
     File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.Execution\nnamespace ExampleProof\n" + """

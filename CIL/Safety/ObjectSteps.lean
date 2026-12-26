@@ -97,6 +97,8 @@ variable (body : CIL.Method) (pc : Nat) (args : List Value) (frame : Frame) (mem
               (stack.drop constructor.parameters.length)
               { frame with owned := temporary.allocation :: frame.owned } temporary
               (.aggregate size) stored
+        | some (.holder callee size field) =>
+          constructHolder callee constructor.parameters.length size field frame stack memory
         | some (.object callee bases size fields) =>
           if stack.length < constructor.parameters.length then .error .invalidState
           else do

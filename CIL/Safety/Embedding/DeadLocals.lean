@@ -389,7 +389,7 @@ theorem run_padded {unpadded program : CIL.Program} {extra : Nat → List LocalS
                     cases thrown
                   · rename_i empty
                     simp only [empty]
-                    cases loaded : loadLocal returned.1 (.bytes kind temporary) with
+                    cases loaded : loadLocal returned.1 (constructorSlot kind temporary) with
                     | error _ => simp only [loaded] at ran ⊢; subst ran; rfl
                     | ok value =>
                       simp only [loaded] at ran ⊢

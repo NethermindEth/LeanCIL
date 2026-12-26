@@ -775,6 +775,7 @@ deriving instance Lean.ToExpr for CIL.EnumStorage
 deriving instance Lean.ToExpr for CIL.ArrayElement
 deriving instance Lean.ToExpr for CIL.ClassSlot
 deriving instance Lean.ToExpr for CIL.FieldShape
+deriving instance Lean.ToExpr for CIL.SpanField
 deriving instance Lean.ToExpr for CIL.ValueShape
 
 /-- The name of the shape fact `cil_field_shape` or `cil_value_shape` declares for `operand`. -/
@@ -954,9 +955,12 @@ def aggregateValueProof? (owner : Body) (type : Expr) : MetaM (Option Expr) := d
   let storage := mkAppN (mkConst ``CIL.Extraction.typeStorage_aggregate)
     #[raw, metadata, identity, indexExpr, found, ← mkEqRefl identity]
   let noWidth := mkApp (mkConst ``Option.none [.zero]) (mkConst ``Nat)
+  let spans := mkApp (mkConst ``CIL.Extraction.ComputedLayout.spans) layout
+  let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``CIL.SpanField)
+  unless ← isDefEq spans empty do return none
   return mkAppN (mkConst ``CIL.LayoutEnvironment.valueShape_aggregate)
     #[environment, type, indexExpr, layout, ← mkEqRefl (mkConst ``Bool.false),
-      ← mkEqRefl noWidth, storage, checked]
+      ← mkEqRefl noWidth, storage, checked, ← mkEqRefl empty]
 
 /-- The operand kinds that have shape facts. -/
 inductive ShapeOperand where

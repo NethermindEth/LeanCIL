@@ -934,11 +934,17 @@ The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed
 
 The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
 Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
-A struct with span fields is used only through its address, since a span has no byte encoding.
+A struct with exactly one span field can also move by value through `ldloc`, `stloc`, `ldobj`, `newobj` and a method return.
+The value carries the ordinary bytes before and after the field separately from its view.
+A load checks that both byte ranges, including padding, are initialized and readable, and revalidates the view.
+A store checks both byte counts, the field's width and access, and the permissions and lifetime required by `stfld`.
+Each copy has its own position and field while retaining the same backing buffer and view bounds.
+An `in` argument naming the field keeps its address across the call, so another argument that writes the field changes subsequent reads through the first.
+A `.holder` constructor link must match the checked size, field offset, element width and access. Its caller-owned temporary starts zeroed with an empty span and the same slot protection as a local.
+
+Multiple span fields still require address-only access.
+By-value parameters and `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields are refused.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
-Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.
-The checker refuses these by-value uses too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, `ObjectOperandsValid` admits only `sizeof` among the object opcodes naming such a struct, and `transferKind?` gives it no snapshot, so a transfer or cast of one decodes to the call hole.
-`var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
 Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
 ## Value tuples

@@ -3,7 +3,7 @@ import CIL.Safety.StaticBindingBounds
 import CIL.Safety.LiteralBindings
 import CIL.Safety.ReturnReferences
 import CIL.Safety.RenamedMemoryBelow
-import CIL.Safety.LocalLoadRenaming
+import CIL.Safety.LocalStoreRenaming
 import CIL.Safety.OutcomeContract
 
 /-!
@@ -14,6 +14,20 @@ Nested calls extend allocation and activation correspondences without changing c
 -/
 
 namespace CIL.Safety
+
+/-- Reading corresponding constructor temporaries loads corresponding values. -/
+theorem Memory.Renamed.loadConstructorSlot {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (kind : LocalKind) (home : Reference) (bound : home.allocation < mapping.sourceLimit) :
+    ResultRenamed mapping (fun left right => right = mapping.value left)
+      (CIL.Safety.loadLocal source (constructorSlot kind home))
+      (CIL.Safety.loadLocal target (constructorSlot kind (mapping.reference home))) := by
+  have bounded : (constructorSlot kind home).Below mapping.sourceLimit := by
+    cases kind <;> exact bound
+  have result := related.loadLocal formed (constructorSlot kind home) bounded
+  cases kind <;> exact result
+#print axioms Memory.Renamed.loadConstructorSlot
 
 /-- Successful corresponding instructions produce related actions and an extended allocation map. -/
 theorem MethodRenaming.step_success (transport : StepTransport)
@@ -330,11 +344,12 @@ theorem RunTrace.rename (transport : StepTransport)
         fun left right scope => childScopes left right (Or.inl scope)
       have temporaryLater : temporary.allocation < later.sourceLimit :=
         Nat.lt_of_lt_of_le temporaryBound middleExtension.source
-      have loads := returnedMemory.loadLocal (.bytes kind temporary) temporaryLater
+      have loads := returnedMemory.loadConstructorSlot returnedSourceReady kind temporary
+        temporaryLater
       rw [loaded] at loads
       obtain ⟨targetValue, targetLoaded, valueEqual⟩ := loads.success
       subst targetValue
-      change loadLocal targetReturned (.bytes kind (later.reference temporary)) =
+      change loadLocal targetReturned (constructorSlot kind (later.reference temporary)) =
         .ok (later.value value) at targetLoaded
       rw [middleExtension.reference temporary temporaryBound] at targetLoaded
       have continued := induction sourceFound targetFound methods returnedMemory
@@ -832,11 +847,12 @@ theorem run_throw_rename (transport : StepTransport)
                   fun left right scope => childScopes left right (Or.inl scope)
                 have temporaryLater : temporary.allocation < later.sourceLimit :=
                   Nat.lt_of_lt_of_le temporaryBound middleExtension.source
-                have loads := returnedMemory.loadLocal (.bytes kind temporary) temporaryLater
+                have loads := returnedMemory.loadConstructorSlot returnedSourceReady kind temporary
+                  temporaryLater
                 rw [targetFinished]
                 simp only [List.isEmpty_nil, Bool.not_true,
                   Bool.false_eq_true, ite_false]
-                cases loaded : loadLocal returned (.bytes kind temporary) with
+                cases loaded : loadLocal returned (constructorSlot kind temporary) with
                 | error reason =>
                   simp only [loaded] at failed
                   cases failed
@@ -844,7 +860,8 @@ theorem run_throw_rename (transport : StepTransport)
                   subst reason
                   rw [loaded] at loads
                   have targetLoaded := loads.thrown
-                  change loadLocal targetReturned (.bytes kind (later.reference temporary)) =
+                  change loadLocal targetReturned
+                    (constructorSlot kind (later.reference temporary)) =
                     .error (.thrown exception) at targetLoaded
                   rw [middleExtension.reference temporary temporaryBound] at targetLoaded
                   rw [targetLoaded]
@@ -853,7 +870,8 @@ theorem run_throw_rename (transport : StepTransport)
                   rw [loaded] at loads
                   obtain ⟨targetValue, targetLoaded, valueEqual⟩ := loads.success
                   subst targetValue
-                  change loadLocal targetReturned (.bytes kind (later.reference temporary)) =
+                  change loadLocal targetReturned
+                    (constructorSlot kind (later.reference temporary)) =
                     .ok (later.value value) at targetLoaded
                   rw [middleExtension.reference temporary temporaryBound] at targetLoaded
                   have continued := induction failed sourceFound targetFound methods returnedMemory

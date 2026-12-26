@@ -35,6 +35,16 @@ theorem allocateHome_fresh {alignment : Nat} {reserved : List (Nat × Nat)}
     have ids := allocation_identity_fresh _ _ _ _ ha
     exact ⟨⟨ext.next, ext.lookup⟩, ids.1, by rw [ids.1, ids.2]; exact Nat.lt_succ_self _⟩
 
+/-- A holder store keeps every allocation. -/
+theorem storeHolder_extends_allocations {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    AllocationExtension m result := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  exact (write_extends_allocations _ _ _ _ _ front).trans
+    ((write_extends_allocations _ _ _ _ _ back).trans (storeSpanField_extension assigned))
+#print axioms storeHolder_extends_allocations
+
 theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSlot)
     (value : Value) (h : storeLocal m slot value = .ok (final, result)) :
     AllocationExtension m result := by
@@ -42,6 +52,7 @@ theorem storeLocal_extends_allocations (m result : Memory) (slot final : LocalSl
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
     | exact .refl m
+    | solve | exact storeHolder_extends_allocations (by assumption)
     | solve | exact write_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_extends_allocations _ _ _ _ _ (checkedAt_ok (by assumption))
     | cases h
@@ -218,12 +229,23 @@ theorem writeSnapshot_staticBindings {m result : Memory} {r : Reference}
     have registry := write_staticBindings hw
     exact registry
 
+/-- A holder store preserves the static registry. -/
+theorem storeHolder_staticBindings {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.staticBindings = m.staticBindings := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_staticBindings back).trans (write_staticBindings front)
+#print axioms storeHolder_staticBindings
+
 theorem storeLocal_staticBindings {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
     result.staticBindings = m.staticBindings := by
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_staticBindings (by assumption)
     | solve | exact write_staticBindings (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_staticBindings (checkedAt_ok (by assumption))
     | cases h
@@ -253,6 +275,16 @@ theorem writeSnapshot_stackLimit {m result : Memory} {r : Reference}
     have kept := write_stackLimit hw
     exact kept
 
+/-- A holder store preserves the stack quota. -/
+theorem storeHolder_stackLimit {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.stackLimit = m.stackLimit := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_stackLimit back).trans (write_stackLimit front)
+#print axioms storeHolder_stackLimit
+
 /-- Storing a local leaves the stack allocation quota unchanged. -/
 theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -260,6 +292,7 @@ theorem storeLocal_stackLimit {m result : Memory} {slot final : LocalSlot} {valu
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_stackLimit (by assumption)
     | solve | exact write_stackLimit (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_stackLimit (checkedAt_ok (by assumption))
     | cases h
@@ -311,6 +344,16 @@ theorem writeSnapshot_heapBudget {m result : Memory} {r : Reference}
     have budget := write_heapBudget hw
     exact budget
 
+/-- A holder store preserves the heap budget. -/
+theorem storeHolder_heapBudget {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.heapBudget = m.heapBudget := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_heapBudget back).trans (write_heapBudget front)
+#print axioms storeHolder_heapBudget
+
 /-- Storing a local charges nothing to the object heap budget. -/
 theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -318,6 +361,7 @@ theorem storeLocal_heapBudget {m result : Memory} {slot final : LocalSlot} {valu
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_heapBudget (by assumption)
     | solve | exact write_heapBudget (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_heapBudget (checkedAt_ok (by assumption))
     | cases h
@@ -347,6 +391,16 @@ theorem writeSnapshot_literals {m result : Memory} {r : Reference}
     have literals := write_literals hw
     exact literals
 
+/-- A holder store preserves literal bindings. -/
+theorem storeHolder_literals {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    result.literals = m.literals := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_literals back).trans (write_literals front)
+#print axioms storeHolder_literals
+
 /-- Storing a local never rebinds a string literal. -/
 theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) :
@@ -354,6 +408,7 @@ theorem storeLocal_literals {m result : Memory} {slot final : LocalSlot} {value 
   unfold storeLocal at h
   repeat' first
     | rfl
+    | solve | exact storeHolder_literals (by assumption)
     | solve | exact write_literals (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_literals (checkedAt_ok (by assumption))
     | cases h
@@ -384,12 +439,23 @@ theorem writeSnapshot_objectsKept {m result : Memory} {r : Reference}
     have kept := write_objectsKept hw
     exact kept
 
+/-- A holder store leaves the class instances unchanged. -/
+theorem storeHolder_objectsKept {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    ObjectsKept m result := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_objectsKept front).trans ((write_objectsKept back).trans (.of_allocations rfl))
+#print axioms storeHolder_objectsKept
+
 /-- Storing a local creates no class instance. -/
 theorem storeLocal_objectsKept {m result : Memory} {slot final : LocalSlot} {value : Value}
     (h : storeLocal m slot value = .ok (final, result)) : ObjectsKept m result := by
   unfold storeLocal at h
   repeat' first
     | exact .refl _
+    | solve | exact storeHolder_objectsKept (by assumption)
     | solve | exact write_objectsKept (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_objectsKept (checkedAt_ok (by assumption))
     | cases h
@@ -426,6 +492,34 @@ theorem storeLocal_above {m result : Memory} {slot final : LocalSlot} {value : V
     | split at h
     | simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
 
+/-- A holder store affects only the allocation that owns the field. -/
+theorem storeHolder_memory_below {m result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {watermark : Nat} (above : watermark ≤ home.allocation)
+    (stored : storeHolder m home size field bytes view = .ok result) :
+    MemoryBelow watermark m result := by
+  obtain ⟨_, second, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  apply (write_preserves_memory_below _ _ _ _ _ _ above front).trans
+  let suffix := { home with offset := home.offset + (field.offset + spanFieldSize) }
+  apply (write_preserves_memory_below _ _ suffix _ _ _ above back).trans
+  refine ⟨fun _ _ => rfl, ?_, ?_, ?_, fun _ _ => rfl⟩
+  · intro id old offset
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    simp [spanFieldWrite, setSlot, different]
+  · intro id old offset writing
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    let address := { home with offset := home.offset + field.offset }
+    let saved := setSlot second address view.reference
+    change permitted { saved with views := writeViews saved address spanFieldSize }
+      writing ⟨id, offset⟩ = _
+    rw [writeViews_permitted]
+    simp [permitted, viewContains, saved, address, setSlot, Ne.symm different]
+  · intro id old offset
+    have different := Nat.ne_of_lt (Nat.lt_of_lt_of_le old above)
+    simp [spanFieldWrite, setSlot, different]
+#print axioms storeHolder_memory_below
+
 theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {value : Value}
     {watermark : Nat} (above : slot.Above watermark)
     (h : storeLocal m slot value = .ok (final, result)) : MemoryBelow watermark m result := by
@@ -433,6 +527,7 @@ theorem storeLocal_memory_below {m result : Memory} {slot final : LocalSlot} {va
   repeat' first
     | contradiction
     | exact .refl _ _
+    | solve | exact storeHolder_memory_below above (by assumption)
     | solve | exact write_preserves_memory_below _ _ _ _ _ _ above (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_preserves_memory_below _ _ _ _ _ _ above
                   (checkedAt_ok (by assumption))

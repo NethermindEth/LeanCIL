@@ -283,4 +283,69 @@ theorem spanFieldOperand_ok {memory : Memory} {value result : Value}
        · cases converted; exact .inr ⟨_, rfl⟩)
 #print axioms spanFieldOperand_ok
 
+/-- A holder load reads only ordinary bytes as bytes. Its field must have the declared
+    width and access, and its backing storage must still be live. -/
+def loadHolder (memory : Memory) (home : Reference) (size : Nat) (field : SpanField) :
+    ExecutionResult Value := do
+  let stop := field.offset + spanFieldSize
+  if size < stop then .error .invalidState else
+    let front ← checkedAt (.address home) field.offset (read memory home field.offset 1)
+    let address := { home with offset := home.offset + field.offset }
+    let view ← checkedAt (.address address) spanFieldSize (loadSpanField memory address)
+    if view.width != field.width || view.writable != field.writable then .error .invalidState
+    else
+      let tail := { home with offset := home.offset + stop }
+      let back ← checkedAt (.address tail) (size - stop) (read memory tail (size - stop) 1)
+      return .holder (front, back) view
+
+/-- A holder store checks both byte ranges and assigns the view through the reserved slot,
+    including the same lifetime check as a direct field store. -/
+def storeHolder (memory : Memory) (home : Reference) (size : Nat) (field : SpanField)
+    (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) : ExecutionResult Memory := do
+  let stop := field.offset + spanFieldSize
+  if bytes.1.length != field.offset || stop + bytes.2.length != size ||
+      view.width != field.width || view.writable != field.writable then
+    .error .invalidState
+  else
+    let first ← checkedAt (.address home) field.offset (write memory home bytes.1 1)
+    let tail := { home with offset := home.offset + stop }
+    let second ← checkedAt (.address tail) bytes.2.length (write first tail bytes.2 1)
+    let address := { home with offset := home.offset + field.offset }
+    checkedAt (.address address) spanFieldSize (storeSpanField second address view)
+
+/-- A typed holder load through either a writable or read-only reference. -/
+def transferHolder (size : Nat) (field : SpanField) (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) :=
+  match stack with
+  | .reference (.address home) :: rest | .readOnlyReference (.address home) :: rest => do
+    return (memory, (← loadHolder memory home size field) :: rest)
+  | .reference .null :: _ | .readOnlyReference .null :: _ =>
+    .error (.memory .nullDereference .null 0)
+  | _ => .error .invalidState
+
+/-- Loads or stores a typed primitive, struct or vector using its checked storage shape.
+    A span load accepts only a span value, which stays in place (`step` has already read a home
+    as its slot's view); a null reference faults as a null dereference and any other operand is
+    invalid. -/
+def transferObject (shape : ValueShape) (store : Bool) (stack : List Value) (memory : Memory) :
+    ExecutionResult (Memory × List Value) :=
+  match shape, store with
+  | .primitive width signed, false => observedTransfer (.scalar width signed) false stack memory
+  | .primitive width _, true => observedTransfer (.scalar width false) true stack memory
+  | .aggregate size, store => observedTransfer (.snapshot (.aggregate size)) store stack memory
+  | .vector 16, false => memoryInstruction .load128 stack memory
+  | .vector 32, false => memoryInstruction .load256 stack memory
+  | .vector 64, false => memoryInstruction .load512 stack memory
+  | .vector 16, true => memoryInstruction .store128 stack memory
+  | .vector 32, true => memoryInstruction .store256 stack memory
+  | .vector 64, true => memoryInstruction .store512 stack memory
+  | .holder size field, false => transferHolder size field stack memory
+  | .span, false => match stack with
+    | .bufferSpan _ :: _ | .span .. :: _ => .ok (memory, stack)
+    | .reference .null :: _ | .readOnlyReference .null :: _ =>
+      .error (.memory .nullDereference .null 0)
+    | _ => .error .invalidState
+  | .unsupported reason, _ => .error (.unsupported reason)
+  | _, _ => .error (.unsupported "Object transfer shape")
+
 end CIL.Safety

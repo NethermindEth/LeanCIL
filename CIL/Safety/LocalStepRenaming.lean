@@ -18,7 +18,8 @@ theorem Frame.Renamed.stepLdloc {indices : LocalIndexMap} {mapping : AllocationR
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (memories : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
-    (sourceBody targetBody : CIL.Method) (position pc : Nat) (arguments stack : List Value) :
+    (formed : source.WellFormed) (sourceBody targetBody : CIL.Method)
+    (position pc : Nat) (arguments stack : List Value) :
     ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
       (step sourceBody (.ldloc position) pc arguments sourceFrame stack source)
       (step targetBody (.ldloc (indices.index position)) pc (arguments.map mapping.value)
@@ -32,7 +33,7 @@ theorem Frame.Renamed.stepLdloc {indices : LocalIndexMap} {mapping : AllocationR
   | none => exact .error .invalidState
   | @some slot otherSlot slots =>
     rcases slots with ⟨bounded, rfl⟩
-    apply (memories.loadLocal slot bounded).bindWithSuccess
+    apply (memories.loadLocal formed slot bounded).bindWithSuccess
     intro value otherValue loaded same
     subst otherValue
     rw [indices.push_of_not_home mapping stack (loadLocal_not_spanHome loaded)]

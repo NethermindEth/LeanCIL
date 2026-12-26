@@ -75,7 +75,7 @@ theorem Memory.Renamed.checkedValue {mapping : AllocationRenaming}
     apply (related.formValue reference bound).bind
     intro left right same
     exact .ok rfl
-  | bufferSpan view =>
+  | bufferSpan view | holder _ view =>
     dsimp only [CIL.Safety.checkedValue, AllocationRenaming.value]
     have validation : ResultEquivalent Eq (view.validate source)
         ((mapping.spanView view).validate target) := by

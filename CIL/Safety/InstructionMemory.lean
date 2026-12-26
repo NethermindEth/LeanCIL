@@ -27,6 +27,8 @@ inductive Value where
   | span (reference : ManagedReference) (length : Nat)
   /-- A typed primitive buffer view, including whether writes through it are permitted. -/
   | bufferSpan (view : SpanView)
+  /-- The ordinary bytes before and after a single reserved field, and the view it holds. -/
+  | holder (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView)
   /-- A supplied primitive array; its length is immutable and does not grant byte authority. -/
   | array (view : ArrayView)
   /-- A reference obtained through a readonly view. Loads and field reads go through it, field
@@ -1771,30 +1773,6 @@ theorem instruction_continues {op : CIL.Instruction} {stack : List Value} {memor
   · split at ran <;> first | rfl | cases ran
 
 #print axioms instruction_continues
-
-/-- Loads or stores a typed primitive, struct or vector using its checked storage shape.
-    A span load accepts only a span value, which stays in place (`step` has already read a home
-    as its slot's view); a null reference faults as a null dereference and any other operand is
-    invalid. -/
-def transferObject (shape : ValueShape) (store : Bool) (stack : List Value) (memory : Memory) :
-    ExecutionResult (Memory × List Value) :=
-  match shape, store with
-  | .primitive width signed, false => observedTransfer (.scalar width signed) false stack memory
-  | .primitive width _, true => observedTransfer (.scalar width false) true stack memory
-  | .aggregate size, store => observedTransfer (.snapshot (.aggregate size)) store stack memory
-  | .vector 16, false => memoryInstruction .load128 stack memory
-  | .vector 32, false => memoryInstruction .load256 stack memory
-  | .vector 64, false => memoryInstruction .load512 stack memory
-  | .vector 16, true => memoryInstruction .store128 stack memory
-  | .vector 32, true => memoryInstruction .store256 stack memory
-  | .vector 64, true => memoryInstruction .store512 stack memory
-  | .span, false => match stack with
-    | .bufferSpan _ :: _ | .span .. :: _ => .ok (memory, stack)
-    | .reference .null :: _ | .readOnlyReference .null :: _ =>
-      .error (.memory .nullDereference .null 0)
-    | _ => .error .invalidState
-  | .unsupported reason, _ => .error (.unsupported reason)
-  | _, _ => .error (.unsupported "Object transfer shape")
 
 /-- Runs `ops` in order with `instruction`, stopping at the first fault. For straight-line
     examples only: it has no branches, calls or frames, which `run` handles. -/

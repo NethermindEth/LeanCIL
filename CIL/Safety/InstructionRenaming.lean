@@ -1,4 +1,5 @@
 import CIL.Safety.MemoryInstructionRenaming
+import CIL.Safety.SpanFieldRenaming
 import CIL.Safety.NativeMethodTableRenaming
 
 /-!
@@ -701,6 +702,17 @@ theorem Memory.Renamed.transferObjectResult {mapping : AllocationRenaming}
       (transferObject shape store (stack.map (indices.value mapping)) target) := by
   unfold transferObject at observable ⊢
   split at observable
+  all_goals try
+    unfold transferHolder at observable ⊢
+    split at observable
+    all_goals first
+      | cases observable
+      | (rename_i home rest
+         have bound : home.allocation < mapping.sourceLimit := bounds _ List.mem_cons_self
+         simp only [List.map_cons, LocalIndexMap.value, AllocationRenaming.managedReference]
+         apply (related.loadHolder formed home bound _ _).bindWithSuccess
+         rintro value _ loaded rfl
+         exact .ok ⟨related, indices.push_of_not_home mapping rest (loadHolder_valid loaded).2⟩)
   all_goals first
     | exact related.observedTransferResult _ _ formed _ bounds observable
     | exact related.memoryInstructionResult _ formed _ bounds observable

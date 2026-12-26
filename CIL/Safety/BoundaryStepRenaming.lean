@@ -217,7 +217,7 @@ private theorem Memory.Renamed.stepTypeTest {indices : LocalIndexMap}
       | .scalar _ :: _, _ | .methodPointer _ :: _, _ | .methodTable _ :: _, _
       | .reference _ :: _, _ | .readOnlyReference _ :: _, _ | .span .. :: _, _
       | .typeHandle _ :: _, _ | .runtimeType _ :: _, _
-      | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ =>
+      | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ | .holder .. :: _, _ =>
         dsimp only [pureArity, CIL.Safety.instruction]
         simp only [indices.unspecifiedOperands mapping]
         split <;> exact .error _)
@@ -947,7 +947,7 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
           | .object .null :: _ => exact .error _
           | .scalar _ :: _ | .methodPointer _ :: _ | .methodTable _ :: _ | .reference _ :: _
           | .readOnlyReference _ :: _ | .span .. :: _ | .bufferSpan _ :: _ | .array _ :: _
-          | .typeHandle _ :: _ | .runtimeType _ :: _ | .spanHome _ :: _ =>
+          | .typeHandle _ :: _ | .runtimeType _ :: _ | .spanHome _ :: _ | .holder .. :: _ =>
             exact .error _
     case virtual targets =>
       try dsimp only
@@ -988,7 +988,7 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
           | .scalar _ :: _, _ | .methodPointer _ :: _, _ | .methodTable _ :: _, _
           | .reference _ :: _, _ | .readOnlyReference _ :: _, _ | .span .. :: _, _
           | .typeHandle _ :: _, _ | .runtimeType _ :: _, _
-          | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ =>
+          | .bufferSpan _ :: _, _ | .array _ :: _, _ | .spanHome _ :: _, _ | .holder .. :: _, _ =>
             exact .error _
 #print axioms Memory.Renamed.stepCallvirt
 

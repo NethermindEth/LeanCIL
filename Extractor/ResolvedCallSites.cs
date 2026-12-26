@@ -116,13 +116,22 @@ internal sealed class ResolvedCallSites
                     Code.Ldftn => $".address {index}",
                     Code.Newobj when ObjectTypes.Candidate(target.DeclaringType) =>
                         InstanceLink(target, index, layouts),
-                    Code.Newobj => $".aggregate {index} {layouts.Size(MethodSpecialization.DeclaringType(target))}",
+                    Code.Newobj => ValueLink(MethodSpecialization.DeclaringType(target), index, layouts),
                     _ => $".direct {index}"
                 };
                 entries.Add((pc, link));
             }
         }
         return entries;
+    }
+
+    /// <summary>A holder constructor needs a temporary with its field reserved.</summary>
+    static string ValueLink(TypeReference owner, int index, MetadataValidation.LayoutContext layouts)
+    {
+        var layout = layouts.AggregateLayout(owner);
+        return layout.Spans is [var field]
+            ? $".holder {index} {layout.Size} {field.ToLean()}"
+            : $".aggregate {index} {layout.Size}";
     }
 
     string InstanceLink(MethodDefinition constructor, int index, MetadataValidation.LayoutContext layouts)
