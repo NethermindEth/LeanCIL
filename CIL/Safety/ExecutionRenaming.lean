@@ -21,8 +21,8 @@ theorem Memory.Renamed.loadConstructorSlot {mapping : AllocationRenaming}
     (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
     (kind : LocalKind) (home : Reference) (bound : home.allocation < mapping.sourceLimit) :
     ResultRenamed mapping (fun left right => right = mapping.value left)
-      (loadLocal source (constructorSlot kind home))
-      (loadLocal target (constructorSlot kind (mapping.reference home))) := by
+      (CIL.Safety.loadLocal source (constructorSlot kind home))
+      (CIL.Safety.loadLocal target (constructorSlot kind (mapping.reference home))) := by
   have bounded : (constructorSlot kind home).Below mapping.sourceLimit := by
     cases kind <;> exact bound
   have result := related.loadLocal formed (constructorSlot kind home) bounded
