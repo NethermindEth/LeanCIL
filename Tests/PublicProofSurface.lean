@@ -126,6 +126,16 @@ theorem aligned_zero_rewrite (program : CIL.Program) (index : Nat)
     rw [avx512_incoming]
 #print axioms aligned_zero_rewrite
 
+open CIL.Vector in
+/-- A hand-written zero operand admits the same rewrite as a stepped Vector256.Zero. -/
+theorem explicit_zero_rewrite (a b c d : CIL.W64) :
+    CIL.evalIntrinsic (.avx512 .alignRight64)
+      [.v256 (pack256 a b c d), .v256 0, .i32 3#32] =
+      some (.v256 (pack256 0 a b c)) := by
+  simp only [cil_eval]
+  rw [avx512_incoming]
+#print axioms explicit_zero_rewrite
+
 /-- The literal exposed by evaluation matches a consumer's pattern at every vector width. -/
 theorem vector_zero_literals (accept : Option CIL.Value → Prop)
     (small : accept (some (.v128 0#128))) (medium : accept (some (.v256 0#256)))

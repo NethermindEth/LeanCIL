@@ -217,6 +217,18 @@ theorem checked_broadcast_shiftRight (value count : W64) :
 
 #print axioms checked_broadcast_shiftRight
 
+/-- An explicit zero operand has the same form as the result of Vector128.Zero. -/
+@[cil_eval] theorem vectorZero128 : (0 : BitVec 128) = 0#128 := rfl
+#print axioms vectorZero128
+
+/-- An explicit zero operand has the same form as the result of Vector256.Zero. -/
+@[cil_eval] theorem vectorZero256 : (0 : BitVec 256) = 0#256 := rfl
+#print axioms vectorZero256
+
+/-- An explicit zero operand has the same form as the result of Vector512.Zero. -/
+@[cil_eval] theorem vectorZero512 : (0 : BitVec 512) = 0#512 := rfl
+#print axioms vectorZero512
+
 attribute [cil_eval]
   CIL.Vector.intrinsic_create128 CIL.Vector.intrinsic_create128_broadcast
   CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_create256_broadcast
