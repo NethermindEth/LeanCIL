@@ -23,6 +23,7 @@ internal static class RuntimeModels
     private const string V128UInt64 = $"{Intrinsics}.Vector128`1<System.UInt64>";
     private const string V128UInt32 = $"{Intrinsics}.Vector128`1<System.UInt32>";
     private const string V64UInt64 = $"{Intrinsics}.Vector64`1<System.UInt64>";
+    private const string V64UInt32 = $"{Intrinsics}.Vector64`1<System.UInt32>";
     private const string V256Byte = $"{Intrinsics}.Vector256`1<System.Byte>";
     private const string V256UInt64 = $"{Intrinsics}.Vector256`1<System.UInt64>";
     private const string V256UInt32 = $"{Intrinsics}.Vector256`1<System.UInt32>";
@@ -227,6 +228,7 @@ internal static class RuntimeModels
         if (Spans.ConstructorOperation(reference, profile.Architecture))
             return true;
         if (Arrays.Fill(reference, profile.Architecture)) return true;
+        if (Arrays.Empty(reference, profile.Architecture)) return true;
         if (StaticSpanModel(reference, profile.Architecture)) return true;
         if (MarshalModels.CallModel(reference, profile.Architecture)) return true;
         if (BinaryModels.CallModel(reference, profile.Architecture)) return true;
@@ -449,8 +451,7 @@ internal static class RuntimeModels
         return signatures;
     }
 
-    // A Vector64<ulong> is one 64-bit lane, so it is admitted only on the evaluation stack between
-    // these calls, and only at ulong.
+    // Portable transfers and conversions use Vector64<ulong>. Only the two AdvSimd calls use Vector64<uint>.
     private static void AddVector64Signatures(HashSet<string> signatures)
     {
         var owner = $"{Intrinsics}.Vector64";
@@ -532,6 +533,10 @@ internal static class RuntimeModels
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::ExtractVector128({V128UInt64},{V128UInt64},System.Byte)" =>
                 Require(Feature.AdvSimd),
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::ReverseElement8({V128UInt64})" =>
+                Require(Feature.AdvSimd),
+            $"{V64UInt32} {Intrinsics}.Arm.AdvSimd::ExtractNarrowingLower({V128UInt64})" =>
+                Require(Feature.AdvSimd),
+            $"{V128UInt64} {Intrinsics}.Arm.AdvSimd::MultiplyWideningLower({V64UInt32},{V64UInt32})" =>
                 Require(Feature.AdvSimd),
             $"{V128UInt64} {Intrinsics}.Arm.AdvSimd/Arm64::ZipLow({V128UInt64},{V128UInt64})" =>
                 Require(Feature.AdvSimd),

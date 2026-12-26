@@ -207,6 +207,7 @@ Test("test entry points", () =>
             "AggregateSpanFill", "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);
@@ -493,6 +494,7 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
     Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/ContractImports/SpanCallerProof.lean"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =

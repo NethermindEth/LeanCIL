@@ -63,6 +63,8 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         (PlatformAssemblies.SystemMemory.ToDisplay(), "Extraction.spanMemoryScope"),
     ];
 
+    internal static string ScopeTerm(string assembly) => Scope(assembly);
+
     static string Scope(string assembly) =>
         NamedScopes.FirstOrDefault(scope => scope.Assembly == assembly).Term ?? Quote(assembly);
 

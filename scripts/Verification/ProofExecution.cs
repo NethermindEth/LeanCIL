@@ -906,7 +906,8 @@ partial class Program
             {
                 stage?.Invoke("deep checks");
                 deep = BuildDeepSession(fresh, leanPath, Path.Combine(fresh, "Extracted.olean"),
-                    extraction, matchedPins!, () => stage?.Invoke("deep-check sources"), extractedKey, checkedClosures);
+                    extraction, matchedPins!, () => stage?.Invoke("deep-check sources"), extractedKey, checkedClosures,
+                    deepRun?.Attempt);
                 if (deep.Restored)
                 {
                     deepCacheHits++;
