@@ -298,12 +298,12 @@ foreach (string path in identity.GetProperty("imports").EnumerateArray()
 string identityPath = Path.Combine(output, "identity.json");
 string currentIdentity = File.ReadAllText(identityPath);
 JsonObject oldIdentity = JsonNode.Parse(currentIdentity)!.AsObject();
-oldIdentity["schema"] = 2;
+oldIdentity["schema"] = 3;
 File.WriteAllText(identityPath, oldIdentity.ToJsonString());
 Reject([.. cli, "check", output], "Unsupported extraction manifest schema; run leancil extract again.");
 File.WriteAllText(identityPath, currentIdentity);
 string generated = File.ReadAllText(Path.Combine(output, "Extracted.lean"));
-if (identity.GetProperty("schema").GetInt32() != 3 || identity.GetProperty("imports").GetArrayLength() != 1 ||
+if (identity.GetProperty("schema").GetInt32() != 4 || identity.GetProperty("imports").GetArrayLength() != 1 ||
     DirectLinks(generated, 1).Length == 0 || generated.Contains(expectedHash, StringComparison.Ordinal) ||
     !File.ReadAllText(Path.Combine(output, "ExtractedImports.lean")).Contains("@_root_.CIL.Safety.MethodContract.Holds _ _ _root_.ImportFixture.addOne linked 1", StringComparison.Ordinal))
     throw new InvalidOperationException("Import slot, conditional contract or implementation-independent extraction missing.");

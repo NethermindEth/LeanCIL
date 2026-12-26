@@ -780,6 +780,7 @@ internal static class MetadataValidation
                     var type = InReferences.Parameter(parameter.ParameterType);
                     if (SpanReferences.Is(type))
                         SpanReferences.ValidateParameter(method, parameter, module, profile.Architecture);
+                    else if (InterfaceAssumptions.Opaque(type)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
                     ByValue(type, module, profile.Architecture);
@@ -821,6 +822,16 @@ internal static class MetadataValidation
                 if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;
+                }
+                if (imports is not null && instruction.OpCode.Code == Code.Callvirt)
+                {
+                    bool assumed;
+                    try { assumed = imports.AdmitInterface(reference, instruction, module); }
+                    catch (InvalidDataException error) when (Rejections.Of(error) is null)
+                    {
+                        throw Call("Rejected interface call", reference, method, instruction, error.Message, error);
+                    }
+                    if (assumed) return;
                 }
 
                 if (ObjectTypes.ReceiverCall(instruction))
@@ -1058,7 +1069,7 @@ internal static class MetadataValidation
             .ToDictionary(pair => pair.method, pair => pair.index);
         var constrainedTargets = new ConstrainedCalls.TargetIndex(methods);
         var layoutContext = new LayoutContext(module, profile.Architecture);
-        var boundConstructors = ManagedConstructorPackage.Bound(methods, profile, imports?.Bindings.Count ?? 0);
+        var boundConstructors = ManagedConstructorPackage.Bound(methods, profile, imports?.SlotCount ?? 0);
         foreach (var method in methods)
         {
             var constructorSites = boundConstructors(method);
