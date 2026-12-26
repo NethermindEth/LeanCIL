@@ -6366,6 +6366,8 @@ private def rewriteCallPostTarget (callName : Name)
     let postTy := mkAppN (mkConst ``CIL.Safety.MethodContract.post)
       #[inTy, outTy, contract, inExpr, beforeMem, afterMem, outExpr]
     let postW ← reduceContractPostType postTy
+    if (← getOptions).getBool `diagnostics false then
+      dbg_trace "call post reduced {← IO.getNumHeartbeats}"
     let mut work : Array (Expr × Expr) :=
       #[(mkApp2 (mkConst ``id [Level.zero]) postW rawPost, postW)]
     let mut memEq? : Option Expr := none
@@ -6491,6 +6493,8 @@ private def rewriteCallPostTarget (callName : Name)
     -- A later pop can discard the flag. Keep its variable in the stack until the walk ends,
     -- so checking a step never needs to reduce the condition to compare two stack terms.
     if let (some flags, some (_, rhs), some output) := (flags?, outEq?, outFVar?) then
+      if (← getOptions).getBool `diagnostics false then
+        dbg_trace "call result {rhs.getAppNumArgs} {rhs.getAppFn} {← IO.getNumHeartbeats}"
       if rhs.consumeMData.isAppOfArity ``ite 5 && (← whnfR outTy).isAppOfArity ``BitVec 1 then
         flags.modify (·.push output)
         outEq? := none
@@ -9405,6 +9409,8 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
       throwError diag
     throw err
   finishReturnedFlags (← flags.get)
+  if (← getOptions).getBool `diagnostics false then
+    dbg_trace "walk flags {(← flags.get).size} {← IO.getNumHeartbeats}"
   exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic in
