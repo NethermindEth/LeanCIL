@@ -1,32 +1,34 @@
-using System.Runtime.CompilerServices;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 namespace Nethermind.LeanCIL;
 
-// Raw call sites determine the only callable representation admitted for a native table body.
+// The profile can change which calli sites are live, even in the same method definition.
 internal sealed class NativeDispatch
 {
-    static readonly ConditionalWeakTable<MethodDefinition, NativeDispatch> Cache = new();
     readonly Mono.Cecil.CallSite? signature;
     readonly HashSet<int> pointerLocals = [];
 
-    NativeDispatch(MethodDefinition method)
+    internal NativeDispatch(MethodDefinition method, IReadOnlySet<Instruction> reachable)
     {
-        var calls = method.Body.Instructions.Where(instruction => instruction.OpCode.Code == Code.Calli)
-            .Select(instruction => (Mono.Cecil.CallSite)instruction.Operand).ToArray();
-        if (calls.Length == 0 || calls.Any(site => !ManagedPointers.SameSignature(calls[0], site))) return;
-        signature = calls[0];
-        foreach (var instruction in method.Body.Instructions.Where(instruction => instruction.OpCode.Code == Code.Calli))
+        foreach (var instruction in method.Body.Instructions)
         {
+            if (instruction.OpCode.Code != Code.Calli || !reachable.Contains(instruction)) continue;
+            var site = (Mono.Cecil.CallSite)instruction.Operand;
+            signature ??= site;
+            if (!ManagedPointers.SameSignature(signature, site))
+            {
+                signature = null;
+                return;
+            }
+
             var previous = instruction.Previous;
-            if (previous?.OpCode.Code == Code.Tail) previous = previous.Previous;
-            if (previous?.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or
+            if (previous?.OpCode.Code == Code.Tail && reachable.Contains(previous)) previous = previous.Previous;
+            if (previous is null || !reachable.Contains(previous)) continue;
+            if (previous.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or
                 Code.Ldloc_2 or Code.Ldloc_3) pointerLocals.Add(FeatureConstants.Local(previous));
         }
     }
-
-    internal static NativeDispatch For(MethodDefinition method) => Cache.GetValue(method, static value => new(value));
 
     internal LocalKind? Kind(TypeReference type, int? local = null)
     {

@@ -874,9 +874,12 @@ calls, unmanaged conventions, null table entries and mutable tables are excluded
 
 Immutable native handler tables require a faithful explicit runtime-slot binding, live static
 storage, aligned initialized readable bytes and an exact catalog signature. Targets are supplied
-identities and are not decoded addresses. Each method has one supported indirect signature;
-table-pointer handler signatures are excluded. These handler tables are not arbitrary mutable
-raw-pointer dispatch.
+identities and are not decoded addresses. The reachable `calli` sites must agree on one signature
+for native table storage. The same feature-flow mask determines the frame storage and scalar
+stack checks. Only a live local load immediately before a live `calli` (optionally separated by
+`tail.`) marks a native integer local as a method pointer. A dead call leaves native integers
+and native pointer parameters in their ordinary storage. Table-pointer handler signatures
+and arbitrary mutable raw-pointer dispatch are excluded.
 
 ## Integer enums
 

@@ -657,7 +657,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         lean.AppendLine(string.Join(" ",
             $"""theorem method{number}_specialization_validated : Extraction.SpecializationValid rawLayouts""",
             $"""method{number}Original method{number}TypeArgumentsRaw method{number}Closed""",
-            $"""method{number}RawArguments := by constructor <;> cil_kernel_rfl"""));
+            $"""method{number}Reachable method{number}RawArguments := by constructor <;> cil_kernel_rfl"""));
         var assembly = $"assembly{Pinned.Index(method.Module)}";
         var proofs = string.Join(", ", body.Identified, body.TablesValid, "by cil_kernel_rfl",
             "pinned_identities_listed", "rfl", "by cil_kernel_rfl", "by cil_kernel_rfl", "by cil_body_decodes");

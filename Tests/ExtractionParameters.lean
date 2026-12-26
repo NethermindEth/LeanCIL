@@ -250,7 +250,7 @@ private theorem orElse_span {native : Option StorageType} {layouts : List RawLay
 theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array ComputedLayout}
     {closed : RawMethod} {raw : RawArguments} {kinds : List LocalKind} {index : Nat}
     {type : TypeExpr} {kind : LocalKind}
-    (arguments : closedArguments layouts closed = some raw)
+    {reachable : List Bool} (arguments : closedArguments layouts closed reachable = some raw)
     (bound : raw.locals.mapM (storageKind computed) = some kinds)
     (declared : closed.locals[index]? = some type) (slot : kinds[index]? = some kind) :
     spanLocal type = (kind matches .span ..) := by
