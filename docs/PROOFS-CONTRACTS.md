@@ -576,9 +576,10 @@ trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When 
 postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
 `output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
-to `before`. For a returned flag such as `if decide (left < right) then 1 else 0`, the walk
-transports registered `@[cil_input_below]` reads in the condition to caller memory without
-deciding the comparison. A caller can discard the flag or return it unchanged.
+to `before`. For a returned flag such as `if decide (left < right) then 1 else 0`, a bare
+`cil_contract_steps` keeps the result variable during the walk. A discarded flag needs no
+substitution. For a flag that survives in the goal, the walk transports registered
+`@[cil_input_below]` reads to caller memory and substitutes the flag without deciding the comparison.
 Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting
 `@[cil_input_below]` subterms in the remaining goal target back to caller memory.

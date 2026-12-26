@@ -6344,7 +6344,8 @@ open Lean Elab Tactic Meta in
     also unpacks remaining `SpanView.validate`, `read`, or `form` conjuncts restated at `before`;
     otherwise lifts any such conjunct mentioning `output` across `output = e`.
     Returns `true` iff `after = before` was rewritten. -/
-private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainContext do
+private def rewriteCallPostTarget (callName : Name)
+    (flags? : Option (IO.Ref (Array FVarId))) : TacticM Bool := withMainContext do
   let some callDecl := (← getLCtx).findFromUserName? callName | return false
   let callType := (← instantiateMVars callDecl.type).consumeMData
   let some #[inTy, outTy, contract, progExpr, mIdxExpr, inExpr, beforeMem, afterMem, outExpr] :=
@@ -6487,6 +6488,12 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
               if outTyW == outTy then prodExt
               else mkApp2 (mkConst ``id [Level.zero]) eqTy prodExt
             outEq? := some (prodExtTyped, pairVal)
+    -- A later pop can discard the flag. Keep its variable in the stack until the walk ends,
+    -- so checking a step never needs to reduce the condition to compare two stack terms.
+    if let (some flags, some (_, rhs), some output) := (flags?, outEq?, outFVar?) then
+      if rhs.consumeMData.isAppOfArity ``ite 5 && (← whnfR outTy).isAppOfArity ``BitVec 1 then
+        flags.modify (·.push output)
+        outEq? := none
     if let (some (outEq, outRhs), some _) := (outEq?, outFVar?) then
       if let some (newRhs, rwEq) ← transportAllInputsExpr outRhs then
         outEq? := some (← mkEqTrans outEq rwEq, newRhs)
@@ -7021,7 +7028,8 @@ open Lean Elab Tactic Meta in
     When `rewritePurePost` is `true`, rewrites `after = before` (and `output = e`) in the goal
     target for pure calls. -/
 def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
-    (inSnapshotMode : Bool := false) (rewritePurePost : Bool := true) : TacticM Unit := do
+    (inSnapshotMode : Bool := false) (rewritePurePost : Bool := true)
+    (flags? : Option (IO.Ref (Array FVarId)) := none) : TacticM Unit := do
   let lctx ← getLCtx
   let mut candidates : Array Term := #[]
   for f in facts do
@@ -7143,7 +7151,7 @@ def cilContractApply (methodFound instructionFound : Term) (facts : Array Term)
           cil_unfold_contracts
           cil_stack_cleanup)))
         let memSubstituted ←
-          if rewritePurePost then rewriteCallPostTarget call.getId else pure false
+          if rewritePurePost then rewriteCallPostTarget call.getId flags? else pure false
         withMainContext do
           let postTarget ← instantiateMVars (← getMainTarget)
           if (postTarget.find? fun e =>
@@ -7344,7 +7352,8 @@ open Lean Elab Tactic Meta in
     `rewritePurePost` is `false`, keeps pure-call outputs and memories unrewritten in the goal
     target for callers using `with`. -/
 def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := false)
-    (rewritePurePost : Bool := true) : TacticM Unit := withMainContext do
+    (rewritePurePost : Bool := true) (flags? : Option (IO.Ref (Array FVarId)) := none) :
+    TacticM Unit := withMainContext do
     -- The lookups read the supplied facts, so they run on the record of those facts.
     let (methodFound, instructionFound, operation) ← withNormalNodes facts <|
       cilFetchedOp ``CIL.Safety.run_next_exists some 4 facts
@@ -7353,7 +7362,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
     withNormalNodes currentFacts do
     if callsCallee operation && !(← unlinkedModelSite operation instructionFound facts) then
       let saved ← saveState
-      try cilContractApply methodFound instructionFound facts inSnapshotMode rewritePurePost
+      try cilContractApply methodFound instructionFound facts inSnapshotMode rewritePurePost flags?
       catch _ =>
         saved.restore
         try cilContractChild methodFound instructionFound facts
@@ -7415,7 +7424,7 @@ def cilContractStepNormalized (facts : Array Term) (inSnapshotMode : Bool := fal
                 suppliedForms := suppliedForms.push refExpr
           if extraForms.isEmpty then throw firstErr
           cilContractApply methodFound instructionFound (facts ++ extraForms)
-            inSnapshotMode rewritePurePost
+            inSnapshotMode rewritePurePost flags?
       return
     if operation == ``CIL.Instruction.ret then
       let stepRet (retFacts : Array Term) : TacticM Unit := do
@@ -9333,6 +9342,27 @@ private def prepareContractWalk (facts : Array Term) : TacticM (Array Term) := d
   prepareStepFacts facts
 
 open Lean Elab Tactic Meta in
+/-- Substitute only surviving flags, from the last call back to the first. A branch sees only
+    outputs from its own local context. -/
+private def finishReturnedFlags (flags : Array FVarId) : TacticM Unit := do
+  if flags.isEmpty then return
+  let mut remaining : Array MVarId := #[]
+  for goal in ← getGoals do
+    if ← goal.isAssigned then continue
+    setGoals [goal]
+    for output in flags.reverse do
+      if (← getGoals).isEmpty then break
+      withMainContext do
+        unless (← getLCtx).contains output do return
+        unless (← instantiateMVars (← getMainTarget)).containsFVar output do return
+        let eqs ← callPostOutputEqs (mkFVar output)
+        unless eqs.isEmpty do
+          evalTactic (← `(tactic| simp only [CIL.NarrowKind.extend_ite_one_zero,
+            CIL.NarrowKind.extend_ite_ofNat_one_zero, $[$eqs:term],*]))
+    remaining := remaining ++ (← getGoals).toArray
+  setGoals remaining.toList
+
+open Lean Elab Tactic Meta in
 /-- Execute `cil_contract_steps` on the focused goal: prepare facts, take at least one step,
     then repeat depth-first across resulting subgoals, exposing `lastCall` and `walkBelow` on
     remaining goals. -/
@@ -9342,8 +9372,9 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
   let (initialNumIndices, initialMem?) ← withMainContext do
     return ((← getLCtx).numIndices, goalExecMemory? (← instantiateMVars (← getMainTarget)))
   let prepared ← prepareContractWalk facts
+  let flags ← IO.mkRef (#[] : Array FVarId)
   let stepOnce : TacticM Unit :=
-    cilContractStepNormalized prepared (rewritePurePost := rewritePurePost)
+    cilContractStepNormalized prepared (rewritePurePost := rewritePurePost) (flags? := some flags)
   try
     withNormalRun do
       let savedFirst ← saveState
@@ -9373,6 +9404,7 @@ private def runContractSteps (facts : Array Term) (rewritePurePost : Bool := tru
     if (diagStr.splitOn "missing `form").length > 1 then
       throwError diag
     throw err
+  finishReturnedFlags (← flags.get)
   exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic in
