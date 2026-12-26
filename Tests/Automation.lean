@@ -1280,6 +1280,17 @@ theorem widened_boolean_cast (body : CIL.Method) (frame : Frame) (field : CIL.W6
 #print axioms widened_boolean_cast
 
 open CIL.Safety in
+/-- The checked cast accepts an extracted bit through byte narrowing and stack widening. -/
+theorem extracted_boolean_cast (body : CIL.Method) (frame : Frame) (bits : CIL.W32)
+    (start : Nat) (memory : Memory) :
+    let value := ((CIL.Vector.bextr32 bits start 1).setWidth 8).setWidth 32
+    modelStep (some (.memory .bitcastByteBool)) body 0 frame [.scalar (.i32 value)] memory =
+      .ok (.next 1 [.scalar (.i32 value)] frame memory) := by
+  dsimp only
+  cil_checked_step []
+#print axioms extracted_boolean_cast
+
+open CIL.Safety in
 /-- A value known only to be numeric loads as a plain argument: the facts meet the argument
     access and the checked value test in the unfolded form stepping leaves them in. -/
 theorem opaque_numeric_argument (body : CIL.Method) (frame : Frame) (argument : CIL.Value)
