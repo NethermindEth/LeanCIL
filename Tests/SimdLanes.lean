@@ -148,6 +148,14 @@ example (a0 a1 a2 a3 : W64) :
       some (.v256 (pack256 a3 a2 a1 a0)) := by
   rw [intrinsic_permute4x64 _ (by decide), permute4x64_reverse]
 
+/-- The generic evaluator leaves the control byte expected by the packed lane lemma. -/
+theorem reverse_after_eval (a b c d : W64) :
+    evalIntrinsic (.avx2 .permute4x64) [.v256 (pack256 a b c d), .i32 (BitVec.ofNat 32 27)] =
+      some (.v256 (pack256 d c b a)) := by
+  simp only [cil_eval]
+  rw [permute4x64_reverse]
+#print axioms reverse_after_eval
+
 /-- `Vector256.Sum` of packed lanes. -/
 example (a0 a1 a2 a3 : W64) :
     evalIntrinsic (.vector (.sum64 256)) [.v256 (pack256 a0 a1 a2 a3)] =
@@ -183,7 +191,7 @@ example (x : V512) : (moveMask512 x).getLsbD 8 = false := by
 
 /-- The AVX-512 carry sign from `TernaryLogic` table `0xD4` broadcast to a lane mask. -/
 example (a b : W64) :
-    (ternaryLogic a b (a + b) 0xD4).sshiftRight 63 = mask64 ((a + b).ult a) := by
+    (ternaryLogic a b (a + b) 0xD4#8).sshiftRight 63 = mask64 ((a + b).ult a) := by
   rw [arithmetic_sign_mask, msb_ternary_add]
 
 /-- Subtracting a shifted carry mask adds the carry. -/
@@ -293,7 +301,7 @@ example (x y : V256) :
   exact cascade_add256 x y (i := 2) (by decide)
 
 /-- The borrow sign from `TernaryLogic` table `0x8E` broadcast to a lane mask. -/
-example (a b : W64) : (ternaryLogic a b (a - b) 0x8E).sshiftRight 63 = mask64 (a.ult b) := by
+example (a b : W64) : (ternaryLogic a b (a - b) 0x8E#8).sshiftRight 63 = mask64 (a.ult b) := by
   rw [arithmetic_sign_mask, msb_ternary_subtract]
 
 /-- Lane `i` of `Permute4x64` reads the lane its control bits name. -/
@@ -351,6 +359,27 @@ example (lane0 lane1 lane2 lane3 : Bool) :
   rw [intrinsic_avx512dq_movemask256, moveMask64_pack256_mask64]
 
 /-! ### Stepping a method through the intrinsics -/
+
+/-- A single lane permutation on the supplied stack. -/
+@[cil_code] private def reverseProgram : CIL.Program := [{
+  profile := { architecture := .x64, avx2 := true }
+  code := [.call Tests.IntrinsicMethods.permute, .ret]
+  locals := [], returnsValue := true }]
+
+/-- The same lane lemma rewrites the normalized branch fact and the stepped stack. -/
+theorem reverse_in_guard_and_stack (a b c d : W64) (expected : V256)
+    (branch : permute4x64 (pack256 a b c d) 27#8 = expected) (memory : CIL.Safety.Memory)
+    (finish : Except CIL.Safety.LocatedFault (CIL.Safety.Memory × List CIL.Safety.Value))
+    (rest : CIL.Safety.run reverseProgram 1 0 1 [] { activation := 0, locals := [], owned := [] }
+      [.scalar (.v256 expected)] memory = finish) :
+    CIL.Safety.run reverseProgram 2 0 0 [] { activation := 0, locals := [], owned := [] }
+      [.scalar (.i32 (BitVec.ofInt 32 27)), .scalar (.v256 (pack256 a b c d))] memory =
+        finish := by
+  cil_checked_run_step []
+  rw [permute4x64_reverse] at branch ⊢
+  rw [branch]
+  exact rest
+#print axioms reverse_in_guard_and_stack
 
 /-- Shifts the high halves of one vector down and multiplies them by the low halves of
     another: one partial-product row of a multi-limb multiply. -/
