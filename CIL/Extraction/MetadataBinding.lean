@@ -276,120 +276,147 @@ private def primitiveWidth : Nat → Option Nat
   | 0x0A | 0x0B | 0x18 | 0x19 => some 8
   | _ => none
 
-/-- The `platform` constant field, the one static field of an owner no carried slice defines
-    that a body may name: its index is 0, and its owner's platform definition must state the byte
-    order. -/
+/-- Whether value tuple items are primitives of one storage width, the layout where CoreCLR's
+    auto layout keeps declaration order. -/
+private def equalWidthPrimitives : List ResolvedType → Bool
+  | .primitive first :: rest => (primitiveWidth first).isSome &&
+    rest.all fun | .primitive code => primitiveWidth code == primitiveWidth first | _ => false
+  | _ => false
+
+/-- The platform kind a static field's owner must have for a body to load it without a definition.
+    `BitConverter.IsLittleEndian` needs the byte-order class, and `String.Empty` a class.
+    No other field is a platform constant. -/
+def platformConstantKind? (field : FieldRef) : Option PlatformKind :=
+  if field == littleEndianField then some .byteOrder
+  else if field == emptyStringField then some .classType
+  else none
+
+/-- A platform constant field, a static field a body may name although no slice defines its owner.
+    Its index is 0, and its owner's platform definition must state the kind `platform` gives it
+    (`platformConstantKind?`). -/
 def MetadataEnv.platformConstant (env : MetadataEnv) (token : Nat) (site : FieldSite)
-    (held : ResolvedType) (isStatic platform : Bool) :
+    (held : ResolvedType) (isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) :=
   if !isStatic then .error (.unboundInstanceField token)
-  else if !platform then .error (.unboundStaticField token)
-  else match site.owner.head with
+  else match platform with
     | none => .error (.unboundStaticField token)
-    | some head =>
-      (fun _ => (0, held, none)) <$>
-        env.platform.requireNamed token head (· == .byteOrder)
+    | some required =>
+      match site.owner.head with
+      | none => .error (.unboundStaticField token)
+      | some head =>
+        (fun _ => (0, held, none)) <$> env.platform.requireNamed token head (· == required)
 
-/-- The constant field's owner has a platform definition that states the byte order. -/
+/-- The constant field's owner has a platform definition that states the kind required of it. -/
 theorem MetadataEnv.platformConstant_ok {env : MetadataEnv} {token : Nat} {site : FieldSite}
-    {held : ResolvedType} {isStatic platform : Bool} {result : Nat × ResolvedType × Option Bool}
+    {held : ResolvedType} {isStatic : Bool} {platform : Option PlatformKind}
+    {result : Nat × ResolvedType × Option Bool}
     (found : env.platformConstant token site held isStatic platform = .ok result) :
-    result = (0, held, none) ∧ ∃ head assembly, site.owner.head = some head ∧
-      head.assembly = some assembly ∧
-      { assembly, parts := head.parts, kind := .byteOrder } ∈ env.platform.definitions := by
+    result = (0, held, none) ∧ ∃ required head assembly, platform = some required ∧
+      site.owner.head = some head ∧ head.assembly = some assembly ∧
+      { assembly, parts := head.parts, kind := required } ∈ env.platform.definitions := by
   unfold MetadataEnv.platformConstant at found
   split at found
   · cases found
-  · split at found
-    · cases found
-    · split at found
-      · cases found
-      · rename_i head owned
-        cases required : env.platform.requireNamed token head (· == .byteOrder) with
-        | error error => simp [required, Functor.map, Except.map] at found
+  · cases platform with
+    | none => cases found
+    | some required =>
+      cases owned : site.owner.head with
+      | none => simp only [owned] at found; cases found
+      | some head =>
+        simp only [owned] at found
+        cases stated : env.platform.requireNamed token head (· == required) with
+        | error error => simp [stated, Functor.map, Except.map] at found
         | ok kind =>
-          simp only [required, Functor.map, Except.map, Except.ok.injEq] at found
-          have ⟨assembly, named, member, fits⟩ := PlatformTable.requireNamed_ok required
+          simp only [stated, Functor.map, Except.map, Except.ok.injEq] at found
+          have ⟨assembly, named, member, fits⟩ := PlatformTable.requireNamed_ok stated
           simp only [beq_iff_eq] at fits
           cases fits
-          exact ⟨found.symm, head, assembly, owned, named, member⟩
+          exact ⟨found.symm, required, head, assembly, rfl, rfl, named, member⟩
 
 #print axioms MetadataEnv.platformConstant_ok
 
-/-- The index and held type of a field whose owner no carried slice defines: an item of the
-    platform pair, whose owner's platform definition must state the pair, read as an instance
-    field, or the `platform` constant field (`MetadataEnv.platformConstant`). -/
+/-- The index and held type of a field whose owner no carried slice defines.
+    It is an item of a platform value tuple, whose owner's platform definition states the tuple.
+    Otherwise it is a platform constant field (`MetadataEnv.platformConstant`). -/
 def MetadataEnv.platformField (env : MetadataEnv) (token : Nat) (site : FieldSite)
-    (held : ResolvedType) (isStatic platform : Bool) :
+    (held : ResolvedType) (isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) :=
-  -- The pair is known by its own reference, never by the slice's `corlib` number.
+  -- A tuple is known by its own reference, never by the slice's `corlib` number.
   match site.owner with
   | .genericInst head arguments =>
-    match arguments.toList with
-    | [first, second] =>
-      if head.assembly.any (·.isCoreLibrary) &&
-          head.parts == [systemNamespace, valueTuplePairName] then
-        match env.platform.requireNamed token head (· == .valuePair) with
+    match valueTupleParts? head.parts with
+    | some arity =>
+      if head.assembly.any (·.isCoreLibrary) && arguments.length == arity then
+        match env.platform.requireNamed token head (· == .valueTuple arity) with
         | .error error => .error error
         | .ok _ =>
-          if site.name == firstItemName && site.declared == .var 0 then .ok (0, first, some false)
-          else if site.name == secondItemName && site.declared == .var 1 then
-            .ok (1, second, some false)
-          else if site.name == firstItemName || site.name == secondItemName then
-            .error (.operandMismatch token)
-          else .error (.unboundInstanceField token)
+          match (List.range arity).find? (site.name == itemName ·) with
+          | some index =>
+            match arguments.toList[index]? with
+            | some item =>
+              if site.declared == .var index then .ok (index, item, some false)
+              else .error (.operandMismatch token)
+            | none => .error (.unboundInstanceField token)
+          | none => .error (.unboundInstanceField token)
       else env.platformConstant token site held isStatic platform
-    | _ => env.platformConstant token site held isStatic platform
+    | none => env.platformConstant token site held isStatic platform
   | _ => env.platformConstant token site held isStatic platform
 
-/-- A platform pair field reads the argument selected by both its name and declared signature. -/
-theorem MetadataEnv.platformField_pair {env : MetadataEnv} {token : Nat} {site : FieldSite}
-    {held type : ResolvedType} {isStatic platform : Bool} {index : Nat}
+/-- A platform tuple field reads the argument selected by both its name and declared
+    signature. -/
+theorem MetadataEnv.platformField_tuple {env : MetadataEnv} {token : Nat} {site : FieldSite}
+    {held type : ResolvedType} {isStatic : Bool} {platform : Option PlatformKind} {index : Nat}
     (found : env.platformField token site held isStatic platform = .ok (index, type, some false)) :
-    ∃ head arguments assembly, site.owner = .genericInst head arguments ∧
-      head.assembly = some assembly ∧
-      { assembly, parts := head.parts, kind := .valuePair } ∈
+    ∃ head arguments assembly arity, site.owner = .genericInst head arguments ∧
+      head.assembly = some assembly ∧ arguments.length = arity ∧
+      { assembly, parts := head.parts, kind := .valueTuple arity } ∈
         env.platform.definitions ∧ site.declared = .var index ∧
-      arguments.toList[index]? = some type ∧
-      ((index = 0 ∧ site.name = firstItemName) ∨ (index = 1 ∧ site.name = secondItemName)) := by
+      arguments.toList[index]? = some type ∧ site.name = itemName index := by
   unfold MetadataEnv.platformField at found
   split at found
   · rename_i head arguments owner
     split at found
-    · split at found
-      · split at found
+    · rename_i arity _
+      split at found
+      · rename_i guarded
+        split at found
         · cases found
         · rename_i required
           have ⟨assembly, named, member, fits⟩ := PlatformTable.requireNamed_ok required
           simp only [beq_iff_eq] at fits
           cases fits
-          refine ⟨head, arguments, assembly, owner, named, member, ?_⟩
           split at found
-          · rename_i selected
-            simp only [Bool.and_eq_true, beq_iff_eq] at selected
-            cases found
-            simp_all
-          · split at found
-            · rename_i selected
-              simp only [Bool.and_eq_true, beq_iff_eq] at selected
-              cases found
-              simp_all
-            · split at found <;> cases found
+          · rename_i position selected
+            have nameMatches := List.find?_some selected
+            split at found
+            · rename_i item argument
+              split at found
+              · rename_i declared
+                cases found
+                simp only [Bool.and_eq_true, beq_iff_eq] at guarded
+                exact ⟨head, arguments, assembly, _, owner, named, guarded.2, member,
+                  beq_iff_eq.mp declared, argument, beq_iff_eq.mp nameMatches⟩
+              · cases found
+            · cases found
+          · cases found
       · cases (MetadataEnv.platformConstant_ok found).1
     · cases (MetadataEnv.platformConstant_ok found).1
   · cases (MetadataEnv.platformConstant_ok found).1
 
-#print axioms MetadataEnv.platformField_pair
+#print axioms MetadataEnv.platformField_tuple
 
-/-- The index a field operand must carry, and the type it must hold. A field signature's `!n`
-    names the declaring type's parameter, so the held type reads it as the declaring instance's
-    argument, which may itself be a parameter of the reading method or its owner. No carried
-    row gives a field of an owner no carried slice defines, so such a field is refused except
-    as an item of the platform pair, read as an instance field whose reference declares it as
-    the pair's own parameter (`!0` for `Item1`, `!1` for `Item2`), and as the `platform`
-    constant field; any other member of the pair is refused too. -/
+/-- The index a field operand must carry, and the type it must hold.
+    A field signature's `!n` names the declaring type's parameter.
+    The held type reads it as the declaring instance's argument.
+    That argument may itself be a parameter of the reading method or its owner.
+    No carried row gives a field of an owner no carried slice defines, so such a field is refused.
+    The exceptions are an item of an equal-width platform pair or triple and a platform constant.
+    The item is read as an instance field whose reference declares it as the tuple's own parameter:
+    `!0` for `Item1`, `!1` for `Item2` and `!2` for `Item3`.
+    The constant's owner must have the kind `platform` states.
+    Any other member of the tuple is refused too. -/
 def MetadataEnv.expectedField (env : MetadataEnv) (token : Nat) (site : FieldSite)
-    (classOwner isStatic platform : Bool) :
+    (classOwner isStatic : Bool) (platform : Option PlatformKind) :
     Except MetadataError (Nat × ResolvedType × Option Bool) := do
   let some held := substituteResolved none site.owner.arguments resolveFuel site.declared
     | throw (.operandMismatch token)
@@ -404,13 +431,12 @@ def MetadataEnv.expectedField (env : MetadataEnv) (token : Nat) (site : FieldSit
       .ok (tokenRow definition - start, held, some true)
     else .ok (← env.instanceIndex position definition classOwner, held, some false)
   | none =>
-    -- The pair is known by its own reference, never by the slice's `corlib` number.
-    let pair ← match site.owner, site.valueHead with
-      | .genericInst head (.cons (.primitive first) (.cons (.primitive second) .nil)),
-          some reference => do
+    -- A tuple is known by its own reference, never by the slice's `corlib` number.
+    let tuple ← match site.owner, site.valueHead with
+      | .genericInst head arguments, some reference => do
         if metadataTableOf reference != Table.typeRef ||
-            head.parts != [systemNamespace, valueTuplePairName] ||
-            !(primitiveWidth first).any (fun width => primitiveWidth second == some width) then
+            !(valueTupleParts? head.parts).any (· == arguments.length) ||
+            !equalWidthPrimitives arguments.toList then
           pure false
         else
           let index ← env.slice 0 token
@@ -419,7 +445,8 @@ def MetadataEnv.expectedField (env : MetadataEnv) (token : Nat) (site : FieldSit
             pure ((← index.assemblyRefName scope runtimeAssembly) == some runtimeAssembly)
           else pure false
       | _, _ => pure false
-    if pair || (isStatic && platform) then env.platformField token site held isStatic platform
+    if tuple || (isStatic && platform.isSome) then
+      env.platformField token site held isStatic platform
     else if isStatic then throw (.unboundStaticField token)
     else throw (.unboundInstanceField token)
 
@@ -436,8 +463,8 @@ def checkFieldOperand (env : MetadataEnv) (frame : Frame) (token : Nat) (owner :
   let classOwner := match owner with
     | .object .. => true
     | _ => false
-  let platform := isStatic && ({ owner, index, type := fieldType, name } : FieldRef) ==
-    littleEndianField
+  let platform :=
+    if isStatic then platformConstantKind? { owner, index, type := fieldType, name } else none
   let (expected, held, isStaticFact) ← env.expectedField token site classOwner isStatic platform
   if isStaticFact.any (· != isStatic) then throw (.operandMismatch token)
   if index != expected then throw (.fieldIndexMismatch token index expected)
@@ -993,12 +1020,12 @@ def checkEntry (env : MetadataEnv) (arity : Nat) (token : Nat) (operand : RawOpe
     (ownerArity : Nat := 0) : Except MetadataError TokenFacts := do
   checkEntryIn env (← env.frame arity ownerArity) token operand
 
-/-- The facts that depend on the opcode using a token: a static field access names a static
-    field, an instance access an instance field, `ldtoken` of a field takes the static form, and
-    the platform constant field is only loaded. -/
+/-- The facts that depend on the opcode using a token.
+    A static field access names a static field, and an instance access an instance field.
+    `ldtoken` of a field takes the static form, and a platform constant field is only loaded. -/
 def checkSite (opcode : Nat) (facts : TokenFacts) : RawOperand → Bool
   | .field owner index type name isStatic =>
-    if ({ owner, index, type, name } : FieldRef) == littleEndianField && opcode != 0x7E then false
+    if (platformConstantKind? { owner, index, type, name }).isSome && opcode != 0x7E then false
     else if opcode == 0x7E || opcode == 0x7F || opcode == 0x80 then
       isStatic && facts.staticField != some false
     else if opcode == 0x7B || opcode == 0x7C || opcode == 0x7D then
@@ -1210,9 +1237,16 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     if method.hasThis then
       match owner.kind with
       | .classType => match method.receiverClass with
-        | some (.object scope name) =>
+        | some (.object scope name) => ownerParameters.isEmpty &&
           bytesOf scope == owner.scope && declarationMatches name.levels owner.parts
-        | _ => false
+        -- A generic class member receives its class applied to the owner's own parameters.
+        | some receiver => match receiver.objectHead? with
+          | some (scope, name) => !ownerParameters.isEmpty &&
+            bytesOf scope == owner.scope && declarationMatches name.levels owner.parts &&
+            receiver == openClassReceiver scope name methodParameters.length
+              ownerParameters.length
+          | none => false
+        | none => false
       | .valueType | .enumType _ => !method.objectReceiver
       | .interfaceType | .importedOwner | .external _ => false
     else !method.objectReceiver

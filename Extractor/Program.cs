@@ -394,6 +394,8 @@ internal static partial class Program
                 StringComparer.Ordinal);
             var opaqueStaticValues = new SortedSet<string>(loadedValues.Where(value => value.Opaque)
                 .Select(value => value.Field.FullName), StringComparer.Ordinal);
+            var staticArrays = new SortedSet<string>(loadedValues.Where(value => value.ArrayElement is not null)
+                .Select(value => value.Field.FullName), StringComparer.Ordinal);
             if (initializedTypes.Count > 0)
                 source += $"""
 
@@ -517,7 +519,10 @@ internal static partial class Program
                 report.WriteLine($"  Imported caller assumption: {assumption.AssemblyIdentity}::{assumption.TypeName} " +
                     "initialization completed successfully before invocation.");
             foreach (var name in staticValues)
-                report.WriteLine($"  Caller assumption: {name} keeps the value its static constructor stored.");
+                report.WriteLine(staticArrays.Contains(name)
+                    ? $"  Caller assumption: {name} keeps the array its static constructor stored, " +
+                        "with unchanged elements."
+                    : $"  Caller assumption: {name} keeps the value its static constructor stored.");
             foreach (var name in opaqueStaticValues)
                 report.WriteLine($"  Unknown static value: {name} is not computed; " +
                     "loads read the caller's static binding.");

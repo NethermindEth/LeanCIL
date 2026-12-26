@@ -211,9 +211,9 @@ example : ¬ TranslationValid [] #[] [] objectPlatform [addEvidence] []
     [{ addMethod with declared := {} }] := by
   decide +kernel
 example : ¬ MethodEnvironmentValid [] #[]
-    { addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } } := by decide
+    { addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } } := by decide
 example : ¬ TranslationValid [] #[] [] objectPlatform [addEvidence] []
-    [{ addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4⟩] } }] := by decide +kernel
+    [{ addMethod with environment := { layouts := #[⟨⟨4, []⟩, 4, []⟩] } }] := by decide +kernel
 
 /-- `addMethod` declaring `signature` instead of the `wordPair` its metadata implies. -/
 private def declaring (signature : DeclaredSignature) : Method :=
@@ -563,7 +563,8 @@ example : ¬ ScalarFlowValid { nativeReturnRaw with returnType := intType }
 
 /-- Local slot reads as `ScalarFlowValid` evaluates them, from indexes built once per body. -/
 private def indexedLocals (method : RawMethod) : ScalarLocals :=
-  ScalarLocals.indexed method (nativeDispatchContext method)
+  let live := List.replicate method.code.length true
+  ScalarLocals.indexed method (nativeDispatchContext method live)
 
 /-- `push; stloc.s slot; ldloc.0; ret` over one int32 local. -/
 private def slotRaw (push : RawInstruction) (slot : Nat) : RawMethod :=
@@ -628,15 +629,17 @@ private def pointerCode (slot : Nat) : List Instruction :=
 theorem pointer_local_sites :
     let method := pointerRaw 11
     let pointer := ScalarKind.methodPointer handlerSignature
-    scalarTransfer method (i 11) [pointer] (locals := indexedLocals method) = some [] ∧
-    scalarTransfer method (i 10) [pointer] (locals := indexedLocals method) = none ∧
-    scalarTransfer method (i 10) [pointer] = none ∧
-    scalarTransfer method (i 6) [] (locals := indexedLocals method) = some [.native] ∧
-    scalarTransfer method (i 7) [] (locals := indexedLocals method) = some [pointer] ∧
-    scalarTransfer method (i 18 (.local 0)) [] (locals := indexedLocals method) =
-      some [.reference] ∧
-    scalarTransfer method (i 18 (.local 1)) [] (locals := indexedLocals method) = none ∧
-    scalarTransfer method (i 18 (.local 1)) [] = none ∧
+    let context := nativeDispatchContext method (pointerFeatures.map Option.isSome)
+    let transfer := fun op stack =>
+      scalarTransfer method op stack (context := context) (locals := indexedLocals method)
+    transfer (i 11) [pointer] = some [] ∧
+    transfer (i 10) [pointer] = none ∧
+    scalarTransfer method (i 10) [pointer] (context := context) = none ∧
+    transfer (i 6) [] = some [.native] ∧
+    transfer (i 7) [] = some [pointer] ∧
+    transfer (i 18 (.local 0)) [] = some [.reference] ∧
+    transfer (i 18 (.local 1)) [] = none ∧
+    scalarTransfer method (i 18 (.local 1)) [] (context := context) = none ∧
     ScalarFlowValid method pointerFeatures pointerStates (pointerCode 1) ∧
     ¬ ScalarFlowValid (pointerRaw 10) pointerFeatures pointerStates (pointerCode 0) := by
   decide +kernel
@@ -648,8 +651,9 @@ theorem pointer_local_sites :
     a method pointer home. -/
 theorem pointer_local_storage :
     let method := pointerRaw 11
-    let context := nativeDispatchContext method
-    (closedArguments [] method).map (·.locals) =
+    let live := pointerFeatures.map Option.isSome
+    let context := nativeDispatchContext method live
+    (closedArguments [] method live).map (·.locals) =
       some [.field .nativeInt, .methodPointer handlerSignature] ∧
     (closedArgumentsWith [] method context context.pointerLocals.contains).map (·.locals) =
       some [.field .nativeInt, .methodPointer handlerSignature] ∧
@@ -657,6 +661,48 @@ theorem pointer_local_storage :
       some [.field .nativeInt, .field .nativeInt] := by
   decide +kernel
 #print axioms pointer_local_storage
+
+/-- A return followed by either two nops or a dead load and indirect call. -/
+private def deadDispatch (call : Bool) : RawMethod :=
+  let middle := if call then [i 7, i 41 (.indirectCall .void [] false false 0)] else [i 0, i 0]
+  { raw ([i 42] ++ middle ++ [i 42]) [] with
+    locals := [nativeType, nativeType], returnType := .void }
+
+/-- Both native ints keep byte homes. A pointer parameter also keeps its ordinary storage. -/
+theorem dead_calli_keeps_frame :
+    let live := [true, false, false, false]
+    let kinds := fun call =>
+      (Method.ofRaw? .scalar {} [] live (deadDispatch call) []).map (·.localKinds)
+    kinds false = some [.word64, .word64] ∧ kinds true = kinds false ∧
+    (closedArguments [] { deadDispatch true with parameters := [.pointer nativeType] } live).map
+      (·.arguments) = some [.reference] := by
+  decide +kernel
+#print axioms dead_calli_keeps_frame
+
+/-- A dead call with a different signature cannot invalidate a live function-pointer local. -/
+theorem dead_signature_keeps_live_pointer :
+    let body := pointerRaw 11
+    let tail := [i 22, i 6, i 41 (.indirectCall .void [intType] false false 0), i 42]
+    let method := { body with code := body.code ++ tail }
+    let features := pointerFeatures ++ List.replicate 4 none
+    let live := features.map Option.isSome
+    (closedArguments [] method live).map (·.locals) =
+      some [.field .nativeInt, .methodPointer handlerSignature] ∧
+    ScalarFlowValid method features (pointerStates ++ List.replicate 4 none)
+      (pointerCode 1 ++ [.unadmitted 22, .unadmitted 6, .unadmitted 41, .unadmitted 42]) ∧
+    nativeDispatchContext method (List.replicate 9 true) = {} := by
+  decide +kernel
+#print axioms dead_signature_keeps_live_pointer
+
+/-- A jump to a live call bypasses the preceding dead load, so its local stays numeric. -/
+theorem dead_load_cannot_supply_calli :
+    let body := raw [i 65030 (.call handler), i 43 (.target 3), i 7,
+      i 41 (.indirectCall .void [] false false 0), i 42] []
+    let method := { body with locals := [nativeType, nativeType], returnType := .void }
+    nativeDispatchContext method [true, true, false, true, true] =
+      { signature := some handlerSignature } := by
+  decide +kernel
+#print axioms dead_load_cannot_supply_calli
 
 private def byteSpanType : TypeExpr :=
   .apply (.constructor runtime "System.ReadOnlySpan`1") (.primitive .byte)
@@ -1419,6 +1465,45 @@ example : guardOperand 64 true (.i32 0#32) = none := by decide
 example : guardOperand 32 true (.i64 0#64) = none := by decide
 example : (guardOperand 64 false (.i64 0xFFFFFFFFFFFFFFFF#64)).map ZeroGuard.negative.throws =
     some false := by decide
+
+/-- `CompareTo` on the primitive `type`, spelled `spelling`, taking `parameter`. -/
+private def compareSite (type : PrimitiveType) (spelling : String) (parameter : TypeExpr)
+    (parameterSpelling := spelling) : CallSite :=
+  let int := TypeExpr.primitive .int32
+  { declared := { convention := 0x20, returnType := int, parameters := [parameter] }
+    method :=
+      { owner := .primitive type, name := name!"CompareTo", hasThis := true, genericArity := 0,
+        returnType := int, parameters := [parameter] }
+    name := "CompareTo"
+    target := .external
+      s!"{runtimeScope}::System.Int32 {spelling}::CompareTo({parameterSpelling})"
+    typeArguments := [], parameterCount := 1, returnsValue := true }
+
+/-- `CompareTo(T)` keeps its call and resolves to the receiver's width and signedness; a static
+    reference, `CompareTo(object)` and a native integer's `CompareTo` have no model. -/
+theorem compare_decoding :
+    let byteSite := compareSite .byte "System.Byte" (.primitive .byte)
+    let object := TypeExpr.atom runtimeScope "System.Object" .classType
+    Tests.ModelOperands.decoded byteSite = .ok [.call byteSite.method {}] ∧
+    Tests.ModelOperands.decoded { byteSite with method.hasThis := false } = liveHoleAt 0 40 ∧
+    runtimeModel {} .call byteSite.method = some (.memory (.primitiveCompare 8 false)) ∧
+    runtimeModel {} .call (compareSite .int16 "System.Int16" (.primitive .int16)).method =
+      some (.memory (.primitiveCompare 16 true)) ∧
+    runtimeModel {} .call (compareSite .uint64 "System.UInt64" (.primitive .uint64)).method =
+      some (.memory (.primitiveCompare 64 false)) ∧
+    runtimeModel {} .call (compareSite .int32 "System.Int32" object "System.Object").method =
+      none ∧
+    runtimeModel {} .call (compareSite .intPtr "System.IntPtr" (.primitive .intPtr)).method =
+      none := by
+  decide +kernel
+
+#print axioms compare_decoding
+-- Narrow types return the difference of the values and wide types the sign of the comparison.
+example : compareToResult 8 10 3 = 7 := by decide
+example : compareToResult 16 (-300) 5 = -305 := by decide
+example : compareToResult 32 100 3 = 1 := by decide
+example : compareToResult 64 5 9 = -1 := by decide
+example : compareToResult 64 7 7 = 0 := by decide
 -- A typed size instruction and a retained SizeOf call have different literal encodings.
 private def sizeRaw (instruction : RawInstruction) := raw [instruction, i 38, i 2, i 42] [word]
 private def sizeStates : ScalarCertificate := [some [], some [.word32], some [], some [.word64]]
@@ -1430,7 +1515,7 @@ private def typedSizeAt (type emitted : TypeExpr) (bits : Nat) : Bool :=
   let environment : LayoutEnvironment := {
     rawLayouts := [{ identity := "Fixture::Packet", explicit := false, packing := 0,
                       declaredSize := 24, fields := [] }]
-    layouts := #[⟨⟨24, []⟩, 1⟩] }
+    layouts := #[⟨⟨24, []⟩, 1, []⟩] }
   decide (ScalarFlowValid (sizeRaw (i 65052 (.type type))) pushHoleFeatures sizeStates
     [.sizeof emitted, .pop, .ldarg 0, .ret]) && (environment.valueShape type).size? == some bits
 
@@ -1442,7 +1527,7 @@ private theorem sizeof_equal_layouts :
     let row : RawLayout := {
       identity := "Fixture::A", explicit := false, packing := 0, declaredSize := 0
       fields := [{ type := .signed32 }] }
-    let layout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4⟩
+    let layout : ComputedLayout := ⟨⟨4, [⟨0, 4, false⟩]⟩, 4, []⟩
     let rows := [row, { row with identity := "Fixture::B" }]
     let environment : LayoutEnvironment := { rawLayouts := rows, layouts := #[layout, layout] }
     let input := sizeRaw (i 65052 (.type a))

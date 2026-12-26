@@ -8,6 +8,7 @@ import CIL.RuntimeModel
 Rent consumes an explicit runtime outcome and grants a fresh rental's byte authority.
 Return consumes its ownership obligation and revokes every byte view of that rental.
 The allocation stays live, so returning storage never masquerades as freeing a CLR object.
+A stack probe likewise consumes the next answer the caller supplies in the pool state.
 -/
 
 namespace CIL.Safety
@@ -118,6 +119,10 @@ def returnedMemory (memory : Memory) (lease : PoolLease) (clear : Bool) : Memory
     pools := { memory.pools with
       leases := memory.pools.leases.map fun entry =>
         if entry.identity == lease.identity then { entry with returned := true } else entry } }
+
+/-- `memory` once a stack probe has consumed its supplied answer: `remaining` answers are left. -/
+def probedMemory (memory : Memory) (remaining : List Bool) : Memory :=
+  { memory with pools := { memory.pools with stackProbes := remaining } }
 
 /-- Return accepts exactly one outstanding rental of this pool and revokes all its byte views. -/
 def returnArray (memory : Memory) (element : CIL.ArrayElement) (receiver : ManagedReference)

@@ -64,7 +64,7 @@ partial class Program
                 theorem correctness (memory : Safety.Memory) (left right : BitVec {{width}}) :
                     ∃ mask : W32,
                       invoke Extracted.program 6 0 [.scalar (.v{{width}} left), .scalar (.v{{width}} right)]
-                        memory = .ok (memory, [.scalar (.i32 mask)]) ∧
+                        memory = .ok (memory.enterActivation, [.scalar (.i32 mask)]) ∧
                       ∀ index, mask.getLsbD index =
                         (decide (index < {{width / 8}}) && (lane8 left index == lane8 right index)) := by
                   refine ⟨moveMask8 (compareEqualBytes left right), ?_, ?_⟩

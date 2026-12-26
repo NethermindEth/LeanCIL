@@ -185,6 +185,7 @@ Test("test entry points", () =>
         Equal(Select([$"Tests/{name}.cs"]), ["core"]);
     Equal(Select(["Tests/PinnedIndexScaling/Construction.lean"]), ["core"]);
     Equal(Select(["Tests/StaticScalarValues.cs"]), ["evidence"]);
+    Equal(Select(["Tests/StaticArrays.cs"]), ["evidence"]);
     Equal(Select(["Tests/MetadataDifferential.cs"]), ["evidence"]);
     Equal(Select(["Tests/GeneratedEvidence.cs"]),
         ["arraypool", "assemblies", "core", "dispatch", "enums", "evidence", "generics",
@@ -194,6 +195,7 @@ Test("test entry points", () =>
     Equal(Select(["Tests/MultiAssemblyFixture.cs"]), ["assemblies", "audit", "cli"]);
     Equal(Select(["Tests/DeepVerify.cs"]), ["audit"]);
     Equal(Select(["Tests/GenericLayouts.cs"]), ["generics"]);
+    Equal(Select(["Tests/GenericClasses.cs"]), ["generics"]);
     Equal(Select(["Tests/NativeManagedDispatch.cs"]), ["dispatch"]);
     Equal(Select(["Tests/NativeMethodTables.lean"]), ["core", "dispatch"]);
     Equal(Select(["Tests/ConstrainedEvidence.lean"]), ["core", "dispatch"]);
@@ -201,10 +203,11 @@ Test("test entry points", () =>
     Equal(Select(["Tests/ManagedPointerValues.lean"]), ["core", "evidence"]);
     Equal(Select(["Tests/CompilerCorpusCoverage.cs"]), ["dispatch"]);
     foreach (var name in new[]
-        { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanSearch", "SpanConstructors", "AggregateSpanFill",
-            "AggregateArrays" })
+        { "AggregateSpans", "ViewAccessors", "BinarySpans", "SpanSearch", "SpanReverse", "SpanConstructors",
+            "AggregateSpanFill", "AggregateArrays" })
         Equal(Select([$"Tests/{name}.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.cs"]), ["unsafe"]);
+    Equal(Select(["Tests/ArrayResults.cs"]), ["unsafe"]);
     Equal(Select(["Tests/VectorStorage.lean"]), ["core", "unsafe"]);
     // Sources compiled into the extractor change the self-admission scan, as does its baseline.
     Equal(Select(["Tests/SelfAdmissionBaseline.txt"]), ["blockers"]);
@@ -230,6 +233,7 @@ Test("dynamic proof paths", () =>
     bool Owns(string path, string suite) => Select([path]).Contains(suite);
     Require(Owns("Examples/Proofs/Negate64.lean", "integer"), "Missing integer proof owner");
     Require(Owns("Examples/Proofs/GenericIdentity.lean", "contracts"), "Missing generic proof owner");
+    Require(Owns("Examples/Proofs/GenericIdentityTwoCalls.lean", "generics"), "Missing two-call generic proof owner");
     Require(Owns("Examples/Proofs/ConstructorValue.lean", "fsharp"), "Missing F# proof owner");
 });
 Test("shared unknown and workflow inputs", () =>
@@ -261,6 +265,7 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
     var aes = Select(["CIL/SIMD/AES.lean"]);
     Equal(aes, ["core", "dispatch", "divrem", "docs", "evidence", "exportsprofiles",
         "gates", "intrinsics", "templates", "unsafe"]);
+    Equal(Select(["CIL/SIMD/Sha3.lean"]), aes);
     var strict = Select(["StrictBinding/Bind.lean"]);
     foreach (var expected in new[] { "assemblies", "audit", "cli", "core", "docs", "imports", "workspace",
         "exports", "exportsfull", "exportsprofiles" })
@@ -288,9 +293,9 @@ Test("dependency-aware selection narrows isolated CIL, StrictBinding and Extract
 });
 Test("other workflows do not rerun suites", () =>
 {
-    Equal(Select([".github/workflows/arm64-aes.yml", ".github/workflows/runtime-profiles.yml"]),
+    Equal(Select([".github/workflows/arm64-hardware.yml", ".github/workflows/runtime-profiles.yml"]),
         []);
-    Equal(Select([".github/workflows/arm64-aes.yml", "Tests/Loops.cs"]), ["loops"]);
+    Equal(Select([".github/workflows/arm64-hardware.yml", "Tests/Loops.cs"]), ["loops"]);
 });
 Test("multiple changes and deleted paths", () =>
 {
@@ -343,7 +348,8 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
         ["exportstyped"] = ("typed", []),
         ["exportsderived"] = ("derived", []),
         ["exportsinitialized"] = ("initialized", []),
-        ["exportsprofiles"] = ("profiles", [])
+        ["exportsprofiles"] = ("profiles", []),
+        ["exportsassumed"] = ("assumed", [])
     };
     void ExactPlan(IEnumerable<ExportSuite> plan)
     {
@@ -356,7 +362,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
             Equal(entry.Cases, expected[entry.Name].Cases);
             var standalone =
                 entry.Cohort is "statics" or "fullstatics" or "transitive" or "transitiveoutcomes" or "typed" or
-                    "derived" or "initialized" or "profiles";
+                    "derived" or "initialized" or "profiles" or "assumed";
 
             Require(entry.Standalone == standalone, "Wrong standalone fixture kind: " + entry.Name);
             Require(entry.ChildScript == (entry.Cohort == "core" ? "Tests/ContractDiscovery.cs" : null),
@@ -371,6 +377,7 @@ Test("independent export cohort map preserves 13 leaves, 51 base cases and one d
                 "derived" => "Tests/DerivedContractExports.cs",
                 "initialized" => "Tests/InitializedExports.cs",
                 "profiles" => "Tests/ProfileFamilies.cs",
+                "assumed" => "Tests/AssumedExports.cs",
                 _ => "Tests/ContractExport.cs"
             };
             Require(entry.Script == script,
@@ -486,6 +493,8 @@ Test("export leaf selection, strict files and shared inputs", () =>
     Equal(Select(["Tests/DerivedContractExports.cs"]), ["exportsderived"]);
     Equal(Select(["Tests/InitializedExports.cs"]), ["exportsinitialized"]);
     Equal(Select(["Tests/ProfileFamilies.cs"]), ["exportsprofiles"]);
+    Equal(Select(["Tests/AssumedExports.cs"]), ["exportsassumed"]);
+    Equal(Select(["Tests/ContractImports/SpanCallerProof.lean"]), ["exportsassumed"]);
     foreach (var name in new[] { "ProfileFamilyContract", "ProfileFamilyProof", "ProfileFamilyCaller" })
         Equal(Select(["Tests/ContractImports/" + name + ".lean"]), ["exportsprofiles"]);
     string[] derivedFixtures =
@@ -629,15 +638,17 @@ Test("certified library binding, main republication and observability", () =>
         "--runs artifacts/verification-suites.json",
         "name: proof-cost-head-rows-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         "pattern: proof-cost-head-rows-*",
-        // A pull request compares with the rows main published for its merge base, bound to that commit.
+        // The proof cost job searches the checked-out history and authenticates rows from main.
+        "fetch-depth: 12", "Compare proof cost with the nearest published rows",
         "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
-        "published=(--published \"" + dollar + "RUNNER_TEMP/published-rows/proof-cost-rows.json\" --sha256 \"" +
-            dollar + "PUBLISHED_SHA256\")",
+        "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
+            dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",
         // Later runs find main's rows by this job and artifact name and by the digest the job logs.
-        "    name: Proof cost\n", "needs: [select, suites]",
+        "github.event_name == 'push' && 'Proof cost' || 'Proof cost report'", "needs: [select, suites]",
+        "--github-output \"" + dollar + "GITHUB_OUTPUT\"",
+        "format('-uncompared-{0}', steps.compare.outputs.uncompared)",
         "name: proof-cost-rows-" + dollar + "{{ github.run_id }}-" + dollar + "{{ github.run_attempt }}",
-        "--proof-cost-rows \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
         "archive-sha256: " + dollar + "{{ steps.pack-library.outputs.archive-sha256 || " +
             "steps.donor.outputs.archive-sha256 }}",
         "ARCHIVE_SHA256: " + dollar + "{{ needs.prepare.outputs.archive-sha256 }}",
@@ -652,6 +663,12 @@ Test("certified library binding, main republication and observability", () =>
         "VERIFICATION_SUITES: " + dollar + "{{ toJSON(matrix.suites) }}",
         "dotnet artifacts/verification-fixtures/LibraryArchive/LibraryArchive.dll restore" })
         Require(workflow.Contains(text, StringComparison.Ordinal), "Missing workflow binding: " + text);
+    var status = File.ReadAllText(Path.Combine(root, ".github/workflows/proof-cost-status.yml"));
+    Require(status.Contains("workflow_run:") && status.Contains("github.event.workflow_run.head_sha") &&
+        status.Contains("proof-cost-" + dollar + "ATTEMPT-uncompared-") && status.Contains("conclusion=neutral") &&
+        status.Contains(string.Join('|', new[] { "libraries" }.Concat(VerificationSuites.ProofSuites))) &&
+        !status.Contains("actions/checkout") && !status.Contains("download-artifact"),
+        "The neutral check must recognize every proof source without checking out or downloading PR content");
     // A run measures only its own tree: checking out and verifying a merge base cost a shared runner
     // most of an hour.
     Require(!workflow.Contains("git worktree", StringComparison.Ordinal), "A job checks out a second tree");

@@ -79,19 +79,20 @@ const string forwardProof = """
         refine raises_of_run found (by rfl) (by rfl) ?_
         refine run_next_raises found Extracted.method0_instruction0 (by cil_checked_step []) ?_
         exact run_call_raises_of_contract holds value found Extracted.method0_instruction1
-          (by cil_checked_step []) rfl (by rfl) formed raised
+          (by cil_checked_step []) rfl (by rfl) (memory.enterActivation_setup.wellFormed formed) raised
       | none =>
         apply WP.exists_execution
         apply WP.enter found (by rfl) (by rfl)
         apply WP.step found Extracted.method0_instruction0 (by cil_checked_step [])
-        have returned := holds.returning (initial := memory) formed raised
+        have returned := holds.returning (initial := memory.enterActivation)
+          (memory.enterActivation_setup.wellFormed formed) raised
         apply WP.call found Extracted.method0_instruction1 (by cil_checked_step [])
-          ((WP.adequate (post := fun result => Confined [] memory result.1 ∧
-            DerivedInterface.percentBounded.Returns value memory result.1 result.2)).mpr
+          ((WP.adequate (post := fun result => Confined [] memory.enterActivation result.1 ∧
+            DerivedInterface.percentBounded.Returns value memory.enterActivation result.1 result.2)).mpr
             returned)
         rintro final values ⟨framed, output, rfl, bounded⟩
         apply WP.returned found Extracted.method0_instruction2 (by cil_checked_step []) (by rfl)
-        exact ⟨framed, output, rfl, bounded⟩
+        exact ⟨(Confined.enterActivation _ memory).trans framed, output, rfl, bounded⟩
     #print axioms correctness
     end Forward
     """;

@@ -160,7 +160,7 @@ private def constructor : CIL.Method :=
 /-- The constructed instance is returned to the caller and outlives the constructor's frame. -/
 theorem construction_returns_instance :
     (invoke [creator, constructor] 8 0 [] budgeted).map Prod.snd =
-      .ok [.object (.address ⟨3, 0⟩)] := rfl
+      .ok [.object (.address ⟨4, 0⟩)] := rfl
 #print axioms construction_returns_instance
 
 /-- Without budget the construction stops at `newobj`, before the constructor runs. -/
@@ -529,7 +529,7 @@ theorem checked_receiver_call (memory : CIL.Safety.Memory) (receiver : Reference
     (frame : Frame)
     (formed : formObject memory (.address receiver) = .ok (.object (.address receiver))) :
     run checkedReceiverProgram 12 0 0 [.object (.address receiver)] frame [] memory =
-      .ok (leaveFrame frame memory, [.scalar (.i32 1)]) := by
+      .ok (leaveFrame frame memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [formed]
 #print axioms checked_receiver_call
 

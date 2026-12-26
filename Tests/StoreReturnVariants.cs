@@ -18,9 +18,10 @@ partial class Program
             theorem correctness : contract.Holds Extracted.program 0 := by
               rintro input _ rfl
               refine ⟨8, _, rfl, ?_, _, rfl, ?_⟩
-              · exact Confined.write
-                  (rfl : write Tests.caller ⟨0, 0⟩ (numberBytes input.toNat {{bytes}}) 1 = .ok _)
-                  (by simp [contract, numberBytes])
+              · apply (Confined.enterActivation _ Tests.caller).trans
+                exact Confined.write
+                    (rfl : write Tests.caller.enterActivation ⟨0, 0⟩ (numberBytes input.toNat {{bytes}}) 1 = .ok _)
+                    (by simp [contract, numberBytes])
               · exact Except.ok.inj (ExampleProof.correctness input)
             """;
         const string counterexample = """

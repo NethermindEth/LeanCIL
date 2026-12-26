@@ -172,6 +172,13 @@ def TypeExpr.isSpanHead : TypeExpr → Bool
     scope == runtimeScope && (name == "System.Span`1" || name == "System.ReadOnlySpan`1")
   | _ => false
 
+/-- The element of a runtime span application and whether the span is the mutable
+    `System.Span`1`. -/
+def TypeExpr.spanApplication? : TypeExpr → Option (TypeExpr × Bool)
+  | .apply head@(.constructor _ name) element =>
+    if head.isSpanHead then some (element, name == "System.Span`1") else none
+  | _ => none
+
 /-- A runtime span application retains its type when the element is specialized. -/
 def TypeExpr.isRuntimeSpan : TypeExpr → Bool
   | .apply owner _ => owner.isSpanHead
@@ -201,6 +208,21 @@ def TypeExpr.objectApplication : TypeExpr → Bool
   | .apply (.objectConstructor _ _) _ => true
   | .apply head _ => head.objectApplication
   | _ => false
+
+/-- The scope and name of the class, interface or delegate definition an `apply` chain
+    instantiates, or of that definition itself. -/
+def TypeExpr.objectHead? : TypeExpr → Option (String × ClassName)
+  | .objectConstructor scope name => some (scope, name)
+  | .apply head _ => head.objectHead?
+  | _ => none
+
+/-- The receiver of an instance member of a generic class, as its definition states it: the
+    class applied to its own parameters, numbered after the member's `methodArity` method
+    parameters. -/
+def openClassReceiver (scope : String) (name : ClassName) (methodArity ownerArity : Nat) :
+    TypeExpr :=
+  (List.range ownerArity).foldl (fun head index => .apply head (.parameter (methodArity + index)))
+    (.objectConstructor scope name)
 
 /-- Ordered candidate buckets retain every matching metadata entry. -/
 def groupIndex {α κ : Type} [Ord κ] (key : α → κ) :

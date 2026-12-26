@@ -1,4 +1,6 @@
 import CIL.ArgumentGuards
+import CIL.PrimitiveCompare
+import CIL.Nullable
 import CIL.ArrayTypes
 import CIL.Memory
 import CIL.TypeExpr
@@ -83,15 +85,17 @@ inductive ViewObservation where
   | spanEmpty | spanPinnable | arrayData
   deriving DecidableEq, Repr
 
-/-- Vector widths admitted by portable unsafe loads and stores. -/
+/-- Vector widths admitted by portable unsafe loads and stores. A `Vector64<ulong>` is one
+    64-bit lane, so its transfers move an `i64`. -/
 inductive UnsafeVectorWidth where
-  | vector128 | vector256
+  | vector128 | vector256 | vector64
   deriving DecidableEq, Repr
 
 /-- The complete byte extent of an unsafe vector transfer. -/
 def UnsafeVectorWidth.bytes : UnsafeVectorWidth → Nat
   | .vector128 => 16
   | .vector256 => 32
+  | .vector64 => 8
 
 /-- Exact memory calls and object opcodes supported by the reachable vector
     bodies. Widths and signedness are fixed by the validated overload. -/
@@ -109,9 +113,13 @@ inductive MemoryOp where
   /-- `SequenceEqual` over primitive elements compares bytes; unequal lengths return false. -/
   | spanEqual (width : Nat)
   | spanFill (width : Nat) (clear : Bool)
-  /-- `MemoryExtensions.IndexOfAnyExcept` over a byte span: the index of the first byte other
-      than the value, or -1. Every byte of the span must be readable and initialized. -/
-  | spanIndexOfAnyExcept
+  /-- `MemoryExtensions.IndexOfAnyExcept` over a span of `width`-byte integers.
+      It gives the index of the first element other than the value, or -1.
+      Every byte of the span must be readable and initialized. -/
+  | spanIndexOfAnyExcept (width : Nat)
+  /-- `MemoryExtensions.Reverse` over a byte span: its bytes in reverse order, in place.
+      A span longer than one byte must be readable, initialized and writable throughout. -/
+  | spanReverse
   /-- Fill an exact typed array, optionally taking int32 start/count, through checked storage. -/
   | arrayFill (element : ArrayElement) (counted : Bool)
   /-- `Math.BigMul` on 64-bit words: store the low word, push the unsigned or signed high. -/
@@ -141,7 +149,10 @@ inductive MemoryOp where
   | spanEmpty (width : Nat) (writable : Bool)
   | spanFromReference (width : Nat) (writable : Bool)
   | spanSingleReference (width : Nat) (writable : Bool)
-  | spanSlice (explicitLength : Bool) | spanReadOnly
+  /-- `Slice` of a span whose call names element width `width` and access `writable`; a view of
+      another type faults, since the element offset depends on the width. -/
+  | spanSlice (width : Nat) (writable : Bool) (explicitLength : Bool)
+  | spanReadOnly
   /-- A span view over supplied reference-free array storage, without allocation or copying. -/
   | arraySpan (element : ArrayElement) (writable : Bool) (range : ArraySpanRange)
   /-- `Unsafe.NullRef<T>` pushes the null reference; `Unsafe.IsNullRef<T>` tests for it. -/
@@ -155,6 +166,11 @@ inductive MemoryOp where
   /-- An `ArgumentOutOfRangeException` guard comparing a `width`-bit integer with a bound. The
       parameter name is an opaque string nothing reads. -/
   | comparisonGuard (guard : ComparisonGuard) (width : Nat) (signed : Bool)
+  /-- `CompareTo` on a `width`-bit primitive integer, whose receiver is a reference to the value
+      and whose argument is the value it is compared with. -/
+  | primitiveCompare (width : Nat) (signed : Bool)
+  /-- A member of `Nullable<T>` for a `width`-byte integer or Boolean `T`. -/
+  | nullable (operation : NullableOperation) (width : Nat) (signed : Bool)
   deriving DecidableEq, Repr
 
 /-- Bytes the model reserves for each class instance field, in declaration order. The layout is
@@ -172,7 +188,8 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .spanCopy .. => 2
   | .spanEqual _ => 2
   | .spanFill _ clear => if clear then 1 else 2
-  | .spanIndexOfAnyExcept => 2
+  | .spanIndexOfAnyExcept _ => 2
+  | .spanReverse => 1
   | .arrayFill _ counted => if counted then 4 else 2
   | .marshalRead _ tryRead => if tryRead then 2 else 1
   | .marshalWrite .. => 2
@@ -181,9 +198,10 @@ def MemoryOp.argumentCount : MemoryOp → Nat
   | .pointerTransfer _ _ store => if store then 2 else 1
   | .vectorUnsafe _ _ store offset => (if store then 2 else 1) + (if offset then 1 else 0)
   | .bigMul64 _ | .divRemOut _ | .copyBlock _ | .initBlock _ => 3
-  | .spanSlice explicitLength => if explicitLength then 3 else 2
-  | .spanFromReference .. | .byteOffset => 2
+  | .spanSlice _ _ explicitLength => if explicitLength then 3 else 2
+  | .spanFromReference .. | .byteOffset | .primitiveCompare .. => 2
   | .spanSingleReference .. => 1
+  | .nullable operation _ _ => operation.argumentCount
   | .arraySpan _ _ range => range.argumentCount
   | .spanReinterpret .. | .spanReadOnly => 1
   | .store128 | .store256 | .store512 | .add .. | .spanCreate | .spanItem _ => 2

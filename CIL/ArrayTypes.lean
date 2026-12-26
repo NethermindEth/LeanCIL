@@ -79,4 +79,14 @@ def ArrayElement.metadata : ArrayElement → ArrayElement
   | .aggregate identity _ => .aggregate identity 0
   | element => element
 
+/-- The array element storage of a primitive; `none` for `Single` and `Double`. -/
+def PrimitiveType.arrayElement? : PrimitiveType → Option ArrayElement
+  | .sbyte => some .signed8 | .byte => some .unsigned8
+  | .int16 => some .signed16 | .uint16 => some .unsigned16
+  | .int32 => some .signed32 | .uint32 => some .unsigned32
+  | .int64 => some .signed64 | .uint64 => some .unsigned64
+  | .intPtr => some .nativeInt | .uintPtr => some .nativeUInt
+  | .boolean => some .boolean | .char => some .character
+  | .single | .double => none
+
 end CIL

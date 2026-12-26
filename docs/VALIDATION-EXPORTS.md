@@ -30,8 +30,9 @@ Run one partition with `dotnet run --file scripts/Test.cs -- --suite NAME`:
 | `exportsderived` | Standalone derived public contracts: `Holds.weaken` exports, sidecar-only callers, refuted weakenings |
 | `exportsinitialized` | A static-readonly struct library exports a named initialization premise; its caller retains the scoped premise, malformed descriptors reject, and full verification is unavailable |
 | `exportsprofiles` | One family theorem across three profiles, independent full composition, outcome families and scoped initialization premises; disagreeing flags, unequal programs, malformed selections, forged audit declarations and compiled-reference mutation reject |
+| `exportsassumed` | DllImport and LibraryImport callers export assumed contracts with no theorem; a caller verifies assuming them directly and through a gate (`verified-assuming`), and through a proved export that pins the assumption, and each report names it; a managed body, a proof artifact, a source bundle, assumed statics, a theorem beside an assumption, a certification that disagrees with its pinned export, a proved export that omits its assumed dependency, a proved native body and full verification reject |
 
-[ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs) registers the 13 partitions
+[ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs) registers the 14 partitions
 and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.
 
 ### Case ledger
@@ -45,10 +46,10 @@ and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.
   full cohorts (`full` and `mutations`) once; `--cohort NAME` selects one full cohort. Unknown,
   missing or duplicate selections fail before fixture setup.
 - `exportsstatics`, `exportsfullstatics`, `exportstransitive`, `exportstransitiveoutcomes`,
-  `exportstyped`, `exportsderived`, `exportsinitialized` and `exportsprofiles` run directly, with
-  no core export bootstrap or nested post-call. Their fixture assertions are separate from the 51
-  base case IDs, and a standalone fixture cannot use an empty base completion ledger to claim
-  coverage.
+  `exportstyped`, `exportsderived`, `exportsinitialized`, `exportsprofiles` and `exportsassumed`
+  run directly, with no core export bootstrap or nested post-call. Their fixture assertions are
+  separate from the 51 base case IDs, and a standalone fixture cannot use an empty base completion
+  ledger to claim coverage.
 - `exports` records the `discovery.fixture` completion after the child succeeds; the child builds,
   extracts and verifies its own caller against the shared producer export.
 - `exportstyped` owns its fixture and five input proof/interface modules; shared model and proof
@@ -200,7 +201,11 @@ These regressions cover the extractor's own C# indexes:
   generic cases, a class owner and a mismatched owner identity are rejected before any owner
   lookup, while a missing owner, an owner at another position and the wrong one of two
   same-shaped owners are rejected through the owner index, which also finds the first of two
-  equal closed types. A class application never closes to a layout entry that claims it.
+  equal closed types. A class application never closes to a layout entry that claims it. A
+  generic owner's span field over a primitive element is accepted only with the element width
+  and writability `spanStorage` gives that span (`genericSpanField_spanStorage`); another width
+  or writability, a span constructor outside the runtime assembly and a struct element are
+  rejected.
 - Constrained dispatch validation and lowering each build ordered dispatch candidate indexes
   once per invocation and reuse them across call sites, never across invocations. The indexes
   support type identity, method token/name and explicit interface override lookup. Candidate
@@ -412,8 +417,9 @@ These regressions cover joint replay:
 - A two-request consumer fixture rewrites a compiled extraction artifact during proof
   compilation, after warming both clean requests. For both authenticated-restored and freshly
   built preparation, the changed request reports extraction integrity, distinct before/after
-  hashes and build provenance, removes its stale certificate, and fails even when proof rejection
-  was expected. The unrelated request verifies.
+  hashes and unchanged Lake import hashes, removes its stale certificate, and fails even when proof
+  rejection was expected. The unrelated request verifies. The artifact snapshot check also compares
+  direct and transitive import changes and handles missing or malformed traces.
 - The component-reuse and support-union fixtures skip their framework-only warmup verification
   when `LEANCIL_CERTIFIED_LIBRARY` is supplied. Their batches authenticate that library and
   verify every request with success caching disabled.

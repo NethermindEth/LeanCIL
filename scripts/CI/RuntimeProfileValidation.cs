@@ -11,7 +11,8 @@ internal static class RuntimeProfileValidation
         ("advSimd64", "advSimd", "AdvSimd.Arm64", "AdvSimd"),
         ("avx512VbmiVL", "avx512Vbmi", "Avx512Vbmi.VL", "Avx512Vbmi"),
         ("aesX64", "aes", "Aes.X64", "Aes"),
-        ("armAes64", "armAes", "Aes.Arm64", "Arm Aes")
+        ("armAes64", "armAes", "Aes.Arm64", "Arm Aes"),
+        ("armSha364", "armSha3", "Sha3.Arm64", "Sha3")
     ];
 
     internal static IEnumerable<(string Json, bool Valid)> Observations(IEnumerable<string> files)
@@ -23,6 +24,9 @@ internal static class RuntimeProfileValidation
             foreach (var observation in observations)
             {
                 var profile = observation!["observed"]!.DeepClone().AsObject();
+                // A missing measurement would deserialize as false even on a Vector512-capable host.
+                if (profile["vector512Accelerated"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException($"vector512Accelerated must be a Boolean: {file}");
                 // Feature getters read each nested class as its base; a split observation refutes that model.
                 foreach (var (nested, baseFlag, getter, baseGetter) in NestedGetters)
                 {

@@ -24,6 +24,8 @@ structure LiveState (program : CIL.Program) (args : List Value) (frame : Frame)
   references : frame.ReferencesValid m
   owned : FrameAllocations m frame.activation frame.owned
   statics : StaticWorldValid (programStaticDescriptors program) m
+  /-- The frame's activation is issued, so a home it allocates carries an issued label. -/
+  issued : frame.activation ≤ m.nextIdentity
 
 /-- Entering a frame with valid arguments in a valid static world establishes the live
     state with an empty stack. -/
@@ -35,7 +37,8 @@ theorem enterFrame_live_state (program : CIL.Program) (body : CIL.Method) (args 
   exact ⟨enterFrame_preserves_wellFormed _ _ _ _ _ hm h,
     valid.preserve hm (enterFrame_fresh _ _ _ _ _ h).1,
     by simp [ValuesValid], enterFrame_references_valid _ _ _ _ _ hm h,
-    enterFrame_owned _ _ _ _ _ h, enterFrame_preserves_static_world _ _ _ _ _ _ hm world h⟩
+    enterFrame_owned _ _ _ _ _ h, enterFrame_preserves_static_world _ _ _ _ _ _ hm world h,
+    enterFrame_issued h⟩
 
 /-- Establish the entry invariant from the actual checked argument list and
     frame preparation, without assuming the body's future execution succeeds. -/
@@ -59,12 +62,13 @@ theorem child_preserves_parent_state (program : CIL.Program) (fuel method : Nat)
   have childWF := enterFrame_preserves_wellFormed _ _ _ _ _ state.memory setup
   have childWorld :=
     enterFrame_preserves_static_world _ _ _ _ _ _ state.memory state.statics setup
-  exact ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ childWF finish,
+  exact ⟨run_preserves_wellFormed _ _ _ _ _ _ _ _ _ _ childWF finish (enterFrame_issued setup),
     state.arguments.preserve state.memory ext, state.stack.preserve state.memory ext,
     state.references.preserve state.memory ext,
     child_run_preserves_parent_frame _ _ _ _ _ _ _ _ _ _ _ state.memory state.owned setup finish,
     run_preserves_static_world _ _ _ _ _ _ _ _ _ _ childWF
-      (enterFrame_owned _ _ _ _ _ setup) childWorld finish⟩
+      (enterFrame_owned _ _ _ _ _ setup) childWorld finish (enterFrame_issued setup),
+    Nat.le_trans state.issued ext.next⟩
 
 /-- After a successful call, the caller's live state holds with the callee's results
     pushed onto the remaining stack. -/

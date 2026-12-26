@@ -86,6 +86,22 @@ internal static class Arrays
             type is GenericParameter { Type: GenericParameterType.Method, Position: 0 };
     }
 
+    /// <summary>Array.Empty of a primitive element returns the array of its one method type argument.</summary>
+    internal static bool Empty(MethodReference method, string architecture)
+    {
+        if (method.Name != "Empty" || method.DeclaringType.FullName != "System.Array" || method.HasThis ||
+            method.ExplicitThis || method.CallingConvention != MethodCallingConvention.Generic ||
+            method is not GenericInstanceMethod { GenericArguments.Count: 1 } generic ||
+            generic.ElementMethod.GenericParameters.Count != 1 || method.Parameters.Count != 0 ||
+            method.ReturnType is not ArrayType { IsVector: true } array ||
+            array.ElementType is not GenericParameter { Type: GenericParameterType.Method, Position: 0 } ||
+            !RuntimeModels.ExactScope(method.DeclaringType, PlatformAssemblies.SystemRuntime) ||
+            Primitive(generic.GenericArguments[0]) is null) return false;
+
+        RuntimeModels.ValidateSignature(method, architecture);
+        return true;
+    }
+
     internal static Element? Of(TypeReference type, string? architecture = null) =>
         type is ArrayType { IsVector: true } array ? Storage(array.ElementType, architecture) : null;
 
