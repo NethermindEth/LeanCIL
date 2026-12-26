@@ -7,7 +7,9 @@ method that takes references to a struct the library defines. It extends
 Format 2 contract descriptors carry the exact closed signature, definition
 signature, scoped type arguments and signature-scoped raw layout closure. These
 fields participate in the canonical sidecar interface hash. Format 1 covers ordinary
-primitive imports; generic instances and imported structs require format 2.
+primitive imports; generic instances and imported structs require format 2. A `Span<T>` or
+`ReadOnlySpan<T>` parameter of a primitive integer `T` is recorded in `typedSignature` with
+kind `span` and its element, and the caller passes it as one `.bufferSpan` value.
 
 To extract an exported instance, select the generic definition and supply each
 closed primitive integer argument in order:
@@ -74,15 +76,12 @@ apply unchanged. With the implementation pinned under the digest the import reco
 [deep verification](CLI.md#deep-verification) compares each selected layout with its TypeDef in
 that image and reports the result as the `imported-layouts` binding fact.
 
-The typed signature boundary rejects open types, generic declaring types (an extraction entry may
-be a static method of a generic class, but such a method cannot be exported or imported),
-unsupported constraints, reference type arguments and recursively nested
-`modreq`/`modopt` nodes, including the `modreq(InAttribute)` that entry selection admits on
-`in` parameters of virtual members and on `ref readonly` returns, and the
-`modreq(IsExternalInit)` it admits on `init` accessor returns. Contract methods are static and
-non-virtual, and C# emits the parameter and `init` modifiers only on virtual members, private
-explicit implementations and instance `init` accessors; a static `ref readonly` method is refused
-at the boundary. No exported or imported identity can therefore differ from another only in a
+The typed signature boundary rejects open types, generic declaring types, unsupported constraints, reference type arguments and recursively nested `modreq`/`modopt` nodes.
+An extraction entry may be a member of a generic type, but such a member cannot be exported or imported.
+The rejected modifiers include the `modreq(InAttribute)` that entry selection admits on `in` parameters of virtual members and on `ref readonly` returns, and the `modreq(IsExternalInit)` it admits on `init` accessor returns.
+Contract methods are static and non-virtual, and C# emits the parameter and `init` modifiers only on virtual members, private explicit implementations and instance `init` accessors.
+A static `ref readonly` method is refused at the boundary.
+No exported or imported identity can therefore differ from another only in a
 modifier. Ordinary in/out
 definition flags are retained. A call-site
 MemberRef does not encode all definition parameter flags; the checker compares

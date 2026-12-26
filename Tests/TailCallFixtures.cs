@@ -72,7 +72,7 @@ partial class Program
             else
             {
                 var fault = name == "ForwardThrow" ? ".thrown .invalidOperation" :
-                    ".memory .expiredLifetime (.address ⟨1, 0⟩) 0";
+                    ".memory .expiredLifetime (.address ⟨2, 0⟩) 0";
                 File.AppendAllText(proof, $$"""
 
                     theorem compiled_tail_fault :

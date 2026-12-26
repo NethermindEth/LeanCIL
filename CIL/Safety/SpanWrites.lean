@@ -101,6 +101,14 @@ namespace WritableSpan
 variable {memory : Memory} {footprint : List (Reference × Nat)} {view : SpanView}
   {width count : Nat}
 
+/-- A caller retains write authority over its span when a callee enters. -/
+theorem enterActivation (span : WritableSpan memory footprint view width count) :
+    WritableSpan memory.enterActivation footprint view width count :=
+  ⟨span.valid, span.mode, span.elementWidth, span.length,
+    ⟨fun base address => (span.authority.writable base address).enterActivation,
+     span.authority.inside⟩⟩
+#print axioms enterActivation
+
 /-- The view's own checks, as the stepper's span-local facts consume them. -/
 theorem facts (span : WritableSpan memory footprint view width count) :
     view.validate memory = .ok () ∧ view.width = width ∧ view.writable = true :=

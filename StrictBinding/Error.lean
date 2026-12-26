@@ -105,7 +105,8 @@ inductive AuditError where
   | invalidObjectDefinition (identity : String)
   /-- A physical field declared by System.Object lacks the Static flag. -/
   | objectInstanceField (identity : String) (field : Nat)
-  /-- An authenticated platform image has a malformed or ambiguous System.ValueTuple pair. -/
+  /-- An authenticated platform image has a malformed or ambiguous System.ValueTuple pair or
+      triple. -/
   | invalidTupleDefinition (identity : String)
   /-- The physical tuple field differs in number, name, or generic parameter signature. -/
   | invalidTupleField (identity : String) (field : Nat)

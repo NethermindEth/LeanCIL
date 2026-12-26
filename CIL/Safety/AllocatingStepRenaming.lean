@@ -5,6 +5,7 @@ import CIL.Safety.StackAllocationRenaming
 import CIL.Safety.ArrayAllocationRenaming
 import CIL.Safety.InstructionRenaming
 import CIL.Safety.SpanHomeRenaming
+import CIL.Safety.SpanFieldRenaming
 
 /-!
 # Checked allocating instruction steps
@@ -50,8 +51,13 @@ theorem Memory.Renamed.memoryModelStep {indices : LocalIndexMap} {mapping : Allo
     apply (frames.viewOperands related (viewOperandCount operation) stack bounds).bindExtending
     intro viewed otherViewed sourceViewed operandsRelated
     obtain ⟨rfl, viewedBounds⟩ := operandsRelated
+    apply (related.spanFieldOperandsResult (indices := indices) sourceFormed
+      (spanFieldOperandCount operation) viewed viewedBounds).bindExtending
+    intro fielded otherFielded sourceFielded fieldedRelated
+    obtain ⟨rfl, fieldedBounds⟩ := fieldedRelated
     obtain ⟨later, extension, operations⟩ := related.staticInstructionResult sourceFormed
-      sourceBody pc operation viewed viewedBounds (observable.bind_right sourceViewed).bind_left
+      sourceBody pc operation fielded fieldedBounds
+      ((observable.bind_right sourceViewed).bind_right sourceFielded).bind_left
     refine ⟨later, extension, ?_⟩
     apply operations.bind
     intro first second result
@@ -193,20 +199,31 @@ theorem staticAddress_metadata {sourceBody targetBody : CIL.Method}
   rw [metadata.staticSites]
 #print axioms staticAddress_metadata
 
-/-- A checked `ldsfld` step keeps the allocation map. -/
+/-- A checked `ldsfld` step extends the map only when an array field's storage is allocated. -/
 theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory} {sourceFrame targetFrame : Frame}
     (related : Memory.Renamed mapping scopes source target)
     (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
     (staticBounds : ∀ binding ∈ source.staticBindings,
       binding.2.allocation < mapping.sourceLimit)
     (sourceBody targetBody : CIL.Method) (metadata : StepMetadata sourceBody targetBody)
-    (field : CIL.Extraction.FieldRef) (pc : Nat) (arguments stack : List Value) :
-    ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
-      (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)
-      (step targetBody (.ldsfld field) pc (arguments.map mapping.value) targetFrame
-        (stack.map (indices.value mapping)) target) := by
-  show ResultRenamed mapping (FrameAction.Renamed indices mapping scopes)
+    (field : CIL.Extraction.FieldRef) (pc : Nat) (arguments stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow
+      (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)) :
+    ∃ later, mapping.Extends later ∧
+      ResultRenamed later (FrameAction.Renamed indices later scopes)
+        (step sourceBody (.ldsfld field) pc arguments sourceFrame stack source)
+        (step targetBody (.ldsfld field) pc (arguments.map mapping.value) targetFrame
+          (stack.map (indices.value mapping)) target) := by
+  change SuccessOrThrow (do
+      let (memory, value) ← staticLoad sourceBody pc source
+      return FrameAction.next (pc + 1) (value :: stack) sourceFrame memory) at observable
+  obtain ⟨later, extension, operations⟩ := related.staticLoadResult sourceFormed targetFormed
+    staticBounds sourceBody pc observable.bind_left
+  refine ⟨later, extension, ?_⟩
+  show ResultRenamed later (FrameAction.Renamed indices later scopes)
     (do
       let (memory, value) ← staticLoad sourceBody pc source
       return FrameAction.next (pc + 1) (value :: stack) sourceFrame memory)
@@ -215,14 +232,15 @@ theorem Memory.Renamed.stepLdsfld {indices : LocalIndexMap} {mapping : Allocatio
       return FrameAction.next (pc + 1) (value :: stack.map (indices.value mapping)) targetFrame
         memory)
   rw [staticLoad_metadata metadata]
-  apply (related.staticLoadResult staticBounds sourceBody pc).bindWithSuccess
+  apply operations.bindWithSuccess
   intro first second loaded result
   rcases first with ⟨sourceAfter, value⟩
   rcases second with ⟨targetAfter, targetValue⟩
   rcases result with ⟨memories, rfl⟩
   dsimp only
-  rw [indices.push_of_not_home mapping stack (staticLoad_not_spanHome loaded)]
-  exact .ok (.next memories frames)
+  rw [← indices.values_extends extension stack bounds,
+    indices.push_of_not_home later stack (staticLoad_not_spanHome loaded)]
+  exact .ok (.next memories (frames.extend extension (fun _ _ scope => scope)))
 #print axioms Memory.Renamed.stepLdsfld
 
 /-- A checked `ldsflda` or field `ldtoken` step extends the map only when the field's storage
@@ -301,6 +319,8 @@ theorem Memory.Renamed.stepFieldLoad {indices : LocalIndexMap} {mapping : Alloca
       | apply (related.loadAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.loadValueFieldResult sourceFormed _ _ _ stack bounds observable.bind_left).bind
+      | apply (related.loadSpanFieldValueResult sourceFormed _ _ _ stack bounds
+          observable.bind_left).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩
@@ -346,6 +366,8 @@ theorem Memory.Renamed.stepFieldStore {indices : LocalIndexMap} {mapping : Alloc
       | apply (related.storeAggregateFieldResult sourceFormed _ _ stack bounds
           observable.bind_left).bind
       | apply (related.storeValueFieldResult sourceFormed _ _ stack bounds observable.bind_left).bind
+      | apply (related.storeSpanFieldValueResult sourceFormed _ _ _ stack bounds
+          observable.bind_left).bind
     all_goals
       intro first second result
       rcases first with ⟨sourceAfter, values⟩
@@ -384,6 +406,13 @@ theorem Memory.Renamed.stepFieldAddress {indices : LocalIndexMap} {mapping : All
     all_goals simp only [resolved] at observable ⊢
     all_goals first
       | exact .error _
+      | (apply (related.spanFieldReferenceResult sourceFormed _ _ _ stack bounds
+           observable.bind_left).bind
+         intro first second result
+         rcases first with ⟨sourceAfter, values⟩
+         rcases second with ⟨targetAfter, targetValues⟩
+         rcases result with ⟨memories, rfl⟩
+         exact .ok (.next memories frames))
       | (apply (related.structFieldAddressResult sourceFormed _ stack bounds observable.bind_left).bind
          intro first second result
          rcases first with ⟨sourceAfter, values⟩
@@ -483,20 +512,6 @@ theorem allocateArray_throw_independent (source target : Memory) (element : CIL.
     all_goals split at found <;> cases found
 #print axioms allocateArray_throw_independent
 
-
-/-- Heap-budget and allocator faults cannot discharge a named exception obligation. -/
-theorem allocateObject_not_thrown (memory : Memory) (type : RuntimeType) (size : Nat)
-    (exception : ExceptionType) :
-    allocateObject memory type size ≠ .error (.thrown exception) := by
-  intro raised
-  unfold allocateObject checkedAt at raised
-  repeat' first
-    | cases raised
-    | split at raised
-    | simp only [Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at raised
-  all_goals rename_i found
-  all_goals split at found <;> cases found
-#print axioms allocateObject_not_thrown
 
 /-- Heap-budget and allocator faults of a struct field's storage are never named exceptions. -/
 theorem allocateFieldStorage_not_thrown (memory : Memory) (size : Nat)

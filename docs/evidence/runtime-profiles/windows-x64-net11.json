@@ -28,8 +28,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -61,8 +64,11 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": false,
-      "vector256Accelerated": false
+      "vector256Accelerated": false,
+      "vector512Accelerated": false
     }
   },
   {
@@ -94,8 +100,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -127,8 +136,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -160,8 +172,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -193,8 +208,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -226,8 +244,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": false
+      "vector256Accelerated": false,
+      "vector512Accelerated": false
     }
   },
   {
@@ -259,8 +280,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": false
+      "vector256Accelerated": false,
+      "vector512Accelerated": false
     }
   },
   {
@@ -292,8 +316,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -325,8 +352,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -358,8 +388,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": false
     }
   },
   {
@@ -391,8 +424,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -424,8 +460,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -457,8 +496,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -490,8 +532,11 @@
       "aesX64": false,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -523,8 +568,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -556,8 +604,47 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
+    }
+  },
+  {
+    "configuration": "EnableArm64Sha3=0",
+    "observed": {
+      "runtime": ".NET 11.0.0",
+      "runtimeVersion": "11.0.0",
+      "architecture": "X64",
+      "os": "Microsoft Windows 10.0.26320",
+      "advSimd": false,
+      "advSimd64": false,
+      "armBase64": false,
+      "x86Base64": true,
+      "sse2": true,
+      "ssse3": true,
+      "sse41": true,
+      "sse42": true,
+      "avx": true,
+      "avx2": true,
+      "bmi1": true,
+      "bmi2": true,
+      "avx512F": true,
+      "avx512FVL": true,
+      "avx512DQ": true,
+      "avx512DQVL": true,
+      "avx512Vbmi": true,
+      "avx512VbmiVL": true,
+      "aes": true,
+      "aesX64": true,
+      "armAes": false,
+      "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
+      "vector128Accelerated": true,
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   },
   {
@@ -589,8 +676,47 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
+    }
+  },
+  {
+    "configuration": "PreferredVectorBitWidth=256",
+    "observed": {
+      "runtime": ".NET 11.0.0",
+      "runtimeVersion": "11.0.0",
+      "architecture": "X64",
+      "os": "Microsoft Windows 10.0.26320",
+      "advSimd": false,
+      "advSimd64": false,
+      "armBase64": false,
+      "x86Base64": true,
+      "sse2": true,
+      "ssse3": true,
+      "sse41": true,
+      "sse42": true,
+      "avx": true,
+      "avx2": true,
+      "bmi1": true,
+      "bmi2": true,
+      "avx512F": true,
+      "avx512FVL": true,
+      "avx512DQ": true,
+      "avx512DQVL": true,
+      "avx512Vbmi": true,
+      "avx512VbmiVL": true,
+      "aes": true,
+      "aesX64": true,
+      "armAes": false,
+      "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
+      "vector128Accelerated": true,
+      "vector256Accelerated": true,
+      "vector512Accelerated": false
     }
   },
   {
@@ -622,8 +748,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": false
+      "vector256Accelerated": false,
+      "vector512Accelerated": false
     }
   },
   {
@@ -655,8 +784,11 @@
       "aesX64": true,
       "armAes": false,
       "armAes64": false,
+      "armSha3": false,
+      "armSha364": false,
       "vector128Accelerated": true,
-      "vector256Accelerated": true
+      "vector256Accelerated": true,
+      "vector512Accelerated": true
     }
   }
 ]

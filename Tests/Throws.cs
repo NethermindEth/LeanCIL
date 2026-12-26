@@ -571,7 +571,7 @@ void CheckPercentVariants(ModuleDefinition image, MethodDefinition method, strin
           refine ⟨image, memory, by cil_kernel_rfl, by cil_kernel_rfl, by decide, ?_⟩
           intro extra
           apply OutcomeContract.RefutedCLR.of_return (input := (101 : W32)) (initial := memory)
-            (fuel := 66) (final := memory) (values := [.scalar (.i32 101)])
+            (fuel := 66) (final := memory.enterActivation) (values := [.scalar (.i32 101)])
           · exact ⟨rfl, trivial⟩
           · apply invoke_extend (base := image.methods) ⟨extra, rfl⟩ _ _ _ _ _
             · intro fault impossible

@@ -187,6 +187,9 @@ attribute [cil_step] addressArgument
 -- A home is read only where a call or span operation passes it; stepping evaluates each read.
 attribute [cil_step] spanView callArgument viewOperandCount viewOperands
 
+-- A span operand given as a span field's address is read where the operation runs.
+attribute [cil_step] spanFieldOperandCount spanFieldOperands spanFieldOperand
+
 /-- A homed argument's address is its frame slot's, as `ldloca` of that slot takes it. -/
 theorem step_ldarga_home_eq (index : Nat) (stack : List Value) (slot : Nat)
     (access : body.argumentAccess index = .home slot) :
@@ -388,6 +391,32 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_shared
 
+/-- A modeled `Array.Empty<T>()` pushes its fresh empty array above the caller's stack. -/
+@[cil_step] theorem modelStep_emptyArray (element : CIL.ArrayElement) (stack : List Value) :
+    modelStep (some (.emptyArray element)) body pc frame stack memory = (do
+      let (view, result) ← emptyArray memory element
+      return .next (pc + 1) (.array view :: stack) frame result) := by
+  dsimp only [modelStep, observedCall, runModel, CIL.RuntimeModel.observerCount,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, CIL.Value.hasUnspecified]
+  cases emptyArray memory element with
+  | error => rfl
+  | ok pair => cases pair; rfl
+
+#print axioms modelStep_emptyArray
+
+/-- A modeled `ToArray` replaces the span view on top of the stack with its fresh copy. -/
+@[cil_step] theorem modelStep_spanToArray (element : CIL.ArrayElement) (view : SpanView)
+    (rest : List Value) :
+    modelStep (some (.spanToArray element)) body pc frame (.bufferSpan view :: rest) memory = (do
+      let (array, result) ← spanToArray memory element view
+      return .next (pc + 1) (.array array :: rest) frame result) := by
+  simp only [modelStep, observedCall, runModel, spanToArrayInstruction,
+    CIL.RuntimeModel.observerCount, viewOperands, spanFieldOperands, spanFieldOperand, spanView,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, Bool.or_false,
+    Bool.false_eq_true, ite_false, bind_assoc, pure_bind]
+
+#print axioms modelStep_spanToArray
+
 /-- A modeled Rent pushes its fresh array while preserving unrelated stack values. -/
 @[cil_step] theorem modelStep_arrayPool_rent (element : CIL.ArrayElement)
     (receiver : ManagedReference) (minimumLength : BitVec 32) (rest : List Value) :
@@ -432,6 +461,20 @@ theorem step_callvirt_model {method : Extraction.MethodRef} {model : CIL.Runtime
 
 #print axioms modelStep_arrayPool_return_null
 
+/-- `new string(char, int)` on its two scalar operands runs as its instruction.
+    Scalar operands are never unspecified, so no observation check remains. -/
+@[cil_step] theorem modelStep_stringFill (count character : BitVec 32) (rest : List Value) :
+    modelStep (some .stringFill) body pc frame
+      (.scalar (.i32 count) :: .scalar (.i32 character) :: rest) memory = (do
+      let (result, values) ←
+        stringFillInstruction (.scalar (.i32 count) :: .scalar (.i32 character) :: rest) memory
+      return .next (pc + 1) values frame result) := by
+  dsimp only [modelStep, observedCall, runModel, CIL.RuntimeModel.observerCount,
+    unspecifiedOperands, List.take, List.any, Value.hasUnspecified, CIL.Value.hasUnspecified]
+  rfl
+
+#print axioms modelStep_stringFill
+
 /-- A call without a link whose method's model is an intrinsic steps as that intrinsic, which
     decides itself which operand bits it reads. -/
 theorem step_call_intrinsic {method : Extraction.MethodRef} {prefixes : CallPrefixes}
@@ -459,13 +502,15 @@ theorem step_call_feature {method : Extraction.MethodRef} {prefixes : CallPrefix
 
 #print axioms step_call_feature
 
-/-- A memory model checks its operands, reads any span homes and performs the bound operation. -/
+/-- A memory model checks its operands, reads any span homes and span fields and performs the
+    bound operation. -/
 @[cil_step low] theorem modelStep_memory (operation : CIL.MemoryOp) (stack : List Value) :
     modelStep (some (.memory operation)) body pc frame stack memory =
       if unspecifiedOperands operation.argumentCount stack then
         .error (.unsupported "Instruction observes unspecified vector bits")
       else do
         let operands ← viewOperands frame memory (viewOperandCount operation) stack
+        let operands ← spanFieldOperands memory (spanFieldOperandCount operation) operands
         let (result, values) ← staticInstruction body pc operation operands memory
         return FrameAction.next (pc + 1) values frame result := id rfl
 
@@ -664,6 +709,18 @@ theorem step_call_direct_of_checked {method : Extraction.MethodRef}
       .ok (.next (pc + 1) rest frame memory) := rfl
 
 #print axioms modelStep_objectConstructor
+
+/-- A stack probe pushes the next supplied answer, `1` when the stack suffices, and consumes it;
+    with no answer supplied it faults. -/
+@[cil_step] theorem modelStep_stackProbe (stack : List Value) :
+    modelStep (some .stackProbe) body pc frame stack memory =
+      match memory.pools.stackProbes with
+      | sufficient :: remaining =>
+        .ok (.next (pc + 1) (.scalar (.i32 (if sufficient then 1 else 0)) :: stack) frame
+          (probedMemory memory remaining))
+      | [] => .error (.unsupported "Stack probe answer is not supplied") := rfl
+
+#print axioms modelStep_stackProbe
 
 /-- `localloc` allocates frame storage, zeroed as the body's declared localsinit flag says. -/
 @[cil_step] theorem step_localloc_eq (stack : List Value) :
@@ -872,7 +929,8 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     step body (.ldobj type) pc args frame stack memory =
       typedTransferCall (.scalar width signed) false pc frame stack memory := by
   by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands, transferObject,
+    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+      spanFieldOperands, transferObject,
       typedTransferCall, observedTransfer, observed, Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_ldobj_primitive
 
@@ -882,7 +940,8 @@ private theorem valueShape_span_test (type : Extraction.TypeExpr) :
     step body (.ldobj type) pc args frame stack memory =
       typedTransferCall (.snapshot (.aggregate size)) false pc frame stack memory := by
   by_cases observed : unspecifiedOperands 1 stack = true <;>
-    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands, transferObject,
+    simp [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+      spanFieldOperands, transferObject,
       typedTransferCall, observedTransfer, observed, Bind.bind, Except.bind, Pure.pure, Except.pure]
 #print axioms step_ldobj_aggregate
 
@@ -948,15 +1007,21 @@ theorem step_ldobj_span_null {type : Extraction.TypeExpr}
       pureArity, staticInstruction] <;> rfl
 #print axioms step_ldobj_span_null
 
-/-- A decoded ldobj of span storage faults on a plain address, which never names a span view. -/
+/-- A decoded ldobj of span storage faults on a plain address that names no span field. -/
 theorem step_ldobj_span_address {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .span) {operand : Value} {reference : Reference}
     (address : operand = .reference (.address reference) ∨
-      operand = .readOnlyReference (.address reference)) (rest : List Value) :
+      operand = .readOnlyReference (.address reference))
+    (plain : ∀ storage, spanFieldStorage memory reference ≠ .ok storage) (rest : List Value) :
     step body (.ldobj type) pc args frame (operand :: rest) memory = .error .invalidState := by
-  rcases address with rfl | rfl <;>
-    simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
-      pureArity, staticInstruction] <;> rfl
+  cases stored : spanFieldStorage memory reference with
+  | ok storage => exact absurd stored (plain storage)
+  | error _ =>
+    rcases address with rfl | rfl <;>
+      simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+        unspecifiedOperands, List.take, List.any, Bool.false_eq_true, ite_false, ite_true,
+        spanView, spanFieldOperands, spanFieldOperand, stored, transferObject, pureArity,
+        staticInstruction, Bind.bind, Except.bind, Pure.pure, Except.pure] <;> rfl
 #print axioms step_ldobj_span_address
 
 /-- A home a span operation reads stands for the view its slot holds. -/
@@ -969,6 +1034,28 @@ theorem spanView_home_view {frame : Frame} {memory : Memory} {slot : Nat} {resul
     repeat' (first | (cases viewed; exact ⟨_, rfl⟩) | contradiction | split at viewed)
   · cases viewed
 #print axioms spanView_home_view
+
+/-- A home read as a view holds that view in a span slot of the view's width and access. -/
+theorem spanView_home_slot {frame : Frame} {memory : Memory} {slot : Nat} {view : SpanView}
+    (viewed : spanView frame memory (.spanHome slot) = .ok (.bufferSpan view)) :
+    frame.locals[slot]? = some (.span view.width view.writable (some view)) := by
+  simp only [spanView] at viewed
+  split at viewed
+  · rename_i width writable stored found
+    cases stored with
+    | none => cases viewed
+    | some held =>
+      simp only [loadLocal, Bind.bind, Except.bind, Pure.pure, Except.pure] at viewed
+      split at viewed
+      · cases viewed
+      · rename_i typed
+        split at viewed
+        · cases viewed
+        · cases viewed
+          simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at typed
+          rw [found, typed.1, typed.2]
+  · cases viewed
+#print axioms spanView_home_slot
 
 /-- A decoded ldobj of span storage reads a home as the view its slot holds when the load runs.
     A home whose slot holds no view faults. -/
@@ -992,9 +1079,9 @@ theorem spanView_home_view {frame : Frame} {memory : Memory} {slot : Nat} {resul
     rfl
 #print axioms step_ldobj_span_home
 
-/-- A decoded ldobj of span storage forwards a span view or span value, reads a home as the view
-    its slot holds, faults on a null reference as a null dereference, and raises an invalid state
-    on any other stack. -/
+/-- A decoded ldobj of span storage forwards a span view or span value, reads a home or a span
+    field's address as the view it holds when the load runs, faults on a null reference as a null
+    dereference, and raises an invalid state on any other stack. -/
 theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     (shape : body.valueShape type = .span) (stack : List Value) :
     step body (.ldobj type) pc args frame stack memory = match stack with
@@ -1005,6 +1092,10 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
         | .error fault => .error fault
       | .reference .null :: _ | .readOnlyReference .null :: _ =>
         .error (.memory .nullDereference .null 0)
+      | operand :: rest => match spanFieldOperand memory operand with
+        | .ok (.bufferSpan view) => step body .nop pc args frame (.bufferSpan view :: rest) memory
+        | .ok _ => .error .invalidState
+        | .error fault => .error fault
       | _ => .error .invalidState := by
   cases stack with
   | nil =>
@@ -1015,6 +1106,23 @@ theorem step_ldobj_span_result {type : Extraction.TypeExpr}
     case spanHome slot =>
       exact step_ldobj_span_home (body := body) (pc := pc) (args := args) (frame := frame)
         (memory := memory) shape slot rest
+    case reference reference | readOnlyReference reference =>
+      cases reference with
+      | null =>
+        simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
+          pureArity]
+        rfl
+      | address address =>
+        simp only [step, observerCount, valueShape_span_test body type, shape, viewOperands,
+          spanFieldOperands, spanView, unspecifiedOperands, List.take, List.any,
+          Bool.false_eq_true, ite_false, ite_true, Bind.bind, Except.bind, Pure.pure, Except.pure]
+        cases converted : spanFieldOperand memory _ with
+        | error fault => rfl
+        | ok value =>
+          rcases spanFieldOperand_ok converted with rfl | ⟨view, rfl⟩
+          · simp only [transferObject]
+          · simp only [transferObject, pureArity]
+            rfl
     all_goals
       simp only [step, observerCount, valueShape_span_test body type, shape, transferObject,
         pureArity]

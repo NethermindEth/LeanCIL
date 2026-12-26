@@ -183,7 +183,7 @@ private def element : CIL.ArrayElement := .signed32
 -- The memory operations only a call reaches, then the opcode meanings, blocks among them.
 example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .binaryWrite 4 false false, .spanReinterpret 1 4 false, .spanCopy 1 false, .spanFill 1 false,
-    .spanIndexOfAnyExcept,
+    .spanIndexOfAnyExcept 1, .spanReverse,
     .arrayFill element false, .bigMul64 false, .divRemOut 32,
     .vectorUnsafe .vector128 1 false false,
     .asRef, .add 1 true, .byteOffset,
@@ -191,9 +191,10 @@ example : [CIL.MemoryOp.observeView .spanEmpty, .binaryRead 4 false false false,
     .pointerTransfer (.scalar 4 false) 4 false, .bitcastByteBool,
     .bitcastValue .vector128 .vector128, .spanCreate, .spanReference, .createSpan 4,
     .spanItem 4, .spanLength, .spanEmpty 4 false, .spanFromReference 4 false,
-    .spanSingleReference 4 false, .spanSlice false, .spanReadOnly,
+    .spanSingleReference 4 false, .spanSlice 4 false false, .spanReadOnly,
     .arraySpan element false .whole, .nullRef, .isNullRef, .throwIfNull,
-    .zeroGuard .negative 32 true, .comparisonGuard .greaterThan 32 true].all
+    .zeroGuard .negative 32 true, .comparisonGuard .greaterThan 32 true,
+    .primitiveCompare 8 false, .nullable .create 4 true].all
       CIL.MemoryOp.callReached := rfl
 example : [CIL.MemoryOp.copyBlock 1, .initBlock 1, .load128, .load256, .load512, .store128,
     .store256, .store512].any
@@ -822,6 +823,47 @@ theorem search_result :
 
 #print axioms search_result
 
+cil_decoded_method charSearchBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"IndexOfAnyExcept"
+    (.primitive .int32) [.apply (spanHead false) (.primitive .char), .primitive .char]
+    [.primitive .char])
+
+/-- Every static `char` is 0x0707, so a search for it finds nothing and any other value stops
+    at 0. A floating-point element has no model. -/
+theorem char_search_result :
+    run charSearchBody [.bufferSpan ⟨.address ⟨0, 0⟩, 8, 2, false⟩, .scalar (.i32 0x0707)]
+      staticMemory = .ok [.scalar (.i32 (-1))] ∧
+    run charSearchBody [.bufferSpan ⟨.address ⟨0, 3⟩, 4, 2, false⟩, .scalar (.i32 7)]
+      staticMemory = .ok [.scalar (.i32 0)] ∧
+    runtimeModel {} .call (member (.atom spanMemoryScope "System.MemoryExtensions" .classType)
+      name!"IndexOfAnyExcept" (.primitive .int32)
+      [.apply (spanHead false) (.primitive .double), .primitive .double] [.primitive .double]) =
+      none := by
+  refine ⟨rfl, rfl, ?_⟩
+  decide +kernel
+
+#print axioms char_search_result
+
+cil_decoded_method reverseBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom spanMemoryScope "System.MemoryExtensions" .classType) name!"Reverse" .void
+    [span true] [byte])
+
+/-- One byte needs no access, so a static byte is left alone. Two static bytes cannot be written.
+    A view that is not writable is an invalid operand, and a `char` span has no model. -/
+theorem reverse_result :
+    run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 1, 1, true⟩] staticMemory = .ok [] ∧
+    (match run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 1, true⟩] staticMemory with
+      | .error ⟨_, _, .memory .unwritable _ _⟩ => true | _ => false) = true ∧
+    (match run reverseBody [.bufferSpan ⟨.address ⟨0, 0⟩, 2, 1, false⟩] staticMemory with
+      | .error ⟨_, _, .invalidState⟩ => true | _ => false) = true ∧
+    runtimeModel {} .call (member (.atom spanMemoryScope "System.MemoryExtensions" .classType)
+      name!"Reverse" .void [.apply (spanHead true) (.primitive .char)] [.primitive .char]) =
+      none := by
+  refine ⟨rfl, rfl, rfl, ?_⟩
+  decide +kernel
+
+#print axioms reverse_result
+
 cil_decoded_method fillArrayBody := wrapper FeatureProfile.scalar layouts
   (member (.atom runtimeScope "System.Array" .classType) name!"Fill" .void [.array byte,
       byte] [byte])
@@ -831,6 +873,36 @@ theorem fillArray_result : run fillArrayBody [.object .null, .scalar (.i32 7)] =
     .error ⟨0, 2, .thrown .argumentNull⟩ := rfl
 
 #print axioms fillArray_result
+
+cil_decoded_method emptyArrayBody := wrapper FeatureProfile.scalar layouts
+  (member (.atom runtimeScope "System.Array" .classType) name!"Empty" (.array byte) [] [byte])
+
+/-- `ToArray` of a span of `element`, an instance method of no parameters. -/
+private def toArray (writable : Bool) (element : TypeExpr) : MethodRef :=
+  { owner := .apply (spanHead writable) element, name := name!"ToArray", hasThis := true,
+    genericArity := 0, returnType := .array element, parameters := [] }
+
+cil_decoded_method toArrayBody := wrapper FeatureProfile.scalar layouts (toArray false byte)
+
+/-- The length and element type of the one array a run returns. -/
+private def arrayShape {ε : Type} (result : Except ε (List Safety.Value)) :
+    Option (Nat × CIL.ArrayElement) :=
+  match result with
+  | .ok [.array view] => some (view.length, view.elementType)
+  | _ => none
+
+/-- `Array.Empty<byte>()` returns an empty byte array, and `ToArray` one of the span's length.
+    Neither call has a model for a `double` element. -/
+theorem arrayResult_shapes :
+    arrayShape (run emptyArrayBody [] staticMemory) = some (0, .unsigned8) ∧
+    arrayShape (run toArrayBody [.bufferSpan ⟨.address ⟨0, 0⟩, 4, 1, false⟩] staticMemory) =
+      some (4, .unsigned8) ∧
+    runtimeModel {} .call (member (.atom runtimeScope "System.Array" .classType) name!"Empty"
+      (.array (.primitive .double)) [] [.primitive .double]) = none ∧
+    runtimeModel {} .call (toArray false (.primitive .double)) = none := by
+  refine ⟨rfl, rfl, ?_, ?_⟩ <;> decide +kernel
+
+#print axioms arrayResult_shapes
 
 cil_decoded_method staticSpanBody := wrapper FeatureProfile.scalar layouts
   (member helpers name!"CreateSpan" (span false) [.atom runtimeScope "System.RuntimeFieldHandle"
@@ -1110,5 +1182,75 @@ theorem unclaimedSiteRefused (environment : LayoutEnvironment) (raw : RawInstruc
   simp [siteClaim, token, operand, unclaimed]
 
 #print axioms unclaimedSiteRefused
+
+
+namespace WideIntegers
+open CIL CIL.Extraction
+
+private def long : TypeExpr := .primitive .int64
+/-- `owner::name` returning `result` from `parameters`. -/
+private def member (owner : TypeExpr) (name : MetadataName) (result : TypeExpr)
+    (parameters : List TypeExpr) : MethodRef :=
+  { owner, name, hasThis := false, genericArity := 0, returnType := result, parameters }
+private def math : TypeExpr := .atom runtimeScope "System.Math" .classType
+
+-- `Math.BigMul(long, long)`, the operators and the conversions run their `Int128` intrinsics.
+example : runtimeModel {} .call (member math name!"BigMul" int128Type [long, long]) =
+    some (.intrinsic (.scalar (.int128 .bigMul)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Addition" int128Type
+    [int128Type, int128Type]) = some (.intrinsic (.scalar (.int128 .add)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_RightShift" int128Type
+    [int128Type, .primitive .int32]) =
+      some (.intrinsic (.scalar (.int128 .shiftRight)) 2) := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Explicit" long [int128Type]) =
+    some (.intrinsic (.scalar (.int128 .truncate)) 1) := by decide +kernel
+
+-- Another result, operand, conversion target, type argument or owner has no model.
+example : runtimeModel {} .call (member math name!"BigMul" long [long, long]) = none := by
+  decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Addition" int128Type
+    [int128Type, long]) = none := by decide +kernel
+example : runtimeModel {} .call (member int128Type name!"op_Explicit" (.primitive .int32)
+    [int128Type]) = none := by decide +kernel
+example : runtimeModel {} .call
+    { owner := long, name := name!"CreateTruncating", hasThis := false, genericArity := 1,
+      returnType := long, parameters := [int128Type], methodArguments := [int128Type] } = none := by
+  decide +kernel
+example : runtimeModel {} .call (member (.atom "Fixture" "System.Int128" .valueType)
+    name!"op_Addition" int128Type [int128Type, int128Type]) = none := by decide +kernel
+
+/-- `Unsafe.SizeOf<T>`, or `Unsafe.As<TFrom, TTo>` between references. -/
+private def unsafeSizeOf (element : TypeExpr) : MethodRef :=
+  { owner := unsafeOwner, name := name!"SizeOf", hasThis := false, genericArity := 1,
+    returnType := .primitive .int32, parameters := [], methodArguments := [element] }
+private def unsafeAs (source target : TypeExpr) : MethodRef :=
+  { owner := unsafeOwner, name := name!"As", hasThis := false, genericArity := 2,
+    returnType := .byref target, parameters := [.byref source],
+    methodArguments := [source, target] }
+
+-- `Int128` has no layout row, so the Unsafe helpers size or reinterpret only `long`.
+example : runtimeModel {} .call (unsafeSizeOf long) = some (.constant 8) := by decide +kernel
+example : runtimeModel {} .call (unsafeSizeOf int128Type) = none := by decide +kernel
+example : (runtimeModel {} .call (unsafeAs long long)).isSome = true := by decide +kernel
+example : runtimeModel {} .call (unsafeAs int128Type long) = none := by decide +kernel
+example : runtimeModel {} .call (unsafeAs long int128Type) = none := by decide +kernel
+
+-- The intrinsics compute the runtime's two's-complement results.
+example : evalScalarIntrinsic (.int128 .bigMul) [.i64 (-3), .i64 (2 ^ 63)] =
+    some (.v128 (BitVec.ofInt 128 (3 * 2 ^ 63))) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .add) [.v128 (2 ^ 128 - 1), .v128 1] = some (.v128 0) := by
+  decide +kernel
+example : evalScalarIntrinsic (.int128 .shiftRight) [.v128 (2 ^ 127), .i32 (-1)] =
+    some (.v128 (2 ^ 128 - 1)) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .shiftRight) [.v128 (2 ^ 64), .i32 128] =
+    some (.v128 (2 ^ 64)) := by decide +kernel
+example : evalScalarIntrinsic (.int128 .truncate) [.v128 (2 ^ 64 + 5)] = some (.i64 5) := by
+  decide +kernel
+example : evalScalarIntrinsic (.int128 .widen) [.i64 (-1)] = some (.v128 (2 ^ 128 - 1)) := by
+  decide +kernel
+-- An `Int128` operand on the stack is a `v128`; another value is stuck.
+example : evalScalarIntrinsic (.int128 .add) [.i64 1, .i64 1] = none := by decide +kernel
+
+end WideIntegers
 
 end Tests.RuntimeModels

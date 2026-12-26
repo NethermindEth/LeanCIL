@@ -9,6 +9,7 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 #:include ImportReviewRegressions.cs
+#:include ContractSidecars.cs
 #:include PinnedMetadata.cs
 #:include StagedBundleMutation.cs
 
@@ -96,7 +97,7 @@ theorem correctness : CIL.Safety.MethodContract.Holds ImportFixture.addOne Extra
   rintro value memory formed
   dsimp only [ImportFixture.addOne, MethodContract.Returns]
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps
@@ -194,12 +195,7 @@ Console.WriteLine("PASS App -> A -> B and App's direct B entry with one B identi
 
 void Save(string path, JsonObject contract)
 {
-    JsonObject descriptor = new();
-    foreach (string field in new[] { "schema", "semanticsVersion", "formatVersion", "frameworkKey", "assemblyIdentity", "targetFramework", "interfaceModules", "exports", "dependencies" })
-        descriptor[field] = contract[field]!.DeepClone();
-    contract["interfaceDigest"] = ContentKey(descriptor.ToJsonString());
-    foreach (JsonNode? certification in contract["certifications"]!.AsArray())
-        certification!["interfaceDigest"] = contract["interfaceDigest"]!.DeepClone();
+    BindContractInterface(contract);
     File.WriteAllText(path, contract.ToJsonString());
 }
 void Reject(string diagnostic, bool includeB = true)

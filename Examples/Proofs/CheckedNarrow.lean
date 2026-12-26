@@ -7,7 +7,7 @@ namespace ExampleProof
 /-- Narrowing a representable input preserves its natural value and the caller's memory. -/
 theorem correctness_framed (memory : CIL.Safety.Memory) (x : W64) (fits : x.toNat < 2^32) :
     CIL.Safety.invoke Extracted.program 3 0 [.scalar (.i64 x)] memory =
-      .ok (memory, [.scalar (.i32 (BitVec.ofNat 32 x.toNat))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (BitVec.ofNat 32 x.toNat))]) := by
   have range : 0 ≤ (x.toNat : Int) ∧ (x.toNat : Int) < 2^32 := by omega
   have calculation : convertInteger 32 false true (.i64 x) =
       .ok (.i32 (BitVec.ofNat 32 x.toNat)) := by

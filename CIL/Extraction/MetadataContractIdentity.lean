@@ -30,6 +30,24 @@ def contractAtom (scope name : List Nat) (valueType : Bool) : List Nat :=
   bytesOf "atom:" ++ contractPart scope ++ contractPart name ++
     [if valueType then 118 else 114]
 
+/-- The primitive integer codes admitted as closed imported method arguments. -/
+def contractInteger (type : ResolvedType) : Bool :=
+  match type with
+  | .primitive code => (2 ≤ code && code ≤ 11) || code == 0x18 || code == 0x19
+  | .named named => named.scope == runtimeScopeBytes &&
+      contractValueKind named.kind == some true &&
+      ([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x18, 0x19].any fun code =>
+        primitiveName code == some named.name)
+  | _ => false
+
+/-- An imported span has a runtime value-type head and one integer or method type argument. -/
+private def contractSpan (head : NamedType) (element : ResolvedType) : Bool :=
+  head.scope == runtimeScopeBytes && contractValueKind head.kind == some true &&
+    (head.name == bytesOf "System.Span`1" || head.name == bytesOf "System.ReadOnlySpan`1") &&
+    (match element with
+     | .mvar _ => true
+     | _ => contractInteger element)
+
 /-- The exact supported open type key; an unknown kind or unsupported wrapper has no key. -/
 def contractTypeKey (frame : Frame) : Nat → ResolvedType → Option (List Nat)
   | 0, _ => none
@@ -43,6 +61,12 @@ def contractTypeKey (frame : Frame) : Nat → ResolvedType → Option (List Nat)
   | _ + 1, .mvar index => some (bytesOf ("method:" ++ toString index))
   | fuel + 1, .byref element => do
     pure (bytesOf "byref:" ++ contractPart (← contractTypeKey frame fuel element))
+  | fuel + 1, .genericInst head (.cons element .nil) => do
+    guard (contractSpan head element)
+    let owner ← contractTypeKey frame fuel (.named head)
+    let argument ← contractTypeKey frame fuel element
+    pure (bytesOf "generic:" ++ contractPart owner ++ contractPart (bytesOf "1") ++
+      contractPart argument)
   | _, _ => none
 
 /-- The closed name of a supported contract type, with indexed method argument names. -/
@@ -54,16 +78,10 @@ def contractClosedName (argumentNames : SearchTree (List Nat)) :
   | _ + 1, .mvar index => argumentNames.find? index
   | fuel + 1, .byref element =>
     (· ++ [38]) <$> contractClosedName argumentNames fuel element
+  | fuel + 1, .genericInst head (.cons element .nil) => do
+    guard (contractSpan head element)
+    let name ← contractClosedName argumentNames fuel element
+    pure (head.name ++ bytesOf "<" ++ name ++ bytesOf ">")
   | _, _ => none
-
-/-- The primitive integer codes admitted as closed imported method arguments. -/
-def contractInteger (type : ResolvedType) : Bool :=
-  match type with
-  | .primitive code => (2 ≤ code && code ≤ 11) || code == 0x18 || code == 0x19
-  | .named named => named.scope == runtimeScopeBytes &&
-      contractValueKind named.kind == some true &&
-      ([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x18, 0x19].any fun code =>
-        primitiveName code == some named.name)
-  | _ => false
 
 end CIL.Extraction

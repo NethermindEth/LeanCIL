@@ -15,23 +15,28 @@ def raw : List RawLayout := [
     fields := [⟨.unsigned8, none⟩, ⟨.aggregate 0, none⟩] }]
 
 def computed : Array ComputedLayout := #[
-  ⟨⟨8, [⟨0, 1, false⟩, ⟨4, 4, false⟩]⟩, 4⟩,
-  ⟨⟨9, [⟨0, 1, false⟩, ⟨1, 8, true⟩]⟩, 1⟩]
+  ⟨⟨8, [⟨0, 1, false⟩, ⟨4, 4, false⟩]⟩, 4, []⟩,
+  ⟨⟨9, [⟨0, 1, false⟩, ⟨1, 8, true⟩]⟩, 1, []⟩]
 
 example : LayoutsValid raw computed := by decide
 
 -- The wrong offset is still in bounds, so the older layout.Valid check accepts it.
-def wrong : ComputedLayout := ⟨⟨8, [⟨0, 1, false⟩, ⟨3, 4, false⟩]⟩, 4⟩
+def wrong : ComputedLayout := ⟨⟨8, [⟨0, 1, false⟩, ⟨3, 4, false⟩]⟩, 4, []⟩
 example : wrong.layout.Valid := by decide
 example : validateLayouts raw #[wrong, computed[1]'(by decide)] = false := by decide
 example : computeLayouts [{ explicit := false, packing := 0, declaredSize := -1, fields := [⟨.aggregate 0, none⟩] }] = none := by decide
 example : computeLayouts [{ explicit := false, packing := 3, declaredSize := -1, fields := [] }] = none := by decide
 example : computeLayouts [{ explicit := true, packing := 0, declaredSize := 4, fields := [⟨.unsigned64, some 0⟩] }] = none := by decide
-example : computeLayouts [{ explicit := false, packing := 0, declaredSize := -1, fields := [] }] = some #[⟨⟨1, []⟩, 1⟩] := by decide
+example : computeLayouts [{ explicit := false, packing := 0, declaredSize := -1, fields := [] }] =
+    some #[⟨⟨1, []⟩, 1, []⟩] := by decide
 -- Declared size is not rounded to alignment; nested alignment remains independent of size.
-example : computeLayouts [{ explicit := false, packing := 0, declaredSize := 9, fields := [⟨.unsigned64, none⟩] }] = some #[⟨⟨9, [⟨0, 8, false⟩]⟩, 8⟩] := by decide
+example : computeLayouts [{ explicit := false, packing := 0, declaredSize := 9,
+                            fields := [⟨.unsigned64, none⟩] }] =
+    some #[⟨⟨9, [⟨0, 8, false⟩]⟩, 8, []⟩] := by decide
 -- Auto layout is sequential only for equal-width primitive fields: CoreCLR reorders mixed widths.
-example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }] = some #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8⟩] := by decide
+example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1,
+                            fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }] =
+    some #[⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩] := by decide
 example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [⟨.unsigned32, none⟩, ⟨.unsigned64, none⟩] }] = none := by decide
 example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [⟨.unsigned64, some 0⟩, ⟨.unsigned64, none⟩] }] = none := by decide
 example : computeLayouts [{ explicit := false, auto := true, packing := 4, declaredSize := -1, fields := [⟨.unsigned64, none⟩, ⟨.unsigned64, none⟩] }] = none := by decide
@@ -40,6 +45,46 @@ example : computeLayouts [{ explicit := true, auto := true, packing := -1, decla
 example : computeLayouts [{ explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [] }] = none := by decide
 example : computeLayouts [{ explicit := false, packing := 0, declaredSize := -1, fields := [⟨.unsigned64, none⟩] },
   { explicit := false, auto := true, packing := -1, declaredSize := -1, fields := [⟨.aggregate 0, none⟩, ⟨.aggregate 0, none⟩] }] = none := by decide
+-- A field of an auto-layout struct aligns to its instance size capped at 8, not to its widest field:
+-- `struct { byte; (byte, byte, byte); byte; (byte, byte); byte }` places the tuples at 4 and 10 in 16 bytes.
+example : computeLayouts [
+    { explicit := false, auto := true, packing := -1, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] },
+    { explicit := false, auto := true, packing := -1, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] },
+    { explicit := false, packing := 0, declaredSize := -1,
+      fields := [⟨.unsigned8, none⟩, ⟨.aggregate 0, none⟩, ⟨.unsigned8, none⟩, ⟨.aggregate 1, none⟩,
+        ⟨.unsigned8, none⟩] }] =
+  some #[⟨⟨4, [⟨0, 1, false⟩, ⟨1, 1, false⟩, ⟨2, 1, false⟩]⟩, 4, []⟩,
+    ⟨⟨2, [⟨0, 1, false⟩, ⟨1, 1, false⟩]⟩, 2, []⟩,
+    ⟨⟨16, [⟨0, 1, false⟩, ⟨4, 4, true⟩, ⟨8, 1, false⟩, ⟨10, 2, true⟩, ⟨12, 1, false⟩]⟩, 4, []⟩] := by
+  decide
+
+/-- An `[InlineArray(20)]` struct of bytes and one of 4 words, each sized from its metadata repeat
+    count and element rather than from an extractor-supplied size. -/
+def inlineBytes : RawLayout :=
+  { identity := "Bytes20", explicit := false, packing := 0, declaredSize := 0,
+    inlineLength := some 20, fields := [⟨.unsigned8, none⟩] }
+def inlineWords : RawLayout :=
+  { identity := "Words4", explicit := false, packing := 0, declaredSize := 0,
+    inlineLength := some 4, fields := [⟨.unsigned64, none⟩] }
+
+example : LayoutsValid [inlineBytes, inlineWords]
+  #[⟨⟨20, [⟨0, 1, false⟩]⟩, 1, []⟩, ⟨⟨32, [⟨0, 8, false⟩]⟩, 8, []⟩] := by decide
+-- A size from the wrong repeat count or the wrong element width does not validate.
+example : ¬ LayoutsValid [inlineBytes] #[⟨⟨19, [⟨0, 1, false⟩]⟩, 1, []⟩] := by decide
+example : ¬ LayoutsValid [inlineWords] #[⟨⟨16, [⟨0, 8, false⟩]⟩, 8, []⟩] := by decide
+def inlineHalfWords : RawLayout := { inlineWords with fields := [⟨.unsigned32, none⟩] }
+example : ¬ LayoutsValid [inlineHalfWords] #[⟨⟨32, [⟨0, 4, false⟩]⟩, 4, []⟩] := by decide
+-- CoreCLR rejects a zero count, a second field, an explicit layout and a declared size.
+example : computeLayouts [{ inlineBytes with inlineLength := some 0 }] = none := by decide
+example :
+    computeLayouts [{ inlineBytes with fields := [⟨.unsigned8, none⟩, ⟨.unsigned8, none⟩] }] =
+      none := by decide
+def inlineExplicit : RawLayout :=
+  { inlineBytes with explicit := true, declaredSize := 20, fields := [⟨.unsigned8, some 0⟩] }
+example : computeLayouts [inlineExplicit] = none := by decide
+example : computeLayouts [{ inlineBytes with declaredSize := 20 }] = none := by decide
 
 /-- The second field of Leaf holds an unsigned word at byte four. -/
 private def leafWord : FieldRef :=

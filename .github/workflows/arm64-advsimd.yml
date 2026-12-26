@@ -1,0 +1,36 @@
+name: ARM64 AdvSimd lane hardware
+
+# The x64 suites cannot execute the ARM64 instructions used in these comparisons.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['CIL/SIMD/AdvSimd.lean', 'CIL/SIMD/Intrinsics.lean', 'CIL/SIMD/Vector.lean',
+      'Tests/AdvSimdHardware.cs', '.github/workflows/arm64-advsimd.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  advsimd:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: '11.0.x'
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Compare ARM64 ZIP1, ZIP2, XTN, UMULL and Vector64 halves with Lean
+        run: dotnet run --file Tests/AdvSimdHardware.cs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: arm64-advsimd-macos-26
+          path: artifacts/AdvSimdHardware/AdvSimdHardware.lean

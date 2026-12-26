@@ -87,4 +87,32 @@ theorem enum_local_constructor :
       [.word32, .reference, scalarType (.byref (span "Second"))] = none := by decide +kernel
 #print axioms enum_local_constructor
 
+/-- `Span<First>.get_Length`, which takes its span by reference. -/
+private def length : RawInstruction := ⟨0, 40, .call {
+  declared := { convention := 0x20, returnType := .primitive .int32, parameters := [] },
+  method := {
+    owner := span "First", name := name!"get_Length", hasThis := true, genericArity := 0,
+    returnType := .primitive .int32, parameters := [] },
+  name := "get_Length",
+  target := .external (runtimeScope ++ "::System.Int32 System.Span`1<First>::get_Length()"),
+  typeArguments := [], parameterCount := 0, returnsValue := true }⟩
+
+/-- `ldflda` of the field `Data` of type `type` of a struct `Holder`. -/
+private def fieldAddress (type : TypeExpr) : RawInstruction :=
+  ⟨0, 124, .field (.aggregate "Fixture::Holder" 0) 0 type name!"Data" false⟩
+
+/-- `ldflda` of an enum span field pushes the receiver kind `get_Length` takes, with the field's
+    enum identity; the address of an integer or primitive span field stays a plain reference,
+    which the enum span's member refuses. -/
+theorem span_field_address_kind :
+    scalarTransfer method (fieldAddress (span "First")) [.reference] =
+      some [scalarType (.byref (span "First"))] ∧
+    scalarTransfer method (fieldAddress (.primitive .int32)) [.reference] = some [.reference] ∧
+    scalarTransfer method (fieldAddress (.apply (.constructor runtimeScope "System.Span`1")
+      (.primitive .int32))) [.reference] = some [.reference] ∧
+    scalarTransfer method length [scalarType (.byref (span "First"))] = some [.word32] ∧
+    scalarTransfer method length [scalarType (.byref (span "Second"))] = none ∧
+    scalarTransfer method length [.reference] = none := by decide +kernel
+#print axioms span_field_address_kind
+
 end Tests.EnumBufferEvidence

@@ -296,13 +296,13 @@ def supportsProfile (profile : FeatureProfile) : Bool :=
 /-- Infer scalar stacks along reachable paths from the entry and from every handler start. With no
 caller-supplied feature facts, both successors of a conditional are considered and every stack
 value has unknown feature bits. -/
-private def inferFlow? (raw : RawMethod) (method : Method)
+private def inferFlow? (raw : RawMethod) (method : Method) (reachable : List Bool)
     (supplied : Option FeatureCertificate) : Option (FeatureCertificate × ScalarCertificate) := do
   let sites := (raw.code.zip (foldRoles raw.code)).toArray
   let facts := supplied.map List.toArray
   let code := method.code.toArray
   guard (sites.size > 0 && facts.all (·.size == sites.size) && code.size == sites.size)
-  let context := nativeDispatchContext raw
+  let context := nativeDispatchContext raw reachable
   let locals := ScalarLocals.indexed raw context
   let rec visit : Nat → List Nat → Array (Option (List ScalarKind)) → Option ScalarCertificate
     | _, [], states => some states.toList
@@ -316,6 +316,7 @@ private def inferFlow? (raw : RawMethod) (method : Method)
         | none => some (List.replicate stack.length none)
         | some known => (known[pc]?).join.map (·.stack)
       let after ← scalarTransfer raw op stack role context locals
+        (rawBefore (fun index => (sites[index]?).map Prod.fst) pc)
       let next ← featureSuccessors role pc op features
       let mut todo := pending
       let mut incoming := states
@@ -343,11 +344,11 @@ private def runtimeRow? (table : List SpecializedMethod) (caller : BodyEvidence)
     pinned := caller.pinned, platform := caller.platform,
     layoutDeclarations := caller.layoutDeclarations }
   let closed ← instantiateMethod environment.rawLayouts original []
-  let storage ← closedArguments environment.rawLayouts closed
   let live := List.replicate original.code.length true
+  let storage ← closedArguments environment.rawLayouts closed live
   let bound := links table closed
   let method ← Method.ofBody? profile environment bound live body original []
-  let (features, scalars) ← inferFlow? closed method none
+  let (features, scalars) ← inferFlow? closed method live none
   let signature ← spelled? body.names.signature
   let item : MethodEvidence := {
     original, body, arguments := [], closed, parameterInput := storage,
@@ -363,7 +364,7 @@ private def resourceDeclaration? (caller : BodyEvidence) (environment : LayoutEn
     names := getter.names, pinned := caller.pinned,
     platform := caller.platform, layoutDeclarations := caller.layoutDeclarations }
   let closed ← instantiateMethod environment.rawLayouts original []
-  let storage ← closedArguments environment.rawLayouts closed
+  let storage ← closedArguments environment.rawLayouts closed []
   let signature ← spelled? body.names.signature
   return {
     original, body, arguments := [], closed, parameterInput := storage, reachable := [],
@@ -524,8 +525,8 @@ def ConstructorImage.rowMethod? (image : ConstructorImage) (locals : List Specia
     Option Method := do
   let (_, original) ← image.methods[index]?
   let closed ← instantiateMethod environment.rawLayouts original []
-  let storage ← closedArguments environment.rawLayouts closed
   let live := List.replicate original.code.length true
+  let storage ← closedArguments environment.rawLayouts closed live
   (Method.ofClosed? profile environment (links (image.table locals) closed) live closed
     storage).toOption
 
@@ -601,8 +602,8 @@ def constructorImage? (item : ConstructorSource) (pc : Nat)
     match site.operand with | .call _ => index == pc | _ => true)
   let entry ← Method.ofBody? profile environment bound.links item.reachable bound.body raw []
   let closed ← instantiateMethod environment.rawLayouts raw []
-  let storage ← closedArguments environment.rawLayouts closed
-  let (_, scalars) ← inferFlow? closed entry (some item.featureStates)
+  let storage ← closedArguments environment.rawLayouts closed item.reachable
+  let (_, scalars) ← inferFlow? closed entry item.reachable (some item.featureStates)
   let caller : MethodEvidence := {
     original := raw, body := bound.body, closed, parameterInput := storage, links := bound.links,
     scalarStates := scalars, arguments := item.arguments, reachable := item.reachable,

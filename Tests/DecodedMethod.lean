@@ -93,6 +93,23 @@ theorem endianFieldDecodes :
 
 #print axioms endianFieldDecodes
 
+/-- `String.Empty` loads the empty literal: only the exact runtime field and only under `ldsfld`.
+    It also needs no static field evidence, which would claim the load reads module storage. -/
+theorem emptyStringFieldDecodes :
+    let field := emptyStringField
+    let wrong := [{ field with owner := .object "Foreign" "System.String" },
+      { field with owner := .object runtimeScope "System.Other" },
+      { field with name := name!"Other" }, { field with type := int32 }]
+    let data : StaticFieldSite :=
+      ⟨{ identity := 3, field, bytes := [0, 0, 0, 0, 0, 0, 0, 0], alignment := 8 }, none⟩
+    fieldCode 126 field = .ok [.ldstr ""] ∧
+      wrong.all (fun other => decide (fieldCode 126 other = liveHoleAt 0 126)) ∧
+      [127, 128].all (fun opcode => decide (fieldCode opcode field = liveHoleAt 0 opcode)) ∧
+      fieldCode 126 field [(0, data)] = liveHoleAt 0 126 := by
+  decide +kernel
+
+#print axioms emptyStringFieldDecodes
+
 /-- Both RVA opcodes bind the descriptor's field and require its complete declared storage. -/
 theorem rvaFieldsDecode :
     let field : FieldRef := ⟨.object "Fixture" "Tables", 1, .atom "Fixture" "Data" .valueType,
@@ -789,7 +806,7 @@ cil_resolution_facts sumMethod
     arguments and the constant `-1`, with memory unchanged. -/
 theorem sum_returns (memory : Safety.Memory) (left right : W32) :
     ∃ fuel, Safety.invoke [sumMethod] fuel 0 [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
   cil_checked_steps
 #print axioms sum_returns
 
@@ -825,7 +842,8 @@ example : callerMethod.code[2]? = some (.call sumSite.method) ∧
 theorem caller_returns (memory : Safety.Memory) (left right : W32) :
     ∃ fuel, Safety.invoke [callerMethod, sumMethod] fuel 0
         [.scalar (.i32 left), .scalar (.i32 right)] memory =
-      .ok (memory, [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
+      .ok (memory.enterActivation.enterActivation,
+        [.scalar (.i32 (left + right + 0xFFFFFFFF))]) := by
   cil_checked_steps
 #print axioms caller_returns
 
@@ -858,7 +876,7 @@ private def wordLayout : RawLayout :=
 /-- `T::Word` and the layout CoreCLR computes for it. -/
 @[cil_code] def wordEnvironment : LayoutEnvironment :=
   { rawLayouts := [wordLayout],
-    layouts := #[⟨{ size := 8, fields := [{ offset := 0, width := 8 }] }, 8⟩] }
+    layouts := #[⟨{ size := 8, fields := [{ offset := 0, width := 8 }] }, 8, []⟩] }
 
 /-- A static aggregate load requires all eight bytes of the field's checked layout. -/
 theorem ordinaryStaticAggregateSizeRefused :
@@ -887,7 +905,8 @@ open CIL.Safety in
 /-- Entering the decoded method's frame makes its struct local from `List.replicate 8 0`, the
     term a caller's hypothesis about the local names. -/
 theorem aggregate_local_frame_entry (memory entered : Safety.Memory) (slot : Reference)
-    (made : makeLocal memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0)) memory =
+    (made : makeLocal memory.nextIdentity (.aggregate 8) (.aggregate (List.replicate 8 0))
+      memory.enterActivation =
       .ok (.bytes (.aggregate 8) slot, [slot.allocation], entered)) :
     enterFrame aggregateLocalMethod [] memory =
       .ok ({ activation := memory.nextIdentity, locals := [.bytes (.aggregate 8) slot],

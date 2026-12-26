@@ -18,7 +18,8 @@ Hardware getter models read their named flag from the method's profile, includin
 integers, booleans, characters, integer enums and vectors, or a reference-free aggregate admitted
 by the layout validator. Closed generic and padded aggregates use that same validator. A byref-like
 aggregate is admissible when its validated fields contain neither references nor byrefs; spans,
-arrays, classes, open generic arguments and unsupported storage are rejected. The query establishes
+structs with span fields, arrays, classes, open generic arguments and unsupported storage are
+rejected. The query establishes
 neither initialized padding nor memory access, lifetime or escape authority.
 
 The call keeps its member reference. The runtime model checks the open declaration and closed
@@ -26,6 +27,11 @@ signature, then reads the queried element through the indexed layout reader. Fea
 validation uses the same storage test to propagate zero. An aggregate must match the raw
 layout identity at its index. The deployment's runtime helper must agree with this classification of
 references and byrefs.
+
+`RuntimeHelpers.TryEnsureSufficientExecutionStack()` asks whether the thread has stack to spare.
+The model has no stack depth, so each call takes the next answer the caller supplies in the pool
+state and pushes `1` or `0`. A proof about a method that probes therefore holds for both answers,
+and a call with no answer supplied faults as unsupported. The call has no other effect.
 
 | Area | Model convention / deployment premise | Excluded claim |
 | --- | --- | --- |
@@ -70,8 +76,10 @@ Portable vector constructors and typed `Vector128` / `Vector256` reference loads
 Their model entries bind the exact external target, open declaration, closed element and operand types. Floating-point equality and unspecified-lane observations are excluded.
 
 `v128Low64 low` represents every vector with that low lane. `checkedIntrinsic` admits only consumers
-proved independent of the upper lane: reinterpretation, lane-zero extraction and the count operands
-of the admitted AVX2 logical shifts. Reinterpretation preserves uncertainty. Other observations,
+proved independent of the upper lane. These include reinterpretation, lane-zero extraction with
+`GetElement(0)` or `GetLower`, the count operands of the admitted AVX2 logical shifts, 128-bit XOR
+and the four ARM64 SHA3 instructions. Reinterpretation, XOR and SHA3 leave the upper lane
+unspecified. Other observations,
 byte stores, bitcasts, returns, constructor arguments and the arguments of a linked call reject
 unspecified bits. A call without a link checks only the operands its runtime model observes, so a
 call modelled as an intrinsic reads its operands as that intrinsic does. Internal
@@ -140,22 +148,32 @@ operation uses the closed element width for copies, fills and clears under every
 Both `Array.Fill<T>` overloads bind the method parameter in the open declaration and require
 a primitive or enum element. The range overload also requires two int32 bounds.
 
-The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads
-over `ReadOnlySpan<T>` and `Span<T>`, closed over `byte`, to their exact System.Memory targets.
-`.spanIndexOfAnyExcept` reads the span's whole extent through `SpanView.bytes`, with read
-authority and initialization required for every byte, and pushes the index the .NET method
-(`SpanHelpers.IndexOfAnyExcept`) returns. The runtime stops at the first mismatch, so the model
-faults on some spans the runtime searches successfully, but never returns a different index.
+The search entry binds the single-value `System.MemoryExtensions.IndexOfAnyExcept<T>` overloads over `ReadOnlySpan<T>` and `Span<T>` to their exact System.Memory targets.
+It is closed over an integer type or `char`, for which the runtime's default equality is the equality of the element's bytes.
+`.spanIndexOfAnyExcept width` reads the span's whole extent through `SpanView.bytes`, with read authority and initialization required for every byte.
+It compares each `width`-byte element with the low `width` bytes of the operand and pushes the index the .NET method (`SpanHelpers.IndexOfAnyExcept`) returns.
+The runtime stops at the first mismatch, so the model faults on some spans the runtime searches successfully, but never returns a different index.
+
+The reversal entry binds `System.MemoryExtensions.Reverse<T>(Span<T>)`, closed over `byte`, to its exact System.Memory target.
+`.spanReverse` leaves a span of at most one byte untouched, as the .NET method does before it calls `SpanHelpers.Reverse`.
+For a longer span it snapshots the whole extent with read authority and writes the bytes back in reverse order with write authority.
+The runtime moves uninitialized bytes without reading them as values, so the model faults on some spans the runtime reverses, but never leaves different bytes.
 
 The runtime table binds ten static `System.Runtime.InteropServices.MemoryMarshal` members.
 The open declaration distinguishes writable and readonly spans and fixes the positions of
 the method parameters. The closed reference fixes their types. `transferKind?` reads the
-scalar width and signedness, integer-vector width or aggregate size from the layout environment.
+scalar width and signedness, integer-vector width or aggregate size from the layout environment;
+a struct with span fields has no transfer.
 `step_call_model` executes the memory operation bound to the resolved method.
 
 The decoder reads the checked fold role before resolving a call. An exact runtime
 `System.Type` comparison supplies its Boolean result. The constructor of an allowlisted
 exception emits `nop` inside the matching throw sequence.
+
+The runtime table also models `INumberBase<P>.CreateTruncating<Q>(Q)` for integer primitives `P` and `Q`, a static virtual slot with no body in the extracted assemblies.
+`modelSite` lets the decoder take that call from the table only after an adjacent `constrained. P` prefix, where the slot binds `P`'s own member.
+The same call without the prefix, or after a prefix on another type, is a hole.
+The constrained-call check accepts the unlinked call only in that window, and a call of any other owner only with no prefix.
 
 At other unlinked sites, `siteClaim` refuses a call that no model claims, and the decoder emits
 a hole tagged with the raw opcode, which closed method construction refuses at a live site. An
@@ -182,6 +200,13 @@ Negative lengths and native counts above `0x7fffffff` raise `OverflowException`.
 Counts from `0x7fffffc8` through `0x7fffffff` raise `OutOfMemoryException` before allocation.
 For valid lengths, ordinary execution assumes global heap availability. GC and object headers
 remain outside the model. [CoreCLR array allocation](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/gchelpers.cpp)
+
+`Array.Empty<T>()` and `ToArray` on `Span<T>` and `ReadOnlySpan<T>` bind their exact System.Runtime declarations, closed over a primitive integer, Boolean or character element.
+Each allocates as `newarr` does, with the same length ceiling and the same assumption of heap availability.
+The runtime returns one shared empty array per element type, for `Array.Empty<T>()` and for `ToArray` on an empty span alike. The model issues a fresh identity each time.
+No admitted operation observes the difference: value arrays have no identity test, and an empty array yields only end pointers, whose comparison across allocations is unsupported.
+`ToArray` reads the span's whole extent through `SpanView.bytes`, then copies those bytes into the fresh payload with one checked write.
+The runtime allocates before it reads. A span whose bytes the model cannot read therefore faults even when its length would make the runtime throw, and no successful run returns a different array.
 
 Array component sizes range from 1 to 65535 bytes, matching CoreCLR's
 [16-bit component-size field](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/vm/methodtable.h).
@@ -338,6 +363,30 @@ without circular access to the values being justified. For an opaque scalar, it 
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
 caller's binding.
 
+A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
+when its static constructor stores a new array of constant length, zeroed, filled only from field
+data by `RuntimeHelpers.InitializeArray` or filled by constant element stores, and does not
+otherwise load the field. The descriptor carries every element's bytes and the constructor's
+allocation and element-store instructions, with the field data `InitializeArray` copies.
+`StaticValuesValid` checks the element type against the field type, reruns those instructions in
+the interpreter from empty memory, and requires the array they return to hold exactly the bytes,
+or the field data to be the array's size and equal the bytes. Recognizing that slice of the
+constructor is trusted, as recognizing a scalar's initializer is, and the field data is the PE
+image's, as for other RVA fields. A load pushes a view of the field's immutable storage, so an
+element store through it faults rather than being modelled.
+
+The runtime array is a heap object, so `readonly` protects only the reference. The extractor
+checks, and Lean does not, that its elements stay those the constructor stored: the field must be
+private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
+reaches it; the module declares no `[UnsafeAccessor]` method, which could reach it without a
+field instruction; no method of the module takes its address; and outside the static constructor
+every load reaches, in straight-line code, the array operand of `ldlen` or `ldelem` or the array
+parameter of a `ReadOnlySpan<T>` conversion or constructor, so no method of the module stores an
+element or lets the array escape. This covers other
+types' static constructors that run during initialization. Writes through a read-only span by
+`MemoryMarshal` or `Unsafe`, like reflection, are unmodeled writers the assumption above
+excludes.
+
 A `[ThreadStatic]` field is never admitted: its value is per thread, starts at its default on a
 new thread and is not set by the static constructor, so the constructor's value says nothing about
 it.
@@ -427,23 +476,23 @@ decodes, and each extraction's translation certificate covers the evidence that 
 Under the premise, `Memory.ClassesConsistent.allocation_ne` separates objects located as
 instances of two unrelated cataloged classes.
 
-A caller states the premise once, for its entry memory, and execution keeps it
-([execution classes](../CIL/Safety/ExecutionClasses.lean)). Only `newobj` and `newarr` of a class
-create instances: `newobj` of its constructor's class with the bases its `.object` link states,
-`newarr` an array of its element type. Frame homes, statics, value arrays and expiry create none. `ObjectSitesConsistent catalog
-program` checks every such site of the program text and link tables against the catalog, once per extraction by
-`decide`. Given it, `step_preserves_classes`,
-`run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step,
-nested call and frame exit. Formed calls and constructions hand their continuation the same
-fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`). Nothing is
-assumed about memory the program cannot produce: the entry premise stays the caller's.
+A caller states the premise once, for its entry memory, and execution keeps it ([execution classes](../CIL/Safety/ExecutionClasses.lean)).
+Only `newobj` and `newarr` of a class create instances: `newobj` of its constructor's class with the bases its `.object` link states, `newarr` an array of its element type.
+Frame homes, statics, value arrays and expiry create none.
+The [string constructor](#created-strings) creates an instance of CoreLib's `System.String`.
+`ObjectSitesConsistent catalog program` checks the catalog's entry for that class and every class site of the program text and link tables against the catalog, once per extraction by `decide`.
+Given it, `step_preserves_classes`, `run_preserves_classes` and `invoke_preserves_classes` keep the premise through every step, nested call and frame exit.
+Formed calls and constructions hand their continuation the same fact for the callee's final memory (`ClassesPreserved`, part of `FrameInvariants`).
+Nothing is assumed about memory the program cannot produce: the entry premise stays the caller's.
 
 References held by fields are kept apart from bytes: `Memory.slots` records, by allocation and
 field offset, the object reference a field holds, and fresh storage holds null. No byte encodes
 a reference, so no byte access can forge or observe one. `Memory.WellFormed` requires every
 held reference to name an identity already issued, so a later allocation can never make a
-dangling reference live; `Confined`, `MemoryBelow`, `Memory.Equivalent` and `Memory.Renamed`
-each relate field references alongside bytes, the last through the allocation map.
+dangling reference live. It also requires every frame allocation's activation label to be issued
+(`frameLabels`), so a frame may allocate a home only once its activation is at most
+`nextIdentity`, as frame entry guarantees. `Confined`, `MemoryBelow`, `Memory.Equivalent` and
+`Memory.Renamed` each relate field references alongside bytes, the last through the allocation map.
 
 `ldfld` and `stfld` of a field whose type is an admitted class (a `.reference` slot) locate the
 field like a scalar one, so a null receiver throws
@@ -521,15 +570,12 @@ Lean admits each only at the raw opcode of the same name and class, on an object
 against a pinned catalog class that is no interface
 ([DogTest](../Examples/Proofs/DogTest.lean), [DogCast](../Examples/Proofs/DogCast.lean)).
 
-Interface, generic, explicit-layout and finalizable classes, classes deriving from a class that is
-not admitted, `newobj` of an abstract class, byrefs to class
-instances, field addresses on class instances other than of struct-typed fields, element addresses and typed element accesses
-on arrays of class references, class fields of multi-dimensional array, generic parameter,
-modified or non-integer value types,
-interface calls, virtual calls whose hierarchy the table cannot close or resolve, type tests
-against interfaces, `System.Object` or classes that are not admitted, and the address
-of a class receiver, local or argument are each
-rejected by name during extraction.
+Extraction rejects by name interface, explicit-layout and finalizable classes and classes deriving from a class that is not admitted.
+It rejects a generic class except as the [receiver](#closed-generic-class-receivers) of its instance methods.
+It rejects `newobj` of an abstract class, byrefs to class instances, addresses of class fields other than [struct-typed fields](#struct-typed-class-fields), and element addresses and typed element accesses on arrays of class references.
+It rejects class fields of multi-dimensional array, generic parameter, modified or non-integer value types except for those struct-typed fields.
+It rejects interface calls, virtual calls whose hierarchy the table cannot close or resolve, and type tests against interfaces, `System.Object` or classes that are not admitted.
+It rejects the address of a class receiver, local or argument.
 
 An instance of a class with no fields is an allocation of size zero: it costs no heap budget,
 has no byte any access could reach, and is still distinct from every other instance, since
@@ -541,6 +587,21 @@ never change, so distinct object references are distinct allocations and their f
 share a byte; [object framing](PROOFS-CONTRACTS.md#frame-class-instances) states this for
 proofs.
 
+### Closed generic class receivers
+
+An instance method of a closed instantiation of a generic class, such as `Codec<Wide>.Encode`, is specialized as a static method of a generic class is.
+Its body is substituted at the type arguments, so a runtime type test on an argument folds and a `constrained.` call resolves for that instantiation.
+The class's definition has the shape an admitted class has and derives from `System.Object` or from a non-generic admitted class.
+The receiver is an object reference, as for an admitted class.
+The definition's raw method records it as the generic definition applied to the definition's own parameters, numbered after the method's (`openClassReceiver`).
+Metadata binding checks that class against the declaring `TypeDef` and the count of its `GenericParam` rows, and instantiation closes it at the arguments (`instantiateMethod`).
+A call site must name that closed class (`calleeMatchesSite`), whose receiver takes the stack kind of an object reference (`receiverKind`), and an unprefixed `callvirt` checks it for null.
+
+Such an instance is only ever a reference its caller supplies, whose runtime type the model never inspects.
+The extractor rejects by name the construction of a generic class, access to its fields, its virtual methods, and parameters and results of its type.
+A field of its type holds an opaque reference, which no call takes as its receiver.
+The extractor rejects locals of that type.
+The class catalog (`declaredClasses`) lists only non-generic classes, so `Memory.ClassesConsistent` states nothing about such instances.
 ## Struct-typed class fields
 
 A class field typed as a non-generic, reference-free struct that is not byref-like has storage of
@@ -568,8 +629,10 @@ declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the co
 each listed size against the struct's computed layout, and the `.object` link of every
 construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
 A struct field of another assembly, or one without a declared layout, gets no storage, so any
-access to it is `unsupported` rather than a fault the CLR could raise. A caller-supplied instance's struct-typed field is assumed to hold the
-origin of an allocation of the struct's size whose bytes are the field's in the CLR instance.
+access to it is `unsupported`. For a caller-supplied instance, each struct-typed field is assumed
+to hold the origin of a separate allocation of the struct's size whose bytes represent that field.
+The model does not enforce distinctness across slots. Proofs that rely on it must state it as a
+precondition, including for fields on distinct instances.
 
 The extractor admits these fields in [ClassStructFields](../Examples/Assembly/ClassStructFields.cs).
 Generic structs, structs from imported layouts and inline arrays are not admitted as class fields.
@@ -673,6 +736,23 @@ contract to transfer across [allocation renaming](PROOFS-BINDING.md), since a li
 caller's object and not one the method allocates. The extractor accepts well-formed UTF-16, including surrogate pairs and control characters.
 An unpaired UTF-16 surrogate has no corresponding Unicode scalar and is rejected.
 
+A load of System.Runtime's `string.Empty` decodes to `ldstr ""` ([StringEmpty](../Examples/Proofs/StringEmpty.lean)).
+CoreCLR stores the interned empty literal in that field: in .NET 11, `StringObject::InitEmptyStringRefPtr` (`src/coreclr/vm/object.cpp`) takes it from the same global literal map that `ldstr` reads, the runtime's startup (`src/coreclr/vm/appdomain.cpp`) stores that reference in `string.Empty`, and the JIT reads the field as the empty literal (`CORINFO_FIELD_INTRINSIC_EMPTY_STRING`, `src/coreclr/vm/jitinterface.cpp`).
+The extractor admits only the exact `static readonly` System.Runtime field.
+Lean requires the operand to name exactly that field, its owner's platform definition to be a class and the site to carry no static field evidence, and refuses any other access to the field.
+The literal image interns `""` for every method that loads `string.Empty` or calls the string constructor below (`LiteralImage.operands`).
+
+## Created strings
+
+`new string(char c, int count)` of System.Runtime runs the `stringFill` runtime model, which follows .NET 11's `String.Ctor(char, int)` ([StringFill](../Examples/Proofs/StringFill.lean)).
+A negative count throws `System.ArgumentOutOfRangeException`, and a zero count returns `string.Empty`, which the model loads as `ldstr ""` does.
+Any other count allocates through `FastAllocateString`, which throws `System.OutOfMemoryException` above `CORINFO_String_MaxLength`, 0x3FFFFFDF code units (`AllocateString` in `src/coreclr/vm/gchelpers.cpp`), and the model then fills the string with the low 16 bits of `c`.
+The model checks the operands in that order, as the runtime does.
+A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.
+That layout is the model's, not the runtime's object layout; an object reference carries no byte position, so no code reads a string's bytes, and the layout only records which code units the string holds.
+Running out of budget is the model's `allocationFailure`, which is not a CLR exception.
+The model rejects every other `String` constructor and member.
+
 ## Argument guards
 
 `ArgumentNullException.ThrowIfNull(object, string)` and the integer instances of
@@ -710,6 +790,48 @@ instantiations, among them `char`, floating-point and `decimal`, the `void*` ove
 rejected calls. `ThrowIfNull` on a value array or any other operand that is not a class instance or
 null is rejected by name, since the model tests only object references.
 
+## Primitive comparison
+
+`CompareTo(T)` on `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and `ulong` runs as a
+checked operation ([CIL/PrimitiveCompare.lean](../CIL/PrimitiveCompare.lean)). The receiver is a
+reference to the value, as the compiler passes it, and is read with the checks of `ldind`; the
+argument is read as `guardOperand` reads a guard's. The result is `compareToResult`, after the .NET
+11 sources in `src/libraries/System.Private.CoreLib/src/System/`: `Byte.cs`, `SByte.cs`,
+`Int16.cs` and `UInt16.cs` return `m_value - value`, which always fits an `int`, and `Int32.cs`,
+`UInt32.cs`, `Int64.cs` and `UInt64.cs` return -1, 0 or 1. Memory is unchanged.
+`Tests/PrimitiveCompare.cs` compares every modelled type with .NET on boundary values, including a
+call that passes the addresses of its arguments as `in` parameters.
+
+The runtime model binds the open declaration and the exact external target of each owner.
+`CompareTo(object)`, which unboxes, and the `CompareTo` of `char`, `nint`, `nuint` and the
+floating-point types are rejected calls.
+
+## Nullable integers
+
+`Nullable<T>` over `bool`, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` or `ulong` is
+an aggregate. CoreLib declares it sequential with `bool hasValue` then `T value`, so the value sits
+at the width of `T` and the struct is twice that width; the extractor checks the resolved
+definition's two fields, its layout kind and its missing packing and size before it states that
+layout. The field placement rests on that check and on the correspondence to CoreCLR assumed for
+every layout.
+
+`get_HasValue`, `get_Value`, `GetValueOrDefault()`, `GetValueOrDefault(T)` and the constructor run
+as `MemoryOp.nullable` ([CIL/Nullable.lean](../CIL/Nullable.lean)), after the .NET 11
+`src/libraries/System.Private.CoreLib/src/System/Nullable.cs`:
+
+- the reads take the receiver by reference, as the compiler passes it, with the checks of `ldind`;
+- `get_Value` throws `InvalidOperationException` when the `hasValue` byte is zero, and
+  `GetValueOrDefault(T)` returns its argument then;
+- `GetValueOrDefault()` returns the value field whatever `hasValue` holds;
+- `call .ctor(T)` writes `hasValue` and the value in one checked snapshot write that keeps the
+  padding between them as it was, initialized or not, so a local of a body without `InitLocals`
+  constructs as CoreCLR's two field writes do;
+- `newobj .ctor(T)` pushes the struct with zero padding, as a zeroed temporary would hold.
+
+`Tests/Nullables.cs` compares each member with .NET, including the exception from an empty
+`Value` and a nullable field of a struct. A native-integer element and a member without a model,
+such as `Equals` or `op_Implicit`, are rejected calls.
+
 ## Sequential struct layout
 
 Admitted layouts are reference-free and bounded by 65,536 bytes. Sequential fields include supported
@@ -720,7 +842,17 @@ order, packing, size and target architecture determine offsets. Unset packing is
 comes from the child layout, capped by packing. Inferred sizes include tail padding, declared size cannot
 truncate fields, and empty structs occupy at least one byte. Explicit overlap follows byte storage.
 
-Open or class generic owners, explicit/auto generic layouts, reference/float fields, inline arrays
+An `[InlineArray(n)]` struct has one instance field, sequential layout and no declared size; CoreCLR
+sizes it as `n` times that field. The extraction states `n` as the row's `inlineLength`, and
+`computeLayout` derives the size from it and the field's own width, so `LayoutsValid` rejects an
+extracted size that disagrees with either. Its elements are
+reached through the compiler's `InlineArrayElementRef` and `InlineArrayAsSpan` helpers, which are
+ordinary extracted methods over `Unsafe.As`, `Unsafe.Add` and `MemoryMarshal.CreateSpan`. The
+layout audit does not read the attribute, so like any struct with a custom attribute an inline
+array leaves the layout coverage bit false. A second instance field, an explicit layout, a declared
+size, or an attribute without one positive `int` length is rejected.
+
+Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
 alignment is not modeled. Storage is managed layout and is not interop marshalling.
 Correspondence to
@@ -729,28 +861,43 @@ is assumed; runtime probes and kernel layout bounds supply different kinds of ev
 
 ## Span fields in ref structs
 
-A stack-only struct containing a span requires typed field storage.
-The admission report identifies the field by its substituted type, its closed declaring type and its name when a supported span occurs in a ref struct.
-Each instantiation of a generic owner is therefore a separate blocker.
-For example, the constructor of a state holding `ReadOnlySpan<byte> Digits` reaches `stfld`, and indexing `Digits` reaches `ldflda`.
-The extractor rejects these layouts.
+A byref-like struct may declare `Span<T>` and `ReadOnlySpan<T>` fields, and its local is a `.structWithSpans` home.
+Each span field reserves 16 bytes of the home at the offset sequential layout gives it: the field's slot holds the view's backing reference and its last bytes hold the length.
+CoreCLR 11 keeps declaration order for these structs, `Pack` included, so field offsets and the struct's size are the runtime's; the `layout` suite compares the extracted offsets, size and span slots of such structs, unpacked and under `Pack` 1 and 4, with the runtime's on x64.
+Byte access to a reserved field faults, so only `stfld`, `ldfld` and `ldflda` reach it, and a span operation given the field's address reads the view the field holds.
+The home records each span field's element width and access when it is created, and a span operation reads the field's view at that width.
+`ldflda` therefore faults unless the home's record matches the field's declared type: a struct reinterpreted through `Unsafe.As` as one whose span field has another element type, another access or another offset cannot hand a span operation a view of the wrong width.
+`Slice`, whose element offsets depend on the width, also faults unless the receiver's view has the element width and access of the call's span type, so IL that passes a struct home or a span local of another span type as the receiver cannot shift the slice.
+`stfld` checks the field's storage, element width and access, and the view's lifetime: a frame buffer may be assigned only if its frame's label is at most the label of the frame that owns the struct home, so the buffer's frame is the home's own or one that outlives it.
+A callee's `stackalloc` buffer therefore cannot be stored in its caller's struct; the C# compiler refuses this through ref safety, and the model refuses it at the store.
+The refusal relies on `Memory.WellFormed.frameLabels`: every home of well-formed caller memory carries a label below `nextIdentity`, the activation the callee receives. From memory holding a home labelled with that activation, the store succeeds and the field outlives its buffer.
+`ldfld` and span operations revalidate the view, so a view whose storage has expired faults where it is read.
+`storeSpanField_load` proves that loading a field after a successful assignment returns the assigned view, length included.
 
-The Lean model provides `CIL.Safety.ReadOnlySpanField` for one readonly byte-span field.
-Its frame owns a logical home that retains the backing reference and length across constructor and reader calls.
-`ReadOnlySpanField.load_store` proves that every handle on the home loads exactly the assigned view.
-Loading rechecks the backing lifetime, and a typed copy checks that the destination may retain the view.
-Assignment and copy compare frame storage labels, so they assume the field is reserved for the innermost frame, as the interpreter creates every frame-owned allocation.
-A suspended frame that owns no storage shares its label with its callee, so a field reserved for it would accept the callee's buffer and only the load would reject it ([#748](https://github.com/NethermindEth/LeanCIL/issues/748)).
-Ordinary byte operations cannot read or overwrite the home.
-Mapping CLI field tokens and struct locals to these homes remains open.
+The extractor admits span fields of a byref-like struct with sequential layout that is not nested in another struct; their elements are primitives, enums or integer vectors, and a generic owner's must be primitive.
+Lean gives a span of structs no field type, so the extractor refuses such a field at admission.
+A struct with span fields is used only through its address, since a span has no byte encoding.
+`RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.
+Its local is reached only through `ldloca`, and it is refused as a parameter or return value, as the operand of `ldobj`, `stobj`, `cpobj`, `initobj` and `newobj`, and as the type that an `Unsafe` or `MemoryMarshal` value transfer or `Unsafe.BitCast` moves.
+The checker refuses these by-value uses too: `MethodLayoutsValid` accepts a `newobj` link only for a struct without span fields, since its temporary is an ordinary byte home, `ObjectOperandsValid` admits only `sizeof` among the object opcodes naming such a struct, and `transferKind?` gives it no snapshot, so a transfer or cast of one decodes to the call hole.
+`var state = new S(...)` builds the struct in place and is admitted, while `new S(...).M()` copies a `newobj` temporary and is refused.
+Allocation renaming keeps both runs' assignment checks equal, since well-formed memory carries only issued frame labels; see [allocation renaming](PROOFS-BINDING.md).
 
 ## Value tuples
 
-Only the exact supported `System.ValueTuple<T1,T2>` identity with two equal-width primitive integer
-fields is admitted. CoreCLR auto-layout can reorder mixed-width fields; those tuples, other arities,
-enums/nested aggregates, tuple construction/methods and tuple fields inside structs are excluded.
-Lean checks the equal-width auto-layout restriction. Faithful resolution and runtime ordering remain
-assumptions; [tuple tests](../Tests/TupleDivision.cs) probe both admitted and reordered layouts.
+Only the exact supported `System.ValueTuple<T1,T2>` and `System.ValueTuple<T1,T2,T3>` identities
+whose items are primitive integers of one width are admitted, with item `i` at offset `i * width`.
+Their instance size is CoreCLR's auto-layout size: the items' extent rounded up to 4 bytes when
+it is 3 or 4, and to a multiple of 8 above that, so `(byte, byte, byte)` is 4 bytes. CoreCLR auto layout can reorder items of different widths; those tuples, other arities,
+enums, nested aggregate items and other tuple methods are excluded. A tuple field in a struct
+aligns to its instance size capped at eight bytes. `newobj` of the
+item-wise constructor `.ctor(!0, ..., !n)` of an admitted pair or triple whose items all have one
+type, `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`, pushes the tuple holding its
+arguments, each truncated to the item width, then zeroed padding; an in-place `call` of the constructor is not admitted.
+Lean checks the equal-width auto-layout restriction and the constructed layout.
+`runtimeModel_aggregate_size` proves that every aggregate constructor in the runtime table
+produces a model whose byte count equals the size at the owner's layout index.
+Faithful resolution and runtime ordering remain assumptions.
 
 ## Typed copies
 
@@ -779,9 +926,12 @@ calls, unmanaged conventions, null table entries and mutable tables are excluded
 
 Immutable native handler tables require a faithful explicit runtime-slot binding, live static
 storage, aligned initialized readable bytes and an exact catalog signature. Targets are supplied
-identities and are not decoded addresses. Each method has one supported indirect signature;
-table-pointer handler signatures are excluded. These handler tables are not arbitrary mutable
-raw-pointer dispatch.
+identities and are not decoded addresses. The reachable `calli` sites must agree on one signature
+for native table storage. The same feature-flow mask determines the frame storage and scalar
+stack checks. Only a live local load immediately before a live `calli` (optionally separated by
+`tail.`) marks a native integer local as a method pointer. A dead call leaves native integers
+and native pointer parameters in their ordinary storage. Table-pointer handler signatures
+and arbitrary mutable raw-pointer dispatch are excluded.
 
 ## Integer enums
 
@@ -823,6 +973,10 @@ the value itself when `S` is `T`, and otherwise the unchecked cast performed by 
 at its width and signedness and keeps that integer modulo `2^n` for the target's width `n`.
 Correspondence remains an assumption backed by exact signature checks and runtime comparisons of
 every pair.
+`char` converts as a 16-bit unsigned integer, as [Char.cs](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) and the integer types' conversions to and from it do.
+A call of `INumberBase<T>.CreateTruncating<S>` under `constrained. T` runs the same model.
+That rests on a second assumption: the runtime binds the slot to `T`'s own `CreateTruncating`, which each integer type declares publicly and `char` implements explicitly.
+`Tests.TruncatingConversions.slot_runs_declared_conversion` states that the slot and the declared method resolve to one model, and the `char` slot is compared with the runtime from every source.
 
 The runtime table owns the static `System.Math.DivRem` and `System.Math.BigMul` call entries.
 Each overload binds the raw MemberRef declaration to the selected closed signature and external
@@ -834,3 +988,13 @@ pinned .NET 11 `Math.cs` source: the quotient reuses CIL `div`, narrow operands 
 `int` and wrap, and the remainder is `left - quotient * right`. The equal-width tuple layout is
 recomputed from metadata and probed at run time. Correspondence to the runtime remains an
 assumption backed by exact signature checks and boundary comparisons that include both faults.
+
+`System.Int128` values are the `v128` of their 16 little-endian bytes: `Int128` is a sequential
+struct of `_lower` then `_upper` on little-endian targets, and every admitted profile is
+little-endian. Without a layout, no field, array, pointer or indirect access to one is admitted,
+so its 16-byte runtime alignment never enters a computed layout. The Lean checker enforces this
+too: `objectShapeAdmitted` refuses every object instruction on `Int128`, and the `Unsafe` helpers
+take no `Int128` type argument. `Math.BigMul(long, long)` and
+the `Int128` `+`, `-`, `>>` and `long` conversions are modelled from the pinned .NET 11
+`Int128.cs`, `Int64.cs` and `Math.cs` sources; correspondence remains an assumption backed by
+exact signature checks and runtime comparisons.

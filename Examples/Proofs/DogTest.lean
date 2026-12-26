@@ -28,7 +28,7 @@ theorem dog_is_dog (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok dog) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i32 1)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 1)]) := by
   cil_checked_steps [formed, typed, dog, scope, RuntimeType.lineage]
 
 #print axioms dog_is_dog
@@ -38,7 +38,7 @@ theorem bird_is_not_dog (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal)))
     (typed : runtimeTypeOf memory animal = .ok bird) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-      .ok (memory, [.scalar (.i32 0)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
   cil_checked_steps [formed, typed, bird, scope, animalType, RuntimeType.lineage]
 
 #print axioms bird_is_not_dog
@@ -46,7 +46,7 @@ theorem bird_is_not_dog (memory : CIL.Safety.Memory) (animal : Reference)
 /-- Null is not a dog. -/
 theorem null_is_not_dog (memory : CIL.Safety.Memory) :
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-      .ok (memory, [.scalar (.i32 0)]) := by
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) := by
   cil_checked_steps
 
 #print axioms null_is_not_dog
@@ -56,12 +56,12 @@ theorem correctness (memory : CIL.Safety.Memory) (animal : Reference)
     (formed : formObject memory (.address animal) = .ok (.object (.address animal))) :
     (runtimeTypeOf memory animal = .ok dog → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i32 1)])) ∧
+        .ok (memory.enterActivation, [.scalar (.i32 1)])) ∧
     (runtimeTypeOf memory animal = .ok bird → ∃ fuel,
       invoke Extracted.program fuel 0 [.object (.address animal)] memory =
-        .ok (memory, [.scalar (.i32 0)])) ∧
+        .ok (memory.enterActivation, [.scalar (.i32 0)])) ∧
     ∃ fuel, invoke Extracted.program fuel 0 [.object .null] memory =
-      .ok (memory, [.scalar (.i32 0)]) :=
+      .ok (memory.enterActivation, [.scalar (.i32 0)]) :=
   ⟨dog_is_dog memory animal formed, bird_is_not_dog memory animal formed,
     null_is_not_dog memory⟩
 

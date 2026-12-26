@@ -1,6 +1,7 @@
 import CIL.Safety.Execution
 import CIL.Safety.SpanViewLemmas
 import CIL.Safety.ArrayViewLemmas
+import CIL.Safety.SpanFieldLemmas
 
 /-!
 # Instruction effects and value validity
@@ -677,6 +678,8 @@ inductive InstructionEffect : Memory → Memory → Prop where
       InstructionEffect m result
   | arraySlot {m result field view element}
       (h : storeArraySlot m field view element = .ok result) : InstructionEffect m result
+  | spanField {m result field view} (h : storeSpanField m field view = .ok result) :
+      InstructionEffect m result
 
 theorem InstructionEffect.wellFormed {m result : Memory} (effect : InstructionEffect m result)
     (hm : m.WellFormed) : result.WellFormed := by
@@ -686,6 +689,7 @@ theorem InstructionEffect.wellFormed {m result : Memory} (effect : InstructionEf
   | snapshot h => exact writeSnapshot_preserves_wellFormed _ _ _ _ _ hm h
   | slot h => exact storeSlot_preserves_wellFormed hm h
   | arraySlot h => exact storeArraySlot_preserves_wellFormed hm h
+  | spanField h => exact storeSpanField_wellFormed hm h
 
 theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionEffect m result) :
     AllocationExtension m result := by
@@ -699,6 +703,7 @@ theorem InstructionEffect.allocations {m result : Memory} (effect : InstructionE
   | arraySlot h =>
     obtain ⟨-, -, -, rfl⟩ := storeArraySlot_ok h
     exact ⟨Nat.le_refl _, fun _ _ => rfl⟩
+  | spanField h => exact storeSpanField_extension h
 
 theorem storeValue_effect (m result : Memory) (reference : ManagedReference) (value : CIL.Value)
     (h : storeValue m reference value = .ok result) : InstructionEffect m result := by
@@ -928,10 +933,10 @@ theorem spanFillInstruction_contract (width : Nat) (clear : Bool) (stack values 
     | split at filled
 #print axioms spanFillInstruction_contract
 
-/-- A byte span search preserves memory and pushes an initialized index. -/
-theorem spanIndexOfAnyExceptInstruction_contract (stack values : List Value)
+/-- A span search preserves memory and pushes an initialized index. -/
+theorem spanIndexOfAnyExceptInstruction_contract (width : Nat) (stack values : List Value)
     (memory result : Memory)
-    (searched : spanIndexOfAnyExceptInstruction stack memory = .ok (result, values)) :
+    (searched : spanIndexOfAnyExceptInstruction width stack memory = .ok (result, values)) :
     InstructionContract memory result stack values := by
   unfold spanIndexOfAnyExceptInstruction at searched
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at searched
@@ -940,6 +945,18 @@ theorem spanIndexOfAnyExceptInstruction_contract (stack values : List Value)
     | cases searched
     | split at searched
 #print axioms spanIndexOfAnyExceptInstruction_contract
+
+/-- Reversing changes only checked bytes of the span and pushes no value. -/
+theorem spanReverseInstruction_contract (stack values : List Value) (memory result : Memory)
+    (reversed : spanReverseInstruction stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold spanReverseInstruction at reversed
+  simp only [writeIndexed_eq, Bind.bind, Except.bind, Pure.pure, Except.pure] at reversed
+  repeat' first
+    | solve | cases reversed; instruction_contract_close
+    | cases reversed
+    | split at reversed
+#print axioms spanReverseInstruction_contract
 
 /-- Array filling inherits the checked span write and retained-stack contract. -/
 theorem arrayFillInstruction_contract (element : CIL.ArrayElement) (counted : Bool)
@@ -1117,6 +1134,60 @@ theorem comparisonGuardInstruction_contract (guard : ComparisonGuard) (width : N
   all_goals cases executed
   exact InstructionContract.of_effect (.unchanged _) (fun retained => retained.tail.tail.tail)
 #print axioms comparisonGuardInstruction_contract
+
+/-- A primitive comparison leaves memory unchanged and replaces its operands with a scalar. -/
+theorem primitiveCompareInstruction_contract (width : Nat) (signed : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : primitiveCompareInstruction width signed stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold primitiveCompareInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | cases executed
+    | split at executed
+#print axioms primitiveCompareInstruction_contract
+
+/-- The value field of a `Nullable<T>` is a valid scalar. -/
+theorem nullableField_valid (width : Nat) (signed : Bool) (memory : Memory)
+    (receiver : ManagedReference) (value : CIL.Value)
+    (read : nullableField width signed memory receiver = .ok value) :
+    (Value.scalar value).Valid memory := by
+  unfold nullableField at read
+  simp only [Bind.bind, Except.bind] at read
+  split at read
+  · cases read
+  · exact loadValue_scalar_valid _ _ _ _ read
+#print axioms nullableField_valid
+
+/-- The fallback of `GetValueOrDefault(T)` is a valid scalar. -/
+theorem nullableNumber_valid (width : Nat) (number : Int) (memory : Memory) :
+    (Value.scalar (nullableNumber width number)).Valid memory := by
+  unfold nullableNumber
+  split <;> rfl
+#print axioms nullableNumber_valid
+
+/-- A `Nullable<T>` member reads its receiver, or performs one checked snapshot write when it
+    constructs in place. -/
+theorem nullableInstruction_contract (operation : CIL.NullableOperation) (width : Nat)
+    (signed : Bool) (stack values : List Value) (memory result : Memory)
+    (executed : nullableInstruction operation width signed stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold nullableInstruction at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | solve
+      | (cases executed
+         refine InstructionContract.of_effect (.unchanged _) ?_
+         intro retained
+         first
+           | exact ValuesValid.cons (nullableField_valid _ _ _ _ _ ‹_›) retained.tail
+           | exact ValuesValid.cons (nullableField_valid _ _ _ _ _ ‹_›) retained.tail.tail
+           | exact ValuesValid.cons (nullableNumber_valid _ _ _) retained.tail.tail)
+    | cases executed
+    | split at executed
+#print axioms nullableInstruction_contract
 
 set_option maxHeartbeats 800000 in
 /-- The remaining memory operations preserve their checked effects and stack validity. -/
@@ -1490,7 +1561,8 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact spanCopyInstruction_contract _ _ _ _ _ _ h
     · exact spanEqualInstruction_contract _ _ _ _ _ h
     · exact spanFillInstruction_contract _ _ _ _ _ _ h
-    · exact spanIndexOfAnyExceptInstruction_contract _ _ _ _ h
+    · exact spanIndexOfAnyExceptInstruction_contract _ _ _ _ _ h
+    · exact spanReverseInstruction_contract _ _ _ _ h
     · exact arrayFillInstruction_contract _ _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h
     · exact wideArithmeticInstruction_contract _ _ _ _ _ h
@@ -1499,6 +1571,8 @@ theorem memoryInstruction_contract (operation : CIL.MemoryOp) (stack values : Li
     · exact throwIfNullInstruction_contract _ _ _ _ h
     · exact zeroGuardInstruction_contract _ _ _ _ _ _ _ h
     · exact comparisonGuardInstruction_contract _ _ _ _ _ _ _ h
+    · exact primitiveCompareInstruction_contract _ _ _ _ _ _ h
+    · exact nullableInstruction_contract _ _ _ _ _ _ _ h
     · exact otherMemoryInstruction_contract _ _ _ _ _ h
 
 /-- A successful nested struct read preserves memory and returns a valid field value. -/
@@ -1659,6 +1733,105 @@ theorem storeValueField_contract (offset width : Nat) (stack values : List Value
     | cases executed
     | split at executed
 #print axioms storeValueField_contract
+
+/-- A span operand read through `spanFieldOperand` stays valid. -/
+theorem spanFieldOperand_valid {memory : Memory} {value result : Value}
+    (converted : spanFieldOperand memory value = .ok result) (valid : value.Valid memory) :
+    result.Valid memory := by
+  cases value
+  case reference reference | readOnlyReference reference =>
+    cases reference with
+    | null =>
+      simp only [spanFieldOperand, Pure.pure, Except.pure, Except.ok.injEq] at converted
+      subst converted
+      exact valid
+    | address field =>
+      simp only [spanFieldOperand] at converted
+      cases stored : spanFieldStorage memory field with
+      | error _ =>
+        simp only [stored, Pure.pure, Except.pure, Except.ok.injEq] at converted
+        subst converted
+        exact valid
+      | ok _ =>
+        cases loaded : loadSpanField memory field with
+        | error _ =>
+          simp [stored, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind] at converted
+        | ok view =>
+          simp only [stored, loaded, checkedAt, Except.mapError, Bind.bind, Except.bind,
+            Pure.pure, Except.pure, Except.ok.injEq] at converted
+          subst converted
+          exact loadSpanField_validate loaded
+  all_goals
+    simp only [spanFieldOperand, Pure.pure, Except.pure, Except.ok.injEq] at converted
+    subst converted
+    exact valid
+#print axioms spanFieldOperand_valid
+
+/-- Reading span fields among a stack's top operands keeps every value valid. -/
+theorem spanFieldOperands_valid {memory : Memory} :
+    ∀ {count : Nat} {stack operands : List Value},
+      spanFieldOperands memory count stack = .ok operands → ValuesValid memory stack →
+        ValuesValid memory operands
+  | 0, _, _, converted, valid => by cases converted; exact valid
+  | _ + 1, [], _, converted, _ => by cases converted; intro _ member; cases member
+  | count + 1, value :: rest, operands, converted, valid => by
+    simp only [spanFieldOperands, Bind.bind, Except.bind, Pure.pure, Except.pure] at converted
+    cases head : spanFieldOperand memory value with
+    | error _ => simp [head] at converted
+    | ok produced =>
+      cases others : spanFieldOperands memory count rest with
+      | error _ => simp [head, others] at converted
+      | ok tail =>
+        simp only [head, others, Except.ok.injEq] at converted
+        subst converted
+        exact ValuesValid.cons (spanFieldOperand_valid head (valid value (List.mem_cons_self ..)))
+          (spanFieldOperands_valid others valid.tail)
+#print axioms spanFieldOperands_valid
+
+/-- Loading a span field keeps memory and pushes the valid view the field holds. -/
+theorem loadSpanFieldValue_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : loadSpanFieldValue offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold loadSpanFieldValue at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.unchanged _) fun retained =>
+          ValuesValid.cons (loadSpanField_validate (checkedAt_ok (by assumption))) retained.tail
+    | cases executed
+    | split at executed
+#print axioms loadSpanFieldValue_contract
+
+/-- A span field address keeps memory and replaces its receiver with the field's reference. -/
+theorem spanFieldReference_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : spanFieldReference offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold spanFieldReference spanFieldAddress at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve | cases executed; instruction_contract_close
+    | cases executed
+    | split at executed
+#print axioms spanFieldReference_contract
+
+/-- Assigning a span field is one span field effect and pops the view and its receiver. -/
+theorem storeSpanFieldValue_contract (offset width : Nat) (writable : Bool)
+    (stack values : List Value) (memory result : Memory)
+    (executed : storeSpanFieldValue offset width writable stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold storeSpanFieldValue at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.spanField (checkedAt_ok (by assumption)))
+          fun retained => retained.tail.tail
+    | cases executed
+    | split at executed
+#print axioms storeSpanFieldValue_contract
 
 set_option maxHeartbeats 800000 in
 theorem instruction_contract (operation : CIL.Instruction) (stack values : List Value)
