@@ -735,7 +735,11 @@ theorem checked_holder_links :
     let valid := fun field =>
       let body := { constructs holderType with links := [(1, .holder 1 24 field)] }
       validateLayoutUse withRaw.rawLayouts withRaw.layouts body (.size 1 0)
+    let single := method [.ldloc 0, .ret]
+    let multiple := { single with localKinds := [pairKind] }
     storageKind withRaw.layouts (.field (.aggregate 0)) = some holderKind ∧
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts single (.local 0 0) = true ∧
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts multiple (.local 0 1) = false ∧
     valid ⟨0, 1, false⟩ = true ∧ valid ⟨8, 1, false⟩ = false ∧
     valid ⟨0, 4, false⟩ = false ∧ valid ⟨0, 1, true⟩ = false := by
   decide

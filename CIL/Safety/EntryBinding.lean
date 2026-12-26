@@ -136,18 +136,20 @@ theorem makeParameterHomes_cons_of_makeLocal {activation : Nat} (paramIndex : Na
       simp [hStore]
 #print axioms makeParameterHomes_cons_of_makeLocal
 
-/-- A store into a slot that is not a byte home keeps memory. -/
-theorem storeLocal_memory_of_not_bytes {memory after : Memory} {slot stored : LocalSlot}
+/-- A store into a slot without backing storage keeps memory. -/
+theorem storeLocal_memory_of_unallocated {memory after : Memory} {slot stored : LocalSlot}
     {value : Value} (notBytes : ∀ kind reference, slot ≠ .bytes kind reference)
+    (notStruct : ∀ size spans home, slot ≠ .structWithSpans size spans home)
     (result : storeLocal memory slot value = .ok (stored, after)) : after = memory := by
   cases slot
   case bytes kind reference => exact absurd rfl (notBytes kind reference)
+  case structWithSpans size spans home => exact absurd rfl (notStruct size spans home)
   all_goals
     unfold storeLocal at result
     simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at result
     repeat' (first | contradiction | split at result)
     all_goals (cases result; simp_all)
-#print axioms storeLocal_memory_of_not_bytes
+#print axioms storeLocal_memory_of_unallocated
 
 /-- A parameter home that `makeLocal` creates without allocating, and whose store keeps memory,
     leaves the homes after it to start from the same memory, so a later byte-backed home's
@@ -664,7 +666,8 @@ private def elabAllocatingEntry (name : Ident)
         for home in unallocated do
           made := made.push (← `(makeParameterHomes_cons_unallocated $(quote home.paramIndex)
             (kind := $(home.kind)) (args := $args) rfl rfl
-            fun stored => storeLocal_memory_of_not_bytes (by intro _ _ e; cases e) stored))
+            fun stored => storeLocal_memory_of_unallocated (by intro _ _ e; cases e)
+              (by intro _ _ _ e; cases e) stored))
         for home in homes do
           let madeId := indexed "made" home.index
           match home.paramIndex with

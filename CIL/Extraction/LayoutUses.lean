@@ -33,6 +33,12 @@ inductive LayoutUse where
   | parameter (slot type : Nat)
   deriving DecidableEq, Repr
 
+/-- A local with several span fields can only be used through its address. -/
+def localStaysInPlace (code : List Instruction) (slot : Nat) : Bool :=
+  code.all fun instruction => match instruction with
+    | .ldloc index | .stloc index => index != slot
+    | _ => true
+
 /-- Bind independently computed layout data to actual instructions and frame slots. -/
 def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
     (method : Method) : LayoutUse → Bool
@@ -52,12 +58,13 @@ def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
       match ← method.localKinds[slot]? with
       | .aggregate size => return size.val == layout.layout.size && layout.spans.isEmpty
       | .structWithSpans size spans =>
-        return size.val == layout.layout.size && spans == layout.spans
+        return size.val == layout.layout.size && spans == layout.spans &&
+          (spans.length == 1 || localStaysInPlace method.code slot)
       | _ => return false).getD false
   | .parameter slot type => (do
       let layout ← layouts[type]?
       match (← method.parameterHomes[slot]?).2 with
-      | .aggregate size => return size.val == layout.layout.size
+      | .aggregate size => return size.val == layout.layout.size && layout.spans.isEmpty
       | _ => return false).getD false
 
 /-- The layout table is valid for the method's architecture and every listed use agrees
