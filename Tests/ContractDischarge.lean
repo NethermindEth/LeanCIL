@@ -3029,6 +3029,42 @@ theorem callee_postcondition_inputs_transported_to_caller_memory
 
 #print axioms callee_postcondition_inputs_transported_to_caller_memory
 
+/-- A caller with no local homes that passes its input directly to a reader. -/
+@[cil_code] private def forwardInput : CIL.Method := {
+  code := [.ldarg 0, .call readInputCalleeRef {}, .ret]
+  locals := [], localKinds := [], returnsValue := true
+  links := [(1, .direct 1)] }
+
+/-- A reader may create private storage while returning a word from its caller. -/
+private def readOperand : MethodContract Reference CIL.W64 where
+  args reference := [.reference (.address reference)]
+  results value := [.scalar (.i64 value)]
+  pre reference memory := ValidCall memory [wordView reference] []
+  footprint _ := []
+  post reference memory _ value := value = sampleInputVal reference memory + 1#64
+
+/-- The forwarder can state the reader's result at its own caller memory. -/
+theorem forward_input_from_activation (caller : Memory) (input : Reference)
+    (valid : ValidCall caller [wordView input] [])
+    (callee : readOperand.Holds [forwardInput, stubCallee] 1) :
+    WP (Execution (fun fuel => invoke [forwardInput, stubCallee] fuel 0
+      [.reference (.address input)] caller))
+      (fun result => Confined [] caller result.1 ∧
+        result.2 = [.scalar (.i64 (sampleInputVal input caller + 1#64))]) := by
+  have _ := valid
+  cil_contract_steps [callee]
+  cil_contract_returns
+#print axioms forward_input_from_activation
+
+/-- Two frame identities preserve the same registered read under the caller's bound. -/
+theorem nested_activation_input (caller : Memory) (input : Reference)
+    (valid : ValidCall caller [wordView input] []) :
+    sampleInputVal input caller.enterActivation.enterActivation = sampleInputVal input caller := by
+  have _ := valid
+  cil_transport_inputs
+  rfl
+#print axioms nested_activation_input
+
 /-- Method that returns a 32-byte aggregate from a callee and stores it via `stobj` into a valid
     caller output reference. -/
 private def wideAggType : CIL.Extraction.TypeExpr :=
@@ -3076,6 +3112,29 @@ theorem aggregate_32_stobj_into_valid_output_steps_automatically
   exact ⟨rfl, readback⟩
 
 #print axioms aggregate_32_stobj_into_valid_output_steps_automatically
+
+/-- Two scalar helper calls and an aggregate producer precede a write to caller storage. -/
+@[cil_code] private def helpersThenStore : CIL.Method := {
+  environment := Tests.WordFields.wordsEnvironment
+  code := [.ldarg 0, .ldarg 1, .call pureAddOneRef {}, .call pureAddOneRef {},
+    .call produceWideAggRef {}, .stobj wideAggType, .ret]
+  locals := [], localKinds := [], returnsValue := false
+  links := [(2, .direct 1), (3, .direct 1), (4, .direct 2)] }
+
+/-- The output stays writable through successive helpers, even when their memories change. -/
+theorem activation_keeps_output_across_calls (caller : Memory) (output : Reference)
+    (word : CIL.W64) (valid : ValidCall caller [] [wideView output])
+    (increment : pureAddOneContract.Holds [helpersThenStore, stubCallee, stubCallee] 1)
+    (produce : produceWideAggContract.Holds [helpersThenStore, stubCallee, stubCallee] 2) :
+    WP (Execution (fun fuel => invoke [helpersThenStore, stubCallee, stubCallee] fuel 0
+      [.reference (.address output), .scalar (.i64 word)] caller))
+      (fun result => result.2 = [] ∧
+        read result.1 output 32 1 = .ok (numberBytes (word + 1 + 1 + 1#64).toNat 32)) := by
+  have _ := valid
+  cil_contract_steps [increment, produce]
+  have _ : ValidCall caller.enterActivation [] [wideView output] := by assumption
+  exact ⟨rfl, readback⟩
+#print axioms activation_keeps_output_across_calls
 
 /-- After `cil_contract_construct (snapshots := ...)` and a follow-up snapshot walk executing
     `stloc`, `lastLocalMemory` and `lastLocalWrite` expose stable aliases for the stored-local
