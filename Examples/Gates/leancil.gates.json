@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "proofRoot": "Proofs",
+  "outputRoot": "../../artifacts/ConsumerGates",
+  "projects": {
+    "library": { "path": "Library/Library.csproj", "assembly": "Library.dll" }
+  },
+  "gates": [{
+    "name": "add",
+    "build": { "project": "library" },
+    "method": "Fixture.Arithmetic::Add(ulong,ulong)",
+    "profiles": ["scalar"],
+    "proof": "Add.lean",
+    "theorem": "Addition.correct",
+    "variants": [{
+      "name": "subtract",
+      "build": { "project": "library", "properties": { "Subtract": "true" } },
+      "expect": "rejected",
+      "program": "different",
+      "refutation": { "proof": "Subtraction.lean", "theorem": "Subtraction.refuted" }
+    }]
+  }]
+}

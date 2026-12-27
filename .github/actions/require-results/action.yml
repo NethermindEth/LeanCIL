@@ -1,0 +1,34 @@
+name: Require LeanCIL results
+description: Check every assigned job and report coverage and times, including failed and missing rows.
+inputs:
+  consumer:
+    description: Absolute path to the consumer checkout.
+    required: true
+  plans:
+    description: Directory with the planner's schedule.json.
+    required: true
+  downloads:
+    description: Directory containing one results artifact per job.
+    required: true
+  prefix:
+    description: Artifact name prefix before the catalog number.
+    required: true
+  output:
+    description: Directory for merged reports and costs.
+    required: true
+  matrix-result:
+    description: Result of the upstream matrix job.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ env.LEANCIL_ROOT }}
+      env:
+        CONSUMER_ROOT: ${{ inputs.consumer }}
+        PLANS: ${{ inputs.plans }}
+        DOWNLOADS: ${{ inputs.downloads }}
+        PREFIX: ${{ inputs.prefix }}
+        OUTPUT: ${{ inputs.output }}
+        MATRIX_RESULT: ${{ inputs.matrix-result }}
+      run: dotnet run --file scripts/ConsumerWorkflow.cs -- require

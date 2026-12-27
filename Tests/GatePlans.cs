@@ -187,9 +187,24 @@ Expect(first["manifest"]!.GetValue<string>() == saved["manifest"]!.GetValue<stri
     "A group's results did not carry the plan's digest, revision and rows");
 
 (int Code, string Output, string Stdout) Require() => Gates("--require-results", results, "--plan", planPath);
+void CheckReport(string? problem = null, string[]? omitted = null, string status = "verified")
+{
+    var run = Gates("--require-results", results, "--plan", planPath, "--format", "json");
+    var report = JsonNode.Parse(run.Stdout)!;
+    var merged = report["results"]!;
+    var rows = merged["rows"]!.AsArray();
+    var problems = Strings(report["problems"]);
+    Expect(run.Code == (problem is null ? 0 : 1) && report["passed"]!.GetValue<bool>() == (problem is null) &&
+        (problem is null ? problems.Length == 0 : problems.Any(message => message.StartsWith(problem))) &&
+        JsonNode.DeepEquals(merged["manifest"], saved["manifest"]) &&
+        JsonNode.DeepEquals(merged["revision"], saved["revision"]) &&
+        rows.Select(row => row!["id"]!.GetValue<string>()).SequenceEqual(all.Except(omitted ?? [])) &&
+        rows.All(row => row!["status"]!.GetValue<string>() == status), "Unexpected merged results: " + run.Output);
+}
 var failing = Require();
 Expect(failing.Code == 1 && all.All(id => failing.Output.Contains($"FAILED {id} (status: failed, stage: extraction)")),
     "Failed rows were not reported by id:\n" + failing.Output);
+CheckReport("FAILED ", status: "failed");
 foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirectories))
 {
     var document = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
@@ -197,6 +212,7 @@ foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirec
     File.WriteAllText(file, document.ToJsonString());
 }
 Expect(Require().Code == 0, "Every planned row passing did not satisfy the plan:\n" + Require().Output);
+CheckReport();
 var second = Path.Combine(results, "job-2", "results.json");
 var secondText = File.ReadAllText(second);
 File.Delete(second);
@@ -208,10 +224,14 @@ var copy = Path.Combine(results, "copy", "results.json");
 Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
 File.WriteAllText(copy, secondText);
 Fails(Require(), "DUPLICATE " + Strings(saved["groups"]![1]!["rows"])[0], "A duplicated result was accepted");
+CheckReport("DUPLICATE ", Strings(saved["groups"]![1]!["rows"]));
 var foreign = JsonNode.Parse(secondText)!.AsObject();
 foreign["revision"] = "another";
 File.WriteAllText(copy, foreign.ToJsonString());
 Fails(Require(), "FOREIGN " + Strings(saved["groups"]![1]!["rows"])[0], "A result of another revision was accepted");
+File.Delete(second);
+CheckReport("FOREIGN ", Strings(saved["groups"]![1]!["rows"]));
+File.WriteAllText(second, secondText);
 File.WriteAllText(copy, "{ \"schema\": 1 }");
 Fails(Require(), "Not a gates results file", "A file that is not a results file was accepted");
 File.Delete(copy);
