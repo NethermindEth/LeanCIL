@@ -4385,9 +4385,12 @@ private abbrev k44Owned (h : Fin 26 → Reference) : List Nat :=
    (h 20).allocation, (h 21).allocation, (h 22).allocation, (h 23).allocation,
    (h 24).allocation, (h 25).allocation]
 
+/-- The entry index has the same transparency as a `bind_method` definition. -/
+@[cil_code] private def k44WalkIndex : Nat := 0
+
 set_option maxHeartbeats 200000 in
-/-- A 26-local `k44`-shaped snapshot walk with 12 `ref`-local helper calls and a terminal caller
-    output call completes well within default 200,000 heartbeats with O(N) context size. -/
+/-- A 26-local walk at a named index with 12 `ref`-local helper calls and a final caller output
+    call completes within the default heartbeat limit with linear context size. -/
 theorem k44_shaped_26_local_multiply_walk_within_default_heartbeats
     (caller entered : Memory) (outRef : Reference) (h : Fin 26 → Reference) (x : CIL.W64)
     (valid : ValidCall caller [] [wideView outRef])
@@ -4397,14 +4400,14 @@ theorem k44_shaped_26_local_multiply_walk_within_default_heartbeats
       (List.replicate 26 .word64) (k44Slots h))
     (hAddCarry : addCarryContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 1)
     (hStore : storeProductContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 2) :
-    WP (Execution (fun fuel => invoke [k44ShapedMethod, stubCallee, stubCallee] fuel 0
+    WP (Execution (fun fuel => invoke [k44ShapedMethod, stubCallee, stubCallee] fuel k44WalkIndex
       [.reference (.address outRef), .scalar (.i64 x)] caller))
       (fun result =>
         Confined [(outRef, 32)] caller result.1 ∧
         result.2 = [] ∧
         read result.1 outRef 8 1 = .ok (numberBytes (x + 0#64).toNat 8)) := by
   have _ := valid
-  have found : ([k44ShapedMethod, stubCallee, stubCallee] : CIL.Program)[0]? =
+  have found : ([k44ShapedMethod, stubCallee, stubCallee] : CIL.Program)[k44WalkIndex]? =
       some k44ShapedMethod := rfl
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
     [found, enter.setup, hAddCarry, hStore]

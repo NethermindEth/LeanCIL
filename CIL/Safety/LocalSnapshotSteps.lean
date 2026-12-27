@@ -4079,7 +4079,8 @@ private structure SnapshotWalkCodeCache where
 private def lookupWalkCodeCache (cacheRef : IO.Ref (Option SnapshotWalkCodeCache))
     (program methodIdx : Expr) (facts : Array Term) :
     TacticM (Option SnapshotWalkCodeCache) := do
-  let some mIdx ← getNatValue? (← whnfR methodIdx) | return none
+  -- `bind_method` and `bind_callee` emit ordinary definitions for the method index.
+  let some mIdx ← getNatValue? (← whnf methodIdx) | return none
   if let some cached ← cacheRef.get then
     if cached.methodIdx == mIdx && cached.program == program then
       return some cached

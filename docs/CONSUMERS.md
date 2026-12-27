@@ -1181,6 +1181,9 @@ field values cannot be exported.
 Consumer proof packages targeting current LeanCIL follow these conventions to avoid brittle
 boilerplate and name clashes:
 
+- **Method indices in snapshot walks**. Use the index from `bind_method` or `bind_callee`
+  directly in the contract. The snapshot walker unfolds the index to find the method's
+  instructions and reuses that lookup when deciding which steps need fresh memory facts.
 - **`bind_entry` `Checked` theorems and local addresses**: `bind_entry ... allocating` emits
   derived theorems `Checked.wellFormed`, `Checked.staticWorld`, `Checked.writableHomes`, and
   `Checked.completeHomes` alongside `setup`, `entryMemory`, and `frame`
