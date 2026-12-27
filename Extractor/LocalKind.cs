@@ -47,7 +47,7 @@ internal abstract record LocalKind
         internal override InitialValue Initial() => new(InitialKind.Aggregate, Size);
     }
 
-    /// <summary>A byref-like struct holding span fields; only its address and its fields are used.</summary>
+    /// <summary>A byref-like struct whose home reserves every span field.</summary>
     internal sealed record StructWithSpans(int Size, ValueList<MetadataValidation.SpanFieldInfo> Spans) : LocalKind
     {
         internal override string ToLean() =>
@@ -111,6 +111,12 @@ internal abstract record LocalKind
     internal sealed record NativeMethodTable(CallableSignature Signature) : LocalKind
     {
         internal override string ToLean() => $".nativeMethodTable {Signature.Lean}";
+    }
+
+    /// <summary>A byte memory or its address in the scalar flow certificate.</summary>
+    internal sealed record ByteMemory(bool Writable, bool ByReference) : LocalKind
+    {
+        internal override string ToLean() => $".byteMemory {LeanText.Bool(Writable)} {LeanText.Bool(ByReference)}";
     }
 
     /// <summary>A span or span reference over an enumeration element; only the evaluation stack holds one.</summary>

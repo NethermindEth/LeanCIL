@@ -7,8 +7,8 @@ import CIL.Extraction.CallLayouts
 
 Live object instructions use the storage shape of their closed type operand. A span load or reset
 requires a direct address of the same view, and a span constructor call requires the address of
-its constructed type before its argument pushes. A struct with span fields has no byte value, so
-only `sizeof` may name it.
+its constructed type before its argument pushes. A single-span holder supports a typed load.
+Only `sizeof` may name a struct with multiple spans.
 -/
 
 namespace CIL.Extraction
@@ -18,6 +18,7 @@ namespace CIL.Extraction
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=
   objectApplicationAdmitted type && !isInt128 type && match shape with
   | .span => opcode == 0x71
+  | .holder .. => opcode == 0x71 || opcode == 0xfe1c
   | .unsupported _ => false
   | _ => objectOpcode opcode
 
@@ -84,9 +85,9 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
             previous.bind (addressedType parameter locals.get?) == some type do
           return ← none
       else
-        -- A struct with span fields holds references, so only `sizeof` may name it.
         if current.opcode != 0xfe1c && method.environment.callLayouts.holdsSpans type then
-          return ← none
+          unless current.opcode == 0x71 && (method.valueShape type matches .holder ..) do
+            return ← none
         if current.opcode == 0x71 && spanLocal type then
           let source := previous.bind (spanCopySource parameter locals.get?)
           unless !targets.contains pc && source == some type do

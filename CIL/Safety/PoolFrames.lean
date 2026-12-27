@@ -30,7 +30,7 @@ theorem rentedMemory_below (memory allocated : Memory) (view : ArrayView)
   ⟨fun _ _ => rfl,
     fun identity old offset => by
       simp only [rentedMemory, beq_iff_eq, Nat.ne_of_lt old, ite_false],
-    fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+    fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 #print axioms rentedMemory_below
 
 /-- A rent keeps all memory older than the rental, which takes the next identity. -/
@@ -87,7 +87,7 @@ theorem returnArray_below {memory result : Memory} {element : CIL.ArrayElement}
       fun id old offset => returnedMemory_other _ _ _ id offset (identity ▸ Nat.ne_of_lt old),
       fun id old offset writing => returnedMemory_otherAuthority _ _ _ writing ⟨id, offset⟩
         (identity ▸ Nat.ne_of_lt old),
-      fun _ _ _ => rfl⟩, rfl⟩
+      fun _ _ _ => rfl, fun _ _ => rfl⟩, rfl⟩
 #print axioms returnArray_below
 
 /-- Marking a rental returned removes its identity from the outstanding obligations. -/
@@ -241,6 +241,16 @@ theorem writeSnapshot_pools {memory result : Memory} {reference : Reference}
     exact kept
 #print axioms writeSnapshot_pools
 
+/-- Storing a span holder keeps the pool state across both byte writes and the field store. -/
+theorem storeHolder_pools {memory result : Memory} {home : Reference} {size : Nat}
+    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    (stored : storeHolder memory home size field bytes view = .ok result) :
+    result.pools = memory.pools := by
+  obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
+  obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
+  exact (write_pools back).trans (write_pools front)
+#print axioms storeHolder_pools
+
 /-- Storing a local keeps the pool state. -/
 theorem storeLocal_pools {memory result : Memory} {slot stored : LocalSlot} {value : Value}
     (assigned : storeLocal memory slot value = .ok (stored, result)) :
@@ -248,6 +258,7 @@ theorem storeLocal_pools {memory result : Memory} {slot stored : LocalSlot} {val
   unfold storeLocal at assigned
   repeat' first
     | rfl
+    | solve | exact storeHolder_pools (by assumption)
     | solve | exact write_pools (checkedAt_ok (by assumption))
     | solve | exact writeSnapshot_pools (checkedAt_ok (by assumption))
     | cases assigned

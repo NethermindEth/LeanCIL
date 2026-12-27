@@ -82,7 +82,7 @@ inductive RunVisits (program : CIL.Program) : Nat → Nat → Nat → List Value
       (lookup : program[callee]? = some child)
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (finish : run program fuel callee 0 arguments childFrame [] childMemory = .ok (returned, []))
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : RunVisits program fuel method (pc + 1) args nextFrame (value :: rest) returned
         observed) :
       RunVisits program (fuel + 1) method pc args frame stack m observed

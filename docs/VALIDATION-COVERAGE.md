@@ -99,6 +99,9 @@ Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vect
 
 `Tests/VectorUnsafeChecks.cs` compares the forty admitted typed 128/256-bit `LoadUnsafe` and `StoreUnsafe` overloads with the host.
 The typed-transfer row of the table below lists its compiled proofs, operand checks and rejections.
+Vector counts on all four profiles and scalar transfers check the exact operand and the
+execution theorem in the same extracted fixture. Other transfer profiles replay the operand
+checks separately.
 Run only these checks with `dotnet run --file Tests/ExactIntrinsics.cs -- --vector-transfers`.
 
 `Tests/VectorProductChecks.cs` compares the compiled `ulong` products of two `Vector128` or two `Vector256` operands with the host on twelve inputs each.

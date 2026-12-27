@@ -362,8 +362,8 @@ def FieldLayout.zero (field : FieldLayout) : CIL.Value :=
   if field.aggregate then .aggregate (List.replicate field.width 0) else
     match field.width with
     | 8 => .i64 0
-    | 16 => .v128 0
-    | 32 => .v256 0
+    | 16 => .v128 0#128
+    | 32 => .v256 0#256
     | _ => .i32 0
 
 /-- The field values of a zeroed struct of the layout, in field order. -/

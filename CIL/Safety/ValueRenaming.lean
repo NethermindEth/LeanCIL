@@ -23,7 +23,7 @@ def Value.Below (limit : Nat) : Value → Prop
   | .typeHandle _ | .runtimeType _ | .scalar _ | .methodPointer _ | .methodTable _ | .spanHome _ => True
   | .reference address | .readOnlyReference address | .span address _ | .object address =>
     address.Below limit
-  | .bufferSpan view => view.reference.Below limit
+  | .bufferSpan view | .holder _ view => view.reference.Below limit
   | .array view => view.reference.Below limit
 
 namespace AllocationRenaming
@@ -48,6 +48,7 @@ def value (mapping : AllocationRenaming) : Value → Value
   | .readOnlyReference reference => .readOnlyReference (mapping.managedReference reference)
   | .span reference length => .span (mapping.managedReference reference) length
   | .bufferSpan view => .bufferSpan (mapping.spanView view)
+  | .holder bytes view => .holder bytes (mapping.spanView view)
   | .array view => .array (mapping.arrayView view)
   | .spanHome slot => .spanHome slot
 
@@ -89,7 +90,7 @@ theorem value_below (mapping : AllocationRenaming) (value : Value)
   | typeHandle _ | runtimeType _ | scalar _ | methodPointer _ | methodTable _ | spanHome _ => trivial
   | reference reference | readOnlyReference reference | span reference _ | object reference =>
     exact mapping.managedReference_below reference bound
-  | bufferSpan view => exact mapping.managedReference_below view.reference bound
+  | bufferSpan view | holder _ view => exact mapping.managedReference_below view.reference bound
   | array view => exact mapping.managedReference_below view.reference bound
 #print axioms value_below
 
@@ -136,6 +137,7 @@ def LocalIndexMap.value (indices : LocalIndexMap) (mapping : AllocationRenaming)
   | .readOnlyReference reference => .readOnlyReference (mapping.managedReference reference)
   | .span reference length => .span (mapping.managedReference reference) length
   | .bufferSpan view => .bufferSpan (mapping.spanView view)
+  | .holder bytes view => .holder bytes (mapping.spanView view)
   | .array view => .array (mapping.arrayView view)
 
 /-- A value that is not a home is renamed as `mapping.value` renames it. -/

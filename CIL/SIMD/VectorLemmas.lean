@@ -89,7 +89,7 @@ theorem pack256_eq_append (a0 a1 a2 a3 : W64) :
   grind
 
 @[simp] theorem avx512_incoming (a b c d : W64) :
-    alignRight64 (pack256 a b c d) 0 3 = pack256 0 a b c := by
+    alignRight64 (pack256 a b c d) 0#256 3 = pack256 0 a b c := by
   simp only [alignRight64, pack256]
   ext i hi
   simp only [BitVec.getElem_extractLsb']
@@ -106,7 +106,7 @@ theorem permute4x64_reverse (a0 a1 a2 a3 : W64) :
 #print axioms permute4x64_reverse
 
 @[simp] theorem avx2_blend_incoming (a b c d : W64) :
-    blend32 (pack256 a b c d) 0 3#8 = pack256 0 b c d := by
+    blend32 (pack256 a b c d) 0#256 3#8 = pack256 0 b c d := by
   simp only [blend32, lane32]
   dsimp
   rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' (by decide),

@@ -101,7 +101,7 @@ internal static class InstructionOperands
             else SpanReferences.ValidateCopy(method, site, instructions);
         }
         else if (site.OpCode.Code != Code.Sizeof && MetadataValidation.IsAggregate(operand, method.Module) &&
-            layouts.AggregateLayout(operand).Spans.Count > 0)
+            layouts.AggregateLayout(operand).Spans.Count > (site.OpCode.Code == Code.Ldobj ? 1 : 0))
             MetadataValidation.ByValue(operand, method.Module, profile.Architecture);
         else if (site.OpCode.Code == Code.Sizeof)
         {

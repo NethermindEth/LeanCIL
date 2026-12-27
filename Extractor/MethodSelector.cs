@@ -55,17 +55,30 @@ internal static class MethodSelector
         return parts.Select(NormalizeType).ToArray();
     }
 
-    internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
+    /// <summary>A selector's declaring type, member name, optional return type and parameter types.</summary>
+    internal readonly record struct Parsed(string Type, string Method, string? Return, string[] Parameters);
+
+    internal static Parsed Parse(string selector)
     {
         var syntax = Regex.Match(selector.Trim(),
             @"\A(?:(?<return>.+)\s+)?(?<type>[^\s:]+)\s*::\s*(?<method>[^\s():]+)\s*\((?<parameters>.*)\)\z");
         if (!syntax.Success)
             throw Rejections.Tag(Rejection.Selector, new ArgumentException("Malformed method selector. Use [return-type ]Type::Method(parameter-types)"));
+        return new(syntax.Groups["type"].Value, syntax.Groups["method"].Value,
+            syntax.Groups["return"].Success ? NormalizeType(syntax.Groups["return"].Value) : null,
+            Parameters(syntax.Groups["parameters"].Value));
+    }
 
-        var declaringType = syntax.Groups["type"].Value;
-        var methodName = syntax.Groups["method"].Value;
-        var returnType = syntax.Groups["return"].Success ? NormalizeType(syntax.Groups["return"].Value) : null;
-        var parameters = Parameters(syntax.Groups["parameters"].Value);
+    /// <summary>Whether a method reference is the one a parsed selector names by its declaring type's name.</summary>
+    internal static bool Matches(MethodReference reference, Parsed selector) =>
+        reference.DeclaringType.FullName == selector.Type && reference.Name == selector.Method &&
+        (selector.Return is null || NormalizeType(reference.ReturnType.FullName) == selector.Return) &&
+        reference.Parameters.Select(parameter => NormalizeType(parameter.ParameterType.FullName))
+            .SequenceEqual(selector.Parameters);
+
+    internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
+    {
+        var (declaringType, methodName, returnType, parameters) = Parse(selector);
 
         // Resolve before checking supported metadata: unsupported candidates must not
         // disappear from an ambiguous selection. Matching does not grant runtime support.

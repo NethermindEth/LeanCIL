@@ -104,7 +104,8 @@ internal static partial class Program
             // Only option/value pairs of the contract import options may reach `extract`.
             var imports = request.Imports ?? [];
             var options = imports.Where((_, index) => index % 2 == 0);
-            if (imports.Length % 2 != 0 || options.Any(option => !ImportOptions.Names(option)))
+            if (imports.Length % 2 != 0 ||
+                options.Any(option => !ImportOptions.Names(option) && !InterfaceAssumptions.Names(option)))
                 throw new InvalidDataException("Extraction batch imports must be contract import option/value pairs.");
             if (!outputs.Add(global::Program.ResolvedPath(request.Output)))
                 throw new InvalidDataException("Extraction batch outputs must be distinct.");

@@ -33,13 +33,14 @@ RunFixturesConcurrently([("Tests/PreparedLeanFixturesTests.cs", "PreparedLeanFix
     ("Tests/ReadOnlyArrayReferences.cs", "Readonly array references"),
     ("Tests/ReadOnlyReturns.cs", "Readonly returns"),
     ("Tests/SpanHomeReads.cs", "Span locals read through their addresses"),
+    ("Tests/ReadOnlyMemories.cs", "Byte memories agree with the CLR"),
     ("Tests/ExternalIdentityEncoding.cs", "UTF-8 metadata identity certificates"),
     .. new[]
     {
         "LayoutEvidence", "ParameterEvidence", "GenericEvidence", "FeatureEvidence", "TypeTests", "Throws",
-        "SpanTables", "MemorySpans", "ReferenceInstructions", "PointerOperations", "Objects", "StaticValues",
+        "SpanTables", "MemorySpans", "ReferenceInstructions", "PointerOperations", "Objects", "ClassStructFields", "StaticValues",
         "StaticArrays", "StaticScalarValues", "TranslationAudit", "MetadataDifferential", "Guards",
-        "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement"
+        "PrimitiveCompare", "Nullables", "InlineArrays", "CallSiteAgreement", "Lists"
     }.Select(name => ($"Tests/{name}.cs", name))
 ];
 RunFixturesConcurrently(fixturesToRun);

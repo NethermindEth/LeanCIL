@@ -47,9 +47,10 @@ theorem Memory.RenamedBelow.bytesBelow {watermark : Nat} {mapping : AllocationRe
 
 /-- Below `watermark`, `target`'s fields hold what `source`'s hold wherever `source` holds null
     or a reference below `watermark`. A field holding a fresh object may name another identity
-    in `target`, since the two executions may allocate different private storage. -/
-def SlotsAgreeBelow (watermark : Nat) (source target : Memory) : Prop :=
-  ∀ id, id < watermark → ∀ offset,
+    in `target`, but caller collection states agree exactly. -/
+structure SlotsAgreeBelow (watermark : Nat) (source target : Memory) : Prop where
+  collections : ∀ id, id < watermark → target.collections id = source.collections id
+  slots : ∀ id, id < watermark → ∀ offset,
     (∀ reference, source.slots id offset = .address reference →
       reference.allocation < watermark) →
     target.slots id offset = source.slots id offset
@@ -59,7 +60,7 @@ theorem SlotsAgreeBelow.held {watermark : Nat} {source target : Memory}
     (agree : SlotsAgreeBelow watermark source target) {id offset : Nat} {reference : Reference}
     (old : id < watermark) (stored : source.slots id offset = .address reference)
     (caller : reference.allocation < watermark) : target.slots id offset = .address reference :=
-  (agree id old offset fun other same => by
+  (agree.slots id old offset fun other same => by
     rw [stored] at same
     cases same
     exact caller).trans stored
@@ -70,6 +71,10 @@ theorem Memory.RenamedBelow.slotsAgree {watermark : Nat} {mapping : AllocationRe
     {scopes : Nat → Nat → Prop} {source target : Memory}
     (related : Memory.RenamedBelow watermark mapping scopes source target) :
     SlotsAgreeBelow watermark source target := by
+  refine ⟨?_, ?_⟩
+  · intro identity bound
+    have states := related.collections identity (Nat.lt_of_lt_of_le bound related.sourceBound)
+    simpa only [related.fixed identity bound] using states
   intro identity bound offset older
   have renamed := related.slots identity (Nat.lt_of_lt_of_le bound related.sourceBound) offset
   rw [related.fixed identity bound] at renamed
@@ -89,10 +94,11 @@ theorem SlotsAgreeBelow.confined {watermark : Nat} {initial source target : Memo
     (formed : initial.WellFormed) (covers : initial.nextIdentity ≤ watermark)
     (preserved : MemoryBelow watermark initial source) : MemoryBelow watermark initial target := by
   have kept := preserved.bytes.trans bytes
-  refine ⟨kept.allocations, kept.cells, kept.permissions, ?_⟩
+  refine ⟨kept.allocations, kept.cells, kept.permissions, ?_,
+    fun id bound => (agree.collections id bound).trans (preserved.collections id bound)⟩
   intro identity bound offset
   rw [← preserved.slots identity bound offset]
-  refine agree identity bound offset fun reference held => ?_
+  refine agree.slots identity bound offset fun reference held => ?_
   rw [preserved.slots identity bound offset] at held
   exact Nat.lt_of_lt_of_le (formed.slots _ _ _ held) covers
 #print axioms SlotsAgreeBelow.confined

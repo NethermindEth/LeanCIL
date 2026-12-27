@@ -1,5 +1,6 @@
 import Tests.Support.EnumIdentity
 import CIL.Extraction.Features
+import CIL.ImportMetadata
 import CIL.Extraction.DecodedMethod
 import CIL.Safety.StepComposition
 import Tests.Support.RawDecoding
@@ -43,7 +44,39 @@ private def raw (locals : List TypeExpr) (code : List RawInstruction) : RawMetho
   genericParameters := [], code }
 private def state (stack : List (Option W32)) : Option FeatureState := some ⟨stack, []⟩
 
--- Only a primitive runtime span names a span local.
+/-- A byte memory has view storage without acquiring a span's field or import permissions. -/
+theorem memory_storage_boundaries :
+    let bytes := TypeExpr.apply (memoryHead true) (.primitive .byte)
+    let ints := TypeExpr.apply (memoryHead true) (.primitive .int32)
+    spanStorage bytes = some (.span 1 true) ∧
+    spanStorage (.apply (memoryHead false) (.primitive .byte)) = some (.span 1 false) ∧
+    spanStorage ints = none ∧ fieldKind? [] bytes = none ∧ genericSpanField bytes = none ∧
+    importSpan bytes = false ∧ importSpan ints = false := by decide
+#print axioms memory_storage_boundaries
+
+/-- A byte memory and a span of the same width and access do not fit each other's locals. -/
+theorem memory_store_kinds :
+    let memory := TypeExpr.apply (memoryHead true) (.primitive .byte)
+    let view := TypeExpr.apply (spanHead true) (.primitive .byte)
+    let store := fun home value => scalarTransfer (raw [home] []) (i 10) [scalarType value]
+    store memory memory = some [] ∧ store view view = some [] ∧
+    store memory view = none ∧ store view memory = none := by decide +kernel
+#print axioms memory_store_kinds
+
+/-- An argument, a return and a copy through a home all preserve the memory kind. -/
+theorem memory_parameter_kinds :
+    let memory := TypeExpr.apply (memoryHead false) (.primitive .byte)
+    let view := span runtime .byte
+    let input := { raw [] [] with parameters := [memory], returnType := memory }
+    scalarTransfer input (i 2) [] = some [.byteMemory false false] ∧
+    scalarTransfer input (i 16 (.argument 0)) [scalarType view] = none ∧
+    scalarTransfer input (i 42) [scalarType view] = none ∧
+    scalarTransfer input (i 0x71 (.type view)) [scalarType (.byref memory)] = none ∧
+    scalarTransfer input (i 0x71 (.type memory)) [scalarType (.byref view)] = none := by
+  decide +kernel
+#print axioms memory_parameter_kinds
+
+-- A primitive span must name the runtime declaration.
 example : spanLocal words ∧ spanLocal (span runtime .byte) := by decide
 example : ¬ spanLocal (span owner .uint32) ∧ ¬ spanLocal (span runtime .double) ∧
     ¬ spanLocal intType := by decide

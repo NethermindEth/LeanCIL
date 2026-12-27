@@ -19,6 +19,7 @@ var extractor = Assembly.LoadFrom(ExtractorPath);
 var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 var callModel = extractor.GetType("Nethermind.LeanCIL.RuntimeModels", true)!.GetMethod("CallModel", flags)!;
 var poolModel = extractor.GetType("Nethermind.LeanCIL.ArrayPools", true)!.GetMethod("CallModel", flags)!;
+var listModel = extractor.GetType("Nethermind.LeanCIL.Lists", true)!.GetMethod("CallModel", flags)!;
 var identityImage = extractor.GetType("Nethermind.LeanCIL.RuntimeModels", true)!.GetMethod("IdentityImage", flags)!;
 var select = extractor.GetType("Nethermind.LeanCIL.FeatureProfile", true)!.GetMethod("Select", flags)!;
 // No built-in declares AES or SHA3, so each architecture's widest built-in is also probed with them.
@@ -46,7 +47,7 @@ bool checkedMissingContext = false;
 int unsupported = 0;
 var conventionChecks = new HashSet<string>(StringComparer.Ordinal);
 var acceptedConventions = new List<string>();
-foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runtime.Intrinsics" })
+foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runtime.Intrinsics", "System.Collections" })
 {
     using var reference = ModuleDefinition.ReadModule(Path.Combine(toolchain.References, assembly + ".dll"));
     var candidates = from type in reference.GetTypes()
@@ -110,6 +111,7 @@ foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runt
                         ("System.Numerics.BitOperations", "PopCount") or
                         ("System.Buffers.Binary.BinaryPrimitives", "ReverseEndianness") or
                         ("System.Buffers.ArrayPool`1", "get_Shared" or "Rent" or "Return") or
+                        ("System.Collections.Generic.List`1", "get_Count" or "Add" or "set_Item" or "Clear") or
                         ("System.Runtime.Intrinsics.Vector128", "CreateScalarUnsafe" or "GetElement") or
                         ("System.Span`1" or "System.ReadOnlySpan`1", "get_Item" or "Slice" or "get_Length" or
                             "get_IsEmpty" or "GetPinnableReference" or "get_Empty" or "op_Implicit");
@@ -139,7 +141,7 @@ foreach (var assembly in new[] { "System.Runtime", "System.Memory", "System.Runt
     }
 }
 var entries = admitted.Values.SelectMany(values => values).Order(StringComparer.Ordinal).ToArray();
-if (conventionChecks.Count != 16 || acceptedConventions.Count != 0)
+if (conventionChecks.Count != 20 || acceptedConventions.Count != 0)
 {
     throw new InvalidOperationException(
         $"Checked {conventionChecks.Count} names. Accepted conventions: {string.Join(", ", acceptedConventions)}");
@@ -168,7 +170,8 @@ Console.WriteLine($"PASS runtime dispatcher catalog: {entries.Length} definition
     $"{instances.Count} admitted closed instances in the fixed primitive domain");
 
 bool HasModel(MethodReference method, object? profile) =>
-    poolModel.Invoke(null, [method, Code.Callvirt]) is true || callModel.Invoke(null, [method, profile]) is true;
+    poolModel.Invoke(null, [method, Code.Callvirt]) is true || callModel.Invoke(null, [method, profile]) is true ||
+    listModel.Invoke(null, [method, Code.Callvirt]) is true || listModel.Invoke(null, [method, Code.Newobj]) is true;
 
 bool HasPinnedModel(MethodReference method, object? profile)
 {

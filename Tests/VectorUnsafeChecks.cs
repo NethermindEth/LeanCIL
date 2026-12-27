@@ -100,48 +100,50 @@ partial class Program
     static void CheckTransferProfiles(Program verification, string assembly,
         IReadOnlyDictionary<string, MethodDefinition> methods, string root)
     {
-        foreach (var profile in new[] { "scalar", "x64-sse42", "x64-v3", "arm64-advsimd" })
+        foreach (var element in VectorElements)
         {
-            foreach (var element in VectorElements)
+            var cases = (from width in new[] { 128, 256 }
+                         from store in new[] { false, true }
+                         from offset in new[] { false, true }
+                         let name = TransferName(width, element.Name, store, offset)
+                         let model = $".memory (.vectorUnsafe .vector{width} {element.Size} " +
+                             $"{store.ToString().ToLowerInvariant()} {offset.ToString().ToLowerInvariant()})"
+                         select (Width: width, Store: store, Offset: offset, Name: name, Model: model)).ToArray();
+
+            // The scalar execution proof and its operand witnesses share one checked extraction.
+            var pending = new GeneratedQueue(verification, assembly);
+            foreach (var (width, store, offset, name, model) in cases)
             {
-                var pending = new GeneratedQueue(verification, assembly);
-                var operands = new GeneratedEvidence(Path.Combine(root, profile, element.Name, "Operands"));
-                var names = (from width in new[] { 128, 256 }
-                             from store in new[] { false, true }
-                             from offset in new[] { false, true }
-                             select TransferName(width, element.Name, store, offset)).ToArray();
-                ExtractBatch("extract", "Examples", names.Select(name => new GeneratedExtraction(assembly,
-                    methods[name].FullName, Path.Combine(root, profile, name), profile)));
-                foreach (var width in new[] { 128, 256 })
+                var output = Path.Combine(root, "scalar", name);
+                Directory.CreateDirectory(output);
+                var proof = Path.Combine(output, "Proof.lean");
+                File.WriteAllText(proof, TransferProof(width, element.Size, store, offset));
+                ModelOperandChecks.Append(proof, methods[name], _ => model);
+                pending.Add(new(methods[name].FullName, proof, output, Profile: "scalar"), () =>
                 {
-                    foreach (var store in new[] { false, true })
-                    {
-                        foreach (var offset in new[] { false, true })
-                        {
-                            var name = TransferName(width, element.Name, store, offset);
-                            var method = methods[name];
-                            var output = Path.Combine(root, profile, name);
-                            var operandProof = Path.Combine(output, "Operand.lean");
-                            File.Copy(Path.Combine(output, "Extracted.lean"), operandProof, true);
-                            var model = $".memory (.vectorUnsafe .vector{width} {element.Size} " +
-                                $"{store.ToString().ToLowerInvariant()} {offset.ToString().ToLowerInvariant()})";
-                            ModelOperandChecks.Append(operandProof, method, _ => model);
-                            operands.Add(operandProof, $"PASS exact vector transfer operand: {name} [{profile}]");
-                            if (profile == "scalar")
-                            {
-                                var proof = Path.Combine(output, "Proof.lean");
-                                File.WriteAllText(proof, TransferProof(width, element.Size, store, offset));
-                                pending.Add(new(method.FullName, proof, output, Profile: profile),
-                                    () => Console.WriteLine($"PASS compiled vector transfer: {name}"));
-                            }
-                        }
-                    }
+                    Console.WriteLine($"PASS exact vector transfer operand: {name} [scalar]");
+                    Console.WriteLine($"PASS compiled vector transfer: {name}");
+                });
+            }
+            pending.Flush();
+
+            // Other profiles check only the extracted operands. Replay each profile independently.
+            foreach (var profile in new[] { "x64-sse42", "x64-v3", "arm64-advsimd" })
+            {
+                var operands = new GeneratedEvidence(Path.Combine(root, profile, element.Name, "Operands"));
+                ExtractBatch("extract", "Examples", cases.Select(item => new GeneratedExtraction(assembly,
+                    methods[item.Name].FullName, Path.Combine(root, profile, item.Name), profile)));
+                foreach (var item in cases)
+                {
+                    var output = Path.Combine(root, profile, item.Name);
+                    var proof = Path.Combine(output, "Operand.lean");
+                    File.Copy(Path.Combine(output, "Extracted.lean"), proof, true);
+                    ModelOperandChecks.Append(proof, methods[item.Name], _ => item.Model);
+                    operands.Add(proof, $"PASS exact vector transfer operand: {item.Name} [{profile}]");
                 }
                 operands.Check();
-                pending.Flush();
             }
         }
-
     }
 
     static void CheckRejectedTransfers(string assembly, IEnumerable<MethodDefinition> methods, string root)
