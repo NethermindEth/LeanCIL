@@ -298,6 +298,11 @@ paths select by file kind:
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
+- A `.cs` file that declares a constant, an enum or a parameter default value, which the compiler
+  copies into the IL of its users, selects every variant whose extracted assembly sits beside an
+  assembly compiled from that file, as the assemblies' portable PDBs record. Matching is textual:
+  `const`, `enum`, `DefaultParameterValue`, `DefaultParameterValueAttribute` and assignments
+  count even in a comment. A removed file counts as declaring an inlined value.
 - An assembly selects the variants extracted from it.
 - A `.csproj`, `.props` or `.targets` file selects every candidate.
 
