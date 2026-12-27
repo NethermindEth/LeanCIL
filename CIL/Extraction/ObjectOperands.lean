@@ -7,8 +7,8 @@ import CIL.Extraction.CallLayouts
 
 Live object instructions use the storage shape of their closed type operand. A span load or reset
 requires a direct address of the same view, and a span constructor call requires the address of
-its constructed type before its argument pushes. A struct with span fields has no byte value, so
-only `sizeof` may name it.
+its constructed type before its argument pushes. A single-span holder supports a typed load.
+Only `sizeof` may name a struct with multiple spans.
 -/
 
 namespace CIL.Extraction
@@ -18,6 +18,7 @@ namespace CIL.Extraction
 def objectShapeAdmitted (opcode : Nat) (type : TypeExpr) (shape : ValueShape) : Bool :=
   objectApplicationAdmitted type && !isInt128 type && match shape with
   | .span => opcode == 0x71
+  | .holder .. => opcode == 0x71 || opcode == 0xfe1c
   | .unsupported _ => false
   | _ => objectOpcode opcode
 
@@ -58,8 +59,13 @@ private def spanConstructorWindow (parameter localAt : Nat → Option TypeExpr)
     (recent[count]?).bind (addressedType parameter localAt) == some site.declaringType &&
     (List.range (count + 1)).all fun offset => !targeted (pc - offset)
 
-/-- The live opcode and type pairs in instruction order, after checking span copies, resets and
-    constructor calls, and that only `sizeof` names a struct with span fields. -/
+/-- The local an emitted local load, address or store names. -/
+private def namedLocal : Instruction → Option Nat
+  | .ldloc index | .ldloca index | .stloc index => some index
+  | _ => none
+
+/-- The live opcode and type pairs after checking span operations and constructor calls.
+    No emitted instruction may use the placeholder slot of an interpolation handler. -/
 def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
     Option (List (Nat × TypeExpr)) := do
   let targets := Std.TreeSet.ofList (branchTargets raw.code) compare
@@ -71,9 +77,19 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
   let mut previous := none
   let mut recent := []
   let mut pc := 0
-  for (current, live, _) in raw.code.zip (reachable.zip method.code) do
+  let emissions := reachable.zip method.code
+  if raw.locals.contains interpolationHandler then
+    if emissions.any fun (live, emitted) =>
+        live && (namedLocal emitted).bind locals.get? == some interpolationHandler then
+      return ← none
+  for (current, live, _) in raw.code.zip emissions do
     if live && current.opcode == 40 then
       if let .call site := current.operand then
+        -- The fold erases writes through the address pushed before the two constructor counts.
+        if site.method.name == name!".ctor" && site.declaringType == interpolationHandler then
+          unless (recent[2]?).bind (addressedType parameter locals.get?) ==
+              some interpolationHandler do
+            return ← none
         if site.name == ".ctor" && spanLocal site.declaringType then
           unless spanConstructorWindow parameter locals.get? targets.contains pc recent site do
             return ← none
@@ -84,9 +100,9 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
             previous.bind (addressedType parameter locals.get?) == some type do
           return ← none
       else
-        -- A struct with span fields holds references, so only `sizeof` may name it.
         if current.opcode != 0xfe1c && method.environment.callLayouts.holdsSpans type then
-          return ← none
+          unless current.opcode == 0x71 && (method.valueShape type matches .holder ..) do
+            return ← none
         if current.opcode == 0x71 && spanLocal type then
           let source := previous.bind (spanCopySource parameter locals.get?)
           unless !targets.contains pc && source == some type do

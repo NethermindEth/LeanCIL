@@ -73,7 +73,8 @@ caller memory and consumer-owned abstract world. It returns one `Effect World`:
 Arguments are ordinary checked values or typed symbolic class-field references.
 The optional driver keeps field identity and receiver identity, never exposing the
 model's class offset as a CLR pointer. A consumer interprets atomic field access through
-checked field loads and stores. Ordinary CIL execution still refuses class-field addresses;
+checked field loads and stores. Ordinary CIL execution still refuses scalar class-field addresses;
+struct-typed class fields retain their ordinary separately allocated storage and address semantics.
 symbolic operands cannot be returned as ordinary values, used in pointer arithmetic or
 carried across `leave`. `Handler.ofValues` adapts consumers that need only ordinary values
 and explicitly refuses symbolic field arguments.
@@ -116,7 +117,7 @@ provide the boundary needed for a consumer-owned Wait/Pulse model.
 
 `Method.externalCalls` and the optional declaration arguments of closed/raw/body decoding
 carry admission explicitly. Layout environments and builtin model resolution are unchanged.
-`ScalarFlowValid` and `scalarEmissionMatches` retain their default refusal of class-field
+`ScalarFlowValid` and `scalarEmissionMatches` retain their default refusal of scalar class-field
 addresses; validated methods opt into symbolic field operands only when they carry external
 declarations. Scalar encoding facts expose that same flag rather than silently weakening
 the ordinary guarantee. The optional driver never turns a symbolic field into a byte pointer.

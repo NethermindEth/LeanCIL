@@ -1359,7 +1359,8 @@ theorem step_appendLocals_newobj (constructor : Extraction.MethodRef) :
   intro body pc args frame extra stack memory outcome stepped kept
   subst stepped
   refine PaddedAgrees.kept ?_ kept
-  unfold step newobjStep constructAggregate constructObject modelStep observedCall runModel
+  unfold step newobjStep constructAggregate constructHolder constructObject modelStep
+    observedCall runModel
     intrinsicCall referenceCompareCall referenceSubtractCall featureCall typedTransferCall
     skipInitCall
   padded_natural
@@ -1723,7 +1724,7 @@ theorem step_appendLocals (body : Method) (op : Instruction) (pc : Nat) (args : 
     case endfinally => exact step_appendLocals_endfinally
     case newobj constructor =>
       exact step_appendLocals_newobj constructor
-    case cpblk | initblk | ldftn | ldstr =>
+    case cpblk | initblk | ldftn | ldstr | newString =>
       intro body pc args frame extra stack memory outcome stepped kept
       subst stepped
       refine PaddedAgrees.kept ?_ kept

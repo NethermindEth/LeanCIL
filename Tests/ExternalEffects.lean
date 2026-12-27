@@ -65,6 +65,15 @@ theorem symbolic_not_pointer (receiver : Reference) (field : FieldRef) :
   rfl
 #print axioms symbolic_not_pointer
 
+/-- External declarations do not intercept an ordinary struct-typed class-field address. -/
+theorem aggregate_address_is_ordinary (program : CIL.Program) (state : State World)
+    (activation : Activation) (callers : List Activation) (body : CIL.Method) (field : FieldRef)
+    (offset size : Nat) (shape : body.fieldShape field = .classSlot offset (.aggregate size)) :
+    step.fieldReference program state activation callers body field =
+      step.ordinary program state activation callers body (.ldflda field) := by
+  simp [step.fieldReference, shape]
+#print axioms aggregate_address_is_ordinary
+
 /-- The ordinary checked interpreter does not execute an assumed external call as a no-op. -/
 theorem ordinary_refuses :
     CIL.Safety.invoke [body] 4 0 [] Memory.empty =

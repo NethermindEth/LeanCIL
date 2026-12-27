@@ -15,7 +15,11 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
     {
         InstructionPrefixes.ValidatePrefix(method, site);
         if (site.Previous is { } previous) InstructionPrefixes.ValidatePrefix(method, previous);
-        if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null) return;
+        if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null ||
+            Interpolations.Analyze(method).Folded.Contains(site))
+        {
+            return;
+        }
         layouts.Require(method.Module, profile.Architecture);
         var code = site.OpCode.Code;
         if (code == Code.Calli && site.Operand is CallSite signature)
@@ -56,7 +60,8 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             return;
         }
         if (GenericMath.TruncatingCall(site)) return;
-        if (site.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, code))
+        if (site.Operand is MethodReference poolMethod &&
+            (ArrayPools.CallModel(poolMethod, code) || Lists.CallModel(poolMethod, code)))
         {
             return;
         }
@@ -182,7 +187,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
     {
         var code = site.OpCode.Code;
         var reference = (MethodReference)site.Operand;
-        if (ArrayPools.CallModel(reference, code))
+        if (ArrayPools.CallModel(reference, code) || Lists.CallModel(reference, code))
         {
             return;
         }
@@ -199,12 +204,12 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),
             methods[method], methods);
         if (code != Code.Newobj) return;
-        if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target);
+        if (ObjectTypes.Candidate(target.DeclaringType)) ObjectTypes.AllocationOf(target, layouts);
         else
         {
             var constructed = MethodSpecialization.DeclaringType(target);
             if (layouts.AggregateLayout(constructed).Spans.Count > 0)
-                MetadataValidation.ByValue(constructed, method.Module, profile.Architecture);
+                MetadataValidation.Movable(constructed, method.Module, profile.Architecture);
             layouts.Size(constructed);
         }
     }

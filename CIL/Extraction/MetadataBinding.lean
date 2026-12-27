@@ -256,6 +256,55 @@ def MetadataEnv.chainFieldCount (env : MetadataEnv) : List (Nat × Nat) → Exce
     let some own := index.instanceTotal.find? token | throw (.missingRow token)
     .ok (own + (← env.chainFieldCount rest))
 
+/-- The model index and resolved type of each instance field among `count` consecutive `Field`
+    rows from `row`, of a class at `position` whose bases hold `inherited` fields. -/
+def MetadataEnv.ownFields (env : MetadataEnv) (index : MetadataIndex) (position inherited : Nat) :
+    Nat → Nat → Except MetadataError (List (Nat × ResolvedType))
+  | 0, _ => .ok []
+  | count + 1, row => do
+    let token ← checkedTokenOf Table.field row .rowOverflow
+    let field ← index.field token
+    let rest ← env.ownFields index position inherited count (row + 1)
+    if field.flags / 0x10 % 2 == 1 then return rest
+    let some before := index.instanceBefore.find? token | throw (.unresolvedMember token)
+    return (inherited + before, ← env.resolveBlob position token field.signature) :: rest
+
+/-- The model index and resolved type of each instance field of a class chain given owner first
+    and bases nearest first, in model index order: farthest base first. -/
+def MetadataEnv.chainFields (env : MetadataEnv) :
+    List (Nat × Nat) → Except MetadataError (List (Nat × ResolvedType))
+  | [] => .ok []
+  | (position, token) :: rest => do
+    let index ← env.slice position token
+    let (start, stop) ← index.fieldRange token
+    let own ← env.ownFields index position (← env.chainFieldCount rest) (stop - start) start
+    return (← env.chainFields rest) ++ own
+
+/-- Whether a class field of resolved type `type` gets storage of its own: a struct of the scope
+    `scope`, not a runtime primitive, whose non-generic layout the frame's table declares. -/
+def Frame.ownsStorage (frame : Frame) (scope : List Nat) : ResolvedType → Bool
+  | .named named =>
+    named.kind == .valueType && !named.fixedStorage && named.scope == scope &&
+      (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
+        bytesOf row.spelling == named.scope ++ [58, 58] ++ named.name &&
+        declarationMatches row.levels named.parts
+  | _ => false
+
+/-- Whether the frame's table declares a non-generic layout in `scope`, without which no field
+    of a class of that scope gets storage of its own. -/
+def Frame.declaresLayoutIn (frame : Frame) (scope : List Nat) : Bool :=
+  (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
+    (bytesOf row.spelling).take (scope.length + 2) == scope ++ [58, 58]
+
+/-- Whether `listed` names, in index order, exactly those of a class's instance `fields` that get
+    storage of their own, each by a type the frame admits for it. -/
+def Frame.structFieldsMatch (frame : Frame) (scope : List Nat)
+    (fields : List (Nat × ResolvedType)) (listed : List (Nat × TypeExpr × Nat)) : Bool :=
+  let structs := fields.filter fun (_, type) => frame.ownsStorage scope type
+  structs.length == listed.length &&
+    (structs.zip listed).all fun ((index, type), (expected, expr, _)) =>
+      index == expected && frame.admits type expr
+
 /-- The model index of an instance field: counting the fields of the bases of a class first,
     then the instance fields of the owner before the field. -/
 def MetadataEnv.instanceIndex (env : MetadataEnv) (position field : Nat) (classOwner : Bool) :
@@ -517,14 +566,16 @@ def MetadataEnv.methodDefinition (env : MetadataEnv) (token : Nat) (owner : Name
     throw (.unresolvedMember token)
   .ok (some (position, definition))
 
-/-- Only a missing external TypeRef at the declaring position can name an opaque owner. -/
+/-- Only an external TypeRef at the declaring position with no platform definition, or one the
+    table states as an interface, can name an opaque owner. -/
 private def MetadataEnv.callOwner (env : MetadataEnv) (token : Nat) (linked : Bool) :
     Except MetadataError ResolvedType := do
   if !linked then return <- { env with publishedLayouts := #[] }.resolveToken 0 token
   if metadataTableOf token != Table.typeRef then throw (.unresolvedMember token)
   let (assembly, name, parts) <- typeRefQualified env 0 resolveFuel token
   if env.identities.contains assembly || env.pinned.contains assembly.name ||
-      (env.platform.kindOf assembly parts).isSome then throw (.unresolvedMember token)
+      !(env.platform.kindOf assembly parts).all (· == .interfaceType) then
+    throw (.unresolvedMember token)
   return .named { scope := assembly.spelling, name, parts, kind := .importedOwner, pinned := false,
                   assembly := some assembly }
 
@@ -769,14 +820,18 @@ theorem MethodSite.externalMatches_contract (site : MethodSite) (frame : Frame)
   simp [MethodSite.externalMatches, matched]
 #print axioms MethodSite.externalMatches_contract
 
-/-- A static import resolves only under the exact ordinary or closed generic export identity. -/
+/-- A static import resolves only under the exact ordinary or closed generic export identity. An
+    interface slot (`receiver`) resolves only a nongeneric instance member under its exact name. -/
 def MetadataEnv.importMethodSite (env : MetadataEnv) (token : Nat) (frame : Frame)
-    (identity : String) : Except MetadataError MethodSite := do
+    (identity : String) (receiver : Bool := false) : Except MetadataError MethodSite := do
   let site <- env.readMethodSite token true
   let .named owner := site.owner | throw (.unresolvedMember token)
   if owner.kind != .importedOwner || site.definition.isSome then throw (.unresolvedMember token)
-  let expected := if site.methodArguments.isSome then site.contractName frame
-    else if site.convention == 0 && site.genericArity == 0 then site.externalName else none
+  let convention := if receiver then hasThisFlag else 0
+  let expected := if site.methodArguments.isSome then
+      if receiver then none else site.contractName frame
+    else if site.convention == convention && site.genericArity == 0 then site.externalName
+    else none
   if expected != some (bytesOf identity) then throw (.operandMismatch token)
   return site
 
@@ -820,8 +875,14 @@ def checkCallReference (env : MetadataEnv) (frame : Frame) (token : Nat) (site :
     throw (.scopeMismatch token)
   let located := { frame with anchor := head.scope }
   if head.kind == .importedOwner then
-    let .atom scope name _ := call.declaringType | throw (.operandMismatch token)
-    if bytesOf scope != head.scope || bytesOf name != head.name then throw (.operandMismatch token)
+    match call.declaringType with
+    | .atom scope name _ =>
+      if bytesOf scope != head.scope || bytesOf name != head.name then throw (.operandMismatch token)
+    -- An instance member's owner is the opaque object type its receiver has.
+    | .object scope name =>
+      if !call.hasThis || bytesOf scope != head.scope || !declarationMatches name.levels head.parts
+      then throw (.operandMismatch token)
+    | _ => throw (.operandMismatch token)
   else if !(located.admits site.owner call.declaringType) then throw (.operandMismatch token)
   let declared := call.declared
   if declared.convention != site.convention ||
@@ -887,10 +948,12 @@ def resolveCallMember (env : MetadataEnv) (frame : Frame) (token : Nat) (call : 
     (slot : Option ImportSlot) : Except MetadataError MethodSite :=
   match slot, call.target with
     | some binding, .external identity => do
-      if binding.hasThis || binding.identity != identity || !importSignatureMatches binding call ||
+      if binding.hasThis != binding.interfaceDispatch || binding.identity != identity ||
+          !(if binding.interfaceDispatch then interfaceSignatureMatches call
+            else importSignatureMatches binding call) ||
           binding.parameterCount != call.parameterCount || binding.returnsValue != call.returnsValue then
         throw (.operandMismatch token)
-      env.importMethodSite token frame identity
+      env.importMethodSite token frame identity binding.interfaceDispatch
     | some _, _ => throw (.unresolvedMember token)
     | none, .external identity =>
       -- An unlinked call into an assembly the extraction neither carries nor describes, such
@@ -1257,12 +1320,20 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
     let bases ← chain.mapM fun (position, token) => typeDefNamed env position resolveFuel token
     if method.objectFieldCount != (← env.chainFieldCount chain) + own then
       throw (.methodMismatch method.token)
+    -- A constructor lists exactly the fields `newobj` gives storage of their own.
+    if isConstructorRow row.flags name then
+      let fields ← if frame.declaresLayoutIn owner.scope then
+        env.chainFields ((0, ownerToken) :: chain) else pure []
+      if !frame.structFieldsMatch owner.scope fields method.objectStructFields then
+        throw (.methodMismatch method.token)
+    else if !method.objectStructFields.isEmpty then throw (.methodMismatch method.token)
     let names ← bases.mapM fun base => do
       let some name := ClassName.ofParts? base.parts | throw (.methodMismatch method.token)
       pure (base.scope, name)
     .ok { assembly := owner.assembly, owner := ownerName, bases := names,
           signature := selected }
-  else if method.objectFieldCount != 0 then throw (.methodMismatch method.token)
+  else if method.objectFieldCount != 0 || !method.objectStructFields.isEmpty then
+    throw (.methodMismatch method.token)
   else .ok { assembly := owner.assembly, owner := ownerName, signature := selected }
 
 end CIL.Extraction

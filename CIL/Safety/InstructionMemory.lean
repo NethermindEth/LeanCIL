@@ -27,6 +27,8 @@ inductive Value where
   | span (reference : ManagedReference) (length : Nat)
   /-- A typed primitive buffer view, including whether writes through it are permitted. -/
   | bufferSpan (view : SpanView)
+  /-- The ordinary bytes before and after a single reserved field, and the view it holds. -/
+  | holder (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView)
   /-- A supplied primitive array; its length is immutable and does not grant byte authority. -/
   | array (view : ArrayView)
   /-- A reference obtained through a readonly view. Loads and field reads go through it, field
@@ -124,7 +126,7 @@ def observerCount : CIL.Instruction → Nat
   | .ldftn .. => 0
   -- Internal forwarders preserve unspecified bits; stores and intrinsic consumers guard them.
   | .nop | .ldarg _ | .starg _ | .ldarga _ | .ldloc .. | .ldloca _ | .stloc .. | .ldc_i4 _
-  | .ldc_i8 _ | .ldnull | .ldstr _ | .dup | .pop | .br _
+  | .ldc_i8 _ | .ldnull | .ldstr _ | .newString | .dup | .pop | .br _
   | .throw _ | .leave _ | .endfinally | .unadmitted _ => 0
   -- A linked call checks its method's arguments, and a call's model the operands it observes.
   | .call .. => 0
@@ -1556,6 +1558,48 @@ def storeAggregateField (offset size : Nat) (stack : List Value) (m : Memory) :
     .error (.memory .unwritable r size)
   | _ => .error (.unsupported "Not a memory instruction")
 
+/-- The start of the `size`-byte struct allocation the struct-typed class field at `field`
+    holds. The slot must be readable and hold offset 0 of a live heap allocation of that size;
+    a null slot is a field `newobj` gave no storage, which the model does not describe, and
+    anything else is an ill-typed state. -/
+def fieldStorage (memory : Memory) (field : Reference) (size : Nat) :
+    ExecutionResult Reference := do
+  let _ ← checkedAt (.address field) objectFieldSlot
+    (access memory field objectFieldSlot ordinaryAccessAlignment false)
+  let .address storage := memory.slots field.allocation field.offset
+    | .error (.unsupported "Struct-typed class field without storage")
+  let allocation ← checkedAt (.address storage) 0 (liveAllocation memory storage.allocation)
+  if allocation.kind = .managedHeap ∧ storage.offset = 0 ∧ allocation.layout.size = size then
+    checkedAt (.address storage) 0 (form memory storage)
+  else .error .invalidState
+
+/-- `ldfld` of a `size`-byte struct-typed class field at model offset `offset`: the receiver
+    gives way to a copy of the field's own allocation. -/
+def classStructLoad (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  loadAggregateField 0 size (.reference (.address storage) :: rest) memory
+
+/-- `stfld` of a `size`-byte struct-typed class field at model offset `offset`: the struct on
+    top of the stack overwrites the field's own allocation. -/
+def classStructStore (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let value :: .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  storeAggregateField 0 size (value :: .reference (.address storage) :: rest) memory
+
+/-- `ldflda` of a `size`-byte struct-typed class field at model offset `offset`: a writable
+    reference to the start of the field's own allocation, so its bounds are the field's. -/
+def classStructAddress (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (memory : Memory) : ExecutionResult (Memory × List Value) := do
+  let .object reference :: rest := stack | .error .invalidState
+  let address ← objectFieldAddress memory reference owner offset
+  let storage ← fieldStorage memory address size
+  return (memory, .reference (.address storage) :: rest)
+
 /-- Apply a scalar, aggregate or vector transfer to its evaluated stack operands. Callers
     check observation of unspecified operands before executing the transfer. -/
 def transferValues (kind : TransferKind) (store : Bool) (stack : List Value) (m : Memory) :
@@ -1729,30 +1773,6 @@ theorem instruction_continues {op : CIL.Instruction} {stack : List Value} {memor
   · split at ran <;> first | rfl | cases ran
 
 #print axioms instruction_continues
-
-/-- Loads or stores a typed primitive, struct or vector using its checked storage shape.
-    A span load accepts only a span value, which stays in place (`step` has already read a home
-    as its slot's view); a null reference faults as a null dereference and any other operand is
-    invalid. -/
-def transferObject (shape : ValueShape) (store : Bool) (stack : List Value) (memory : Memory) :
-    ExecutionResult (Memory × List Value) :=
-  match shape, store with
-  | .primitive width signed, false => observedTransfer (.scalar width signed) false stack memory
-  | .primitive width _, true => observedTransfer (.scalar width false) true stack memory
-  | .aggregate size, store => observedTransfer (.snapshot (.aggregate size)) store stack memory
-  | .vector 16, false => memoryInstruction .load128 stack memory
-  | .vector 32, false => memoryInstruction .load256 stack memory
-  | .vector 64, false => memoryInstruction .load512 stack memory
-  | .vector 16, true => memoryInstruction .store128 stack memory
-  | .vector 32, true => memoryInstruction .store256 stack memory
-  | .vector 64, true => memoryInstruction .store512 stack memory
-  | .span, false => match stack with
-    | .bufferSpan _ :: _ | .span .. :: _ => .ok (memory, stack)
-    | .reference .null :: _ | .readOnlyReference .null :: _ =>
-      .error (.memory .nullDereference .null 0)
-    | _ => .error .invalidState
-  | .unsupported reason, _ => .error (.unsupported reason)
-  | _, _ => .error (.unsupported "Object transfer shape")
 
 /-- Runs `ops` in order with `instruction`, stopping at the first fault. For straight-line
     examples only: it has no branches, calls or frames, which `run` handles. -/

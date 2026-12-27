@@ -16,7 +16,10 @@ internal static class ParameterEvidence
             return $".{(type is ArrayType ? "methodTable" : "methodPointer")} " +
                 ManagedPointers.SignatureEvidence(signature);
         if (type is ByReferenceType or PointerType) return ".reference";
-        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type)) return ".object";
+        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type) || Interpolations.IsHandler(type))
+        {
+            return ".object";
+        }
         if (type is ArrayType array && MetadataValidation.IsAggregate(array.ElementType, module))
         {
             var identity = IdentityText.Quote(LayoutEvidence.Identity(array.ElementType));
@@ -48,9 +51,8 @@ internal static class ParameterEvidence
     }
 
     internal static void Emit(StringBuilder lean, MethodDefinition method, int number,
-        HashSet<Instruction> reachable, LayoutEvidence layouts)
+        HashSet<Instruction> reachable, LayoutEvidence layouts, NativeDispatch dispatch)
     {
-        var dispatch = NativeDispatch.For(method);
         var arguments = new List<string>();
         if (method.HasThis) arguments.Add(ObjectTypes.ObjectReceiver(method) ? ".object" : ".reference");
         arguments.AddRange(method.Parameters.Select(parameter => InReferences.Parameter(parameter.ParameterType))

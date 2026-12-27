@@ -15,7 +15,7 @@ internal static class NativeOperands
         ArraySigned64, ArrayUnsigned64, ArrayNativeInt, ArrayNativeUInt, ArrayBoolean, ArrayCharacter, ArrayComposite
     }
 
-    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming);
+    internal sealed record Certificate(Dictionary<Instruction, StackType[]> Incoming, NativeDispatch Dispatch);
 
     /// <summary>
     /// A stack slot's type. A callable pointer or table is named by its metadata alone, so its kind is read from
@@ -80,6 +80,9 @@ internal static class NativeOperands
                 ? new StackType(array.Kind, new LocalKind.Array(array)) : array.Kind;
         var reference = type is ByReferenceType;
         var value = reference ? ((ByReferenceType)type).ElementType : type;
+        if (Spans.IsMemory(value))
+            return new(reference ? Kind.Reference : Kind.Other,
+                new LocalKind.ByteMemory(Spans.Writable(value), reference));
         if (Spans.Is(value) && value is GenericInstanceType span &&
             EnumTypes.IsEnum(span.GenericArguments[0]))
         {
@@ -133,7 +136,7 @@ internal static class NativeOperands
     // A shared array pool is a call receiver instead, so it loads as an object.
     static bool UnnamedClassField(FieldReference field) =>
         OpaqueClassField(field) && FieldType(field) is GenericInstanceType &&
-        !ArrayPools.Reference(FieldType(field));
+        !ArrayPools.Reference(FieldType(field)) && !Lists.Reference(FieldType(field));
 
     // An object reference whose class is outside the model; it only ever reaches a field, a test or a comparison.
     static bool OpaqueClassField(FieldReference field) =>
@@ -153,7 +156,9 @@ internal static class NativeOperands
     internal static Certificate Certify(MethodDefinition method, IReadOnlySet<Instruction> reachable,
         FeatureProfile profile, IReadOnlySet<Instruction>? boundConstructors = null)
     {
-        var dispatch = NativeDispatch.For(method);
+        var dispatch = new NativeDispatch(method, reachable);
+        var throws = Throws.Analyze(method, boundConstructors);
+        var interpolations = Interpolations.Analyze(method);
         StackType Slot(TypeReference type, int? local = null) => dispatch.Kind(type, local) is { } kind
             ? kind is LocalKind.MethodTable table
                 ? new(Kind.NativeMethodTable, new LocalKind.NativeMethodTable(table.Signature))
@@ -182,7 +187,28 @@ internal static class NativeOperands
             }
 
             var code = instruction.OpCode.Code;
-            if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
+            if (throws.ParameterNames.Contains(instruction))
+            {
+                stack.Add(Kind.Other);
+            }
+            else if (interpolations.Folded.Contains(instruction))
+            {
+                // AppendFormatted<T> reads its value here. The next handler address drops it.
+                if (instruction.Operand is GenericInstanceMethod { GenericArguments: [var type] } &&
+                    (stack.Count == 0 || stack[^1] != PrimitiveType(type)))
+                {
+                    throw new InvalidDataException($"Invalid interpolated value stack type: {instruction}");
+                }
+                if (interpolations.Consumed.Contains(instruction))
+                {
+                    Pop();
+                }
+                if (interpolations.Results.Contains(instruction))
+                {
+                    stack.Add(Kind.Object);
+                }
+            }
+            else if (code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or
                 Code.Stloc_3 && dispatch.Kind(method.Body.Variables[FeatureConstants.Local(instruction)].VariableType,
                     FeatureConstants.Local(instruction)) is not null)
             {
@@ -303,7 +329,7 @@ internal static class NativeOperands
             {
                 var value = Pop();
                 if (value.Kind is not (Kind.Object or Kind.NullObject) &&
-                    !Throws.Analyze(method, boundConstructors).Raises.ContainsKey(instruction))
+                    !throws.Raises.ContainsKey(instruction))
                     throw new InvalidDataException(
                         $"Throw requires an object on the evaluation stack: {method.FullName}");
             }
@@ -319,18 +345,8 @@ internal static class NativeOperands
             }
             else
             {
-                var pops = instruction.OpCode.StackBehaviourPop switch
-                {
-                    StackBehaviour.Pop0 => 0,
-                    StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
-                    StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or
-                        StackBehaviour.Popi_popi8 or StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or
-                        StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
-                    StackBehaviour.Popi_popi_popi or StackBehaviour.Popref_popi_popi or
-                        StackBehaviour.Popref_popi_popi8 or StackBehaviour.Popref_popi_popr4 or
-                        StackBehaviour.Popref_popi_popr8 or StackBehaviour.Popref_popi_popref => 3,
-                    _ => throw new InvalidDataException($"Unsupported native stack effect: {instruction}")
-                };
+                var pops = StackEffects.FixedPops(instruction.OpCode) ??
+                    throw new InvalidDataException($"Unsupported native stack effect: {instruction}");
                 var popped = new List<StackType>();
                 for (var index = 0; index < pops; index++) popped.Add(Pop());
                 var pushes = instruction.OpCode.StackBehaviourPush;
@@ -372,8 +388,7 @@ internal static class NativeOperands
                         Code.Ldnull => Kind.NullObject,
                         Code.Ldelem_Ref when popped[1].Kind is Kind.Object or Kind.NullObject => Kind.Object,
                         // A folded throw's message is never a value; any other literal is a string object.
-                        Code.Ldstr => Throws.Analyze(method, boundConstructors).Operands.Contains(instruction)
-                            ? Kind.Other : Kind.Object,
+                        Code.Ldstr => throws.Operands.Contains(instruction) ? Kind.Other : Kind.Object,
                         Code.Neg or Code.Not => popped[0],
                         // All remaining supported pushi encodings produce int32 (constants,
                         // narrow conversions, sizeof and narrow indirect loads).
@@ -404,6 +419,6 @@ internal static class NativeOperands
             if (instruction.OpCode.FlowControl is not (FlowControl.Return or FlowControl.Branch or FlowControl.Throw))
                 Successor(instruction.Next);
         }
-        return new Certificate(incoming);
+        return new Certificate(incoming, dispatch);
     }
 }

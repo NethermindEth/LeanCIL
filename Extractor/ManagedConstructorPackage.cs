@@ -55,7 +55,7 @@ internal static class ManagedConstructorPackage
             var constructor = ((MethodReference)code[pc].Operand).Resolve() ??
                 throw new InvalidDataException($"Unresolved bound constructor: {code[pc].Operand}");
             var (bases, size) = Allocation(constructor.DeclaringType);
-            return (pc, $".object {locals} {LeanText.ClassList(bases)} {size}");
+            return (pc, $".object {locals} {LeanText.ClassList(bases)} {size} []");
         }).ToArray();
         return new(links, new(locals, pcs));
     }

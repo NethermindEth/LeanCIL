@@ -942,7 +942,7 @@ theorem intrinsic_sum128_pack128 (a0 a1 : W64) :
 
 /-- The sign bit of truth table `0xD4` on `a`, `b` and `a + b` is the carry out of `a + b`. -/
 theorem msb_ternary_add (a b : W64) :
-    (ternaryLogic a b (a + b) 0xD4).msb = (a + b).ult a := by
+    (ternaryLogic a b (a + b) 0xD4#8).msb = (a + b).ult a := by
   rw [ternary_add]
   simp only [BitVec.msb_or, BitVec.msb_and, BitVec.msb_not]
   simp only [BitVec.msb_eq_decide, Nat.reduceSub]
@@ -958,7 +958,7 @@ theorem msb_ternary_add (a b : W64) :
 
 /-- The sign bit of truth table `0x8E` on `a`, `b` and `a - b` is the borrow out of `a - b`. -/
 theorem msb_ternary_subtract (a b : W64) :
-    (ternaryLogic a b (a - b) 0x8E).msb = a.ult b := by
+    (ternaryLogic a b (a - b) 0x8E#8).msb = a.ult b := by
   rw [ternary_subtract]
   simp only [BitVec.msb_or, BitVec.msb_and, BitVec.msb_not, BitVec.msb_xor]
   simp only [BitVec.msb_eq_decide, Nat.reduceSub]

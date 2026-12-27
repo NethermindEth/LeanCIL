@@ -25,14 +25,15 @@ def _root_.CIL.Method.ofRaw? (profile : FeatureProfile) (environment : LayoutEnv
     (links : List (Nat × Link)) (reachable : List Bool) (source : RawMethod)
     (arguments : List TypeExpr) (externalCalls : List MethodRef := []) : Option Method := do
   let closed ← instantiateMethod environment.rawLayouts source arguments
-  let storage ← closedArguments environment.rawLayouts closed
+  let storage ← closedArguments environment.rawLayouts closed reachable
   (Method.ofClosed? profile environment links reachable closed storage externalCalls).toOption
 
 /-- A validated specialization gives the closed definition and storage for raw decoding. -/
 theorem SpecializationValid.ofRaw?_eq_ofClosed? {environment : LayoutEnvironment}
     {source closed : RawMethod} {arguments : List TypeExpr} {storage : RawArguments}
-    (valid : SpecializationValid environment.rawLayouts source arguments closed storage)
-    (profile : FeatureProfile) (links : List (Nat × Link)) (reachable : List Bool)
+    {reachable : List Bool}
+    (valid : SpecializationValid environment.rawLayouts source arguments closed reachable storage)
+    (profile : FeatureProfile) (links : List (Nat × Link))
     (externalCalls : List MethodRef := []) :
     Method.ofRaw? profile environment links reachable source arguments externalCalls =
       (Method.ofClosed? profile environment links reachable closed storage
@@ -53,7 +54,7 @@ theorem _root_.CIL.Method.ofRaw?_externalCalls {profile : FeatureProfile}
   | none => simp [instantiated] at decoded
   | some closed =>
     simp only [instantiated, bind, Option.bind] at decoded
-    cases stored : closedArguments environment.rawLayouts closed with
+    cases stored : closedArguments environment.rawLayouts closed reachable with
     | none => simp [stored] at decoded
     | some storage =>
       simp only [stored] at decoded
@@ -366,7 +367,7 @@ theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all import
   have decoded := valid.decoded
   obtain ⟨specialized, -, -, -, -, -, -, -, -, -, -, -, -, body, environment, -⟩ := valid
   have storage : SpecializationValid method.environment.rawLayouts item.original item.arguments
-      item.closed item.parameterInput := by
+      item.closed item.reachable item.parameterInput := by
     rw [show method.environment = _ from environment]
     exact specialized
   rw [Method.ofBody?_of_decodes body method.externalCalls,

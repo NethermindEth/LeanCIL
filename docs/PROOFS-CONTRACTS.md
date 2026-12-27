@@ -60,8 +60,10 @@ and the contract fixes none ([profiles](#carry-a-contract-across-profiles)).
 ### Footprints and confinement
 
 `Confined footprint before after` is the memory guarantee of `Holds`: earlier allocations and write
-authority are unchanged, and bytes and read authority change only inside the footprint (a write
-grants read access to what it wrote).
+authority are unchanged. Bytes, field references and read authority change only inside the
+footprint. A write grants read access to what it wrote. Each list's contents occupy logical
+offset zero of its allocation. To change a caller's list, cover that offset in the footprint.
+This grants no byte access. A list created during the call needs no footprint entry.
 
 | Need | Use |
 | --- | --- |
@@ -70,6 +72,7 @@ grants read access to what it wrote).
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |
+| Replace collection contents at a covered logical location | `Confined.setCollection` |
 | Confine a checked write whose interval is an entry | `Confined.write` |
 | Read back a checked write whose byte length equals a given width | `write_readback_of_len` |
 | Keep write access to memory that existed before the call | `Confined.access_write` |
@@ -157,6 +160,10 @@ remember the argument at that slot.
 
 `snapshots` proves `LocalSnapshots memory frame.locals known` at the goal's current memory. The
 fact list is required; write `[]` when it is empty.
+
+For a concrete byte home at the current memory, the contract walk uses the frame's slot and
+write authority directly when the numeric encoding computes. Opaque slots and supplied store
+steps still use the facts in context. Both paths expose the same store and snapshot names.
 
 | Goal | Tactic | The walk ends |
 | --- | --- | --- |
@@ -295,6 +302,11 @@ store, and the `localBelow` and `localAccess` of a store state the step from the
 The access a store finds for its own home is read by that store only, and the walk clears it with
 the other facts the store alone uses.
 
+A numeric store drops the private caller chain it has restated at the new memory. Stores
+and calls also discard the private snapshot they replace when no remaining fact needs it.
+Each store's named snapshots and evidence stay available, as do the archived versions of
+user-named `MemoryBelow` facts.
+
 The contract form then prepares its step facts again at `storedLocal`. When a
 `MemoryBelow caller.nextIdentity` chain connects a caller `ValidCall` to `storedLocal`, carried
 caller-reference facts take precedence over the post-store `ValidCall`, keeping argument word reads
@@ -334,6 +346,9 @@ When a composed call returns a `CallResult` in snapshot mode:
   any natural number, such as a remainder `(high * 2^64 + low) % d`: the home then remembers the
   word `BitVec.ofNat (8 * w) n` (`read_numberBytes_bitVec_ofNat`), so a later load of the home,
   and a later call taking it as an argument, see that word.
+  To bound the caller's watermark, the walk uses the current memory's `WellFormed` proof and
+  the first visible byte slot in `WritableHomes`, even after reference slots. If no byte slot
+  is visible, it can still use a bound in scope or a chain of memory growth facts.
 - A footprint combining private local homes with caller allocations below the homes boundary
   updates the written homes and preserves untouched homes.
 - A footprint whose allocations all lie below the homes boundary preserves every local snapshot
@@ -570,7 +585,10 @@ trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When 
 postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
 `output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
-to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
+to `before`. Only equalities of type `Memory` are checked for this substitution. A returned flag
+such as `if decide (left < right) then 1 else 0` stays symbolic during that check, even when
+the comparison reads large operands from memory.
+Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting
 `@[cil_input_below]` subterms in the remaining goal target back to caller memory.
 
@@ -589,11 +607,15 @@ Prove a contract with these lemmas:
   [defs]`, or `cil_contract_returns framed using [defs]`, defaulting `framed` to `frameConfined`)
   applies `MethodContract.Holds.returns` (supplying `()` for `Unit` outputs) or pairs `framed` on
   raw `WP` postconditions, unfolds `MethodContract.post` and consumer `Prop` postcondition
-  definitions, folds tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat`
-  sums, bridges `BitVec.ofNat 64 (byteNumber (view.bytes mem))` to `view.word mem 0`
-  (`ArgumentView.ofNat_byteNumber_eq_word`), and closes matching conjuncts from `frameReadback` /
-  `frameReadback_*`, `True`, bounded `rfl`, or the supplied `using [defs]` while leaving any
-  unclosed conjuncts (such as branching `if`/`else` clauses) as remaining goals.
+  definitions, and checks matching `frameReadback` / `frameReadback_*` facts, `True` and bounded
+  `rfl`. It folds tiled `numberBytes` readbacks against `BitVec` append or arithmetic `Nat` sums.
+  A single 32-byte store of `pack256 a b c d` also matches the payload for `d ++ c ++ b ++ a`.
+  The bare form and `using []` both try bounded payload simplification when direct matching
+  fails. This handles closed `bif` conditions and bridges `BitVec.ofNat 64 (byteNumber
+  (view.bytes mem))` to `view.word mem 0` via `ArgumentView.ofNat_byteNumber_eq_word`. If the
+  postcondition stays open, the original reads remain available for manual rewrites.
+  With nonempty `using [defs]`, the tactic prepares the rewrites once for all outputs.
+  It tries them on each conjunct first and leaves any unproved conjuncts as goals.
 - `cil_contract_rfl` closes a contract postcondition equality (directly, on tiled `numberBytes`
   readbacks, or against a matching `frameReadback*`) using bounded structural comparison with
   reducible unfolding and ground evaluation, failing fast with the first differing `actual` vs
@@ -800,6 +822,7 @@ buffers again:
 | After | Lemma |
 | --- | --- |
 | Any checked write | `ValidCall.after_write` |
+| Issuing an activation identity | `ValidCall.enterActivation` |
 | Frame entry | `after_enterFrame` |
 | Memory that keeps old allocations' access (`AccessBelow`, or `MemoryBelow.accessBelow`) | `after_below` |
 | A call whose footprint the inputs lie `Apart` from | `after_confined` |
@@ -809,6 +832,13 @@ buffers again:
 relations take. `after_write` preserves call validity, but not old input contents when the write
 overlaps them: read all needed input fields before an overlapping write, or prove the required
 contents separately.
+
+When a method enters without allocating homes, `cil_contract_steps` carries the caller's
+`ValidCall` to `memory.enterActivation`. Its argument facts remain available across calls
+with empty footprints. A registered `@[cil_input_below]` read can also cross nested activations
+back to caller memory when the walk proves its allocation is below the caller's watermark.
+For a field store through `Unsafe.AsRef`, well-formedness and writable access to the containing
+buffer suffice to establish formation of the field address.
 
 For a word store through a named output, `cil_contract_steps` first uses supplied checked
 operation facts. If none establishes the store, it derives a successful write from the current
@@ -1316,6 +1346,7 @@ Its error records the location and memory at the failing operation. After unwind
 retains heap and caller storage and expires local allocations of the exited frames. An explicit object
 throw also retains the raised reference. `invokeWithFaultState_location` proves that projecting the error to its
 location recovers `Safety.invoke` for every program and fuel bound.
+`RaisesLeaving` names a CLR exception together with that unwound memory, and `UnwindContract` adds what a raising callee guarantees of it; see [raise through finally handlers](PROOFS-STEPPING.md#raise-through-finally-handlers).
 
 For the compiled `Throws.Percent(uint)`, the default proof selects the .NET 11 Windows x64
 entry from `Extracted.translation_valid`. The public program contains the decoded caller and
@@ -1528,6 +1559,12 @@ through `Extracted.importSignatures` and defines `addTo` as `Extracted.program.l
 an extraction made without `--import` has no slots, so its `Extracted.imports` and
 `Extracted.importSignatures` are empty. The [interface guide](CONTRACT-INTERFACES.md) describes
 extracting against an imported interface.
+
+A `callvirt` of an interface member with an
+[assumed contract](CONTRACT-INTERFACES.md#assumed-interface-contracts) also calls an import slot,
+after checking its receiver for null. Step it with `WP.call` and the slot's contract from
+`Extracted.ImportsHold`, as for a published import; a null receiver needs no contract, since the
+call throws `NullReferenceException` first.
 
 The identity checks that bind a slot to a certified library implementation are not part of this
 rule; the next section describes relocating a library into the slot.

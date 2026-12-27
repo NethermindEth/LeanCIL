@@ -100,9 +100,11 @@ theorem MethodContract.Holds.of_allocationRenaming {Input Output : Type}
       (confined.readable identity bound offset outside),
     fun identity bound offset outside => by
       have kept := confined.slots identity bound offset outside
-      refine (agree identity bound offset fun reference held => ?_).trans kept
+      refine (agree.slots identity bound offset fun reference held => ?_).trans kept
       rw [kept] at held
-      exact formed.slots _ _ _ held⟩
+      exact formed.slots _ _ _ held,
+    fun identity bound outside => (agree.collections identity bound).trans
+      (confined.collections identity bound outside)⟩
 #print axioms MethodContract.Holds.of_allocationRenaming
 
 /-- `contract` from the initial memory every caller holds: well-formed, with each static binding

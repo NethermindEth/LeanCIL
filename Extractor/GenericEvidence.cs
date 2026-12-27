@@ -61,6 +61,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         (TypeTests.RuntimeScope, "Extraction.runtimeScope"),
         (PlatformAssemblies.SystemRuntimeIntrinsics.ToDisplay(), "Extraction.intrinsicsScope"),
         (PlatformAssemblies.SystemMemory.ToDisplay(), "Extraction.spanMemoryScope"),
+        (PlatformAssemblies.SystemCollections.ToDisplay(), "Extraction.collectionsScope"),
     ];
 
     internal static string ScopeTerm(string assembly) => Scope(assembly);
@@ -525,6 +526,12 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var receiverClass = classOwner ? $"some ({ReceiverClass(method)})" : "none";
         var objectFields = classOwner ? layouts.Metadata.ClassFieldCount(method.DeclaringType) : 0;
         var objectBases = classOwner ? ObjectTypes.BaseList(method.DeclaringType) : "[]";
+        // The original and the closed definition list the same fields, resolved against the admitted module's
+        // layouts: instantiation keeps the original's list.
+        var objectStructs = classOwner && method.IsConstructor && !method.IsStatic
+            ? List(ObjectTypes.StructFields(admitted.DeclaringType, layouts.Metadata).Select(entry =>
+                $"({entry.Index}, {Type(entry.Type)}, {layouts.Metadata.Size(entry.Type)})"))
+            : "[]";
         var (parameters, returnType) = SignatureTypes(method);
         var locals = Locals(method);
         var handlers = Handlers(method);
@@ -534,7 +541,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             ownerParameters := {{List(ownerConstraints)}},
             ownerArgumentCount := {{MethodSpecialization.OwnerArguments(method).Count}},
             receiverClass := {{receiverClass}}, objectFieldCount := {{objectFields}},
-            objectBases := {{objectBases}},
+            objectBases := {{objectBases}}, objectStructFields := {{objectStructs}},
             hasThis := {{Bool(method.HasThis)}},
             explicitThis := {{Bool(method.ExplicitThis)}}, callingConvention := {{(byte)method.CallingConvention}},
             attributes := {{(uint)method.Attributes}}, implementation := {{(uint)method.ImplAttributes}},
@@ -623,7 +630,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
                 lean.AppendLine(line);
                 carried?.AppendLine(line);
             }
-        var hasImports = imports?.Bindings.Count > 0;
+        var hasImports = imports?.SlotCount > 0;
         var bodyImports = hasImports ? $""" method{number}BodyImports""" : "";
         if (hasImports)
             lean.AppendLine($"""
@@ -663,7 +670,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         lean.AppendLine(string.Join(" ",
             $"""theorem method{number}_specialization_validated : Extraction.SpecializationValid rawLayouts""",
             $"""method{number}Original method{number}TypeArgumentsRaw method{number}Closed""",
-            $"""method{number}RawArguments := by constructor <;> cil_kernel_rfl"""));
+            $"""method{number}Reachable method{number}RawArguments := by constructor <;> cil_kernel_rfl"""));
         var assembly = $"assembly{Pinned.Index(method.Module)}";
         var proofs = string.Join(", ", body.Identified, body.TablesValid, "by cil_kernel_rfl",
             "pinned_identities_listed", "rfl", "by cil_kernel_rfl", "by cil_kernel_rfl", "by cil_body_decodes");
@@ -760,12 +767,13 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var instructions = method.Body.Instructions;
         var throws = Throws.Analyze(method, boundConstructors);
+        var interpolations = Interpolations.Analyze(method);
         for (var pc = 0; pc < instructions.Count; pc++)
         {
             var instruction = instructions[pc];
             if (!reachable.Contains(instruction)) continue;
             if (boundConstructors?.Contains(instruction) == true || throws.Operands.Contains(instruction) ||
-                throws.Raises.ContainsKey(instruction))
+                throws.Raises.ContainsKey(instruction) || interpolations.Folded.Contains(instruction))
                 continue;
             if (instruction.OpCode.Code == Code.Tail && instruction.Next?.OpCode.Code is Code.Call or Code.Calli)
                 continue;
@@ -874,7 +882,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
         var identified = assemblies.Reverse().Aggregate("Extraction.AllIdentified.nil",
             (rest, index) => $"(Extraction.AllIdentified.cons assembly{index}_identified {rest})");
 
-        var bodyImports = imports?.Bindings.Count > 0 ? $""", imports := method{number}BodyImports""" : "";
+        var bodyImports = imports?.SlotCount > 0 ? $""", imports := method{number}BodyImports""" : "";
         var staticTokens = statics.Count == 0 ? "" : $", statics := {List(statics)}";
         var platform = $"""platformDefinitions{instantiation}{staticTokens}{bodyImports}""";
         var definition = string.Join(" ",
@@ -1027,8 +1035,16 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             throw new InvalidDataException("System.Object does not resolve for the platform definitions.");
         var definitions = new PlatformDefinitions<AssemblyName>(coreLibrary, ReferencedAssembly);
         foreach (var group in slices.TypeReferences.GroupBy(reference => reference.Module))
-            definitions.Add(group.Key, Pinned.Metadata(group.Key).Reader, group.Select(reference => reference.Handle),
-                Pinned.IsPlatform);
+        {
+            var reader = Pinned.Metadata(group.Key).Reader;
+            definitions.Add(group.Key, reader, group.Select(reference => reference.Handle), Pinned.IsPlatform);
+            // A type whose members are called through assumed contracts is stated as an interface, which is part of
+            // that assumption: its assembly is never read.
+            foreach (var handle in group.Select(reference => reference.Handle))
+                if (group.Key.LookupToken(MetadataTokens.GetToken(handle)) is TypeReference type &&
+                    InterfaceAssumptions.Opaque(type))
+                    definitions.AddAssumedInterface(type);
+        }
         foreach (var type in statedTypes) definitions.Add(type, Pinned.IsPlatform);
         return definitions;
     }

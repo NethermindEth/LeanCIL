@@ -556,7 +556,8 @@ output can lose admission without invalidating a theorem over an already admitte
 | Pattern | Required binding | Limit |
 | --- | --- | --- |
 | Closed `typeof` equality/inequality calls, reference `ceq` and comparison branches | Exact type handles, runtime helper identities, substituted types, result and selected target; all encoded targets validated and no branch into the interior | Forwarding/scoped identity ambiguities, decorated names and arbitrary runtime `System.Type` use remain unsupported. Reference comparison relies on [CoreCLR runtime type equality](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Type.cs) and [GetTypeFromHandle](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/System.Private.CoreLib/src/System/Type.CoreCLR.cs). |
-| `throw new E(...)` | Allowlisted type/constructor, permitted literal/null arguments and final throw; no branch into the interior | No exception object, observable constructor effects or resource-exhaustion model; a protected throw is refused rather than folded. A construction bound to its CoreLib constructor, described below, is not folded. |
+| `throw new E(...)` | An allowlisted constructor takes literal or null arguments. The [two-string argument exception patterns](OPCODES.md#throws) also admit a literal message and a live parameter name load. Scalar flow checks the declared string type and excludes the receiver. `ArgumentException(string)` also takes the immediate result of the compiled interpolation below. The constructor must immediately precede `throw`. No branch may enter after the first instruction of the combined sequence. | The fold preserves the exception type and throw site. It models no exception object, constructor effects or exhaustion from constructing the exception. An interpolated message still allocates its string. A protected throw is refused. A construction bound to its CoreLib constructor runs that constructor. |
+| Compiled interpolated string `$"...{v}..."` | The sequence starts with `ldloca h`, two `ldc.i4` instructions and a call to System.Runtime's `DefaultInterpolatedStringHandler..ctor(int, int)`. The counts must match the UTF-16 literal length and number of holes. Each `ldloca h` that follows begins a literal segment (`ldstr` and `AppendLiteral(string)`), a hole (`AppendFormatted<T>(T)` on a constant, argument or different local) or the final `ToStringAndClear()` call. `T` must be `char` or a signed or unsigned 8-, 16-, 32- or 64-bit integer. Scalar flow checks that each load supplies the stack width of `T`. The decoder requires at least one hole, binds every call token and rejects branches into the interior. | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. Formatting a negative signed value reads the current culture, which [the runtime premises](SOUNDNESS-RUNTIME.md) assume runs no user code. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
 | `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its supported runtime exception class, checked against the platform reference or defining CoreLib scope. | An unknown class is inconclusive. Handler execution and rethrow are unsupported. |
 
 For a recognized exception constructor, the contract identifies the exception type on the throwing
@@ -682,6 +683,16 @@ rechecks reachable proof bundles and composes them with the caller. Those source
 elaborator code with verifier privileges; untrusted bundles need isolated, read-only, network-free
 execution. See [full verification](FULL_VERIFICATION.md).
 
+An assumed interface contract binds a slot with no implementation, pin or certification: the
+slot is flagged `interfaceDispatch`, and only a `callvirt` of an instance member with the slot's
+exact identity, signature and receiver arity may use it, after the call's receiver null check
+(`validateInterfaceCallWith`, `BodyImports.checked_call_has_link`); any other slot admits only a
+`call`. The declaring assembly is never read, so neither its interface kind nor any
+implementation is checked. The audit rebuilds the premise with these slots after the published
+ones and requires each contract to be a `MethodContract`; its closure has no recorded digest.
+Reports list the assumption under `interfaceContracts`, and contract export and forced full
+verification reject an extraction that has one.
+
 Initialization premises are bound by assembly, type and profile, checked against extraction and
 propagated through dependencies into reports. They identify assumptions; they are not evidence
 that a CLR initializer ran. Constructor-derived exported field values and forced-full
@@ -785,8 +796,10 @@ also admitted as the value of a class-typed field or of a reference-array elemen
 admitted in a numeric or managed-reference slot, and its comparison with a managed reference is
 rejected. The raw literal, comparison operation and branch target remain exactly checked.
 
-Each `ldstr` emits the string literal of exactly its own text, typed as an object, and inside a folded `throw` the load emits nothing.
-The only other raw site that emits a literal is an `ldsfld` of System.Runtime's `string.Empty`, which emits `""` and carries no static field evidence.
+An ordinary `ldstr` emits a string literal with exactly its own text, typed as an object.
+Inside a folded throw or interpolation, the load emits `nop`.
+The only other literal comes from an `ldsfld` of System.Runtime's `string.Empty`.
+It emits `""` and carries no static field evidence.
 
 Each argument guard keeps its call. The runtime table binds the open declaration and external
 identity to the closed owner, member and parameter types. The type argument determines integer

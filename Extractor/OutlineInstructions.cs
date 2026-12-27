@@ -64,7 +64,8 @@ internal static class OutlineInstructions
             return;
         var throws = Throws.Analyze(m);
         if (i.OpCode.Code == Code.Constrained) return;
-        if (i.Operand is MethodReference poolMethod && ArrayPools.CallModel(poolMethod, i.OpCode.Code))
+        if (i.Operand is MethodReference poolMethod &&
+            (ArrayPools.CallModel(poolMethod, i.OpCode.Code) || Lists.CallModel(poolMethod, i.OpCode.Code)))
         {
             return;
         }
@@ -78,6 +79,10 @@ internal static class OutlineInstructions
         }
         if (throws.Raises.ContainsKey(i)) return;
         if (i.OpCode.Code != Code.Ldnull && throws.Operands.Contains(i)) return;
+        if (Interpolations.Analyze(m).Folded.Contains(i))
+        {
+            return;
+        }
         if (i.Operand is Instruction &&
             i.OpCode.OperandType is OperandType.InlineBrTarget or OperandType.ShortInlineBrTarget &&
             i.OpCode.Code is not (Code.Leave or Code.Leave_S))

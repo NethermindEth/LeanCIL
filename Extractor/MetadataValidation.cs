@@ -397,6 +397,10 @@ internal static class MetadataValidation
             if (!byRefLike && aggregate && IsByRefLike(fieldType))
                 throw new InvalidDataException("Byref-like field in a heap-storable struct: " + field.FullName);
             int? vectorWidth = VectorFieldWidth(fieldType);
+            // A byref-like struct may store a span, but never a memory.
+            if (Spans.IsMemory(fieldType))
+                throw new InvalidDataException(
+                    $"Unsupported memory field: {fieldType.FullName} {reference.FullName}::{field.Name}");
             var span = byRefLike && Spans.Is(fieldType)
                 ? SpanField(fieldType, module, architecture, reference, field) : null;
             if (fieldType is TypeSpecification && vectorWidth is null && !aggregate && span is null)
@@ -525,7 +529,7 @@ internal static class MetadataValidation
             return;
         }
         if (strings && ObjectTypes.IsString(type)) return;
-        if (ArrayPools.Reference(type))
+        if (ArrayPools.Reference(type) || Lists.Reference(type))
         {
             return;
         }
@@ -538,6 +542,13 @@ internal static class MetadataValidation
             !Spans.Is(type) && !WideIntegers.Is(type))
             throw new InvalidDataException($"Unsupported type: {type.FullName}");
         RuntimeModels.ValidateTypeIdentity(type, module, architecture);
+    }
+
+    /// <summary>A single span field moves as a checked view alongside the ordinary bytes.</summary>
+    internal static void Movable(TypeReference type, ModuleDefinition module, string architecture)
+    {
+        if (IsAggregate(type, module) && AggregateLayout(type, module, architecture).Spans.Count > 1)
+            ByValue(type, module, architecture);
     }
 
     /// <summary>Refuses a struct holding span fields where it would be copied as a value.</summary>
@@ -577,6 +588,22 @@ internal static class MetadataValidation
                 } is { } local)
                 copied.Add(local);
         return copied;
+    }
+
+    // The slot is a placeholder. No instruction outside a folded interpolation may observe the handler.
+    static void HandlerLocal(MethodDefinition method, VariableDefinition local)
+    {
+        var folded = Interpolations.Analyze(method).Folded;
+        foreach (var instruction in method.Body.Instructions)
+        {
+            var usesLocal = instruction.OpCode.Code is Code.Ldloc_0 or Code.Ldloc_1 or
+                Code.Ldloc_2 or Code.Ldloc_3 or Code.Ldloc_S or Code.Ldloc or Code.Stloc_0 or Code.Stloc_1 or
+                Code.Stloc_2 or Code.Stloc_3 or Code.Stloc_S or Code.Stloc or Code.Ldloca_S or Code.Ldloca;
+            if (usesLocal && !folded.Contains(instruction) && FeatureConstants.Local(instruction) == local.Index)
+            {
+                throw Interpolations.LocalRefusal(instruction);
+            }
+        }
     }
 
     internal sealed record Blocked(MethodDefinition Method, Instruction? At, Exception Error, MethodDefinition[] Chain);
@@ -747,7 +774,8 @@ internal static class MetadataValidation
             Reject(() => method.IsConstructor && method.IsStatic,
                 "Unsupported static initialisation: static constructors are never extracted");
             var owner = method.DeclaringType.FullName;
-            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic);
+            bool initialised = !method.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic) ||
+                StaticInitializers.Unobservable(method.DeclaringType);
             Reject(() => !initialised && method.Module != selected,
                 $"Unsupported static initialisation in a referenced assembly: {owner}\n" +
                 "  Initialization assumptions name types of the selected assembly only.");
@@ -773,7 +801,7 @@ internal static class MetadataValidation
                     throw new InvalidDataException("Unsupported generic `ref readonly` return: " + method.FullName);
                 var returnType = MethodReturns.Runtime(method.ReturnType);
                 Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
-                ByValue(returnType, module, profile.Architecture);
+                Movable(returnType, module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
                 Check(method, null, () =>
@@ -781,6 +809,7 @@ internal static class MetadataValidation
                     var type = InReferences.Parameter(parameter.ParameterType);
                     if (SpanReferences.Is(type))
                         SpanReferences.ValidateParameter(method, parameter, module, profile.Architecture);
+                    else if (InterfaceAssumptions.Opaque(type)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
                     ByValue(type, module, profile.Architecture);
@@ -789,10 +818,17 @@ internal static class MetadataValidation
             foreach (VariableDefinition local in method.Body.Variables)
                 Check(method, null, () =>
                 {
-                    if (imports?.ValidateLocal(local.VariableType, profile) == true)
+                    if (Interpolations.IsHandler(local.VariableType))
+                    {
+                        HandlerLocal(method, local);
+                    }
+                    else if (imports?.ValidateLocal(local.VariableType, profile) == true)
+                    {
                         ImportedLocal(local, copiedLocals ??= CopiedLocals(method));
+                    }
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
-                    if (HoldsSpans(local.VariableType, module, profile.Architecture))
+                    if (IsAggregate(local.VariableType, module) &&
+                        AggregateLayout(local.VariableType, module, profile.Architecture).Spans.Count > 1)
                         AddressedLocal(local, copiedLocals ??= CopiedLocals(method));
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.
@@ -819,9 +855,20 @@ internal static class MetadataValidation
             }
             void CallSite(Instruction instruction, MethodReference reference)
             {
-                if (ArrayPools.CallModel(reference, instruction.OpCode.Code))
+                if (ArrayPools.CallModel(reference, instruction.OpCode.Code) ||
+                    Lists.CallModel(reference, instruction.OpCode.Code))
                 {
                     return;
+                }
+                if (imports is not null && instruction.OpCode.Code == Code.Callvirt)
+                {
+                    bool assumed;
+                    try { assumed = imports.AdmitInterface(reference, instruction, module); }
+                    catch (InvalidDataException error) when (Rejections.Of(error) is null)
+                    {
+                        throw Call("Rejected interface call", reference, method, instruction, error.Message, error);
+                    }
+                    if (assumed) return;
                 }
 
                 if (ObjectTypes.ReceiverCall(instruction))
@@ -998,7 +1045,8 @@ internal static class MetadataValidation
                     continue;
                 }
                 if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt or Code.Newobj or Code.Ldftn or Code.Ldvirtftn) || instruction.Operand is not MethodReference reference ||
-                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction))
+                    constructorSites.Contains(instruction) || throws!.Operands.Contains(instruction) ||
+                    Interpolations.Analyze(method).Folded.Contains(instruction))
                     continue;
                 if (typeTests!.Operands.Contains(instruction) || typeTests.Results.ContainsKey(instruction))
                 {
@@ -1011,7 +1059,8 @@ internal static class MetadataValidation
                         // Fold recognition scans the whole body, but only reachable unsupported throws are rejected.
                         if (instruction.OpCode.Code == Code.Newobj && instruction.Next?.OpCode.Code == Code.Throw)
                             throw Call("Unsupported exception constructor", reference, method, instruction,
-                                "Folded throws require an allowlisted System.Runtime constructor with literal strings or null arguments.");
+                                "Use literal or null arguments, a checked interpolation for ArgumentException, " +
+                                "or a literal message and a string parameter name in the constructor's order.");
                         if (instruction.OpCode.Code != Code.Newobj && reference.Name == ".ctor" &&
                             Spans.Is(reference.DeclaringType) &&
                             !Spans.ConstructorCalls(method).Contains(instruction))
@@ -1020,6 +1069,7 @@ internal static class MetadataValidation
                                   followed by at most three simple argument pushes and no branch target.
                                 """);
                         if (ArrayPools.CallModel(reference, instruction.OpCode.Code) ||
+                            Lists.CallModel(reference, instruction.OpCode.Code) ||
                             instruction.OpCode.Code == Code.Call &&
                             RuntimeModels.CallModel(reference, profile) ||
                             instruction.OpCode.Code == Code.Newobj &&
@@ -1064,7 +1114,7 @@ internal static class MetadataValidation
             .ToDictionary(pair => pair.method, pair => pair.index);
         var constrainedTargets = new ConstrainedCalls.TargetIndex(methods);
         var layoutContext = new LayoutContext(module, profile.Architecture);
-        var boundConstructors = ManagedConstructorPackage.Bound(methods, profile, imports?.Bindings.Count ?? 0);
+        var boundConstructors = ManagedConstructorPackage.Bound(methods, profile, imports?.SlotCount ?? 0);
         foreach (var method in methods)
         {
             var constructorSites = boundConstructors(method);
@@ -1083,6 +1133,7 @@ internal static class MetadataValidation
             foreach (var instruction in reachable!)
                 if (!skipped.Contains(instruction))
                     Check(method, instruction, () => admission.Check(instruction), named: true);
+            Check(method, null, () => MemoryFlow.Validate(method), named: true);
         }
         return methods;
     }

@@ -20,20 +20,21 @@ theorem toNat_ofNat32_lt {n k : Nat} (hk : k ≤ 2 ^ 32) (hn : n < k) :
 
 /-- Any immediate literal under 256 decodes cleanly through `CIL.immediate`. -/
 theorem immediate_ofNat {n : Nat} (hn : n < 256) :
-    CIL.immediate (.i32 (BitVec.ofNat 32 n)) = some (OfNat.ofNat n : BitVec 8) := by
+    CIL.immediate (.i32 (BitVec.ofNat 32 n)) = some (BitVec.ofNat 8 n) := by
   have hlt : (BitVec.ofNat 32 n).toNat < 256 := by
     rw [toNat_ofNat32_lt (by decide : 256 ≤ 2 ^ 32) hn]; exact hn
-  have htrunc : (BitVec.ofNat 32 n).setWidth 8 = (OfNat.ofNat n : BitVec 8) := by
+  have htrunc : (BitVec.ofNat 32 n).setWidth 8 = BitVec.ofNat 8 n := by
     apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat, BitVec.ofNat_eq_ofNat]
+    simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]
     rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hn (by decide : 256 ≤ 2 ^ 32))]
   unfold CIL.immediate
   simp only [hlt, ite_true, htrunc]
 
 /-- The numeric value of an 8-bit immediate literal under 256 equals `n`. -/
 theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
-    (OfNat.ofNat n : BitVec 8).toNat = n := by
-  simpa only [BitVec.ofNat_eq_ofNat, BitVec.toNat_ofNat] using Nat.mod_eq_of_lt hn
+    (BitVec.ofNat 8 n).toNat = n := by
+  rw [BitVec.toNat_ofNat]
+  exact Nat.mod_eq_of_lt hn
 
 #print axioms toNat_ofNat32_lt
 #print axioms immediate_ofNat
@@ -95,7 +96,7 @@ theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
 @[simp] theorem intrinsic_not128 (a : V128) :
     evalIntrinsic (.vector (.bnot 128)) [.v128 a] = some (.v128 (~~~a)) := rfl
 @[simp] theorem intrinsic_zero128 :
-    evalIntrinsic (.vector (.zero 128)) [] = some (.v128 0) := rfl
+    evalIntrinsic (.vector (.zero 128)) [] = some (.v128 0#128) := rfl
 @[simp] theorem intrinsic_ones128 :
     evalIntrinsic (.vector (.ones 128)) [] = some (.v128 (~~~0)) := rfl
 #print axioms intrinsic_ones128
@@ -150,11 +151,11 @@ theorem toNat_ofNat8_lt {n : Nat} (hn : n < 256) :
 #print axioms intrinsic_sse_align
 #print axioms intrinsic_extract128
 
-@[simp] theorem lane128_zero (i : Nat) : lane64 (BitVec.ofNat 128 0) i = 0 := by
+@[simp] theorem lane128_zero (i : Nat) : lane64 0#128 i = 0 := by
   simp [lane64]
 
 @[simp] theorem adv_incoming_zero (a b : W64) :
-    advExtract64 (BitVec.ofNat 128 0) (pack128 a b) 1 = pack128 0 a := by
+    advExtract64 0#128 (pack128 a b) 1 = pack128 0 a := by
   change advExtract64 (pack128 0 0) (pack128 a b) 1 = pack128 0 a
   exact adv_incoming 0 0 a b
 

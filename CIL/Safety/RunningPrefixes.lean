@@ -44,7 +44,7 @@ theorem constructor_resume_live_state (program : CIL.Program) (fuel method : Nat
     (state : LiveState program args parent rest m)
     (setup : enterFrame body childArgs m = .ok (child, entered))
     (finish : run program fuel method 0 childArgs child [] entered = .ok (final, []))
-    (load : loadLocal final (.bytes kind temporary) = .ok value) :
+    (load : loadLocal final (constructorSlot kind temporary) = .ok value) :
     LiveState program args parent (value :: rest) final := by
   have preserved := child_preserves_parent_state _ _ _ _ _ _ _ _ _ _ _ _ _ state setup finish
   exact { preserved with
@@ -126,7 +126,7 @@ inductive RunningVisits (program : CIL.Program) : Nat → Nat → Nat → List V
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (finish : run program fuel callee 0 arguments childFrame [] childMemory =
         .ok (returned, []))
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : RunningVisits program fuel method (pc + 1) args nextFrame (value :: rest)
         returned observedArgs observedFrame observedStack observed) :
       RunningVisits program (fuel + 1) method pc args frame stack m

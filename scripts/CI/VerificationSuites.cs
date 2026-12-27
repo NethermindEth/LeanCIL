@@ -70,6 +70,8 @@ internal static class VerificationSuites
             "implementation-bound contract imports and conditional caller verification"),
         new("monitor", "Tests/Monitor.cs",
             "unchanged rundown CIL and explicit external Monitor contracts"),
+        new("interfaces", "Tests/InterfaceContracts.cs",
+            "interface calls through assumed contracts and conditional caller verification"),
         new("closures", "Tests/ProgramClosures.cs",
             "summaries proved over a method's closure, applied in programs that hold the closure at other " +
             "indices or its identical methods at one index, and refuted relocations onto other bytes or " +

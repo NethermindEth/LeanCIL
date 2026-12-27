@@ -49,6 +49,9 @@ theorem stepTransport : StepTransport := by
     case newarr.refl element =>
       exact memories.stepNewarr frames sourceFormed targetFormed staticBounds
         sourceBody targetBody metadata element pc arguments stack bounds observable
+    case newString.refl =>
+      exact memories.stepNewString frames sourceFormed targetFormed staticBounds
+        sourceBody targetBody pc arguments stack bounds observable
     case newobj.refl constructor =>
       exact memories.stepNewobj frames sourceFormed targetFormed staticBounds sourceBody
         targetBody constructor pc metadata arguments stack bounds observable
@@ -176,7 +179,7 @@ theorem stepTransport : StepTransport := by
     | exact memories.stepLocalloc frames sourceFormed targetFormed staticBounds
         sourceBody targetBody metadata.declared pc arguments stack observable
     | exact ⟨mapping, .refl mapping,
-        frames.stepLdloc memories sourceBody targetBody _ pc arguments stack⟩
+        frames.stepLdloc memories sourceFormed sourceBody targetBody _ pc arguments stack⟩
     | exact ⟨mapping, .refl mapping,
         frames.stepLdloca memories sourceBody targetBody _ pc arguments stack⟩
     | (cases stack with

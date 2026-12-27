@@ -121,6 +121,7 @@ local instance : ToExpr String where
     if text == runtimeScope then mkConst ``runtimeScope
     else if text == intrinsicsScope then mkConst ``intrinsicsScope
     else if text == spanMemoryScope then mkConst ``spanMemoryScope
+    else if text == collectionsScope then mkConst ``collectionsScope
     else mkStrLit text
   toTypeExpr := mkConst ``String
 

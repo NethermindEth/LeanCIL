@@ -207,12 +207,14 @@ def storeLocal (m : Memory) (slot : LocalSlot) (value : Value) :
     let memory ← checkedAt (.address reference) (localWidth kind)
       (write m reference (numberBytes number (localWidth kind)) 1)
     return (slot, memory)
-  | .structWithSpans .., _ => .error (.unsupported "Struct with span fields copied by value")
+  | .structWithSpans size spans home, .holder bytes view => match spans with
+    | [field] => return (slot, ← storeHolder m home size field bytes view)
+    | _ => .error .invalidState
   | _, _ => .error .invalidState
 
 /-- Loads a local slot. A fully initialized byte home decodes as its kind; an aggregate or
-    vector home with uninitialized bytes loads as a snapshot instead. A struct holding span
-    fields has no value to load. -/
+    vector home with uninitialized bytes loads as a snapshot instead. A holder carries its view
+    separately from the ordinary bytes. -/
 def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
   match slot with
   | .methodPointer _ none | .methodTable _ none | .object none => .error .invalidState
@@ -255,7 +257,8 @@ def loadLocal (m : Memory) (slot : LocalSlot) : ExecutionResult Value := do
     | .vector512 => return .scalar (.v512 (BitVec.ofNat 512 number))
     | .reference | .span .. | .array _ | .methodPointer _ | .methodTable _ | .object
     | .structWithSpans .. => .error .invalidState
-  | .structWithSpans .. => .error (.unsupported "Struct with span fields copied by value")
+  | .structWithSpans size [field] reference => loadHolder m reference size field
+  | .structWithSpans .. => .error .invalidState
 
 /-- What taking the address of local `index`, held in `slot`, pushes: the address of its byte
     or struct home, or for a span local its home, which reads nothing until a call passes it.

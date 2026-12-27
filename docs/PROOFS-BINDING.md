@@ -103,6 +103,8 @@ whose facts a proof selects by field:
   (allocated at or above `memory.nextIdentity` and below `entered.nextIdentity`, holding its
   initializer's bytes, writable); an `.unmodeled` home has `storageN` instead, described under
   [frame facts](PROOFS-BUFFERS.md#carry-frame-facts-through-a-loop);
+- `structN`, one per local of a byref-like struct with span fields, zeroed or `.unmodeled`: [`StructEntryHome`](../CIL/Safety/StructHomes.lean) `memory entered memory.nextIdentity size spans zero home` (allocated at or above `memory.nextIdentity` and below `entered.nextIdentity`, at offset zero of the activation's frame storage that reserves each span field, each field's model cells recording its element width and access, every byte readable and writable, and every other byte zero when `zero` holds); its `add`, `typed_field`, `assignable` and `access` give a field's address, the type `ldflda` checks, a view `stfld` accepts, and access to the bytes outside every span field;
+- `apartN`, one per struct home when the frame has byte homes: each byte home's allocation differs from the struct home's, as a conjunction in slot order;
 - `entryMemory`: [`EntryMemory`](../CIL/Safety/NumericLocals.lean) `memory entered` (caller memory
   kept below its watermark, identities grown, well formed);
 - `frame`: for every footprint the entered memory starts a
@@ -132,6 +134,7 @@ generates no `entry.result`,
 after the homes through [`SpanView.validate_below`](../CIL/Safety/FrameMemoryBelow.lean), so an
 assigned span parameter stores without restating its validity. A local that allocates a home
 needs a fitting initializer or `.unmodeled`, and a numeric parameter home is rejected.
+A struct local with span fields needs its default value or `.unmodeled`, and its slot is skipped by `WritableHomes` and `LocalSnapshots`.
 A parameter home that allocates nothing (a span, byref, array, method pointer, method table or
 object home) and precedes a byte-backed parameter home is reduced first by
 `makeParameterHomes_cons_unallocated`, so the later home's `madeN` equation still applies. Its
@@ -605,7 +608,8 @@ Starting from the same well-formed memory with bounded static bindings and bound
 literals, `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same
 fuel and exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
 the caller's allocations, bytes and authority agree exactly. They satisfy `SlotsAgreeBelow` too:
-a caller field holds the same reference in both wherever the source holds null or a caller
+collection states agree on caller identities, and a caller field holds the same reference
+in both wherever the source holds null or a caller
 reference, while a field holding a fresh object may name another identity in the target.
 `invoke_confined` carries a `MemoryBelow` preservation claim, field references included, from the
 initial memory to the target's final memory. `ProgramRenaming.raises` transfers a named exception

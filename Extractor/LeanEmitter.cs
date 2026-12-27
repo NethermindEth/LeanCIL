@@ -62,7 +62,10 @@ internal static class LeanEmitter
             return type is ArrayType ? new LocalKind.MethodTable(new(pointer))
                 : new LocalKind.MethodPointer(new(pointer));
         if (type is ByReferenceType or PointerType) return new LocalKind.Reference();
-        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type)) return new LocalKind.Object();
+        if (ObjectTypes.Reference(type) || ReferenceArrays.Is(type) || Interpolations.IsHandler(type))
+        {
+            return new LocalKind.Object();
+        }
         if (Arrays.Of(type, architecture) is { } element) return new LocalKind.Array(element);
         if (Spans.Width(type, architecture) is { } width) return new LocalKind.Span(width, Spans.Writable(type));
         if (MetadataValidation.IsAggregate(type, module) || layouts?.IsImported(type) == true)
@@ -89,7 +92,8 @@ internal static class LeanEmitter
     // An opaque value names no initializer; its zero bytes fix only the load width.
     static StaticSite OpaqueSite(int pc, FieldRef reference, StaticValues.Value value) =>
         new(pc, StaticIdentity.Of(value.Field), reference, value.Bytes,
-            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field)));
+            new OpaqueStaticValue(StaticValues.ScalarSign(value.Field),
+                StaticValues.ArrayElementOf(value.Field)?.Expression));
 
     static StaticSite SiteOf(Instruction i, int pc, FieldRef reference, MethodDefinition method,
         IReadOnlyDictionary<MethodDefinition, int> methodIndices, FeatureProfile profile)
@@ -134,9 +138,14 @@ internal static class LeanEmitter
             .Concat(m.Body.Instructions.Where(i => i.Operand is GenericInstanceMethod).SelectMany(i => ((GenericInstanceMethod)i.Operand).GenericArguments))
             .Concat(m.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>()
                 .Select(field => field.DeclaringType))
-            // A class field holding an array of structs needs the struct's layout for its element width.
+            // A class field holding a struct or an array of structs needs the struct's layout for its size.
             .Concat(m.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>()
-                .Where(field => field.FieldType is ArrayType).Select(field => field.FieldType)))
+                .Where(field => field.FieldType is ArrayType || ObjectTypes.Candidate(field.DeclaringType) &&
+                    ObjectTypes.StructField(field.FieldType, metadata))
+                .Select(field => field.FieldType))
+            // A constructor lists every field of its class that has storage of its own, each sized by its layout.
+            .Concat(m.IsConstructor && !m.IsStatic && ObjectTypes.Is(m.DeclaringType)
+                ? ObjectTypes.StructFields(m.DeclaringType, metadata).Select(entry => entry.Type) : []))
             .Select(t => t is ByReferenceType r ? r.ElementType : t)
             .Select(t => t is ArrayType array ? array.ElementType : t)
             .Select(t => Spans.Is(t) ? ((GenericInstanceType)t).GenericArguments[0] : t)
@@ -204,7 +213,7 @@ internal static class LeanEmitter
         var rawDecoder = $"Method.ofRaw? {decoderArgs} {method}Original {method}TypeArgumentsRaw{declarations}";
         const string equality = "Extraction.SpecializationValid.ofRaw?_eq_ofClosed?";
         var environment = $"(environment := {FrameMetadata.EnvironmentLean})";
-        var evidence = $"{method}_specialization_validated profile method{n}Links {method}Reachable{declarations}";
+        var evidence = $"{method}_specialization_validated profile method{n}Links{declarations}";
         var closedProof = $"(congrArg Except.toOption {method}_decoder_eq)";
         var proof = $"Eq.trans ({equality} {environment} {evidence}) {closedProof}";
         var calls = hasExternalCalls ? "externalCalls" : "[]";
@@ -275,9 +284,11 @@ internal static class LeanEmitter
         // The shape facts are written here once every method has been translated, so admission reports its own
         // refusals first, and every method's components see them.
         IReadOnlyList<ImportResolution.Binding> importBindings = importResolution?.Bindings ?? [];
-        var constructor = ManagedConstructorPackage.Site(methods, profile, importBindings.Count);
+        IReadOnlyList<InterfaceAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
+        var slotCount = importBindings.Count + interfaceBindings.Count;
+        var constructor = ManagedConstructorPackage.Site(methods, profile, slotCount);
         var managed = constructor is not null;
-        var package = ManagedConstructorPackage.Bind(methods, profile, importBindings.Count);
+        var package = ManagedConstructorPackage.Bind(methods, profile, slotCount);
         IReadOnlySet<Instruction>? BoundSites(MethodDefinition method) =>
             constructor is not null ? new HashSet<Instruction> { constructor } : package?.Of(method);
         GenericEvidence genericEvidence = new(pinned, layoutEvidence, importResolution,
@@ -292,10 +303,13 @@ internal static class LeanEmitter
         }
         var importNames = importBindings.Select(binding =>
             genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
+        var interfaceNames = interfaceBindings.Select(binding =>
+            genericEvidence.ExternalIdentities.Reference(binding.Identity, reachable: true)).ToArray();
         genericEvidence.ExternalIdentities.Emit(lean, inputs);
-        var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot));
+        var slots = string.Join(", ", importBindings.Zip(importNames, ImportResolution.LeanSlot)
+            .Concat(interfaceBindings.Zip(interfaceNames, ImportResolution.LeanInterfaceSlot)));
         lean.AppendLine($"""def imports : List ImportSlot := [{slots}]""");
-        if (importBindings.Count != 0)
+        if (slotCount != 0)
             lean.AppendLine("""
                 /-- The package's checked call slots and published layout identities. -/
                 def importIndex : Extraction.ImportSlotIndex := .ofList imports
@@ -318,7 +332,7 @@ internal static class LeanEmitter
             var reachable = featureCertificate.Keys.ToHashSet();
             var scalarCertificate = NativeOperands.Certify(m, reachable, profile, boundSites);
             var parameterIndices = ParameterStorage.Analyze(m, reachable);
-            var dispatch = NativeDispatch.For(m);
+            var dispatch = scalarCertificate.Dispatch;
             LocalKind KindOf(TypeReference type, int? local = null) => dispatch.Kind(type, local) ??
                 Kind(type, m.Module, profile.Architecture, layoutContext);
             ParameterHome[] homes = [.. parameterIndices.Select(index =>
@@ -368,7 +382,7 @@ internal static class LeanEmitter
             inputs?.Append(lean, inputStart, lean.Length - inputStart);
             layoutEvidence.EmitMethod(lean, m, n, reachable, parameterIndices);
             inputStart = lean.Length;
-            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence);
+            ParameterEvidence.Emit(lean, m, n, reachable, layoutEvidence, dispatch);
             var staticInput = "";
             if (sites.Length != 0)
             {
@@ -521,7 +535,7 @@ internal static class LeanEmitter
             " signatures : List String := methodEvidence.map Extraction.MethodEvidence.signature");
         lean.AppendLine("theorem signatures_length : signatures.length = program.length := " +
             (package is null ? "rfl" : "by cil_kernel_rfl"));
-        var signatures = string.Join(", ", importNames);
+        var signatures = string.Join(", ", importNames.Concat(interfaceNames));
         lean.AppendLine($"def importSignatures : List String := [{signatures}]");
         lean.AppendLine("theorem importSignatures_length : importSignatures.length = imports.length := rfl");
         lean.AppendLine("theorem statics_validated : Extraction.StaticValuesValid program := " + Decide);

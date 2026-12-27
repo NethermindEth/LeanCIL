@@ -1,6 +1,7 @@
 import Tests.WordFields
 import CIL.Safety.CallingFields
 import CIL.Safety.LocalSnapshotSteps
+import CIL.Safety.EntryBinding
 
 /-!
 # Snapshot-aware checked execution tests
@@ -12,6 +13,22 @@ caller memory. Missing authority remains a proof obligation.
 namespace Tests.LocalSnapshotSteps
 
 open CIL.Safety
+
+-- Distinct memory variables are separate, but a local abbreviation still names the same memory.
+open Lean Meta in
+run_meta do
+  let memory := mkConst ``CIL.Safety.Memory
+  withLocalDeclD `caller memory fun caller => withLocalDeclD `called memory fun called => do
+    if (← cilStartsAt called caller) || !(← cilStartsAt caller caller) then
+      throwError "the walk selected the wrong call memory"
+    withLetDecl `alias memory caller fun alias => do
+      unless (← cilStartsAt caller alias) && (← exprMemEq caller alias) do
+        throwError "the walk rejected a let-bound memory alias"
+    let enter := mkConst ``CIL.Safety.Memory.enterActivation
+    let entered := mkApp enter caller
+    let nested := mkApp enter entered
+    unless peelActivations nested == (caller, 2) && !(← cilStartsAt entered nested) do
+      throwError "the walk confused two activation depths"
 
 /-- Store both inputs, read the vector, and return the stored int32. -/
 @[cil_code] def storeBoth : CIL.Method := {
@@ -1064,6 +1081,130 @@ theorem private_home_helper_call_in_snapshot_mode (memory : Memory) (home0 home1
 
 #print axioms private_home_helper_call_in_snapshot_mode
 
+/-- A vector staged in a private local survives a helper writing the adjacent word. -/
+@[cil_code] def stagedVector : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1,
+    .ldloca 1, .ldarg 2, .call writeHomeHelperRef {},
+    .ldloc 0, .stloc 0, .ldloc 1, .pop, .ldloc 0, .ret]
+  locals := [.v128 0, .i64 0], localKinds := [.vector128, .word64], returnsValue := true
+  links := [(6, .direct 1)] }
+
+bind_entry stagedEntry (caller : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (formed : caller.WellFormed) := stagedVector
+  with [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)]
+  from caller allocating formed
+
+/-- The snapshot walk includes allocating frame entry and a store after the call. -/
+theorem staged_vector_invoke (caller : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (formed : caller.WellFormed)
+    (helper : writeHomeContract.Holds [stagedVector, writeHomeHelper] 1) :
+    WP (Execution (fun fuel => invoke [stagedVector, writeHomeHelper] fuel 0
+      [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)] caller))
+      (fun result => result.2 = [.scalar (.v128 vector)]) := by
+  obtain ⟨_, _, _, enter⟩ := stagedEntry.checked caller vector first updated formed
+  have frame := enter.frame []
+  cil_contract_steps (snapshots := frame.snapshots) [enter.setup, helper]
+  rfl
+#print axioms staged_vector_invoke
+
+/-- The same instructions starting at an already allocated frame, for proof cost comparison. -/
+theorem staged_vector_run (entered : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (vectorHome wordHome : Reference) (boundary : Nat)
+    (homes : CompleteWritableHomes entered boundary stagedVector.localKinds
+      [.bytes .vector128 vectorHome, .bytes .word64 wordHome])
+    (formed : entered.WellFormed)
+    (helper : writeHomeContract.Holds [stagedVector, writeHomeHelper] 1) :
+    WP (Execution (fun fuel => run [stagedVector, writeHomeHelper] fuel 0 0
+      [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)]
+      ⟨0, [.bytes .vector128 vectorHome, .bytes .word64 wordHome], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v128 vector)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
+  rfl
+#print axioms staged_vector_run
+
+/-- Alternating stores and helper calls to the byte home after a reference slot. -/
+@[cil_code] def repeatedHomeCalls : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldloc 1, .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.reference, .word64], returnsValue := true
+  links := [(4, .direct 1), (9, .direct 1), (14, .direct 1), (19, .direct 1),
+    (24, .direct 1), (29, .direct 1)] }
+
+/-- Each call retains caller memory below the entry watermark, even without a growth chain
+    from the caller to the entered memory. The last helper's write determines the result. -/
+theorem repeated_home_calls_keep_caller (caller entered : Memory) (home : Reference)
+    (homes : WritableHomes entered caller.nextIdentity repeatedHomeCalls.localKinds
+      [.root none, .bytes .word64 home])
+    (formed : entered.WellFormed) (kept : MemoryBelow caller.nextIdentity caller entered)
+    (helper : writeHomeContract.Holds [repeatedHomeCalls, writeHomeHelper] 1)
+    (first updated : BitVec 64) :
+    WP (Execution (fun fuel => run [repeatedHomeCalls, writeHomeHelper] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 updated)]
+      ⟨0, [.root none, .bytes .word64 home], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 updated)] ∧
+        MemoryBelow caller.nextIdentity caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
+  exact ⟨rfl, kept⟩
+
+#print axioms repeated_home_calls_keep_caller
+
+/-- Twice the store and helper pairs of `repeatedHomeCalls`, with the same final load. -/
+@[cil_code] def twelveHomeCalls : CIL.Method := {
+  code := [
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldarg 0, .stloc 1, .ldloca 1, .ldarg 1, .call writeHomeHelperRef {},
+    .ldloc 1, .ret]
+  locals := [.i64 0, .i64 0], localKinds := [.reference, .word64], returnsValue := true
+  links := [(4, .direct 1), (9, .direct 1), (14, .direct 1), (19, .direct 1),
+    (24, .direct 1), (29, .direct 1), (34, .direct 1), (39, .direct 1),
+    (44, .direct 1), (49, .direct 1), (54, .direct 1), (59, .direct 1)] }
+
+open Lean Elab Tactic Meta in
+/-- Only the last call's private snapshots survive. The first store's named evidence,
+    the caller chain and the value written by the final helper remain available. -/
+theorem twelve_home_calls_keep_caller (caller entered : Memory) (home : Reference)
+    (homes : WritableHomes entered caller.nextIdentity twelveHomeCalls.localKinds
+      [.root none, .bytes .word64 home])
+    (formed : entered.WellFormed) (kept : MemoryBelow caller.nextIdentity caller entered)
+    (helper : writeHomeContract.Holds [twelveHomeCalls, writeHomeHelper] 1)
+    (first updated : BitVec 64) :
+    WP (Execution (fun fuel => run [twelveHomeCalls, writeHomeHelper] fuel 0 0
+      [.scalar (.i64 first), .scalar (.i64 updated)]
+      ⟨0, [.root none, .bytes .word64 home], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.i64 updated)] ∧
+        MemoryBelow caller.nextIdentity caller result.1) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
+  run_tac withMainContext do
+    let context ← getLCtx
+    let mut carried : Nat := 0
+    for decl in context do
+      if decl.userName.hasMacroScopes && decl.userName.eraseMacroScopes == `localSnapshots &&
+          decl.type.isAppOfArity ``LocalSnapshots 3 then
+        carried := carried + 1
+    unless carried == 1 do throwError "expected one private snapshot, found {carried}"
+    for name in [`localSnapshots, `localBelow, `localSnapshots_11, `localBelow_11] do
+      unless (context.findFromUserName? name).isSome do
+        throwError "missing store evidence {name}"
+  exact ⟨rfl, kept⟩
+
+#print axioms twelve_home_calls_keep_caller
+
 /-- A method that stores a local, calls a helper writing an external output reference, and
     reloads the local. -/
 @[cil_code] def callApartOutputCaller : CIL.Method := {
@@ -1399,6 +1540,31 @@ theorem asRef_over_ldflda_of_output_in_snapshot_mode (memory : Memory) (output :
   exact ⟨rfl, readback⟩
 
 #print axioms asRef_over_ldflda_of_output_in_snapshot_mode
+
+/-- A frameless store of both words through their field addresses. -/
+@[cil_code] private def storePairThroughAsRef : CIL.Method := {
+  environment := Tests.WordFields.pairEnvironment
+  code := [
+    .ldarg 0, .ldflda Tests.WordFields.high, .call unsafeAsRefUInt64 {},
+    .ldarg 2, .stind .i8,
+    .ldarg 0, .ldflda Tests.WordFields.low, .call unsafeAsRefUInt64 {},
+    .ldarg 1, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+/-- Writable access suffices for both field addresses, including the one at frame entry. -/
+theorem frameless_field_stores_through_asRef (caller : Memory) (output : Reference)
+    (low high : CIL.W64) (formed : caller.WellFormed)
+    (writable : access caller output 16 1 true = .ok ()) :
+    WP (Execution (fun fuel => invoke [storePairThroughAsRef] fuel 0
+      [.reference (.address output), .scalar (.i64 low), .scalar (.i64 high)] caller))
+      (fun result => Confined [(output, 16)] caller result.1 ∧ result.2 = [] ∧
+        read result.1 output 16 1 =
+          .ok (numberBytes low.toNat 8 ++ numberBytes high.toNat 8)) := by
+  have _ := formed
+  have _ := writable
+  cil_contract_steps []
+  cil_contract_returns
+#print axioms frameless_field_stores_through_asRef
 
 /-- Helper reference for a pure `uint64 -> uint64` helper. -/
 private def pureIncrementRef : CIL.Extraction.MethodRef :=

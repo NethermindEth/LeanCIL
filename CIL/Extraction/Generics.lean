@@ -119,6 +119,9 @@ structure RawMethod where
   objectFieldCount : Nat := 0
   /-- The admitted base classes of a class declaring type, nearest first. -/
   objectBases : List TypeExpr := []
+  /-- For a class constructor, the model index, type and layout size of each instance field
+      holding a struct with storage of its own, in index order. -/
+  objectStructFields : List (Nat × TypeExpr × Nat) := []
   /-- Each reachable static access has a descriptor at its instruction index. -/
   staticFields : List (Nat × StaticFieldSite) := []
   /-- The exception clauses of the body in instruction indices, nested clauses first. -/
@@ -391,7 +394,7 @@ theorem branchTargets_contains (raw : List RawInstruction) (pc : Nat) :
 
 #print axioms branchTargets_contains
 
-/-- The unique raw managed indirect signature and native locals directly consumed as targets. -/
+/-- The unique live managed indirect signature and native locals directly consumed as targets. -/
 structure NativeDispatchContext where
   signature : Option ManagedSignature := none
   pointerLocals : List Nat := []
@@ -402,12 +405,18 @@ def nativeDispatchInteger : TypeExpr → Bool
   | .primitive .intPtr | .primitive .uintPtr => true
   | _ => false
 
-/-- Derive callable homes from raw call sites, never from emitted kinds or numerical values. -/
-def nativeDispatchContext (raw : RawMethod) : NativeDispatchContext := Id.run do
+/-- Resolve native table and pointer storage from live raw `calli` sites. A dead load cannot
+    supply a target even when a branch enters the following call. -/
+def nativeDispatchContext (raw : RawMethod) (reachable : List Bool) :
+    NativeDispatchContext := Id.run do
+  if !raw.code.any (fun instruction => instruction.opcode == 41) then return {}
   let mut signature : Option ManagedSignature := none
   let mut locals := []
   let mut previous : Option RawInstruction := none
-  for instruction in raw.code do
+  for (instruction, live) in raw.code.zip reachable do
+    if !live then
+      previous := none
+      continue
     if instruction.opcode == 41 then
       let .indirectCall result parameters false false 0 := instruction.operand | return {}
       let current : ManagedSignature := ⟨callableType result, parameters.map callableType⟩
@@ -434,32 +443,36 @@ def nativeDispatchStorage (context : NativeDispatchContext) (type : TypeExpr)
     return .methodPointer signature
   none
 
-/-- Closed argument and local storage, including typed span views, and argument accesses, where
-    `pointer` holds the locals a `calli` consumes. -/
+/-- Closed argument and local storage with the argument accesses and `calli` pointer locals.
+    The unused handler slot is safe because `objectSites` rejects any live access to it. -/
 def closedArgumentsWith (layouts : List RawLayout) (closed : RawMethod)
     (context : NativeDispatchContext) (pointer : Nat → Bool) : Option RawArguments := do
   let parameters ← closed.parameters.mapM fun type =>
     nativeDispatchStorage context type <|> typeStorage layouts type
   let locals ← closed.locals.zipIdx.mapM fun (type, index) =>
+    if type == interpolationHandler then some .object else
     nativeDispatchStorage context type (some index) pointer <|> typeStorage layouts type
   let code ← closed.code.mapM argumentOperation
   let receiver := if closed.objectReceiver then StorageType.object else .reference
   return ⟨(if closed.hasThis then [receiver] else []) ++ parameters, locals, code⟩
 
 /-- Closed argument and local storage, including typed span views, and argument accesses, with
-    the locals a `calli` consumes read from a `Std.TreeSet` built once per body. -/
-def closedArguments (layouts : List RawLayout) (closed : RawMethod) : Option RawArguments :=
-  let context := nativeDispatchContext closed
+    the locals a live `calli` consumes read from a `Std.TreeSet` built once per body. -/
+def closedArguments (layouts : List RawLayout) (closed : RawMethod) (reachable : List Bool) :
+    Option RawArguments :=
+  let context := nativeDispatchContext closed reachable
   closedArgumentsWith layouts closed context
     (Std.TreeSet.ofList context.pointerLocals compare).contains
 
 /-- Reading pointer locals from a set built once gives exactly the storage that scanning the
     pointer local list at each local gives. -/
-theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod) :
-    closedArguments layouts closed = closedArgumentsWith layouts closed
-      (nativeDispatchContext closed) (nativeDispatchContext closed).pointerLocals.contains := by
-  have pointer : (Std.TreeSet.ofList (nativeDispatchContext closed).pointerLocals
-      compare).contains = (nativeDispatchContext closed).pointerLocals.contains := by
+theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod)
+    (reachable : List Bool) :
+    closedArguments layouts closed reachable = closedArgumentsWith layouts closed
+      (nativeDispatchContext closed reachable)
+      (nativeDispatchContext closed reachable).pointerLocals.contains := by
+  have pointer : (Std.TreeSet.ofList (nativeDispatchContext closed reachable).pointerLocals
+      compare).contains = (nativeDispatchContext closed reachable).pointerLocals.contains := by
     funext index
     rw [Std.TreeSet.contains_ofList]
   dsimp only [closedArguments]
@@ -468,26 +481,27 @@ theorem closedArguments_eq_list (layouts : List RawLayout) (closed : RawMethod) 
 #print axioms closedArguments_eq_list
 
 /-- `closed` is `original` instantiated at `arguments`, and `parameterInput` is the
-    argument metadata derived from it. -/
+    argument metadata derived from its live sites under the feature-flow mask. -/
 def SpecializationValid (layouts : List RawLayout) (original : RawMethod)
-    (arguments : List TypeExpr) (closed : RawMethod) (parameterInput : RawArguments) : Prop :=
+    (arguments : List TypeExpr) (closed : RawMethod) (reachable : List Bool)
+    (parameterInput : RawArguments) : Prop :=
   instantiateMethod layouts original arguments = some closed ∧
-  closedArguments layouts closed = some parameterInput
+  closedArguments layouts closed reachable = some parameterInput
 
 instance (layouts : List RawLayout) (original : RawMethod) (arguments : List TypeExpr)
-    (closed : RawMethod) (parameterInput : RawArguments) :
-    Decidable (SpecializationValid layouts original arguments closed parameterInput) :=
+    (closed : RawMethod) (reachable : List Bool) (parameterInput : RawArguments) :
+    Decidable (SpecializationValid layouts original arguments closed reachable parameterInput) :=
   inferInstanceAs (Decidable (_ ∧ _))
 
 theorem validated_specialization {layouts : List RawLayout} {original closed : RawMethod}
-    {arguments : List TypeExpr} {parameterInput : RawArguments}
-    (valid : SpecializationValid layouts original arguments closed parameterInput) :
+    {arguments : List TypeExpr} {reachable : List Bool} {parameterInput : RawArguments}
+    (valid : SpecializationValid layouts original arguments closed reachable parameterInput) :
     instantiateMethod layouts original arguments = some closed := valid.1
 
 theorem validated_closed_arguments {layouts : List RawLayout} {original closed : RawMethod}
-    {arguments : List TypeExpr} {parameterInput : RawArguments}
-    (valid : SpecializationValid layouts original arguments closed parameterInput) :
-    closedArguments layouts closed = some parameterInput := valid.2
+    {arguments : List TypeExpr} {reachable : List Bool} {parameterInput : RawArguments}
+    (valid : SpecializationValid layouts original arguments closed reachable parameterInput) :
+    closedArguments layouts closed reachable = some parameterInput := valid.2
 
 
 /-- One entry of the program's method table: type arguments, closed body and assembly pin of the
@@ -554,8 +568,9 @@ def calleeMatchesSite (site : CallSite) (token : Nat) (callee : SpecializedMetho
     of a managed site naming `constructor`, and the linked method is the one the site names. A
     value-type constructor, whose owner is no object or class-headed atom and whose receiver is
     no object, is linked `.aggregate`; a class constructor taking its instance as object receiver
-    is linked `.object` with the class's bases and one slot per instance field. An
-    interface-headed owner is refused. A dead site passes. -/
+    is linked `.object` with the class's bases, one slot per instance field, and the index and
+    size of each struct-typed field its metadata binds. An interface-headed owner is refused.
+    A dead site passes. -/
 def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw : RawInstruction)
     (live : Bool) (link : Option Link) (constructor : MethodRef) : Bool :=
   if !live then true else
@@ -570,14 +585,15 @@ def validateConstructionWith (methods : Nat → Option SpecializedMethod) (raw :
     match raw.operand with
     | .call site => site.method == constructor && match site.target with
       | .managed token => match link with
-        | .aggregate index _ => match methods index with
+        | .aggregate index _ | .holder index .. => match methods index with
           | some callee => calleeMatchesSite site token callee && !isClass &&
             !callee.closed.objectReceiver
           | none => false
-        | .object index bases size => match methods index with
+        | .object index bases size fields => match methods index with
           | some callee => calleeMatchesSite site token callee && isClass &&
             callee.closed.objectReceiver && bases == callee.closed.objectBases &&
-            size == objectFieldOffset callee.closed.objectFieldCount
+            size == objectFieldOffset callee.closed.objectFieldCount &&
+            fields == callee.closed.objectStructFields.map fun (index, _, size) => (index, size)
           | none => false
         | _ => false
       | .external _ => false
@@ -611,6 +627,15 @@ def importSignatureMatches (slot : ImportSlot) (site : CallSite) : Bool :=
     signature.arguments == site.typeArguments && signature.returnType == site.returnType &&
     signature.parameters == site.parameterTypes && signature.supported slot.layouts.actual
 
+/-- An interface slot carries no published signature: its member is nongeneric, is declared by
+    the opaque object type of its receiver, and returns and takes only what an import may carry. -/
+def interfaceSignatureMatches (site : CallSite) : Bool :=
+  site.parameterTypes.length == site.parameterCount &&
+  (site.returnType != .void) == site.returnsValue && site.typeArguments.isEmpty &&
+  (match site.declaringType with | .object .. => true | _ => false) &&
+  (site.returnType == .void || importPrimitive site.returnType) &&
+  site.parameterTypes.all (importParameter [])
+
 /-- An external call must bind exact instance metadata as well as identity and arity. -/
 def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
     (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
@@ -621,6 +646,18 @@ def validateImportCallWith (methodCount : Nat) (imports : Nat → Option ImportS
     slot.hasThis == site.hasThis && slot.returnsValue == site.returnsValue &&
     count == site.parameterCount + (if site.hasThis then 1 else 0) &&
       importSignatureMatches slot site
+
+/-- A `callvirt` of an external instance member must bind an interface slot with its exact
+    identity, signature and receiver arity; the slot's contract covers every implementation. -/
+def validateInterfaceCallWith (methodCount : Nat) (imports : Nat → Option ImportSlot)
+    (opcode : Nat) (site : CallSite) (identity : String) (target count : Nat) : Bool :=
+  opcode == 111 && site.hasThis && methodCount ≤ target &&
+  match imports (target - methodCount) with
+  | none => false
+  | some slot =>
+    slot.interfaceDispatch && slot.hasThis && slot.identity == identity &&
+    slot.parameterCount == site.parameterCount && slot.returnsValue == site.returnsValue &&
+    count == site.parameterCount + 1 && interfaceSignatureMatches site
 
 /-- A callable catalog entry binds stable metadata and its signature to one extracted body. -/
 def managedTargetMatches (methods : Nat → Option SpecializedMethod)
@@ -850,6 +887,10 @@ def validateManagedCallWith (methodCount : Nat)
       | .call method prefixes, some (.direct target) =>
         !prefixes.tail && prefixes.constrained.isNone && method == site.method &&
           validateImportCallWith methodCount imports raw.opcode site identity target
+            method.argumentCount
+      | .callvirt method, some (.direct target) =>
+        method == site.method &&
+          validateInterfaceCallWith methodCount imports raw.opcode site identity target
             method.argumentCount
       | .call .., _ | .callvirt .., _ => false
       | _, _ => true

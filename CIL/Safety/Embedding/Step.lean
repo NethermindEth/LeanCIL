@@ -445,7 +445,7 @@ theorem step_relabel_newobj (constructor : Extraction.MethodRef) :
     StepRelabel (.newobj constructor) := by
 
   plain_cases
-  unfold newobjStep constructAggregate constructObject at h ⊢
+  unfold newobjStep constructAggregate constructHolder constructObject at h ⊢
   rw [context.link]
   rcases linked : expected.linkAt pc with _ | link
   · simp only [linked] at h
@@ -458,6 +458,13 @@ theorem step_relabel_newobj (constructor : Extraction.MethodRef) :
   cases link
   case aggregate callee size =>
     by_cases short : (size = 0 || stack.length < constructor.parameters.length) = true
+    · simp only [short, ↓reduceIte] at h; cases h
+    · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
+      lockstep
+  case holder callee size field =>
+    by_cases short :
+        (size.val < field.offset + spanFieldSize || stack.length < constructor.parameters.length) =
+          true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       lockstep
@@ -797,7 +804,7 @@ theorem step_relabel (op : CIL.Instruction) : StepRelabel op := by
   case call method prefixes => exact step_relabel_call method prefixes
   case callvirt method => exact step_relabel_callvirt method
   case newobj constructor => exact step_relabel_newobj constructor
-  case cpblk | initblk | ldftn | ldstr => plain_cases; lockstep
+  case cpblk | initblk | ldftn | ldstr | newString => plain_cases; lockstep
   case ldsfld field => exact step_relabel_ldsfld field
   case ldsflda field => exact step_relabel_ldsflda field
   case ldobj | stobj | cpobj | sizeof =>
@@ -1052,7 +1059,7 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
     StepRaise (.newobj constructor) := by
 
   plain_cases
-  unfold newobjStep constructAggregate constructObject at h ⊢
+  unfold newobjStep constructAggregate constructHolder constructObject at h ⊢
   rw [context.link]
   rcases linked : expected.linkAt pc with _ | link
   · simp only [linked] at h
@@ -1062,6 +1069,13 @@ theorem step_raise_newobj (constructor : Extraction.MethodRef) :
   cases link
   case aggregate callee size =>
     by_cases short : (size = 0 || stack.length < constructor.parameters.length) = true
+    · simp only [short, ↓reduceIte] at h; cases h
+    · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
+      raise_lockstep
+  case holder callee size field =>
+    by_cases short :
+        (size.val < field.offset + spanFieldSize || stack.length < constructor.parameters.length) =
+          true
     · simp only [short, ↓reduceIte] at h; cases h
     · simp only [short, ↓reduceIte, Bool.false_eq_true] at h ⊢
       raise_lockstep
@@ -1299,7 +1313,7 @@ theorem step_raise (op : CIL.Instruction) : StepRaise op := by
   case call method prefixes => exact step_raise_call method prefixes
   case callvirt method => exact step_raise_callvirt method
   case newobj constructor => exact step_raise_newobj constructor
-  case cpblk | initblk | ldftn | ldstr => plain_cases; raise_lockstep
+  case cpblk | initblk | ldftn | ldstr | newString => plain_cases; raise_lockstep
   case ldsfld =>
     plain_cases
     rw [staticLoad_congr context.statics]

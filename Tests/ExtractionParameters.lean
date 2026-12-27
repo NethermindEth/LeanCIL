@@ -135,7 +135,8 @@ private theorem nativeDispatchStorage_span {context : NativeDispatchContext} {ty
     spanStored storage = false ∧ spanLocal type = false := by
   revert stored
   cases type <;> simp [nativeDispatchStorage, nativeDispatchInteger, bind, Option.bind_eq_some_iff,
-    spanLocal, spanStorage, TypeExpr.spanApplication?] <;> (intros; subst_vars; rfl)
+    spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?] <;>
+    (intros; subst_vars; rfl)
 #print axioms nativeDispatchStorage_span
 
 /-- A generic instance's storage is span storage exactly for a span type. -/
@@ -160,7 +161,9 @@ private theorem typeStorage_apply_span {layouts : List RawLayout} {scope : Strin
         simp only [pure, Option.some.injEq] at found
         subst found
         rfl
-      · simp
+      · intro memory
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp memory
+        rfl
     simp only [typeStorage, typeStorageAt, spanned] at stored
     simp only [Option.isSome_some]
     cases element
@@ -200,7 +203,7 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
         Functor.map, Option.map] at stored <;>
       cases stored <;> rfl
   case pointer element =>
-    simp only [spanLocal, spanStorage, TypeExpr.spanApplication?]
+    simp only [spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?]
     cases element <;> simp only [typeStorage, typeStorageAt] at stored <;>
       (repeat' split at stored) <;> first | (cases stored; rfl) | simp_all [spanStored]
     obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp stored
@@ -221,8 +224,8 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     · cases found
   all_goals unfold typeStorage typeStorageAt at stored
   all_goals (try split at stored) <;> cases storage <;>
-    simp_all [spanStored, spanLocal, spanStorage, TypeExpr.spanApplication?, bind,
-      Option.bind_eq_some_iff]
+    simp_all [spanStored, spanLocal, spanStorage, TypeExpr.spanApplication?,
+      TypeExpr.byteMemoryAccess?, bind, Option.bind_eq_some_iff]
   all_goals
     (try obtain ⟨_, -, stored⟩ := stored)
     (repeat' split at stored) <;> simp_all
@@ -244,13 +247,25 @@ private theorem orElse_span {native : Option StorageType} {layouts : List RawLay
     rw [notStored, notSpan]
 #print axioms orElse_span
 
-/-- On a method whose argument storage and slot kinds bind, a local's slot is a span slot exactly
-    when its declared type is a span, so the slot `localAddress` reads and the declared type the
-    extractor reads agree on span locals. -/
+/-- The handler placeholder preserves the span classification of the declared local. -/
+private theorem localStorage_span {type : TypeExpr} {storage : StorageType}
+    {ordinary : Option StorageType}
+    (classify : ordinary = some storage → spanStored storage = spanLocal type)
+    (chosen : (if type == interpolationHandler then some .object else ordinary) = some storage) :
+    spanStored storage = spanLocal type := by
+  split at chosen
+  · rename_i handler
+    cases chosen
+    rw [eq_of_beq handler]
+    rfl
+  · exact classify chosen
+#print axioms localStorage_span
+
+/-- The declared local and the slot read by `localAddress` agree on whether it is a span. -/
 theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array ComputedLayout}
     {closed : RawMethod} {raw : RawArguments} {kinds : List LocalKind} {index : Nat}
     {type : TypeExpr} {kind : LocalKind}
-    (arguments : closedArguments layouts closed = some raw)
+    {reachable : List Bool} (arguments : closedArguments layouts closed reachable = some raw)
     (bound : raw.locals.mapM (storageKind computed) = some kinds)
     (declared : closed.locals[index]? = some type) (slot : kinds[index]? = some kind) :
     spanLocal type = (kind matches .span ..) := by
@@ -263,7 +278,8 @@ theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array Com
   rw [List.getElem?_zipIdx, declared] at entry
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at entry
   obtain ⟨rfl, rfl⟩ := entry
-  have storedSpan := orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched) chosen
+  have storedSpan := localStorage_span
+    (orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched)) chosen
   rw [← storedSpan, ← storageKind_span kindOf]
   cases kind <;> rfl
 #print axioms span_kind_iff_spanLocal

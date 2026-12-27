@@ -1,5 +1,6 @@
 import CIL.Safety.InstructionMemory
 import CIL.Safety.HeapObjects
+import CIL.StringLimits
 
 /-!
 # Strings a body creates
@@ -8,8 +9,8 @@ A string is an instance of CoreLib's `System.String` on the checked heap.
 It is laid out as a loader-owned literal is (`CIL/Safety/LiteralImage.lean`).
 Its UTF-16 length takes four bytes, followed by four bytes of padding.
 Two bytes per code unit and a two-byte terminator follow.
-`allocateString` creates one as `newobj` creates an instance, charged to the heap budget.
-It then writes the string's bytes.
+`allocateString` charges the heap budget and writes the string's bytes.
+`newString` models an interpolation whose result has an unknown size and opaque contents.
 An object reference carries no byte position, so code reaches no byte of a string through it.
 `stringFillInstruction` runs `new string(char, int)`.
 `CIL/Safety/Execution.lean` calls it for the `stringFill` runtime model.
@@ -20,9 +21,11 @@ namespace CIL.Safety
 /-- The runtime type of every string: CoreLib's `System.String`, whose base is `System.Object`. -/
 def stringType : RuntimeType := ⟨.object CIL.Extraction.coreLibraryScope "System.String", []⟩
 
-/-- CoreCLR's longest string, `CORINFO_String_MaxLength`.
-    `AllocateString` throws `OutOfMemoryException` for a longer one. -/
-def maxStringLength : Nat := 0x3FFFFFDF
+/-- A fresh opaque string has no modelled bytes. A finite heap budget requires its real size. -/
+def newString (memory : Memory) : ExecutionResult (Reference × Memory) :=
+  match memory.heapBudget with
+  | some _ => .error (.unsupported "Unmodelled string size under a heap budget")
+  | none => allocateObject memory stringType 0
 
 /-- The bytes of a string of the UTF-16 code `units`.
     They are its length, four bytes of padding, two bytes per code unit and a zero terminator. -/

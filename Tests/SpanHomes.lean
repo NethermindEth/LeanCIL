@@ -423,6 +423,7 @@ private def byValueRaw (address call : RawInstruction) : RawMethod :=
 /-- No scalar certificate admits `byValueRaw address call` when `address` pushes an address: pc 0
     must hand pc 1 exactly that address, and `call` refuses it at the by-value parameter. -/
 private theorem byValue_refused {address call : RawInstruction}
+    (noDispatch : ∀ live, nativeDispatchContext (byValueRaw address call) live = {})
     (roles : foldRoles (byValueRaw address call).code =
       [none, none, none])
     (pushes : scalarTransfer (byValueRaw address call) address [] = some [.reference])
@@ -452,7 +453,7 @@ private theorem byValue_refused {address call : RawInstruction}
   obtain ⟨after, successors, transferred, successorsAt, reached⟩ :=
     first.resolve_left Bool.false_ne_true
   have entryBefore : rawBefore ((byValueRaw address call).code[·]?) 0 = none := rfl
-  rw [entryBefore, pushes, Option.some.injEq] at transferred
+  rw [entryBefore, noDispatch, pushes, Option.some.injEq] at transferred
   rw [successor, Option.some.injEq] at successorsAt
   subst transferred successorsAt
   obtain ⟨_, _, second⟩ := valid.transfer_at rfl (by rw [roles]; rfl) featureAt1
@@ -460,7 +461,7 @@ private theorem byValue_refused {address call : RawInstruction}
   rw [callNotStore] at second
   obtain ⟨_, _, refused, _⟩ := second.resolve_left Bool.false_ne_true
   have callBefore : rawBefore ((byValueRaw address call).code[·]?) 1 = some address := rfl
-  rw [callBefore, calls] at refused
+  rw [callBefore, noDispatch, calls] at refused
   cases refused
 #print axioms byValue_refused
 
@@ -475,11 +476,11 @@ theorem home_at_by_value_parameter_refused (features : FeatureCertificate)
     ¬ ScalarFlowValid
       (byValueRaw ⟨0, 18, .local 0⟩ (instanceTakes 115 name!".ctor" ".ctor" intSpan))
       features certificate code :=
-  ⟨byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  ⟨byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code,
-    byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code,
-    byValue_refused (by decide +kernel) (by decide +kernel) (by decide +kernel)
+    byValue_refused (fun _ => rfl) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) features certificate code⟩
 #print axioms home_at_by_value_parameter_refused
 

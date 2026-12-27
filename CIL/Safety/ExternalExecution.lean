@@ -88,10 +88,10 @@ def checkedArgument (frame : Frame) (memory : Memory) :
     if receiver.offset != 0 || !type.lineage.contains field.owner then .error .invalidState
     else pure (.field receiver field)
 
-/-- Form a typed class-field operand after checking its live receiver and declaring class. -/
+/-- Form a symbolic scalar field after checking its live receiver and declaring class. -/
 def symbolicField (body : CIL.Method) (field : FieldRef) (stack : List Argument)
     (memory : Memory) : ExecutionResult (List Argument) := do
-  let .classSlot _ _ := body.fieldShape field | .error .invalidState
+  let .classSlot _ (.word ..) := body.fieldShape field | .error .invalidState
   let .value (.object (.address receiver)) :: rest := stack | .error .invalidState
   let type ← runtimeTypeOf memory receiver
   if receiver.offset != 0 || !type.lineage.contains field.owner then .error .invalidState
@@ -156,7 +156,7 @@ where
       (callers : List Activation) (body : CIL.Method) (field : FieldRef) : Progress World :=
     let fault := fun failure => Progress.advanced
       (fail (program[·]?) activation callers state.memory state.world failure)
-    if body.externalCalls.isEmpty || !(body.fieldShape field matches .classSlot ..) then
+    if body.externalCalls.isEmpty || !(body.fieldShape field matches .classSlot _ (.word ..)) then
       ordinary program state activation callers body (.ldflda field)
     else
       match symbolicField body field activation.stack state.memory with
@@ -314,7 +314,7 @@ theorem fieldReference_world (program : CIL.Program) (state : State World)
   unfold step.fieldReference
   dsimp only
   by_cases ordinary : (body.externalCalls.isEmpty ||
-      !(body.fieldShape field matches .classSlot ..)) = true
+      !(body.fieldShape field matches .classSlot _ (.word ..))) = true
   · simp only [ordinary, ite_true]
     exact ordinary_world _ _ _ _ _ _
   · simp only [ordinary, Bool.false_eq_true, ite_false]

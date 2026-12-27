@@ -265,7 +265,8 @@ theorem Confined.memoryBelow_of_above {footprint : List (Reference × Nat)} {bef
       framed.cells id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound),
     fun id bound offset writing => ?_,
     fun id bound offset =>
-      framed.slots id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound)⟩
+      framed.slots id (Nat.lt_of_lt_of_le bound within) offset (outside id offset bound),
+    fun id bound => framed.collections id (Nat.lt_of_lt_of_le bound within) (outside id 0 bound)⟩
   cases writing with
   | true => exact framed.writable id (Nat.lt_of_lt_of_le bound within) offset
   | false =>

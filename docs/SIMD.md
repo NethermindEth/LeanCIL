@@ -236,6 +236,15 @@ A reachable ISA-specific intrinsic whose required flag is false is rejected. Pro
 
 Byte controls are consumed by the Lean evaluator as `i32` values in 0 to 255; other shapes or values fail. ARM extraction and vector element access impose the narrower bounds stated above. The model does not establish JIT immediate-operand lowering or physical CPU behaviour; those are part of the [runtime correspondence assumptions](SOUNDNESS.md). Supporting a vector type in metadata alone does not support every operation on it.
 
+For `Permute4x64`, `Blend` and `TernaryLogic`, evaluation lemmas expose the control as
+`BitVec.ofNat 8 n`, matching the lane lemmas and normalized branch facts. Write concrete
+controls as `27#8` or `0x1B#8` in a rewrite lemma so `rw` matches the stepped expression.
+
+For `Vector128.Zero`, `Vector256.Zero` and `Vector512.Zero`, write `0#128`, `0#256` and
+`0#512` in rewrite lemmas. Evaluation and normalized branch facts both use these forms.
+For example, `CIL.Vector.avx512_incoming` rewrites
+`alignRight64 (pack256 a b c d) 0#256 3` in both a branch guard and the returned vector.
+
 ## Source and validation boundary
 
 The extraction inventory comes from [RuntimeModels.cs](../Extractor/RuntimeModels.cs) and [FeatureProfiles.cs](../Extractor/FeatureProfiles.cs). Operand checks and operation evaluation are defined in [Intrinsics.lean](../CIL/SIMD/Intrinsics.lean), with bit-level functions in the [SIMD modules](../CIL/SIMD).

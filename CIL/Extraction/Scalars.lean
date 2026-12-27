@@ -34,6 +34,8 @@ inductive ScalarKind where
   | opaque
   | array (element : ArrayElement)
   | enumSpan (element : ArrayElement) (writable : Bool) (reference : Bool)
+  /-- A byte memory or the address of its home, distinct from a span with the same access. -/
+  | byteMemory (writable : Bool) (reference : Bool)
   | methodPointer (signature : ManagedSignature)
   | methodTable (signature : ManagedSignature)
   | nativeMethodTable (signature : ManagedSignature)
@@ -48,6 +50,7 @@ def scalarType : TypeExpr → ScalarKind
   | .pointer .void => .other
   | .byref element => match scalarType element with
       | .enumSpan identity writable _ => .enumSpan identity writable true
+      | .byteMemory writable _ => .byteMemory writable true
       | _ => .reference
   | .pointer _ => .reference
   | .array (.object ..) => .object
@@ -57,7 +60,11 @@ def scalarType : TypeExpr → ScalarKind
   | type@(.functionPointer ..) => (managedSignature type).map ScalarKind.methodPointer |>.getD .other
   | .object .. => .object
   | type@(.apply (.objectConstructor ..) _) =>
-    if (arrayPoolElement type).isSome then .object else .other
+    if (arrayPoolElement type).isSome || (listElement type).isSome then .object else .other
+  | type@(.apply _ (.primitive .byte)) =>
+    match type.byteMemoryAccess? with
+    | some writable => .byteMemory writable false
+    | none => .other
   | type@(.apply _ element@(.enum ..)) =>
     match spanStorage type, arrayElementType element with
     | some (.span _ writable), some identity => .enumSpan identity writable false
@@ -84,7 +91,8 @@ def receiverKind (owner : TypeExpr) (constrained : Bool := false) : ScalarKind :
   match owner with
   | .object .. => .object
   | _ => if owner == .atom runtimeScope "System.Object" .classType ||
-        (arrayPoolElement owner).isSome || !constrained && owner.objectApplication then .object
+        (arrayPoolElement owner).isSome || (listElement owner).isSome ||
+        !constrained && owner.objectApplication then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -381,19 +389,19 @@ private def rootObjectType : TypeExpr → Bool
   | _ => false
 
 /-- The kinds a class instance field holding references stores: an opaque reference or null in
-    a generic class instance other than a shared array pool, also an object in `System.Object`,
-    an object or null otherwise. -/
+    a generic class instance other than a shared array pool or a list, also an object in
+    `System.Object`, an object or null otherwise. -/
 private def storedReferences (type : TypeExpr) : List ScalarKind :=
-  if (arrayPoolElement type).isSome then [.object, .nullObject]
+  if (arrayPoolElement type).isSome || (listElement type).isSome then [.object, .nullObject]
   else if type.objectApplication then [.opaque, .nullObject]
   else if opaqueFieldType type then [.opaque, .object, .nullObject]
   else [.object, .nullObject]
 
 /-- `ldfld`, `ldflda` and `stfld` of a class instance field emit the instruction the raw one
     decodes to after `previous`, naming the field its operand names, on an object or null
-    receiver. The optional external driver retains field references symbolically; ordinary
-    execution still refuses their addresses. A stored class or class array must be
-    an object or null, a stored value array one
+    receiver; ordinary `ldflda` requires a struct-typed field with its own allocation. The
+    optional external driver retains scalar field references symbolically. A stored class or
+    class array must be an object or null, a stored value array one
     of the field's element, and a stored integer of the field's stack kind (`word32` up to 4
     bytes, `word64` or `native` for 8), so `classFieldStore` never meets a word of the other
     width; the step resolves the slot and faults on a field type without one. -/
@@ -403,7 +411,9 @@ private def classFieldMatches (previous : Option RawInstruction) (instruction : 
   (skipEncoding || valueEncodingMatches previous instruction emitted) && match emitted, stack with
   | .ldfld _, receiver :: _ => receiver ∈ [.object, .nullObject]
   | .ldflda field, receiver :: _ =>
-    symbolicFields && receiver ∈ [.object, .nullObject] && (objectFieldShape field.type).isSome
+    ((field.type matches .aggregate ..) ||
+      (symbolicFields && (objectFieldShape field.type).isSome)) &&
+      receiver ∈ [.object, .nullObject]
   | .stfld field, value :: receiver :: _ =>
     receiver ∈ [.object, .nullObject] &&
       (!referenceFieldType field.type || value ∈ storedReferences field.type) &&
@@ -451,6 +461,9 @@ def scalarEmissionMatches (role : Option FoldRole)
     (stack : List ScalarKind) (emitted : Instruction) (skipEncoding := false)
     (symbolicFields := false) : Bool :=
   if instruction.opcode == 0xFE19 || invalidPredecessor previous instruction then false
+  else if role matches some (.interpolation _) then emitted matches .nop
+  else if role matches some .freshString then emitted matches .newString
+  else if role matches some .consumed then emitted matches .pop
   else if (emitted matches .ldobj _ | .stobj _ | .initobj _ | .cpobj _ | .sizeof _) ||
       objectOpcode instruction.opcode then
     skipEncoding || valueEncodingMatches previous instruction emitted
@@ -641,7 +654,10 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       if (signatureBytes name ++ [32]).isPrefixOf signature then scalarType site.returnType
       else .other
     | .byref _ =>
-      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then .reference
+      if ((splitBytes signature [32])[0]?.getD []).reverse.head? == some 38 then
+        match scalarType site.returnType with
+        | kind@(.byteMemory ..) => kind
+        | _ => .reference
       else .other
     | .enum identity _ =>
       let name := (enumSignatureName? identity).map signatureBytes |>.getD []
@@ -745,7 +761,8 @@ private def pushedKind (raw : RawMethod)
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type && !rootObjectType type && (arrayPoolElement type).isNone then
+          opaqueFieldType type && !rootObjectType type && (arrayPoolElement type).isNone &&
+          (listElement type).isNone then
         return .opaque
       return scalarType type
     -- `ldind.i`, `ldind.i8`, then `ldind.i1` through `ldind.u4` and `sizeof`.
@@ -756,13 +773,25 @@ private def pushedKind (raw : RawMethod)
 
 /-- The stack kinds after `instruction`, with local slots read through `locals`, or `none` if
     its operands have the wrong kinds. `previous` is the raw instruction before it, whose
-    `constrained.` prefix passes a call's receiver by address. -/
+    `constrained.` prefix passes a call's receiver by address. Standalone sites have no
+    native dispatch evidence unless supplied with a context. -/
 def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (role : Option FoldRole := none)
-    (context : NativeDispatchContext := nativeDispatchContext raw)
+    (context : NativeDispatchContext := {})
     (locals : ScalarLocals := .ofLists raw context)
     (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
+  -- The handler follows its emitted stack effects. A following newobj still checks its input.
+  if opcode != 115 && (role matches some (.interpolation _)) then
+    -- AppendFormatted<T> reads its value here. The next handler address drops it.
+    if let .call site := instruction.operand then
+      if let [type] := site.method.methodArguments then
+        guard (stack.head? == some (scalarType type))
+    return stack
+  if role matches some .freshString then return .object :: stack
+  if role matches some .consumed then
+    let _ :: tail := stack | none
+    return tail
   if role matches some (.typeBranch _) then
     let _ :: _ :: tail := stack | none
     return tail
@@ -781,7 +810,13 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     else
       let stored :: address :: rest := stack | none
       if address == home && storageCompatible stored value then return rest else none
-  -- A literal outside a folded throw is an object; a folded throw's message is never a value.
+  -- A folded parameter name must come from an actual string parameter, never the receiver.
+  if role matches some (.parameterName _) then
+    let some (.load index) := argumentOperation instruction | none
+    let receiver := raw.hasThis.toNat
+    guard (index >= receiver && raw.parameters[index - receiver]? == some messageParameter)
+    return .other :: stack
+  -- A literal outside a folded throw is an object.
   if opcode == 114 && role == none then
     let .text _ := instruction.operand | none
     return .object :: stack
@@ -913,7 +948,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
       site.parameterTypes.reverse.map scalarType ++
         (if opcode != 115 && site.hasThis then
           [receiverKind site.declaringType (previous.any (·.opcode == 0xFE16))] else [])
-    -- A folded throw's literal or null message arguments are never values on the stack.
+    -- Folded string operands carry the placeholder kind up to the exact constructor call.
     let folded := opcode == 115 && role == some .interior
     let inputs := if folded then
         stack.map (fun kind => if kind == .nullObject then .other else kind)
@@ -926,8 +961,12 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
         value == home || (value == .nullObject &&
           (match home with | .array _ | .methodTable _ | .object => true | _ => false))) ||
         site.returnsValue != (site.returnType != .void) then none else
+      let result := callResult site
+      -- A mismatched external signature must never erase a memory tag to the span kind.
+      if site.returnsValue && (scalarType site.returnType matches .byteMemory ..) &&
+          result != scalarType site.returnType then none else
       return (if opcode == 115 then [scalarType site.declaringType]
-        else if site.returnsValue then [callResult site] else []) ++ stack.drop pops
+        else if site.returnsValue then [result] else []) ++ stack.drop pops
   -- `ret` leaves exactly the return value, of a compatible kind.
   if opcode == 42 then
     if raw.returnType == .void then
@@ -948,7 +987,7 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     site needs no successor. -/
 def scalarStoreFault (raw : RawMethod) (instruction : RawInstruction)
     (stack : List ScalarKind) (emitted : Instruction)
-    (locals : ScalarLocals := .ofLists raw (nativeDispatchContext raw)) : Bool :=
+    (locals : ScalarLocals := .ofLists raw {}) : Bool :=
   ((do
     if instruction.opcode ∉ [10, 11, 12, 13, 19, 65038] then none else
     let index ← localIndex instruction
@@ -1023,7 +1062,7 @@ private def checkScalarSite (raw : RawMethod)
     stack, and passes every site check. -/
 def ScalarFlowValid (raw : RawMethod) (features : FeatureCertificate)
     (certificate : ScalarCertificate) (code : List Instruction) (symbolicFields := false) : Prop :=
-  let context := nativeDispatchContext raw
+  let context := nativeDispatchContext raw (features.map Option.isSome)
   let locals := ScalarLocals.indexed raw context
   let rawAt := (FlowIndex.ofList raw.code).get?
   raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
@@ -1073,8 +1112,8 @@ theorem ScalarFlowValid_iff_list (raw : RawMethod)
       raw.code.length = features.length ∧ raw.code.length = certificate.length ∧
       raw.code.length = code.length ∧ certificate[0]? = some (some []) ∧
       all3 (fun (instruction, feature) stack emitted =>
-          checkScalarSite raw (nativeDispatchContext raw)
-            (ScalarLocals.ofLists raw (nativeDispatchContext raw))
+          checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+            (ScalarLocals.ofLists raw (nativeDispatchContext raw (features.map Option.isSome)))
             (fun target => raw.code[target]?) symbolicFields
             (fun after target => match features[target]? with
             | some (some _) => certificate[target]? == some (some after)
@@ -1202,9 +1241,9 @@ private theorem ScalarFlowValid.site_at {raw : RawMethod} {features : FeatureCer
     (roleAt : (foldRoles raw.code)[pc]? = some role)
     (featureAt : features[pc]? = some (some feature))
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
-    checkScalarSite raw (nativeDispatchContext raw)
-      (ScalarLocals.indexed raw (nativeDispatchContext raw)) (FlowIndex.ofList raw.code).get?
-      symbolicFields
+    checkScalarSite raw (nativeDispatchContext raw (features.map Option.isSome))
+      (ScalarLocals.indexed raw (nativeDispatchContext raw (features.map Option.isSome)))
+      (FlowIndex.ofList raw.code).get? symbolicFields
       (fun after target => match (features.zip certificate)[target]? with
         | some (some _, incoming) => incoming == some after
         | _ => false)
@@ -1292,6 +1331,7 @@ theorem ScalarFlowValid.transfer_at {raw : RawMethod} {features : FeatureCertifi
     (stackAt : certificate[pc]? = some (some stack)) (emittedAt : code[pc]? = some emitted) :
     ∃ state, feature = some state ∧ (scalarStoreFault raw instruction stack emitted = true ∨
       ∃ after successors, scalarTransfer raw instruction stack role
+          (nativeDispatchContext raw (features.map Option.isSome))
           (previous := rawBefore (raw.code[·]?) pc) = some after ∧
         featureSuccessors role pc instruction state.stack = some successors ∧
         ∀ target ∈ successors, certificate[target]? = some (some after)) := by
@@ -1372,7 +1412,8 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
         simp [List.getElem?_map, featureAt]
       exact (calls.tailCall_target constrained rawAt tailAt codeAt live feature managed linked).1
     | blocked => exact supported.elim
-    | head | interior | typeHead | typeOperand | result | raise | typeBranch =>
+    | head | interior | typeHead | typeOperand | result | raise | typeBranch | interpolation
+    | freshString | consumed | parameterName =>
       exact (fixedRole_matches _ _ _ _ _ _ trivial).mp feature
   refine ⟨?_, bound, ?_⟩
   · cases pc with

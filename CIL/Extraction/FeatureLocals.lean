@@ -15,11 +15,6 @@ eligibility on the two forms.
 
 namespace CIL.Extraction
 
-/-- The local whose address an instruction takes, including both `ldloca` encodings. -/
-private def addressedLocal (instruction : RawInstruction) : Option Nat :=
-  if instruction.opcode == 18 || instruction.opcode == 65037 then localIndex instruction
-  else none
-
 /-- Word locals admit every fact; boolean locals admit only zero or one. -/
 inductive FeatureLocalKind where
   | unknown

@@ -131,11 +131,18 @@ partial class Program
             {
                 sources[shard] = Path.Combine(fresh, $"Shard{shard}", "Batch.lean");
                 Directory.CreateDirectory(Path.GetDirectoryName(sources[shard])!);
-                File.WriteAllText(sources[shard], header + string.Concat(cases.Values
-                    .Where(i => shardOf[i] == shard)
-                    .Select(i => $"namespace BatchCase{i}\n{bodies[i]}end BatchCase{i}\n")));
+                using var writer = new StreamWriter(sources[shard]);
+                writer.Write(header);
+                foreach (var index in cases.Values)
+                {
+                    if (shardOf[index] != shard) continue;
+                    writer.Write($"namespace BatchCase{index}\n");
+                    writer.Write(bodies[index]);
+                    writer.Write($"end BatchCase{index}\n");
+                }
             }
-            // Building the batch runs its proofs' code; this session's compiled modules must survive it unchanged.
+            // Proofs run code. Bind each report to the source we wrote before elaboration.
+            var sourceHashes = sources.Select(source => Sha(source)).ToArray();
             var bound = OleanHashes(fresh, session);
             var failures = new Exception?[shardCount];
             Parallel.For(0, shardCount, shard =>
@@ -143,8 +150,11 @@ partial class Program
                 try
                 {
                     var olean = Path.ChangeExtension(sources[shard], ".olean");
-                    Run(["lean", "--root=" + fresh, "-o", olean, sources[shard]], leanPath: leanPath,
+                    var log = Run(["lean", "--root=" + fresh, "-o", olean, sources[shard]], leanPath: leanPath,
                         progress: $"Checking {requests.Count} generated fixtures, shard {shard + 1} of {shardCount}");
+                    // Operand witnesses print their axioms independently of the audited execution theorem.
+                    if (log.Contains("sorryAx", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Untrusted generated evidence: " + sources[shard]);
                 }
                 catch (Exception error) { failures[shard] = error; }
             });
@@ -177,6 +187,9 @@ partial class Program
             ExtractGeneratedBatch("check", identity, requests, profile);
             // Every input is checked after the last subprocess, including inputs for earlier fixtures.
             var commonAfter = CommonInputs();
+            for (var shard = 0; shard < shardCount; shard++)
+                if (sourceHashes[shard] != Sha(sources[shard]))
+                    throw new InvalidOperationException("Batch source changed during verification: " + sources[shard]);
             var reports = new Report[requests.Count];
             for (var i = 0; i < requests.Count; i++)
             {
@@ -194,7 +207,7 @@ partial class Program
                     ? assumptions.Deserialize<string[]>() : [];
                 reports[i] = new Report(CertificateSchema, Sha(request.Assembly!), hashes[i], request.Theorem, axioms,
                     AuditText(audited.theorems[2 * i]), before[i], BindingSection.Default, libraryKey, libraryBuild,
-                    AuditText(audited.theorems[2 * i + 1]), initializedTypes, Sha(sources[shardOf[caseOf[i]]]), theorem,
+                    AuditText(audited.theorems[2 * i + 1]), initializedTypes, sourceHashes[shardOf[caseOf[i]]], theorem,
                     staticValues: StaticValueAssumptions(extraction),
                     opaqueStaticValues: OpaqueStaticValues(extraction),
                     imports: PublishedImports(extraction),

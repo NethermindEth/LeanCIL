@@ -519,7 +519,7 @@ theorem setSlot_below {watermark : Nat} (memory : Memory) {field : Reference}
     (fresh : watermark ≤ field.allocation) (value : ManagedReference) :
     MemoryBelow watermark memory (setSlot memory field value) :=
   ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun identity below offset => by
-    simp [CIL.Safety.setSlot, show identity ≠ field.allocation by omega]⟩
+    simp [CIL.Safety.setSlot, show identity ≠ field.allocation by omega], fun _ _ => rfl⟩
 #print axioms setSlot_below
 
 /-- Memory that keeps every allocation below a watermark finds each of them live as before. -/
