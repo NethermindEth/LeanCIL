@@ -60,8 +60,10 @@ and the contract fixes none ([profiles](#carry-a-contract-across-profiles)).
 ### Footprints and confinement
 
 `Confined footprint before after` is the memory guarantee of `Holds`: earlier allocations and write
-authority are unchanged, and bytes and read authority change only inside the footprint (a write
-grants read access to what it wrote).
+authority are unchanged. Bytes, field references and read authority change only inside the
+footprint. A write grants read access to what it wrote. Each list's contents occupy logical
+offset zero of its allocation. To change a caller's list, cover that offset in the footprint.
+This grants no byte access. A list created during the call needs no footprint entry.
 
 | Need | Use |
 | --- | --- |
@@ -70,6 +72,7 @@ grants read access to what it wrote).
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |
+| Replace collection contents at a covered logical location | `Confined.setCollection` |
 | Confine a checked write whose interval is an entry | `Confined.write` |
 | Read back a checked write whose byte length equals a given width | `write_readback_of_len` |
 | Keep write access to memory that existed before the call | `Confined.access_write` |
@@ -573,7 +576,10 @@ trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When 
 postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
 `output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
-to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
+to `before`. Only equalities of type `Memory` are checked for this substitution. A returned flag
+such as `if decide (left < right) then 1 else 0` stays symbolic during that check, even when
+the comparison reads large operands from memory.
+Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting
 `@[cil_input_below]` subterms in the remaining goal target back to caller memory.
 
@@ -1544,6 +1550,12 @@ through `Extracted.importSignatures` and defines `addTo` as `Extracted.program.l
 an extraction made without `--import` has no slots, so its `Extracted.imports` and
 `Extracted.importSignatures` are empty. The [interface guide](CONTRACT-INTERFACES.md) describes
 extracting against an imported interface.
+
+A `callvirt` of an interface member with an
+[assumed contract](CONTRACT-INTERFACES.md#assumed-interface-contracts) also calls an import slot,
+after checking its receiver for null. Step it with `WP.call` and the slot's contract from
+`Extracted.ImportsHold`, as for a published import; a null receiver needs no contract, since the
+call throws `NullReferenceException` first.
 
 The identity checks that bind a slot to a certified library implementation are not part of this
 rule; the next section describes relocating a library into the slot.

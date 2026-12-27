@@ -62,6 +62,7 @@ on manual dispatch in `.github/workflows/self-admission.yml` across six parallel
 | Referenced assemblies and pins | `assemblies`, `evidence`, `dispatch`, `exportstyped` |
 | Class-instance proofs over linked objects | `pool`, `evidence` |
 | ArrayPool runtime calls and rental cleanup | `arraypool`, `evidence` |
+| `List<T>` runtime models and the collection table | `evidence` |
 | Loop contracts, runtime comparisons and control-flow validation | `loops` |
 | Generated proof outlines | `outlines`, `outlines-components` |
 | Shared stepping, return and contract tactics | `loops`, `outlines`, `outlines-components`, examples, and `Tests.Automation`, `Tests.StoreFacts`, `Tests.MethodContract`, `Tests.CodeAt`; compare [proof cost](#proof-cost) with the base |
@@ -83,6 +84,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `templates` | shared profile templates, exact instruction equations and checked bindings |
 | `workspace` | per-method editor extractions, watch refresh and ordinary fresh certification |
 | `imports` | implementation-bound contract imports and conditional caller verification |
+| `interfaces` | interface calls through assumed contracts and conditional caller verification |
 | `closures` | summaries at relocated indices, contract reuse for identical executable bodies, and rejection of decoded links to different method tokens |
 | `exceptionlint` | diagnostic XML exception drift without proof claims |
 | `contracts` | universal branch, generic identity and struct contracts, caller memory preservation and matching counterexamples |
@@ -93,7 +95,7 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 | `outlines-components` | struct, receiver-loop, word-reader and saved-local component proof outlines and mutation rejections |
 | `generics` | C# and F# generic method specialization, instance members of closed generic types, provenance and rejection proofs |
 | `blocks` | block memory, alignment prefixes, runtime comparisons and safety faults |
-| `unsafe` | layout-based Unsafe sizes, reference offsets and metadata validation |
+| `unsafe` | layout-based Unsafe sizes, reference offsets, metadata validation and span-field cursor reads and writes against the runtime |
 | `math` | integer Math helpers, BigMul, Int128 operators, runtime faults and universal minimum |
 | `intrinsics` | exact SIMD call signatures, 128-, 256- and 512-bit equality contracts with swapped-word and repeated-operand counterexamples, 32-byte half swaps over arbitrary bytes at eight source/destination placements with a repeated-load counterexample, byte shuffles, AES rounds, SHA3 steps, unspecified lanes, opaque locals, profile rejection and the library of generated runtime comparisons |
 | `divrem` | X86Base.X64.DivRem and Math.DivRem through ValueTuple fields, value tuple construction, divide faults and layout rejection |

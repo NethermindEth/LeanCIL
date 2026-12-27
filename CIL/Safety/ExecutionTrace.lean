@@ -69,7 +69,7 @@ inductive RunTrace (program : CIL.Program) : Nat → Nat → Nat → List Value 
       (enter : enterFrame child arguments updated = .ok (childFrame, childMemory))
       (finish : run program fuel callee 0 arguments childFrame [] childMemory = .ok (returned, []))
       (childTrace : RunTrace program fuel callee 0 arguments childFrame [] childMemory returned [])
-      (load : loadLocal returned (.bytes kind temporary) = .ok value)
+      (load : loadLocal returned (constructorSlot kind temporary) = .ok value)
       (later : RunTrace program fuel method (pc + 1) args nextFrame (value :: rest) returned
         final values) :
       RunTrace program (fuel + 1) method pc args frame stack m final values
@@ -173,7 +173,7 @@ theorem run_success_trace (program : CIL.Program) (free : HandlerFree program)
                   | cons value rest' => simp at h
                   | nil =>
                     simp only [List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false] at h
-                    cases hl : loadLocal childFinal (.bytes kind temporary) <;>
+                    cases hl : loadLocal childFinal (constructorSlot kind temporary) <;>
                       simp only [hl] at h
                     · cases h
                     · rename_i value

@@ -205,8 +205,6 @@ if (!spanFieldsType.GetMethod("HolderReferences")!.CreateDelegate<Func<bool>>()(
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
 var spanReport = Path.Combine(directory, "span-field-report.json");
-const string byteState = "State`1<System.Byte>";
-const string intState = "State`1<System.Int32>";
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
     entries = new[]
@@ -226,10 +224,6 @@ Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, 
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
 var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
-// A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
-JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
-// The `newobj` site is refused on its own, since its temporary is an ordinary byte home.
 JsonElement ByValueBlocker(string owner) => spanBlockers.Single(blocker =>
     blocker.GetProperty("construct").GetString() == "Unsupported by-value struct with span fields: " + owner);
 // The query has no model for a span field owner, so the entry that asks it is blocked.
@@ -240,7 +234,7 @@ if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetPrope
 {
     throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 7 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 5 ||
     spanEntries[0].GetProperty("status").GetString() != "admitted" ||
     spanEntries[4].GetProperty("status").GetString() != "admitted")
 {
@@ -281,23 +275,11 @@ var copyField = Path.Combine(directory, "span-field-copy");
 Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
 Run(["dotnet", ExtractorPath, "check", copyField]);
 
-// Each closed instantiation of a generic owner is its own blocker, at its local and at its `newobj`.
-bool Reaches(int entry, JsonElement blocker) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
-    .Any(id => id.GetString() == blocker.GetProperty("id").GetString());
-bool RefusedAtNewobj(string owner) => ByValueBlocker(owner).GetProperty("sites").EnumerateArray()
-    .All(site => site.GetProperty("instruction").GetString()!.Contains(": newobj ", StringComparison.Ordinal));
-foreach (var blocker in new Func<string, JsonElement>[] { CopyBlocker, ByValueBlocker })
+// The closed generic constructions use typed temporaries and copy into typed locals.
+if (spanEntries[1].GetProperty("status").GetString() != "admitted" ||
+    spanEntries[2].GetProperty("status").GetString() != "admitted")
 {
-    if (!Reaches(1, blocker(byteState)) || !Reaches(2, blocker(intState)) ||
-        Reaches(1, blocker(intState)) || Reaches(2, blocker(byteState)))
-    {
-        throw new InvalidOperationException(
-            "Each closed span field owner must be reported by the entry that copies it.");
-    }
-}
-if (!RefusedAtNewobj(byteState) || !RefusedAtNewobj(intState))
-{
-    throw new InvalidOperationException("A span field owner's newobj temporary must be refused at the newobj.");
+    throw new InvalidOperationException("Both closed single-span holders must be constructible by value.");
 }
 
 // A span field owner read from or written to bytes, or cast to or from them, would carry its span references as bytes.

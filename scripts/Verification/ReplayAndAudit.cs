@@ -457,6 +457,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     internal sealed record AuditRefutation(string contract, string? program, int? method, int line, int column);
 
     /// <summary>
+    /// The contract whose <c>Holds</c> a theorem states, and the program constant and method index it names when the
+    /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise, null when the audit
+    /// did not report it.
+    /// </summary>
+    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports);
+
+    /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.
     /// </summary>
     internal sealed record ExtractedMethod(string signature, string assembly, string assemblySha256);
@@ -506,7 +513,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
-        JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null);
+        JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
+        AuditClaim? holds = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or
@@ -526,9 +534,11 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     /// <summary>
     /// The statement of a verified theorem as another audit decodes it (<c>term</c>, or <c>termError</c> saying why
-    /// there is none), and whether the kernel accepted the theorem at the statement it was compared with.
+    /// there is none), whether the kernel accepted the theorem at the statement it was compared with, and the
+    /// contract <c>Holds</c> it states, if any.
     /// </summary>
-    sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch);
+    sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch,
+        AuditClaim? holds = null);
 
     /// <summary>
     /// A theorem that verified but that the kernel did not accept at the statement its request expected, so it
@@ -538,7 +548,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         $"Verified statement does not match the requested contract: {mismatch}");
 
     static StatementIdentity Identity(AuditedTheorem audited) =>
-        new(audited.term, audited.termError, audited.matches, audited.mismatch);
+        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds);
     sealed record AuditConstantRequest(string name, object value, object? type = null, string[]? axioms = null);
     sealed record AuditedInterfaces(string? error);
     sealed record AuditedClosure(string name, string? error, string? kind, string? canonical);
@@ -726,6 +736,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .SequenceEqual(Encoding.UTF8.GetBytes(Root.GetRawText()));
 
         internal JsonElement[] Imports => Root.TryGetProperty("imports", out JsonElement imports) ? [.. imports.EnumerateArray()] : [];
+        internal JsonElement[] InterfaceContracts => Root.TryGetProperty("interfaceContracts", out JsonElement contracts)
+            ? [.. contracts.EnumerateArray()] : [];
         internal JsonElement[] Graph => Root.TryGetProperty("importGraph", out JsonElement graph) ? [.. graph.EnumerateArray()] : [];
 
         internal static string Resolve(string output, string recorded) => Path.GetFullPath(recorded, output);
@@ -859,9 +871,11 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         string[] interfaces = modules.Where(module => module != "ExtractedImports").ToArray();
         JsonElement[] imports = extraction.Imports;
-        if (interfaces.Length == 0 && imports.Length == 0) return;
+        JsonElement[] assumed = extraction.InterfaceContracts;
+        if (interfaces.Length == 0 && imports.Length + assumed.Length == 0) return;
         if (interfaces.Length == 0) throw new InvalidDataException("Contract imports without a published interface module");
-        string[] constants = imports.Select(import => import.GetProperty("contractConstant").GetString()!).Distinct(StringComparer.Ordinal).ToArray();
+        string[] constants = imports.Concat(assumed).Select(import => import.GetProperty("contractConstant").GetString()!)
+            .Distinct(StringComparer.Ordinal).ToArray();
         AuditedOleans audited = AuditOleans(leanPath, interfaces, [], interfaces: interfaces, closures: constants,
             replayTargets: replayTargets);
         foreach (string module in interfaces) RequireAuditedModule(audited, module, artifact(module));
@@ -876,6 +890,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);
+        }
+        // An assumed contract has no published digest; only its kind is pinned.
+        foreach (JsonElement contract in assumed)
+        {
+            string constant = contract.GetProperty("contractConstant").GetString()!;
+            AuditedClosure closure = closures[constant];
+            if (closure.error is not null) throw new InvalidDataException(closure.error);
+            if (closure.kind != "method")
+                throw new InvalidDataException("Assumed interface contract is not a method contract: " + constant);
         }
         if (checkedClosures is not null)
             foreach (var (name, closure) in closures) checkedClosures.Add(name, closure);
@@ -995,16 +1018,27 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     static AssumedContract[]? AssumedContractsOrNull(JsonElement extraction) =>
         AssumedContracts(extraction) is { Length: > 0 } assumed ? assumed : null;
 
-    static AssumedContract[] AssumedContracts(JsonElement extraction) =>
-        extraction.TryGetProperty("imports", out JsonElement imports)
-            ? AssumedContract.Ordered(imports.EnumerateArray().SelectMany(ImportedAssumedContracts)) : [];
+    static AssumedContract[] AssumedContracts(JsonElement extraction)
+    {
+        var published = ImportSlots(extraction).SelectMany(ImportedAssumedContracts);
+        var interfaces = InterfaceContractAssumptions(extraction).Select(contract =>
+            new AssumedContract(contract.identity.Split("::", 2)[0], contract.identity,
+                "Every implementation must satisfy " + contract.contractConstant));
+        return AssumedContract.Ordered(published.Concat(interfaces));
+    }
 
     static string? ImportAssumption(JsonElement import) =>
         import.TryGetProperty("certificationAssumption", out JsonElement assumption) ? assumption.GetString() : null;
 
     static bool HasContractImports(ExtractionIdentity extraction) =>
-        extraction.Sources.ContainsKey("ExtractedImports") == (extraction.Imports.Length > 0) ? extraction.Imports.Length > 0
+        extraction.Sources.ContainsKey("ExtractedImports") == (ImportSlots(extraction.Root).Length > 0)
+            ? ImportSlots(extraction.Root).Length > 0
             : throw new InvalidDataException("Contract import slots and the generated import premise disagree");
+
+    // Published imports, then assumed interface contracts, in the slot order of `Extracted.ImportsHold`.
+    static JsonElement[] ImportSlots(JsonElement extraction) =>
+        [.. extraction.TryGetProperty("imports", out JsonElement imports) ? imports.EnumerateArray() : [],
+            .. extraction.TryGetProperty("interfaceContracts", out JsonElement assumed) ? assumed.EnumerateArray() : []];
 
     // With imports, only a claim conditional on exactly the generated import premise is certified.
     static AuditRequest ProofTheorem(string theorem, ExtractionIdentity extraction) => !HasContractImports(extraction) ? ProofTheorem(theorem)
@@ -1017,7 +1051,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     {
         if (!HasContractImports(extraction)) return [];
         int methods = extraction.Root.GetProperty("methods").GetArrayLength();
-        object[] slots = [.. extraction.Imports.Select(import => (object)new { app = new object[] {
+        object[] slots = [.. ImportSlots(extraction.Root).Select(import => (object)new { app = new object[] {
             AuditConstant("CIL.Safety." + (import.GetProperty("contractKind").GetString() == "method" ? "MethodContract" : "OutcomeContract") + ".Holds"),
             "_", "_", AuditConstant(import.GetProperty("contractConstant").GetString()!), new { bvar = 0 },
             new { nat = methods + import.GetProperty("slot").GetInt32() } } })];
@@ -1028,14 +1062,27 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     static string[] ContractImportAssumptions(JsonElement extraction) =>
-        extraction.TryGetProperty("imports", out JsonElement imports) ? imports.EnumerateArray().Select(import =>
+        ImportSlots(extraction).Select(import =>
             "_root_.CIL.Safety." + (import.GetProperty("contractKind").GetString() == "method" ? "MethodContract" : "OutcomeContract") +
             ".Holds _root_." + import.GetProperty("contractConstant").GetString() + " linked " +
-            (extraction.GetProperty("methods").GetArrayLength() + import.GetProperty("slot").GetInt32())).ToArray() : [];
+            (extraction.GetProperty("methods").GetArrayLength() + import.GetProperty("slot").GetInt32())).ToArray();
+
+    sealed record AssumedInterfaceContract(int slot, string identity, string member, string contractConstant,
+        string acceptedVia, string deploymentObligation);
+
+    static AssumedInterfaceContract[] InterfaceContractAssumptions(JsonElement extraction) =>
+        extraction.TryGetProperty("interfaceContracts", out JsonElement contracts) ? contracts.EnumerateArray().Select(contract =>
+            new AssumedInterfaceContract(contract.GetProperty("slot").GetInt32(), contract.GetProperty("identity").GetString()!,
+                contract.GetProperty("member").GetString()!, contract.GetProperty("contractConstant").GetString()!,
+                "assumed-interface-contract",
+                "Assumed, not proved: every implementation the runtime can select for this interface member must satisfy " +
+                "the contract, with each call's result and effect determined by the receiver, the arguments and the " +
+                "modelled memory. No implementation, certification or deployment check discharges it, and an " +
+                "unsatisfiable contract makes the caller proof vacuous.")).ToArray() : [];
 
 }
 
-/// <summary>An export, named by assembly and identity, whose contract its publisher assumed without proof.</summary>
+/// <summary>A contract a publisher or caller assumes without proof, identified by assembly and member.</summary>
 sealed record AssumedContract(
     [property: System.Text.Json.Serialization.JsonPropertyName("assemblyIdentity")] string AssemblyIdentity,
     [property: System.Text.Json.Serialization.JsonPropertyName("identity")] string Identity,

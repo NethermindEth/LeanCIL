@@ -70,6 +70,7 @@ theorem memoryOfAllocations_wellFormed (allocations : List Allocation) (views : 
       simp only [atId, decide_eq_true_eq] at checked
       exact ⟨allocation, by simp [memoryOfAllocations, atId], checked⟩
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   frameLabels identity label found := by
     simp only [allocationsViewsValid, Bool.and_eq_true, List.all_eq_true] at valid
     obtain ⟨allocation, present, kind⟩ := Memory.frameLabel_eq_some.mp found
@@ -537,6 +538,7 @@ theorem fixtureMemory_wellFormed (width : Nat) (buffers : List (List (BitVec 8))
     exact ⟨⟨.callerStack, ⟨width, 1, []⟩, true, [width]⟩,
       by simp [fixtureMemory, inBounds], by simp⟩
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   frameLabels := .of_unlabeled fun _ _ present _ kind => by
     simp only [fixtureMemory] at present
     split at present

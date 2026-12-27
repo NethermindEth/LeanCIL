@@ -152,7 +152,7 @@ theorem checked_broadcast_andNot (left right : W64) :
 /-- A full-width shift count is held in an opaque local so its high bits stay unspecified. -/
 @[cil_code] def broadcastShiftMethod (profile : FeatureProfile) (reference : Extraction.MethodRef)
     (lane : W32) (declared : DeclaredSignature) (environment : LayoutEnvironment) : Method := {
-  profile := profile, returnsValue := true, locals := [.v128 0], declared := declared,
+  profile := profile, returnsValue := true, locals := [.v128 0#128], declared := declared,
   environment := environment
   localKinds := [.vector128], opaqueVectorLocals := [0]
   code := [.ldarg 1, .call Extraction.createScalarUnsafeMethod {}, .stloc 0,
@@ -217,6 +217,18 @@ theorem checked_broadcast_shiftRight (value count : W64) :
 
 #print axioms checked_broadcast_shiftRight
 
+/-- An explicit zero operand has the same form as the result of Vector128.Zero. -/
+@[cil_eval] theorem vectorZero128 : (0 : BitVec 128) = 0#128 := rfl
+#print axioms vectorZero128
+
+/-- An explicit zero operand has the same form as the result of Vector256.Zero. -/
+@[cil_eval] theorem vectorZero256 : (0 : BitVec 256) = 0#256 := rfl
+#print axioms vectorZero256
+
+/-- An explicit zero operand has the same form as the result of Vector512.Zero. -/
+@[cil_eval] theorem vectorZero512 : (0 : BitVec 512) = 0#512 := rfl
+#print axioms vectorZero512
+
 attribute [cil_eval]
   CIL.Vector.intrinsic_create128 CIL.Vector.intrinsic_create128_broadcast
   CIL.Vector.intrinsic_create256 CIL.Vector.intrinsic_create256_broadcast
@@ -239,7 +251,7 @@ attribute [cil_eval]
   CIL.Vector.intrinsic_equal_all256 CIL.Vector.intrinsic_extractMSB64_256
   CIL.Vector.intrinsic_sum64_256 CIL.Vector.intrinsic_extract256
   CIL.Vector.intrinsic_reinterpret256
-  CIL.Vector.intrinsic_zero256 CIL.Vector.intrinsic_ones256
+  CIL.Vector.intrinsic_zero256 CIL.Vector.intrinsic_zero512 CIL.Vector.intrinsic_ones256
   CIL.Vector.intrinsic_permute256 CIL.Vector.intrinsic_blend256
   CIL.Vector.intrinsic_avx_blend256 CIL.Vector.intrinsic_align256
   CIL.Vector.intrinsic_ternary256 CIL.Vector.intrinsic_ashr256

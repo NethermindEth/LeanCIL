@@ -126,7 +126,7 @@ theorem step_ne_raise {body : CIL.Method} {operation : CIL.Instruction} {pc : Na
     (h : step body operation pc args frame stack m = .ok (.raise location object raised after)) :
     False := by
   unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructObject modelStep observedCall runModel featureCall
+    constructAggregate constructHolder constructObject modelStep observedCall runModel featureCall
     typedTransferCall skipInitCall initializeSpanHome spanInPlaceCall at h
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first

@@ -169,11 +169,19 @@ theorem Memory.Renamed.staticLoadResult {mapping : AllocationRenaming}
     obtain ⟨memories, rfl⟩ := paired
     obtain ⟨rfl, rfl, _⟩ := cached_static_reference_checked _ _ _ _ _ _ cached sourceLoaded
     dsimp only
-    rw [memories.read sourceReference bound]
-    apply ((ResultEquivalent.eq_refl _).checkedAt (.address sourceReference) _).bind
-    intro loaded other same
-    subst same
-    split <;> first | exact .ok ⟨memories, rfl⟩ | exact .error _
+    cases arrayed : descriptor.array with
+    | some element =>
+      apply (memories.loadArraySlot sourceFormed sourceReference bound element).bind
+      intro loaded other same
+      subst same
+      exact .ok ⟨memories, rfl⟩
+    | none =>
+      simp only
+      rw [memories.read sourceReference bound]
+      apply ((ResultEquivalent.eq_refl _).checkedAt (.address sourceReference) _).bind
+      intro loaded other same
+      subst same
+      split <;> first | exact .ok ⟨memories, rfl⟩ | exact .error _
 
 #print axioms Memory.Renamed.staticLoadResult
 

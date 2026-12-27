@@ -100,7 +100,10 @@ Gate, variant and project names use letters, digits, `_`, `.` and `-`; gate and 
 must be unique ignoring case. A variant cannot be named `production`, and `profiles` must not
 repeat a profile. Unknown manifest properties are rejected. A gate may also give
 `initializedTypes` and `typeArguments`, with the meaning of the `extract` options
-`--assume-initialized` and `--type-argument`, and the contract import keys below.
+`--assume-initialized` and `--type-argument`, the contract import keys below, and
+`interfaceContracts` and `interfaceSources`. These list the `--assume-interface-contract` and
+`--assume-interface-source` values respectively. Source paths are relative to the manifest.
+A change to a named interface source selects the gate with `--changed`.
 
 | Key | Meaning |
 | --- | --- |
@@ -119,7 +122,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments` and the contract import keys for every gate that does not give its own; each key is taken separately. |
+| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -209,12 +212,18 @@ instead of `rfl`; raw `invoke ... = .ok (final, values)` includes `Memory`, whic
 `DecidableEq` instance, and elaborator `whnf` under `rfl` can exhaust memory or heartbeats where
 kernel reduction completes in seconds.
 
-Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds` or
-`OutcomeContract.HoldsCLR` of a contract, and a refutation states the matching `Refuted` with
-the same arguments: a definite counterexample, as in
-[Refute a contract](PROOFS-CONTRACTS.md#refute-a-contract). A gate whose production theorem states
-anything else has no refutation to compare, so each of its `rejected` variants fails at stage
-`statement identity`.
+Production's theorem states `MethodContract.Holds`, `OutcomeContract.Holds`,
+`OutcomeContract.HoldsCLR` or `OutcomeContract.HoldsAtEntryCLR` of a contract, of
+`Extracted.program`, at the index of the extraction's entry method, the method the gate names. It
+may state that claim given assumed imports, as `HoldsGiven Extracted.program imports (fun linked =>
+c.Holds linked index)`. The theorem audit reads that statement through definitions at its head,
+and the index through definitions of a numeral such as `bind_method` declares, as for a
+refutation. A production theorem that verifies but states
+anything else, such as a helper lemma or a contract of a callee, fails at stage
+`statement identity`, and its gate has no refutation to compare, so each of its `rejected`
+variants fails at that stage too. A refutation states the matching `Refuted` with the same
+arguments: a definite counterexample, as in
+[Refute a contract](PROOFS-CONTRACTS.md#refute-a-contract).
 
 A variant passes as follows:
 
@@ -298,12 +307,17 @@ paths select by file kind:
 - A file under a project's directory selects every variant built from that project.
 - A `.cs` file selects the variants whose extracted reachable methods have PDB sequence points
   in it. A variant without debug information, or with referenced assemblies, is selected.
+- A `.cs` file that declares a constant, an enum or a parameter default value, which the compiler
+  copies into the IL of its users, selects every variant whose extracted assembly sits beside an
+  assembly compiled from that file, as the assemblies' portable PDBs record. Matching is textual:
+  `const`, `enum`, `DefaultParameterValue`, `DefaultParameterValueAttribute` and assignments
+  count even in a comment. A removed file counts as declaring an inlined value.
 - An assembly selects the variants extracted from it.
 - A `.csproj`, `.props` or `.targets` file selects every candidate.
 
 A variant whose program is compared still extracts the variant it compares with, and a variant
-whose statement is compared still verifies production for that gate and profile, whether or not
-those are selected.
+whose statement is compared still verifies production for that gate and profile. Even when
+only the variant is selected, the production theorem must name the gate's entry method.
 
 ### Plan jobs
 

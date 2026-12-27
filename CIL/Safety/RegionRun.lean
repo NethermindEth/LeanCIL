@@ -173,7 +173,7 @@ theorem run_congr_region {program other : CIL.Program} {region : Nat → Nat →
               simp only
               split
               · rfl
-              · cases loadLocal result.1 (.bytes kind temporary) with
+              · cases loadLocal result.1 (constructorSlot kind temporary) with
                 | error fault => rfl
                 | ok value => exact ih method (pc + 1) args frame' _ _ resume
 
