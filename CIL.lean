@@ -174,6 +174,7 @@ import CIL.Safety.SpanWrites
 import CIL.Safety.ArrayContents
 import CIL.Safety.ArrayPoolContracts
 import CIL.Safety.ArrayResultContracts
+import CIL.Safety.PoolFrames
 import CIL.Types
 import CIL.VectorMemory
 import CIL.VectorMemoryLemmas

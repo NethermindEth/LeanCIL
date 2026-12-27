@@ -101,6 +101,7 @@ import Tests.PercentRuntime
 import Tests.PinnedIndexScaling
 import Tests.PlatformDefinitions
 import Tests.PointerOperations
+import Tests.PoolFrames
 import Tests.PrimitiveArrays
 import Tests.ProfileContract
 import Tests.ProfileEmbedding
