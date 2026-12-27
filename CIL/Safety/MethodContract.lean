@@ -6406,10 +6406,11 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       if let some #[l, r] := argumentsOf? pt ``And 2 then
         work := work.push (mkApp3 (mkConst ``And.right) l r curProof, r)
         work := work.push (mkApp3 (mkConst ``And.left) l r curProof, l)
-      else if let some (_, lhs, rhs) := pt.eq? then
+      else if let some (eqTy, lhs, rhs) := pt.eq? then
         let l := lhs.consumeMData
         let r := rhs.consumeMData
-        if memEq?.isNone && afterFVar?.isSome then
+        -- Comparing a returned flag with the entry memory can evaluate its entire condition.
+        if memEq?.isNone && afterFVar?.isSome && (← whnf eqTy).isConstOf ``Memory then
           if (← exprMemEq l afterMem) && (← exprMemEq r beforeMem) then
             let typedEq ← if l == afterMem && r == beforeMem then pure curProof
               else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) curProof)

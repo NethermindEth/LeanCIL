@@ -576,7 +576,10 @@ trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When 
 postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
 `output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
-to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
+to `before`. Only equalities of type `Memory` are checked for this substitution. A returned flag
+such as `if decide (left < right) then 1 else 0` stays symbolic during that check, even when
+the comparison reads large operands from memory.
+Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting
 `@[cil_input_below]` subterms in the remaining goal target back to caller memory.
 

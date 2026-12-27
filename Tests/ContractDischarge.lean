@@ -5447,4 +5447,76 @@ error: cil_contract_rfl: contract postcondition mismatch
 example (a : CIL.W64) : a <<< 3 = a >>> 3 := by
   cil_contract_rfl
 
+/-! ## Forwarding an expensive borrow flag (#970) -/
+
+/-- The consumer reads a little-endian integer one byte at a time. -/
+private def byteSum (bytes : Nat → BitVec 8) (offset : Nat) : Nat → Nat
+  | 0 => 0
+  | count + 1 => (bytes offset).toNat + 256 * byteSum bytes (offset + 1) count
+
+/-- A 256-bit operand whose comparison would expand both recursive byte sums. -/
+private def inputValue (memory : Memory) (reference : Reference) : BitVec 256 :=
+  BitVec.ofNat 256 (byteSum (fun index => (memory.cells reference.allocation index).bits)
+    reference.offset (wideView reference).width)
+
+/-- Entering a new frame preserves every byte of a caller operand. -/
+@[cil_input_below]
+private theorem inputValue_below {watermark : Nat} {before after : Memory}
+    (below : MemoryBelow watermark before after) {reference : Reference}
+    (old : reference.allocation < watermark) :
+    inputValue after reference = inputValue before reference := by
+  unfold inputValue
+  simp only [below.cells _ old]
+#print axioms inputValue_below
+
+/-- The helper compares two caller-owned operands. -/
+private def borrowRef : CIL.Extraction.MethodRef := {
+  compareFlagRef with parameters := [.byref vector256UInt64, .byref vector256UInt64] }
+
+/-- The helper returns the exact unsigned borrow bit. -/
+private def borrowContract : MethodContract (Reference × Reference) CIL.W32 where
+  args pair := [.reference (.address pair.1), .reference (.address pair.2)]
+  results value := [.scalar (.i32 value)]
+  pre pair memory := ValidCall memory [wideView pair.1, wideView pair.2] []
+  footprint _ := []
+  post pair memory _ value :=
+    value = if decide (inputValue memory pair.1 < inputValue memory pair.2) then 1 else 0
+
+/-- The void caller retains the helper's input requirements and empty footprint. -/
+private def discardBorrowContract : MethodContract (Reference × Reference) Unit where
+  args pair := [.reference (.address pair.1), .reference (.address pair.2)]
+  results _ := []
+  pre pair memory := ValidCall memory [wideView pair.1, wideView pair.2] []
+  footprint _ := []
+  post _ _ _ _ := True
+
+/-- The void forwarder drops the comparison before returning. -/
+@[cil_code] private def discardBorrow : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call borrowRef {}, .pop, .ret]
+  locals := [], returnsValue := false, links := [(2, .direct 1)] }
+
+/-- The reporting forwarder passes the comparison through Boolean return storage. -/
+@[cil_code] private def reportBorrow : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call borrowRef {}, .ret]
+  locals := [], returnsValue := true, links := [(2, .direct 1)]
+  declared := { returnType := .primitive .boolean } }
+
+/-- Discarding the returned flag fits the default heartbeat limit. -/
+theorem discard_borrow_holds (program : CIL.Program) (found : program[0]? = some discardBorrow)
+    (callee : borrowContract.Holds program 1) :
+    discardBorrowContract.Holds program 0 := by
+  intro ⟨left, right⟩ memory valid
+  cil_contract_steps [found, callee]
+  cil_contract_returns
+#print axioms discard_borrow_holds
+
+/-- Returning the exact flag at caller memory fits the default heartbeat limit. -/
+theorem report_borrow_holds (program : CIL.Program) (found : program[0]? = some reportBorrow)
+    (callee : borrowContract.Holds program 1) :
+    borrowContract.Holds program 0 := by
+  intro ⟨left, right⟩ memory valid
+  cil_contract_steps [found, callee]
+  cil_contract_returns
+#print axioms report_borrow_holds
+
 end Tests.ContractDischarge
