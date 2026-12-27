@@ -16,4 +16,11 @@ public static class ExceptionClasses
         if (value > byte.MaxValue) throw new ReaderException("value does not fit a byte");
         return value;
     }
+
+    /// <summary>Returns the value or throws a <see cref="ReaderException"/> with its formatted value.</summary>
+    public static uint CheckedFormatted(uint value)
+    {
+        if (value > byte.MaxValue) throw new ReaderException($"value {value} does not fit a byte");
+        return value;
+    }
 }

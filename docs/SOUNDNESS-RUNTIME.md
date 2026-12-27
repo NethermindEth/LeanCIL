@@ -526,6 +526,12 @@ it outside that constructor carry no such rows, so the extractor refuses them by
 to another `System.Exception` constructor stays an unbound external call. `throw` of such an
 instance raises `.thrownClass`.
 
+A message built by the default interpolated string handler with integer holes can pass through
+the same constructor. For example, `throw new ReaderException($"value {value} does not fit a byte")`
+allocates an opaque string before constructing the exception. The fault preserves the same
+class as a literal message. An explicit heap budget stops the run at `newString` because the
+message size is unknown.
+
 Memory a caller passes may record any runtime type, so `Memory.WellFormed` alone does not stop
 one allocation from claiming two unrelated classes, and fields of two such classes may then
 alias. A proof that needs instances of unrelated classes to be different objects states
