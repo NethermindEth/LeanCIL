@@ -52,11 +52,11 @@ def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEn
       code := decoded.code, initLocals := decoded.initLocals, handlers := decoded.handlers }
     arguments
 
-/-- Find a unique matching type row in a carried slice. Forwarders are resolved against
-the referenced assembly's identity columns before the implementation is searched. -/
+/-- Resolve a type reference from its own slice to a unique carried definition, following
+    forwarders by the referenced assembly's identity columns. -/
 private def constructorTypeLinks (env : MetadataEnv) (slices : List MetadataSlice)
-    (token : Nat) : Option (List MetadataLink) := do
-  let (columns, _, parts) ← (typeRefQualified env 0 resolveFuel token).toOption
+    (source token : Nat) : Option (List MetadataLink) := do
+  let (columns, _, parts) ← (typeRefQualified env source resolveFuel token).toOption
   let some referenced ← (env.referencePosition columns token).toOption | none
   let slice ← slices[referenced]?
   let index ← (env.slice referenced token).toOption
@@ -85,10 +85,9 @@ private def insertConstructorLink (link : MetadataLink) : List MetadataLink → 
 
 /-- Resolve each distinct constructor MemberRef in first-site order. A repeated token must
 name the same complete specialization as its first occurrence. -/
-private def distinctConstructorSites? (body : BodyEvidence) (arity ownerArity : Nat)
+private def distinctConstructorSites? (body : BodyEvidence) (reader : Nat → Option Nat)
     (sites : List (Nat × SpecializedMethod)) :
     Option (List (Nat × CallSite × SpecializedMethod)) := do
-  let reader ← body.constructorTokenReader? arity ownerArity (indexed := !sites.tail.isEmpty)
   let (_, reversed) ← sites.foldlM
     (init := ((∅ : Std.TreeMap Nat SpecializedMethod), [])) fun (seen, kept) (pc, callee) => do
       let token ← reader pc
@@ -103,17 +102,19 @@ private def distinctConstructorSites? (body : BodyEvidence) (arity ownerArity : 
   return reversed.reverse
 
 /-- Bind external class constructors in the original caller to managed definitions. For each
-`(pc, callee)` the added rows resolve the MemberRef of the `newobj` at `pc`; its defining
-assembly, MethodDef and signature must match `callee`. A MemberRef several sites name binds once,
-to one callee. The caller retains its own bytes, rows and declared signature, and its pins gain
-each defining assembly they lack; a carried facade stays unpinned. -/
+`(pc, callee)` the added rows resolve the MemberRef of the `newobj` or base-constructor `call`
+at `pc`. The defining assembly, MethodDef and signature must match `callee`. Several sites naming
+one MemberRef bind it once to one callee. The caller retains its own bytes, rows and declared
+signature. Its pins gain each missing defining assembly. A carried facade stays unpinned. -/
 def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     (sites : List (Nat × SpecializedMethod)) (dependencies : List MetadataSlice) :
     Option BodyEvidence := do
   let arity := source.genericParameters.length
   let ownerArity := source.ownerParameters.length
   guard (!sites.isEmpty)
-  let distinct ← distinctConstructorSites? body arity ownerArity sites
+  let indexed := !sites.tail.isEmpty
+  let candidates ← body.constructorCandidates? arity ownerArity indexed
+  let distinct ← distinctConstructorSites? body candidates sites
   let (first, _, _) ← distinct.head?
   let slices := body.metadata.others ++ dependencies
   let initial := { body.metadata with others := slices }
@@ -131,14 +132,17 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     let [position] := identities.zipIdx.filterMap (fun (id, i) =>
         if id == callee.assembly.identity then some i else none) | none
     return (⟨linkDefinition, token, position, callee.closed.token⟩ : MetadataLink)
-  let index ← (env.slice 0 first).toOption
-  let links := body.metadata.own.rows.flatMap fun (key, _) =>
-    if metadataTableOf key == Table.typeRef && (index.link linkDefinition key).isNone then
-      (constructorTypeLinks env initial.slices key).getD []
-    else []
-  let ordered := (members ++ links).foldr insertConstructorLink body.metadata.own.links
-  let own := { body.metadata.own with links := ordered }
-  let metadata := { initial with own }
+  -- Carrying a facade also changes how the caller's references resolve their base types.
+  let originals ← body.metadata.slices.zipIdx.mapM fun (slice, position) => do
+    let index ← (env.slice position first).toOption
+    let links := slice.rows.flatMap fun (key, _) =>
+      if metadataTableOf key == Table.typeRef && (index.link linkDefinition key).isNone then
+        (constructorTypeLinks env initial.slices position key).getD []
+      else []
+    let additions := if position == 0 then members ++ links else links
+    return { slice with links := additions.foldr insertConstructorLink slice.links }
+  let own :: others := originals | none
+  let metadata : MethodMetadata := { own, others := others ++ dependencies }
   let tables ← metadata.tables.toOption
   let linked := { body with metadata, identities, tables, pinned := pins }
   let env ← linked.environment.toOption
@@ -165,7 +169,11 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     match bound.lookup entry.1 with
     | some managed => (entry.1, .call managed)
     | none => entry
-  return { linked with tokens := { operands } }
+  let result := { linked with tokens := { operands } }
+  -- Check every field against the linked lineage and confirm each physical call site.
+  let physical ← result.constructorTokenReader? arity ownerArity indexed
+  guard (sites.all fun (pc, _) => physical pc == candidates pc)
+  return result
 
 /-- The feature certificate checks this method's mask and code against its pinned body's
     specialization, using the constant returns of the surrounding records. -/

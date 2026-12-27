@@ -137,6 +137,12 @@ public static class LimitReader
         return value.Value;
     }
 }
+public sealed class ReaderException : System.Exception
+{
+    public readonly ulong Code;
+    public ReaderException(ulong code) : base((string)null!) { Code = Mix.Step(code); }
+    public static void Raise(ulong code) => throw new ReaderException(code);
+}
 """);
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
 string app = Path.Combine(appDirectory, "bin", "MultiFixture.App.dll");
@@ -146,7 +152,7 @@ if (Sha(substitute) == libSha)
 
 string Artifact(string name) => fixture.Artifact(name);
 string[] Reference(string path) => MultiAssemblyFixture.Reference(path);
-// One Lean check covers every accepted case; `leancil verify` runs only where its recheck is tested.
+// Batch the ordinary proofs. Verify the bound CoreLib constructor in its own module.
 GeneratedEvidence evidence = new(Path.Combine(root, "accepted"));
 
 string Extract(string name, string selector, bool referencedBody, string[] extra)
@@ -184,7 +190,8 @@ void Proved(string name, string selector, string proof, bool referencedBody, par
 void Verified(string name, string selector, string proof, bool referencedBody, params string[] extra)
 {
     _ = Extract(name, selector, referencedBody, extra);
-    Run([.. cli, "verify", Artifact(name), "--proof", At(proof), "--theorem", "MultiAssemblyProof.correctness"]);
+    Run([.. cli, "verify", Artifact(name), "--proof", At(proof), "--theorem", "MultiAssemblyProof.correctness"],
+        streamOutput: true, progress: "Verify " + name);
     Console.WriteLine("PASS cross-assembly " + name + ": verified through the CLI");
 }
 
@@ -301,6 +308,10 @@ Proved("RunAppGenericOff", "MultiFixture.Application::RunAppGenericOff(ulong)",
 Decided(("RunAppGenericOff", false), ("RunGenericOn", true));
 Proved("ScaledGenericPlain", "MultiFixture.Application::ScaledGenericPlain(ulong)",
     "Tests/MultiAssembly/Scaled.lean", referencedBody: true);
+
+// The constructor carries Lib's rows before the System.Runtime facade and CoreLib.
+Verified("ReaderException", "MultiFixture.ReaderException::Raise(ulong)",
+    "Tests/MultiAssembly/ReaderException.lean", referencedBody: true);
 
 // Static readonly values and static constructors of Lib types, under initialization assumptions named
 // `Namespace.Type, Assembly`: App loads Lib's literal and helper-initialized fields, and Lib loads its own.
