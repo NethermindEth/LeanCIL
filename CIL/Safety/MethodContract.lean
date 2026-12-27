@@ -7559,7 +7559,7 @@ syntax "cil_contract_steps" "[" term,* "]" : tactic
 syntax "cil_contract_steps" "[" term,* "]" " with " ident ident ident : tactic
 /-- As `cil_contract_steps`, but stop silently after at most `count` steps. -/
 syntax "cil_contract_steps" num "[" term,* "]" : tactic
-/-- As `cil_contract_steps`, but stop silently once `continuation` closes the goal. -/
+/-- Stop once `continuation` closes the goal or a `RunCut` leaves its invariant. -/
 syntax "cil_contract_steps" "[" term,* "]" " until " term : tactic
 
 open Lean Elab Tactic Meta in
@@ -7604,18 +7604,22 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
   withMainContext do
   let saved ← saveState
   try
-    unless continuation.raw.isIdent || continuation.raw.isOfKind ``Lean.Parser.Term.app do
+    let shape := match continuation with
+      | `(term| ($inner:term)) => inner.raw
+      | _ => continuation.raw
+    unless shape.isIdent || shape.isOfKind ``Lean.Parser.Term.app do
       throwError "The continuation requires its reached goal"
     let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
       Term.elabTerm continuation none
     let proof ← instantiateMVars proof
     if proof.hasMVar then throwError "The continuation requires its reached goal"
     let direct ← Term.exprToSyntax proof
-    if (← Meta.whnfUntil (← Meta.inferType proof) ``RunCut).isSome then
+    let type ← Meta.inferType proof
+    if (← Meta.whnfUntil type ``RunCut).isSome then
       return (direct, ← `(tactic| (first
         | (refine CIL.Safety.RunCut.wp $direct _ _ ?_; cil_head_beta)
         | (refine CIL.Safety.RunCut.apply $direct _ _ ?_; cil_head_beta))))
-    let suffix ← if (← Meta.whnfUntil (← Meta.inferType proof) ``WP).isSome then
+    let suffix ← if (← Meta.whnfUntil type ``WP).isSome then
       let adapted ← Term.withoutErrToSorry <| Term.withSynthesize <|
         Term.elabTerm (← `(term| CIL.Safety.WP.adequate.mp $direct)) none
       Term.exprToSyntax adapted
@@ -9421,11 +9425,20 @@ elab_rules : tactic
         return false
     unless closedDirect do
       let prepared ← prepareContractWalk facts.getElems
-      withMainContext <| evalTactic (← `(tactic| (
-        cil_normal_run
-          repeat first
-          | (cil_strict $finish)
-          | cil_contract_step_normalized [$[$prepared:term],*])))
+      let finish ← `(tactic| cil_strict $finish)
+      withMainContext <| withNormalRun do
+        repeat
+          if (← getGoals).isEmpty then break
+          let saved ← saveState
+          try
+            evalTactic finish
+            -- The cut invariant belongs to the caller, even when it is itself a run.
+            break
+          catch _ => saved.restore
+          try cilContractStepNormalized prepared
+          catch _ =>
+            saved.restore
+            break
     exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic Meta in

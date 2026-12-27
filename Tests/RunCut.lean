@@ -97,6 +97,26 @@ theorem three_meets_cut {program : CIL.Program} {method : Nat}
 
 #print axioms three_meets_cut
 
+/-- The invariant asks for a run with a stronger postcondition. Leave it at the join even though
+    the walk could step its return instruction. -/
+theorem stops_at_run_invariant {program : CIL.Program} {method : Nat}
+    (found : program[method]? = some selectBody)
+    (flag : CIL.W32) (memory : Memory) (frame : Frame) :
+    ∃ fuel result returned,
+      run program fuel method 4 [.scalar (.i32 flag)] frame [] memory = .ok (result, returned) ∧
+        result = leaveFrame frame memory := by
+  have cut : RunCut program method 5 [.scalar (.i32 flag)] frame
+      (fun stack current => ∃ fuel result returned,
+        run program fuel method 5 [.scalar (.i32 flag)] frame stack current =
+          .ok (result, returned) ∧ selected frame memory result returned)
+      (fun result _ => result = leaveFrame frame memory) := by
+    rintro stack current ⟨fuel, result, returned, ran, post⟩
+    exact ⟨fuel, result, returned, ran, post.1⟩
+  cil_contract_steps [found] until cut
+  exact (onlyThree found flag memory frame).apply _ _ ⟨rfl, rfl⟩
+
+#print axioms stops_at_run_invariant
+
 /-- The join as a `WP` goal, from `2` on the stack. -/
 example {program : CIL.Program} {method : Nat} (found : program[method]? = some selectBody)
     (flag : CIL.W32) (memory : Memory) (frame : Frame) :
