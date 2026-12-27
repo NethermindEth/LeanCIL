@@ -84,9 +84,25 @@ inductive ExceptionIdentity where
   deriving DecidableEq, Repr
 
 /-- The fault that witnesses an explicit throw of a contract's exception. -/
-@[simp] def ExceptionIdentity.fault : ExceptionIdentity → ExecutionFault
+def ExceptionIdentity.fault : ExceptionIdentity → ExecutionFault
   | .runtime exception => .thrown exception
   | .declared identity => .thrownClass identity
+
+/-- A known runtime exception witnesses a throw of its runtime type. -/
+@[simp] theorem ExceptionIdentity.fault_runtime (exception : ExceptionType) :
+    (ExceptionIdentity.runtime exception).fault = .thrown exception := rfl
+#print axioms ExceptionIdentity.fault_runtime
+
+/-- A declared exception witnesses a throw of its scoped class. -/
+@[simp] theorem ExceptionIdentity.fault_declared (identity : CIL.Extraction.TypeExpr) :
+    (ExceptionIdentity.declared identity).fault = .thrownClass identity := rfl
+#print axioms ExceptionIdentity.fault_declared
+
+/-- Exhausting the interpreter's fuel never witnesses a raise. -/
+@[simp] theorem ExceptionIdentity.fault_ne_fuelExhausted (exception : ExceptionIdentity) :
+    exception.fault ≠ .fuelExhausted := by
+  cases exception <;> simp
+#print axioms ExceptionIdentity.fault_ne_fuelExhausted
 
 /-- An invalid state never witnesses a raise, even when the caller chose the exception. -/
 @[simp] theorem ExecutionFault.invalidState_ne_raise (exception : ExceptionIdentity) :
