@@ -61,6 +61,7 @@ The fact list holds proved facts the steps depend on: hypotheses, lemmas or appl
 | Numeric local stores and loads over symbolic memory | `cil_checked_steps (snapshots := snapshots) [facts]`, `cil_contract_steps (snapshots := snapshots) [facts]` | See [snapshot walks](PROOFS-CONTRACTS.md#walk-local-stores-and-loads-with-snapshots) |
 | A `Segment` or `SegmentRun` boundary | `cil_segment n [facts]`, `cil_segment_steps [facts]` | See [segments](#place-code-and-compose-segments) |
 | A loop path | `cil_loop_steps`, `cil_loop_advance`, `cil_loop_recurse`, `cil_loop_call`, `cil_loop_finish` | See [loops](#step-loops) |
+| A path that raises out of the method | `cil_loop_unwind`, `cil_loop_raise`, `cil_loop_call` | See [unwinding](#raise-through-finally-handlers) |
 
 In every counted form a call counts as one step: the callee runs to its return and the residual
 starts at the caller's next instruction. `cil_checked_steps`, `cil_contract_steps` and
@@ -377,6 +378,11 @@ value, and an address's with `staticAddress_site`
 table. A load of an opaque value read from the caller's memory takes its result from a fact,
 supplied or, for the loop tactics, in the context; a supplied fact on the read wins over the site.
 
+A `leave` out of a protected range enters each finally handler it passes, and the handler's `endfinally` resumes the leave.
+The `cil_step` simprocs of [FinallySteps](../CIL/Safety/FinallySteps.lean) evaluate the clause choice for a closed body, so every stepping tactic, the loop tactics included, takes both instructions.
+The frame entering a handler records the pending leave in its `resumptions`, written as an update of the frame the step started from.
+An `endfinally` that ends a handler an exception entered steps to a `raise` of that exception.
+
 ### Consumer stepping regressions
 
 The public tactics handle store and load facts, branch conditions, memory operations, profile
@@ -681,11 +687,11 @@ tactic only continues, such as the loop path after `cil_loop_advance` or the con
 | --- | --- | --- |
 | `invariant`, `invariant.part<n>` | the loop head's invariant at the reached state, or its `n`th part | `cil_loop_recurse`, `cil_loop_continue` |
 | `measure` | the measure's decrease at a back edge | `cil_loop_recurse`, `cil_loop_continue` |
-| `precondition.<callee>` | the callee contract's precondition | `cil_loop_call`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_contract_call`, `cil_formed_call`, `cil_certified_call`, `cil_contract_certified_call`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise`, `cil_contract_steps`, `cil_contract_construct` |
-| `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
+| `precondition.<callee>` | the callee contract's precondition | `cil_loop_call`, `cil_loop_raise`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_contract_call`, `cil_formed_call`, `cil_certified_call`, `cil_contract_certified_call`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise`, `cil_contract_steps`, `cil_contract_construct` |
+| `wellFormed` | the caller memory's `WellFormed` (when not discharged from context) | `cil_loop_raise`, `cil_formed_call`, `cil_formed_outcome_call`, `cil_contract_certified_call`, `cil_contract_construct` |
 | `issued` | the current frame's activation is at most the caller memory's `nextIdentity` (when not discharged from context) | `cil_contract_construct` |
 | `staticWorld` | the caller memory's static world | `cil_contract_certified_call` |
-| `raises` | the callee's `raises` equation | `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise` |
+| `raises` | the callee's `raises` equation | `cil_loop_raise`, `cil_loop_outcome_call`, `cil_loop_outcome_raise`, `cil_outcome_call`, `cil_formed_outcome_call`, `cil_outcome_raise` |
 | `postcondition`, `postcondition.part<n>` | the postcondition at a return, or its `n`th conjunct | `cil_loop_finish`, `cil_contract_steps` |
 
 The tags are named by these rules:
@@ -763,6 +769,29 @@ The normal-only rules are the `none` instances of the outcome rules. Unsupported
 invalid state and fuel exhaustion never satisfy an expected loop exception.
 [CountUntil](../Examples/Proofs/CountUntil.lean) propagates its helper's exception after earlier
 successful calls.
+
+### Raise through finally handlers
+
+`LoopOutcome` and `RunRaises` name the exception a path raises but not the memory it leaves, so they cannot say what a `finally` handler did before the exception left the method.
+`LoopUnwinds program method args exception after state` ([Unwinding](../CIL/Safety/Unwinding.lean)) states that the run from `state` raises `exception`, by the CLR mapping of `ExecutionFault.clrException`, and that the memory left once every exited frame has unwound satisfies `after`.
+A finally handler the exception passes through runs in that memory first, and its `endfinally` raises the exception again.
+`RaisesLeaving program method args memory exception after` is the method-level form, from frame entry.
+`raises_leaving_of_loop` lifts a `LoopUnwinds` at the entry state to it, and `RaisesLeaving.invoke` and `RaisesLeaving.raisesCLR` project it to `invokeWithFaultState` and `RaisesCLR`.
+Catch handlers are outside these rules.
+
+`UnwindContract` extends `OutcomeContract` with `unwound input initial final`, what a callee guarantees of the memory it unwinds to when it raises.
+`UnwindContract.Holds` requires, for every permitted input, either the normal return of the outcome contract or `RaisesLeaving` of its `raises` exception with the footprint and `unwound` clause at the unwound memory.
+`UnwindContract.Holds.outcomes` gives the `OutcomeContract.HoldsCLR` the outcome tactics take.
+The exit predicate may ignore the unwound memory.
+When the callee's `raises` reduces to `some exception`, `cil_loop_raise` enters a finally handler with that exception, even if the handler throws a different one.
+Otherwise the tactic uses the exception named by the goal and leaves the `raises` equation to prove.
+
+| Step | Use |
+| --- | --- |
+| Walk a path in an unwinding goal | `cil_loop_unwind [facts]`, which steps as `cil_loop_advance` does, takes a `throw`, an instruction that faults with a CLR exception and an `endfinally` that raises its recorded exception, enters the finally handler of the innermost protecting clause and continues there, and at the exit from the method closes `after` as `cil_loop_finish` closes a postcondition; it stops at a linked call |
+| Continue past a callee whose `MethodContract` returns | `cil_loop_call holds input at site [facts]` (`loop_unwinds_call`), with the names it gives in a terminating walk |
+| Enter a finally handler or leave the method by a callee's exception | `cil_loop_raise holds input at site [facts]` with the callee's `UnwindContract.Holds` (`loop_unwinds_call_finally`, `loop_unwinds_call_raises`); it names `unwound`, `raisedAt`, `raisedObject`, `unwoundConfined`, `unwoundPost`, `unwoundFormed`, `raisedThrown` and `unwoundFrame`, and leaves the precondition and `raises` equation as goals when nothing proves them |
+| Compose by hand | `loop_unwinds_next`, `loop_unwinds_fault`, `loop_unwinds_fault_finally`, `loop_unwinds_raise`, `loop_unwinds_raise_finally`, `loop_unwinds_induction` |
 
 ### Loop verification conditions
 
