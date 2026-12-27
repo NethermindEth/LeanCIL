@@ -244,7 +244,8 @@ theorem storeSpanField_below {memory after : Memory} {field : Reference} {view :
   exact ⟨fun _ _ => rfl,
     fun id below offset => congrFun (spanFieldWrite_other (other id below)).1 offset,
     fun id below offset writing => (spanFieldWrite_other (other id below)).2.2 writing offset,
-    fun id below offset => congrFun (spanFieldWrite_other (other id below)).2.1 offset⟩
+    fun id below offset => congrFun (spanFieldWrite_other (other id below)).2.1 offset,
+    fun _ _ => rfl⟩
 #print axioms storeSpanField_below
 
 /-- A change confined to the frame's footprint and storage newer than the caller keeps the frame.
