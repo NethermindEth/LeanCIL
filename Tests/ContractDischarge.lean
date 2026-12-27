@@ -4898,10 +4898,9 @@ theorem five_lane_outputs_manual (caller : Memory) (a b c d e : Reference) (x y 
   have _ := valid
   have _ := apart
   cil_contract_steps []
-  simp only [lane256_0, lane256_1, lane256_2, lane256_3] at
-    frameReadback frameReadback_1 frameReadback_2 frameReadback_3 frameReadback_4
-  exact ⟨frameConfined, rfl, frameReadback, frameReadback_1, frameReadback_2,
-    frameReadback_3, frameReadback_4⟩
+  refine ⟨frameConfined, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [frameReadback, frameReadback_1, frameReadback_2, frameReadback_3,
+      frameReadback_4, lane256_0, lane256_1, lane256_2, lane256_3]
 #print axioms five_lane_outputs_manual
 
 open CIL.Vector in
