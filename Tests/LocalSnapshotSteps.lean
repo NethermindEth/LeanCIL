@@ -1192,7 +1192,7 @@ theorem twelve_home_calls_keep_caller (caller entered : Memory) (home : Referenc
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
   run_tac withMainContext do
     let context ← getLCtx
-    let mut carried := 0
+    let mut carried : Nat := 0
     for decl in context do
       if decl.userName.hasMacroScopes && decl.userName.eraseMacroScopes == `localSnapshots &&
           decl.type.isAppOfArity ``LocalSnapshots 3 then
