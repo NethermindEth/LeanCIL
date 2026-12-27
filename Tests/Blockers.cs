@@ -48,8 +48,11 @@ public static class Fixture
 
     public static int Size<T>() where T : unmanaged => Unsafe.SizeOf<T>();
 
+    static T Identity<T>(T value) => value;
+
     public static ulong Excluded(ulong x, ulong y)
     {
+        x = Identity(x);
         if (Avx2.IsSupported) return (ulong)System.GC.GetGeneration(new double[(int)x]);
         return x + y;
     }
@@ -323,7 +326,8 @@ File.WriteAllText(manifest, JsonSerializer.Serialize(new
         new { signature = "Point::set_X(int)", profile = "scalar" },
         new { signature = "Cell`1::Twice(int)", profile = "scalar" },
         new { signature = "Seeded::.cctor()", profile = "scalar" },
-        new { signature = "Views::Peek(int)", profile = "scalar" }
+        new { signature = "Views::Peek(int)", profile = "scalar" },
+        new { signature = "Fixture::Excluded(ulong,ulong)", profile = "scalar" }
     }
 }));
 var report = Path.Combine(directory, "blockers.json");
@@ -345,7 +349,8 @@ void Require(bool condition, string message)
 string[] Ids(int index) => entries[index].GetProperty("blockers").EnumerateArray().Select(e => e.GetString()!).ToArray();
 
 string[] expected = ["admitted", "blocked", "blocked", "admitted", "blocked", "notChecked", "notChecked", "blocked",
-    "admitted", "notChecked", "notChecked", "blocked", "blocked", "admitted", "blocked", "blocked", "blocked"];
+    "admitted", "notChecked", "notChecked", "blocked", "blocked", "admitted", "blocked", "blocked", "blocked",
+    "admitted"];
 Require(entries.Select(e => e.GetProperty("status").GetString()).SequenceEqual(expected), "Wrong entry classification");
 Require(entries[0].GetProperty("method").GetString() == "System.UInt64 Fixture::Admitted(System.UInt64,System.UInt64)" &&
     entries[0].GetProperty("reachableMethods").GetInt32() == 1 &&
@@ -434,7 +439,7 @@ Require(entries[9].GetProperty("reason").GetString()!.Contains("Closed entry typ
     "Reference type argument not rejected at selection");
 Require(entries[10].GetProperty("reason").GetString()!.Contains("`typeArguments` must be an array"),
     "Malformed type arguments accepted");
-Require(summary.Contains("4 admitted, 9 blocked, 4 not checked") && summary.Contains("nothing here is proved") &&
+Require(summary.Contains("5 admitted, 9 blocked, 4 not checked") && summary.Contains("nothing here is proved") &&
     !summary.Contains("verified", StringComparison.OrdinalIgnoreCase), "Summary overstates or misses counts");
 // A rejected signature or receiver does not hide the body: its unsupported instruction is reported too.
 string[] Constructs(int index) => Ids(index).Select(id => blockers.Single(b => Id(b) == id)
@@ -479,6 +484,13 @@ for (var index = 0; index < entries.Length; index++)
     Require((extracted.Code == 0) == (entries[index].GetProperty("status").GetString() == "admitted"),
         $"Entry {index} is {entries[index].GetProperty("status")} but extract exited {extracted.Code}:\n" +
         extracted.Output);
+    if (extracted.Code != 0) continue;
+    using var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json")));
+    var methods = identity.RootElement.GetProperty("methods").EnumerateArray()
+        .Select(method => method.GetProperty("signature").GetString());
+    Require(entries[index].GetProperty("decodedMethods").EnumerateArray()
+        .Select(method => method.GetString()).SequenceEqual(methods),
+        $"Entry {index} decoded different methods in the report and standalone extraction");
 }
 // The report groups the condition across methods; extract still names the method it stopped at.
 var classInstance = Execute(["dotnet", ExtractorPath, "extract", assembly, "Counter::Add(int)",
