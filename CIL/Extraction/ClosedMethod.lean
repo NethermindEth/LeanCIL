@@ -10,9 +10,9 @@ private def initialLocal : LocalKind → Value
   | .byte => .i8 0
   | .narrow _ | .word32 => .i32 0
   | .word64 => .i64 0
-  | .vector128 => .v128 0
-  | .vector256 => .v256 0
-  | .vector512 => .v512 0
+  | .vector128 => .v128 0#128
+  | .vector256 => .v256 0#256
+  | .vector512 => .v512 0#512
   | .aggregate size | .structWithSpans size _ => .aggregate (List.replicate size.val 0)
 
 /-- The value a local of `kind` starts with: its zero when the body initializes locals. -/

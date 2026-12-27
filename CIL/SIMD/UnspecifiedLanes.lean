@@ -448,7 +448,8 @@ theorem opaque128_store_memory_identity (memory result : Memory) (before : Optio
   | typeHandle _ | runtimeType _ | object _ | spanHome _ | holder _ _ => cases stored
 
 theorem opaque128_init_zero (memory : Memory) :
-    makeOpaque128 (.v128 0) memory = .ok (.opaque128 (some (.known 0)), [], memory) := rfl
+    makeOpaque128 (.v128 0#128) memory =
+      .ok (.opaque128 (some (.known 0#128)), [], memory) := rfl
 
 theorem opaque128_init_unknown (memory : Memory) :
     makeOpaque128 .unmodeled memory = .ok (.opaque128 none, [], memory) ∧
