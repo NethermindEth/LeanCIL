@@ -29,7 +29,7 @@ theorem spanFieldWrite_confined {footprint : List (Reference × Nat)} {memory : 
         reference = _
     rw [writeViews_permitted]
     rfl
-  refine ⟨Nat.le_refl _, fun _ _ => rfl, ?_, ?_, ?_, ?_⟩
+  refine ⟨Nat.le_refl _, fun _ _ => rfl, ?_, ?_, ?_, ?_, fun _ _ _ => rfl⟩
   · intro id _ offset outside
     have out := outside _ member
     simp only [spanFieldSize] at out
