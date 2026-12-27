@@ -1728,7 +1728,8 @@ theorem checked_method_encodings {rawLayouts : List RawLayout} {layouts : Array 
     (featureAt : item.featureStates[pc]? = some (some feature))
     (stackAt : item.scalarStates[pc]? = some (some stack))
     (emittedAt : method.code[pc]? = some emitted) :
-    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted =
+    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted
+      false (!method.externalCalls.isEmpty) =
       true :=
   valid.scalar_checked rawAt roleAt featureAt stackAt emittedAt
 

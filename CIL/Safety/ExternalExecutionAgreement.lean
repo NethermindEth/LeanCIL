@@ -31,7 +31,7 @@ theorem step_without_external (program : CIL.Program) (handler : Handler World)
     step program handler ⟨memory, world, .running [activation]⟩ =
       step.ordinary program ⟨memory, world, .running [activation]⟩ activation [] body
         instruction := by
-  cases instruction <;> simp [step, found, atCode, undeclared]
+  cases instruction <;> simp [step, found, atCode, undeclared, step.fieldReference]
 
 #print axioms step_without_external
 
@@ -45,7 +45,7 @@ theorem run_local_agrees (program : CIL.Program) (handler : Handler World) (meth
     (finished : CIL.Safety.runFaulting (program[·]?) fuel method pc args frame stack memory =
       .ok (final, values)) :
     run program handler (fuel + 1)
-      ⟨memory, world, .running [⟨method, pc, args, frame, stack⟩]⟩ =
+      ⟨memory, world, .running [⟨method, pc, args, frame, stack.map Argument.value⟩]⟩ =
       .settled ⟨final, world, .returned values⟩ := by
   induction fuel generalizing pc frame stack memory final values with
   | zero => simp [CIL.Safety.runFaulting] at finished
@@ -56,7 +56,8 @@ theorem run_local_agrees (program : CIL.Program) (handler : Handler World) (meth
     | none => simp [CIL.Safety.runFaulting, found, atCode] at finished
     | some instruction =>
       have ordinary := step_without_external program handler
-        ⟨method, pc, args, frame, stack⟩ memory world body instruction found atCode undeclared
+        ⟨method, pc, args, frame, stack.map Argument.value⟩ memory world body instruction
+        found atCode undeclared
       cases checked : CIL.Safety.step body instruction pc args frame stack memory with
       | error failure =>
         simp [CIL.Safety.runFaulting, found, atCode, checked,
@@ -68,7 +69,9 @@ theorem run_local_agrees (program : CIL.Program) (handler : Handler World) (meth
         | next nextPc nextStack nextFrame nextMemory =>
           simp only [CIL.Safety.runFaulting, found, atCode, checked] at finished
           have later := ih nextPc nextFrame nextStack nextMemory final values finished
-          simp only [run, ordinary, step.ordinary, checked]
+          simp only [run, ordinary, step.ordinary, Argument.splitValues_map,
+            List.isEmpty_nil, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false,
+            checked, List.append_nil]
           exact later
         | returned result returnedMemory =>
           cases returned : result.mapM (checkedValue (leaveFrame frame returnedMemory)) with
@@ -80,7 +83,8 @@ theorem run_local_agrees (program : CIL.Program) (handler : Handler World) (meth
             simp [CIL.Safety.runFaulting, found, atCode, checked, returned] at finished
             obtain ⟨rfl, rfl⟩ := finished
             rw [run, ordinary]
-            simp only [step.ordinary, checked, returned]
+            simp only [step.ordinary, Argument.splitValues_map, List.isEmpty_nil, Bool.not_true,
+              Bool.false_and, Bool.false_eq_true, ite_false, checked, returned]
             rfl
         | call | tailCall | construct | raise => simp [LocalAction] at localControl
 

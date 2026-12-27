@@ -212,7 +212,7 @@ internal static class ObjectTypes
     {
         var owner = field.DeclaringType;
         Validate(owner);
-        if (address)
+        if (address && ExternalEffects.Active is null)
             throw new InvalidDataException("Unsupported field address on a class instance: " + field.FullName +
                 "\n  Class field offsets are chosen by the model, so no address may observe them.");
         var type = resolved.FieldType;

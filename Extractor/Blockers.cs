@@ -12,7 +12,7 @@ internal static partial class Blockers
     internal const string Usage = "Usage: leancil blockers assembly.dll --manifest manifest.json " +
         "[--output blockers.json] [--assembly 'assembly name or full identity'] [--reference Lib.dll]... " +
         "[--import Lib.leancil.contracts]... [--import-implementation Lib=path]... [--import-sha256 Lib=hex]... " +
-        "[--import-interface-sha256 Lib=hex]...";
+        "[--import-interface-sha256 Lib=hex]... [--external-effects manifest.json]";
     // Manifest keys that carry the import options, in the order `extract` names them.
     static readonly (string Key, string Option)[] ImportKeys =
     [
@@ -96,6 +96,7 @@ internal static partial class Blockers
     internal static int Run(string[] args)
     {
         string? assemblyPath = null, manifestPath = null, outputPath = null, expectedAssembly = null;
+        string? externalEffectsPath = null;
         List<string> referencePaths = [];
         ImportOptions imports = new();
         for (var index = 0; index < args.Length; index++)
@@ -107,6 +108,9 @@ internal static partial class Blockers
                 case "--output" when outputPath is null: outputPath = Option(args, ref index); break;
                 case "--assembly" when expectedAssembly is null: expectedAssembly = Option(args, ref index); break;
                 case "--reference": referencePaths.Add(Path.GetFullPath(Option(args, ref index))); break;
+                case "--external-effects" when externalEffectsPath is null:
+                    externalEffectsPath = Path.GetFullPath(Option(args, ref index));
+                    break;
                 case var option when option.StartsWith("--", StringComparison.Ordinal):
                     throw new ArgumentException($"Unknown or duplicate option: {option}\n{Usage}");
                 default:
@@ -116,6 +120,8 @@ internal static partial class Blockers
             }
         }
         if (assemblyPath is null || manifestPath is null) throw new ArgumentException(Usage);
+        using ExternalEffects? externalEffects =
+            externalEffectsPath is null ? null : new(externalEffectsPath);
         manifestPath = Path.GetFullPath(manifestPath);
         var manifestDirectory = Path.GetDirectoryName(manifestPath)!;
         outputPath = Path.GetFullPath(outputPath ?? Path.Combine(manifestDirectory, "blockers.json"));
@@ -237,7 +243,7 @@ internal static partial class Blockers
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
             Program.MethodDefinitions? definitions = null;
             if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, manifestDirectory,
-                    expectedAssembly, typeArguments, initializedTypes, references, imports,
+                    expectedAssembly, typeArguments, initializedTypes, references, imports, externalEffectsPath,
                     extracted => definitions = extracted) is { } rejected)
                 blocked.Add(Rejection(methods[0], rejected));
             if (blocked.Count == 0)
@@ -285,6 +291,7 @@ internal static partial class Blockers
             mvid,
             assemblySha256 = image.Hash,
             extractorSha256 = batch.ExtractorHash,
+            externalEffectsSha256 = externalEffects?.Sha256,
             symbols,
             initializedTypes,
             counts = new
@@ -358,7 +365,7 @@ internal static partial class Blockers
     static Exception? Extract(Program.ExtractionBatch batch, string assemblyPath, string signature, string profileName,
         string manifestDirectory, string? expectedAssembly, string[] typeArguments,
         IEnumerable<string> initializedTypes, IEnumerable<string> references, ImportOptions imports,
-        Action<Program.MethodDefinitions> definitions)
+        string? externalEffectsPath, Action<Program.MethodDefinitions> definitions)
     {
         var output = Path.Combine(Path.GetTempPath(), "leancil-blockers-" + Guid.NewGuid().ToString("N"));
         string profile = profileName.StartsWith('@') ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) :
@@ -369,7 +376,9 @@ internal static partial class Blockers
                 .. expectedAssembly is null ? Array.Empty<string>() : ["--assembly", expectedAssembly],
                 .. typeArguments.SelectMany(argument => new[] { "--type-argument", argument }),
                 .. initializedTypes.SelectMany(type => new[] { "--assume-initialized", type }),
-                .. references.SelectMany(path => new[] { "--reference", path }), .. imports.Arguments()], batch,
+                .. references.SelectMany(path => new[] { "--reference", path }), .. imports.Arguments(),
+                .. externalEffectsPath is null ? Array.Empty<string>() :
+                    ["--external-effects", externalEffectsPath]], batch,
                 definitions);
             return null;
         }

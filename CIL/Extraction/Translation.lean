@@ -183,7 +183,8 @@ def DeclaredValid (closed : RawMethod) (method : Method) : Prop :=
 instance (closed : RawMethod) (method : Method) : Decidable (DeclaredValid closed method) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- Every method shares the exact program layout environment, including its positional index. -/
+/-- The method's environment is the program's layout tables, so every method of one extraction
+    shares it. -/
 def MethodEnvironmentValid (rawLayouts : List RawLayout) (layouts : Array ComputedLayout)
     (method : Method) : Prop :=
   method.environment = { rawLayouts := rawLayouts, layouts := layouts }
@@ -194,12 +195,12 @@ theorem returnNarrow_of_shape {rawLayouts : List RawLayout}
     (shape : MethodShapeValid closed method) (declared : DeclaredValid closed method)
     (environment : MethodEnvironmentValid rawLayouts layouts method) :
     method.returnNarrow = declaredNarrow rawLayouts closed.returnType := by
-  change method.environment = { rawLayouts := rawLayouts, layouts := layouts } at environment
   have returns := shape.2.1
   change method.declared = _ at declared
+  change method.environment = _ at environment
   by_cases void : closed.returnType = .void
   · simp [Method.returnNarrow, returns, void, declaredNarrow, typeStorage, typeStorageAt]
-  ·   simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment]
+  · simp [Method.returnNarrow, returns, void, declared, DeclaredSignature.ofRaw, environment]
 
 #print axioms returnNarrow_of_shape
 
@@ -383,12 +384,12 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
     intro same
     exact unhomed (same ▸ member)
   change method.declared = _ at declared
+  change method.environment = _ at environment
   have closedEq := specialized.2
   rw [closedArguments_eq_list] at closedEq
   simp only [closedArgumentsWith, Option.bind_eq_some_iff, bind, pure, Option.some.injEq]
     at closedEq
   obtain ⟨parameters, mapped, _, _, _, _, rfl⟩ := closedEq
-  change method.environment = { rawLayouts := rawLayouts, layouts := layouts } at environment
   simp only [Method.argumentAccess, absent, declared, environment, DeclaredSignature.ofRaw]
   congr 1
   have entry := getElem?_of_mapM mapped
@@ -419,7 +420,7 @@ theorem argumentAccess_of_evidence {rawLayouts : List RawLayout} {layouts : Arra
 
 #print axioms argumentAccess_of_evidence
 
--- Generated proofs use `rfl`, which unfolds the shared constants; deciding this instance
+-- Generated proofs use `rfl`, which unfolds the two shared constants; deciding this instance
 -- compares the layout tables element by element, once per method.
 instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout) (method : Method) :
     Decidable (MethodEnvironmentValid rawLayouts layouts method) :=
@@ -446,7 +447,8 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
     item.parameterInput method.externalCalls = .ok method ∧
   OpaqueLocalsValid item.closed method ∧
   ObjectOperandsValid item.closed item.reachable method ∧
-  ScalarFlowValid item.closed item.featureStates item.scalarStates method.code ∧
+  ScalarFlowValid item.closed item.featureStates item.scalarStates method.code
+    (!method.externalCalls.isEmpty) ∧
   ConstrainedCallsValid item.dispatchTypes (specializationTable all) item.closed item.reachable
     method ∧
   BodyDecodes pins platform item.assembly item.body item.original item.arguments item.signature
@@ -544,7 +546,8 @@ theorem MethodEvidenceValid.scalar_checked
     (featureAt : item.featureStates[pc]? = some (some feature))
     (stackAt : item.scalarStates[pc]? = some (some stack))
     (codeAt : method.code[pc]? = some emitted) :
-    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted =
+    scalarEmissionMatches role (rawBefore (item.closed.code[·]?) pc) instruction stack emitted
+      false (!method.externalCalls.isEmpty) =
       true :=
   valid.2.2.2.2.2.2.2.2.2.2.2.1.instruction_checked (valid.code_eq.trans
     (methodCode_eq _ _ _ _ _ method.externalCalls)) rawAt

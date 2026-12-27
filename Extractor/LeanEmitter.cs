@@ -269,7 +269,7 @@ internal static class LeanEmitter
         // One shared constant, so each method and its evidence name the tables instead of repeating them.
         const string tables = "{ rawLayouts := rawLayouts, layouts := computedLayouts }";
         var external = ExternalEffects.Active?.Reached ?? [];
-        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := " + tables;
+        var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := {tables}";
         lean.AppendLine($"@[cil_code] {environment}");
         inputs?.AppendLine(environment);
         // The shape facts are written here once every method has been translated, so admission reports its own
@@ -436,8 +436,7 @@ internal static class LeanEmitter
             // in time linear in the body, so a stepping proof reads a link without evaluating the table lookup.
             lean.AppendLine($"cil_instruction_equations method{n}");
             // A modelled call's step reads its model from the fact the command states for its pc.
-            if (reachable.Any(callSites.IsModel))
-                lean.AppendLine($"cil_runtime_models method{n}");
+            if (reachable.Any(callSites.IsModel)) lean.AppendLine($"cil_runtime_models method{n}");
             lean.AppendLine($"cil_resolution_facts method{n}");
         }
         // The platform definitions sit after the shape facts' position, so they go in first.

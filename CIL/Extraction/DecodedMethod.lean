@@ -226,7 +226,7 @@ theorem MethodEvidenceValid.maskValid {rawLayouts layouts pins platform all impo
     item.MaskValid all method := by
   obtain ⟨specialized, -, -, features, -, -, -, -, -, -, -, -, -, body, environment, -⟩ := valid
   unfold MethodEvidence.MaskValid
-  rw [environment]
+  rw [show method.environment = _ from environment]
   exact ⟨body.2.2.2.2.2.2.2, specialized.1, features⟩
 
 #print axioms MethodEvidenceValid.maskValid
@@ -367,7 +367,7 @@ theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all import
   obtain ⟨specialized, -, -, -, -, -, -, -, -, -, -, -, -, body, environment, -⟩ := valid
   have storage : SpecializationValid method.environment.rawLayouts item.original item.arguments
       item.closed item.parameterInput := by
-    rw [environment]
+    rw [show method.environment = _ from environment]
     exact specialized
   rw [Method.ofBody?_of_decodes body method.externalCalls,
     storage.ofRaw?_eq_ofClosed? (externalCalls := method.externalCalls), decoded]

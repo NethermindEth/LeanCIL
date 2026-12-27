@@ -45,7 +45,8 @@ internal sealed class ExternalEffects : IDisposable
 
     internal bool Admits(MethodReference reference)
     {
-        if (reference is GenericInstanceMethod || reference.HasThis || reference.ExplicitThis ||
+        if (PinnedAssemblies.Active?.ModuleOf(reference.DeclaringType) is not null ||
+            reference is GenericInstanceMethod || reference.HasThis || reference.ExplicitThis ||
             reference.HasGenericParameters || reference.CallingConvention != MethodCallingConvention.Default ||
             reference.DeclaringType is TypeSpecification ||
             reference.DeclaringType.Scope is not AssemblyNameReference scope ||

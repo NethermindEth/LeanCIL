@@ -18,7 +18,7 @@ structure Activation where
   pc : Nat
   args : List Value
   frame : Frame
-  stack : List Value
+  stack : List Argument
 
 /-- The continuation of one thread; callers follow their active callee in the list. -/
 inductive Thread where
@@ -38,6 +38,10 @@ inductive Progress (World : Type) where
   | blocked (state : State World)
   | settled (state : State World)
 
+/-- The retained state at a prefix, a pending call or a settled execution. -/
+def Progress.state : Progress World → State World
+  | .advanced state | .blocked state | .settled state => state
+
 /-- Propagate a fault through the original handlers and each caller activation. -/
 def unwind (lookup : Nat → Option CIL.Method) (world : World) :
     List Activation → FaultState → State World
@@ -49,7 +53,8 @@ def unwind (lookup : Nat → Option CIL.Method) (world : World) :
       match recover activation.method body activation.pc activation.frame fault.unwoundMemory
           (fault.unwind activation.frame) with
       | .ok (pc, stack, frame, memory) =>
-        ⟨memory, world, .running ({ activation with pc, stack, frame } :: callers)⟩
+        ⟨memory, world, .running
+          ({ activation with pc, stack := stack.map Argument.value, frame } :: callers)⟩
       | .error fault => unwind lookup world callers fault
 
 /-- Fault at the active instruction, preserving the exception object for typed handlers. -/
@@ -74,6 +79,24 @@ def enter (program : CIL.Program) (method : Nat) (args : List Value) (memory : M
       | .error fault => ⟨memory, world, .raised ⟨⟨method, 0, fault⟩, memory, memory, none⟩⟩
       | .ok (frame, memory) => ⟨memory, world, .running [⟨method, 0, args, frame, []⟩]⟩
 
+/-- Ordinary values retain frame checks; symbolic fields retain their metadata identity. -/
+def checkedArgument (frame : Frame) (memory : Memory) :
+    Argument → ExecutionResult Argument
+  | .value contents => (callArgument frame memory contents).map Argument.value
+  | .field receiver field => do
+    let type ← runtimeTypeOf memory receiver
+    if receiver.offset != 0 || !type.lineage.contains field.owner then .error .invalidState
+    else pure (.field receiver field)
+
+/-- Form a typed class-field operand after checking its live receiver and declaring class. -/
+def symbolicField (body : CIL.Method) (field : FieldRef) (stack : List Argument)
+    (memory : Memory) : ExecutionResult (List Argument) := do
+  let .classSlot _ _ := body.fieldShape field | .error .invalidState
+  let .value (.object (.address receiver)) :: rest := stack | .error .invalidState
+  let type ← runtimeTypeOf memory receiver
+  if receiver.offset != 0 || !type.lineage.contains field.owner then .error .invalidState
+  else pure (.field receiver field :: rest)
+
 /-- An external outcome resumes the original caller or meets its original exception handlers. -/
 def resumeEffect (program : CIL.Program) (state : State World) (activation : Activation)
     (callers : List Activation) (method : MethodRef) : Effect World → Progress World
@@ -91,7 +114,7 @@ def resumeEffect (program : CIL.Program) (state : State World) (activation : Act
         .advanced ⟨memory, world, .running ({
           activation with
           pc := activation.pc + 1
-          stack := values ++ activation.stack.drop method.argumentCount
+          stack := values.map Argument.value ++ activation.stack.drop method.argumentCount
         } :: callers)⟩
 
 /-- Execute one original instruction, with external effects supplied only at explicitly admitted
@@ -118,14 +141,29 @@ def step (program : CIL.Program) (handler : Handler World) (state : State World)
               (runtimeModel body.environment .call method).isNone then
             if activation.stack.length < method.argumentCount then fault .invalidState none else
             match (activation.stack.take method.argumentCount).reverse.mapM
-                (callArgument activation.frame state.memory) with
+                (checkedArgument activation.frame state.memory) with
             | .error failure => fault failure none
             | .ok arguments =>
               resumeEffect program state activation callers method
                 (handler method arguments state.memory state.world)
           else ordinary program state activation callers body instruction
+        else if let .ldflda field := instruction then
+          fieldReference program state activation callers body field
         else ordinary program state activation callers body instruction
 where
+  /-- A symbolic field reference exposes no CLR byte address and no pointer arithmetic. -/
+  fieldReference (program : CIL.Program) (state : State World) (activation : Activation)
+      (callers : List Activation) (body : CIL.Method) (field : FieldRef) : Progress World :=
+    let fault := fun failure => Progress.advanced
+      (fail (program[·]?) activation callers state.memory state.world failure)
+    if body.externalCalls.isEmpty || !(body.fieldShape field matches .classSlot ..) then
+      ordinary program state activation callers body (.ldflda field)
+    else
+      match symbolicField body field activation.stack state.memory with
+      | .error failure => fault failure
+      | .ok stack => .advanced ⟨state.memory, state.world, .running
+          ({ activation with pc := activation.pc + 1, stack } :: callers)⟩
+
   /-- Ordinary instructions use the same checked step and unwind functions as CIL invocation. -/
   ordinary (program : CIL.Program) (state : State World) (activation : Activation)
       (callers : List Activation) (body : CIL.Method) (instruction : CIL.Instruction) :
@@ -133,37 +171,48 @@ where
     let lookup := fun index => program[index]?
     let fault := fun failure object => Progress.advanced
       (fail lookup activation callers state.memory state.world failure object)
-    match CIL.Safety.step body instruction activation.pc activation.args activation.frame
-        activation.stack state.memory with
-    | .error failure => fault failure (thrownReference state.memory instruction activation.stack)
-    | .ok (.next pc stack frame memory) =>
-      .advanced ⟨memory, state.world, .running ({ activation with pc, stack, frame } :: callers)⟩
-    | .ok (.raise location object frame memory) =>
-      .advanced (unwind lookup state.world ({ activation with frame } :: callers)
-        ⟨location, memory, memory, object⟩)
-    | .ok (.call callee arguments rest memory) =>
-      match lookup callee with
-      | none => fault .invalidState none
-      | some child =>
-        match enterFrame child arguments memory with
-        | .error failure => fault failure none
-        | .ok (frame, memory) =>
-          .advanced ⟨memory, state.world, .running
-            (⟨callee, 0, arguments, frame, []⟩ ::
-              { activation with stack := rest } :: callers)⟩
-    | .ok (.returned values memory) =>
-      let memory := leaveFrame activation.frame memory
-      match values.mapM (checkedValue memory) with
-      | .error failure => .advanced (fail lookup activation callers memory state.world failure)
-      | .ok values =>
-        match callers with
-        | [] => .advanced ⟨memory, state.world, .returned values⟩
-        | caller :: rest =>
-          .advanced ⟨memory, state.world,
-            .running (
-              { caller with pc := caller.pc + 1, stack := values ++ caller.stack } :: rest)⟩
-    | .ok (.tailCall ..) | .ok (.construct ..) =>
-      fault (.unsupported "External execution does not yet admit tail calls or construction") none
+    let (stack, symbolic) := Argument.splitValues activation.stack
+    if !symbolic.isEmpty && (instruction matches .leave _) then
+      fault (.unsupported "Symbolic class field cannot cross leave") none
+    else
+      match CIL.Safety.step body instruction activation.pc activation.args activation.frame
+          stack state.memory with
+      | .error failure => fault failure (thrownReference state.memory instruction stack)
+      | .ok (.next pc stack frame memory) =>
+        .advanced ⟨memory, state.world, .running
+          ({ activation with
+            pc, stack := stack.map Argument.value ++ symbolic, frame } :: callers)⟩
+      | .ok (.raise location object frame memory) =>
+        .advanced (unwind lookup state.world ({ activation with frame } :: callers)
+          ⟨location, memory, memory, object⟩)
+      | .ok (.call callee arguments rest memory) =>
+        match lookup callee with
+        | none => fault .invalidState none
+        | some child =>
+          match enterFrame child arguments memory with
+          | .error failure => fault failure none
+          | .ok (frame, memory) =>
+            .advanced ⟨memory, state.world, .running
+              (⟨callee, 0, arguments, frame, []⟩ ::
+                { activation with stack := rest.map Argument.value ++ symbolic } :: callers)⟩
+      | .ok (.returned values memory) =>
+        if !symbolic.isEmpty then
+          fault (.unsupported "Symbolic class field cannot escape as a return value") none else
+        let memory := leaveFrame activation.frame memory
+        match values.mapM (checkedValue memory) with
+        | .error failure => .advanced (fail lookup activation callers memory state.world failure)
+        | .ok values =>
+          match callers with
+          | [] => .advanced ⟨memory, state.world, .returned values⟩
+          | caller :: rest =>
+            .advanced ⟨memory, state.world,
+              .running (
+                { caller with
+                  pc := caller.pc + 1
+                  stack := values.map Argument.value ++ caller.stack } :: rest)⟩
+      | .ok (.tailCall ..) | .ok (.construct ..) =>
+        fault (.unsupported
+          "External execution does not yet admit tail calls or construction") none
 
 /-- Run a finite prefix. Pending calls stay pending rather than becoming fuel failures. -/
 def run (program : CIL.Program) (handler : Handler World) :
@@ -174,6 +223,15 @@ def run (program : CIL.Program) (handler : Handler World) :
     | .advanced next => run program handler fuel next
     | .blocked state => .blocked state
     | .settled state => .settled state
+
+/-- A normal result under an explicitly supplied external interpretation. An unfinished,
+    blocked or exceptional execution cannot establish this postcondition. -/
+def Ensures (program : CIL.Program) (method : Nat) (World : Type) (handler : Handler World)
+    (arguments : List Value) (memory : Memory) (world : World)
+    (post : Memory → World → List Value → Prop) : Prop :=
+  ∃ fuel final next values,
+    run program handler fuel (enter program method arguments memory world) =
+      .settled ⟨final, next, .returned values⟩ ∧ post final next values
 
 /-- A state predicate is safe when every checked step and every allowed external effect
     preserves it. The external model and runtime correspondence remain explicit premises. -/
@@ -216,31 +274,60 @@ theorem ordinary_world (program : CIL.Program) (state : State World)
     | .advanced next | .blocked next | .settled next => next.world = state.world := by
   unfold step.ordinary
   dsimp only
-  cases checked : CIL.Safety.step body instruction activation.pc activation.args activation.frame
-      activation.stack state.memory with
-  | error failure => exact fail_world _ _ _ _ _ _ _
-  | ok action =>
-    cases action with
-    | next => rfl
-    | raise => exact unwind_world _ _ _ _
-    | call callee arguments rest memory =>
-      cases found : program[callee]? with
-      | none => simp [found, fail_world]
-      | some child =>
-        cases entered : enterFrame child arguments memory <;> simp [found, entered, fail_world]
-    | returned values memory =>
-      cases returned : values.mapM (checkedValue (leaveFrame activation.frame memory)) with
-      | error failure => simp [checked, returned, fail_world]
-      | ok values => cases callers <;> simp [checked, returned]
-    | tailCall => exact fail_world _ _ _ _ _ _ _
-    | construct => exact fail_world _ _ _ _ _ _ _
+  cases converted : Argument.splitValues activation.stack with
+  | mk stack symbolic =>
+    simp only at *
+    by_cases leaving : (!symbolic.isEmpty && (instruction matches .leave _)) = true
+    · simp only [leaving, ite_true]
+      exact fail_world _ _ _ _ _ _ _
+    · simp only [leaving, Bool.false_eq_true, ite_false]
+      cases checked : CIL.Safety.step body instruction activation.pc activation.args
+          activation.frame stack state.memory with
+      | error failure => exact fail_world _ _ _ _ _ _ _
+      | ok action =>
+        cases action with
+        | next => rfl
+        | raise => exact unwind_world _ _ _ _
+        | call callee arguments rest memory =>
+          cases found : program[callee]? with
+          | none => simp [found, fail_world]
+          | some child =>
+            cases entered : enterFrame child arguments memory <;> simp [found, entered, fail_world]
+        | returned values memory =>
+          by_cases pending : (!symbolic.isEmpty) = true
+          · simp only [pending, ite_true]
+            exact fail_world _ _ _ _ _ _ _
+          · simp only [pending, Bool.false_eq_true, ite_false]
+            cases returned : values.mapM (checkedValue (leaveFrame activation.frame memory)) with
+            | error failure => simp only [fail_world]
+            | ok values => cases callers <;> rfl
+        | tailCall => exact fail_world _ _ _ _ _ _ _
+        | construct => exact fail_world _ _ _ _ _ _ _
 
 #print axioms ordinary_world
+
+/-- Forming a symbolic field reference changes only the continuation, never external state. -/
+theorem fieldReference_world (program : CIL.Program) (state : State World)
+    (activation : Activation) (callers : List Activation) (body : CIL.Method) (field : FieldRef) :
+    match step.fieldReference program state activation callers body field with
+    | .advanced next | .blocked next | .settled next => next.world = state.world := by
+  unfold step.fieldReference
+  dsimp only
+  by_cases ordinary : (body.externalCalls.isEmpty ||
+      !(body.fieldShape field matches .classSlot ..)) = true
+  · simp only [ordinary, ite_true]
+    exact ordinary_world _ _ _ _ _ _
+  · simp only [ordinary, Bool.false_eq_true, ite_false]
+    cases formed : symbolicField body field activation.stack state.memory with
+    | error failure => exact fail_world _ _ _ _ _ _ _
+    | ok stack => rfl
+
+#print axioms fieldReference_world
 
 /-- Checked continuation and exception recovery retain every invariant of the effect's world. -/
 theorem resumeEffect_preserves (program : CIL.Program) (state : State World)
     (activation : Activation) (callers : List Activation) (method : MethodRef)
-    (invariant : World → Prop) (initial : invariant state.world) (effect : Effect World)
+    (invariant : World → Prop) (effect : Effect World)
     (preserved : match effect with
       | .returned _ next _ | .raised _ next _ _ | .blocked _ next => invariant next) :
     match resumeEffect program state activation callers method effect with
@@ -257,7 +344,7 @@ theorem resumeEffect_preserves (program : CIL.Program) (state : State World)
         simpa only [checked, fail_world] using preserved
     · have wrong : (values.length != (if method.returnType == .void then 0 else 1)) = true :=
         bne_iff_ne.mpr arity
-      rw [if_pos wrong]
+      rw [ite_eq_left wrong]
       simpa only [fail_world] using preserved
 
 #print axioms resumeEffect_preserves
@@ -292,8 +379,12 @@ theorem step_preserves_world (program : CIL.Program) (handler : Handler World)
           cases instruction <;> try
             (simpa only [step, thread, found, fetched] using
               ordinarySafe activation callers body _)
-          rename_i method callPrefixes
-          ·
+          case ldflda field =>
+            have same := fieldReference_world program state activation callers body field
+            simp only [step, thread, found, fetched]
+            cases equation : step.fieldReference program state activation callers body field <;>
+              simp only [equation] at same ⊢ <;> simpa only [same] using initial
+          case call method callPrefixes =>
             simp only [step, thread, found, fetched]
             by_cases external : (!callPrefixes.tail && body.linkAt activation.pc == none &&
                 body.externalCalls.contains method &&
@@ -303,12 +394,12 @@ theorem step_preserves_world (program : CIL.Program) (handler : Handler World)
               · simpa only [short, ite_true, fail_world] using initial
               · simp only [short, ite_false]
                 cases checked : (activation.stack.take method.argumentCount).reverse.mapM
-                    (callArgument activation.frame state.memory) with
+                    (checkedArgument activation.frame state.memory) with
                 | error failure => simpa only [checked, fail_world] using initial
                 | ok arguments =>
                   simpa only [checked] using
                     resumeEffect_preserves program state activation callers
-                      method invariant initial _ (preserves method arguments _ _ initial)
+                      method invariant _ (preserves method arguments _ _ initial)
             · simpa only [external, Bool.false_eq_true, ite_false] using
                 ordinarySafe activation callers body (.call method callPrefixes)
 

@@ -170,3 +170,74 @@ foreach (var method in surface)
         theorem: "SurfaceProof.correctness", existingArtifacts: true);
 }
 Console.WriteLine($"PASS all {surface.Count} public primitive Monitor signatures extract and compose externally");
+
+foreach (var (selector, arguments, final) in new[] {
+    ("ExternalExample.AtomicCell::Read()", "", 0),
+    ("ExternalExample.AtomicCell::CompareExchange(System.Int32,System.Int32)",
+        ".scalar (.i32 9), .scalar (.i32 0)", 9),
+    ("ExternalExample.AtomicCell::IncrementIfUnchanged()", "", 1)
+})
+{
+    var output = At("artifacts/Monitor/Atomics/" + selector.Split("::")[1].Split('(')[0]);
+    Run(["dotnet", ExtractorPath, "extract", assembly, selector, output,
+        "--external-effects", Path.Combine(fixture, "atomic-effects.json")]);
+    Run(["dotnet", ExtractorPath, "check", output]);
+    var proof = Path.Combine(output, "Proof.lean");
+    File.WriteAllText(proof, "import Extracted\nimport CIL.Safety.ExternalExecution\n" +
+        File.ReadAllText(Path.Combine(fixture, "AtomicCell.lean")) +
+        "\nnamespace AtomicProof\n/-- The selected original CIL uses typed symbolic field atomics. -/\n" +
+        $"theorem correctness : observation (execute [{arguments}]) =\n" +
+        $"    some ([.scalar (.i32 0)], numberBytes {final} 4, 1) := by rfl\n" +
+        "#print axioms correctness\nend AtomicProof\n");
+    verification.Verify(assembly, "Monitor", selector, proof, output,
+        theorem: "AtomicProof.correctness", existingArtifacts: true);
+}
+Console.WriteLine("PASS typed atomic fields retain identity without exposing model offsets");
+
+var managed = At("artifacts/Monitor/ManagedPrecedence");
+Directory.CreateDirectory(Path.Combine(managed, "Lib"));
+Directory.CreateDirectory(Path.Combine(managed, "App"));
+File.WriteAllText(Path.Combine(managed, "Lib/Library.csproj"),
+    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
+    "</PropertyGroup></Project>");
+File.WriteAllText(Path.Combine(managed, "Lib/Library.cs"),
+    "public static class ManagedLibrary { public static int Value() => 7; }");
+File.WriteAllText(Path.Combine(managed, "App/App.csproj"),
+    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
+    "</PropertyGroup><ItemGroup><ProjectReference Include=\"../Lib/Library.csproj\" /></ItemGroup></Project>");
+File.WriteAllText(Path.Combine(managed, "App/Entry.cs"),
+    "public static class ManagedEntry { public static int Read() => ManagedLibrary.Value(); }");
+Run(["dotnet", "build", Path.Combine(managed, "App/App.csproj"), "-c", "Release"]);
+var library = Path.Combine(managed, "Lib/bin/Library.dll");
+var managedAssembly = Path.Combine(managed, "App/bin/App.dll");
+var managedDescriptor = Path.Combine(managed, "effects.json");
+using (var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(library))))
+    File.WriteAllText(managedDescriptor, JsonSerializer.Serialize(new {
+        schema = 1, opaqueTypes = Array.Empty<string>(),
+        calls = new[] { new { assembly = module.Assembly.Name.FullName,
+            signature = "System.Int32 ManagedLibrary::Value()" } }
+    }));
+var managedOutput = Path.Combine(managed, "extracted");
+Run(["dotnet", ExtractorPath, "extract", managedAssembly, "ManagedEntry::Read()", managedOutput,
+    "--reference", library, "--external-effects", managedDescriptor]);
+Run(["dotnet", ExtractorPath, "check", managedOutput]);
+var managedProof = Path.Combine(managedOutput, "Proof.lean");
+File.WriteAllText(managedProof, """
+    import Extracted
+    import CIL.Safety.Execution
+    /-! A pinned managed body takes precedence over a matching external declaration. -/
+    namespace ManagedProof
+    open CIL.Safety
+    /-- The actual managed callee remains linked and runs through the ordinary interpreter. -/
+    theorem correctness :
+        Extracted.program.length = 2 ∧ Extracted.method0.externalCalls = [] ∧
+        (match invoke Extracted.program 16 0 [] Memory.empty with
+        | .ok (_, values) => values = [.scalar (.i32 7)]
+        | .error _ => False) := by
+      exact ⟨rfl, rfl, rfl⟩
+    #print axioms correctness
+    end ManagedProof
+    """);
+verification.Verify(managedAssembly, "App", "ManagedEntry::Read()", managedProof, managedOutput,
+    theorem: "ManagedProof.correctness", existingArtifacts: true);
+Console.WriteLine("PASS pinned managed bodies retain precedence over external declarations");

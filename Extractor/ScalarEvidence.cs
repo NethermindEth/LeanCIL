@@ -37,7 +37,8 @@ internal static class ScalarEvidence
     {
         var method = $"method{number}";
         var flow = $"{method}Closed {method}FeatureStates {method}ScalarStates {method}.code";
-        var scalar = $"Extraction.ScalarFlowValid {flow}";
+        var symbolicFields = ExternalEffects.Active?.Reached.Count > 0 ? " true" : "";
+        var scalar = $"Extraction.ScalarFlowValid {flow}{symbolicFields}";
         var objects = $"Extraction.ObjectOperandsValid {method}Closed {method}Reachable {method}";
         var heartbeats = LeanEmitter.InstructionCheckHeartbeats(instructions, calls);
         if (heartbeats > LeanEmitter.InstructionCheckHeartbeats(0, 0))

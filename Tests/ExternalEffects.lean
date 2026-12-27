@@ -58,6 +58,13 @@ theorem pending_changes_world (fuel : Nat) :
   rfl
 #print axioms pending_changes_world
 
+/-- Symbolic fields are not ordinary pointer values and cannot enter pointer arithmetic. -/
+theorem symbolic_not_pointer (receiver : Reference) (field : FieldRef) :
+    Argument.toValue (.field receiver field) =
+      .error (.unsupported "Symbolic class field requires an external interpretation") := by
+  rfl
+#print axioms symbolic_not_pointer
+
 /-- The ordinary checked interpreter does not execute an assumed external call as a no-op. -/
 theorem ordinary_refuses :
     CIL.Safety.invoke [body] 4 0 [] Memory.empty =

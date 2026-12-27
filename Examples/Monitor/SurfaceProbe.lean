@@ -40,7 +40,7 @@ def results : TypeExpr → Option (List Value)
   | _ => none
 
 /-- Record the arguments without claiming any Monitor implementation semantics. -/
-def handler : Handler World := fun method arguments memory world =>
+def handler : Handler World := Handler.ofValues fun method arguments memory world =>
   match results method.returnType with
   | some values => .returned memory ⟨world.calls + 1, arguments⟩ values
   | none => .raised memory world (.unsupported "Probe does not cover this return type") none

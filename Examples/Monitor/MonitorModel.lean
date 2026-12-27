@@ -191,10 +191,11 @@ def exitEffect (arguments : List Value) (memory : Memory) (world : World) : Effe
 
 /-- Interpret Monitor under the declared valid-call premises. Invalid calls remain unsupported;
     the model does not fabricate exception objects or allow them as proof rejection controls. -/
-def handler (methods : Methods) : Handler World := fun method arguments memory world =>
-  if method = methods.enter then enterEffect arguments memory world
-  else if method = methods.exit then exitEffect arguments memory world
-  else .raised memory world (.unsupported "Unspecified external effect") none
+def handler (methods : Methods) : Handler World :=
+  Handler.ofValues fun method arguments memory world =>
+    if method = methods.enter then enterEffect arguments memory world
+    else if method = methods.exit then exitEffect arguments memory world
+    else .raised memory world (.unsupported "Unspecified external effect") none
 
 /-- The acquisition contract preserves every lock's ownership/depth invariant. -/
 theorem enter_preserves (arguments : List Value) (memory : Memory) (world : World)
@@ -243,23 +244,27 @@ theorem exit_preserves (arguments : List Value) (memory : Memory) (world : World
 /-- Every admitted Monitor effect preserves consistent ownership and recursion depth. -/
 theorem handler_preserves (methods : Methods) : (handler methods).Preserves World.Valid := by
   intro method arguments memory world valid
-  unfold handler
-  by_cases enters : method = methods.enter
-  · simp only [enters, ite_true]
-    have preserved := enter_preserves arguments memory world valid
-    cases effect : enterEffect arguments memory world with
-    | returned => simpa only [effect] using preserved
-    | raised => simpa only [effect] using preserved
-    | blocked => simpa only [effect] using preserved
-  · simp only [enters, ite_false]
-    by_cases exits : method = methods.exit
-    · simp only [exits, ite_true]
-      have preserved := exit_preserves arguments memory world valid
-      cases effect : exitEffect arguments memory world with
+  unfold handler Handler.ofValues
+  cases converted : arguments.mapM Argument.toValue with
+  | error failure => exact valid
+  | ok values =>
+    simp only
+    by_cases enters : method = methods.enter
+    · simp only [enters, ite_true]
+      have preserved := enter_preserves values memory world valid
+      cases effect : enterEffect values memory world with
       | returned => simpa only [effect] using preserved
       | raised => simpa only [effect] using preserved
       | blocked => simpa only [effect] using preserved
-    · simpa only [exits, ite_false] using valid
+    · simp only [enters, ite_false]
+      by_cases exits : method = methods.exit
+      · simp only [exits, ite_true]
+        have preserved := exit_preserves values memory world valid
+        cases effect : exitEffect values memory world with
+        | returned => simpa only [effect] using preserved
+        | raised => simpa only [effect] using preserved
+        | blocked => simpa only [effect] using preserved
+      · simpa only [exits, ite_false] using valid
 
 #print axioms handler_preserves
 

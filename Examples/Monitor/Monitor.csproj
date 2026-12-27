@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="RundownGate.cs" />
     <Compile Include="MonitorCalls.cs" />
+    <Compile Include="AtomicCell.cs" />
   </ItemGroup>
 </Project>
