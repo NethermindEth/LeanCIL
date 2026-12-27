@@ -33,6 +33,7 @@
     "exportsderived": 63,
     "exportsfull": 283,
     "exportsassumed": 110,
+    "exportslocal": 300,
     "exportsfullstatics": 218,
     "exportsinitialized": 60,
     "exportsmutations": 117,

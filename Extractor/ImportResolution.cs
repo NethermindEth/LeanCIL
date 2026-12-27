@@ -16,7 +16,16 @@ internal sealed class ImportResolution : IDisposable
         string? CertificationAssumption, AssumedContract[] AssumedContracts, bool IsReferenceAssembly,
         StaticIdentityRecord[] StaticIdentities, InitializationAssumption[] InitializationAssumptions,
         string? DefinitionSignature, string[] TypeArguments, ContractMethodSignature? TypedSignature,
-        ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts);
+        ContractLayout[] PublishedLayouts, ContractLayout[] ActualLayouts, string ComputedLayouts,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        LocalSlot? Local = null);
+    /// <summary>
+    /// The definition token and receiver of a method of an extracted assembly whose assumed contract stands in for its
+    /// body; such a binding has no sidecar, and its implementation is the pinned assembly that defines the method.
+    /// `Dispatched` holds when a `callvirt` may reach an override, whose body a proof of the method does not cover.
+    /// </summary>
+    internal sealed record LocalSlot(int Token, bool HasThis, bool Dispatched);
     sealed record Library(Source Source, ContractInterface Interface, string SidecarSha256, ModuleDefinition Module)
     {
         // Read validates uniqueness before a library and its indexes can be published.
@@ -47,12 +56,13 @@ internal sealed class ImportResolution : IDisposable
     readonly List<InterfaceAssumptions.Binding> interfaceBindings = [];
     readonly Dictionary<string, int> interfaceSlots = new(StringComparer.Ordinal);
     readonly Dictionary<Instruction, int> interfaceSites = [];
+    AssumedContracts? assumed;
     internal IReadOnlyList<Binding> Bindings => bindings;
     /// <summary>
-    /// The assumed interface contracts the extraction calls, in slot order after every published import.
+    /// The assumed interface contracts the extraction calls, in slot order after every published and local import.
     /// </summary>
     internal IReadOnlyList<InterfaceAssumptions.Binding> InterfaceBindings => interfaceBindings;
-    /// <summary>The number of import slots: published imports first, then assumed interface contracts.</summary>
+    /// <summary>The number of import slots: published and local imports, then interface contracts.</summary>
     internal int SlotCount => bindings.Count + interfaceBindings.Count;
     /// <summary>The interface member contracts the caller assumes, from `--assume-interface-contract`.</summary>
     internal InterfaceAssumptions Interfaces { get; init; } = new();
@@ -161,6 +171,50 @@ internal sealed class ImportResolution : IDisposable
         allowedDependencies = contract.Dependencies.Select(dependency => dependency.AssemblyIdentity).ToHashSet(StringComparer.Ordinal);
         validatingAssembly = contract.AssemblyIdentity;
         ownsLibraries = false;
+    }
+
+    /// <summary>Binds calls of the methods <paramref name="contracts"/> names to their assumed contracts.</summary>
+    internal void Assume(AssumedContracts contracts) => assumed = contracts;
+
+    /// <summary>
+    /// Binds a call or callvirt of an assumed method of an extracted assembly to its import slot, and reports
+    /// whether it did; every other site is left to ordinary admission.
+    /// </summary>
+    internal bool AdmitAssumed(MethodReference reference, Instruction instruction, FeatureProfile profile)
+    {
+        if (assumed is null || instruction.OpCode.Code is not (Code.Call or Code.Callvirt) ||
+            !PinnedAssemblies.Declares(reference.DeclaringType, reference.Module) ||
+            reference.Resolve() is not { } definition || assumed.Find(definition) is not { } resolved)
+            return false;
+        if (instruction.Previous?.OpCode.OpCodeType == OpCodeType.Prefix || reference is GenericInstanceMethod ||
+            instruction.OpCode.Code == Code.Callvirt && !reference.HasThis ||
+            reference.DeclaringType is TypeSpecification || reference.ExplicitThis ||
+            (reference.CallingConvention & ~MethodCallingConvention.Generic) != MethodCallingConvention.Default)
+            throw new InvalidDataException("An assumed contract binds plain calls of a non-generic method: " +
+                definition.FullName);
+        if (reference.FullName != definition.FullName || reference.HasThis != definition.HasThis)
+            throw new InvalidDataException("Mismatched assumed method reference: " + reference.FullName);
+        string identity = Nethermind.LeanCIL.AssumedContracts.Identity(resolved);
+        int slot = bindingSlots.GetValueOrDefault(identity, -1);
+        if (slot >= 0 && bindings[slot].Local?.Token != definition.MetadataToken.ToInt32())
+            throw new InvalidDataException("Ambiguous local contract binding: " + identity);
+        if (slot < 0)
+        {
+            slot = bindings.Count;
+            bindings.Add(new(slot, identity, resolved.ImplementationPath, resolved.ImplementationSha256,
+                assumed.Path, assumed.Sha256, assumed.Sha256, resolved.Entry.contract, "", definition.FullName,
+                definition.Parameters.Count, definition.ReturnType.MetadataType != MetadataType.Void, profile.Name,
+                resolved.Kind, null, null, null, resolved.Entry.assumption,
+                [new AssumedContract(resolved.AssemblyIdentity, identity, resolved.Entry.assumption)], false, [], [],
+                null, [], null, [], [], ImportedLayoutMetadata.ComputedLean([], profile.Architecture),
+                new LocalSlot(definition.MetadataToken.ToInt32(), definition.HasThis, false)));
+            bindingSlots.Add(identity, slot);
+        }
+        if (instruction.OpCode.Code == Code.Callvirt && definition.IsVirtual && !definition.IsFinal &&
+            !definition.DeclaringType.IsSealed && bindings[slot].Local is { Dispatched: false } local)
+            bindings[slot] = bindings[slot] with { Local = local with { Dispatched = true } };
+        sites[instruction] = slot;
+        return true;
     }
 
     internal static bool External(MethodReference reference, ModuleDefinition module) =>
@@ -524,7 +578,8 @@ internal sealed class ImportResolution : IDisposable
     {
         var digest = IdentityText.Quote(binding.ClosureDigest);
         var metadata = $"identity := {identity}, closureDigest := {digest}";
-        var arity = $"parameterCount := {binding.ParameterCount}, hasThis := false";
+        var arity = $"parameterCount := {binding.ParameterCount}, " +
+            $"hasThis := {LeanText.Bool(binding.Local?.HasThis == true)}";
         var result = $"returnsValue := {LeanText.Bool(binding.ReturnsValue)}";
         var typed = "";
         if (binding.TypedSignature is { } signature)
@@ -535,7 +590,8 @@ internal sealed class ImportResolution : IDisposable
             var layouts = $$"""{ published := {{published}}, actual := {{actual}}, computed := {{computed}} }""";
             typed = $", signature := some ({signature.Lean}), layouts := {layouts}";
         }
-        return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}} }""";
+        var token = binding.Local is { } local ? $", token := some {(uint)local.Token}" : "";
+        return $$"""{ {{metadata}}, {{arity}}, {{result}}{{typed}}{{token}} }""";
     }
 
     // The slot stands for every implementation; its contract is the caller's premise, so it pins no closure digest.
@@ -551,6 +607,14 @@ internal sealed class ImportResolution : IDisposable
     internal SortedDictionary<string, string> InterfaceModules()
     {
         SortedDictionary<string, string> modules = Modules(libraries.Where(used.Contains));
+        // Callees stage the same declaring modules even when they import no methods.
+        if (assumed is not null)
+            foreach ((string name, string source) in assumed.Modules)
+            {
+                if (modules.Keys.Any(other => string.Equals(other, name, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Conflicting contract interface module: " + name);
+                modules.Add(name, source);
+            }
         if (interfaceBindings.Count == 0) return modules;
         foreach ((string name, string source) in Interfaces.ReadModules())
             if (modules.Keys.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)) ||

@@ -195,8 +195,8 @@ def ImportSlotIndex.forLinks (imports : ImportSlotIndex) (methodCount : Nat)
       return (pc, <- slots.get? (target - methodCount))
     { calls, layouts := imports.layouts }
 
-/-- Each mention of an imported method in the instruction stream is a call at its linked pc, or
-    exactly a `callvirt` when the slot stands for every implementation of an interface member. -/
+/-- Every imported call has the expected slot at its pc. External calls match its identity and
+    dispatch kind, and managed calls match its definition token. -/
 def BodyImports.checkUses (bound : BodyImports)
     (identities : Std.TreeMap (List Nat) ImportSlot) (code : List RawInstruction) : Bool :=
   let positions := Std.TreeMap.ofList bound.calls
@@ -206,9 +206,11 @@ def BodyImports.checkUses (bound : BodyImports)
       match site.target, expected with
       | .external name, some slot =>
         (!slot.interfaceDispatch && instruction.opcode == 0x28 ||
-          slot.interfaceDispatch && instruction.opcode == 0x6F) && slot.identity == name
+          slot.interfaceDispatch && instruction.opcode == 0x6F) &&
+          (slot.identity == name && slot.token.isNone)
       | .external name, none => !identities.contains (bytesOf name)
-      | .managed _, slot => slot.isNone
+      | .managed token, slot =>
+        slot.all fun entry => !entry.interfaceDispatch && entry.token == some token
     | _, slot => slot.isNone
 
 /-- Every use of a registered import identity has its own direct call at its linked pc; an
@@ -231,7 +233,8 @@ theorem BodyImports.checked_call_has_link {bound : BodyImports}
   | none => simp [operand, target, entry, registered] at accepted
   | some slot =>
     refine Exists.intro slot (And.intro rfl ?_)
-    simpa [operand, target, entry] using accepted
+    simp [operand, target, entry] at accepted
+    exact ⟨accepted.1, accepted.2.1⟩
 
 #print axioms BodyImports.checked_call_has_link
 

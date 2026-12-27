@@ -462,7 +462,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise, null when the audit
     /// did not report it.
     /// </summary>
-    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports);
+    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        EntryContract? entryContract = null);
+
+    /// <summary>A contract constant and declaring module for a direct claim on the generated entry.</summary>
+    internal sealed record EntryContract(string constant, string source);
 
     /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.
@@ -726,6 +732,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         internal string GeneratedSha256 => Root.GetProperty("generatedSha256").GetString()
             ?? throw new InvalidDataException("Missing generated source digest.");
 
+        /// <summary>The contract other extractions can assume of this entry, if the manifest names it.</summary>
+        internal string? AssumedEntryContract => Root.TryGetProperty("assumedContractsFile", out var file)
+            ? file.GetProperty("entryContract").GetString() : null;
+
         internal void RequireDigest(Sha256Digest checkedDigest)
         {
             if (Sha256 != checkedDigest.ToString())
@@ -797,10 +807,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         SortedDictionary<string, string> sources = extraction.Sources;
         if (sources.Count == 0) return [];
         Dictionary<string, string[]> dependencies = ContractModuleImports(destination, sources);
+        HashSet<string> local = extraction.Root.TryGetProperty("assumedContractsFile", out var file)
+            ? [.. file.GetProperty("modules").EnumerateArray().Select(module => module.GetString()!)] : [];
         foreach ((string module, string[] imports) in dependencies)
             if (module != "ExtractedImports")
                 foreach (string dependency in imports)
-                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports") && !TrustedContractModule(dependency))
+                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports" ||
+                        local.Contains(module) && !local.Contains(dependency)) && !TrustedContractModule(dependency))
                         throw new InvalidDataException("Undeclared contract interface dependency: " + dependency);
         List<string> ordered = [];
         HashSet<string> complete = new(StringComparer.Ordinal);
@@ -876,6 +889,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         if (interfaces.Length == 0 && imports.Length + assumed.Length == 0) return;
         if (interfaces.Length == 0) throw new InvalidDataException("Contract imports without a published interface module");
         string[] constants = imports.Concat(assumed).Select(import => import.GetProperty("contractConstant").GetString()!)
+            .Concat(extraction.AssumedEntryContract is { } entry ? [entry] : Array.Empty<string>())
             .Distinct(StringComparer.Ordinal).ToArray();
         AuditedOleans audited = AuditOleans(leanPath, interfaces, [], interfaces: interfaces, closures: constants,
             replayTargets: replayTargets);
@@ -887,7 +901,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             string constant = import.GetProperty("contractConstant").GetString()!;
             AuditedClosure closure = closures[constant];
             if (closure.error is not null) throw new InvalidDataException(closure.error);
-            if (ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
+            // A contract a caller assumes of its own assembly's method is read from the consumer's sources, with
+            // no published closure to match.
+            if (!import.TryGetProperty("local", out _) &&
+                ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);
@@ -906,6 +923,26 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     static JsonElement[] ImportGraph(string output) => ExtractionIdentity.Read(output).Graph;
+
+    /// <summary>
+    /// Hash the audited definitions of local contracts, including the entry a caller could assume.
+    /// Identical source can elaborate to different definitions in separate workspaces.
+    /// </summary>
+    static SortedDictionary<string, string>? LocalContractDigests(ExtractionIdentity extraction,
+        Dictionary<string, AuditedClosure>? closures)
+    {
+        if (closures is null || !extraction.Root.TryGetProperty("assumedContractsFile", out _)) return null;
+        var digests = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var slot in extraction.Imports.Where(slot => slot.TryGetProperty("local", out _)))
+        {
+            var constant = slot.GetProperty("contractConstant").GetString()!;
+            digests[constant] = ContentKey(closures[constant].canonical!);
+        }
+        if (extraction.AssumedEntryContract is { } entry &&
+            closures[entry] is { error: null, canonical: { } canonical })
+            digests[entry] = ContentKey(canonical);
+        return digests.Count > 0 ? digests : null;
+    }
 
     // acceptedVia and sourceBundleDigest name a node whose export forced full verification re-checked.
     sealed record DeploymentDependency(string assemblyIdentity, string implementationSha256, string interfaceDigest,
@@ -970,7 +1007,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 closureDigest = import.GetProperty("closureDigest"), constant = import.GetProperty("contractConstant"),
                 kind = import.GetProperty("contractKind"), staticIdentities = import.GetProperty("staticIdentities")
             })
-        }));
+        }) + extraction.AssumedEntryContract);
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.
@@ -997,6 +1034,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             import.GetProperty("certificationTheorem").GetString(),
             import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
+            import.TryGetProperty("local", out var local) ?
+            AssumedContract.LocalObligation(local.GetProperty("dispatched").GetBoolean()) :
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
             (ImportedAssumedContracts(import).Length == 0 ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
@@ -1089,6 +1128,15 @@ sealed record AssumedContract(
     [property: System.Text.Json.Serialization.JsonPropertyName("identity")] string Identity,
     [property: System.Text.Json.Serialization.JsonPropertyName("assumption")] string Assumption)
 {
+    /// <summary>The premise associated with a local slot, shared by extraction and the caller's report.</summary>
+    internal static string LocalObligation(bool dispatched) =>
+        "The caller's extraction skips checking the assumed method's body and its static initialization. " +
+        (dispatched
+            ? "The caller assumes this contract for every reachable override. The receiver, arguments and " +
+              "modelled memory determine each call's result and effect. A proof of the named method alone " +
+              "cannot discharge this assumption."
+            : "A separate proof must cover the same method and execution profile.");
+
     internal static AssumedContract[] Ordered(IEnumerable<AssumedContract> contracts) => [.. contracts.Distinct()
         .OrderBy(item => item.AssemblyIdentity, StringComparer.Ordinal)
         .ThenBy(item => item.Identity, StringComparer.Ordinal)];

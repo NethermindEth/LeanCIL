@@ -2,7 +2,7 @@ import CIL.Extraction.Generics
 import Tests.Support
 import Tests.Support.FixtureAssembly
 
-/-! An external call site may emit `.call` only into a matching import slot past every extracted method. -/
+/-! External and managed calls can only import matching slots past all extracted methods. -/
 namespace Tests.ImportEvidence
 open CIL CIL.Extraction
 
@@ -104,7 +104,31 @@ example : validateManagedCall methods imports ⟨8, 115, .call site⟩ true (lin
 example : validateManagedCall methods imports (call { site with typeArguments := [word] }) true
     (linked 1) (emits site) = false := by decide +kernel
 
--- A managed site or a non-call instruction cannot reach the import range either.
+/-- The same member, now declared in a pinned assembly. -/
+def managedSite : CallSite := { site with target := .managed callee.token }
+
+/-- Slot zero assumes a contract for the pinned MethodDef. -/
+def managedSlot : ImportSlot := { slot with token := some callee.token, closureDigest := "" }
+
+/-- Check both the emitted operand and the slot against the pinned call. -/
+def acceptsManaged (binding : ImportSlot) (prefixes : CallPrefixes := {}) : Bool :=
+  validateManagedCall methods [binding] (call managedSite) true (linked 1)
+    (.call managedSite.method prefixes)
+
+example : acceptsManaged managedSlot = true := by decide +kernel
+example : acceptsManaged { managedSlot with token := some (callee.token + 1) } = false := by
+  decide +kernel
+example : acceptsManaged { managedSlot with identity := "Other::AddTo" } = false := by
+  decide +kernel
+example : acceptsManaged { managedSlot with parameterCount := 2 } = false := by decide +kernel
+example : acceptsManaged { managedSlot with interfaceDispatch := true } = false := by
+  decide +kernel
+example : acceptsManaged managedSlot { tail := true } = false := by decide +kernel
+example : acceptsManaged managedSlot { constrained := some word } = false := by decide +kernel
+
+-- External and pinned sites cannot exchange slots even with the same name and arity.
+example : validateManagedCall methods [managedSlot] (call site) true (linked 1)
+    (emits site) = false := by decide +kernel
 example : validateManagedCall methods imports (call { site with target := .managed 100663298 })
     true (linked 1) (emits site) = false := by decide +kernel
 example : validateManagedCall methods imports ⟨8, 88, .none⟩ true (linked 1) (emits site) =
