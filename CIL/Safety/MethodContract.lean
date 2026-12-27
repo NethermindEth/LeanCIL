@@ -10114,9 +10114,20 @@ elab_rules : tactic
     let framedTerm ← match framed? with
       | some t => pure t
       | none => pure (mkIdent `frameConfined)
+    -- Empty results do not determine the output. Inferring it can unfold the entire frame.
+    let unitOutput ← withMainContext do
+      let target ← instantiateMVars (← getMainTarget)
+      let some #[_, ret] := argumentsOf? target.consumeMData ``And 2 | return false
+      let some #[_, output, _, _, _, _, _] :=
+        argumentsOf? ret.consumeMData ``CIL.Safety.MethodContract.Returns 7 | return false
+      return output.consumeMData.isConstOf ``Unit
+    let inferred ← `(tactic| refine CIL.Safety.MethodContract.Holds.returns $framedTerm ?_)
+    let explicit ← `(tactic|
+      refine CIL.Safety.MethodContract.Holds.returns (output := ()) $framedTerm ?_)
+    let (preferred, fallback) := if unitOutput then (explicit, inferred) else (inferred, explicit)
     evalTactic (← `(tactic| first
-      | refine CIL.Safety.MethodContract.Holds.returns $framedTerm ?_
-      | refine CIL.Safety.MethodContract.Holds.returns (output := ()) $framedTerm ?_
+      | $preferred:tactic
+      | $fallback:tactic
       | refine ⟨$framedTerm, ?_⟩))
     let mut postGoals : List MVarId := []
     for g in ← getGoals do
