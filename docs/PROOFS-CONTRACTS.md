@@ -161,6 +161,10 @@ remember the argument at that slot.
 `snapshots` proves `LocalSnapshots memory frame.locals known` at the goal's current memory. The
 fact list is required; write `[]` when it is empty.
 
+For a concrete byte home at the current memory, the contract walk uses the frame's slot and
+write authority directly when the numeric encoding computes. Opaque slots and supplied store
+steps still use the facts in context. Both paths expose the same store and snapshot names.
+
 | Goal | Tactic | The walk ends |
 | --- | --- | --- |
 | A checked `run` equality, or `∃ after, run ... = .ok (after, result)` | `cil_checked_steps (snapshots := snapshots) [facts]` | At the first unsupported step or unproved premise |
