@@ -179,6 +179,8 @@ def catchesObject (memory : Memory) (type : CIL.Extraction.TypeExpr) (reference 
   let isException := runtime.lineage.any fun base =>
     exceptionClasses.any (sameClass base · == some true)
   if !isException then .error (.unsupported "Raised object outside System.Exception") else
+  -- The lineage establishes the base class under either of its two platform spellings.
+  if exceptionClasses.contains type then .ok true else
   let verdicts := (runtime.lineage ++ objectClasses).map (sameClass type)
   if verdicts.contains (some true) then .ok true
   else if verdicts.all (· == some false) then .ok false

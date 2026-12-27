@@ -328,7 +328,9 @@ exceptions named by `ExceptionType` ([#890](https://github.com/NethermindEth/Lea
 
 A fault inside a protected range runs the enclosing clauses innermost first. A typed catch takes
 a thrown object whose class or a base in its lineage is the catch class, and its handler starts
-with that object on the stack; a finally handler starts with an empty stack and raises the
+with that object on the stack. A catch of `System.Exception` accepts either the System.Runtime
+reference or the CoreLib definition of that base. A matching name in another assembly alone
+leaves the outcome inconclusive. A finally handler starts with an empty stack and raises the
 fault again at its `endfinally`. A fault without an object, such as an arithmetic fault, passes
 through finally handlers, and reaching a typed catch makes the outcome unsupported. Clauses must
 be disjoint or nested with the inner clause listed first. Control enters a protected range only
@@ -336,8 +338,8 @@ at its first instruction with an empty stack, leaves a region only by `leave`, a
 out of a protected range or handler.
 
 In hand-written Lean, `.throw` reads the stack. The constructor fold emits
-`.throw (some raised)` for its checked exception type. Contracts express either raised outcome
-as `.thrown raised`.
+`.throw (some raised)` for its checked exception type. Both forms produce `.thrown raised`
+for a type named by `ExceptionType`.
 
 In addition to the admitted string constructors, `Exception`, `InvalidOperationException`,
 `ArgumentException` and `ArgumentOutOfRangeException` admit a message with a null inner exception.
