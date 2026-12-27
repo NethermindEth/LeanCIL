@@ -374,13 +374,17 @@ both the caller and the helper. The helper can belong to the selected assembly o
 }
 ```
 
-Each `method` selector must resolve in exactly one pinned assembly. Constructors, interface
+Each `method` selector must resolve in exactly one pinned assembly. If the file lists methods
+from several assemblies, every extraction using it must pin all of them. List the other
+assemblies in the callee's `references` even if its body never calls them. Constructors, interface
 members and generic methods or declaring types are excluded. The `kind` is `method` by default
 or `outcome`. The `assumption` explains why the contract is assumed.
 
 An unprefixed `call` or `callvirt` links to an import slot. The kernel checks the definition
-token, assembly scope, arity, receiver and result shape. A virtual call assumes the contract
-for every possible override. Extracting the method itself as the entry still selects its body.
+token, assembly scope, arity, receiver and result shape. The caller's extraction skips checking
+the assumed body and its static initialization. A virtual call assumes the contract for every
+reachable override and assumes the receiver, arguments and modelled memory determine the
+result and effect. Extracting the method itself as the entry still selects its body.
 
 Module paths are relative to the manifest. Keep the modules outside the proof root. They are
 staged as [contract interface](#generated-proof-interface-and-guarantees) sources for every
@@ -397,6 +401,7 @@ manifest and rejects changed inputs. Contract export and forced full verificatio
 extractions with local slots.
 
 Set `assumptions` in each gate or in `defaults` to the file path relative to the gate manifest.
+Set a gate's `assumptions` to `""` to clear the default and extract the real helper bodies.
 A `verified-assuming` row becomes `verified-composed` only if all its slots are local and each
 is covered by a `verified` production row. Each covering proof must meet all of these conditions.
 

@@ -1034,8 +1034,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             import.GetProperty("certificationTheorem").GetString(),
             import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
-            import.TryGetProperty("local", out _) ?
-            "The caller assumes this contract. A separate proof must cover the same method and execution profile." :
+            import.TryGetProperty("local", out var local) ?
+            AssumedContract.LocalObligation(local.GetProperty("dispatched").GetBoolean()) :
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
             (ImportedAssumedContracts(import).Length == 0 ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
@@ -1128,6 +1128,15 @@ sealed record AssumedContract(
     [property: System.Text.Json.Serialization.JsonPropertyName("identity")] string Identity,
     [property: System.Text.Json.Serialization.JsonPropertyName("assumption")] string Assumption)
 {
+    /// <summary>The premise associated with a local slot, shared by extraction and the caller's report.</summary>
+    internal static string LocalObligation(bool dispatched) =>
+        "The caller's extraction skips checking the assumed method's body and its static initialization. " +
+        (dispatched
+            ? "The caller assumes this contract for every reachable override. The receiver, arguments and " +
+              "modelled memory determine each call's result and effect. A proof of the named method alone " +
+              "cannot discharge this assumption."
+            : "A separate proof must cover the same method and execution profile.");
+
     internal static AssumedContract[] Ordered(IEnumerable<AssumedContract> contracts) => [.. contracts.Distinct()
         .OrderBy(item => item.AssemblyIdentity, StringComparer.Ordinal)
         .ThenBy(item => item.Identity, StringComparer.Ordinal)];

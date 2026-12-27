@@ -605,7 +605,8 @@ internal static partial class Program
                     : $"  Caller assumption: {name} keeps the value its static constructor stored.");
             foreach (var binding in imports.Bindings.Where(binding => binding.Local is not null))
                 report.WriteLine($"  Assumed method contract: {binding.Identity} satisfies " +
-                    $"{binding.ContractConstant}. {binding.CertificationAssumption}");
+                    $"{binding.ContractConstant}. {AssumedContract.LocalObligation(binding.Local!.Dispatched)} " +
+                    binding.CertificationAssumption);
             foreach (var binding in imports.InterfaceBindings)
                 report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
                     $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +

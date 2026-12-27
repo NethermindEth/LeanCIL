@@ -1031,7 +1031,8 @@ partial class Program
                 ("--import-interface-sha256", gate.importInterfaceSha256)
             })
                 foreach (var (name, value) in values ?? []) options.Add(option, name + "=" + value, directory);
-            if (gate.assumptions is { } assumptions) options.Add("--assume-contracts", assumptions, directory);
+            if (gate.assumptions is { Length: > 0 } assumptions)
+                options.Add("--assume-contracts", assumptions, directory);
         }
         catch (ArgumentException error)
         {

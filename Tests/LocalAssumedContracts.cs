@@ -48,6 +48,13 @@ public static class Ops
     public static ulong Entry(ulong value) => AddOne(value);
     public static ulong Other(ulong value) => unchecked(value - ulong.MaxValue);
     public static ulong Generic<T>(ulong value) => value + 1;
+    public static ulong NeedsInitialization(ulong value) => Initialized.Read(value);
+}
+public static class Initialized
+{
+    static readonly ulong Increment;
+    static Initialized() => Increment = 1;
+    public static ulong Read(ulong value) => value + Increment;
 }
 public class Counter
 {
@@ -131,6 +138,12 @@ Assume(new { method = "LocalFixture.Ops::AddOne(ulong)", contract = "ImportFixtu
 Reject("Entry", "names a method, a contract constant, an assumption");
 Console.WriteLine("PASS a generic, a missing and an unexplained assumed method reject");
 
+Assume(Entry("LocalFixture.Initialized::Read(ulong)"));
+var initialized = Execute(Extract("NeedsInitialization", Path.Combine(root, "Initialized")));
+if (initialized.Code != 0 || !initialized.Stdout.Contains("static initialization", StringComparison.Ordinal))
+    throw new InvalidOperationException("An assumed body hid its initialization obligation: " + initialized.Output);
+Console.WriteLine("PASS an assumed helper reports the skipped initialization check");
+
 Assume(Entry("LocalFixture.Ops::AddOne(ulong)"), Never("Next"), Never("Plain"), Never("ViaDependency"),
     Never("Left"), Never("Right"), Never("StepPlain"), Never("Protected"));
 // Identical manifest bytes, different module content.
@@ -201,6 +214,23 @@ JsonElement[] RunGates(string results, string[] statuses, params string[] marker
 }
 var callerGate = Gate("caller", "Entry", "CallerProof.lean", "ExampleProof.correctness");
 var calleeGate = Gate("callee", "AddOne", "LocalAddOneProof.lean", "LocalAddOneProof.correctness");
+// Selecting by assembly extracts the two callers without running their proofs.
+Gates(callerGate, Gate("direct", "Entry", "CallerProof.lean", "ExampleProof.correctness", file: ""));
+var selection = Execute([.. cli, "gates", gates, "--plan", "1", "--changed", dll, "--format", "json"]);
+if (selection.Code != 0) throw new InvalidOperationException("Assembly selection failed: " + selection.Output);
+JsonElement SelectedIdentity(string name) => JsonDocument.Parse(File.ReadAllText(Directory.EnumerateFiles(
+    Path.Combine(root, "GateOutputs", name), "identity.json", SearchOption.AllDirectories).Single())).RootElement;
+var direct = SelectedIdentity("direct");
+if (!SelectedIdentity("caller").TryGetProperty("assumedContractsFile", out _) ||
+    direct.TryGetProperty("assumedContractsFile", out _) ||
+    direct.GetProperty("methods").GetArrayLength() != 2 || direct.GetProperty("imports").GetArrayLength() != 0)
+    throw new InvalidOperationException("Clearing the default did not restore the helper body: " + selection.Output);
+var changedModule = Execute([.. cli, "gates", gates, "--plan", "1", "--changed",
+    Path.Combine(contracts, "LocalContracts.lean"), "--format", "json"]);
+if (changedModule.Code != 0 || !JsonDocument.Parse(changedModule.Stdout).RootElement.GetProperty("selected")
+    .EnumerateArray().Select(id => id.GetString()).SequenceEqual(["caller/scalar/production"]))
+    throw new InvalidOperationException("A module change selected the wrong entries: " + changedModule.Output);
+Console.WriteLine("PASS an empty assumptions path clears the default for just that entry");
 Gates(callerGate);
 RunGates(Path.Combine(root, "Alone", "results.json"), [VerifiedAssuming],
     "ASSUMING caller/scalar/production", "1 verified assuming unproved contracts");
@@ -285,9 +315,20 @@ var stepPlain = Gate("plain-caller", "LocalFixture.Counter::StepPlain", "LocalTr
 Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.lean", "LocalNeverProof.correctness"),
     Gate("virtual-caller", "LocalFixture.Counter::Step", "LocalTrivialCaller.lean", "LocalTrivialCaller.correctness"),
     Gate("virtual", "LocalFixture.Counter::Next", "LocalNeverProof.lean", "LocalNeverProof.correctness"));
-RunGates(Path.Combine(root, "Dispatch", "results.json"),
+var dispatch = RunGates(Path.Combine(root, "Dispatch", "results.json"),
     [VerifiedComposed, "verified", VerifiedAssuming, "verified"],
     "COMPOSED plain-caller/scalar/production", "ASSUMING virtual-caller/scalar/production");
+string Obligation(JsonElement row) => JsonDocument.Parse(File.ReadAllText(
+    Path.Combine(row.GetProperty("output").GetString()!, "verified.json"))).RootElement
+    .GetProperty("imports")[0].GetProperty("deploymentObligation").GetString()!;
+var virtualObligation = Obligation(dispatch[2]);
+var step = Execute([.. cli, "extract", dll, "LocalFixture.Counter::Step(ulong)", Path.Combine(root, "Virtual"),
+    "--assume-contracts", assumptions]);
+if (step.Code != 0 || !step.Stdout.Contains(virtualObligation, StringComparison.Ordinal) ||
+    !virtualObligation.Contains("every reachable override", StringComparison.Ordinal) ||
+    !virtualObligation.Contains("result and effect", StringComparison.Ordinal) ||
+    Obligation(dispatch[0]).Contains("override", StringComparison.Ordinal))
+    throw new InvalidOperationException("The virtual contract lost its dispatch obligations: " + step.Output);
 Console.WriteLine("PASS a proof of a virtual method's own body discharges no callvirt that may reach an " +
     "override, while a non-virtual callee's does");
 
