@@ -291,6 +291,8 @@ inductive FoldRole where
   | head
   /-- A later operand entered only from the preceding instruction. -/
   | interior
+  /-- A live string argument may be a branch target only when it starts the throw. -/
+  | parameterName (entry : Bool)
   /-- An initial type token whose identity is known at a closed comparison. -/
   | typeHead
   /-- A type token or conversion inside a closed type comparison. -/
@@ -323,7 +325,8 @@ def Instruction.ofRole? (role : FoldRole) (previous : Option RawInstruction)
     if raw.opcode == 20 then
       if raw.operand == .none then some .ldnull else none
     else some .nop
-  | .typeHead | .typeOperand | .result _ | .typeBranch _ => Instruction.ofRaw? previous raw
+  | .parameterName _ | .typeHead | .typeOperand | .result _ | .typeBranch _ =>
+    Instruction.ofRaw? previous raw
   | .raise exception => some (.throw (some exception))
   | .argument => Instruction.ofRaw? previous raw
   | .tailCall => if raw.opcode == 40 || raw.opcode == 41 then Instruction.ofRaw? previous raw
@@ -420,35 +423,57 @@ def interpolationFits (literalUnits holes : Nat) : Bool :=
     At least one formatted value ensures the result is nonempty. -/
 def interpolationFold : List RawInstruction → Option (List FoldRole)
   | address :: literalLength :: holeCount :: constructor :: rest => do
+    let length ← int32Constant? literalLength
+    let count ← int32Constant? holeCount
     let handler ← encodedAddressedLocal address
     guard (handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
     let (roles, units, holes) ← interpolationSegments handler false rest
-    guard (holes != 0 && interpolationFits units holes &&
-      int32Constant? literalLength == some (Int.ofNat units) &&
-      int32Constant? holeCount == some (Int.ofNat holes))
+    guard (holes != 0 && length == Int.ofNat units && count == Int.ofNat holes &&
+      interpolationFits units holes)
     return .interpolation true :: .interpolation false :: .interpolation false ::
       .interpolation false :: roles
   | _ => none
 
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where
-  | exception | tailPrefix | typeHandle | handler
+  | exception | nameArgument | tailPrefix | typeHandle | handler
 
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
   | 20 | 114 | 115 => some .exception
+  | 18 | 65037 => some .handler
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
-  | 18 | 65037 => some .handler
-  | _ => none
+  | 14 | 65033 => some .nameArgument
+  | opcode => if 2 ≤ opcode && opcode ≤ 5 then some .nameArgument else none
+
+/-- The roles of a literal message and a parameter-name load passed to an exception constructor.
+    `ArgumentException` takes the message first and `ArgumentOutOfRangeException` takes it last.
+    Scalar flow checks that the load reads a declared string parameter. -/
+private def namedThrow (first : RawInstruction) (tail : List RawInstruction) :
+    Option (List (Option FoldRole)) := do
+  let second :: ⟨_, 115, .call site⟩ :: ⟨_, 122, .none⟩ :: _ := tail | none
+  guard (site.parameterTypes == [messageParameter, messageParameter])
+  let raised ← exceptionConstructor? site
+  let (message, name, firstRole, secondRole) ← match raised with
+    | .argument => some (first, second, FoldRole.head, FoldRole.parameterName false)
+    | .argumentOutOfRange => some (second, first, .parameterName true, .interior)
+    | _ => none
+  guard (message.opcode == 114 && (message.operand matches .text _))
+  guard (argumentOperation name matches some (.load _))
+  return [some firstRole, some secondRole, some .interior, some (.raise raised)]
 
 /-- The roles of a fold starting at `a`. -/
 private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
     Option (List (Option FoldRole)) :=
   match foldHead? a.opcode with
   | some .exception =>
-    (throwFold (a :: tail)).map fun (count, raised) =>
-      some .head :: List.replicate count (some .interior) ++ [some (.raise raised)]
+    match throwFold (a :: tail) with
+    | some (count, raised) =>
+      some (some .head :: List.replicate count (some .interior) ++ [some (.raise raised)])
+    | none => if a.opcode == 114 then namedThrow a tail else none
+  | some .nameArgument =>
+    if tail.head?.any (·.opcode == 114) then namedThrow a tail else none
   | some .tailPrefix => match a.operand, tail with
     | .none, ⟨_, 41, .indirectCall _ _ false false 0⟩ :: ⟨_, 42, .none⟩ :: _ =>
       some [some .head, some .tailCall, some .argument]
@@ -466,8 +491,8 @@ private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
 
 /-- A non-fallthrough edge may enter ordinary code or the head of a fold. -/
 def foldEntry : Option (Option FoldRole) → Bool
-  | some none | some (some .head) | some (some .typeHead) | some (some (.interpolation true)) =>
-    true
+  | some none | some (some .head) | some (some .typeHead) | some (some (.interpolation true))
+  | some (some (.parameterName true)) => true
   | _ => false
 
 /-- Assign all roles of a candidate together, using every encoded target in the body. -/
@@ -493,7 +518,7 @@ def foldRoles (code : List RawInstruction) : List (Option FoldRole) :=
 private def plainHead (first : RawInstruction) (rest : List RawInstruction) : Bool :=
   match foldHead? first.opcode with
   | none => true
-  | some .handler => (foldAt first rest).isNone
+  | some .handler | some .nameArgument => (foldAt first rest).isNone
   | some _ => false
 
 /-- A plain head starts no fold. -/
@@ -503,6 +528,7 @@ private theorem foldAt_none_of_plainHead {first : RawInstruction} {rest : List R
   split at plain
   · rename_i head
     simp only [foldAt, head]
+  · exact Option.isNone_iff_eq_none.mp plain
   · exact Option.isNone_iff_eq_none.mp plain
   · cases plain
 
