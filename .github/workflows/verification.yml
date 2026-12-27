@@ -287,6 +287,19 @@ jobs:
         run: *suite-helper-checks
       - name: Build the extractor and example assembly
         run: dotnet run --file scripts/Test.cs -- --build-tools
+      - name: Precompile the extractor for the verification runners
+        shell: bash
+        run: |
+          ready=artifacts/verification-fixtures/Extractor
+          dotnet publish Extractor -c Release --use-current-runtime --no-self-contained \
+            -p:PublishReadyToRun=true -p:OutputPath=obj/ci-tools/ -o "$ready"
+          sample="$(mktemp -d)"
+          extract=(extract Examples/Assembly/bin/Examples.dll 'Examples.IntegerMath::AbsInt64(long)')
+          dotnet Extractor/bin/Nethermind.LeanCIL.dll "${extract[@]}" "$sample/ordinary"
+          dotnet "$ready/Nethermind.LeanCIL.dll" "${extract[@]}" "$sample/ready"
+          for source in Extracted.lean Symbols.lean; do
+            cmp "$sample/ordinary/$source" "$sample/ready/$source"
+          done
       - name: Build shared verification fixtures
         id: fixtures
         run: dotnet run --file scripts/PrepareFixtures.cs -- artifacts/verification-fixtures
@@ -393,6 +406,11 @@ jobs:
         run: |
           echo "$FIXTURE_CHECKSUMS_SHA256  artifacts/verification-fixtures/checksums.sha256" | sha256sum --check --status
           sha256sum --check --status artifacts/verification-fixtures/checksums.sha256
+
+      # Self-admission and the WordByte outline read the extractor itself as an IL-only input.
+      - name: Use the precompiled extractor
+        if: ${{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}
+        run: cp -R artifacts/verification-fixtures/Extractor/. Extractor/bin/
 
       - name: Restore the authenticated certified library
         env:

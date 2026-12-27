@@ -209,8 +209,14 @@ executable permissions and links, so they download no release.
 reference figures for its size and restore time.
 
 The `tools` job builds the extractor and example assembly, the shared test runner, group runner,
-archive helper, proof-cost tool and contract-export fixtures once per workflow. Suite jobs
-authenticate the producer's checksum list before running the archive helper, which reports
+archive helper, proof-cost tool and contract-export fixtures once per workflow. It also publishes
+a framework-dependent ReadyToRun extractor for the runners and checks that both builds emit
+byte-identical Lean sources for a sample method. Jobs containing `blockers` or `outlines` keep
+the ordinary IL-only build because they extract methods from the extractor itself. Other jobs
+start with the precompiled tool to reduce repeated JIT compilation. Each extraction records the
+digest of the executable that produced it.
+
+Suite jobs authenticate the producer's checksum list before running the archive helper, which reports
 authentication, extraction and publication time separately, and authenticate the fixture manifest
 and compiled outputs before reuse. A source, SDK or runtime change falls back to a local build, and
 assembly mutation tests rebuild their changed inputs. The
