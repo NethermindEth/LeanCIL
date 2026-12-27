@@ -50,6 +50,7 @@ internal static partial class Program
         CheckUsage,
         ProofOutline.Usage,
         global::Program.VerifyUsage,
+        ProofInspection.Usage,
         global::Program.BatchUsage,
         global::Program.GatesUsage,
         global::Program.BindingsUsage,
@@ -197,6 +198,8 @@ internal static partial class Program
                 global::Program.VerifyArtifacts(args[1..]);
                 return 0;
             }
+            if (args[0] == "obligations")
+                return ProofInspection.Run(args[1..]);
             if (args[0] is not ("extract" or "check"))
                 throw new ArgumentException(Usage);
             var positional = new List<string>();
