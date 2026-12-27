@@ -26,12 +26,12 @@ partial class Program
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null,
-        string[]? interfaceContracts = null, string[]? interfaceSources = null);
+        string[]? interfaceContracts = null, string[]? interfaceSources = null, string[]? references = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null,
-        string[]? interfaceContracts = null, string[]? interfaceSources = null);
+        string[]? interfaceContracts = null, string[]? interfaceSources = null, string[]? references = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -112,6 +112,8 @@ partial class Program
         internal required string[] Imports;
         /// <summary>Changes to named sidecars, implementations or interface sources select this row.</summary>
         internal required string[] ImportFiles;
+        /// <summary>Absolute paths of the referenced assemblies available to this extraction.</summary>
+        internal required string[] References;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
@@ -335,6 +337,7 @@ partial class Program
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
             .ToHashSet(GatePathComparer);
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
+            (row.Assembly is { } assembly && changed.Contains(assembly)) || row.References.Any(changed.Contains) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
             row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
             (row.ExtractionProfile.StartsWith('@') && changed.Contains(row.ExtractionProfile[1..])) ||
@@ -846,6 +849,7 @@ partial class Program
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
                 typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                references = gate.references ?? defaults.references,
                 interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
                 interfaceSources = gate.interfaceSources ?? defaults.interfaceSources,
                 imports = gate.imports ?? defaults.imports,
@@ -862,6 +866,11 @@ partial class Program
                     "one of assembly or build, or takes it from defaults.");
             var gatePlan = Plan(gate.name, gate.build);
             var (imports, interfaces) = GateImports(gate, directory);
+            if (gate.references?.Any(string.IsNullOrWhiteSpace) == true)
+                throw new InvalidDataException("Gate " + gate.name + " lists an empty reference.");
+            string[] references = [.. (gate.references ?? []).Select(path => Path.GetFullPath(path, directory))];
+            if (references.Distinct(GatePathComparer).Count() != references.Length)
+                throw new InvalidDataException("Gate " + gate.name + " lists a duplicate reference.");
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -950,6 +959,7 @@ partial class Program
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
                     Imports = [.. imports.Arguments(), .. interfaces.Arguments()],
+                    References = references,
                     ImportFiles = [.. imports.Paths, .. imports.Implementations.Values, .. interfaces.Sources.Values],
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
@@ -1125,7 +1135,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments, row.Imports);
+                row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
@@ -1409,7 +1419,6 @@ partial class Program
     // PDBs only select work. Missing source information conservatively selects the method.
     static bool GateMethodAffected(GeneratedExtraction extraction, HashSet<string> changed)
     {
-        if (changed.Contains(extraction.Assembly)) return true;
         if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return true;
         var identityPath = Path.Combine(extraction.Output, "identity.json");
         using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));

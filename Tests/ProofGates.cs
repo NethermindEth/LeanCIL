@@ -875,6 +875,75 @@ Expect(mispinned.Code != 0 && Text(mispinnedRow, "stage") == "extraction" &&
     "A gate's independent implementation pin did not reach extraction", mispinnedRow);
 Console.WriteLine("PASS a gate's contract imports reach extraction, select it when changed and verify its caller");
 
+// A gate names referenced assemblies as `extract --reference` does; their bodies join its extraction.
+File.WriteAllText(Path.Combine(package, "ReferenceEntry.lean"), """
+    import Extracted
+    import CIL.Safety.MethodContract
+
+    /-! `Entry` with `AddOne` extracted from the gate's pinned reference. -/
+
+    open CIL CIL.Safety
+    namespace ReferenceEntry
+
+    /-- The caller increments its argument without writing to any caller-owned storage. -/
+    def contract : MethodContract W64 W64 where
+      args input := [.scalar (.i64 input)]
+      results value := [.scalar (.i64 value)]
+      pre _ _ := True
+      footprint _ := []
+      post input _ _ value := value = input + 1
+
+    /-- The call to the pinned implementation of `AddOne` meets the caller's contract. -/
+    theorem correctness : contract.Holds Extracted.program 0 := by
+      intro input memory _
+      exact MethodContract.Holds.intro (c := contract) (input := input)
+        memory.enterActivation.enterActivation (input + 1) ⟨32, rfl⟩
+        ((Confined.enterActivation _ memory).trans (Confined.enterActivation _ _)) rfl
+    #print axioms correctness
+
+    end ReferenceEntry
+    """);
+var referenceManifest = Path.Combine(directory, "references.json");
+const string ReferenceLibrary = "Imports/Lib/bin/ImportFixture.Lib.dll";
+File.WriteAllText(referenceManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = "Package", outputRoot = "ReferenceOutputs",
+    defaults = new { references = new[] { ReferenceLibrary } },
+    gates = new object[] { new
+    {
+        name = "reference-caller", assembly = "Imports/App/bin/ImportFixture.App.dll",
+        method = "ImportFixture.Application::Entry(ulong)", profiles = scalar, proof = "ReferenceEntry.lean",
+        theorem = "ReferenceEntry.correctness"
+    }, new
+    {
+        name = "reference-root", assembly = ReferenceLibrary, references = Array.Empty<string>(),
+        method = "ImportFixture.Library::AddOne(ulong)", profiles = scalar, proof = "ReferenceEntry.lean",
+        theorem = "ReferenceEntry.correctness"
+    }, new
+    {
+        name = "unrelated", assembly = secondAssembly, references = Array.Empty<string>(),
+        method = "Methods::Second(ulong,ulong)", profiles = scalar, proof = "Second.lean",
+        theorem = "Second.correctness"
+    } }
+}));
+var referenceResults = Path.Combine(directory, "references-results.json");
+var referenceRun = Execute([.. cli, "gates", referenceManifest, "--only", "reference-caller",
+    "--results", referenceResults]);
+var referenceRow = Row(JsonDocument.Parse(File.ReadAllText(referenceResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().ToArray(), "production", gate: "reference-caller");
+Expect(referenceRun.Code == 0 && Text(referenceRow, "status") == "verified" &&
+    JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(referenceRow, "output")!, "identity.json"))).RootElement
+        .GetProperty("references").EnumerateArray().Single().GetProperty("sha256").GetString() == Sha(importLibrary),
+    "A gate's referenced assembly did not reach its extraction:\n" + referenceRun.Output, referenceRow);
+var referencePlan = Execute([.. cli, "gates", referenceManifest, "--plan", "1", "--changed", importLibrary,
+    "--format", "json"]);
+Expect(referencePlan.Code == 0 && JsonDocument.Parse(referencePlan.Stdout).RootElement.GetProperty("selected")
+        .EnumerateArray().Select(id => id.GetString())
+        .SequenceEqual(["reference-caller/scalar/production", "reference-root/scalar/production"]),
+    "A changed DLL must select just its own gate and the gate referencing it:\n" + referencePlan.Output);
+Console.WriteLine("PASS a gate's referenced assembly is pinned in its extraction, selects it when changed and " +
+    "verifies a caller through the reference's body");
+
 // Reduced fixtures with shifted callee tokens, sequential vs explicit layout with identical computed
 // offsets, stripped interfaces, changed method impl flags and different assembly version/name must
 // match production semantically (`same` or `renamed`), while callee body or layout changes stay `different`.
