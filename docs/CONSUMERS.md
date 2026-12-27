@@ -100,7 +100,10 @@ Gate, variant and project names use letters, digits, `_`, `.` and `-`; gate and 
 must be unique ignoring case. A variant cannot be named `production`, and `profiles` must not
 repeat a profile. Unknown manifest properties are rejected. A gate may also give
 `initializedTypes` and `typeArguments`, with the meaning of the `extract` options
-`--assume-initialized` and `--type-argument`, and the contract import keys below.
+`--assume-initialized` and `--type-argument`, the contract import keys below, and
+`interfaceContracts` and `interfaceSources`. These list the `--assume-interface-contract` and
+`--assume-interface-source` values respectively. Source paths are relative to the manifest.
+A change to a named interface source selects the gate with `--changed`.
 
 | Key | Meaning |
 | --- | --- |
@@ -119,7 +122,7 @@ repeat a profile. Unknown manifest properties are rejected. A gate may also give
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments` and the contract import keys for every gate that does not give its own; each key is taken separately. |
+| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 

@@ -127,6 +127,17 @@ internal sealed class PlatformDefinitions<TAssembly>(
             definition.GenericParameters.Count));
     }
 
+    /// <summary>Adds <paramref name="type"/>, a nongeneric type of an assembly outside the extraction, as an interface
+    /// without reading its definition.</summary>
+    /// <remarks>Only a type whose members are called through assumed interface contracts is added this way; its kind is
+    /// part of that assumption, which the strict audit checks when the assembly's image is supplied.</remarks>
+    internal void AddAssumedInterface(TypeReference type)
+    {
+        if (type.Scope is not AssemblyNameReference reference) return;
+        Add(assembly(reference, type.Module),
+            new([.. PlatformDefinitions.NameParts(type)], PlatformKind.InterfaceType, 0, 0));
+    }
+
     void Add(TAssembly scope, PlatformDefinition definition) =>
         definitions.TryAdd((scope, string.Join('\0', definition.Parts)), definition);
 

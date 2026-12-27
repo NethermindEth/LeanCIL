@@ -88,6 +88,8 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--assume-initialized Namespace.Type]... [--reference Lib.dll]...
     [--import Lib.leancil.contracts]... [--import-implementation Lib=path]...
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
+    [--assume-interface-contract 'Type::Member(parameters)=Module.contract']...
+    [--assume-interface-source Module=path.lean]...
 ```
 
 | Option | Meaning |
@@ -98,6 +100,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--assume-initialized` | A type the caller guarantees completed initialization successfully before invocation; see [initialization assumptions](#initialization-assumptions). |
 | `--reference` | A referenced assembly whose bodies are extracted too; see [referenced assemblies](#extract-from-referenced-assemblies). |
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
+| `--assume-interface-contract` and `--assume-interface-source` | A contract the caller assumes of every implementation of an interface member, and the Lean source that states it; see [assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts). |
 
 Build the example assembly and extract a method from it:
 
