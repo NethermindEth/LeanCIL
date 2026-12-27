@@ -302,6 +302,11 @@ store, and the `localBelow` and `localAccess` of a store state the step from the
 The access a store finds for its own home is read by that store only, and the walk clears it with
 the other facts the store alone uses.
 
+A numeric store drops the private caller chain it has restated at the new memory. Stores
+and calls also discard the private snapshot they replace when no remaining fact needs it.
+Each store's named snapshots and evidence stay available, as do the archived versions of
+user-named `MemoryBelow` facts.
+
 The contract form then prepares its step facts again at `storedLocal`. When a
 `MemoryBelow caller.nextIdentity` chain connects a caller `ValidCall` to `storedLocal`, carried
 caller-reference facts take precedence over the post-store `ValidCall`, keeping argument word reads

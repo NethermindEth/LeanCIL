@@ -232,6 +232,17 @@ private structure SnapshotScope where
 private def SnapshotScope.start : TacticM SnapshotScope :=
   return { superseded := ← IO.mkRef #[] }
 
+/-- A private snapshot carried across a call or write can retire with the step that
+    replaces it. The caller's snapshots and each store's named evidence stay available. -/
+private def SnapshotScope.replaceCarried (scope : SnapshotScope) (snapshot : Term) :
+    TacticM Unit := do
+  unless snapshot.raw.isIdent do return
+  let name := snapshot.raw.getId
+  unless name.hasMacroScopes && name.eraseMacroScopes == `localSnapshots do return
+  let some decl := (← getLCtx).findFromUserName? name | return
+  if decl.type.consumeMData.isAppOfArity ``LocalSnapshots 3 then
+    scope.superseded.modify (·.push decl.fvarId)
+
 /-- Operational equation LHS heads that are pairwise disjoint under definitional equality, used by
     `mayUnify` to skip cross-kind `Eq` hypotheses without unfolding large payloads. -/
 private def disjointEqLhsHeads : Array Name := #[
@@ -846,8 +857,10 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
           (named := !isSnapshotStoreName declaration.userName)
       -- The fact now stated at the new memory supersedes this one, except a store's own evidence
       -- and archived `MemoryBelow` chains; clearing the rest keeps the context bounded.
+      let privateChain := type.isAppOfArity ``MemoryBelow 3 &&
+        declaration.userName.hasMacroScopes && declaration.userName.eraseMacroScopes == `localBelow
       if !keepEarlierBelow &&
-          (isSupersededBy producedMemory declaration.userName ||
+          (isSupersededBy producedMemory declaration.userName || privateChain ||
             (type.isAppOfArity ``AccessBelow 3 && declaration.userName.hasMacroScopes)) then
         scope.superseded.modify (·.push declaration.fvarId)
     catch error =>
@@ -1105,12 +1118,18 @@ private def snapshotRetainedAccess (scope : SnapshotScope) (entered current : Ex
 private def introConjuncts (proof : Expr) (names : Array Ident) : TacticM Unit :=
     withMainContext do
   let mut rest := proof
+  let mut restType ← instantiateMVars (← inferType proof)
   for position in [:names.size] do
-    let last := position + 1 == names.size
-    let component ← if last then pure rest else mkAppM ``And.left #[rest]
     let name := names[position]!
-    replaceMainGoal [(← addFact (← getMainGoal) name.getId (← inferType component) component).2]
-    unless last do rest ← mkAppM ``And.right #[rest]
+    if position + 1 == names.size then
+      replaceMainGoal [(← addFact (← getMainGoal) name.getId restType rest).2]
+      break
+    let some #[left, right] := argumentsOf? (← whnf restType) ``And 2
+      | throwError "{snapshotReader}: expected a conjunction in the store evidence"
+    let component := mkApp3 (mkConst ``And.left) left right rest
+    replaceMainGoal [(← addFact (← getMainGoal) name.getId left component).2]
+    rest := mkApp3 (mkConst ``And.right) left right rest
+    restType := right
 
 /-- Introduces the witness and the conjuncts of the hypothesis `located : ∃ witness, a ∧ b ∧ c`,
     as `obtain` does, without its search of the whole context for hypotheses that depend on the
@@ -1605,6 +1624,7 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
             replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq declaration.fvarId restated]
   preserveSnapshotAccess scope written
   if automatic then
+    scope.replaceCarried snapshot
     withMainContext do
       let writtenExpr ← match (← getLCtx).findFromUserName? written.getId with
         | some decl => pure decl.toExpr
@@ -3033,6 +3053,7 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr)
     let framedClean ← mkExpectedTypeHint framed
       (mkApp3 (mkConst ``Confined) footprintList before after)
     let scope ← SnapshotScope.start
+    scope.replaceCarried snapshot
     -- Fast path for empty-footprint calls (`Confined []`): apply `after_confined_nil` directly
     -- without tactic elaboration, whether or not local byte homes are present.
     if fpEntries.isEmpty then
