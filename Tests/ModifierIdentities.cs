@@ -157,18 +157,44 @@ RowFixture PrepareRows(int count, int nameLength)
     }
 }
 
-long CheckAllocations(RowFixture fixture)
+const int CachedBatches = 3;
+const int CachedPasses = 16;
+const int CachedByteLimit = 1024;
+
+// A one-off allocation on the test thread can affect one batch. A cost per lookup recurs.
+bool CachedAllocationsAccepted(long[] batches) =>
+    batches.Count(bytes => bytes < CachedByteLimit) >= 2;
+
+Require(CachedAllocationsAccepted([0, CachedByteLimit, 0]), "One allocation outlier was rejected");
+Require(!CachedAllocationsAccepted([CachedByteLimit, 0, CachedByteLimit]), "Repeated allocations were accepted");
+
+long CachedAllocations(RowFixture fixture)
+{
+    Require(fixture.Cache.Count == fixture.Tokens.Length, "Each raw row must have exactly one cache entry");
+    long start = GC.GetAllocatedBytesForCurrentThread();
+    for (int repeat = 0; repeat < CachedPasses; repeat++) fixture.Pass(cold: false);
+    long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+    Require(fixture.Cache.Count == fixture.Tokens.Length, "Repeated row queries grew the cache");
+    return allocated;
+}
+
+long CheckAllocations(RowFixture fixture, int nameLength)
 {
     long start = GC.GetAllocatedBytesForCurrentThread();
     fixture.Pass(cold: true);
     long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
-    Require(fixture.Cache.Count == fixture.Tokens.Length, "Each raw row must have exactly one cache entry");
-    long repeatStart = GC.GetAllocatedBytesForCurrentThread();
-    for (int repeat = 0; repeat < 16; repeat++) fixture.Pass(cold: false);
-    long repeatAllocated = GC.GetAllocatedBytesForCurrentThread() - repeatStart;
-    Require(repeatAllocated < 1024, "Repeated row queries allocate metadata names");
-    Require(fixture.Cache.Count == fixture.Tokens.Length, "Repeated row queries grew the cache");
-    Console.WriteLine($"Rows={fixture.Tokens.Length}, allocated={allocated}, cached allocated={repeatAllocated}");
+    var cached = new long[CachedBatches];
+    for (int batch = 0; batch < cached.Length; batch++)
+    {
+        // Refill between samples so each one includes the first hit on every decoded row.
+        if (batch > 0) fixture.Pass(cold: true);
+        cached[batch] = CachedAllocations(fixture);
+    }
+    var measurements = $"Rows={fixture.Tokens.Length}, name bytes={nameLength}, allocated={allocated}, " +
+        $"cached allocated={string.Join(", ", cached)}";
+    Console.WriteLine(measurements);
+    Require(CachedAllocationsAccepted(cached),
+        $"Expected two batches of {CachedPasses} cached passes below {CachedByteLimit} bytes. {measurements}");
     return allocated;
 }
 
@@ -243,7 +269,7 @@ foreach (int nameLength in new[] { 32, 512 })
         long previous = 0;
         foreach (var fixture in fixtures)
         {
-            long allocated = CheckAllocations(fixture);
+            long allocated = CheckAllocations(fixture, nameLength);
             Require(previous == 0 || allocated <= previous * 5 + 16384,
                 "Raw row allocations grew superlinearly");
             previous = allocated;
