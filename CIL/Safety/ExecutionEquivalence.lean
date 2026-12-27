@@ -345,6 +345,17 @@ theorem Memory.Equivalent.allocateElements {m n : Memory} (same : m.Equivalent n
   | unsupported reason => exact .error _
 #print axioms Memory.Equivalent.allocateElements
 
+/-- Equivalent memories share the heap budget and agree on the fresh string outcome. -/
+theorem Memory.Equivalent.newString {m n : Memory} (same : m.Equivalent n) :
+    ResultEquivalent MemoryLastEquivalent (CIL.Safety.newString m)
+      (CIL.Safety.newString n) := by
+  unfold CIL.Safety.newString
+  rw [same.heapBudget]
+  cases n.heapBudget with
+  | some _ => exact .error _
+  | none => exact same.allocateObject _ _
+#print axioms Memory.Equivalent.newString
+
 /-- Equivalent memories load every argument alike, from its home or the incoming list. -/
 theorem Memory.Equivalent.loadArgument {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (index : Nat) (args : List Value) (frame : Frame) :
@@ -972,6 +983,12 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
        obtain ⟨memory, values⟩ := left
        obtain ⟨otherMemory, otherValues⟩ := right
        obtain ⟨equivalent, rfl⟩ := related
+       exact .ok (.next equivalent _ _ _))
+    | (apply ResultEquivalent.bind same.newString
+       intro left right related
+       obtain ⟨object, memory⟩ := left
+       obtain ⟨otherObject, otherMemory⟩ := right
+       obtain ⟨rfl, equivalent⟩ := related
        exact .ok (.next equivalent _ _ _))
     | split
 #print axioms Memory.Equivalent.step

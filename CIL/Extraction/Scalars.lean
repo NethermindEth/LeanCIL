@@ -449,6 +449,9 @@ def scalarEmissionMatches (role : Option FoldRole)
     (previous : Option RawInstruction) (instruction : RawInstruction)
     (stack : List ScalarKind) (emitted : Instruction) (skipEncoding := false) : Bool :=
   if instruction.opcode == 0xFE19 || invalidPredecessor previous instruction then false
+  else if role matches some (.interpolation _) then emitted matches .nop
+  else if role matches some .freshString then emitted matches .newString
+  else if role matches some .consumed then emitted matches .pop
   else if (emitted matches .ldobj _ | .stobj _ | .initobj _ | .cpobj _ | .sizeof _) ||
       objectOpcode instruction.opcode then
     skipEncoding || valueEncodingMatches previous instruction emitted
@@ -766,6 +769,17 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (locals : ScalarLocals := .ofLists raw context)
     (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
+  -- The handler follows its emitted stack effects. A following newobj still checks its input.
+  if opcode != 115 && (role matches some (.interpolation _)) then
+    -- AppendFormatted<T> reads its value here. The next handler address drops it.
+    if let .call site := instruction.operand then
+      if let [type] := site.method.methodArguments then
+        guard (stack.head? == some (scalarType type))
+    return stack
+  if role matches some .freshString then return .object :: stack
+  if role matches some .consumed then
+    let _ :: tail := stack | none
+    return tail
   if role matches some (.typeBranch _) then
     let _ :: _ :: tail := stack | none
     return tail
@@ -1369,7 +1383,8 @@ theorem fold_decoding_agreement {layouts : Array RawLayout} {raw : RawMethod}
         simp [List.getElem?_map, featureAt]
       exact (calls.tailCall_target constrained rawAt tailAt codeAt live feature managed linked).1
     | blocked => exact supported.elim
-    | head | interior | typeHead | typeOperand | result | raise | typeBranch =>
+    | head | interior | typeHead | typeOperand | result | raise | typeBranch | interpolation
+    | freshString | consumed =>
       exact (fixedRole_matches _ _ _ _ _ _ trivial).mp feature
   refine ⟨?_, bound, ?_⟩
   · cases pc with

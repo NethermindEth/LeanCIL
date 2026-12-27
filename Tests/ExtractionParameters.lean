@@ -247,9 +247,21 @@ private theorem orElse_span {native : Option StorageType} {layouts : List RawLay
     rw [notStored, notSpan]
 #print axioms orElse_span
 
-/-- On a method whose argument storage and slot kinds bind, a local's slot is a span slot exactly
-    when its declared type is a span, so the slot `localAddress` reads and the declared type the
-    extractor reads agree on span locals. -/
+/-- The handler placeholder preserves the span classification of the declared local. -/
+private theorem localStorage_span {type : TypeExpr} {storage : StorageType}
+    {ordinary : Option StorageType}
+    (classify : ordinary = some storage → spanStored storage = spanLocal type)
+    (chosen : (if type == interpolationHandler then some .object else ordinary) = some storage) :
+    spanStored storage = spanLocal type := by
+  split at chosen
+  · rename_i handler
+    cases chosen
+    rw [eq_of_beq handler]
+    rfl
+  · exact classify chosen
+#print axioms localStorage_span
+
+/-- The declared local and the slot read by `localAddress` agree on whether it is a span. -/
 theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array ComputedLayout}
     {closed : RawMethod} {raw : RawArguments} {kinds : List LocalKind} {index : Nat}
     {type : TypeExpr} {kind : LocalKind}
@@ -266,7 +278,8 @@ theorem span_kind_iff_spanLocal {layouts : List RawLayout} {computed : Array Com
   rw [List.getElem?_zipIdx, declared] at entry
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at entry
   obtain ⟨rfl, rfl⟩ := entry
-  have storedSpan := orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched) chosen
+  have storedSpan := localStorage_span
+    (orElse_span (fun _ dispatched => nativeDispatchStorage_span dispatched)) chosen
   rw [← storedSpan, ← storageKind_span kindOf]
   cases kind <;> rfl
 #print axioms span_kind_iff_spanLocal

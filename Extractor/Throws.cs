@@ -89,24 +89,42 @@ internal static class Throws
         var code = method.Body.Instructions;
         var analysis = new Analysis([], [], [], []);
         var clauses = ExceptionClauses.Of(method);
-        for (int at = 0; at < code.Count; at++)
+        var messages = Interpolations.Analyze(method).Results;
+        for (var at = 0; at < code.Count; at++)
         {
-            int count = 0;
-            while (count < ArgumentLimit && at + count < code.Count &&
-                code[at + count].OpCode.Code is Code.Ldstr or Code.Ldnull) count++;
-            int raise = at + count + 1;
+            var interpolated = messages.Contains(code[at]);
+            var count = interpolated ? 1 : 0;
+            while (!interpolated && count < ArgumentLimit && at + count < code.Count &&
+                code[at + count].OpCode.Code is Code.Ldstr or Code.Ldnull)
+            {
+                count++;
+            }
+            var raise = at + count + 1;
             if (count == ArgumentLimit || raise >= code.Count || code[raise].OpCode.Code != Code.Throw ||
                 Raised(code[at + count], code, at, count) is not ExceptionType raised ||
+                (interpolated && raised != ExceptionType.Argument) ||
                 bound?.Contains(code[at + count]) == true)
+            {
                 continue;
+            }
             if (clauses.Any(clause => clause.TryStart <= raise && raise < clause.TryEnd))
             {
-                for (int k = at; k <= raise; k++) analysis.Protected.Add(code[k]);
+                for (var k = at; k <= raise; k++)
+                {
+                    analysis.Protected.Add(code[k]);
+                }
                 at = raise;
                 continue;
             }
-            for (int k = at; k < raise; k++) analysis.Operands.Add(code[k]);
-            for (int k = at + 1; k <= raise; k++) analysis.Interior.Add(code[k]);
+            // ToStringAndClear still produces the message. Only the constructor is elided here.
+            for (var k = interpolated ? at + 1 : at; k < raise; k++)
+            {
+                analysis.Operands.Add(code[k]);
+            }
+            for (var k = at + 1; k <= raise; k++)
+            {
+                analysis.Interior.Add(code[k]);
+            }
             analysis.Raises.Add(code[raise], raised);
             at = raise;
         }
