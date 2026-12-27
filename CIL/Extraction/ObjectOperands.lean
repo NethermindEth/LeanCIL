@@ -59,8 +59,13 @@ private def spanConstructorWindow (parameter localAt : Nat → Option TypeExpr)
     (recent[count]?).bind (addressedType parameter localAt) == some site.declaringType &&
     (List.range (count + 1)).all fun offset => !targeted (pc - offset)
 
-/-- The live opcode and type pairs in instruction order, after checking span copies, resets and
-    constructor calls, and that only `sizeof` names a struct with span fields. -/
+/-- The local an emitted local load, address or store names. -/
+private def namedLocal : Instruction → Option Nat
+  | .ldloc index | .ldloca index | .stloc index => some index
+  | _ => none
+
+/-- The live opcode and type pairs after checking span operations and constructor calls.
+    No emitted instruction may use the placeholder slot of an interpolation handler. -/
 def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
     Option (List (Nat × TypeExpr)) := do
   let targets := Std.TreeSet.ofList (branchTargets raw.code) compare
@@ -72,9 +77,19 @@ def objectSites (raw : RawMethod) (reachable : List Bool) (method : Method) :
   let mut previous := none
   let mut recent := []
   let mut pc := 0
-  for (current, live, _) in raw.code.zip (reachable.zip method.code) do
+  let emissions := reachable.zip method.code
+  if raw.locals.contains interpolationHandler then
+    if emissions.any fun (live, emitted) =>
+        live && (namedLocal emitted).bind locals.get? == some interpolationHandler then
+      return ← none
+  for (current, live, _) in raw.code.zip emissions do
     if live && current.opcode == 40 then
       if let .call site := current.operand then
+        -- The fold erases writes through the address pushed before the two constructor counts.
+        if site.method.name == name!".ctor" && site.declaringType == interpolationHandler then
+          unless (recent[2]?).bind (addressedType parameter locals.get?) ==
+              some interpolationHandler do
+            return ← none
         if site.name == ".ctor" && spanLocal site.declaringType then
           unless spanConstructorWindow parameter locals.get? targets.contains pc recent site do
             return ← none
