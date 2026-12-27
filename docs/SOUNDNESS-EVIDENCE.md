@@ -735,9 +735,11 @@ trusted inputs on the same terms as the selected one; no other assembly can cont
 
 Resolution never searches directories. A pinned full name resolves to its pinned module, the
 four framework public-key tokens resolve to the runtime's trusted platform list as runtime
-models, and anything else fails. A referenced type with a static constructor, a static field load
-or `calli` in a referenced body, and a method signature shared by two pinned assemblies are
-rejected. Constrained dispatch reads metadata from the selected assembly and the pinned
+models, and anything else fails. An [initialization assumption](CLI.md#initialization-assumptions)
+on a referenced type binds the declaring assembly's full identity. The extractor reads a static
+readonly value's initializer from that same pinned module. A `calli` in a referenced body and
+a method signature shared by two pinned assemblies are rejected.
+Constrained dispatch reads metadata from the selected assembly and the pinned
 references only, so a struct may implement an interface of another pinned assembly. The rule's
 invariant is catalog completeness: the receiver's interface list is closed under inheritance and
 every entry is present, so no unseen override can be more specific than the selected body, and

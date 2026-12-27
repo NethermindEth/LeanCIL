@@ -365,7 +365,9 @@ store error.
 RVA storage is immutable and extraction-bound. Static keys hash full assembly/field identities;
 hash injectivity is not assumed. Within one extraction, `TranslationValid` requires each identity
 to name exactly one field and each field to have one identity, by the metadata row its token
-resolves to (`StaticIdentitiesValid`). Across imports, extraction/import checks reject
+resolves to (`StaticIdentitiesValid`). That row must lie in a carried, pinned slice, so a
+readonly value of a pinned reference can be loaded in another assembly. Framework fields still
+require their own models. Across imports, extraction/import checks reject
 collisions, and composed full verification proves `linkChecked`, which compares the linked
 descriptors and fails with the first `StaticCollision`. Raw `link` alone supplies no collision
 guarantee.
