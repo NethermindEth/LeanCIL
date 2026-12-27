@@ -115,6 +115,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
 | `variants[].statement` | `independent` lets a `certifies` variant verify a theorem other than production's statement, such as one that accepts a witness. It is never the default. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | [Contract imports](CONTRACT-INTERFACES.md) of the gate, as the `extract` options `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256`: a list of sidecars and three objects keyed by assembly simple name. Paths are relative to the manifest. Every variant of the gate extracts with them. |
+| `references` | A list of [referenced assemblies](CLI.md#extract-from-referenced-assemblies) relative to the manifest. Every variant passes these DLLs to `extract --reference`, which pins each DLL's identity, MVID and SHA-256 for replay. A gate can replace the default list with `[]`. |
 | `variants[].initializedTypes` | Replaces the gate's list. |
 | `variants[].program` | `same`, `renamed` or `different`: how the variant's program must relate to production's. Required with `unchanged` or `programOf`. |
 | `variants[].programOf` | Another variant of the gate whose extraction `program` compares with instead of production's. It must run under the same profiles. |
@@ -122,7 +123,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
+| `defaults` | `assembly` or `build`, `references`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -312,7 +313,7 @@ paths select by file kind:
   assembly compiled from that file, as the assemblies' portable PDBs record. Matching is textual:
   `const`, `enum`, `DefaultParameterValue`, `DefaultParameterValueAttribute` and assignments
   count even in a comment. A removed file counts as declaring an inlined value.
-- An assembly selects the variants extracted from it.
+- An assembly selects the variants extracted from it and those listing it in `references`.
 - A `.csproj`, `.props` or `.targets` file selects every candidate.
 
 A variant whose program is compared still extracts the variant it compares with, and a variant
