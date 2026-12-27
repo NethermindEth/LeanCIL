@@ -361,12 +361,18 @@ metadata are trusted. All sites of a static identity must agree on the descripto
 `StaticValuesValid` checks literal bytes or executes the recorded initializer once per field
 without circular access to the values being justified. For an opaque scalar, it requires a
 scalar descriptor with an empty initializer and zero placeholder bytes. Loads read the
-caller's binding.
+caller's binding. An opaque array descriptor names the element of its field's primitive array type
+and spans one class slot. Its binding is still live immutable static storage, so the registry
+invariants are unchanged. A load reads the slot's reference through the array-field load, so a
+proof holds for every array the caller binds, including one that aliases another binding.
+Direct element stores outside constructors require this binding. The caller supplies the
+current contents, which can differ from the constructor's values.
 
 A readonly field typed as a one-dimensional array of an integer, Boolean or `char` is admitted
 when its static constructor stores a new array of constant length, zeroed, filled only from field
 data by `RuntimeHelpers.InitializeArray` or filled by constant element stores, and does not
-otherwise load the field. The descriptor carries every element's bytes and the constructor's
+otherwise load the field. For fixed contents the descriptor carries the element bytes and the
+constructor's
 allocation and element-store instructions, with the field data `InitializeArray` copies.
 `StaticValuesValid` checks the element type against the field type, reruns those instructions in
 the interpreter from empty memory, and requires the array they return to hold exactly the bytes,
@@ -376,7 +382,7 @@ image's, as for other RVA fields. A load pushes a view of the field's immutable 
 element store through it faults rather than being modelled.
 
 The runtime array is a heap object, so `readonly` protects only the reference. The extractor
-checks, and Lean does not, that its elements stay those the constructor stored: the field must be
+checks that a computed array's elements stay those the constructor stored. The field must be
 private, or internal in a single-module assembly without `InternalsVisibleTo`, so only the module
 reaches it; the module declares no `[UnsafeAccessor]` method, which could reach it without a
 field instruction; no method of the module takes its address; and outside the static constructor

@@ -389,10 +389,10 @@ structure StaticDescriptor where
   /-- A constructor-fixed value extraction cannot compute. Loads read the caller's static binding
       and fault without one; `bytes` gives only the width and its contents are never read. -/
   opaqueValue : Bool := false
-  /-- `some` for a field holding an array of `bytes.length / width` elements the static
-      constructor fixed: loads push a view of the read-only storage instead of a scalar. -/
+  /-- A primitive array field. An opaque field holds one reference slot. A computed field
+      provides immutable storage for the elements. -/
   array : Option ArrayElement := none
-  /-- For an array field, the constructor code `StaticValuesValid` reruns to rebuild `bytes`. -/
+  /-- For a computed array, the constructor code `StaticValuesValid` reruns to rebuild `bytes`. -/
   arrayInitializer : Option StaticArrayInitializer := none
   deriving DecidableEq, Repr
 

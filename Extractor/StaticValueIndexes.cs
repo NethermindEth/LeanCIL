@@ -68,17 +68,26 @@ internal static partial class StaticValues
             return uses.First(field);
         }
 
-        // An encapsulated array field is reachable only from this module. Outside its static constructor its value
-        // may only be read, so a method that addresses it or passes its value elsewhere could change its elements.
-        internal MethodDefinition? ArrayMutator(FieldDefinition field, MethodDefinition constructor)
+        // Direct element stores require caller-supplied contents. An escape or address still rejects the field,
+        // even when a prior load already established that the elements can change.
+        internal MethodDefinition? UnsupportedArrayUse(FieldDefinition field, MethodDefinition constructor,
+            Arrays.Element element, out bool written)
         {
+            written = false;
             foreach (var method in module.GetTypes().SelectMany(type => type.Methods).Where(method => method.HasBody))
             {
                 var code = method.Body.Instructions;
                 for (var index = 0; index < code.Count; index++)
-                    if (Names(code[index], field, Code.Ldsflda) || method != constructor &&
-                        Names(code[index], field, Code.Ldsfld) && !ReadOnlyUse(code, index + 1))
+                {
+                    if (Names(code[index], field, Code.Ldsflda)) return method;
+                    if (method == constructor || !Names(code[index], field, Code.Ldsfld)) continue;
+                    if (ArrayConsumer(code, index + 1) is not { } use) return method;
+                    if (ReadOnlyConsumer(use.Instruction, use.Above)) continue;
+                    if (method.IsConstructor || use.Above != 2 ||
+                        StoredWidth(use.Instruction, element) != element.Width)
                         return method;
+                    written = true;
+                }
             }
             return null;
         }
@@ -90,19 +99,19 @@ internal static partial class StaticValues
         reference.Resolve() == field;
 
     // Follows a loaded array through straight-line code to the instruction that consumes it.
-    static bool ReadOnlyUse(IList<Instruction> code, int start)
+    static (Instruction Instruction, int Above)? ArrayConsumer(IList<Instruction> code, int start)
     {
         var above = 0;
         for (var index = start; index < code.Count; index++)
         {
             var instruction = code[index];
-            if (StackEffect(instruction) is not var (pops, pushes)) return false;
-            if (pops > above) return ReadOnlyConsumer(instruction, above);
+            if (StackEffect(instruction) is not var (pops, pushes)) return null;
+            if (pops > above) return (instruction, above);
             if (instruction.OpCode.FlowControl is not (FlowControl.Next or FlowControl.Call or FlowControl.Meta))
-                return false;
+                return null;
             above += pushes - pops;
         }
-        return false;
+        return null;
     }
 
     // The array must fill the consumer's array operand, with `above` values over it: the bottom operand of ldlen

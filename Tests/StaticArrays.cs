@@ -76,8 +76,8 @@ Reject("struct array", assembly, "StructsLength()", "Unsupported field type: Exa
 Reject("multidimensional array", assembly, "GridLength()", "Unsupported field type: System.Int32[0...,0...]");
 Reject("generic type array", assembly, "GenericLength()", "Unsupported static field load: T[]");
 
-const string used = "Its array is used other than by ldlen, ldelem or a ReadOnlySpan conversion";
-// Each mutation of the compiled module names the field it changes, the method extracted and the rejection.
+const string used = "Its array has an unsupported use";
+// Each mutation must be rejected unless it only changes the elements through a direct store.
 foreach (var (name, fieldName, method, marker) in new[]
 {
     ("loaded", "Table", "ReadTable(int)", "It is loaded during initialization"),
@@ -90,7 +90,8 @@ foreach (var (name, fieldName, method, marker) in new[]
     ("thread-static", "Table", "ReadTable(int)", "A [ThreadStatic] field holds a per-thread value"),
     ("public", "Table", "ReadTable(int)", "It is not private"),
     ("internals-visible", "Table", "ReadTable(int)", "It is not private"),
-    ("element store", "Table", "ReadTable(int)", used),
+    ("element store", "Table", "ReadTable(int)", ""),
+    ("store and escape", "Table", "ReadTable(int)", used),
     ("escape", "Table", "ReadTable(int)", used),
     ("index operand", "Table", "ReadTable(int)", used),
     ("span length operand", "Table", "ReadTable(int)", used),
@@ -177,13 +178,14 @@ foreach (var (name, fieldName, method, marker) in new[]
                     ConstructorArguments = { new CustomAttributeArgument(module.TypeSystem.String, "Other") }
                 });
                 break;
-            case "element store":
+            case "element store" or "store and escape":
                 var writer = Added("WriteTable", module.TypeSystem.Void).Body.GetILProcessor();
                 writer.Emit(OpCodes.Ldsfld, field);
                 writer.Emit(OpCodes.Ldc_I4_0);
                 writer.Emit(OpCodes.Ldc_I4_0);
                 writer.Emit(OpCodes.Stelem_I1);
                 writer.Emit(OpCodes.Ret);
+                if (name == "store and escape") goto case "escape";
                 break;
             case "escape":
                 var getter = Added("Get", field.FieldType).Body.GetILProcessor();
@@ -304,7 +306,17 @@ foreach (var (name, fieldName, method, marker) in new[]
         }
         module.Write(dll);
     }
-    Reject(name, dll, method, marker);
+    if (name == "element store")
+    {
+        var output = Path.Combine(root, "WritableTable");
+        Run(Extract(dll, method, output));
+        var manifest = File.ReadAllText(Path.Combine(output, "identity.json"));
+        using var identity = System.Text.Json.JsonDocument.Parse(manifest);
+        if (identity.RootElement.GetProperty("opaqueStaticValues").EnumerateArray().Single().GetString()
+            != "System.Byte[] Examples.StaticArrays::Table")
+            throw new Exception("An element store must invalidate the computed table contents");
+    }
+    else Reject(name, dll, method, marker);
 }
 
 // The emitted element and byte count are rechecked against the field's type, and every element against the
