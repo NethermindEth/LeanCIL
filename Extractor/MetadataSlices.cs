@@ -521,6 +521,28 @@ internal sealed class MetadataSlices(PinnedAssemblies pinned)
                 Blob(Reader.GetFieldDefinition(MetadataTokens.FieldDefinitionHandle(RowOf(token))).Signature);
         }
 
+        /// <summary>
+        /// The instance field signatures of a constructed class and its bases, from which Lean finds the fields
+        /// <c>newobj</c> gives storage of their own.
+        /// </summary>
+        void ConstructedFields(uint token)
+        {
+            if (!fieldSignaturesAdded.Add(token)) return;
+            var definition = Reader.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(RowOf(token)));
+            foreach (var handle in definition.GetFields())
+            {
+                var field = Reader.GetFieldDefinition(handle);
+                if ((field.Attributes & System.Reflection.FieldAttributes.Static) == 0)
+                    Signature(field.Signature, Form.Field);
+            }
+            if (!IsClass(definition) || definition.BaseType.IsNil) return;
+            var parent = TokenOf(definition.BaseType);
+            if ((parent >> 24) == 0x02)
+                ConstructedFields(parent);
+            else if ((parent >> 24) == 0x01 && links.TryGetValue((0, parent), out var target))
+                collection.At(target.Slice).ConstructedFields(target.Target);
+        }
+
         void Declared(uint member, TypeDefinitionHandle declaring)
         {
             Link(1, member, position, TokenOf(declaring));
@@ -643,6 +665,7 @@ internal sealed class MetadataSlices(PinnedAssemblies pinned)
                 FieldRows(TokenOf(method.GetDeclaringType()), owner, signatures: false);
                 Chain(owner);
             }
+            if (original.IsConstructor && !original.IsStatic) ConstructedFields(TokenOf(method.GetDeclaringType()));
         }
 
         /// <summary>

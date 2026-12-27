@@ -135,7 +135,7 @@ theorem Memory.Renamed.stepNewobj {indices : LocalIndexMap} {mapping : Allocatio
     cases link <;> try exact ⟨mapping, .refl mapping, .error _⟩
     · exact related.constructAggregate frames sourceFormed targetFormed staticBounds _ _ _ stack
         bounds
-    · exact related.constructObject frames sourceFormed targetFormed staticBounds _ _ _ _ stack
+    · exact related.constructObject frames sourceFormed targetFormed staticBounds _ _ _ _ _ stack
         bounds observable
 
 #print axioms Memory.Renamed.stepNewobj

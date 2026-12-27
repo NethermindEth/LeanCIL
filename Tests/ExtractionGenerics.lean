@@ -1,5 +1,6 @@
 import CIL.Extraction.Generics
 import CIL.Extraction.MetadataResolution
+import CIL.Extraction.MetadataBinding
 import CIL.Extraction.Scalars
 import CIL.Safety.SymbolicExecution
 import Tests.Support
@@ -167,7 +168,7 @@ def newPair : RawInstruction := ⟨0, 115, .call pairConstruction⟩
 -- bases and one slot per field; a struct construction is linked `.aggregate` to its method. A
 -- dead site passes unlinked.
 theorem constructions_linked :
-    validateConstructionWith constructors newTally true (some (.object 0 [counter] 16))
+    validateConstructionWith constructors newTally true (some (.object 0 [counter] 16 []))
       construction.method ∧
     validateConstructionWith constructors newPair true (some (.aggregate 1 16))
       pairConstruction.method ∧
@@ -178,25 +179,25 @@ theorem constructions_linked :
 -- Forged links: another size, other bases, a constructor of the other kind, another method, no
 -- link, a constructor the site does not name, or a call opcode.
 theorem forged_constructions_rejected :
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 8))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 8 []))
       construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 24))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 24 []))
       construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [] 16 []))
       construction.method ∧
     ¬ validateConstructionWith constructors newTally true
-      (some (.object 0 [counter, tally] 16)) construction.method ∧
+      (some (.object 0 [counter, tally] 16 [])) construction.method ∧
     ¬ validateConstructionWith constructors newTally true (some (.aggregate 0 16))
       construction.method ∧
-    ¬ validateConstructionWith constructors newPair true (some (.object 1 [] 0))
+    ¬ validateConstructionWith constructors newPair true (some (.object 1 [] 0 []))
       pairConstruction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 1 [counter] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 1 [counter] 16 []))
       construction.method ∧
     ¬ validateConstructionWith constructors newTally true none construction.method ∧
-    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 16))
+    ¬ validateConstructionWith constructors newTally true (some (.object 0 [counter] 16 []))
       pairConstruction.method ∧
     ¬ validateConstructionWith constructors ⟨0, 40, .call construction⟩ true
-      (some (.object 0 [counter] 16)) construction.method := by
+      (some (.object 0 [counter] 16 [])) construction.method := by
   decide +kernel
 #print axioms forged_constructions_rejected
 
@@ -220,6 +221,56 @@ theorem atom_heads_follow_their_rows :
     fixtureFrame.admits (.named pairRow) (.atom testScope "Pair" .classType) = false := by
   decide +kernel
 #print axioms atom_heads_follow_their_rows
+
+/-- The fixture frame whose table declares `Pair` as its one layout. -/
+def pairFrame : CIL.Extraction.Frame :=
+  { fixtureFrame with
+    layoutDeclarations := some #[⟨testScope ++ "::Pair", (ClassName.ofText "Pair").levels, none⟩] }
+/-- `Pair` named by its layout entry. -/
+def pairStorage : TypeExpr := .aggregate (testScope ++ "::Pair") 0
+/-- The instance fields of a class holding a word, a `Pair` and a `Tally`, by model index. -/
+def keyedFields : List (Nat × ResolvedType) :=
+  [(0, .primitive 0x0B), (1, .named pairRow), (2, .named tallyRow)]
+
+/-- A constructor lists exactly the fields that get storage of their own, each by its struct:
+    leaving one out, listing another field, listing one twice or naming it by another type is
+    refused. Without a declared layout in the class's scope, no field gets storage. -/
+theorem struct_fields_bound :
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(1, pairStorage, 16)] = true ∧
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [] = false ∧
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(0, pairStorage, 16)] = false ∧
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(2, pairStorage, 16)] = false ∧
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields
+      [(1, pairStorage, 16), (1, pairStorage, 16)] = false ∧
+    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields
+      [(1, .primitive .uint64, 16)] = false ∧
+    pairFrame.declaresLayoutIn (bytesOf testScope) = true ∧
+    fixtureFrame.declaresLayoutIn (bytesOf testScope) = false ∧
+    fixtureFrame.structFieldsMatch (bytesOf testScope) keyedFields [] = true := by
+  decide +kernel
+#print axioms struct_fields_bound
+
+/-- `Tally`'s constructor when its class holds a 16-byte `Pair` at field 1. -/
+def keyedConstructors (index : Nat) : Option SpecializedMethod :=
+  [(⟨[], { tallyConstructor with objectStructFields := [(1, pairStorage, 16)] }, testPin⟩ :
+    SpecializedMethod)][index]?
+
+/-- A construction's link carries the index and size of each struct-typed field the
+    constructor's metadata binds: another size, a missing field, a field that is no struct and
+    an entry for a constructor that lists none are refused. -/
+theorem struct_field_links_bound :
+    validateConstructionWith keyedConstructors newTally true
+      (some (.object 0 [counter] 16 [(1, 16)])) construction.method ∧
+    ¬ validateConstructionWith keyedConstructors newTally true
+      (some (.object 0 [counter] 16 [(1, 8)])) construction.method ∧
+    ¬ validateConstructionWith keyedConstructors newTally true
+      (some (.object 0 [counter] 16 [])) construction.method ∧
+    ¬ validateConstructionWith keyedConstructors newTally true
+      (some (.object 0 [counter] 16 [(0, 16)])) construction.method ∧
+    ¬ validateConstructionWith constructors newTally true
+      (some (.object 0 [counter] 16 [(1, 16)])) construction.method := by
+  decide +kernel
+#print axioms struct_field_links_bound
 
 /-- `Tally`'s constructor with the receiver facts of a struct constructor. -/
 def structShapedTally : RawMethod :=

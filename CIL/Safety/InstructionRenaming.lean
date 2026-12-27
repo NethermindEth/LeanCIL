@@ -424,6 +424,174 @@ theorem Memory.Renamed.storeAggregateFieldResult {mapping : AllocationRenaming}
     rename_memory_arm
 #print axioms Memory.Renamed.storeAggregateFieldResult
 
+/-- Resolving the allocation a struct-typed class field holds maps it, or faults alike. -/
+theorem Memory.Renamed.fieldStorage {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (field : Reference) (bound : field.allocation < mapping.sourceLimit) (size : Nat) :
+    ResultRenamed mapping (fun left right => right = mapping.reference left)
+      (CIL.Safety.fieldStorage source field size)
+      (CIL.Safety.fieldStorage target (mapping.reference field) size) := by
+  unfold CIL.Safety.fieldStorage
+  rw [related.access field bound]
+  have held : target.slots (mapping.reference field).allocation
+      (mapping.reference field).offset =
+      mapping.managedReference (source.slots field.allocation field.offset) :=
+    related.slots field.allocation bound field.offset
+  rw [held]
+  apply ((ResultEquivalent.eq_refl _).checkedAt (.address field) objectFieldSlot).bind
+  intro _ _ _
+  cases stored : source.slots field.allocation field.offset with
+  | null => exact .error _
+  | address storage =>
+    have storageBound : storage.allocation < mapping.sourceLimit := by
+      rw [related.sourceLimit]
+      exact formed.slots _ _ _ stored
+    have formedStorage := related.form storage storageBound
+    have found := related.liveAllocation storage.allocation storageBound
+    simp only [AllocationRenaming.reference] at formedStorage
+    simp only [AllocationRenaming.managedReference, AllocationRenaming.reference, checkedAt,
+      Except.mapError, Bind.bind, Except.bind]
+    revert found
+    generalize CIL.Safety.liveAllocation source storage.allocation = sourceFound
+    generalize CIL.Safety.liveAllocation target (mapping.image storage.allocation) =
+      targetFound
+    intro found
+    cases found with
+    | error fault => exact .error (.memory fault (.address storage) 0)
+    | @ok sourceDescriptor targetDescriptor descriptors =>
+      obtain ⟨kinds, layouts, -, -⟩ := descriptors
+      dsimp only
+      rw [← layouts]
+      revert kinds
+      generalize sourceDescriptor.kind = sourceKind
+      generalize targetDescriptor.kind = targetKind
+      intro kinds
+      cases kinds with
+      | frame => simp only [reduceCtorEq, false_and, ite_false]; exact .error .invalidState
+      | same =>
+        split
+        · rw [formedStorage]
+          generalize CIL.Safety.form source storage = checked
+          cases checked <;> simp only [Except.map]
+          · exact .error (.memory _ (.address storage) 0)
+          · exact .ok rfl
+        · exact .error .invalidState
+#print axioms Memory.Renamed.fieldStorage
+
+/-- A struct-typed class field load copies the related field allocation's bytes. -/
+theorem Memory.Renamed.classStructLoadResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (classStructLoad owner offset size stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (classStructLoad owner offset size stack source)
+      (classStructLoad owner offset size (stack.map (indices.value mapping)) target) := by
+  unfold classStructLoad at observable ⊢
+  rcases stack with _ | ⟨value, rest⟩
+  · exact .error _
+  cases value
+  all_goals try exact .error _
+  rename_i reference
+  have referenceBound : reference.Below mapping.sourceLimit := bounds _ (List.mem_cons_self ..)
+  simp only [List.map_cons, LocalIndexMap.value] at observable ⊢
+  apply (related.objectFieldAddress reference referenceBound owner offset).bindWithSuccess
+  intro address targetAddress located same
+  subst same
+  have addressBound := objectFieldAddress_below referenceBound located
+  apply (related.fieldStorage formed address addressBound size).bindWithSuccess
+  intro storage targetStorage found same
+  subst same
+  have storageBound : storage.allocation < mapping.sourceLimit := by
+    rw [related.sourceLimit]
+    exact formed.form_below (fieldStorage_formed found)
+  have stackBounds : ∀ value ∈ Value.reference (.address storage) :: rest,
+      value.Below mapping.sourceLimit := by
+    intro value member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact storageBound
+    · exact bounds value (List.mem_cons_of_mem _ member)
+  exact related.loadAggregateFieldResult formed 0 size _ stackBounds
+    ((observable.bind_right located).bind_right found)
+#print axioms Memory.Renamed.classStructLoadResult
+
+/-- A struct-typed class field store overwrites the related field allocation's bytes. -/
+theorem Memory.Renamed.classStructStoreResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (classStructStore owner offset size stack source)) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (classStructStore owner offset size stack source)
+      (classStructStore owner offset size (stack.map (indices.value mapping)) target) := by
+  unfold classStructStore at observable ⊢
+  rcases stack with _ | ⟨value, _ | ⟨receiver, rest⟩⟩
+  · exact .error _
+  · exact .error _
+  cases receiver
+  all_goals try exact .error _
+  rename_i reference
+  have referenceBound : reference.Below mapping.sourceLimit :=
+    bounds _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+  simp only [List.map_cons, LocalIndexMap.value] at observable ⊢
+  apply (related.objectFieldAddress reference referenceBound owner offset).bindWithSuccess
+  intro address targetAddress located same
+  subst same
+  have addressBound := objectFieldAddress_below referenceBound located
+  apply (related.fieldStorage formed address addressBound size).bindWithSuccess
+  intro storage targetStorage found same
+  subst same
+  have storageBound : storage.allocation < mapping.sourceLimit := by
+    rw [related.sourceLimit]
+    exact formed.form_below (fieldStorage_formed found)
+  have stackBounds : ∀ other ∈ value :: Value.reference (.address storage) :: rest,
+      other.Below mapping.sourceLimit := by
+    intro other member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact bounds _ (List.mem_cons_self ..)
+    rcases List.mem_cons.mp member with rfl | member
+    · exact storageBound
+    · exact bounds other (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member))
+  exact related.storeAggregateFieldResult formed 0 size _ stackBounds
+    ((observable.bind_right located).bind_right found)
+#print axioms Memory.Renamed.classStructStoreResult
+
+/-- A struct-typed class field address is the related field allocation's start. -/
+theorem Memory.Renamed.classStructAddressResult {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (formed : source.WellFormed)
+    (owner : CIL.Extraction.TypeExpr) (offset size : Nat) (stack : List Value)
+    (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit) :
+    ResultRenamed mapping
+      (fun left right => Memory.Renamed mapping scopes left.1 right.1 ∧
+        right.2 = left.2.map (indices.value mapping))
+      (classStructAddress owner offset size stack source)
+      (classStructAddress owner offset size (stack.map (indices.value mapping)) target) := by
+  unfold classStructAddress
+  rcases stack with _ | ⟨value, rest⟩
+  · exact .error _
+  cases value
+  all_goals try exact .error _
+  rename_i reference
+  have referenceBound : reference.Below mapping.sourceLimit := bounds _ (List.mem_cons_self ..)
+  simp only [List.map_cons, LocalIndexMap.value]
+  apply (related.objectFieldAddress reference referenceBound owner offset).bindWithSuccess
+  intro address targetAddress located same
+  subst same
+  have addressBound := objectFieldAddress_below referenceBound located
+  apply (related.fieldStorage formed address addressBound size).bind
+  intro storage targetStorage same
+  subst same
+  exact .ok ⟨related, rfl⟩
+#print axioms Memory.Renamed.classStructAddressResult
+
 /-- A typed transfer maps the references in its operands and preserves initialized and snapshot bytes. -/
 theorem Memory.Renamed.transferValuesResult {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}

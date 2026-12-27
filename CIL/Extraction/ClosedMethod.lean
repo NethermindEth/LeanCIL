@@ -46,7 +46,8 @@ def firstLiveHole : Nat → List Bool → List Instruction → Option MethodDeco
 
 /-- The method denoted by a closed definition and its argument storage. Its code contains
     one instruction per raw site and a hole carrying the opcode at each dead site. The frame
-    requires supported local kinds, valid argument homes and accesses, and valid prefixes. -/
+    requires supported local kinds, valid argument homes and accesses, valid prefixes, and the
+    checked layout size for each struct-typed field a constructor's class lists. -/
 def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (closed : RawMethod)
     (storage : RawArguments) : Except MethodDecodeError Method :=
@@ -58,6 +59,8 @@ def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : Layout
     let homes := requiredHomeIndices storage reachable
     if !rawPrefixesValid closed.returnType closed.code then .error .invalidPrefixes else
     if !argumentInstructionsValid storage homes reachable code then .error .invalidFrame else
+    if !closed.objectStructFields.all (fun (_, type, size) =>
+        environment.classSlot type == some (.aggregate size)) then .error .invalidFrame else
     .ok {
       profile := profile, code := code, localKinds := localKinds,
       locals := localKinds.map (LocalKind.initialValue closed.initLocals),
@@ -198,6 +201,8 @@ theorem ParameterHomesValid.of_closed {profile : FeatureProfile}
     · split at decoded
       · cases decoded
       · rename_i _ _ _ hArgs
+        split at decoded
+        · cases decoded
         cases decoded
         simp only [Bool.not_eq_true', Bool.not_eq_false] at hArgs
         have hLengths := all3_lengths (by simpa [argumentInstructionsValid] using hArgs)
