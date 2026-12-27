@@ -642,12 +642,12 @@ def loopSeparations : TacticM (Array Expr) := withMainContext do
 
 /-- Carry a frame fact to `memory` across the span field assignment that produced it.
     A hypothesis states the assignment from a memory with a frame (`LoopFrame.after_spanField`).
-    The caller-buffer facts are restated too, unless `restate` is off, as at a prepared exit.
+    The caller-buffer facts must reach this memory even when the next step leaves the frame.
     The field must lie in a struct home in scope (`fieldAbove`), apart from every remembered home.
     An `≠` in scope, such as an entry's `apartN`, separates it from a home.
     A source memory without a frame fact is carried to first.
     Returns whether a frame was carried, and fails naming the side conditions it cannot meet. -/
-def loopSpanFieldCarry (memory : Expr) (restate : Bool)
+def loopSpanFieldCarry (memory : Expr)
     (carrySource : Expr → TacticM Bool) : TacticM Bool := do
   let candidates ← withMainContext do
     let mut found : Array (Expr × Expr × Expr) := #[]
@@ -694,17 +694,16 @@ def loopSpanFieldCarry (memory : Expr) (restate : Bool)
         have $below := CIL.Safety.storeSpanField_below $factTerm $above)))
       m!"the frame after a span field assignment needs the field to lie in a struct home above \
         the caller's storage and apart from every remembered home:"
-    if restate then loopCarryBelow source below
+    loopCarryBelow source below
     return true
   return false
 
 /-- Follow any interleaving of pool operations and span field stores back to a known frame. -/
-partial def loopCarryFrame (memory : Expr) (restate : Bool := true)
-    (path : List Expr := []) : TacticM Bool := do
+partial def loopCarryFrame (memory : Expr) (path : List Expr := []) : TacticM Bool := do
   if path.contains memory then return false
-  let carrySource := fun source => loopCarryFrame source restate (memory :: path)
+  let carrySource := fun source => loopCarryFrame source (memory :: path)
   if ← loopPoolCarry memory carrySource then return true
-  loopSpanFieldCarry memory restate carrySource
+  loopSpanFieldCarry memory carrySource
 
 /-- Close the postcondition of a method exit at `memory` through the frame `exited`, a goal about
     `leaveFrame exited memory`, with `reading`, the facts the exit reads. A postcondition those
@@ -726,7 +725,7 @@ def loopCloseExit (memory exited : Expr) (reading : Array Term) : TacticM Unit :
   catch _ => saved.restore
   evalTactic (← `(tactic| try dsimp only))
   -- The caller may own the rental or struct. Keep the exit goals available in that case.
-  try discard <| loopCarryFrame memory (restate := false)
+  try discard <| loopCarryFrame memory
   catch _ => pure ()
   -- A carried frame is a hypothesis of the goal the carry left, so terms are built in its context.
   withMainContext do

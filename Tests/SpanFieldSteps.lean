@@ -74,6 +74,17 @@ theorem loads (frame : Frame) (memory : Safety.Memory) (view : SpanView)
   cil_checked_step [width, access, located, loaded]
 #print axioms loads
 
+/-- A read-only receiver also loads the stored view from the checked address. -/
+theorem loads_read_only (frame : Frame) (memory : Safety.Memory) (view : SpanView)
+    (receiver address : Reference) (rest : List Safety.Value) (width : view.width = 1)
+    (access : view.writable = false)
+    (located : add memory receiver 1 (BitVec.ofNat 64 0) = .ok address)
+    (loaded : loadSpanField memory address = .ok view) :
+    step keeps (.ldfld buffer) 7 [] frame (.readOnlyReference (.address receiver) :: rest) memory =
+      .ok (.next 8 (.bufferSpan view :: rest) frame memory) := by
+  cil_checked_step [width, access, located, loaded]
+#print axioms loads_read_only
+
 /-- The assignment changes nothing outside the field's 16 bytes. -/
 theorem assignment_confined (memory stored : Safety.Memory) (view : SpanView)
     (address : Reference) (assigned : storeSpanField memory address view = .ok stored) :

@@ -861,15 +861,6 @@ theorem step_stfld_word_i32_4_eq (field : CIL.Extraction.FieldRef) (offset : Nat
   step_stfld_word_i32_eq body pc args frame memory field offset 4 signed (by decide) shape bits
     reference rest
 
-end ObjectEquations
-
-/-- When set, a closed body's field instruction steps only by the operand's shape fact, and
-    evaluating the shape instead is an error, so a test can require that a step reads the fact. -/
-register_option cil.requireFieldShapeFacts : Bool := {
-  defValue := false
-  descr := "step a closed body's field instruction only by the operand's shape fact"
-}
-
 /-- `stfld` of a span field through a writable struct reference assigns the view, once its
     element width and access are the field's. -/
 theorem step_stfld_span_eq (field : CIL.Extraction.FieldRef) (offset width : Nat)
@@ -965,6 +956,34 @@ theorem step_ldfld_span_reference_eq (field : CIL.Extraction.FieldRef) (offset w
   by_cases mismatch : (view.width != width || view.writable != writable) = true
   · simp only [mismatch, ite_true]
   · simp only [mismatch, Bool.false_eq_true, ite_false]
+
+/-- Reading a span field through a read-only struct reference returns the same view, including
+    its declared access to the backing buffer. -/
+theorem step_ldfld_span_readOnlyReference_eq (field : CIL.Extraction.FieldRef)
+    (offset width : Nat) (writable : Bool)
+    (shape : body.fieldShape field = .span offset width writable)
+    (receiver : Reference) (rest : List Value) :
+    step body (.ldfld field) pc args frame (.readOnlyReference (.address receiver) :: rest)
+        memory = do
+      let address ← checkedAt (.address receiver) 0
+        (add memory receiver 1 (BitVec.ofNat 64 offset))
+      let view ← checkedAt (.address address) spanFieldSize (loadSpanField memory address)
+      if view.width != width || view.writable != writable then .error .invalidState else
+        return .next (pc + 1) (.bufferSpan view :: rest) frame memory := by
+  simpa only [step_ldfld_eq, unspecifiedOperands, List.take, List.any, Value.hasUnspecified,
+    Bool.or_false, Bool.false_eq_true, ite_false, fieldLoad, shape, loadSpanFieldValue] using
+    step_ldfld_span_reference_eq body pc args frame memory field offset width writable shape
+      receiver rest
+#print axioms step_ldfld_span_readOnlyReference_eq
+
+end ObjectEquations
+
+/-- When set, a closed body's field instruction steps only by the operand's shape fact, and
+    evaluating the shape instead is an error, so a test can require that a step reads the fact. -/
+register_option cil.requireFieldShapeFacts : Bool := {
+  defValue := false
+  descr := "step a closed body's field instruction only by the operand's shape fact"
+}
 
 open Lean Meta in
 /-- How `body` resolves `field` as a `FieldShape` literal, with its proof: from the operand's
@@ -1076,9 +1095,14 @@ simproc [cil_step] reduceFieldLoad (step _ (.ldfld _) _ _ _ _ _) := fun expressi
     | _ => return ← equationStep fallback
   | (``CIL.FieldShape.span, #[offset, width, writable]) =>
     let_expr List.cons _ receiver rest := stack | return ← equationStep generic
-    let_expr Value.reference managed := receiver | return ← equationStep generic
-    let_expr ManagedReference.address address := managed | return ← equationStep generic
-    return ← equationStep (mkAppN (mkConst ``step_ldfld_span_reference_eq)
+    let (head, operands) := (← whnfR receiver).getAppFnArgs
+    let #[managed] := operands | return ← equationStep generic
+    let_expr ManagedReference.address address := (← whnfR managed) | return ← equationStep generic
+    let some name := (if head == ``Value.reference then some ``step_ldfld_span_reference_eq
+        else if head == ``Value.readOnlyReference then
+          some ``step_ldfld_span_readOnlyReference_eq
+        else none) | return ← equationStep generic
+    return ← equationStep (mkAppN (mkConst name)
       (leading ++ #[offset, width, writable, proof, address, rest]))
   | (``CIL.FieldShape.aggregate, #[offset, size]) =>
     let resolved := leading ++ #[offset, size, proof]

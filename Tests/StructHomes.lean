@@ -90,6 +90,24 @@ theorem field_then_pool (memory : Safety.Memory) (view : SpanView)
   cil_loop_finish
 #print axioms field_then_pool
 
+/-- Finishing directly must carry the caller's bytes through the assignment, rent and return
+    before carrying them out of the frame. Only the entry memory has a contents hypothesis. -/
+theorem field_then_pool_exit (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (receiver : ManagedReference) (rental : ArrayView)
+    (stored rented returned : Safety.Memory) (base : Reference) (bytes : List (BitVec 8))
+    (old : base.allocation < memory.nextIdentity) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      Contents entered base 1 bytes →
+      storeSpanField entered home view = .ok stored →
+      rentArray stored .unsigned8 receiver 16 = .ok (rental, rented) →
+      returnArray rented .unsigned8 receiver rental (0#8 != 0) = .ok returned →
+      LoopTerminates [Tests.PoolFrames.releaseOnly] 0 []
+        (fun final _ => Confined [] memory final ∧ Contents final base 1 bytes)
+        ⟨0, roundTripEntry.frame memory home, [.array rental, .object receiver], rented⟩ := by
+  intro home entered enter contents assigned rent release
+  cil_loop_finish
+#print axioms field_then_pool_exit
+
 /-- An assignment through the caller's struct leaves the exit predicate for its own proof. -/
 theorem caller_field_exit (memory : Safety.Memory) (view : SpanView)
     (wellFormed : memory.WellFormed) (field : Reference) (stored : Safety.Memory)
@@ -184,5 +202,34 @@ theorem unknown_typed (memory : Safety.Memory) (wellFormed : memory.WellFormed) 
   simpa using enter.struct0.typed_field (field := bufferField) (by simp) (by decide) (by decide)
     (by decide) (by decide)
 #print axioms unknown_typed
+
+/-- A span field assignment followed immediately by a linked call. -/
+@[cil_code] def storeAndCall : Method := {
+  code := [.ldloca 0, .ldarg 0, .stfld buffer, .call (Tests.callee 0) {}, .ret],
+  links := [(3, .direct 1)], environment, returnsValue := false,
+  locals := [.aggregate (List.replicate 24 0)], localKinds := [.structWithSpans 24 [bufferField]] }
+
+/-- At the linked call the continuation needs both the frame and the caller's bytes after a
+    rent and a span assignment. Neither fact is supplied at the intermediate memory. -/
+theorem field_call_stop (memory : Safety.Memory) (view : SpanView)
+    (wellFormed : memory.WellFormed) (receiver : ManagedReference) (rental : ArrayView)
+    (rented stored : Safety.Memory) (base : Reference) (bytes : List (BitVec 8))
+    (old : base.allocation < memory.nextIdentity) (width : view.width = 1)
+    (readOnly : view.writable = false) (post : Safety.Memory → List Safety.Value → Prop) :
+    ∀ home entered, roundTripEntry.Checked memory view wellFormed home entered →
+      Contents entered base 1 bytes →
+      rentArray entered .unsigned8 receiver 16 = .ok (rental, rented) →
+      add rented home 1 (BitVec.ofNat 64 0) = .ok home →
+      storeSpanField rented home view = .ok stored →
+      (stored.WellFormed → Contents stored base 1 bytes →
+        LoopTerminates [storeAndCall, unknown] 0 [.bufferSpan view] post
+          ⟨3, roundTripEntry.frame memory home, [], stored⟩) →
+      LoopTerminates [storeAndCall, unknown] 0 [.bufferSpan view] post
+        ⟨2, roundTripEntry.frame memory home,
+          [.bufferSpan view, .reference (.address home)], rented⟩ := by
+  intro home entered enter contents rent located assigned linked
+  cil_loop_advance [located, assigned, width, readOnly]
+  exact linked fieldFrame.wellFormed contents
+#print axioms field_call_stop
 
 end Tests.StructHomes

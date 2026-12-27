@@ -383,7 +383,13 @@ The `cil_step` simprocs of [FinallySteps](../CIL/Safety/FinallySteps.lean) evalu
 The frame entering a handler records the pending leave in its `resumptions`, written as an update of the frame the step started from.
 An `endfinally` that ends a handler an exception entered steps to a `raise` of that exception.
 
-A span field of a byref-like struct steps by its checked shape, from the field's address as an `add` fact: `stfld` with a `storeSpanField` fact (`step_stfld_span_eq`), `ldflda` with a `spanFieldTyped` fact (`step_ldflda_span_reference_eq` and its read-only form) and `ldfld` with a `loadSpanField` fact (`step_ldfld_span_reference_eq`).
+A span field of a byref-like struct steps by its checked shape and an `add` fact for its address.
+`stfld` uses a `storeSpanField` fact through a writable receiver (`step_stfld_span_eq`).
+`ldflda` uses a `spanFieldTyped` fact and preserves the receiver's access to the field
+(`step_ldflda_span_reference_eq` and `step_ldflda_span_readOnlyReference_eq`).
+`ldfld` uses a `loadSpanField` fact through either a writable or a read-only receiver
+(`step_ldfld_span_reference_eq` and `step_ldfld_span_readOnlyReference_eq`).
+The loaded view keeps the field's declared access to the backing buffer.
 [SpanFieldConfinement](../CIL/Safety/SpanFieldConfinement.lean) shows an assignment `Confined` to any footprint that lists the field (`storeSpanField_confined`).
 [SpanFieldLoads](../CIL/Safety/SpanFieldLoads.lean) keeps a field's load across a write apart from its 16 bytes, a change below a watermark above its storage and a confined call (`loadSpanField_after_write`, `loadSpanField_after_below`, `loadSpanField_after_confined`), and types the field at the loaded view's element width and access (`spanFieldTyped_of_load`).
 An assignment keeps everything below the field's allocation (`storeSpanField_below`), and a loop frame survives an assignment into frame storage above the caller that lies apart from every remembered home (`LoopFrame.after_spanField`).
