@@ -232,6 +232,17 @@ private structure SnapshotScope where
 private def SnapshotScope.start : TacticM SnapshotScope :=
   return { superseded := ← IO.mkRef #[] }
 
+/-- A private snapshot carried across a call or write can retire with the step that
+    replaces it. The caller's snapshots and each store's named evidence stay available. -/
+private def SnapshotScope.replaceCarried (scope : SnapshotScope) (snapshot : Term) :
+    TacticM Unit := do
+  unless snapshot.raw.isIdent do return
+  let name := snapshot.raw.getId
+  unless name.hasMacroScopes && name.eraseMacroScopes == `localSnapshots do return
+  let some decl := (← getLCtx).findFromUserName? name | return
+  if decl.type.consumeMData.isAppOfArity ``LocalSnapshots 3 then
+    scope.superseded.modify (·.push decl.fvarId)
+
 /-- Operational equation LHS heads that are pairwise disjoint under definitional equality, used by
     `mayUnify` to skip cross-kind `Eq` hypotheses without unfolding large payloads. -/
 private def disjointEqLhsHeads : Array Name := #[
@@ -846,8 +857,10 @@ private def preserveSnapshotFacts (scope : SnapshotScope) (written below : Term)
           (named := !isSnapshotStoreName declaration.userName)
       -- The fact now stated at the new memory supersedes this one, except a store's own evidence
       -- and archived `MemoryBelow` chains; clearing the rest keeps the context bounded.
+      let privateChain := type.isAppOfArity ``MemoryBelow 3 &&
+        declaration.userName.hasMacroScopes && declaration.userName.eraseMacroScopes == `localBelow
       if !keepEarlierBelow &&
-          (isSupersededBy producedMemory declaration.userName ||
+          (isSupersededBy producedMemory declaration.userName || privateChain ||
             (type.isAppOfArity ``AccessBelow 3 && declaration.userName.hasMacroScopes)) then
         scope.superseded.modify (·.push declaration.fvarId)
     catch error =>
@@ -1105,12 +1118,18 @@ private def snapshotRetainedAccess (scope : SnapshotScope) (entered current : Ex
 private def introConjuncts (proof : Expr) (names : Array Ident) : TacticM Unit :=
     withMainContext do
   let mut rest := proof
+  let mut restType ← instantiateMVars (← inferType proof)
   for position in [:names.size] do
-    let last := position + 1 == names.size
-    let component ← if last then pure rest else mkAppM ``And.left #[rest]
     let name := names[position]!
-    replaceMainGoal [(← addFact (← getMainGoal) name.getId (← inferType component) component).2]
-    unless last do rest ← mkAppM ``And.right #[rest]
+    if position + 1 == names.size then
+      replaceMainGoal [(← addFact (← getMainGoal) name.getId restType rest).2]
+      break
+    let some #[left, right] := argumentsOf? (← whnf restType) ``And 2
+      | throwError "{snapshotReader}: expected a conjunction in the store evidence"
+    let component := mkApp3 (mkConst ``And.left) left right rest
+    replaceMainGoal [(← addFact (← getMainGoal) name.getId left component).2]
+    rest := mkApp3 (mkConst ``And.right) left right rest
+    restType := right
 
 /-- Introduces the witness and the conjuncts of the hypothesis `located : ∃ witness, a ∧ b ∧ c`,
     as `obtain` does, without its search of the whole context for hypotheses that depend on the
@@ -1605,6 +1624,7 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
             replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq declaration.fvarId restated]
   preserveSnapshotAccess scope written
   if automatic then
+    scope.replaceCarried snapshot
     withMainContext do
       let writtenExpr ← match (← getLCtx).findFromUserName? written.getId with
         | some decl => pure decl.toExpr
@@ -1657,42 +1677,33 @@ private def snapshotLoad (snapshot methodFound instructionFound : Term)
   let snapshotType ← instantiateMVars (← inferType snapshotProof)
   let some #[_, _, known] := argumentsOf? snapshotType ``LocalSnapshots 3
     | throwError "Expected local snapshots at the current memory"
-  -- A value remembered by a store is read from the chain directly; for large compound payloads,
-  -- build `LocalSnapshots.load` as a kernel term so SIMD/arithmetic trees are not delaborated.
+  -- Read remembered values directly. Even a small value may sit in a large frame and stack.
   if let some position ← getNatValue? (← whnfR loadedIndex) then
     if let some stored ← rememberedAt? known position then
       if (stored.find? (·.isConstOf ``localResult)).isNone then
-        let rec remainingBudget (e : Expr) (budget : Nat) : Nat :=
-          if budget == 0 then 0
-          else match e with
-            | .app f a => remainingBudget a (remainingBudget f (budget - 1))
-            | .mdata _ b => remainingBudget b budget
-            | _ => budget - 1
-        let isLargeStored := remainingBudget stored 64 == 0
-        if isLargeStored then
-          let optStored := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``CIL.Value) stored
-          let selected := mkApp known loadedIndex
-          if ← withNewMCtxDepth (isDefEq selected optStored) then
-            try
-              let specType ← mkEq selected optStored
-              let specProof := mkApp2 (mkConst ``id [Level.zero]) specType (← mkEqRefl optStored)
-              let loadExpr ← mkAppOptM ``LocalSnapshots.load
-                #[some method, some runPc, some loadedIndex, some runArgs, some runStack,
-                  some runFrame, some memory, some known, some snapshotProof, some stored,
-                  some specProof]
-              let finalExpr ← match home with
-                | none => pure loadExpr
-                | some access =>
-                  let bridge ← mkAppOptM ``step_ldarg_home_ldloc
-                    #[some method, some runPc, some runArgs, some runFrame, some memory, none,
-                      some runStack, none, some access]
-                  mkEqTrans bridge loadExpr
-              let loadName ← mkFreshUserName `snapshotLoad
-              let (fvar, nextGoal) ← addFact (← getMainGoal) loadName
-                (← instantiateMVars (← inferType finalExpr)) finalExpr
-              replaceMainGoal [nextGoal]
-              return (mkIdent loadName, some fvar)
-            catch _ => pure ()
+        let optStored := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``CIL.Value) stored
+        let selected := mkApp known loadedIndex
+        if ← withNewMCtxDepth (isDefEq selected optStored) then
+          try
+            let specType ← mkEq selected optStored
+            let specProof := mkApp2 (mkConst ``id [Level.zero]) specType (← mkEqRefl optStored)
+            let loadExpr ← mkAppOptM ``LocalSnapshots.load
+              #[some method, some runPc, some loadedIndex, some runArgs, some runStack,
+                some runFrame, some memory, some known, some snapshotProof, some stored,
+                some specProof]
+            let finalExpr ← match home with
+              | none => pure loadExpr
+              | some access =>
+                let bridge ← mkAppOptM ``step_ldarg_home_ldloc
+                  #[some method, some runPc, some runArgs, some runFrame, some memory, none,
+                    some runStack, none, some access]
+                mkEqTrans bridge loadExpr
+            let loadName ← mkFreshUserName `snapshotLoad
+            let (fvar, nextGoal) ← addFact (← getMainGoal) loadName
+              (← instantiateMVars (← inferType finalExpr)) finalExpr
+            replaceMainGoal [nextGoal]
+            return (mkIdent loadName, some fvar)
+          catch _ => pure ()
         let body ← Term.exprToSyntax method
         let pc ← Term.exprToSyntax runPc
         let args ← Term.exprToSyntax runArgs
@@ -3033,6 +3044,7 @@ private def carrySnapshotsAcrossCall (snapshot : Term) (before after : Expr)
     let framedClean ← mkExpectedTypeHint framed
       (mkApp3 (mkConst ``Confined) footprintList before after)
     let scope ← SnapshotScope.start
+    scope.replaceCarried snapshot
     -- Fast path for empty-footprint calls (`Confined []`): apply `after_confined_nil` directly
     -- without tactic elaboration, whether or not local byte homes are present.
     if fpEntries.isEmpty then
@@ -4206,6 +4218,13 @@ private def nextSnapshotOpSkipsPrepare (codeCacheRef : IO.Ref (Option SnapshotWa
         return true
   return false
 
+/-- Which step to try first given the active frame and any supplied step equations. -/
+private inductive SnapshotPriority where
+  | ordinary
+  | localHome
+  | root
+  deriving BEq
+
 /-- Walk a contract goal with numeric local snapshots: ordinary contract steps, and the numeric
     local loads and stores they do not take, through `initial` and each store's snapshots. The
     walk ends when `continuation` closes the goal, after `limit` steps, or at the first step
@@ -4310,14 +4329,15 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let saved ← saveState
     let stepFacts := prepared
     -- A numeric local's step through the snapshots; a store's step may be `supplied`.
-    let remembered (supplied : Bool) : TacticM (Term × Option SnapshotStored × Option Term) :=
+    let remembered (supplied : Bool) (localHome : Bool := false) :
+        TacticM (Term × Option SnapshotStored × Option Term) :=
       withNormalNodes stepFacts <| withMainContext do
         let (found, instruction, operation) ←
           cilFetchedOp ``run_next_exists some 4 stepFacts
-        if !supplied && operation == ``CIL.Instruction.stloc then
+        if !supplied && !localHome && operation == ``CIL.Instruction.stloc then
           if let some updatedSnap ← snapshotRootStore? snapshot found instruction then
             return (updatedSnap, none, none)
-        if !supplied && operation == ``CIL.Instruction.ldloc then
+        if !supplied && !localHome && operation == ``CIL.Instruction.ldloc then
           if let some rootLoad ← snapshotRootLoad? found instruction then
             evalTactic (← `(tactic| (
               cil_strict cil_refine_by run_next_exists (post := _) $found $instruction $rootLoad ?_
@@ -4346,52 +4366,54 @@ private def snapshotContractWalkSteps (initial : Term) (facts : Array Term)
     let before ← snapshotRunMemory
     let frameBefore ← snapshotRunFrame
     let goalsBefore := (← getGoals).length
-    -- When the next instruction is a byte-backed `stloc`/`ldloc` and no user-supplied fact states
-    -- a `step` override, try snapshot handling first to avoid a doomed `.default` `rfl` attempt on
-    -- `storeLocal` with large vector payloads.
-    let tryRememberedFirst ← withMainContext do
+    -- Once the frame cache identifies a byte home, a root probe would fetch the instruction
+    -- and unpack the entire frame's slot list again. Supplied steps still take precedence.
+    let stepKind : SnapshotPriority ← withMainContext do
       let target ← instantiateMVars (← getMainTarget)
-      let some runApp := activeRunTerm? target | return false
+      let some runApp := activeRunTerm? target | return .ordinary
       let args := runApp.getAppArgs
       let program := args[0]!
       let methodIdx := args[2]!
       let pcExpr := args[3]!
       let runFrame := args[5]!
-      let some pcVal ← getNatValue? (← whnfR pcExpr) | return false
+      let some pcVal ← getNatValue? (← whnfR pcExpr) | return .ordinary
       let lctx ← getLCtx
       for fact in facts do
         if fact.raw.isIdent then
           if let some d := lctx.findFromUserName? fact.raw.getId then
             if let some (_, l, _) := (← instantiateMVars d.type).consumeMData.eq? then
-              if l.consumeMData.isAppOf ``CIL.Safety.step then return false
-      let some cache ← lookupWalkCodeCache codeCacheRef program methodIdx facts | return false
-      let some opRaw := cache.codeOps[pcVal]? | return false
+              if l.consumeMData.isAppOf ``CIL.Safety.step then return .ordinary
+      let some cache ← lookupWalkCodeCache codeCacheRef program methodIdx facts | return .ordinary
+      let some opRaw := cache.codeOps[pcVal]? | return .ordinary
       let opExpr := (← whnfR opRaw).consumeMData
-      let some opName := opExpr.getAppFn.constName? | return false
+      let some opName := opExpr.getAppFn.constName? | return .ordinary
       if opName == ``CIL.Instruction.ldarga then
-        let some #[idxExpr] := argumentsOf? opExpr ``CIL.Instruction.ldarga 1 | return false
-        return (← ResolutionFacts.argumentHome? cache.body idxExpr).isSome
+        let some #[idxExpr] := argumentsOf? opExpr ``CIL.Instruction.ldarga 1 | return .ordinary
+        return if (← ResolutionFacts.argumentHome? cache.body idxExpr).isSome then .localHome
+          else .ordinary
       unless opName == ``CIL.Instruction.stloc || opName == ``CIL.Instruction.ldloc ||
           opName == ``CIL.Instruction.ldloca do
-        return false
-      let some #[idxExpr] := argumentsOf? opExpr opName 1 | return false
-      let some idx ← getNatValue? (← whnfR idxExpr) | return false
-      let some slots ← lookupWalkFrameSlots frameCacheRef runFrame | return false
-      let some slotVal := slots[idx]? | return false
+        return .ordinary
+      let some #[idxExpr] := argumentsOf? opExpr opName 1 | return .ordinary
+      let some idx ← getNatValue? (← whnfR idxExpr) | return .ordinary
+      let some slots ← lookupWalkFrameSlots frameCacheRef runFrame | return .ordinary
+      let some slotVal := slots[idx]? | return .ordinary
       let slotW := (← whnfR slotVal).consumeMData
-      return slotW.isAppOf ``LocalSlot.bytes ||
-        ((opName == ``CIL.Instruction.stloc || opName == ``CIL.Instruction.ldloc) &&
-          (slotW.isAppOf ``LocalSlot.root || slotW.isAppOf ``LocalSlot.readOnlyRoot))
+      if slotW.isAppOf ``LocalSlot.bytes then return .localHome
+      if (opName == ``CIL.Instruction.stloc || opName == ``CIL.Instruction.ldloc) &&
+          (slotW.isAppOf ``LocalSlot.root || slotW.isAppOf ``LocalSlot.readOnlyRoot) then
+        return .root
+      return .ordinary
     let numDeclsBeforeStep ← withMainContext (return (← getLCtx).numIndices)
     let mut crossed : Option SnapshotStored := none
     let mut externalWrite := false
     let mut callBelow? : Option (Expr × Ident) := none
     let mut extraFact? : Option Term := none
     let mut handledByRemembered := false
-    if tryRememberedFirst then
+    if stepKind != .ordinary then
       let savedRem ← saveState
       try
-        let (updated, stored, extra) ← remembered false
+        let (updated, stored, extra) ← remembered false (stepKind == .localHome)
         snapshot := updated
         crossed := stored
         extraFact? := extra
