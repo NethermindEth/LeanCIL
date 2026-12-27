@@ -4,6 +4,12 @@ inputs:
   consumer:
     description: Absolute path to the consumer checkout.
     required: true
+  library:
+    description: Absolute path to the restored library.
+    required: true
+  manifest-sha256:
+    description: Expected manifest digest from the library producer.
+    required: true
   plans:
     description: Directory with the planner's schedule.json.
     required: true
@@ -35,10 +41,13 @@ runs:
       shell: bash
       working-directory: ${{ inputs.consumer }}
       env:
+        LIBRARY: ${{ inputs.library }}
+        MANIFEST: ${{ inputs.manifest-sha256 }}
         BUILD: ${{ inputs.build }}
       run: |
-        test -n "$LEANCIL_CERTIFIED_LIBRARY_SHA256"
-        echo "$LEANCIL_CERTIFIED_LIBRARY_SHA256  $LEANCIL_CERTIFIED_LIBRARY/cache-manifest.json" | sha256sum --check --status
+        [[ -d "$LIBRARY" && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+        actual="$(sha256sum < "$LIBRARY/cache-manifest.json")"
+        test "${actual%% *}" = "$MANIFEST"
         bash -eo pipefail -c "$BUILD"
     - name: Verify the assigned group
       shell: bash
@@ -52,6 +61,8 @@ runs:
         AUDIT_PROJECT: ${{ inputs.audit-project }}
         AUDIT_MODULE: ${{ inputs.audit-module }}
         FRESH: ${{ inputs.fresh }}
+        LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}
+        LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}
         LEANCIL_DISABLE_SUCCESS_CACHE: 'true'
         LEANCIL_EXPORT_CONSUMER_SUPPORT: ${{ inputs.output }}/support
       run: dotnet run --file scripts/ConsumerWorkflow.cs -- run

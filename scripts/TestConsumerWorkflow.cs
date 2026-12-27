@@ -43,6 +43,14 @@ Expect(restore >= 0 && restore < run &&
     workflow[restore..run].Contains("archive-sha256: ${{ needs.plan.outputs.archive-sha256 }}") &&
     workflow[restore..run].Contains("manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}") &&
     !workflow.Contains("continue-on-error"), "library digest validation precedes the consumer build");
+var restoreAction = File.ReadAllText(Path.Combine(root, ".github/actions/restore-library/action.yml"));
+var workerAction = File.ReadAllText(Path.Combine(root, ".github/actions/run-shard/action.yml"));
+Expect(!restoreAction.Contains("GITHUB_ENV") && !workerAction.Contains("GITHUB_ENV") &&
+    workflow[run..].Contains("library: ${{ runner.temp }}/library") &&
+    workflow[run..].Contains("manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}") &&
+    workerAction.Contains("LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}") &&
+    workerAction.Contains("LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}"),
+    "the worker receives the library and expected digest directly");
 Expect(workflow.Contains("max-parallel: ${{ inputs.max-parallel }}") &&
     workflow.Contains("matrix-result: ${{ needs.shard.result }}") &&
     workflow.Contains("needs: [plan, shard]"), "bounded matrix and mandatory result");

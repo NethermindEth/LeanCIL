@@ -101,6 +101,8 @@ For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and inv
 [restore-library](../.github/actions/restore-library/action.yml),
 [run-shard](../.github/actions/run-shard/action.yml) and
 [require-results](../.github/actions/require-results/action.yml) actions by their local paths.
-Setup sets `LEANCIL_ROOT` and `LEANCIL_TOOL` for later steps. The worker and final actions use
+Setup sets `LEANCIL_ROOT` and `LEANCIL_TOOL` for later steps. Pass the restore destination as
+`library` and the producer's `manifest-sha256` to `run-shard` for the worker's own check.
+The worker and final actions use
 the same `schedule.json` produced by the workflow's planning step. The workflow shows the
 artifact names, paths and inputs expected by each action.

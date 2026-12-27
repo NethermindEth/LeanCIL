@@ -209,6 +209,8 @@ jobs:
       - uses: ./leancil/.github/actions/run-shard
         with:
           consumer: ${{ github.workspace }}/consumer
+          library: ${{ runner.temp }}/library
+          manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}
           plans: ${{ runner.temp }}/plans
           output: ${{ runner.temp }}/report
           catalog: ${{ matrix.catalog }}
