@@ -1150,9 +1150,12 @@ elab_rules : tactic
     stated at an earlier memory, or after leading slots without byte homes, are used when the
     context shows that the current memory retains their access. A kind lookup that does not
     compute, over opaque kinds or at a symbolic index, is closed from `facts`; a symbolic index
-    is taken only when no leading slot is skipped. -/
+    is taken only when no leading slot is skipped. A store can consume a concrete current
+    home directly, without introducing temporary hypotheses for its slot, bound and access. -/
 private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Expr)
-    (facts : Array Term) : TacticM Unit := withMainContext do
+    (facts : Array Term)
+    (store? : Option (Expr → Expr → Expr → Expr → TacticM (Option Expr)) := none) :
+    TacticM (Option Expr) := withMainContext do
   -- The facts about the home that only this store reads are cleared when the store is done.
   let supersede (names : Array Ident) : TacticM Unit := withMainContext do
     for name in names do
@@ -1235,6 +1238,13 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
                   (mkConst ``LocalSlot) (mkApp2 (mkConst ``LocalSlot.bytes) kindW refExpr)
                 let slotType ← mkEq slotLookup optSome
                 let slotProof := mkApp2 (mkConst ``id [Level.zero]) slotType (← mkEqRefl optSome)
+                if let some store := store? then
+                  let beforeStore ← saveState
+                  try
+                    if let some proof ← store writableProof kindW refExpr slotProof then
+                      return some proof
+                  catch _ => pure ()
+                  beforeStore.restore
                 let slotName ← mkFreshUserName `snapshotSlot
                 let (slotFVar, goal1) ← addFact (← getMainGoal) slotName slotType slotProof
                 let (boundFVar, readyFVar, goal3) ← goal1.withContext do
@@ -1251,7 +1261,7 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
                   return (boundFVar, readyFVar, goal3)
                 replaceMainGoal [goal3]
                 scope.superseded.modify (· ++ #[slotFVar, boundFVar, readyFVar])
-                return
+                return none
               let homesTerm ← Term.exprToSyntax writableProof
               let indexTerm ← Term.exprToSyntax index
               let kindTerm ← Term.exprToSyntax kindW
@@ -1273,7 +1283,7 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
                   $indexTerm $kindTerm $refTerm $slot))
               introConjuncts (← withMainContext <| Term.elabTerm located none) #[bound, ready]
               supersede #[slot, bound, ready]
-              return
+              return none
       if type.isAppOfArity ``WritableHomes 4 then continue
       let some (proof, _, _, _) ← completeWritableHomesFromDecl? declaration | continue
       -- An untyped `have` declares its fact at an assigned metavariable, which has no arguments.
@@ -1294,7 +1304,7 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
           $index _ (by first | rfl | cil_snapshot_kind [$facts,*])))
         introWitness scope located home #[slot, bound, ready]
         supersede #[slot, bound, ready]
-        return
+        return none
       let (skipped, layout) ← snapshotLeadingSlots locals slots
       let position ← getNatValue? (← whnfR index)
       if position.isNone && !skipped.isEmpty then
@@ -1361,10 +1371,11 @@ private def prepareSnapshotHome (scope : SnapshotScope) (memory frame index : Ex
           $(← restate covered):tactic))
         supersede #[writable]
       supersede #[raw, slot, bound, ready]
-      return
+      return none
     catch error =>
       saved.restore
       trace[CIL.snapshots] "{error.toMessageData}"
+  return none
 
 /-- The names a store takes for the memory it produces, its step, the snapshots, formation,
     `MemoryBelow`, `AccessBelow` and write about that memory: `storedLocal`, `storingLocal`,
@@ -1460,8 +1471,33 @@ private def snapshotStore (snapshot methodFound instructionFound : Term)
   let some (storedIndex, home) ← snapshotLocal? method operation true
     | throwError "The instruction is not a numeric local store"
   let scope ← SnapshotScope.start
-  if automatic then prepareSnapshotHome scope memory runFrame storedIndex facts
-  let (proof, known, bridge) ← if !supplied && home.isNone then
+  -- A concrete slot and value determine every store premise except formation. The store
+  -- theorem still checks the snapshot, slot, encoding and access at the current memory.
+  let directStore (homes kind reference slot : Expr) : TacticM (Option Expr) := do
+    unless [``CIL.LocalKind.word32, ``CIL.LocalKind.word64, ``CIL.LocalKind.vector128,
+        ``CIL.LocalKind.vector256, ``CIL.LocalKind.vector512].contains
+        (kind.getAppFn.constName?.getD .anonymous) do return none
+    let encoding := mkApp2 (mkConst ``localNumber) kind scalar
+    let encoded ← whnf encoding
+    let some #[_, _, number] := argumentsOf? encoded ``Except.ok 3 | return none
+    let some formed ← findWellFormedAt memory | return none
+    let snapshots ← Term.withoutErrToSorry <| Term.elabTerm snapshot none
+    let ready ← mkAppM ``WritableHomes.writable_at #[homes, slot]
+    let proof ← mkAppOptM ``LocalSnapshots.store
+      #[some method, some runPc, some storedIndex, some runArgs, some remaining, some runFrame,
+        some memory, some memory, none, none, none, some snapshots, some homes, some formed,
+        some kind, some reference, some scalar, some number, some (← mkEqRefl encoded),
+        some slot, some ready]
+    let proof ← instantiateMVars proof
+    if proof.hasMVar then return none
+    return some proof
+  let direct? ← if automatic then
+      prepareSnapshotHome scope memory runFrame storedIndex facts
+        (if !supplied && home.isNone then some directStore else none)
+    else pure none
+  let (proof, known, bridge) ← if let some proof := direct? then
+      pure (proof, none, none)
+    else if !supplied && home.isNone then
       -- Direct kernel construction avoids delaborating `frame`, `stack`, and `scalar` on every
       -- `stloc`.
       let proof ← withMainContext do
@@ -1882,7 +1918,7 @@ private def snapshotAddress (methodFound instructionFound : Term) (facts : Array
     else
       throwError "Expected a ldloca or ldarga instruction"
   let scope ← SnapshotScope.start
-  prepareSnapshotHome scope memory runFrame indexExpr facts
+  discard <| prepareSnapshotHome scope memory runFrame indexExpr facts
   let proof ← withMainContext do
     let raw ← mkAppWithHoles ``step_ldloca_home
       #[some method, some runPc, some indexExpr, some runArgs, some runStack,

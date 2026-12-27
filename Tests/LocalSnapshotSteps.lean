@@ -1,6 +1,7 @@
 import Tests.WordFields
 import CIL.Safety.CallingFields
 import CIL.Safety.LocalSnapshotSteps
+import CIL.Safety.EntryBinding
 
 /-!
 # Snapshot-aware checked execution tests
@@ -1079,6 +1080,47 @@ theorem private_home_helper_call_in_snapshot_mode (memory : Memory) (home0 home1
   rfl
 
 #print axioms private_home_helper_call_in_snapshot_mode
+
+/-- A vector staged in a private local survives a helper writing the adjacent word. -/
+@[cil_code] def stagedVector : CIL.Method := {
+  code := [.ldarg 0, .stloc 0, .ldarg 1, .stloc 1,
+    .ldloca 1, .ldarg 2, .call writeHomeHelperRef {},
+    .ldloc 0, .stloc 0, .ldloc 1, .pop, .ldloc 0, .ret]
+  locals := [.v128 0, .i64 0], localKinds := [.vector128, .word64], returnsValue := true
+  links := [(6, .direct 1)] }
+
+bind_entry stagedEntry (caller : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (formed : caller.WellFormed) := stagedVector
+  with [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)]
+  from caller allocating formed
+
+/-- The snapshot walk includes allocating frame entry and a store after the call. -/
+theorem staged_vector_invoke (caller : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (formed : caller.WellFormed)
+    (helper : writeHomeContract.Holds [stagedVector, writeHomeHelper] 1) :
+    WP (Execution (fun fuel => invoke [stagedVector, writeHomeHelper] fuel 0
+      [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)] caller))
+      (fun result => result.2 = [.scalar (.v128 vector)]) := by
+  obtain ⟨_, _, _, enter⟩ := stagedEntry.checked caller vector first updated formed
+  have frame := enter.frame []
+  cil_contract_steps (snapshots := frame.snapshots) [enter.setup, helper]
+  rfl
+#print axioms staged_vector_invoke
+
+/-- The same instructions starting at an already allocated frame, for proof cost comparison. -/
+theorem staged_vector_run (entered : Memory) (vector : BitVec 128) (first updated : BitVec 64)
+    (vectorHome wordHome : Reference) (boundary : Nat)
+    (homes : CompleteWritableHomes entered boundary stagedVector.localKinds
+      [.bytes .vector128 vectorHome, .bytes .word64 wordHome])
+    (formed : entered.WellFormed)
+    (helper : writeHomeContract.Holds [stagedVector, writeHomeHelper] 1) :
+    WP (Execution (fun fuel => run [stagedVector, writeHomeHelper] fuel 0 0
+      [.scalar (.v128 vector), .scalar (.i64 first), .scalar (.i64 updated)]
+      ⟨0, [.bytes .vector128 vectorHome, .bytes .word64 wordHome], [], 0, []⟩ [] entered))
+      (fun result => result.2 = [.scalar (.v128 vector)]) := by
+  cil_contract_steps (snapshots := LocalSnapshots.empty _ _) [helper]
+  rfl
+#print axioms staged_vector_run
 
 /-- Alternating stores and helper calls to the byte home after a reference slot. -/
 @[cil_code] def repeatedHomeCalls : CIL.Method := {
