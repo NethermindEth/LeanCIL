@@ -1,4 +1,5 @@
 import CIL.ExceptionType
+import CIL.StringLimits
 import CIL.Extraction.ValueDecoding
 import CIL.Extraction.SpanCalls
 import CIL.Extraction.RuntimeTypeModels
@@ -410,6 +411,14 @@ private def interpolationSegments (handler : Nat) (pending : Bool) :
     else none
   | _ => none
 
+/-- A hole needs at most 20 unsigned digits or 19 digits and up to 13 UTF-16 sign units. -/
+private def formattedUnitLimit : Nat := 32
+
+/-- Even the longest permitted formatting fits a string and the handler's initial buffer
+    estimate (11 code units per hole) fits an array. -/
+def interpolationFits (literalUnits holes : Nat) : Bool :=
+  decide (literalUnits + formattedUnitLimit * holes ≤ CIL.Safety.maxStringLength)
+
 /-- The roles of a complete default handler sequence with matching literal and hole counts.
     At least one formatted value ensures the result is nonempty. -/
 def interpolationFold : List RawInstruction → Option (List FoldRole)
@@ -419,8 +428,8 @@ def interpolationFold : List RawInstruction → Option (List FoldRole)
     let handler ← encodedAddressedLocal address
     guard (handlerCall name!".ctor" [.primitive .int32, .primitive .int32] .void constructor)
     let (roles, units, holes) ← interpolationSegments handler false rest
-    -- Forged counts could make the constructor rent more than an array can hold.
-    guard (holes != 0 && length == Int.ofNat units && count == Int.ofNat holes)
+    guard (holes != 0 && length == Int.ofNat units && count == Int.ofNat holes &&
+      interpolationFits units holes)
     return .interpolation true :: .interpolation false :: .interpolation false ::
       .interpolation false :: roles
   | _ => none

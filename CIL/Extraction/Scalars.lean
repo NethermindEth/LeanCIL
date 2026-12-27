@@ -770,7 +770,12 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
     (previous : Option RawInstruction := none) : Option (List ScalarKind) := do
   let opcode := instruction.opcode
   -- The handler follows its emitted stack effects. A following newobj still checks its input.
-  if opcode != 115 && (role matches some (.interpolation _)) then return stack
+  if opcode != 115 && (role matches some (.interpolation _)) then
+    -- AppendFormatted<T> reads its value here. The next handler address drops it.
+    if let .call site := instruction.operand then
+      if let [type] := site.method.methodArguments then
+        guard (stack.head? == some (scalarType type))
+    return stack
   if role matches some .freshString then return .object :: stack
   if role matches some .consumed then
     let _ :: tail := stack | none

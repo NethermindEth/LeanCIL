@@ -1154,6 +1154,13 @@ theorem interpolation_roles :
   decide +kernel
 #print axioms interpolation_roles
 
+/-- Reusing a literal can exceed the runtime limit even when both counts are accurate. -/
+theorem interpolation_size_bound :
+    interpolationFits (CIL.Safety.maxStringLength - 32) 1 = true ∧
+    interpolationFits (CIL.Safety.maxStringLength - 31) 1 = false ∧
+    interpolationFits 0 0x7FFFFFFF = false := by decide
+#print axioms interpolation_size_bound
+
 /-- A plain `char` hole keeps the argument load. Other formatting types still need a model. -/
 theorem interpolation_character :
     interpolationFold (interpolated (.integer 2) (.integer 1) (type := .primitive .char)) =
@@ -1164,6 +1171,20 @@ theorem interpolation_character :
       none := by
   decide +kernel
 #print axioms interpolation_character
+
+/-- The value remains live at the formatted call and must match the primitive's stack kind. -/
+theorem interpolation_stack_kind :
+    let role := some (FoldRole.interpolation false)
+    let character := instr 32 40 (formattedSite (.primitive .char))
+    let long := instr 32 40 (formattedSite (.primitive .int64))
+    scalarTransfer addRaw character [.word32, .object] role = some [.word32, .object] ∧
+    scalarTransfer addRaw long [.word64] role = some [.word64] ∧
+    scalarTransfer addRaw character [] role = none ∧
+    scalarTransfer addRaw character [.object] role = none ∧
+    scalarTransfer addRaw character [.word64] role = none ∧
+    scalarTransfer addRaw long [.word32] role = none := by
+  decide +kernel
+#print axioms interpolation_stack_kind
 
 /-- An external exception constructor taking a single string from the stack. -/
 private def messageConstructor (owner : String) (scope := runtimeScope) : RawInstruction :=

@@ -13,6 +13,7 @@
 #:include ../scripts/Checking/BatchVerification.cs
 #:include ExceptionMembers.cs
 #:include ContractVariants.cs
+#:include ../Extractor/InterpolationSize.cs
 
 using System.Reflection;
 using Mono.Cecil;
@@ -166,6 +167,11 @@ void CheckNamedThrows()
 
 void CheckInterpolation()
 {
+    const int StringLimit = 0x3FFFFFDF;
+    if (!Nethermind.LeanCIL.InterpolationSize.Fits(StringLimit - 32, 1) ||
+        Nethermind.LeanCIL.InterpolationSize.Fits(StringLimit - 31, 1) ||
+        Nethermind.LeanCIL.InterpolationSize.Fits(0, int.MaxValue))
+        throw new InvalidOperationException("An interpolated string crossed the CoreCLR length bound.");
     const string CharacterSelector = "Throws::ThrowCharacter(char)";
     var throwCharacter = runtime.GetMethod("ThrowCharacter")!;
     foreach (var character in new[] { '\0', '\'', 'é', '\uD800', '\uFFFF' })
@@ -225,6 +231,9 @@ void CheckInterpolation()
         ("literal-length", "Unsupported use of an interpolated string handler"),
         ("wrong-handler-local", "Rejected external call"),
         ("boolean-hole", "Unsupported use of an interpolated string handler"),
+        ("long-hole", "Invalid interpolated value stack type"),
+        ("long-load", "Invalid interpolated value stack type"),
+        ("object-load", "Invalid interpolated value stack type"),
         ("other-exception", "Unsupported exception constructor")
     })
     {
@@ -249,11 +258,21 @@ void CheckInterpolation()
                     site.OpCode.Code is Code.Ldloca or Code.Ldloca_S).Operand;
                 receiver.VariableType = module.TypeSystem.Int32;
             }
-            else if (mutation == "boolean-hole")
+            else if (mutation is "boolean-hole" or "long-hole")
             {
                 var append = sites.Select(site => site.Operand).OfType<GenericInstanceMethod>()
                     .Single(method => method.Name == "AppendFormatted");
-                append.GenericArguments[0] = module.TypeSystem.Boolean;
+                append.GenericArguments[0] = mutation == "boolean-hole"
+                    ? module.TypeSystem.Boolean : module.TypeSystem.Int64;
+            }
+            else if (mutation == "long-load")
+            {
+                var load = sites.Single(site => site.OpCode.Code == Code.Ldarg_0);
+                body.GetILProcessor().Replace(load, Instruction.Create(OpCodes.Ldc_I8, 0L));
+            }
+            else if (mutation == "object-load")
+            {
+                body.Method.Parameters[0].ParameterType = module.TypeSystem.String;
             }
             else
             {
@@ -263,7 +282,8 @@ void CheckInterpolation()
             }
             module.Write(dll);
         }
-        var result = Execute(Extract("extract", dll, "Examples", CharacterSelector, output));
+        var selector = mutation == "object-load" ? "Throws::ThrowCharacter(string)" : CharacterSelector;
+        var result = Execute(Extract("extract", dll, "Examples", selector, output));
         if (result.Code == 0 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
             !result.Output.Contains(marker, StringComparison.Ordinal))
         {

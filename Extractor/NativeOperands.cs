@@ -193,6 +193,12 @@ internal static class NativeOperands
             }
             else if (interpolations.Folded.Contains(instruction))
             {
+                // AppendFormatted<T> reads its value here. The next handler address drops it.
+                if (instruction.Operand is GenericInstanceMethod { GenericArguments: [var type] } &&
+                    (stack.Count == 0 || stack[^1] != PrimitiveType(type)))
+                {
+                    throw new InvalidDataException($"Invalid interpolated value stack type: {instruction}");
+                }
                 if (interpolations.Consumed.Contains(instruction))
                 {
                     Pop();
