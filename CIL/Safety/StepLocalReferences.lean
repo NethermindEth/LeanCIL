@@ -36,7 +36,7 @@ theorem step_preserves_frame_references (body : CIL.Method) (operation : CIL.Ins
   cases effect with
   | stackAllocation effect => cases effect <;> exact retained
   | arrayAllocation | arrayCopy | objectAllocation | pool | memory | valueHome | localHome | resume
-  | collection | collectionAllocation =>
+  | collection | collectionAllocation | holderHome =>
     exact retained
   | store found stored => exact stored_frame_references_valid _ _ _ _ _ _ _ hm valid found stored
 

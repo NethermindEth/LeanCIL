@@ -176,7 +176,7 @@ theorem stepTransport : StepTransport := by
     | exact memories.stepLocalloc frames sourceFormed targetFormed staticBounds
         sourceBody targetBody metadata.declared pc arguments stack observable
     | exact ⟨mapping, .refl mapping,
-        frames.stepLdloc memories sourceBody targetBody _ pc arguments stack⟩
+        frames.stepLdloc memories sourceFormed sourceBody targetBody _ pc arguments stack⟩
     | exact ⟨mapping, .refl mapping,
         frames.stepLdloca memories sourceBody targetBody _ pc arguments stack⟩
     | (cases stack with

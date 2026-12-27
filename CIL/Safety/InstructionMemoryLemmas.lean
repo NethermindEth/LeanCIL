@@ -46,7 +46,7 @@ def Value.Valid (m : Memory) : Value → Prop
   | .typeHandle _ | .runtimeType _ | .methodPointer _ | .methodTable _ | .object .null => True
   | .object (.address r) => formObject m (.address r) = .ok (.object (.address r))
   | .scalar value => numericValue value = true
-  | .bufferSpan view => view.validate m = .ok ()
+  | .bufferSpan view | .holder _ view => view.validate m = .ok ()
   | .array view => view.validate m = .ok ()
   | .readOnlyReference .null => True
   | .readOnlyReference (.address r) => form m r = .ok r
@@ -349,7 +349,7 @@ theorem checkedValue_valid (m : Memory) (value result : Value)
     · cases h
   | reference r =>
     exact ⟨formValue_returns_input _ _ _ h, formValue_result_valid _ _ _ h⟩
-  | bufferSpan view | array view =>
+  | bufferSpan view | array view | holder _ view =>
     cases formed : view.validate m <;>
       simp only [checkedValue, formed, checkedAt, Except.mapError, Bind.bind, Except.bind,
         Pure.pure, Except.pure] at h
@@ -387,7 +387,7 @@ theorem checkedValue_of_valid (m : Memory) (value : Value) (valid : value.Valid 
     | null => rfl
     | address r => exact valid
   | scalar value => simp only [Value.Valid] at valid; simp [checkedValue, valid]
-  | bufferSpan view | array view =>
+  | bufferSpan view | array view | holder _ view =>
     simp only [Value.Valid] at valid
     simp [checkedValue, valid, checkedAt, Except.mapError, Bind.bind, Except.bind,
       Pure.pure, Except.pure]
@@ -413,7 +413,7 @@ theorem ValuesValid.preserve {m result : Memory} {values : List Value}
     cases r with
     | null => exact True.intro
     | address r => exact formObject_preserved hv hm ext
-  | bufferSpan view => exact view.validate_preserved hv hm ext
+  | bufferSpan view | holder _ view => exact view.validate_preserved hv hm ext
   | array view => exact view.validate_preserved hv hm ext
   | readOnlyReference r =>
     cases r with
@@ -545,7 +545,21 @@ theorem loadArraySlot_not_spanHome {memory : Memory} {field : Reference}
 
 #print axioms loadArraySlot_not_spanHome
 
-/-- A loaded local is a scalar, reference, view or callable, never a home. -/
+/-- A loaded holder contains a live view and no frame-local address. -/
+theorem loadHolder_valid {memory : Memory} {home : Reference} {size : Nat} {field : SpanField}
+    {result : Value} (loaded : loadHolder memory home size field = .ok result) :
+    result.Valid memory ∧ result.isHome = false := by
+  unfold loadHolder at loaded
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at loaded
+  repeat' first
+    | solve
+      | cases loaded
+        exact ⟨loadSpanField_validate (checkedAt_ok (by assumption)), rfl⟩
+    | cases loaded
+    | split at loaded
+#print axioms loadHolder_valid
+
+/-- A loaded local is a value, never a home. -/
 theorem loadLocal_not_spanHome {memory : Memory} {slot : LocalSlot} {result : Value}
     (loaded : loadLocal memory slot = .ok result) : result.isHome = false := by
   unfold loadLocal at loaded
@@ -555,6 +569,7 @@ theorem loadLocal_not_spanHome {memory : Memory} {slot : LocalSlot} {result : Va
       | (cases loaded <;> rfl)
       | exact formValue_not_spanHome loaded
       | exact formObject_not_spanHome loaded
+      | exact (loadHolder_valid loaded).2
       | split at loaded
 
 #print axioms loadLocal_not_spanHome
@@ -1879,12 +1894,29 @@ theorem initializeBytes_contract (size : Nat) (stack values : List Value)
 #print axioms initializeBytes_contract
 
 /-- A successful object transfer preserves the checked memory and stack invariants. -/
+theorem transferHolder_contract (size : Nat) (field : SpanField) (stack values : List Value)
+    (memory result : Memory)
+    (executed : transferHolder size field stack memory = .ok (result, values)) :
+    InstructionContract memory result stack values := by
+  unfold transferHolder at executed
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first
+    | solve
+      | cases executed
+        exact InstructionContract.of_effect (.unchanged _) fun retained =>
+          ValuesValid.cons (loadHolder_valid (by assumption)).1 retained.tail
+    | cases executed
+    | split at executed
+#print axioms transferHolder_contract
+
+/-- A typed transfer validates its inputs and preserves the memory invariants. -/
 theorem transferObject_contract (shape : ValueShape) (store : Bool) (stack values : List Value)
     (memory result : Memory)
     (executed : transferObject shape store stack memory = .ok (result, values)) :
     InstructionContract memory result stack values := by
   unfold transferObject at executed
-  split at executed <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  split at executed <;> try exact transferHolder_contract _ _ _ _ _ _ executed
+  all_goals try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
   all_goals repeat' first
     | solve | apply observedTransfer_contract; assumption
     | solve | apply memoryInstruction_contract; assumption

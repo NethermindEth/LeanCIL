@@ -136,6 +136,11 @@ inductive StepEffect (body : CIL.Method) (site : Nat) (operation : CIL.Instructi
       (stored : storeLocal home slot value = .ok (final, result)) :
       StepEffect body site operation frame m { frame with owned := r.allocation :: frame.owned }
         result
+  | holderHome {home r width} {field : SpanField}
+      (allocated : allocateHome m frame.activation width 1 [(field.offset, spanFieldSize)] =
+        .ok (r, home)) :
+      StepEffect body site operation frame m { frame with owned := r.allocation :: frame.owned }
+        (initStructHome home r width [field] true)
   /-- Leaving a protected range or finally handler changes only the pending resumptions. -/
   | resume {resumptions : List (Nat × Resumption)} :
       StepEffect body site operation frame m { frame with resumptions } m
@@ -170,6 +175,9 @@ theorem StepEffect.wellFormed {body : CIL.Method} {site : Nat} {operation : CIL.
   | localHome allocated stored =>
     exact storeLocal_preserves_wellFormed _ _ _ _ _
       (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated issued) stored
+  | holderHome allocated =>
+    exact initStructHome_wellFormed
+      (allocateHome_preserves_wellFormed _ _ _ _ _ hm allocated issued)
   | resume => exact hm
   | collection held => exact setCollection_wellFormed hm (hm.collectionIssued held) _
   | collectionAllocation effect _ =>
@@ -203,7 +211,7 @@ theorem StepEffect.wellFormed_of_owned {body : CIL.Method} {site : Nat}
     | fresh => exact (List.cons_ne_self _ _ same).elim
   | memory effect => exact effect.wellFormed hm
   | store _ stored => exact storeLocal_preserves_wellFormed _ _ _ _ _ hm stored
-  | valueHome | localHome => exact (List.cons_ne_self _ _ same).elim
+  | valueHome | localHome | holderHome => exact (List.cons_ne_self _ _ same).elim
   | resume => exact hm
   | collection held => exact setCollection_wellFormed hm (hm.collectionIssued held) _
   | collectionAllocation effect _ =>
@@ -229,6 +237,8 @@ theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL
   | localHome allocated stored =>
     exact (allocateHome_fresh _ _ _ _ _ allocated).1.trans
       (storeLocal_extends_allocations _ _ _ _ _ stored)
+  | holderHome allocated =>
+    exact (allocateHome_fresh _ _ _ _ _ allocated).1.trans (initStructHome_extension _ _ _ _ _)
   | resume => exact .refl _
   | collection _ => exact setCollection_extension _ _ _
   | collectionAllocation effect _ => exact effect.allocations.trans (setCollection_extension _ _ _)
@@ -237,7 +247,8 @@ theorem StepEffect.allocations {body : CIL.Method} {site : Nat} {operation : CIL
 theorem loadLocal_result_valid (m : Memory) (slot : LocalSlot) (value : Value)
     (h : loadLocal m slot = .ok value) : value.Valid m := by
   unfold loadLocal at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  split at h <;> try exact (loadHolder_valid h).1
+  all_goals try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals
     repeat' first
       | rfl
@@ -440,6 +451,15 @@ theorem allocated_storeLocal_reference_valid (m home result : Memory) (activatio
   rw [form_allocation_congr _ _ _ ((storeLocal_extends_allocations _ _ _ _ _ store).lookup _
     (allocateHome_fresh _ _ _ _ _ allocation).2.2)]
   exact allocateHome_reference_valid _ _ _ _ _ allocation
+
+/-- The zeroed holder temporary retains its allocated reference. -/
+theorem allocated_holder_reference_valid {before home : Memory} {activation size : Nat}
+    {reference : Reference} {field : SpanField}
+    (allocated : allocateHome before activation size 1 [(field.offset, spanFieldSize)] =
+      .ok (reference, home)) :
+    form (initStructHome home reference size [field] true) reference = .ok reference :=
+  allocateHome_reference_valid before home activation size reference allocated
+#print axioms allocated_holder_reference_valid
 
 /-- Every value the action carries is valid in its memory: the new stack, the returned
     values, or a child's arguments together with the caller stack left behind. -/
@@ -890,6 +910,24 @@ theorem modelStep_contract {body : CIL.Method} {model : Option CIL.RuntimeModel}
 
 #print axioms modelStep_contract
 
+/-- Checked binary arithmetic replaces the two operands with a validated scalar and leaves
+    the caller's memory and the rest of its stack unchanged. -/
+private theorem StepContract.binaryScalar {body : CIL.Method} {pc : Nat}
+    {operation : CIL.Instruction} {frame : Frame} {memory : Memory} {action : FrameAction}
+    {left right : CIL.Value} {rest : List Value} {result : ExecutionResult CIL.Value}
+    (executed : ((do
+      let value ← result
+      return FrameAction.next (pc + 1) ((← checkedValue memory (.scalar value)) :: rest)
+        frame memory) : ExecutionResult FrameAction) = .ok action) :
+    StepContract body pc operation frame (.scalar right :: .scalar left :: rest) memory action := by
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at executed
+  repeat' first | split at executed | cases executed
+  apply StepContract.of_effect (.memory (.ordinary (.unchanged _)))
+  intro _ _ retained
+  exact ValuesValid.cons (checkedValue_valid _ _ _ (by assumption)).2 retained.tail.tail
+
+#print axioms StepContract.binaryScalar
+
 -- The walk splits every arm of both dispatcher matches, argument homes included.
 set_option maxHeartbeats 400000 in
 /-- Every successful checked step has a `StepContract`. The proof walks every dispatcher arm,
@@ -899,9 +937,15 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
     (action : FrameAction) (h : step body operation pc args frame stack m = .ok action) :
     StepContract body pc operation frame stack m action := by
   unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructObject observedCall initializeSpanHome at h
-  split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    constructAggregate constructHolder constructObject observedCall initializeSpanHome at h
+  split at h
+  · cases h
+  split at h
+  all_goals first
+    | exact StepContract.binaryScalar h
+    | try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first
+    | solve | cases h
     | solve |
         refine modelStep_contract ?_ (by assumption)
         first
@@ -980,6 +1024,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
           | exact .store (by assumption) (by assumption)
           | exact .valueHome (by assumption) (by assumption)
           | exact .localHome (by assumption) (by assumption)
+          | exact .holderHome (by assumption)
         · intro hm ext retained
           repeat' first
             | exact retained
@@ -1011,6 +1056,7 @@ theorem step_contract (body : CIL.Method) (operation : CIL.Instruction) (pc : Na
                   | apply localAddress_result_valid; assumption
                   | apply allocated_store_reference_valid <;> assumption
                   | apply allocated_storeLocal_reference_valid <;> assumption
+                  | apply allocated_holder_reference_valid; assumption
                 · first
                   | exact retained
                   | exact retained.drop _
@@ -1076,7 +1122,7 @@ theorem step_homeFree {body : CIL.Method} {operation : CIL.Instruction} {pc : Na
     {args : List Value} {frame : Frame} {stack : List Value} {m : Memory} {action : FrameAction}
     (h : step body operation pc args frame stack m = .ok action) : action.HomeFree := by
   unfold step referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructObject modelStep observedCall runModel featureCall
+    constructAggregate constructHolder constructObject modelStep observedCall runModel featureCall
     typedTransferCall skipInitCall initializeSpanHome spanInPlaceCall at h
   split at h <;> try simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   all_goals repeat' first

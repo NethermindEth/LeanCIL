@@ -762,6 +762,8 @@ inductive ValueShape where
   | primitive (width : Nat) (signed : Bool)
   /-- A struct of `size` bytes. -/
   | aggregate (size : Nat)
+  /-- A struct whose single span field travels separately from the ordinary bytes. -/
+  | holder (size : Nat) (field : SpanField)
   /-- A vector of `width` bytes. -/
   | vector (width : Nat)
   /-- A span. The address a load reads it through is the view an `in` argument passed; a local's
@@ -814,7 +816,9 @@ def valueShapeAt (layouts : Array Extraction.ComputedLayout)
   | some width => .vector width
   | none => match storage type with
     | some (.field (.aggregate index)) => match layoutAt? layouts index with
-      | some layout => .aggregate layout.layout.size
+      | some layout => match layout.spans with
+        | [field] => .holder layout.layout.size field
+        | _ => .aggregate layout.layout.size
       | none => .unsupported "Value type outside the checked layouts"
     | some (.field kind) => match Extraction.primitiveFieldWidth kind with
       | some width => .primitive width (Extraction.signedField kind)
@@ -832,7 +836,7 @@ def LayoutEnvironment.valueShape (environment : LayoutEnvironment)
 /-- The bytes a value of the shape occupies; `none` for a span and an unsupported type. -/
 def ValueShape.size? : ValueShape → Option Nat
   | .primitive width _ | .vector width => some width
-  | .aggregate size => some size
+  | .aggregate size | .holder size _ => some size
   | _ => none
 
 /-- How an access to `field` in `body` reaches memory, from the program-wide layouts. -/
@@ -1005,10 +1009,11 @@ theorem LayoutEnvironment.valueShape_aggregate {environment : LayoutEnvironment}
     (notVector : Extraction.integerVectorWidth type = none)
     (storage : Extraction.typeStorage environment.rawLayouts type =
       some (.field (.aggregate index)))
-    (checked : environment.layouts.toList[index]? = some layout) :
+    (checked : environment.layouts.toList[index]? = some layout)
+    (plain : layout.spans = []) :
     environment.valueShape type = .aggregate layout.layout.size := by
   rw [Array.getElem?_toList] at checked
-  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, checked]
+  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, checked, plain]
 
 #print axioms LayoutEnvironment.valueShape_aggregate
 

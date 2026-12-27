@@ -928,7 +928,7 @@ theorem Memory.Equivalent.transferObject {m n : Memory} (same : m.Equivalent n)
     ResultEquivalent MemoryFirstEquivalent (transferObject shape store stack m)
       (transferObject shape store stack n) := by
   unfold CIL.Safety.transferObject
-  split <;> try simp only [same.read]
+  split <;> try simp only [transferHolder, same.loadHolder, same.read]
   all_goals repeat first
     | exact same.memoryInstruction _ _
     | exact same.observedTransfer _ _ _

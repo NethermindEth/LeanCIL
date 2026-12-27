@@ -176,6 +176,18 @@ theorem constructions_linked :
   decide +kernel
 #print axioms constructions_linked
 
+/-- A holder uses the managed struct constructor named by the site. Its field layout is
+    checked independently at the corresponding layout use. -/
+theorem holder_construction_target :
+    validateConstructionWith constructors newPair true (some (.holder 1 16 ⟨0, 1, false⟩))
+      pairConstruction.method ∧
+    ¬ validateConstructionWith constructors newPair true (some (.holder 0 16 ⟨0, 1, false⟩))
+      pairConstruction.method ∧
+    ¬ validateConstructionWith constructors newTally true (some (.holder 0 16 ⟨0, 1, false⟩))
+      construction.method := by
+  decide +kernel
+#print axioms holder_construction_target
+
 -- Forged links: another size, other bases, a constructor of the other kind, another method, no
 -- link, a constructor the site does not name, or a call opcode.
 theorem forged_constructions_rejected :

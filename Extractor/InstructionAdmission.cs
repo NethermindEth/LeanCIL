@@ -204,7 +204,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         {
             var constructed = MethodSpecialization.DeclaringType(target);
             if (layouts.AggregateLayout(constructed).Spans.Count > 0)
-                MetadataValidation.ByValue(constructed, method.Module, profile.Architecture);
+                MetadataValidation.Movable(constructed, method.Module, profile.Architecture);
             layouts.Size(constructed);
         }
     }

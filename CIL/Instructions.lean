@@ -445,6 +445,8 @@ inductive Link where
   | virtual (targets : List (Extraction.TypeExpr × Nat))
   /-- `newobj` of a value type: its constructor and the instance size from the layout table. -/
   | aggregate (constructor : Nat) (size : Fin (2^64))
+  /-- A constructor whose temporary has one reserved span field. -/
+  | holder (constructor : Nat) (size : Fin (2^64)) (field : SpanField)
   /-- `newobj` of a class: its constructor, admitted bases nearest first, field bytes, and the
       index and struct size of each struct-typed field, which gets its own zeroed allocation. -/
   | object (constructor : Nat) (bases : List Extraction.TypeExpr) (size : Nat)
@@ -457,7 +459,8 @@ inductive Link where
 
 /-- Every method index a link may enter. -/
 def Link.callees : Link → List Nat
-  | .direct method | .aggregate method _ | .object method _ _ _ => [method]
+  | .direct method | .aggregate method _ | .holder method _ _
+  | .object method _ _ _ => [method]
   | .virtual targets => targets.map Prod.snd
   | .address _ => []
   | .indirect catalog => catalog.map ManagedTarget.method

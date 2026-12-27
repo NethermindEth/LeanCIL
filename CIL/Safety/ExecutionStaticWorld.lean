@@ -72,6 +72,9 @@ theorem step_preserves_static_world (descriptors : List CIL.StaticDescriptor)
   | localHome allocated stored =>
     exact storeLocal_preserves_static_world _ _ _ _ _ _
       (allocateHome_preserves_static_world _ _ _ _ _ _ hm world allocated) stored
+  | @holderHome _ _ width field allocated =>
+    exact ((allocateHome_setup _ _ _ _ _ .byte allocated).initStructHome width [field] true)
+      |>.staticWorld descriptors hm world
   | resume => exact world
   | collection _ =>
     exact PreservesImmutable.world (setCollection_immutable _ _ _) descriptors world rfl

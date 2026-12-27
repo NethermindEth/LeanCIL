@@ -19,8 +19,8 @@ faults, and so does `ldflda` through a struct reinterpreted as one whose span fi
 type or offset, and `Slice` given a struct home or span local holding a span of another element
 width or access; symbolic stepping of `ldflda` reaches the field's address. Gate comparison keeps
 every span marker. A struct with span fields has no byte value, so its unaligned transfers and
-casts have no model, its `newobj` link fails the layout check and object admission refuses every
-object opcode but `sizeof` over it. -/
+casts have no model. A single-field holder can move by value with the view kept separate from
+its ordinary bytes. Constructor links must specify the exact field. -/
 
 namespace Tests.SpanFields
 open CIL CIL.Extraction CIL.Safety
@@ -194,6 +194,34 @@ theorem copy_and_reassign :
     (invoke [copies false] 16 0 [view 3, view 5 1] memory).map Prod.snd = .ok [view 5 1] := by
   decide +kernel
 #print axioms copy_and_reassign
+
+/-- The callee writes through the struct address and reads through the aliased span address. -/
+private def replaceAndRead : Method := {
+  code := [.ldarg 1, .ldarg 2, .stfld buffer, .ldarg 0, .call byteLength {}, .ret]
+  environment, locals := [], localKinds := [], returnsValue := true }
+
+/-- Passing a span field by reference keeps a live alias to subsequent stores by the callee. -/
+theorem aliased_field_argument :
+    let caller := method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloca 0, .ldflda buffer,
+      .ldloca 0, .ldarg 1, .call (Tests.callee 3), .ret] (links := [(7, .direct 1)])
+    (invoke [caller, replaceAndRead] 32 0 [view 3, view 2 1] memory).map Prod.snd =
+      .ok [.scalar (.i32 2)] := by
+  decide +kernel
+#print axioms aliased_field_argument
+
+/-- A moved holder has its own field, initially empty only when the local was zeroed. -/
+theorem holder_moves :
+    let zero := CIL.Value.aggregate (List.replicate 24 0)
+    (invoke [method [.ldloca 0, .ldarg 0, .stfld buffer, .ldloc 0, .stloc 1,
+        .ldloca 0, .ldarg 1, .stfld buffer, .ldloca 1, .ldfld buffer, .ret]
+        (locals := 2) (initial := zero)] 24 0 [view 3, view 5 1] memory).map Prod.snd =
+      .ok [view 3] ∧
+    (invoke [method [.ldloc 0, .ret] (initial := zero)] 8 0 [] memory).map Prod.snd =
+      .ok [.holder ([], List.replicate 8 0) ⟨.null, 0, 1, false⟩] ∧
+    (invoke [method [.ldloc 0, .ret]] 8 0 [] memory).map Prod.snd =
+      .error ⟨0, 0, .memory .uninitialized (.address ⟨2, 0⟩) spanFieldSize⟩ := by
+  decide +kernel
+#print axioms holder_moves
 
 /-- `Fill(ref Holder holder) { byte* pointer = stackalloc byte[2];
     holder.Buffer = new ReadOnlySpan<byte>(pointer, 2); }`. `localloc` needs an otherwise empty
@@ -702,6 +730,21 @@ theorem rejects_constructed_holder :
   decide
 #print axioms rejects_constructed_holder
 
+/-- The emitted local and constructor link must agree with the same computed field. -/
+theorem checked_holder_links :
+    let valid := fun field =>
+      let body := { constructs holderType with links := [(1, .holder 1 24 field)] }
+      validateLayoutUse withRaw.rawLayouts withRaw.layouts body (.size 1 0)
+    let single := method [.ldloc 0, .ret]
+    let multiple := { single with localKinds := [pairKind] }
+    storageKind withRaw.layouts (.field (.aggregate 0)) = some holderKind ∧
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts single (.local 0 0) = true ∧
+    validateLayoutUse withRaw.rawLayouts withRaw.layouts multiple (.local 0 1) = false ∧
+    valid ⟨0, 1, false⟩ = true ∧ valid ⟨8, 1, false⟩ = false ∧
+    valid ⟨0, 4, false⟩ = false ∧ valid ⟨0, 1, true⟩ = false := by
+  decide
+#print axioms checked_holder_links
+
 /-- A static method whose only instruction is the object opcode `opcode` over `type`. -/
 private def objectSite (opcode : Nat) (type : TypeExpr) : RawMethod :=
   { token := 0, owner := "", hasThis := false, explicitThis := false, callingConvention := 0,
@@ -715,13 +758,13 @@ private def objectMethod : Method :=
   { code := [.nop], environment := withRaw, locals := [], localKinds := [],
     returnsValue := false }
 
-/-- `cpobj`, `ldobj`, `stobj` and `initobj` would move or clear a span field owner's
-    references as bytes, so object admission refuses them for `Holder` and keeps them for
-    `Raw`; `sizeof` reads no bytes and stays admitted for both. -/
+/-- A holder supports a typed load and a size query. Clearing or copying the reference bytes
+    with object instructions is refused. -/
 theorem holder_object_operands :
     let admitted := fun opcode type =>
       decide (ObjectOperandsValid (objectSite opcode type) [true] objectMethod)
-    [0x70, 0x71, 0x81, 0xfe15].all (fun opcode => !admitted opcode holderType) &&
+    [0x70, 0x81, 0xfe15].all (fun opcode => !admitted opcode holderType) &&
+      admitted 0x71 holderType &&
       [0x70, 0x71, 0x81, 0xfe15, 0xfe1c].all (fun opcode => admitted opcode rawType) &&
       admitted 0xfe1c holderType := by
   decide +kernel

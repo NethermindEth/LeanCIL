@@ -151,7 +151,7 @@ theorem step_callee {body : CIL.Method} {op : CIL.Instruction} {pc : Nat} {args 
     (enters : action.callee = some callee) :
     op.readsLink = true ∧ callee ∈ body.calleesAt pc := by
   unfold step observedCall referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructObject at h
+    constructAggregate constructHolder constructObject at h
   replace h := observer_ok h
   dsimp only at h
   split at h
@@ -209,7 +209,7 @@ theorem step_next_target {body : CIL.Method} {op : CIL.Instruction} {pc : Nat} {
       first | assumption | (intro reads; cases reads)) :
     (op.continues = true ∧ target = pc + 1) ∨ target ∈ op.targets := by
   unfold step observedCall referenceCompareCall referenceSubtractCall newobjStep
-    constructAggregate constructObject at h
+    constructAggregate constructHolder constructObject at h
   replace h := observer_ok h
   dsimp only at h
   split at h

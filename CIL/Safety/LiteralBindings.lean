@@ -115,6 +115,7 @@ theorem StepEffect.literals {body : CIL.Method} {site : Nat} {operation : CIL.In
   | localHome allocated stored =>
     exact (storeLocal_literals stored).trans
       (allocateHome_setup _ _ _ _ _ .word32 allocated).literals
+  | holderHome allocated => exact (allocateHome_setup _ _ _ _ _ .byte allocated).literals
   | resume => rfl
   | collection _ => rfl
   | collectionAllocation effect _ => exact effect.literals

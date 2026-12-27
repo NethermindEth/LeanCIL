@@ -543,6 +543,13 @@ internal static class MetadataValidation
         RuntimeModels.ValidateTypeIdentity(type, module, architecture);
     }
 
+    /// <summary>A single span field moves as a checked view alongside the ordinary bytes.</summary>
+    internal static void Movable(TypeReference type, ModuleDefinition module, string architecture)
+    {
+        if (IsAggregate(type, module) && AggregateLayout(type, module, architecture).Spans.Count > 1)
+            ByValue(type, module, architecture);
+    }
+
     /// <summary>Refuses a struct holding span fields where it would be copied as a value.</summary>
     internal static void ByValue(TypeReference type, ModuleDefinition module, string architecture)
     {
@@ -776,7 +783,7 @@ internal static class MetadataValidation
                     throw new InvalidDataException("Unsupported generic `ref readonly` return: " + method.FullName);
                 var returnType = MethodReturns.Runtime(method.ReturnType);
                 Type(returnType, module, returns: true, architecture: profile.Architecture, strings: true);
-                ByValue(returnType, module, profile.Architecture);
+                Movable(returnType, module, profile.Architecture);
             }, named: true);
             foreach (ParameterDefinition parameter in method.Parameters)
                 Check(method, null, () =>
@@ -796,7 +803,8 @@ internal static class MetadataValidation
                     if (imports?.ValidateLocal(local.VariableType, profile) == true)
                         ImportedLocal(local, copiedLocals ??= CopiedLocals(method));
                     else Type(local.VariableType, module, architecture: profile.Architecture, strings: true);
-                    if (HoldsSpans(local.VariableType, module, profile.Architecture))
+                    if (IsAggregate(local.VariableType, module) &&
+                        AggregateLayout(local.VariableType, module, profile.Architecture).Spans.Count > 1)
                         AddressedLocal(local, copiedLocals ??= CopiedLocals(method));
                 }, named: true);
             // A bound construction and a folded throw both leave the constructor unvisited.

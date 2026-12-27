@@ -121,6 +121,9 @@ def checkedValue (m : Memory) : Value → ExecutionResult Value
   | .bufferSpan view => do
     let _ ← checkedAt view.reference 0 (view.validate m)
     return .bufferSpan view
+  | .holder bytes view => do
+    let _ ← checkedAt view.reference 0 (view.validate m)
+    return .holder bytes view
   | .span r length => do
     let _ ← formValue m r
     return .span r length
@@ -146,6 +149,7 @@ def spanView (frame : Frame) (memory : Memory) : Value → ExecutionResult Value
   | .reference reference => pure (.reference reference)
   | .span reference length => pure (.span reference length)
   | .bufferSpan view => pure (.bufferSpan view)
+  | .holder bytes view => pure (.holder bytes view)
   | .array view => pure (.array view)
   | .readOnlyReference reference => pure (.readOnlyReference reference)
   | .methodPointer pointer => pure (.methodPointer pointer)
@@ -677,6 +681,26 @@ def constructAggregate (callee argc : Nat) (size : Fin (2^64)) (frame : Frame)
     return .construct callee (.reference (.address temporary) :: arguments)
       (stack.drop argc) frame temporary (.aggregate size) memory
 
+/-- A holder temporary belongs to the caller. Reserve the field before zeroing the home so
+    the constructor can store only a view that outlives it. -/
+def constructHolder (callee argc : Nat) (size : Fin (2^64)) (field : SpanField) (frame : Frame)
+    (stack : List Value) (m : Memory) : ExecutionResult FrameAction := do
+  if size.val < field.offset + spanFieldSize || stack.length < argc then .error .invalidState
+  else
+    let arguments ← (stack.take argc).reverse.mapM (callArgument frame m)
+    let (temporary, memory) ←
+      allocateHome m frame.activation size 1 [(field.offset, spanFieldSize)]
+    let frame := { frame with owned := temporary.allocation :: frame.owned }
+    return .construct callee (.reference (.address temporary) :: arguments)
+      (stack.drop argc) frame temporary (.structWithSpans size [field])
+      (initStructHome memory temporary size [field] true)
+
+/-- The temporary read after a constructor returns uses the same slot as an ordinary local. -/
+def constructorSlot (kind : LocalKind) (home : Reference) : LocalSlot :=
+  match kind with
+  | .structWithSpans size fields => .structWithSpans size fields home
+  | _ => .bytes kind home
+
 /-- `newobj` of a class: a fresh zeroed instance of `type` with `size` bytes of fields, each
     struct-typed one in `fields` given its own zeroed allocation, passed to `constructor` as its
     receiver ahead of the `argc` arguments on the stack, and left on the caller's stack for when
@@ -699,6 +723,7 @@ def newobjStep (link : Option CIL.Link) (method : CIL.Extraction.MethodRef)
   let owner := method.owner
   match link with
   | some (.aggregate callee size) => constructAggregate callee argc size frame stack m
+  | some (.holder callee size field) => constructHolder callee argc size field frame stack m
   | some (.object constructor bases size fields) =>
     constructObject constructor argc ⟨owner, bases⟩ size fields frame stack m
   | none => modelStep (CIL.Extraction.runtimeModel body.environment .newobj method) body pc
@@ -1221,7 +1246,7 @@ def runFaulting (lookup : Nat → Option CIL.Method) :
       | .ok (memory, result) =>
         if !result.isEmpty then
           .error ⟨⟨method, pc, .invalidState⟩, memory, leaveFrame frame memory, none⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨⟨method, pc, fault⟩, memory, leaveFrame frame memory, none⟩
           runFaulting lookup fuel method (pc + 1) args frame (value :: rest) memory
     | .ok (.returned result memory) =>
@@ -1353,7 +1378,7 @@ theorem runWith_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
           fun fault => ⟨method, pc, fault⟩
         let (memory, result) ← runWith lookup fuel callee 0 arguments childFrame [] memory
         if !result.isEmpty then .error ⟨method, pc, .invalidState⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨method, pc, fault⟩
           runWith lookup fuel method (pc + 1) args frame (value :: rest) memory
       | .returned result memory =>
@@ -1419,7 +1444,8 @@ theorem runWith_succ (lookup : Nat → Option CIL.Method) (fuel method pc : Nat)
               | ok result =>
                 obtain ⟨returned, values⟩ := result
                 dsimp only
-                cases values.isEmpty <;> cases loadLocal returned (.bytes kind temporary) <;> rfl
+                cases values.isEmpty <;>
+                  cases loadLocal returned (constructorSlot kind temporary) <;> rfl
         | returned result updated =>
           dsimp only [Except.mapError, Bind.bind, Except.bind]
           cases result.mapM (checkedValue (leaveFrame frame updated)) <;> rfl
@@ -1460,7 +1486,7 @@ theorem run_succ (program : CIL.Program) (fuel method pc : Nat) (args : List Val
           fun fault => ⟨method, pc, fault⟩
         let (memory, result) ← run program fuel callee 0 arguments childFrame [] memory
         if !result.isEmpty then .error ⟨method, pc, .invalidState⟩ else
-          let value ← (loadLocal memory (.bytes kind temporary)).mapError
+          let value ← (loadLocal memory (constructorSlot kind temporary)).mapError
             fun fault => ⟨method, pc, fault⟩
           run program fuel method (pc + 1) args frame (value :: rest) memory
       | .returned result memory =>
