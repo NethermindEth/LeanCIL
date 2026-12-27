@@ -638,14 +638,26 @@ partial class Program
             : RunBatch(new BatchManifest(1, gates.ProofRoot, [.. requests.Skip(start).Take(end - start)]),
                 gates.OutputRoot, options, [.. statements.Skip(start).Take(end - start)]);
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
+        // A compared variant also depends on production when the selection omits production itself.
+        var invalidClaims = new Dictionary<GateRow, string>();
+        foreach (var (row, index) in requestIndex)
+        {
+            if (options.CheckOnly || row.Variant != "production" || Verified(index.Proof) is not { } proved)
+                continue;
+            if (GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output))
+                is not { } problem) continue;
+            invalidClaims.Add(row, problem);
+            File.Delete(Path.Combine(row.Output, "verified.json"));
+        }
         (GateStatement?, string?) Statement(GateRow row)
         {
-            if (options.CheckOnly || row.Variant == "production" || !requestIndex.TryGetValue(row, out var index))
-                return (null, null);
+            if (options.CheckOnly || !requestIndex.TryGetValue(row, out var index)) return (null, null);
+            if (row.Variant == "production") return (null, invalidClaims.GetValueOrDefault(row));
             var own = Verified(row.Expect == "rejected" ? index.Refutation : index.Proof);
             if (row.Statement == "independent")
                 return (new("independent", null, own is null ? null : StatementOf(own)), null);
             var origin = production[(row.Gate, row.Profile)];
+            if (invalidClaims.TryGetValue(origin, out var problem)) return (null, problem);
             var verified = requestIndex.TryGetValue(origin, out var at);
             return CompareStatement(row.Expect == "rejected", own?.theorem ?? row.Theorem,
                 $"Production {origin.Name}", origin.Stage ?? (verified ? run.Results[at.Proof].stage : "build"),
@@ -665,7 +677,8 @@ partial class Program
         foreach (var (row, result) in selected.Zip(results).Where(pair => pair.Second.stage == StatementIdentityStage))
         {
             // A certifying variant whose statement differs from production's keeps no certificate.
-            if (row.Expect == "verified") File.Delete(Path.Combine(row.Output, "verified.json"));
+            if (row.Expect == "verified" && row.Variant != "production")
+                File.Delete(Path.Combine(row.Output, "verified.json"));
             if (options.Json) continue;
             Console.WriteLine($"FAIL {row.Name} (stage: {StatementIdentityStage})");
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
@@ -1277,8 +1290,6 @@ partial class Program
         var expected = originReport?.statementIdentity;
         var identity = report.statementIdentity;
         const string requirement = "an expected rejection needs the refuted theorem to state";
-        const string predicates = "MethodContract.Holds, OutcomeContract.Holds, OutcomeContract.HoldsCLR " +
-            "or OutcomeContract.HoldsAtEntryCLR";
         var reason = originReport is null
             ? $"""{origin} did not verify (stage: {originStage}), so the statement of {theorem
                 } has nothing to match."""
@@ -1286,7 +1297,7 @@ partial class Program
             ? $"""{origin} has no statement to compare: {expected?.termError ?? "none reported"}"""
             : refutes && !StatesContract(expected.term.Value)
             ? $"""{origin} does not state a contract's Holds, so {theorem} has no refutation to state: {
-                requirement} {predicates}"""
+                requirement} {ContractPredicateNames}"""
             : identity?.matches is null ? $"""{theorem} was not compared with the statement of {origin}."""
             : identity.matches == true ? null
             : refutes && report.refutation is null
@@ -1302,6 +1313,52 @@ partial class Program
             : $"""{reason}{'\n'}  {origin}: {originText ?? "unavailable"}{'\n'}  {label}: {shown}""";
         return (new(status, originText, shown), error);
     }
+
+    static JsonElement ReadIdentity(string output)
+    {
+        using var identity = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "identity.json")));
+        return identity.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Why `theorem`, production's verified theorem, is not a gate's claim about its method, or null when it is.
+    /// </summary>
+    /// <param name="theorem">The theorem's name, for the message.</param>
+    /// <param name="claim">The audited contract claim in the theorem's statement, if any.</param>
+    /// <param name="identity">The manifest of the extraction the theorem verified against.</param>
+    /// <remarks>
+    /// The statement must be a library contract's <c>Holds</c> of the extraction's program at the index of its entry
+    /// method, the method the gate names. Otherwise a theorem that verifies, such as a helper lemma or a contract of
+    /// a callee, would pass the gate while saying nothing about that method.
+    /// </remarks>
+    internal static string? GateClaimProblem(string theorem, AuditClaim? claim, JsonElement identity)
+    {
+        var entry = identity.GetProperty("entry").GetString();
+        var methods = identity.GetProperty("methods");
+        var subject = $"a gate's theorem states the Holds of a contract ({ContractPredicateNames}) of {
+            ExtractedProgram} at the index of {entry}";
+        if (claim is null) return $"{theorem} does not state a contract's Holds; {subject}.";
+        // Only an extraction with imports generates `Extracted.ImportsHold`; any other premise of that name is the
+        // proof author's own and may be unsatisfiable.
+        if (claim.usesImports is not { } usesImports)
+            return $"{theorem}'s audit did not report whether it holds under an import premise.";
+        if (usesImports && (!identity.TryGetProperty("imports", out var imports) ||
+            imports.GetArrayLength() == 0))
+            return $"{theorem} requires an import premise but the extraction has no imports.";
+        if (claim.program != ExtractedProgram)
+            return $"{theorem} states {claim.contract} of {
+                claim.program ?? "a program that is not a constant"}; {subject}.";
+        if (claim.method is not { } index || index < 0 || index >= methods.GetArrayLength())
+            return $"{theorem} states {claim.contract} of method {
+                claim.method?.ToString() ?? "that is not a numeral"}, which names none of the extraction's {
+                methods.GetArrayLength()} methods; {subject}.";
+        var signature = methods[index].GetProperty("signature").GetString();
+        return index == 0 && signature == entry ? null
+            : $"{theorem} states {claim.contract} of method {index}, {signature}; {subject}.";
+    }
+
+    const string ContractPredicateNames = "MethodContract.Holds, OutcomeContract.Holds, " +
+        "OutcomeContract.HoldsCLR or OutcomeContract.HoldsAtEntryCLR";
 
     /// <summary>
     /// The library contract predicates, by declaring module and name, that a `rejected` variant refutes.
