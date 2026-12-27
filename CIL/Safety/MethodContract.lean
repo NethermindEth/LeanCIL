@@ -12,6 +12,7 @@ import CIL.Safety.ExecutionInvariants
 import CIL.Safety.FrameInvariants
 import CIL.Safety.FrameStaticWorld
 import CIL.Safety.WeakestPrecondition
+import CIL.Safety.RunCut
 import CIL.Safety.UnknownHomes
 import CIL.TermAccess
 
@@ -7592,7 +7593,13 @@ def cilNameCall (before : Array FVarId) (called output call : Name) : TacticM Bo
   return found
 
 open Lean Elab Tactic in
-/-- Cache a continuation and adapt an existing WP proof once, retaining contextual elaboration. -/
+/-- Beta-reduces the head of the main goal, as an applied invariant leaves it. -/
+elab "cil_head_beta" : tactic => do (← getMainGoal).headBetaType
+
+open Lean Elab Tactic in
+/-- Cache a continuation and adapt an existing WP proof once, retaining contextual elaboration.
+    A `RunCut` continuation is applied at its program counter and leaves its invariant, through
+    `RunCut.wp` on the `WP` goal a walk steps and `RunCut.apply` on an existential one. -/
 def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `tactic) :=
   withMainContext do
   let saved ← saveState
@@ -7604,6 +7611,10 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
     let proof ← instantiateMVars proof
     if proof.hasMVar then throwError "The continuation requires its reached goal"
     let direct ← Term.exprToSyntax proof
+    if (← Meta.whnfUntil (← Meta.inferType proof) ``RunCut).isSome then
+      return (direct, ← `(tactic| (first
+        | (refine CIL.Safety.RunCut.wp $direct _ _ ?_; cil_head_beta)
+        | (refine CIL.Safety.RunCut.apply $direct _ _ ?_; cil_head_beta))))
     let suffix ← if (← Meta.whnfUntil (← Meta.inferType proof) ``WP).isSome then
       let adapted ← Term.withoutErrToSorry <| Term.withSynthesize <|
         Term.elabTerm (← `(term| CIL.Safety.WP.adequate.mp $direct)) none
@@ -7614,7 +7625,9 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
     -- Contextual terms still receive each reached goal as their expected type.
     saved.restore
     pure (continuation, ← `(tactic| first
-      | exact $continuation | exact CIL.Safety.WP.adequate.mp $continuation))
+      | exact $continuation | exact CIL.Safety.WP.adequate.mp $continuation
+      | (refine CIL.Safety.RunCut.wp $continuation _ _ ?_; cil_head_beta)
+      | (refine CIL.Safety.RunCut.apply $continuation _ _ ?_; cil_head_beta)))
 
 open Lean Elab Tactic Meta in
 /-- Build an informative error message when `cil_contract_steps ... with` finishes without
@@ -9253,6 +9266,15 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
     if let some nextGoal := nextGoal? then
       updatedGoals := updatedGoals.push nextGoal
   setGoals updatedGoals.toList
+
+open Lean Elab Tactic in
+/-- Prove caller confinement from the stores, writes and calls of a contract walk. -/
+elab "cil_confined" : tactic => focus do
+  let saved ← saveState
+  exposeWalkTailNames 0 none none
+  unless (← getGoals).isEmpty do
+    saved.restore
+    throwError "cil_confined: the context does not confine the changes to the footprint"
 
 open Lean Elab Tactic Meta in
 private def unfoldInvokeContractsIfNeeded : TacticM Unit := withMainContext do
