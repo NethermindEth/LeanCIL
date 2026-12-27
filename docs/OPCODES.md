@@ -111,7 +111,7 @@ external enum dependencies are not supported.
 | `call` | Partial | Acyclic calls to supported static methods, reference-free struct instance methods (including direct constructor calls) or instance methods and constructors of admitted classes, which run the named body on an object-reference `this` ([class instances](SOUNDNESS-RUNTIME.md#class-instances)), in the same assembly or a pinned `--reference` assembly ([CLI](CLI.md#extract-from-referenced-assemblies)), concrete generic-method specializations, or exact runtime/intrinsic signatures in the allowlist, including integer BinaryPrimitives byte-span transfers and no-read span/array accessors. Closed generic declaring types are admitted for static calls, including nested owners; validated closed sequential structs also admit direct instance methods and constructors, and closed generic classes admit non-virtual instance methods on an object-reference `this` ([closed generic class receivers](SOUNDNESS-RUNTIME.md#closed-generic-class-receivers)). No arbitrary external calls, instance methods of classes that are not admitted or virtual dispatch through `call`. |
 | `newobj` | Partial | Same-assembly constructors of validated reference-free structs: zero-initialize caller-owned storage, invoke the constructor with managed-reference `this`, then return a checked value snapshot. An unlinked `newobj` runs the exact external constructor model and pushes its result. This covers `Span<T>` and `ReadOnlySpan<T>` constructors over checked existing storage for supported integer, enum, aggregate and integer-vector elements, from a single reference, `(void*, int)`, an array, or `(array, start, length)`, the item-wise constructor of a [value tuple](SOUNDNESS-RUNTIME.md#value-tuples) pair or triple of one integer type, and System.Runtime's `new string(char, int)`, which throws for a negative count, returns `string.Empty` for zero and otherwise allocates a [created string](SOUNDNESS-RUNTIME.md#created-strings). Also constructors of admitted non-abstract classes, which allocate a fresh [class instance](SOUNDNESS-RUNTIME.md#class-instances), and a zeroed allocation for each of its struct-typed fields, charged to any explicit `Memory.heapBudget` (`allocationFailure` when short) and push it once the constructor returns; the constructor's `System.Object::.ctor()` call runs a runtime model that only consumes its receiver. `new List<T>()` and `new List<T>(int)` over an integer, Boolean or Char `T` run their [list models](SOUNDNESS-RUNTIME.md#lists). Unsupported generic constructors, constructors of generic classes and cyclic dependencies are rejected. |
 | `ldtoken` | Partial | A type token pushes its scoped runtime handle in a decided closed type test. A static data field token supplies the field address for `RuntimeHelpers.CreateSpan<T>` (see below). Other tokens are rejected. |
-| `throw` | Partial | A [folded throw](#throws) raises a located `.thrown raised` fault for the checked exception type. Arguments may be literal strings or null. Two argument exception constructors also permit a parameter name loaded with `ldarg`. `ArgumentException(string)` also accepts a direct default interpolation. A protected throw needs a live object and cannot use this fold. An operand-free `throw` reads the top object reference. Null raises `.nullReference`. A live supported exception raises its runtime type. A [bound CoreLib constructor](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) runs its body and `throw` raises the object it builds. |
+| `throw` | Partial | A [folded throw](#throws) raises a located `.thrown raised` fault for the checked exception type. Arguments may be literal strings or null. Two argument exception constructors also permit a parameter name loaded with `ldarg`. `ArgumentException(string)` also accepts a direct default interpolation. A protected throw needs a live object and cannot use this fold. An operand-free `throw` reads the top object reference. Null raises `.nullReference`. A live supported exception raises its runtime type. A live instance of a declared subclass of `System.Exception` raises `.thrownClass` with its exact class. A [bound CoreLib constructor](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns) runs its body and `throw` raises the object it builds. |
 | `constrained.`, `callvirt` | Partial | An adjacent prefix and `callvirt` (instance slot) or `call` (static interface slot) resolve to a concrete struct implementation or the most specific static interface body in the extracted and pinned assemblies. See [constrained struct calls](#constrained-struct-calls). Unprefixed `callvirt` checks the receiver for null. A non-virtual method of an admitted class or of a closed generic class runs its named body. A virtual method of an admitted class dispatches through a [checked table](SOUNDNESS-EXECUTION.md#virtual-dispatch). External `ArrayPool<T>.Rent` and `Return` select their exact [shared-pool models](ARRAYPOOL.md). `List<T>.Count`, `Add`, the indexer and `Clear` over an integer, Boolean or Char `T` select their [list models](SOUNDNESS-RUNTIME.md#lists). |
 | `castclass`, `isinst` | Partial | Test an object reference, or an opaque reference a field typed `object` or as a generic class instance held, against an admitted class other than `System.Object`: null passes, and an instance whose lineage lacks the class gives null (`isinst`) or throws `System.InvalidCastException` (`castclass`); see [class instances](SOUNDNESS-RUNTIME.md#class-instances). Interfaces, `System.Object`, value types and classes that are not admitted are rejected by name. |
 | `ldftn` | Partial | Exact static same-assembly managed method addresses, retaining scoped identity and closed signature. Callable values have no numeric address representation. See typed indirect dispatch below. |
@@ -317,12 +317,20 @@ The fault identifies the exception type and throw site. The message text is unav
 An operand-free `throw` reads the object reference on top of the evaluation stack. Null raises
 `.nullReference` at the throw's original position, including when a branch carries the reference
 to the throw. For a live exception object, the model checks the runtime class and its assembly
-scope. An unknown class produces an unsupported outcome. An empty stack, a scalar operand or an
-interior object address produces an invalid-state fault.
+scope. A class outside `ExceptionType` whose lineage includes `System.Exception` raises
+`.thrownClass identity`, where `identity` names its exact runtime class. A typed catch tests
+the object against its class and bases. Other classes produce an unsupported outcome. An empty
+stack, a scalar operand or an interior object address produces an invalid-state fault.
+
+An equality on the result of `CIL.Safety.invoke` can specify a `.thrownClass` fault.
+`OutcomeContract.raises`, `Raises` and the embedding lemmas for throws currently cover only
+exceptions named by `ExceptionType` ([#890](https://github.com/NethermindEth/LeanCIL/issues/890)).
 
 A fault inside a protected range runs the enclosing clauses innermost first. A typed catch takes
 a thrown object whose class or a base in its lineage is the catch class, and its handler starts
-with that object on the stack; a finally handler starts with an empty stack and raises the
+with that object on the stack. A catch of `System.Exception` accepts either the System.Runtime
+reference or the CoreLib definition of that base. A matching name in another assembly alone
+leaves the outcome inconclusive. A finally handler starts with an empty stack and raises the
 fault again at its `endfinally`. A fault without an object, such as an arithmetic fault, passes
 through finally handlers, and reaching a typed catch makes the outcome unsupported. Clauses must
 be disjoint or nested with the inner clause listed first. Control enters a protected range only
@@ -330,8 +338,8 @@ at its first instruction with an empty stack, leaves a region only by `leave`, a
 out of a protected range or handler.
 
 In hand-written Lean, `.throw` reads the stack. The constructor fold emits
-`.throw (some raised)` for its checked exception type. Contracts express either raised outcome
-as `.thrown raised`.
+`.throw (some raised)` for its checked exception type. Both forms produce `.thrown raised`
+for a type named by `ExceptionType`.
 
 In addition to the admitted string constructors, `Exception`, `InvalidOperationException`,
 `ArgumentException` and `ArgumentOutOfRangeException` admit a message with a null inner exception.

@@ -23,6 +23,7 @@ namespace CIL.Safety
   | .invalidState => true
   | .unsupported .. => false
   | .thrown _ => true
+  | .thrownClass _ => true
   | .fuelExhausted => false
   | .stackAllocationFailure .. => true
   | .allocationFailure .. => true
