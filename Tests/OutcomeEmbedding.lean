@@ -289,7 +289,8 @@ theorem reader_holds : readerContract.Holds [throwReader] 0 := by
 
 /-- The protected throw enters a one-instruction finally handler. -/
 private def readerFinally (handler : Instruction) : Method :=
-  { throwReader with code := throwReader.code ++ [handler],
+  { throwReader with
+    code := throwReader.code ++ [handler]
     handlers := [⟨0, 3, 3, 4, .finally⟩] }
 
 /-- A completed finally preserves both the declared class and the original throw site. -/
