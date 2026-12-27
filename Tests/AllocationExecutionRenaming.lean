@@ -203,7 +203,7 @@ theorem transferred_return : ∃ final,
 
 /-- The checked public exception transfer covers a throw after nested and dynamic allocation. -/
 theorem transferred_exception :
-    Raises (targetProgram throwingCode) 0 [] initial .invalidOperation :=
+    Raises (targetProgram throwingCode) 0 [] initial (.runtime .invalidOperation) :=
   (programs_related throwingCode).raises initial_formed
     (by intro binding member; cases member) (by intro binding member; cases member)
     (by intro value member; cases member)

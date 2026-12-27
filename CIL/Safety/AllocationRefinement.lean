@@ -45,8 +45,7 @@ theorem ProgramRenaming.invoke_confined
   exact ⟨targetFinal, finished, agree.confined bytes formed (Nat.le_refl _) preserved⟩
 #print axioms ProgramRenaming.invoke_confined
 
-/-- Named exceptions survive actual paired execution, including nested calls and later allocation.
-    -/
+/-- Runtime exceptions survive paired execution, including nested calls and later allocation. -/
 theorem ProgramRenaming.raises
     {sourceProgram targetProgram : CIL.Program}
     (programs : ProgramRenaming sourceProgram targetProgram)
@@ -54,8 +53,8 @@ theorem ProgramRenaming.raises
     (literals : initial.LiteralsBounded) {method : Nat} {arguments : List Value}
     (argumentValues : ValuesValid initial arguments)
     {exception : ExceptionType}
-    (raised : Raises sourceProgram method arguments initial exception) :
-    Raises targetProgram method arguments initial exception :=
+    (raised : Raises sourceProgram method arguments initial (.runtime exception)) :
+    Raises targetProgram method arguments initial (.runtime exception) :=
   raised.rename StepRenaming.stepTransport programs formed statics literals argumentValues
 #print axioms ProgramRenaming.raises
 

@@ -402,12 +402,12 @@ var otherException = UntilVariant("CountUntilOtherException", (module, helper) =
 if (!Outcome(otherException, "CountUntil", 5, 2).Equals("argument"))
     throw new InvalidOperationException("The other-exception fixture did not change the thrown type");
 var helperContract = untilProof[contractStart..bumpStart];
-if (helperContract.Split("some .invalidOperation").Length != 2)
+if (helperContract.Split("some (.runtime .invalidOperation)").Length != 2)
     throw new InvalidDataException("Ambiguous helper contract mutation");
 Directory.CreateDirectory(Path.Combine(root, "CountUntilOtherException"));
 var otherProof = Path.Combine(root, "CountUntilOtherException", "CountUntil.lean");
 File.WriteAllText(otherProof, untilProof[..contractStart] +
-    helperContract.Replace("some .invalidOperation", "some .argument") + untilProof[bumpStart..]);
+    helperContract.Replace("some (.runtime .invalidOperation)", "some (.runtime .argument)") + untilProof[bumpStart..]);
 var otherLines = RejectedLines(otherException, otherProof, "CountUntilOtherException", existingArtifacts: true, CountUntil);
 if (otherLines.Length == 0 || otherLines.Any(line => line != exceptionalExit))
     throw new InvalidOperationException($"CountUntilOtherException was not rejected at line {exceptionalExit}: lines {string.Join(", ", otherLines)}");
@@ -422,8 +422,8 @@ foreach (var (name, original, mutated, obligation) in new[]
     ("CountUntilLimitInvariant", "state.values.2.toNat ≤ limit.toNat\n",
         "state.values.2.toNat ≤ limit.toNat - state.values.1.toNat\n",
         "show (count + 1).toNat ≤ limit.toNat"),
-    ("CountUntilWrongException", "then some .invalidOperation else none\n\nbind_entry entry",
-        "then some .argument else none\n\nbind_entry entry",
+    ("CountUntilWrongException", "then some (.runtime .invalidOperation) else none\n\nbind_entry entry",
+        "then some (.runtime .argument) else none\n\nbind_entry entry",
         "case raises => simp only [bumpContract, ite_true]")
 })
 {

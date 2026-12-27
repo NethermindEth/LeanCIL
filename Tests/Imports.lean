@@ -233,11 +233,11 @@ def percentContract : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post v _ _ out := out = v
-  raises v _ := if v ≤ 100 then none else some .argumentOutOfRange
+  raises v _ := if v ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
-def strictRaises (v : CIL.W64) : Option CIL.ExceptionType :=
-  if v ≤ 100 then if v = 0 then some .argument else none
-  else some .argumentOutOfRange
+def strictRaises (v : CIL.W64) : Option ExceptionIdentity :=
+  if v ≤ 100 then if v = 0 then some (.runtime .argument) else none
+  else some (.runtime .argumentOutOfRange)
 
 def strictContract : OutcomeContract CIL.W64 CIL.W64 where
   args v := [.scalar (.i64 v)]
@@ -337,7 +337,8 @@ theorem root_linked : rootContract.Holds linkedProgram root :=
   root_given.discharge ⟨[percentBody], rfl⟩ percent_linked
 
 /-- The imported exception reaches `Root` in the linked program. -/
-example (m : Memory) : Raises linkedProgram root [.scalar (.i64 101)] m .argumentOutOfRange :=
+example (m : Memory) : Raises linkedProgram root [.scalar (.i64 101)] m
+    (.runtime .argumentOutOfRange) :=
   root_linked.raising (input := 101) trivial (by simp only [rootContract, strictRaises]; decide)
 
 /-- Linking further keeps both outcomes. -/

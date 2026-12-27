@@ -58,18 +58,18 @@ theorem stuck_not_settled :
 #print axioms stuck_not_settled
 
 /-- A pc past the body is invalid state. -/
-example : ¬ LoopOutcome [stuck] 0 [] post (some .invalidOperation) ⟨1, frame, [], m⟩ :=
+example : ¬ LoopOutcome [stuck] 0 [] post (some (.runtime .invalidOperation)) ⟨1, frame, [], m⟩ :=
   loop_outcome_some_refuted (fuel := 1) (outcome := .error ⟨0, 1, .invalidState⟩) rfl (by simp [Settled]) (by rintro _ ⟨⟩; simp)
 
 /-- A method index outside the program is invalid state. -/
-example : ¬ LoopOutcome [] 0 [] post (some .invalidOperation) ⟨0, frame, [], m⟩ :=
+example : ¬ LoopOutcome [] 0 [] post (some (.runtime .invalidOperation)) ⟨0, frame, [], m⟩ :=
   loop_outcome_some_refuted (fuel := 1) (outcome := .error ⟨0, 0, .invalidState⟩) rfl (by simp [Settled]) (by rintro _ ⟨⟩; simp)
 
-example : ¬ LoopOutcome [other] 0 [] post (some .invalidOperation) ⟨0, frame, [], m⟩ :=
+example : ¬ LoopOutcome [other] 0 [] post (some (.runtime .invalidOperation)) ⟨0, frame, [], m⟩ :=
   loop_outcome_some_refuted (fuel := 1) (outcome := .error ⟨0, 0, .thrown .argument⟩) rfl
     (by simp [Settled]) (by rintro _ ⟨⟩; simp)
 
-example : ¬ LoopOutcome [done] 0 [] post (some .invalidOperation) ⟨0, frame, [], m⟩ :=
+example : ¬ LoopOutcome [done] 0 [] post (some (.runtime .invalidOperation)) ⟨0, frame, [], m⟩ :=
   loop_outcome_some_refuted (fuel := 1) (outcome := .ok (leaveFrame frame m, [])) rfl trivial (by rintro _ ⟨⟩)
 
 theorem spin_exhausts (fuel : Nat) :
@@ -78,7 +78,8 @@ theorem spin_exhausts (fuel : Nat) :
   | zero => rfl
   | succ fuel ih => exact (show run [spin] (fuel + 1) 0 0 [] frame [] m = run [spin] fuel 0 0 [] frame [] m from rfl).trans ih
 
-example : ¬ LoopOutcome [spin] 0 [] post (some .invalidOperation) ⟨0, frame, [], m⟩ := by
+example : ¬ LoopOutcome [spin] 0 [] post (some (.runtime .invalidOperation))
+    ⟨0, frame, [], m⟩ := by
   rintro ⟨fuel, fault, ran, thrown⟩
   change run [spin] fuel 0 0 [] frame [] m = _ at ran
   rw [spin_exhausts] at ran
@@ -87,7 +88,7 @@ example : ¬ LoopOutcome [spin] 0 [] post (some .invalidOperation) ⟨0, frame, 
 
 /-- The method-level outcome inherits the same exactness. -/
 example : ¬ EnsuresOutcome [spin] 0 (fun args initial => args = [] ∧ initial = m) (fun _ _ _ _ => True)
-    (fun _ _ => some .invalidOperation) := by
+    (fun _ _ => some (.runtime .invalidOperation)) := by
   intro holds
   obtain ⟨fuel, fault, ran, thrown⟩ := holds [] m ⟨rfl, rfl⟩
   change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran

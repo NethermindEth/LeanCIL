@@ -76,6 +76,31 @@ inductive ExecutionFault where
   | allocationFailure (requested available : Nat)
   deriving DecidableEq, Repr
 
+/-- The exact exception named by an outcome contract, either a known runtime exception or
+    the scoped runtime class of a user-defined exception. -/
+inductive ExceptionIdentity where
+  | runtime (exception : ExceptionType)
+  | declared (identity : CIL.Extraction.TypeExpr)
+  deriving DecidableEq, Repr
+
+/-- The fault that witnesses an explicit throw of a contract's exception. -/
+@[simp] def ExceptionIdentity.fault : ExceptionIdentity → ExecutionFault
+  | .runtime exception => .thrown exception
+  | .declared identity => .thrownClass identity
+
+/-- An invalid state never witnesses a raise, even when the caller chose the exception. -/
+@[simp] theorem ExecutionFault.invalidState_ne_raise (exception : ExceptionIdentity) :
+    ExecutionFault.invalidState ≠ exception.fault := by
+  cases exception <;> simp
+#print axioms ExecutionFault.invalidState_ne_raise
+
+/-- An operation outside the model never witnesses a raise. -/
+@[simp] theorem ExecutionFault.unsupported_ne_raise (description : String)
+    (exception : ExceptionIdentity) :
+    ExecutionFault.unsupported description ≠ exception.fault := by
+  cases exception <;> simp
+#print axioms ExecutionFault.unsupported_ne_raise
+
 /-- A checked result: a value, or the fault that stopped execution. -/
 abbrev ExecutionResult := Except ExecutionFault
 

@@ -56,7 +56,7 @@ def contract (which : Case) (exception : CIL.ExceptionType) : OutcomeContract Un
   pre _ _ := True
   footprint _ := []
   post _ _ _ _ := False
-  raises _ _ := some exception
+  raises _ _ := some (.runtime exception)
 
 def empty : Memory := {
   allocations := fun _ => none, cells := fun _ _ => ⟨0, false⟩, views := [], nextIdentity := 0 }
@@ -103,7 +103,7 @@ theorem refuted_wrong (which : Case) :
     (contract which (wrongName which)).RefutedCLR [method which] 0 := by
   apply OutcomeContract.RefutedCLR.of_fault (input := ()) trivial (by simp) (invoked which empty)
   change Not ((ExecutionFault.arithmetic (arithmeticFault which)).clrException =
-    some (wrongName which))
+    some (.runtime (wrongName which)))
   cases which <;> decide
 
 #print axioms refuted_wrong
@@ -117,13 +117,13 @@ def zeroDivisorContract : OutcomeContract CIL.W32 where
   pre _ _ := True
   footprint _ := []
   post _ _ _ _ := False
-  raises _ _ := some .divideByZero
+  raises _ _ := some (.runtime .divideByZero)
 
 theorem divide_and_mod_zero (remainder : Bool) : zeroDivisorContract.HoldsCLR [zeroDivisorMethod remainder] 0 := by
   intro value memory _
   cases remainder <;> exact ⟨4, ⟨0, 2, .arithmetic .divideByZero⟩, rfl, rfl⟩
 
-theorem unnamed_faults (exception : CIL.ExceptionType) :
+theorem unnamed_faults (exception : ExceptionIdentity) :
     ExecutionFault.clrException (.arithmetic .invalidOperands) ≠ some exception ∧
     ExecutionFault.clrException (.arithmetic .invalidBounds) ≠ some exception ∧
     ExecutionFault.clrException .invalidState ≠ some exception ∧
@@ -132,7 +132,7 @@ theorem unnamed_faults (exception : CIL.ExceptionType) :
   simp [ExecutionFault.clrException]
 
 theorem memory_faults_never_named (rule : Fault) (reference : ManagedReference) (width : Nat)
-    (exception : CIL.ExceptionType) :
+    (exception : ExceptionIdentity) :
     ExecutionFault.clrException (.memory rule reference width) ≠ some exception := by
   simp [ExecutionFault.clrException]
 
@@ -146,7 +146,7 @@ theorem unsupported_not_settled :
         Except LocatedFault (Memory × List Value)) :=
   ⟨rfl, rfl, by decide⟩
 
-theorem invalid_state_never_named (exception : CIL.ExceptionType) :
+theorem invalid_state_never_named (exception : ExceptionIdentity) :
     ¬ RaisesCLR [] 0 [] empty exception := by
   apply RaisesCLR.not_of_invoke (fuel := 1) (fault := ⟨0, 0, .invalidState⟩)
   · simp [Settled]
@@ -154,7 +154,8 @@ theorem invalid_state_never_named (exception : CIL.ExceptionType) :
   · simp [ExecutionFault.clrException]
 
 theorem thrown_still_named (exception : CIL.ExceptionType) :
-    RaisesCLR [{ code := [.throw exception], locals := [], returnsValue := false }] 0 [] empty exception :=
+    RaisesCLR [{ code := [.throw exception], locals := [], returnsValue := false }] 0 [] empty
+      (.runtime exception) :=
   RaisesCLR.of_raises ⟨1, ⟨0, 0, .thrown exception⟩, rfl, rfl⟩
 
 #print axioms named_outcomes
@@ -165,10 +166,10 @@ theorem thrown_still_named (exception : CIL.ExceptionType) :
 
 -- A throw raises its member, and a checked overflow surfaces as the overflow member.
 example : Raises [{ code := [.throw (some .overflow)], locals := [], returnsValue := false }] 0 []
-    empty .overflow :=
+    empty (.runtime .overflow) :=
   ⟨1, ⟨0, 0, .thrown .overflow⟩, rfl, rfl⟩
 
-example : (ExecutionFault.arithmetic .overflow).clrException = some .overflow := rfl
+example : (ExecutionFault.arithmetic .overflow).clrException = some (.runtime .overflow) := rfl
 
 -- Goals show the fault with its member by name.
 /--

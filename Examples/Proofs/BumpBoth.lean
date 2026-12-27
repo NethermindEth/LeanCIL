@@ -120,7 +120,7 @@ def bumpOutcome : OutcomeContract (ManagedReference × W64) where
     | .address account =>
       Account.Balance.Holds final account (Account.Balance.of initial account + amount)
   raises := fun (account, _) _ => match account with
-    | .null => some .nullReference
+    | .null => some (.runtime .nullReference)
     | .address _ => none
 
 /-- `Bump` meets its outcome contract: the runtime exception for null, the update otherwise. -/
