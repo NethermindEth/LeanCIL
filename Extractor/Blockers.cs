@@ -76,7 +76,6 @@ internal static partial class Blockers
         int? ReachableMethods, List<Finding> Findings)
     {
         internal string[] TypeArguments { get; init; } = [];
-        // Names, not definitions: a definition holds its extraction's whole module alive across every later entry.
         /// <summary>The full names of the extracted methods, each defined from its decoder.</summary>
         internal string[] DecodedMethods { get; init; } = [];
     }
@@ -116,6 +115,7 @@ internal static partial class Blockers
             }
         }
         if (assemblyPath is null || manifestPath is null) throw new ArgumentException(Usage);
+        assemblyPath = Path.GetFullPath(assemblyPath);
         manifestPath = Path.GetFullPath(manifestPath);
         var manifestDirectory = Path.GetDirectoryName(manifestPath)!;
         outputPath = Path.GetFullPath(outputPath ?? Path.Combine(manifestDirectory, "blockers.json"));
@@ -141,20 +141,12 @@ internal static partial class Blockers
         var initializedTypes = root.TryGetProperty("initializedTypes", out var types)
             ? new SortedSet<string>(types.Deserialize<string[]>() ?? [], StringComparer.Ordinal) : new SortedSet<string>(StringComparer.Ordinal);
 
-        // Each admitted entry is extracted again; the batch reads and hashes the image, PDB and extractor once.
+        // The batch reads and hashes the image, PDB and extractor once.
         var batch = new Program.ExtractionBatch();
         var image = batch.ReadAssembly(assemblyPath);
         image.ValidateSignatures();
-        var assembly = image.Bytes;
-        string identity, symbols;
-        Guid mvid;
-        using (var probe = ModuleDefinition.ReadModule(new MemoryStream(assembly)))
-        {
-            identity = probe.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
-            mvid = probe.Mvid;
-            symbols = Symbols.Read(probe, assemblyPath, out _, batch.ReadPdb) is { } origin
-                ? origin == "embedded" ? "embedded portable PDB" : "portable PDB " + origin : "none";
-        }
+        using (var probe = ModuleDefinition.ReadModule(new MemoryStream(image.Bytes)))
+            if (probe.Assembly is null) throw new InvalidDataException("Input must contain assembly metadata.");
 
         var findings = new Dictionary<string, Finding>(StringComparer.Ordinal);
         var outcomes = new List<Outcome>();
@@ -168,7 +160,15 @@ internal static partial class Blockers
         using var pinned = new PinnedAssemblies(image,
             references.Select(path => new PinnedAssemblies.Source(path)), batch);
         var module = pinned.Selected;
-        Symbols.Read(module, assemblyPath, out _, batch.ReadPdb);
+        var identity = pinned.SelectedPin.Identity;
+        var mvid = module.Mvid;
+        var origin = Symbols.Read(module, assemblyPath, out _, batch.ReadPdb);
+        var symbols = origin switch
+        {
+            null => "none",
+            "embedded" => "embedded portable PDB",
+            _ => "portable PDB " + origin
+        };
         foreach (var entry in entries.EnumerateArray())
         {
             var signature = entry.ValueKind == JsonValueKind.Object ? Text(entry, "signature") : null;
@@ -211,7 +211,7 @@ internal static partial class Blockers
             }
 
             var blocked = new List<MetadataValidation.Blocked>();
-            var rewrites = new List<(Mono.Cecil.Cil.Instruction Instruction, object Operand)>();
+            var admission = new EntryExtraction(pinned, assemblyPath, origin);
             MethodDefinition[] methods;
             try
             {
@@ -221,7 +221,7 @@ internal static partial class Blockers
                 using var enumMetadata = EnumTypes.BeginScope();
                 methods = MetadataValidation.Validate(module, expectedAssembly ?? identity, signature, profile,
                     initializedTypes, blocked, resolution, typeArguments,
-                    type => resolution.ValidateByref(type, profile), rewrites);
+                    type => resolution.ValidateByref(type, profile), admission.Rewrites);
             }
             catch (Exception error)
             {
@@ -229,20 +229,14 @@ internal static partial class Blockers
                 outcomes.Add(NotChecked(error.Message));
                 continue;
             }
-            finally
-            {
-                for (var index = rewrites.Count - 1; index >= 0; index--)
-                    rewrites[index].Instruction.Operand = rewrites[index].Operand;
-            }
+            finally { admission.RestoreOperands(); }
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
-            Program.MethodDefinitions? definitions = null;
             if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, manifestDirectory,
-                    expectedAssembly, typeArguments, initializedTypes, references, imports,
-                    extracted => definitions = extracted) is { } rejected)
+                    expectedAssembly, typeArguments, initializedTypes, references, imports, admission) is { } rejected)
                 blocked.Add(Rejection(methods[0], rejected));
             if (blocked.Count == 0)
             {
-                string[] decoded = [.. definitions!.Methods.Select(method => method.FullName)];
+                var decoded = admission.DecodedMethods ?? throw new InvalidDataException("Missing extraction result");
                 outcomes.Add(new(signature, profileName, "admitted", methods[0].FullName, null, methods.Length, [])
                     { TypeArguments = typeArguments, DecodedMethods = decoded });
                 continue;
@@ -280,7 +274,7 @@ internal static partial class Blockers
         {
             schema = 2,
             note = Disclaimer,
-            assemblyPath = Path.GetFullPath(assemblyPath),
+            assemblyPath,
             assemblyIdentity = identity,
             mvid,
             assemblySha256 = image.Hash,
@@ -353,47 +347,79 @@ internal static partial class Blockers
     [GeneratedRegex(@"\bIL_([0-9a-f]{4,})\b")]
     private static partial Regex OffsetLabel { get; }
 
-    // Runs `extract` with the entry's settings into a scratch directory; returns its failure, if any, and passes
-    // the extracted methods to `definitions`.
+    /// <summary>One manifest entry borrows the report's pinned modules until its operands are restored.</summary>
+    internal sealed class EntryExtraction(PinnedAssemblies pins, string assemblyPath, string? symbols)
+    {
+        internal string? Symbols => symbols;
+        internal string[]? DecodedMethods { get; set; }
+        internal List<(Mono.Cecil.Cil.Instruction Instruction, object Operand)> Rewrites { get; } = [];
+
+        internal PinnedAssemblies RequirePins(string command, string path, string hash,
+            IReadOnlyList<PinnedAssemblies.Source> references)
+        {
+            var sameReferences = references.Select(source => source.Path)
+                .SequenceEqual(pins.References.Select(reference => reference.Path));
+            if (command != "extract" || pins != PinnedAssemblies.Active || path != assemblyPath ||
+                pins.SelectedPin.Sha256 != hash || !sameReferences)
+                throw new InvalidDataException("Blocker extraction does not match the manifest's pinned assemblies.");
+            return pins;
+        }
+
+        internal void RestoreOperands()
+        {
+            for (var index = Rewrites.Count - 1; index >= 0; index--)
+                Rewrites[index].Instruction.Operand = Rewrites[index].Operand;
+            Rewrites.Clear();
+        }
+    }
+
+    // Run the ordinary extraction even if validation found no blockers.
     static Exception? Extract(Program.ExtractionBatch batch, string assemblyPath, string signature, string profileName,
         string manifestDirectory, string? expectedAssembly, string[] typeArguments,
         IEnumerable<string> initializedTypes, IEnumerable<string> references, ImportOptions imports,
-        Action<Program.MethodDefinitions> definitions)
+        EntryExtraction admission)
     {
         var output = Path.Combine(Path.GetTempPath(), "leancil-blockers-" + Guid.NewGuid().ToString("N"));
         string profile = profileName.StartsWith('@') ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) :
             profileName;
         try
         {
-            Program.RunQuietly(["extract", Path.GetFullPath(assemblyPath), signature, output, profile,
+            Program.RunQuietly(["extract", assemblyPath, signature, output, profile,
                 .. expectedAssembly is null ? Array.Empty<string>() : ["--assembly", expectedAssembly],
                 .. typeArguments.SelectMany(argument => new[] { "--type-argument", argument }),
                 .. initializedTypes.SelectMany(type => new[] { "--assume-initialized", type }),
                 .. references.SelectMany(path => new[] { "--reference", path }), .. imports.Arguments()], batch,
-                definitions);
+                admission);
             return null;
         }
         catch (Exception error) { return error; }
         finally
         {
+            admission.RestoreOperands();
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
         }
     }
 
     static string Summary(string identity, List<Outcome> outcomes, Finding[] findings, string outputPath)
     {
+        const int examples = 3;
         static string Line(string text) => text.Split('\n')[0];
         static string Profile(string? profile) => profile is null ? "no profile" : profile.StartsWith('@') ? "@" + Path.GetFileName(profile[1..]) : profile;
         static string Count(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+        // Many call chains traverse the same methods. Strip namespaces once per distinct signature.
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        string Display(string signature) =>
+            names.TryGetValue(signature, out var name) ? name : names[signature] = Short(signature);
+
         var text = new StringBuilder();
         text.AppendLine($"Admission of {Count(outcomes.Count, "entry", "entries")} in {identity}: " +
             $"{outcomes.Count(o => o.Status == "admitted")} admitted, {outcomes.Count(o => o.Status == "blocked")} blocked, " +
             $"{outcomes.Count(o => o.Status == "notChecked")} not checked");
         foreach (var outcome in outcomes)
             text.AppendLine($"  {outcome.Status switch { "admitted" => "admitted   ", "blocked" => "blocked    ", _ => "not checked" }} " +
-                $"{(outcome.Method is { } method ? Short(method) : outcome.Signature ?? "(no signature)")}" +
+                $"{(outcome.Method is { } method ? Display(method) : outcome.Signature ?? "(no signature)")}" +
                 (outcome.Method is not null || outcome.TypeArguments.Length == 0 ? "" :
-                    $"<{string.Join(", ", outcome.TypeArguments.Select(Short))}>") +
+                    $"<{string.Join(", ", outcome.TypeArguments.Select(Display))}>") +
                 $" [{Profile(outcome.Profile)}]" +
                 (outcome.Status == "admitted" ? $" ({Count(outcome.ReachableMethods!.Value, "reachable method", "reachable methods")})" :
                  outcome.Status == "blocked" ? ": " + string.Join(", ", outcome.Findings.Select(f => f.Id)) :
@@ -404,13 +430,19 @@ internal static partial class Blockers
             text.AppendLine($"  {finding.Id} {finding.Construct}");
             text.AppendLine($"     {Count(finding.Entries.Count, "entry", "entries")}, {Count(finding.Sites.Count, "site", "sites")}; profiles: " +
                 string.Join(", ", finding.Entries.Select(r => Profile(r.Profile)).Distinct()));
-            foreach (var site in finding.Sites.Take(3))
-                text.AppendLine($"     at {Short(site.Method)}" + (site.IlOffset is int offset ? $" IL_{offset:x4}" : "") +
+            foreach (var site in finding.Sites.Take(examples))
+                text.AppendLine($"     at {Display(site.Method)}" +
+                    (site.IlOffset is int offset ? $" IL_{offset:x4}" : "") +
                     (site.Source is null ? "" : $" ({site.Source})"));
-            if (finding.Sites.Count > 3) text.AppendLine($"     and {Count(finding.Sites.Count - 3, "more site", "more sites")}");
-            var chains = finding.Entries.SelectMany(r => r.Chains).Select(c => string.Join(" -> ", c.Select(Short))).Distinct().ToArray();
-            foreach (var chain in chains.Take(3)) text.AppendLine("     via " + chain);
-            if (chains.Length > 3) text.AppendLine($"     and {Count(chains.Length - 3, "more call chain", "more call chains")}");
+            if (finding.Sites.Count > examples)
+                text.AppendLine($"     and {Count(finding.Sites.Count - examples, "more site", "more sites")}");
+            var chains = finding.Entries.SelectMany(entry => entry.Chains)
+                .Select(chain => string.Join(" -> ", chain.Select(Display))).Distinct(StringComparer.Ordinal);
+            var count = 0;
+            foreach (var chain in chains)
+                if (++count <= examples) text.AppendLine("     via " + chain);
+            if (count > examples)
+                text.AppendLine($"     and {Count(count - examples, "more call chain", "more call chains")}");
         }
         text.AppendLine("Report: " + CliPaths.Display(outputPath));
         text.AppendLine(Disclaimer);

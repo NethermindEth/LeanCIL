@@ -78,6 +78,7 @@ theorem writeSnapshot_preserves_wellFormed (m result : Memory) (r : Reference)
       views := preserved.views
       slots := preserved.slots
       pools := preserved.pools
+      collections := preserved.collections
       frameLabels := preserved.frameLabels }
 
 theorem writeSnapshot_extends_allocations (m result : Memory) (r : Reference)
@@ -103,7 +104,8 @@ theorem writeSnapshot_preserves_memory_below (m result : Memory) (r : Reference)
   · cases h
   · cases h
     have preserved := write_preserves_memory_below _ _ _ _ _ _ fresh hw
-    refine ⟨preserved.allocations, ?_, preserved.permissions, preserved.slots⟩
+    refine ⟨preserved.allocations, ?_, preserved.permissions, preserved.slots,
+      preserved.collections⟩
     intro id old offset
     have different : id ≠ r.allocation := by omega
     simp [different]
@@ -123,6 +125,6 @@ theorem Memory.Equivalent.writeSnapshot {m n : Memory} (same : m.Equivalent n)
   apply ResultEquivalent.ok
   exact ⟨related.allocations, by simp only [same.cells], related.permissions,
     related.nextIdentity, related.staticBindings, related.stackLimit, related.heapBudget,
-    related.slots, related.literals, related.pools⟩
+    related.slots, related.literals, related.pools, related.collections⟩
 
 end CIL.Safety

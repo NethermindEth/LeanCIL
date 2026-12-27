@@ -45,6 +45,7 @@ theorem formed_of_view {views : List View} (inside : views = [⟨0, 0, size, tru
     views := fun view member => ?_
     slots := fun _ _ _ held => nomatch held
     pools := fun _ member => False.elim (List.not_mem_nil member)
+    collections := fun _ _ held => nomatch held
     frameLabels := .of_unlabeled fun _ _ found _ kind => by
       simp only [sample] at found
       split at found
@@ -136,7 +137,8 @@ theorem valid_after_confined {result : Memory}
 
 /-- Revoking read authority over the whole allocation is confined to it. -/
 theorem revoke_confined : Confined [(source.reference, size)] sample revoked := by
-  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, ?_, ?_, fun _ _ _ _ => rfl⟩
+  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, ?_, ?_, fun _ _ _ _ => rfl,
+    fun _ _ _ => rfl⟩
   · intro id _ offset
     simp [permitted, viewContains, revoked, sample]
   · intro id old offset outside

@@ -4385,9 +4385,12 @@ private abbrev k44Owned (h : Fin 26 → Reference) : List Nat :=
    (h 20).allocation, (h 21).allocation, (h 22).allocation, (h 23).allocation,
    (h 24).allocation, (h 25).allocation]
 
+/-- The entry index has the same transparency as a `bind_method` definition. -/
+@[cil_code] private def k44WalkIndex : Nat := 0
+
 set_option maxHeartbeats 200000 in
-/-- A 26-local `k44`-shaped snapshot walk with 12 `ref`-local helper calls and a terminal caller
-    output call completes well within default 200,000 heartbeats with O(N) context size. -/
+/-- A 26-local walk at a named index with 12 `ref`-local helper calls and a final caller output
+    call completes within the default heartbeat limit with linear context size. -/
 theorem k44_shaped_26_local_multiply_walk_within_default_heartbeats
     (caller entered : Memory) (outRef : Reference) (h : Fin 26 → Reference) (x : CIL.W64)
     (valid : ValidCall caller [] [wideView outRef])
@@ -4397,14 +4400,14 @@ theorem k44_shaped_26_local_multiply_walk_within_default_heartbeats
       (List.replicate 26 .word64) (k44Slots h))
     (hAddCarry : addCarryContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 1)
     (hStore : storeProductContract.Holds [k44ShapedMethod, stubCallee, stubCallee] 2) :
-    WP (Execution (fun fuel => invoke [k44ShapedMethod, stubCallee, stubCallee] fuel 0
+    WP (Execution (fun fuel => invoke [k44ShapedMethod, stubCallee, stubCallee] fuel k44WalkIndex
       [.reference (.address outRef), .scalar (.i64 x)] caller))
       (fun result =>
         Confined [(outRef, 32)] caller result.1 ∧
         result.2 = [] ∧
         read result.1 outRef 8 1 = .ok (numberBytes (x + 0#64).toNat 8)) := by
   have _ := valid
-  have found : ([k44ShapedMethod, stubCallee, stubCallee] : CIL.Program)[0]? =
+  have found : ([k44ShapedMethod, stubCallee, stubCallee] : CIL.Program)[k44WalkIndex]? =
       some k44ShapedMethod := rfl
   cil_contract_steps (snapshots := LocalSnapshots.empty _ _)
     [found, enter.setup, hAddCarry, hStore]
@@ -4861,6 +4864,57 @@ theorem cil_contract_returns_using_lane_hints
   cil_contract_returns using [lane256_0, lane256_3]
 
 #print axioms cil_contract_returns_using_lane_hints
+
+/-- Five independent stores, as in a helper returning a sum and four carry masks. -/
+@[cil_code] private def fiveOutputStores : CIL.Method := {
+  code := [.ldarg 0, .ldarg 5, .stind .i8, .ldarg 1, .ldarg 6, .stind .i8,
+    .ldarg 2, .ldarg 7, .stind .i8, .ldarg 3, .ldarg 8, .stind .i8,
+    .ldarg 4, .ldarg 9, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+open CIL.Vector in
+/-- Five lane readbacks and a unit return, as in a vector helper with only output arguments. -/
+private def fiveLaneOutputs (a b c d e : Reference) (x y z w : CIL.W64) :
+    MethodContract Unit Unit where
+  args _ :=
+    [.reference (.address a), .reference (.address b), .reference (.address c),
+     .reference (.address d), .reference (.address e),
+     .scalar (.i64 (lane64 (pack256 x y z w) 0)), .scalar (.i64 (lane64 (pack256 x y z w) 1)),
+     .scalar (.i64 (lane64 (pack256 x y z w) 2)), .scalar (.i64 (lane64 (pack256 x y z w) 3)),
+     .scalar (.i64 (lane64 (pack256 z w x y) 0))]
+  results _ := []
+  pre _ caller :=
+    ValidCall caller [] [wordView a, wordView b, wordView c, wordView d, wordView e] ∧
+    List.Pairwise (· ≠ ·) [a.allocation, b.allocation, c.allocation, d.allocation, e.allocation]
+  footprint _ := [(a, 8), (b, 8), (c, 8), (d, 8), (e, 8)]
+  post _ _ final _ :=
+    read final a 8 1 = .ok (numberBytes x.toNat 8) ∧
+    read final b 8 1 = .ok (numberBytes y.toNat 8) ∧
+    read final c 8 1 = .ok (numberBytes z.toNat 8) ∧
+    read final d 8 1 = .ok (numberBytes w.toNat 8) ∧
+    read final e 8 1 = .ok (numberBytes z.toNat 8)
+
+open CIL.Vector in
+/-- A hand-written ending for comparison in the proof cost report. -/
+theorem five_lane_outputs_manual (a b c d e : Reference) (x y z w : CIL.W64) :
+    (fiveLaneOutputs a b c d e x y z w).Holds [fiveOutputStores] 0 := by
+  intro _ caller ⟨valid, apart⟩
+  have found : ([fiveOutputStores] : CIL.Program)[0]? = some fiveOutputStores := rfl
+  cil_contract_steps [found]
+  refine ⟨frameConfined, (), rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [frameReadback, frameReadback_1, frameReadback_2, frameReadback_3,
+      frameReadback_4, lane256_0, lane256_1, lane256_2, lane256_3]
+#print axioms five_lane_outputs_manual
+
+open CIL.Vector in
+/-- The same contract closes with lane hints and no explicit output witness. -/
+theorem five_lane_outputs_hinted (a b c d e : Reference) (x y z w : CIL.W64) :
+    (fiveLaneOutputs a b c d e x y z w).Holds [fiveOutputStores] 0 := by
+  intro _ caller ⟨valid, apart⟩
+  have found : ([fiveOutputStores] : CIL.Program)[0]? = some fiveOutputStores := rfl
+  cil_contract_steps [found]
+  cil_contract_returns using [lane256_0, lane256_1, lane256_2, lane256_3]
+#print axioms five_lane_outputs_hinted
 
 private def fourWordWriteRightContract :
     MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
@@ -5446,5 +5500,77 @@ error: cil_contract_rfl: contract postcondition mismatch
 #guard_msgs in
 example (a : CIL.W64) : a <<< 3 = a >>> 3 := by
   cil_contract_rfl
+
+/-! ## Forwarding an expensive borrow flag (#970) -/
+
+/-- The consumer reads a little-endian integer one byte at a time. -/
+private def byteSum (bytes : Nat → BitVec 8) (offset : Nat) : Nat → Nat
+  | 0 => 0
+  | count + 1 => (bytes offset).toNat + 256 * byteSum bytes (offset + 1) count
+
+/-- A 256-bit operand whose comparison would expand both recursive byte sums. -/
+private def inputValue (memory : Memory) (reference : Reference) : BitVec 256 :=
+  BitVec.ofNat 256 (byteSum (fun index => (memory.cells reference.allocation index).bits)
+    reference.offset (wideView reference).width)
+
+/-- Entering a new frame preserves every byte of a caller operand. -/
+@[cil_input_below]
+private theorem inputValue_below {watermark : Nat} {before after : Memory}
+    (below : MemoryBelow watermark before after) {reference : Reference}
+    (old : reference.allocation < watermark) :
+    inputValue after reference = inputValue before reference := by
+  unfold inputValue
+  simp only [below.cells _ old]
+#print axioms inputValue_below
+
+/-- The helper compares two caller-owned operands. -/
+private def borrowRef : CIL.Extraction.MethodRef := {
+  compareFlagRef with parameters := [.byref vector256UInt64, .byref vector256UInt64] }
+
+/-- The helper returns the exact unsigned borrow bit. -/
+private def borrowContract : MethodContract (Reference × Reference) CIL.W32 where
+  args pair := [.reference (.address pair.1), .reference (.address pair.2)]
+  results value := [.scalar (.i32 value)]
+  pre pair memory := ValidCall memory [wideView pair.1, wideView pair.2] []
+  footprint _ := []
+  post pair memory _ value :=
+    value = if decide (inputValue memory pair.1 < inputValue memory pair.2) then 1 else 0
+
+/-- The void caller retains the helper's input requirements and empty footprint. -/
+private def discardBorrowContract : MethodContract (Reference × Reference) Unit where
+  args pair := [.reference (.address pair.1), .reference (.address pair.2)]
+  results _ := []
+  pre pair memory := ValidCall memory [wideView pair.1, wideView pair.2] []
+  footprint _ := []
+  post _ _ _ _ := True
+
+/-- The void forwarder drops the comparison before returning. -/
+@[cil_code] private def discardBorrow : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call borrowRef {}, .pop, .ret]
+  locals := [], returnsValue := false, links := [(2, .direct 1)] }
+
+/-- The reporting forwarder passes the comparison through Boolean return storage. -/
+@[cil_code] private def reportBorrow : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .call borrowRef {}, .ret]
+  locals := [], returnsValue := true, links := [(2, .direct 1)]
+  declared := { returnType := .primitive .boolean } }
+
+/-- Discarding the returned flag fits the default heartbeat limit. -/
+theorem discard_borrow_holds (program : CIL.Program) (found : program[0]? = some discardBorrow)
+    (callee : borrowContract.Holds program 1) :
+    discardBorrowContract.Holds program 0 := by
+  intro ⟨left, right⟩ memory valid
+  cil_contract_steps [found, callee]
+  cil_contract_returns
+#print axioms discard_borrow_holds
+
+/-- Returning the exact flag at caller memory fits the default heartbeat limit. -/
+theorem report_borrow_holds (program : CIL.Program) (found : program[0]? = some reportBorrow)
+    (callee : borrowContract.Holds program 1) :
+    borrowContract.Holds program 0 := by
+  intro ⟨left, right⟩ memory valid
+  cil_contract_steps [found, callee]
+  cil_contract_returns
+#print axioms report_borrow_holds
 
 end Tests.ContractDischarge

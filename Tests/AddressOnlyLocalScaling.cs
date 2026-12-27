@@ -30,7 +30,7 @@ File.WriteAllText(Path.Combine(source, "Locals.csproj"), """
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>
 <Optimize>true</Optimize></PropertyGroup></Project>
 """);
-// Each holder is built in place, so its home is only ever addressed.
+// Two span fields require address-only use. Each timed holder is built in place.
 static string Sum(int count)
 {
     var body = new StringBuilder($"public static int Sum{count}(byte[] digits) {{ ");
@@ -43,8 +43,13 @@ File.WriteAllText(Path.Combine(source, "Locals.cs"), $$"""
 public readonly ref struct Holder
 {
     public readonly System.ReadOnlySpan<byte> Digits;
+    public readonly System.ReadOnlySpan<byte> Other;
 
-    public Holder(System.ReadOnlySpan<byte> digits) => Digits = digits;
+    public Holder(System.ReadOnlySpan<byte> digits)
+    {
+        Digits = digits;
+        Other = digits;
+    }
 
     public byte First() => Digits[0];
 }
@@ -93,7 +98,7 @@ using var pinned = new PinnedMetadata(extractor, assembly);
 var copied = Validate("Locals::Copy(System.Byte[])").Blocked;
 if (!copied.Contains("Structs with span fields are admitted only by address: Holder"))
     throw new InvalidOperationException("A copied span holder local was admitted:\n" + string.Join('\n', copied));
-Console.WriteLine("PASS a span holder local copied by value is refused");
+Console.WriteLine("PASS a holder with two span fields cannot be copied by value");
 
 // Every local of the timed methods is admitted, so no rejection path is timed.
 TimeSpan Admit(int count)

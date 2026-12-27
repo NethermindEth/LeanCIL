@@ -111,7 +111,7 @@ theorem Value.Valid.below {memory : Memory} (formed : memory.WellFormed)
     {value : Value} (valid : value.Valid memory) : value.Below memory.nextIdentity := by
   cases value with
   | typeHandle _ | runtimeType _ | scalar value | methodPointer _ | methodTable _ | spanHome _ => trivial
-  | bufferSpan view => exact formed.span_below view valid
+  | bufferSpan view | holder _ view => exact formed.span_below view valid
   | array view => exact formed.span_below view.storage valid
   | reference reference | readOnlyReference reference | span reference length =>
     cases reference with

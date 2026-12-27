@@ -62,9 +62,9 @@ instances it admitted over the fixed primitive domain. A generic method can cont
 closed instances. See `artifacts/RuntimeModelInventory/inventory.json` for the current totals,
 the list of definitions, and counts by API owner.
 Additions and removals fail with a diff; after reviewing the model and its assumptions, update the catalog with `--update`.
-The catalog includes the virtual `ArrayPool<T>.Rent` and `Return` models alongside ordinary calls.
+The catalog includes the virtual `ArrayPool<T>.Rent` and `Return` models and the `List<T>` models alongside ordinary calls.
 
-The probe covers public methods in System.Runtime, System.Memory and System.Runtime.Intrinsics,
+The probe covers public methods in System.Runtime, System.Memory, System.Runtime.Intrinsics and System.Collections,
 up to one owner type parameter and two method type parameters, instantiated over the fixed
 primitive domain in the script. It checks scalar, x64-v4 and arm64-advsimd profiles, and x64-v4 and
 arm64-advsimd with their AES capability declared, since no built-in enables AES. It does

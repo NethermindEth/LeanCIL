@@ -60,7 +60,13 @@ namespace CIL.Vector
 @[simp] theorem intrinsic_reinterpret256 (a : V256) :
     evalIntrinsic (.vector (.reinterpret 256)) [.v256 a] = some (.v256 a) := rfl
 @[simp] theorem intrinsic_zero256 :
-    evalIntrinsic (.vector (.zero 256)) [] = some (.v256 0) := rfl
+    evalIntrinsic (.vector (.zero 256)) [] = some (.v256 0#256) := rfl
+
+/-- Vector512.Zero exposes the same literal as a normalized branch condition. -/
+@[simp] theorem intrinsic_zero512 :
+    evalIntrinsic (.vector (.zero 512)) [] = some (.v512 0#512) := rfl
+#print axioms intrinsic_zero512
+
 @[simp] theorem intrinsic_ones256 :
     evalIntrinsic (.vector (.ones 256)) [] = some (.v256 (~~~0)) := rfl
 @[simp] theorem intrinsic_permute256 (a : V256) (n : Nat) (hn : n < 256) :
@@ -100,7 +106,7 @@ namespace CIL.Vector
     evalIntrinsic (.avx .moveMask32) [.v256 a] = some (.i32 (moveMask32 a)) := rfl
 @[simp] theorem intrinsic_testz256 (a b : V256) :
     evalIntrinsic (.avx .testZ64) [.v256 a, .v256 b] =
-      some (.i32 (if (a &&& b) == 0 then 1 else 0)) := rfl
+      some (.i32 (if (a &&& b) == 0#256 then 1 else 0)) := rfl
 @[simp] theorem intrinsic_avx2_band256 (a b : V256) :
     evalIntrinsic (.avx2 .band) [.v256 a, .v256 b] = some (.v256 (a &&& b)) := rfl
 @[simp] theorem intrinsic_avx2_bor256 (a b : V256) :

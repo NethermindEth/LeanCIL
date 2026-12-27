@@ -95,7 +95,7 @@ theorem spanStorage_ne_field (type : TypeExpr) (width : Nat) (field : FieldType)
   unfold spanStorage
   split
   · simp [Option.bind_eq_bind, Option.bind_eq_some_iff]
-  · simp
+  · simp [Option.map_eq_some_iff]
 
 #print axioms spanStorage_ne_field
 
@@ -663,6 +663,8 @@ inductive ClassSlot where
   | reference
   /-- A reference to an array of the value type `element`. -/
   | array (element : ArrayElement)
+  /-- A reference to the field's own zeroed allocation of a `size`-byte struct. -/
+  | aggregate (size : Nat)
   deriving DecidableEq, Repr
 
 /-- How `ldfld`, `stfld` and `ldflda` of one field operand reach memory. -/
@@ -675,7 +677,8 @@ inductive FieldShape where
   /-- A `Span<T>` or `ReadOnlySpan<T>` field of a byref-like struct at byte `offset`, with
       element width `width`, whose bytes the struct's home reserves. -/
   | span (offset width : Nat) (writable : Bool)
-  /-- A class instance field at model offset `offset`; its address is never formed. -/
+  /-- A class instance field at model offset `offset`; only a struct-typed one has an address,
+      the start of its own allocation. -/
   | classSlot (offset : Nat) (slot : ClassSlot)
   /-- A field outside the checked layouts and class slots; an access faults with `reason`. -/
   | unsupported (reason : String)
@@ -706,8 +709,8 @@ def classSlotOf (type : Extraction.TypeExpr) : Option ClassSlot :=
     if Extraction.referenceFieldType type then some .reference
     else (Extraction.valueArrayFieldElement type).map .array
 
-/-- The slot of a class instance field typed `type`. A struct array element is an admitted
-    struct that is not byref-like, sized by its checked layout. -/
+/-- The slot of a class instance field typed `type`. A struct, held directly or as an array
+    element, is an admitted struct that is not byref-like, sized by its checked layout. -/
 def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extraction.TypeExpr) :
     Option ClassSlot :=
   match type with
@@ -715,6 +718,12 @@ def LayoutEnvironment.classSlot (environment : LayoutEnvironment) (type : Extrac
     let .aggregateArray .. ← Extraction.typeStorage environment.rawLayouts type | none
     let layout ← environment.layouts[index]?
     return .array (.aggregate identity layout.layout.size)
+  | .aggregate identity index => do
+    let metadata ← environment.rawLayouts[index]?
+    if metadata.identity == identity && !metadata.byRefLike then
+      let layout ← environment.layouts[index]?
+      return .aggregate layout.layout.size
+    else none
   | _ => classSlotOf type
 
 /-- The checked layout entry of field `index` of the struct at layout `parent`, with its declared
@@ -753,6 +762,8 @@ inductive ValueShape where
   | primitive (width : Nat) (signed : Bool)
   /-- A struct of `size` bytes. -/
   | aggregate (size : Nat)
+  /-- A struct whose single span field travels separately from the ordinary bytes. -/
+  | holder (size : Nat) (field : SpanField)
   /-- A vector of `width` bytes. -/
   | vector (width : Nat)
   /-- A span. The address a load reads it through is the view an `in` argument passed; a local's
@@ -805,7 +816,9 @@ def valueShapeAt (layouts : Array Extraction.ComputedLayout)
   | some width => .vector width
   | none => match storage type with
     | some (.field (.aggregate index)) => match layoutAt? layouts index with
-      | some layout => .aggregate layout.layout.size
+      | some layout => match layout.spans with
+        | [field] => .holder layout.layout.size field
+        | _ => .aggregate layout.layout.size
       | none => .unsupported "Value type outside the checked layouts"
     | some (.field kind) => match Extraction.primitiveFieldWidth kind with
       | some width => .primitive width (Extraction.signedField kind)
@@ -823,7 +836,7 @@ def LayoutEnvironment.valueShape (environment : LayoutEnvironment)
 /-- The bytes a value of the shape occupies; `none` for a span and an unsupported type. -/
 def ValueShape.size? : ValueShape → Option Nat
   | .primitive width _ | .vector width => some width
-  | .aggregate size => some size
+  | .aggregate size | .holder size _ => some size
   | _ => none
 
 /-- How an access to `field` in `body` reaches memory, from the program-wide layouts. -/
@@ -996,10 +1009,11 @@ theorem LayoutEnvironment.valueShape_aggregate {environment : LayoutEnvironment}
     (notVector : Extraction.integerVectorWidth type = none)
     (storage : Extraction.typeStorage environment.rawLayouts type =
       some (.field (.aggregate index)))
-    (checked : environment.layouts.toList[index]? = some layout) :
+    (checked : environment.layouts.toList[index]? = some layout)
+    (plain : layout.spans = []) :
     environment.valueShape type = .aggregate layout.layout.size := by
   rw [Array.getElem?_toList] at checked
-  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, checked]
+  simp [LayoutEnvironment.valueShape, valueShapeAt, notSpan, notVector, storage, checked, plain]
 
 #print axioms LayoutEnvironment.valueShape_aggregate
 

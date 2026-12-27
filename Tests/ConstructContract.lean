@@ -355,6 +355,7 @@ theorem readOnly_formed : readOnly.WellFormed := by
     views := fun view member => ?_
     slots := fun _ _ _ held => nomatch held
     pools := fun _ member => nomatch member
+    collections := fun _ _ held => nomatch held
     frameLabels := .of_unlabeled fun id _ found _ kind => by
       cases id <;> cases found <;> cases kind }
   · by_cases zero : id = 0
@@ -402,6 +403,7 @@ theorem shared_formed : shared.WellFormed where
   allocations := readOnly_formed.allocations
   slots := readOnly_formed.slots
   pools := readOnly_formed.pools
+  collections := readOnly_formed.collections
   frameLabels := readOnly_formed.frameLabels
   views view member := by
     simp only [shared, List.mem_singleton] at member

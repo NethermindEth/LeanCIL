@@ -60,8 +60,10 @@ and the contract fixes none ([profiles](#carry-a-contract-across-profiles)).
 ### Footprints and confinement
 
 `Confined footprint before after` is the memory guarantee of `Holds`: earlier allocations and write
-authority are unchanged, and bytes and read authority change only inside the footprint (a write
-grants read access to what it wrote).
+authority are unchanged. Bytes, field references and read authority change only inside the
+footprint. A write grants read access to what it wrote. Each list's contents occupy logical
+offset zero of its allocation. To change a caller's list, cover that offset in the footprint.
+This grants no byte access. A list created during the call needs no footprint entry.
 
 | Need | Use |
 | --- | --- |
@@ -70,6 +72,7 @@ grants read access to what it wrote).
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |
+| Replace collection contents at a covered logical location | `Confined.setCollection` |
 | Confine a checked write whose interval is an entry | `Confined.write` |
 | Read back a checked write whose byte length equals a given width | `write_readback_of_len` |
 | Keep write access to memory that existed before the call | `Confined.access_write` |
@@ -157,6 +160,10 @@ remember the argument at that slot.
 
 `snapshots` proves `LocalSnapshots memory frame.locals known` at the goal's current memory. The
 fact list is required; write `[]` when it is empty.
+
+For a concrete byte home at the current memory, the contract walk uses the frame's slot and
+write authority directly when the numeric encoding computes. Opaque slots and supplied store
+steps still use the facts in context. Both paths expose the same store and snapshot names.
 
 | Goal | Tactic | The walk ends |
 | --- | --- | --- |
@@ -294,6 +301,11 @@ that start at the memory the walk entered with, such as `MemoryBelow boundary me
 store, and the `localBelow` and `localAccess` of a store state the step from the memory before it.
 The access a store finds for its own home is read by that store only, and the walk clears it with
 the other facts the store alone uses.
+
+A numeric store drops the private caller chain it has restated at the new memory. Stores
+and calls also discard the private snapshot they replace when no remaining fact needs it.
+Each store's named snapshots and evidence stay available, as do the archived versions of
+user-named `MemoryBelow` facts.
 
 The contract form then prepares its step facts again at `storedLocal`. When a
 `MemoryBelow caller.nextIdentity` chain connects a caller `ValidCall` to `storedLocal`, carried
@@ -573,7 +585,10 @@ trivial tuple projections reduced), and `frameLeaveBelow` on framed goals. When 
 postcondition proves `output = e` (including tuple outputs and behind a `def`), the walk rewrites
 `output` to `e` in the active goal target on both pure (`after = before`) and memory-writing calls while keeping
 `called`, `output`, and `call` in context; when `after = before` also holds, it rewrites `after`
-to `before`. Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
+to `before`. Only equalities of type `Memory` are checked for this substitution. A returned flag
+such as `if decide (left < right) then 1 else 0` stays symbolic during that check, even when
+the comparison reads large operands from memory.
+Walks using `with memory result evidence` leave `memory` and `result` unrewritten in
 the goal target so callers can destructure `evidence.post` directly while still transporting
 `@[cil_input_below]` subterms in the remaining goal target back to caller memory.
 
@@ -599,8 +614,8 @@ Prove a contract with these lemmas:
   fails. This handles closed `bif` conditions and bridges `BitVec.ofNat 64 (byteNumber
   (view.bytes mem))` to `view.word mem 0` via `ArgumentView.ofNat_byteNumber_eq_word`. If the
   postcondition stays open, the original reads remain available for manual rewrites.
-  With nonempty `using [defs]`, the tactic tries the supplied rewrites on each conjunct first
-  and leaves any unproved conjuncts as goals.
+  With nonempty `using [defs]`, the tactic prepares the rewrites once for all outputs.
+  It tries them on each conjunct first and leaves any unproved conjuncts as goals.
 - `cil_contract_rfl` closes a contract postcondition equality (directly, on tiled `numberBytes`
   readbacks, or against a matching `frameReadback*`) using bounded structural comparison with
   reducible unfolding and ground evaluation, failing fast with the first differing `actual` vs
@@ -1331,6 +1346,7 @@ Its error records the location and memory at the failing operation. After unwind
 retains heap and caller storage and expires local allocations of the exited frames. An explicit object
 throw also retains the raised reference. `invokeWithFaultState_location` proves that projecting the error to its
 location recovers `Safety.invoke` for every program and fuel bound.
+`RaisesLeaving` names a CLR exception together with that unwound memory, and `UnwindContract` adds what a raising callee guarantees of it; see [raise through finally handlers](PROOFS-STEPPING.md#raise-through-finally-handlers).
 
 For the compiled `Throws.Percent(uint)`, the default proof selects the .NET 11 Windows x64
 entry from `Extracted.translation_valid`. The public program contains the decoded caller and
@@ -1543,6 +1559,12 @@ through `Extracted.importSignatures` and defines `addTo` as `Extracted.program.l
 an extraction made without `--import` has no slots, so its `Extracted.imports` and
 `Extracted.importSignatures` are empty. The [interface guide](CONTRACT-INTERFACES.md) describes
 extracting against an imported interface.
+
+A `callvirt` of an interface member with an
+[assumed contract](CONTRACT-INTERFACES.md#assumed-interface-contracts) also calls an import slot,
+after checking its receiver for null. Step it with `WP.call` and the slot's contract from
+`Extracted.ImportsHold`, as for a published import; a null receiver needs no contract, since the
+call throws `NullReferenceException` first.
 
 The identity checks that bind a slot to a certified library implementation are not part of this
 rule; the next section describes relocating a library into the slot.
