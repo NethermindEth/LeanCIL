@@ -397,6 +397,10 @@ internal static class MetadataValidation
             if (!byRefLike && aggregate && IsByRefLike(fieldType))
                 throw new InvalidDataException("Byref-like field in a heap-storable struct: " + field.FullName);
             int? vectorWidth = VectorFieldWidth(fieldType);
+            // A byref-like struct may store a span, but never a memory.
+            if (Spans.IsMemory(fieldType))
+                throw new InvalidDataException(
+                    $"Unsupported memory field: {fieldType.FullName} {reference.FullName}::{field.Name}");
             var span = byRefLike && Spans.Is(fieldType)
                 ? SpanField(fieldType, module, architecture, reference, field) : null;
             if (fieldType is TypeSpecification && vectorWidth is null && !aggregate && span is null)
@@ -1088,6 +1092,7 @@ internal static class MetadataValidation
             foreach (var instruction in reachable!)
                 if (!skipped.Contains(instruction))
                     Check(method, instruction, () => admission.Check(instruction), named: true);
+            Check(method, null, () => MemoryFlow.Validate(method), named: true);
         }
         return methods;
     }

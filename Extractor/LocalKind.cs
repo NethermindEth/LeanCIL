@@ -113,6 +113,12 @@ internal abstract record LocalKind
         internal override string ToLean() => $".nativeMethodTable {Signature.Lean}";
     }
 
+    /// <summary>A byte memory or its address in the scalar flow certificate.</summary>
+    internal sealed record ByteMemory(bool Writable, bool ByReference) : LocalKind
+    {
+        internal override string ToLean() => $".byteMemory {LeanText.Bool(Writable)} {LeanText.Bool(ByReference)}";
+    }
+
     /// <summary>A span or span reference over an enumeration element; only the evaluation stack holds one.</summary>
     internal sealed record EnumSpan(Arrays.Element Element, bool Writable, bool ByReference) : LocalKind
     {

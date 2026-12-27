@@ -1483,11 +1483,13 @@ def NamedType.fixedStorage (named : NamedType) : Bool :=
   (named.name.drop longestPrimitiveName).isEmpty && named.scope == runtimeScopeBytes &&
     (named.name == systemStringName || named.name == systemObjectName || valueAtomName named.name)
 
-/-- A runtime span or vector generic head has its own storage model and cannot use a supplied
-    aggregate layout. -/
+/-- A runtime span, memory or vector generic head has its own storage model and cannot use a
+    supplied aggregate layout. -/
 def NamedType.modeledGenericValue (named : NamedType) : Bool :=
   (named.scope == runtimeScopeBytes &&
-    (named.name == bytesOf "System.Span`1" || named.name == bytesOf "System.ReadOnlySpan`1")) ||
+    (named.name == bytesOf "System.Span`1" || named.name == bytesOf "System.ReadOnlySpan`1" ||
+     named.name == bytesOf "System.Memory`1" ||
+     named.name == bytesOf "System.ReadOnlyMemory`1")) ||
   (named.scope == bytesOf intrinsicsScope &&
     (named.name == bytesOf "System.Runtime.Intrinsics.Vector128`1" ||
      named.name == bytesOf "System.Runtime.Intrinsics.Vector256`1" ||
