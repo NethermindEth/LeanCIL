@@ -1154,6 +1154,13 @@ theorem interpolation_roles :
   decide +kernel
 #print axioms interpolation_roles
 
+/-- Reusing a literal can exceed the runtime limit even when both counts are accurate. -/
+theorem interpolation_size_bound :
+    interpolationFits (CIL.Safety.maxStringLength - 32) 1 = true ∧
+    interpolationFits (CIL.Safety.maxStringLength - 31) 1 = false ∧
+    interpolationFits 0 0x7FFFFFFF = false := by decide
+#print axioms interpolation_size_bound
+
 /-- A plain `char` hole keeps the argument load. Other formatting types still need a model. -/
 theorem interpolation_character :
     interpolationFold (interpolated (.integer 2) (.integer 1) (type := .primitive .char)) =

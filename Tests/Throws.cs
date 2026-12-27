@@ -13,6 +13,7 @@
 #:include ../scripts/Checking/BatchVerification.cs
 #:include ExceptionMembers.cs
 #:include ContractVariants.cs
+#:include ../Extractor/InterpolationSize.cs
 
 using System.Reflection;
 using Mono.Cecil;
@@ -35,6 +36,11 @@ CheckInterpolation();
 
 void CheckInterpolation()
 {
+    const int StringLimit = 0x3FFFFFDF;
+    if (!Nethermind.LeanCIL.InterpolationSize.Fits(StringLimit - 32, 1) ||
+        Nethermind.LeanCIL.InterpolationSize.Fits(StringLimit - 31, 1) ||
+        Nethermind.LeanCIL.InterpolationSize.Fits(0, int.MaxValue))
+        throw new InvalidOperationException("An interpolated string crossed the CoreCLR length bound.");
     const string CharacterSelector = "Throws::ThrowCharacter(char)";
     var throwCharacter = runtime.GetMethod("ThrowCharacter")!;
     foreach (var character in new[] { '\0', '\'', 'é', '\uD800', '\uFFFF' })

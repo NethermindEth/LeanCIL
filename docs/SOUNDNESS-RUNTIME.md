@@ -191,10 +191,14 @@ The next handler address load pops the formatted value.
 `ToStringAndClear` emits `newString`, which allocates a `System.String` object with no modelled characters.
 An explicit heap budget stops execution at `newString` because the string's size is unknown.
 The handler uses the literal length and hole count to size its rented buffer.
-The decoder checks both counts against the actual segments to exclude oversized requests.
+The decoder checks both counts against the segments and bounds the sum of the literal lengths
+and 32 UTF-16 code units per hole by CoreCLR's string limit, `0x3FFFFFDF`.
+This also covers the handler's initial estimate of 11 code units per hole.
+The largest unsigned integer takes 20 decimal digits and the largest signed magnitude takes 19.
 Formatting a negative `sbyte`, `short`, `int` or `long` reads `NumberFormatInfo.CurrentInfo`.
 It calls the virtual `CultureInfo.GetFormat` when the current culture is a derived `CultureInfo`.
-The model assumes the current culture runs no user code there. Unsigned integers and characters never read it.
+The model assumes the current culture runs no user code there and its negative sign uses at most
+13 UTF-16 code units. Unsigned integers and characters never read it.
 The [`Char` implementation of `ISpanFormattable.TryFormat`](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Char.cs) copies one UTF-16 code unit, even for an isolated surrogate.
 The model uses only that this output is nonempty. It does not expose the character.
 An immediate `throw new ArgumentException(message)` retains this allocation even though the fault carries only the exception type.

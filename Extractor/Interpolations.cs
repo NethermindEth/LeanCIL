@@ -136,7 +136,7 @@ internal static class Interpolations
         var literalLength = 0L;
         var holes = 0;
         return Segments(code, at + 4, handler, ref literalLength, ref holes) is { } roles && holes > 0 &&
-            literalLength == statedLength && holes == statedHoles
+            literalLength == statedLength && holes == statedHoles && InterpolationSize.Fits(literalLength, holes)
             ? [Role.Handler, Role.Handler, Role.Handler, Role.Handler, .. roles] : null;
     }
 

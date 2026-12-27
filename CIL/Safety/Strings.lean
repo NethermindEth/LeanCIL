@@ -1,5 +1,6 @@
 import CIL.Safety.InstructionMemory
 import CIL.Safety.HeapObjects
+import CIL.StringLimits
 
 /-!
 # Strings a body creates
@@ -25,10 +26,6 @@ def newString (memory : Memory) : ExecutionResult (Reference × Memory) :=
   match memory.heapBudget with
   | some _ => .error (.unsupported "Unmodelled string size under a heap budget")
   | none => allocateObject memory stringType 0
-
-/-- CoreCLR's longest string, `CORINFO_String_MaxLength`.
-    `AllocateString` throws `OutOfMemoryException` for a longer one. -/
-def maxStringLength : Nat := 0x3FFFFFDF
 
 /-- The bytes of a string of the UTF-16 code `units`.
     They are its length, four bytes of padding, two bytes per code unit and a zero terminator. -/
