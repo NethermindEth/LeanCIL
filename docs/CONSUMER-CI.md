@@ -43,7 +43,8 @@ Each worker starts in a clean checkout. The `build` script runs in Bash from the
 after library authentication. Resolve each Lake package's pinned dependencies here. For a gate
 using `assembly` instead of `build`, add `dotnet build MyLibrary.csproj -c Release` before
 changing directory. Build and proof code runs with the same privileges as any other PR build.
-Use isolated runners, do not pass secrets, and keep the workflow off `pull_request_target`.
+Use isolated runners and keep secrets out of the build. Never run this workflow on
+[pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target).
 The workflow uses read permissions compatible with fork pull requests. Both checkouts disable
 credential persistence. The workflow does not pass a GitHub token to the build or verifier.
 
