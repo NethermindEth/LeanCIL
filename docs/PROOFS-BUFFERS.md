@@ -290,7 +290,7 @@ functions of the loop's values, so an invariant over a `FrameState` states only 
 footprint; [loop scaffolding](PROOFS-BINDING.md#generate-loop-entry-and-cutpoint-scaffolding)
 lists its `Checked` evidence. An `.unmodeled` home retains storage and write access with a `none`
 snapshot, and its `storageN` field carries allocation freshness and bounds as `numericN` does.
-A default span or object local holds the null span or null and allocates nothing.
+A default span, array or object local holds the null span, the null array or null and allocates nothing, and an array local without an initial value holds no array.
 `LoopFrame.ofEntry`, `WritableHomes.cons` and `skip`, and `LocalSnapshots.entry` and `skip` are
 the lemmas it composes. `set_local` keeps the frame when a local without a byte home is assigned,
 as the span fold slices its span and a loop over a list moves its object local to the next node;
@@ -313,8 +313,12 @@ A pool `Return` revokes write authority over the rental, so `after_confined` doe
 `LoopFrame.after_rent` carries the frame across a `rentArray`, and `LoopFrame.after_return` across the `returnArray` of a rental above the caller's storage and the frame's homes, as `LoopFrame.homes_below` shows them at the rent.
 The loop walks take both from the operations' equations in the context: after a rent they name `rentedFrame`, the rental's `rentalValid`, `rentalElement` and reference `rentalAt`, and `rentalFresh` and `rentalAbove`, which the return reads, and after the return they name `returnedFrame`.
 The walk steps unlinked pool `callvirt` instructions through their runtime models.
-It carries the frame even when the operation immediately precedes a linked call, return or loop head.
-When the caller owns the rental and the frame cannot be carried, the walk may still stop there and `cil_loop_finish` leaves unproved postconditions as goals.
+A `storeSpanField` equation in the context carries the frame across a span field assignment (`LoopFrame.after_spanField`) when a struct home in scope, such as an entry's `structN`, places the field above the caller's storage.
+Each byte home the frame remembers must lie apart from the field, which an `≠` between their allocations in scope shows, such as an entry's `apartN`; the walk names `fieldAbove`, `fieldFrame` and `fieldBelow`.
+The walk carries the frame and caller-buffer facts across interleaved pool operations and span
+field assignments, including at a linked call, return or loop head. At a direct exit,
+`cil_loop_finish` carries the facts through those changes and then out of the frame.
+When the caller owns the rental or struct and the frame cannot be carried, the walk may still stop there and `cil_loop_finish` leaves unproved postconditions as goals.
 
 Import `CIL.Safety.LocalCalls` for helpers that write private numeric homes, including vectors
 and writable but uninitialized locals. `LoopFrame.after_local_write` takes a helper confined

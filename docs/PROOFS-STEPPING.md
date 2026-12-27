@@ -383,6 +383,18 @@ The `cil_step` simprocs of [FinallySteps](../CIL/Safety/FinallySteps.lean) evalu
 The frame entering a handler records the pending leave in its `resumptions`, written as an update of the frame the step started from.
 An `endfinally` that ends a handler an exception entered steps to a `raise` of that exception.
 
+A span field of a byref-like struct steps by its checked shape and an `add` fact for its address.
+`stfld` uses a `storeSpanField` fact through a writable receiver (`step_stfld_span_eq`).
+`ldflda` uses a `spanFieldTyped` fact and preserves the receiver's access to the field
+(`step_ldflda_span_reference_eq` and `step_ldflda_span_readOnlyReference_eq`).
+`ldfld` uses a `loadSpanField` fact through either a writable or a read-only receiver
+(`step_ldfld_span_reference_eq` and `step_ldfld_span_readOnlyReference_eq`).
+The loaded view keeps the field's declared access to the backing buffer.
+[SpanFieldConfinement](../CIL/Safety/SpanFieldConfinement.lean) shows an assignment `Confined` to any footprint that lists the field (`storeSpanField_confined`).
+[SpanFieldLoads](../CIL/Safety/SpanFieldLoads.lean) keeps a field's load across a write apart from its 16 bytes, a change below a watermark above its storage and a confined call (`loadSpanField_after_write`, `loadSpanField_after_below`, `loadSpanField_after_confined`), and types the field at the loaded view's element width and access (`spanFieldTyped_of_load`).
+An assignment keeps everything below the field's allocation (`storeSpanField_below`), and a loop frame survives an assignment into frame storage above the caller that lies apart from every remembered home (`LoopFrame.after_spanField`).
+A loop frame also survives a call confined to such storage and the frame's footprint, such as a constructor filling a struct home (`LoopFrame.after_fresh`).
+
 ### Consumer stepping regressions
 
 The public tactics handle store and load facts, branch conditions, memory operations, profile
@@ -814,7 +826,7 @@ type, so an unrelated context adds nothing to simp. It gathers:
   gives its state and `bind_entry` its frame and normalized result and memory;
 - equations, possibly quantified or conjoined, about `step`, `instruction`, `memoryInstruction`,
   `staticInstruction`, `staticLoad`, `staticAddress`, `loadLocal`, `storeLocal`, `loadValue`, `storeValue`, `form`, `add`,
-  the span `element`, `slice`, `validate`, `width` and `writable` checks, an array's `validate` and `elementType`, and the shared-pool operations `sharedPool`, `poolReceiver`, `rentArray` and `returnArray`;
+  the span `element`, `slice`, `validate`, `width` and `writable` checks, an array's `validate` and `elementType`, the shared-pool operations `sharedPool`, `poolReceiver`, `rentArray` and `returnArray`, and the span field operations `storeSpanField`, `spanFieldTyped` and `loadSpanField`;
 - for a [`CheckedSpan`](../CIL/Safety/SpanContents.lean), its `facts`, `length_nil` or
   `length_cons` when its values are `[]` or a cons, and, for each `LoopFrame` from its memory
   with that memory's `WellFormed` in context, its validity, width and mode in the frame's memory
