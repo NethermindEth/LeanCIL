@@ -878,18 +878,27 @@ Console.WriteLine("PASS a gate's contract imports reach extraction, select it wh
 // A gate names referenced assemblies as `extract --reference` does; their bodies join its extraction.
 File.WriteAllText(Path.Combine(package, "ReferenceEntry.lean"), """
     import Extracted
-    import CIL.Safety.SymbolicExecution
+    import CIL.Safety.MethodContract
 
     /-! `Entry` with `AddOne` extracted from the gate's pinned reference. -/
 
-    open CIL
+    open CIL CIL.Safety
     namespace ReferenceEntry
 
-    /-- `Entry x` returns `x + 1`, with `AddOne`'s body from the reference. -/
-    theorem correctness (x : W64) :
-        (CIL.Safety.invoke Extracted.program 32 0 [.scalar (.i64 x)] Safety.Memory.empty).map
-          Prod.snd = .ok [.scalar (.i64 (x + 1))] := by
-      rfl
+    /-- The caller increments its argument without writing to any caller-owned storage. -/
+    def contract : MethodContract W64 W64 where
+      args input := [.scalar (.i64 input)]
+      results value := [.scalar (.i64 value)]
+      pre _ _ := True
+      footprint _ := []
+      post input _ _ value := value = input + 1
+
+    /-- The call to the pinned implementation of `AddOne` meets the caller's contract. -/
+    theorem correctness : contract.Holds Extracted.program 0 := by
+      intro input memory _
+      exact MethodContract.Holds.intro (c := contract) (input := input)
+        memory.enterActivation.enterActivation (input + 1) ⟨32, rfl⟩
+        ((Confined.enterActivation _ memory).trans (Confined.enterActivation _ _)) rfl
     #print axioms correctness
 
     end ReferenceEntry
