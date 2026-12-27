@@ -605,8 +605,8 @@ Prove a contract with these lemmas:
   fails. This handles closed `bif` conditions and bridges `BitVec.ofNat 64 (byteNumber
   (view.bytes mem))` to `view.word mem 0` via `ArgumentView.ofNat_byteNumber_eq_word`. If the
   postcondition stays open, the original reads remain available for manual rewrites.
-  With nonempty `using [defs]`, the tactic tries the supplied rewrites on each conjunct first
-  and leaves any unproved conjuncts as goals.
+  With nonempty `using [defs]`, the tactic prepares the rewrites once for all outputs.
+  It tries them on each conjunct first and leaves any unproved conjuncts as goals.
 - `cil_contract_rfl` closes a contract postcondition equality (directly, on tiled `numberBytes`
   readbacks, or against a matching `frameReadback*`) using bounded structural comparison with
   reducible unfolding and ground evaluation, failing fast with the first differing `actual` vs

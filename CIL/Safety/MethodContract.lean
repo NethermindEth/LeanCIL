@@ -10023,33 +10023,43 @@ private partial def tryCloseReturnPostTerm (readbacks : Array (Expr × Expr)) (t
   return none
 
 open Lean Elab Tactic Meta in
+/-- The same rewrites apply to every output of a return. Splitting a conjunction introduces
+    no new hypotheses, so local hints keep their meaning in every child. -/
+private def returnRewrites (hints : Array Term) : TacticM (Simp.Context × Simp.SimprocsArray) := do
+  let mut rules : Array Term := hints ++ #[
+    mkCIdent ``CIL.Safety.numberBytes_pack256,
+    mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
+    mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
+    mkCIdent ``List.append_assoc]
+  if (← getEnv).contains `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word then
+    rules := rules.push (mkCIdent `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word)
+  let { ctx, simprocs, .. } ← mkSimpContext (← `(tactic| simp only [$[$rules:term],*]))
+    (eraseLocal := false)
+  return (ctx, simprocs)
+
+open Lean Elab Tactic Meta in
 /-- Split a postcondition and simplify each payload with the supplied rewrites. A conjunct
     outside the simplifier's reach can still close by direct readback or arithmetic folding. -/
 private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
-    (hints : Array Term) (goal : MVarId) : TacticM (List MVarId) := do
+    (rules : Simp.Context × Simp.SimprocsArray) (goal : MVarId) : TacticM (List MVarId) := do
   let (goal, target) ← goal.withContext do
     let raw ← instantiateMVars (← goal.getType)
-    let unfolded := cleanProdProjs (← unfoldConsumerPostDefs raw)
+    let body ← unfoldConsumerPostDefs raw
+    let unfolded := if body == raw then raw else cleanProdProjs body
     if unfolded != raw then
       let g' ← goal.replaceTargetDefEq unfolded
       pure (g', unfolded)
     else
       pure (goal, raw)
   let t := target.consumeMData
-  if let some #[_, _] := argumentsOf? t ``And 2 then
-    let splitGoals ← goal.withContext do
-      let saved ← saveState
-      try
-        let gs ← goal.apply (mkConst ``And.intro)
-        return some gs
-      catch _ =>
-        saved.restore
-        return none
-    if let some gs := splitGoals then
-      let mut openGoals : List MVarId := []
-      for subGoal in gs do
-        openGoals := openGoals ++ (← closeReturnPostWithHints readbacks hints subGoal)
-      return openGoals
+  if let some #[left, right] := argumentsOf? t ``And 2 then
+    let (first, rest) ← goal.withContext do
+      let first ← mkFreshExprSyntheticOpaqueMVar left (← goal.getTag)
+      let rest ← mkFreshExprSyntheticOpaqueMVar right (← goal.getTag)
+      goal.assign (mkApp4 (mkConst ``And.intro) left right first rest)
+      return (first.mvarId!, rest.mvarId!)
+    let remaining ← closeReturnPostWithHints readbacks rules first
+    return remaining ++ (← closeReturnPostWithHints readbacks rules rest)
   -- Reduce a `read ... = .ok expected` conjunct with a matching `frameReadback*` to a pure
   -- payload equality so `simp only` never traverses `read`, `Memory`, or `leaveFrame`.
   let payload? ← goal.withContext do
@@ -10085,17 +10095,9 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
         maxHeartbeats := if ctx.maxHeartbeats == 0 then 2000000
           else min ctx.maxHeartbeats 2000000 }) do
       Core.withCurrHeartbeats do
-        let rem ← Tactic.run workGoal do
-          let mut simpArgs : Array Term := hints ++ #[
-            mkCIdent ``CIL.Safety.numberBytes_pack256,
-            mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
-            mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
-            mkCIdent ``List.append_assoc]
-          if (← getEnv).contains `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word then
-            simpArgs := simpArgs.push (mkCIdent `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word)
-          evalTactic (← `(tactic| (
-            try simp only [$[$simpArgs:term],*]
-            all_goals try first | rfl | exact True.intro | assumption)))
+        let (some next, _) ← simpTarget workGoal rules.1 rules.2 | return true
+        let rem ← Tactic.run next do
+          evalTactic (← `(tactic| try first | rfl | exact True.intro | assumption))
         return rem.isEmpty)
     (fun _ => pure false)
   if !closed then
@@ -10149,14 +10151,14 @@ elab_rules : tactic
             | some terms => terms.getElems
             | none => #[]
           if !hints.isEmpty then
-            replaceMainGoal (← closeReturnPostWithHints readbacks hints curG)
+            replaceMainGoal (← closeReturnPostWithHints readbacks (← returnRewrites hints) curG)
           else if let some prf ← tryCloseReturnPostTerm readbacks (← curG.getType) then
             curG.assign prf
             replaceMainGoal []
           else
             -- A manual continuation may still need the original read for `rw [frameReadback]`.
             let saved ← saveState
-            if (← closeReturnPostWithHints readbacks #[] curG).isEmpty then
+            if (← closeReturnPostWithHints readbacks (← returnRewrites #[]) curG).isEmpty then
               replaceMainGoal []
             else
               saved.restore

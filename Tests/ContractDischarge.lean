@@ -4862,6 +4862,61 @@ theorem cil_contract_returns_using_lane_hints
 
 #print axioms cil_contract_returns_using_lane_hints
 
+/-- Five independent stores, as in a helper returning a sum and four carry masks. -/
+@[cil_code] private def fiveOutputStores : CIL.Method := {
+  code := [.ldarg 0, .ldarg 5, .stind .i8, .ldarg 1, .ldarg 6, .stind .i8,
+    .ldarg 2, .ldarg 7, .stind .i8, .ldarg 3, .ldarg 8, .stind .i8,
+    .ldarg 4, .ldarg 9, .stind .i8, .ret]
+  locals := [], localKinds := [], returnsValue := false }
+
+open CIL.Vector in
+/-- All five readbacks need lane rewrites. The last one reuses a lane with different inputs. -/
+private def fiveLaneOutputs (caller : Memory) (a b c d e : Reference)
+    (x y z w : CIL.W64) : Prop :=
+  WP (Execution (fun fuel => invoke [fiveOutputStores] fuel 0
+    [.reference (.address a), .reference (.address b), .reference (.address c),
+     .reference (.address d), .reference (.address e),
+     .scalar (.i64 (lane64 (pack256 x y z w) 0)), .scalar (.i64 (lane64 (pack256 x y z w) 1)),
+     .scalar (.i64 (lane64 (pack256 x y z w) 2)), .scalar (.i64 (lane64 (pack256 x y z w) 3)),
+     .scalar (.i64 (lane64 (pack256 z w x y) 0))] caller))
+    (fun result =>
+      Confined [(a, 8), (b, 8), (c, 8), (d, 8), (e, 8)] caller result.1 ∧ result.2 = [] ∧
+      read result.1 a 8 1 = .ok (numberBytes x.toNat 8) ∧
+      read result.1 b 8 1 = .ok (numberBytes y.toNat 8) ∧
+      read result.1 c 8 1 = .ok (numberBytes z.toNat 8) ∧
+      read result.1 d 8 1 = .ok (numberBytes w.toNat 8) ∧
+      read result.1 e 8 1 = .ok (numberBytes z.toNat 8))
+
+open CIL.Vector in
+/-- A hand-written ending for comparison in the proof cost report. -/
+theorem five_lane_outputs_manual (caller : Memory) (a b c d e : Reference) (x y z w : CIL.W64)
+    (valid : ValidCall caller [] [wordView a, wordView b, wordView c, wordView d, wordView e])
+    (apart : List.Pairwise (· ≠ ·)
+      [a.allocation, b.allocation, c.allocation, d.allocation, e.allocation]) :
+    fiveLaneOutputs caller a b c d e x y z w := by
+  unfold fiveLaneOutputs
+  have _ := valid
+  have _ := apart
+  cil_contract_steps []
+  refine ⟨frameConfined, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp only [frameReadback, frameReadback_1, frameReadback_2, frameReadback_3,
+      frameReadback_4, lane256_0, lane256_1, lane256_2, lane256_3]
+#print axioms five_lane_outputs_manual
+
+open CIL.Vector in
+/-- The same walk and postcondition close with one shared set of lane hints. -/
+theorem five_lane_outputs_hinted (caller : Memory) (a b c d e : Reference) (x y z w : CIL.W64)
+    (valid : ValidCall caller [] [wordView a, wordView b, wordView c, wordView d, wordView e])
+    (apart : List.Pairwise (· ≠ ·)
+      [a.allocation, b.allocation, c.allocation, d.allocation, e.allocation]) :
+    fiveLaneOutputs caller a b c d e x y z w := by
+  unfold fiveLaneOutputs
+  have _ := valid
+  have _ := apart
+  cil_contract_steps []
+  cil_contract_returns using [lane256_0, lane256_1, lane256_2, lane256_3]
+#print axioms five_lane_outputs_hinted
+
 private def fourWordWriteRightContract :
     MethodContract (Reference × CIL.W64 × CIL.W64 × CIL.W64 × CIL.W64) Unit where
   args p := fourWordWriteContract.args p
