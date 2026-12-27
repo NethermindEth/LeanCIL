@@ -115,6 +115,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
 | `variants[].statement` | `independent` lets a `certifies` variant verify a theorem other than production's statement, such as one that accepts a witness. It is never the default. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | [Contract imports](CONTRACT-INTERFACES.md) of the gate, as the `extract` options `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256`: a list of sidecars and three objects keyed by assembly simple name. Paths are relative to the manifest. Every variant of the gate extracts with them. |
+| `assumptions` | The [assumed contracts](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods) of the gate's own assemblies' methods, as the `extract` option `--assume-contracts`, relative to the manifest. A change to the file or a module it names selects the gate under `--changed`. |
 | `references` | A list of [referenced assemblies](CLI.md#extract-from-referenced-assemblies) relative to the manifest. Every variant passes these DLLs to `extract --reference`, which pins each DLL's identity, MVID and SHA-256 for replay. A gate can replace the default list with `[]`. |
 | `variants[].initializedTypes` | Replaces the gate's list. |
 | `variants[].program` | `same`, `renamed` or `different`: how the variant's program must relate to production's. Required with `unchanged` or `programOf`. |
@@ -123,7 +124,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `references`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
+| `defaults` | `assembly` or `build`, `references`, `assumptions`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -290,7 +291,12 @@ before its proof is checked, `stage` and `error` name that step. An `unchanged` 
 `status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. A certifying row
 whose caller relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts) passes with
 `status` `verified-assuming` in place of `verified`, and the text output prints an `ASSUMING` line
-for it and counts such rows in its summary. The JSON
+for it and counts such rows in its summary. When every contract it assumes is of its own
+assemblies' methods and other rows prove them, the row is `verified-composed` instead, with a
+`COMPOSED` line; `assumes` lists those contracts and a production row's `proves` names the
+contract it proves of its entry (see
+[assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods)).
+The JSON
 document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
 
@@ -352,9 +358,11 @@ seconds. The text form prints one group per line. An empty selection plans no gr
 `manifest` is the digest of the current manifest and catalogs; it takes no selection option.
 `--require-results directory --plan plan.json` reads every `*.json` file under the directory,
 each of which must be a results file. It fails unless each row the plan selected has exactly one
-result, with `status` `verified`, `verified-assuming`, `rejected` or `unchanged`, and every file
-has the plan's `manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
-each row id that breaks a rule. A plan with no rows passes.
+result, with `status` `verified`, `verified-assuming`, `verified-composed`, `rejected` or
+`unchanged`, and every file has the plan's `manifest` and `revision`, and prints a `MISSING`,
+`DUPLICATE`, `FAILED` or `FOREIGN` line for each row id that breaks a rule. It composes the rows of
+all files together, so a callee proved in another group discharges its callers, and prints a
+`COMPOSED` or `ASSUMING` line for each row that ends so. A plan with no rows passes.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
 run. Restore only support that a trusted run exported, such as a run of the same repository on a

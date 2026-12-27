@@ -71,7 +71,8 @@ RESULT (JSON):
                     "refutes": { "contract": N, "program": N?, "method": n?, "line": n,
                                  "column": n }?,
                     "term": T?, "termError": string?,
-                    "holds": { "contract": N, "usesImports": b, "program": N?, "method": n? }?,
+                    "holds": { "contract": N, "usesImports": b, "program": N?, "method": n?,
+                               "entryContract": { "constant": N, "source": N }? }?,
                     "matches": bool?, "mismatch": string? }],
     "constants": [{ "name": N, "error": string?, "axioms": [N, ...] }],
     "interfaces": { "error": string? },
@@ -401,6 +402,17 @@ def givenClaim (env : Environment) (ownerOf : Name → Option Name) (claim : Exp
       | _ => none
   | _, arguments => arguments[3]?.map (claim, ·)
 
+/-- The named contract and its owner for direct claims on the generated entry. Only the
+    canonical zero and names that round-trip through a manifest can discharge a caller. -/
+def namedEntryContract (ownerOf : Name → Option Name) (statement : Expr) : Option Json := do
+  let #[_, _, .const constant [], .const `Extracted.program [], index] := statement.getAppArgs
+    | none
+  guard (ownerOf `Extracted.program == some `Extracted)
+  guard (index == canonicalNat 0 || index == .lit (.natVal 0))
+  let source ← ownerOf constant
+  guard (constant.toString.toName == constant && source.toString.toName == source)
+  return Json.mkObj [("constant", toJson constant.toString), ("source", toJson source.toString)]
+
 /-- When `type`, read through `unfoldAliases`, is a library contract's `Holds` applied to
     arguments, directly or as the claim of a `HoldsGiven`, that contract and the program and
     method it names, read as `refutation` reads them, and whether its premise is
@@ -415,7 +427,7 @@ def holdsClaim (env : Environment) (ownerOf : Name → Option Name) (type : Expr
     statement.getAppArgs[1]?.any (fun arg => (stripMData arg).isConstOf `Extracted.ImportsHold)
   return Json.mkObj [("contract", toJson contract.holds.toString),
     ("usesImports", toJson usesImports), ("program", toJson (program.map toString)),
-    ("method", toJson method)]
+    ("method", toJson method), ("entryContract", toJson (namedEntryContract ownerOf statement))]
 
 /-- `holds`, a library contract's `Holds` applied to arguments, as that contract's counterexample
     predicate applied to the same arguments. -/

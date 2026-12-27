@@ -462,7 +462,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise, null when the audit
     /// did not report it.
     /// </summary>
-    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports);
+    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        EntryContract? entryContract = null);
+
+    /// <summary>A contract constant and declaring module for a direct claim on the generated entry.</summary>
+    internal sealed record EntryContract(string constant, string source);
 
     /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.
@@ -797,10 +803,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         SortedDictionary<string, string> sources = extraction.Sources;
         if (sources.Count == 0) return [];
         Dictionary<string, string[]> dependencies = ContractModuleImports(destination, sources);
+        HashSet<string> local = extraction.Root.TryGetProperty("assumedContractsFile", out var file)
+            ? [.. file.GetProperty("modules").EnumerateArray().Select(module => module.GetString()!)] : [];
         foreach ((string module, string[] imports) in dependencies)
             if (module != "ExtractedImports")
                 foreach (string dependency in imports)
-                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports") && !TrustedContractModule(dependency))
+                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports" ||
+                        local.Contains(module) && !local.Contains(dependency)) && !TrustedContractModule(dependency))
                         throw new InvalidDataException("Undeclared contract interface dependency: " + dependency);
         List<string> ordered = [];
         HashSet<string> complete = new(StringComparer.Ordinal);
@@ -887,7 +896,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             string constant = import.GetProperty("contractConstant").GetString()!;
             AuditedClosure closure = closures[constant];
             if (closure.error is not null) throw new InvalidDataException(closure.error);
-            if (ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
+            // A contract a caller assumes of its own assembly's method is read from the consumer's sources, with
+            // no published closure to match.
+            if (!import.TryGetProperty("local", out _) &&
+                ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);
@@ -997,6 +1009,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             import.GetProperty("certificationTheorem").GetString(),
             import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
+            import.TryGetProperty("local", out _) ?
+            "The caller assumes this contract. A separate proof must cover the same method and execution profile." :
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
             (ImportedAssumedContracts(import).Length == 0 ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
