@@ -137,9 +137,11 @@ unsupported placeholders, so artifacts of one profile are invalid for another.
 
 ### Initialization assumptions
 
-Methods on types with static constructors are rejected by default; the diagnostic names the type
-and the flag to pass. If the caller guarantees successful initialization before invocation, record
-that precondition:
+Methods on types with static constructors are rejected by default; the diagnostic names the type and the flag to pass.
+A static constructor that only stores fresh instances of field-less classes into the type's own static readonly fields, as `static T P { get; } = new();` compiles, is the exception.
+The created class must be in the same module and have no static constructor unless it is the exact type being initialized, including all generic arguments.
+Running such an initializer is unobservable, so its type needs no assumption ([module initializer](SOUNDNESS-SPEC.md)).
+If the caller guarantees successful initialization before invocation, record that precondition:
 
 ```sh
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
