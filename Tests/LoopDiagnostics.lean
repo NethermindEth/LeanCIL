@@ -932,7 +932,7 @@ example (memory current : Memory) (count index : W32) (buffer home : Reference)
   exact later _
 
 -- A loop tactic handed a tagged obligation instead of a loop path names that obligation.
-/-- error: cil_loop_advance: expected a `LoopReaches` or `LoopTerminates` goal
+/-- error: cil_loop_advance: expected a `LoopReaches`, `LoopTerminates` or `LoopUnwinds` goal
 The main goal is the `precondition.stampMethod` obligation; close it first, as
 `case precondition.stampMethod => ...`. -/
 #guard_msgs (whitespace := lax) in

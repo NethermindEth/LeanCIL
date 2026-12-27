@@ -1483,11 +1483,13 @@ def NamedType.fixedStorage (named : NamedType) : Bool :=
   (named.name.drop longestPrimitiveName).isEmpty && named.scope == runtimeScopeBytes &&
     (named.name == systemStringName || named.name == systemObjectName || valueAtomName named.name)
 
-/-- A runtime span or vector generic head has its own storage model and cannot use a supplied
-    aggregate layout. -/
+/-- A runtime span, memory or vector generic head has its own storage model and cannot use a
+    supplied aggregate layout. -/
 def NamedType.modeledGenericValue (named : NamedType) : Bool :=
   (named.scope == runtimeScopeBytes &&
-    (named.name == bytesOf "System.Span`1" || named.name == bytesOf "System.ReadOnlySpan`1")) ||
+    (named.name == bytesOf "System.Span`1" || named.name == bytesOf "System.ReadOnlySpan`1" ||
+     named.name == bytesOf "System.Memory`1" ||
+     named.name == bytesOf "System.ReadOnlyMemory`1")) ||
   (named.scope == bytesOf intrinsicsScope &&
     (named.name == bytesOf "System.Runtime.Intrinsics.Vector128`1" ||
      named.name == bytesOf "System.Runtime.Intrinsics.Vector256`1" ||
@@ -1623,11 +1625,17 @@ def Frame.admits (frame : Frame) (type : ResolvedType) (expr : TypeExpr) : Bool 
   typeAdmits frame (resolveFuel + 2) type expr
 
 /-- A method parameter can carry a root object reference when its signature spells
-    ELEMENT_TYPE_OBJECT in the frame's core library. -/
+    ELEMENT_TYPE_OBJECT in the frame's core library, or an opaque object reference when it names
+    an interface, as the platform table states it, of an assembly outside the carried slices. -/
 def Frame.admitsParameter (frame : Frame) (type : ResolvedType) (expr : TypeExpr) : Bool :=
   match type, expr with
   | .primitive 0x1C, .object scope name =>
     frame.corlib == some (bytesOf scope) && name.levels == [⟨name!"System", name!"Object"⟩]
+  -- No lineage is recorded for such a type, so only a null check or an interface slot reads it.
+  | .named named, .object scope name =>
+    frame.admits type expr ||
+      named.kind == .interfaceType && !named.pinned && named.scope == bytesOf scope &&
+        declarationMatches name.levels named.parts && !named.fixedStorage
   | _, _ => frame.admits type expr
 
 /-- Whether the extractor's type names the type a class instance field holds: as `admits` does,

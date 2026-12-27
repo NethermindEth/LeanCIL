@@ -48,8 +48,11 @@ public static class Fixture
 
     public static int Size<T>() where T : unmanaged => Unsafe.SizeOf<T>();
 
+    static T Identity<T>(T value) => value;
+
     public static ulong Excluded(ulong x, ulong y)
     {
+        x = Identity(x);
         if (Avx2.IsSupported) return (ulong)System.GC.GetGeneration(new double[(int)x]);
         return x + y;
     }
@@ -205,8 +208,6 @@ if (!spanFieldsType.GetMethod("HolderReferences")!.CreateDelegate<Func<bool>>()(
 
 var spanManifest = Path.Combine(directory, "span-field-manifest.json");
 var spanReport = Path.Combine(directory, "span-field-report.json");
-const string byteState = "State`1<System.Byte>";
-const string intState = "State`1<System.Int32>";
 File.WriteAllText(spanManifest, JsonSerializer.Serialize(new
 {
     entries = new[]
@@ -226,10 +227,6 @@ Run(["dotnet", ExtractorPath, "blockers", assembly, "--manifest", spanManifest, 
 var spanResult = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(spanReport));
 var spanBlockers = spanResult.GetProperty("blockers").EnumerateArray().ToArray();
 var spanEntries = spanResult.GetProperty("entries").EnumerateArray().ToArray();
-// A struct built in place keeps its span fields in its home; a `newobj` temporary is copied by value.
-JsonElement CopyBlocker(string owner) => spanBlockers.Single(blocker =>
-    blocker.GetProperty("construct").GetString() == "Structs with span fields are admitted only by address: " + owner);
-// The `newobj` site is refused on its own, since its temporary is an ordinary byte home.
 JsonElement ByValueBlocker(string owner) => spanBlockers.Single(blocker =>
     blocker.GetProperty("construct").GetString() == "Unsupported by-value struct with span fields: " + owner);
 // The query has no model for a span field owner, so the entry that asks it is blocked.
@@ -240,7 +237,7 @@ if (holderQuery.ValueKind == JsonValueKind.Undefined || !spanEntries[3].GetPrope
 {
     throw new InvalidOperationException("The reference-content query of a span field owner must be refused.");
 }
-if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 7 ||
+if (spanResult.GetProperty("counts").GetProperty("blocked").GetInt32() != 5 ||
     spanEntries[0].GetProperty("status").GetString() != "admitted" ||
     spanEntries[4].GetProperty("status").GetString() != "admitted")
 {
@@ -281,23 +278,11 @@ var copyField = Path.Combine(directory, "span-field-copy");
 Run(["dotnet", ExtractorPath, "extract", assembly, "SpanFields::CopyField(SpanHolder&)", copyField]);
 Run(["dotnet", ExtractorPath, "check", copyField]);
 
-// Each closed instantiation of a generic owner is its own blocker, at its local and at its `newobj`.
-bool Reaches(int entry, JsonElement blocker) => spanEntries[entry].GetProperty("blockers").EnumerateArray()
-    .Any(id => id.GetString() == blocker.GetProperty("id").GetString());
-bool RefusedAtNewobj(string owner) => ByValueBlocker(owner).GetProperty("sites").EnumerateArray()
-    .All(site => site.GetProperty("instruction").GetString()!.Contains(": newobj ", StringComparison.Ordinal));
-foreach (var blocker in new Func<string, JsonElement>[] { CopyBlocker, ByValueBlocker })
+// The closed generic constructions use typed temporaries and copy into typed locals.
+if (spanEntries[1].GetProperty("status").GetString() != "admitted" ||
+    spanEntries[2].GetProperty("status").GetString() != "admitted")
 {
-    if (!Reaches(1, blocker(byteState)) || !Reaches(2, blocker(intState)) ||
-        Reaches(1, blocker(intState)) || Reaches(2, blocker(byteState)))
-    {
-        throw new InvalidOperationException(
-            "Each closed span field owner must be reported by the entry that copies it.");
-    }
-}
-if (!RefusedAtNewobj(byteState) || !RefusedAtNewobj(intState))
-{
-    throw new InvalidOperationException("A span field owner's newobj temporary must be refused at the newobj.");
+    throw new InvalidOperationException("Both closed single-span holders must be constructible by value.");
 }
 
 // A span field owner read from or written to bytes, or cast to or from them, would carry its span references as bytes.
@@ -341,7 +326,8 @@ File.WriteAllText(manifest, JsonSerializer.Serialize(new
         new { signature = "Point::set_X(int)", profile = "scalar" },
         new { signature = "Cell`1::Twice(int)", profile = "scalar" },
         new { signature = "Seeded::.cctor()", profile = "scalar" },
-        new { signature = "Views::Peek(int)", profile = "scalar" }
+        new { signature = "Views::Peek(int)", profile = "scalar" },
+        new { signature = "Fixture::Excluded(ulong,ulong)", profile = "scalar" }
     }
 }));
 var report = Path.Combine(directory, "blockers.json");
@@ -363,7 +349,8 @@ void Require(bool condition, string message)
 string[] Ids(int index) => entries[index].GetProperty("blockers").EnumerateArray().Select(e => e.GetString()!).ToArray();
 
 string[] expected = ["admitted", "blocked", "blocked", "admitted", "blocked", "notChecked", "notChecked", "blocked",
-    "admitted", "notChecked", "notChecked", "blocked", "blocked", "admitted", "blocked", "blocked", "blocked"];
+    "admitted", "notChecked", "notChecked", "blocked", "blocked", "admitted", "blocked", "blocked", "blocked",
+    "admitted"];
 Require(entries.Select(e => e.GetProperty("status").GetString()).SequenceEqual(expected), "Wrong entry classification");
 Require(entries[0].GetProperty("method").GetString() == "System.UInt64 Fixture::Admitted(System.UInt64,System.UInt64)" &&
     entries[0].GetProperty("reachableMethods").GetInt32() == 1 &&
@@ -452,7 +439,7 @@ Require(entries[9].GetProperty("reason").GetString()!.Contains("Closed entry typ
     "Reference type argument not rejected at selection");
 Require(entries[10].GetProperty("reason").GetString()!.Contains("`typeArguments` must be an array"),
     "Malformed type arguments accepted");
-Require(summary.Contains("4 admitted, 9 blocked, 4 not checked") && summary.Contains("nothing here is proved") &&
+Require(summary.Contains("5 admitted, 9 blocked, 4 not checked") && summary.Contains("nothing here is proved") &&
     !summary.Contains("verified", StringComparison.OrdinalIgnoreCase), "Summary overstates or misses counts");
 // A rejected signature or receiver does not hide the body: its unsupported instruction is reported too.
 string[] Constructs(int index) => Ids(index).Select(id => blockers.Single(b => Id(b) == id)
@@ -497,6 +484,13 @@ for (var index = 0; index < entries.Length; index++)
     Require((extracted.Code == 0) == (entries[index].GetProperty("status").GetString() == "admitted"),
         $"Entry {index} is {entries[index].GetProperty("status")} but extract exited {extracted.Code}:\n" +
         extracted.Output);
+    if (extracted.Code != 0) continue;
+    using var identity = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "identity.json")));
+    var methods = identity.RootElement.GetProperty("methods").EnumerateArray()
+        .Select(method => method.GetProperty("signature").GetString());
+    Require(entries[index].GetProperty("decodedMethods").EnumerateArray()
+        .Select(method => method.GetString()).SequenceEqual(methods),
+        $"Entry {index} decoded different methods in the report and standalone extraction");
 }
 // The report groups the condition across methods; extract still names the method it stopped at.
 var classInstance = Execute(["dotnet", ExtractorPath, "extract", assembly, "Counter::Add(int)",

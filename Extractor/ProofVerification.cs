@@ -661,6 +661,9 @@ partial class Program
                         "): " + import.certificationTheorem + " : " + import.certificationStatement);
                 Console.WriteLine("  Deployment obligation: " + import.deploymentObligation);
             }
+            foreach (AssumedInterfaceContract contract in report.interfaceContracts ?? [])
+                Console.WriteLine("  Assumed interface contract: every implementation of " + contract.identity +
+                    " satisfies " + contract.contractConstant + ". " + contract.deploymentObligation);
             if (report.compositionTheorem is not null)
                 Console.WriteLine("  Independently composed theorem: " + report.compositionTheorem);
             Console.WriteLine($"  Proof: {CliPaths.Display(proof)}");

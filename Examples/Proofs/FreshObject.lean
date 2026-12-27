@@ -98,7 +98,7 @@ theorem correctness (memory : Memory) (formed : memory.WellFormed)
       countFieldAfterStep, countStored, countFormed, countFieldAfter, stepFieldAfter,
       countLoaded, stepLoaded, tally, tallyType, tallySize]
   · have entry := (Confined.enterActivation [] memory).nil_memoryBelow
-    have born := (allocateObject_effect allocated).below
+    have born := (allocateObject_effect allocated).memoryBelow
     have grows : memory.nextIdentity ≤ allocatedMemory.nextIdentity := by
       simp [entered, allocatedMemory, objectMemory, Memory.enterActivation] <;> omega
     have ctor := (Confined.enterActivation [] allocatedMemory).nil_memoryBelow.weaken grows

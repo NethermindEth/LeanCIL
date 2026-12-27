@@ -260,9 +260,9 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .vector (.bnot 512), [.v512 a] => some (.v512 (~~~a))
   | .vector (.reinterpret 128), [.v128 a] => some (.v128 a)
   | .vector (.reinterpret 256), [.v256 a] => some (.v256 a)
-  | .vector (.zero 128), [] => some (.v128 0)
-  | .vector (.zero 256), [] => some (.v256 0)
-  | .vector (.zero 512), [] => some (.v512 0)
+  | .vector (.zero 128), [] => some (.v128 0#128)
+  | .vector (.zero 256), [] => some (.v256 0#256)
+  | .vector (.zero 512), [] => some (.v512 0#512)
   | .vector (.ones 128), [] => some (.v128 (~~~0))
   | .vector (.ones 256), [] => some (.v256 (~~~0))
   | .vector (.ones 512), [] => some (.v512 (~~~0))
@@ -336,7 +336,7 @@ def evalIntrinsic (op : Intrinsic) (args : List Value) : Option Value := do
   | .avx .blend32, [.v256 a, .v256 b, i] =>
     let control ← immediate i
     some (.v256 (Vector.blend32 a b control))
-  | .avx .testZ64, [.v256 a, .v256 b] => some (boolValue ((a &&& b) == 0))
+  | .avx .testZ64, [.v256 a, .v256 b] => some (boolValue ((a &&& b) == 0#256))
   | .avx2 .band, [.v256 a, .v256 b] => some (.v256 (a &&& b))
   | .avx2 .bor, [.v256 a, .v256 b] => some (.v256 (a ||| b))
   | .avx2 .bxor, [.v256 a, .v256 b] => some (.v256 (a ^^^ b))

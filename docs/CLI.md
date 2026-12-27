@@ -88,6 +88,8 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--assume-initialized Namespace.Type]... [--reference Lib.dll]...
     [--import Lib.leancil.contracts]... [--import-implementation Lib=path]...
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
+    [--assume-interface-contract 'Type::Member(parameters)=Module.contract']...
+    [--assume-interface-source Module=path.lean]...
 ```
 
 | Option | Meaning |
@@ -98,6 +100,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--assume-initialized` | A type the caller guarantees completed initialization successfully before invocation; see [initialization assumptions](#initialization-assumptions). |
 | `--reference` | A referenced assembly whose bodies are extracted too; see [referenced assemblies](#extract-from-referenced-assemblies). |
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
+| `--assume-interface-contract` and `--assume-interface-source` | A contract the caller assumes of every implementation of an interface member, and the Lean source that states it; see [assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts). |
 
 Build the example assembly and extract a method from it:
 
@@ -134,9 +137,11 @@ unsupported placeholders, so artifacts of one profile are invalid for another.
 
 ### Initialization assumptions
 
-Methods on types with static constructors are rejected by default; the diagnostic names the type
-and the flag to pass. If the caller guarantees successful initialization before invocation, record
-that precondition:
+Methods on types with static constructors are rejected by default; the diagnostic names the type and the flag to pass.
+A static constructor that only stores fresh instances of field-less classes into the type's own static readonly fields, as `static T P { get; } = new();` compiles, is the exception.
+The created class must be in the same module and have no static constructor unless it is the exact type being initialized, including all generic arguments.
+Running such an initializer is unobservable, so its type needs no assumption ([module initializer](SOUNDNESS-SPEC.md)).
+If the caller guarantees successful initialization before invocation, record that precondition:
 
 ```sh
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
@@ -216,7 +221,9 @@ Their type arguments remain part of the extraction identity; typed contract impo
 
 `leancil blockers` runs admission, the validation `extract` performs, over an explicit list of
 method and profile pairs, and reports everything that blocks each one instead of stopping at the
-first failure. It checks no proofs and keeps no extraction artifacts:
+first failure. Entries share the manifest's pinned assemblies and debug symbols. Each entry
+validates its own profile and type arguments, and the extractor restores specialized call operands
+before checking the next entry. The command checks no proofs and keeps no extraction artifacts.
 
 ```sh
 leancil blockers assembly.dll --manifest blockers-manifest.json [--output blockers.json] \

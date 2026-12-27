@@ -37,8 +37,9 @@ def Outside (footprint : List (Reference × Nat)) (id offset : Nat) : Prop :=
   ∀ entry ∈ footprint,
     id ≠ entry.1.allocation ∨ offset < entry.1.offset ∨ entry.1.offset + entry.2 ≤ offset
 
-/-- What a call may change in memory that existed before it: bytes, field references and read
-    authority inside `footprint`. Allocations and write authority are kept everywhere. -/
+/-- A call preserves earlier bytes, reference fields, collection contents and read authority
+    outside its footprint. A collection's contents have logical offset zero. Allocation metadata
+    and write authority are kept everywhere. -/
 structure Confined (footprint : List (Reference × Nat)) (before after : Memory) : Prop where
   grows : before.nextIdentity ≤ after.nextIdentity
   allocations : ∀ id, id < before.nextIdentity → after.allocations id = before.allocations id
@@ -50,11 +51,13 @@ structure Confined (footprint : List (Reference × Nat)) (before after : Memory)
     permitted after false ⟨id, offset⟩ = permitted before false ⟨id, offset⟩
   slots : ∀ id, id < before.nextIdentity → ∀ offset, Outside footprint id offset →
     after.slots id offset = before.slots id offset
+  collections : ∀ id, id < before.nextIdentity → Outside footprint id 0 →
+    after.collections id = before.collections id
 
 theorem Confined.refl (footprint : List (Reference × Nat)) (m : Memory) :
     Confined footprint m m :=
   ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl,
-    fun _ _ _ _ => rfl⟩
+    fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 /-- Issuing a frame identity keeps every byte and permission below the caller's watermark. -/
 theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory : Memory) :
@@ -64,7 +67,8 @@ theorem Confined.enterActivation (footprint : List (Reference × Nat)) (memory :
     entry.below.cells id old offset,
     fun id old offset => entry.below.permissions id old offset true,
     fun id old offset _ => entry.below.permissions id old offset false,
-    fun id old offset _ => entry.below.slots id old offset⟩
+    fun id old offset _ => entry.below.slots id old offset,
+    fun id old _ => entry.below.collections id old⟩
 #print axioms Confined.enterActivation
 
 theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last : Memory}
@@ -81,7 +85,9 @@ theorem Confined.trans {footprint : List (Reference × Nat)} {first middle last 
     fun id bound offset outside => (right.readable id (old bound) offset outside).trans
       (left.readable id bound offset outside),
     fun id bound offset outside => (right.slots id (old bound) offset outside).trans
-      (left.slots id bound offset outside)⟩
+      (left.slots id bound offset outside),
+    fun id bound outside => (right.collections id (old bound) outside).trans
+      (left.collections id bound outside)⟩
 
 /-- A method body confined from its entered activation is confined from the caller's memory. -/
 theorem Confined.fromEntered {footprint : List (Reference × Nat)} {memory final : Memory}
@@ -99,7 +105,8 @@ theorem Confined.widen {small large : List (Reference × Nat)} {before after : M
     fun id bound offset outside => framed.cells id bound offset (narrow outside),
     framed.writable,
     fun id bound offset outside => framed.readable id bound offset (narrow outside),
-    fun id bound offset outside => framed.slots id bound offset (narrow outside)⟩
+    fun id bound offset outside => framed.slots id bound offset (narrow outside),
+    fun id bound outside => framed.collections id bound (narrow outside)⟩
 
 /-- Memory left untouched below a watermark covering every old allocation is confined to
     any footprint. -/
@@ -113,7 +120,8 @@ theorem Confined.ofMemoryBelow {footprint : List (Reference × Nat)} {before aft
     fun id bound offset _ => preserved.cells id (old bound) offset,
     fun id bound offset => preserved.permissions id (old bound) offset true,
     fun id bound offset _ => preserved.permissions id (old bound) offset false,
-    fun id bound offset _ => preserved.slots id (old bound) offset⟩
+    fun id bound offset _ => preserved.slots id (old bound) offset,
+    fun id bound _ => preserved.collections id (old bound)⟩
 
 /-- A method that uses only fresh storage during execution leaves every caller allocation,
     byte, object slot and access permission unchanged when its frame retires. -/
@@ -152,7 +160,8 @@ theorem Confined.nil_memoryBelow {before after : Memory} (framed : Confined [] b
       cases writing
       · exact framed.readable id bound offset fun _ member => nomatch member
       · exact framed.writable id bound offset,
-    fun id bound offset => framed.slots id bound offset (fun _ member => nomatch member)⟩
+    fun id bound offset => framed.slots id bound offset (fun _ member => nomatch member),
+    fun id bound => framed.collections id bound (fun _ member => nomatch member)⟩
 #print axioms Confined.nil_memoryBelow
 
 /-- A memory-preserving extension with a growing watermark is confined to the empty footprint. -/
@@ -164,7 +173,8 @@ theorem Confined.of_memoryBelow {before after : Memory}
     fun id bound offset _ => kept.cells id bound offset,
     fun id bound offset => kept.permissions id bound offset true,
     fun id bound offset _ => kept.permissions id bound offset false,
-    fun id bound offset _ => kept.slots id bound offset⟩
+    fun id bound offset _ => kept.slots id bound offset,
+    fun id bound _ => kept.collections id bound⟩
 #print axioms Confined.of_memoryBelow
 
 /-- Interval `inner` lies wholly inside interval `outer` of the same allocation. -/
@@ -191,7 +201,8 @@ theorem Confined.widen_within {small large : List (Reference × Nat)} {before af
     fun id bound offset outside => framed.cells id bound offset (narrow outside),
     framed.writable,
     fun id bound offset outside => framed.readable id bound offset (narrow outside),
-    fun id bound offset outside => framed.slots id bound offset (narrow outside)⟩
+    fun id bound offset outside => framed.slots id bound offset (narrow outside),
+    fun id bound outside => framed.collections id bound (narrow outside)⟩
 
 /-- Footprint entries in identities allocated after `before`, such as a callee's locals,
     can be dropped. -/
@@ -207,7 +218,8 @@ theorem Confined.forget_fresh {fresh footprint : List (Reference × Nat)} {befor
     fun id bound offset o => framed.cells id bound offset (outside bound o),
     framed.writable,
     fun id bound offset o => framed.readable id bound offset (outside bound o),
-    fun id bound offset o => framed.slots id bound offset (outside bound o)⟩
+    fun id bound offset o => framed.slots id bound offset (outside bound o),
+    fun id bound o => framed.collections id bound (outside bound o)⟩
 
 /-- A step that keeps all memory older than `first` keeps `Confined` when the watermark at `last`
     is still at or above `first`'s, as `WritableHomes.lower_le_nextIdentity` shows for a frame
@@ -225,7 +237,9 @@ theorem Confined.then_below_since {footprint : List (Reference × Nat)}
     fun id bound offset outside => (preserved.permissions id bound offset false).trans
       (framed.readable id bound offset outside),
     fun id bound offset outside =>
-      (preserved.slots id bound offset).trans (framed.slots id bound offset outside)⟩
+      (preserved.slots id bound offset).trans (framed.slots id bound offset outside),
+    fun id bound outside =>
+      (preserved.collections id bound).trans (framed.collections id bound outside)⟩
 
 /-- A step that keeps all memory older than `first`, such as frame entry or teardown,
     keeps `Confined`. -/
@@ -252,7 +266,7 @@ theorem Confined.setSlot {footprint : List (Reference × Nat)} {m : Memory} {fie
     {width : Nat} (value : ManagedReference) (member : (field, width) ∈ footprint)
     (positive : 0 < width) : Confined footprint m (setSlot m field value) := by
   refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl,
-    fun _ _ _ _ => rfl, ?_⟩
+    fun _ _ _ _ => rfl, ?_, fun _ _ _ => rfl⟩
   intro id _ offset outside
   simp only [CIL.Safety.setSlot]
   by_cases sameId : id = field.allocation
@@ -267,6 +281,22 @@ theorem Confined.setSlot {footprint : List (Reference × Nat)} {m : Memory} {fie
   · simp only [sameId, ite_false]
 #print axioms Confined.setSlot
 
+/-- Replacing a caller's collection requires a footprint covering its logical offset zero.
+    This location grants no byte access. -/
+theorem Confined.setCollection {footprint : List (Reference × Nat)} {memory : Memory}
+    {id : AllocationId} (state : CollectionState)
+    (covered : id < memory.nextIdentity → ¬ Outside footprint id 0) :
+    Confined footprint memory (CIL.Safety.setCollection memory id state) := by
+  refine ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ _ _ => rfl, fun _ _ _ => rfl,
+    fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, ?_⟩
+  intro other old outside
+  have different : other ≠ id := by
+    intro same
+    subst other
+    exact covered old outside
+  simp [CIL.Safety.setCollection, different]
+#print axioms Confined.setCollection
+
 /-- A checked write inside the footprint keeps every other byte and all write authority. -/
 theorem Confined.write {footprint : List (Reference × Nat)} {m result : Memory} {r : Reference}
     {bytes : List (BitVec 8)} {alignment : Nat}
@@ -280,7 +310,8 @@ theorem Confined.write {footprint : List (Reference × Nat)} {m result : Memory}
     rw [← writeViews_permitted m r bytes.length writing q]
     simp only [permitted, shape.1]
   refine ⟨Nat.le_of_eq shape.2.symm, fun id _ => by rw [write_allocations _ _ _ _ _ h],
-    ?_, ?_, ?_, fun id _ offset _ => by rw [write_slots h]⟩
+    ?_, ?_, ?_, fun id _ offset _ => by rw [write_slots h],
+    fun id _ _ => congrFun (write_collections h) id⟩
   · intro id _ offset outside
     exact write_outside _ _ _ _ _ _ _ h (outside _ member)
   · intro id _ offset
@@ -353,7 +384,10 @@ theorem Confined.trans_covered {footprint stepFootprint : List (Reference × Nat
         (left.readable id bound offset outside),
     fun id bound offset outside =>
       (right.slots id (old bound) offset (stepOutside bound outside)).trans
-        (left.slots id bound offset outside)⟩
+        (left.slots id bound offset outside),
+    fun id bound outside =>
+      (right.collections id (old bound) (stepOutside bound outside)).trans
+        (left.collections id bound outside)⟩
 
 /-- A write to a fresh allocation (`first.nextIdentity ≤ r.allocation`) after a confined prefix
     preserves `Confined footprint first`. -/
@@ -984,7 +1018,10 @@ theorem Confined.across_frame {footprint inner : List (Reference × Nat)}
         (entryBelow.permissions id bound offset false)),
     fun id bound offset outside => (exitBelow.slots id bound offset).trans
       ((framed.slots id (old bound) offset (narrow bound outside)).trans
-        (entryBelow.slots id bound offset))⟩
+        (entryBelow.slots id bound offset)),
+    fun id bound outside => (exitBelow.collections id bound).trans
+      ((framed.collections id (old bound) (narrow bound outside)).trans
+        (entryBelow.collections id bound))⟩
 
 #print axioms Confined.across_frame
 
@@ -6369,10 +6406,11 @@ private def rewriteCallPostTarget (callName : Name) : TacticM Bool := withMainCo
       if let some #[l, r] := argumentsOf? pt ``And 2 then
         work := work.push (mkApp3 (mkConst ``And.right) l r curProof, r)
         work := work.push (mkApp3 (mkConst ``And.left) l r curProof, l)
-      else if let some (_, lhs, rhs) := pt.eq? then
+      else if let some (eqTy, lhs, rhs) := pt.eq? then
         let l := lhs.consumeMData
         let r := rhs.consumeMData
-        if memEq?.isNone && afterFVar?.isSome then
+        -- Comparing a returned flag with the entry memory can evaluate its entire condition.
+        if memEq?.isNone && afterFVar?.isSome && (← whnf eqTy).isConstOf ``Memory then
           if (← exprMemEq l afterMem) && (← exprMemEq r beforeMem) then
             let typedEq ← if l == afterMem && r == beforeMem then pure curProof
               else pure (mkApp2 (mkConst ``id [Level.zero]) (← mkEq afterMem beforeMem) curProof)
@@ -9985,33 +10023,43 @@ private partial def tryCloseReturnPostTerm (readbacks : Array (Expr × Expr)) (t
   return none
 
 open Lean Elab Tactic Meta in
+/-- The same rewrites apply to every output of a return. Splitting a conjunction introduces
+    no new hypotheses, so local hints keep their meaning in every child. -/
+private def returnRewrites (hints : Array Term) : TacticM (Simp.Context × Simp.SimprocsArray) := do
+  let mut rules : Array Term := hints ++ #[
+    mkCIdent ``CIL.Safety.numberBytes_pack256,
+    mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
+    mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
+    mkCIdent ``List.append_assoc]
+  if (← getEnv).contains `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word then
+    rules := rules.push (mkCIdent `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word)
+  let { ctx, simprocs, .. } ← mkSimpContext (← `(tactic| simp only [$[$rules:term],*]))
+    (eraseLocal := false)
+  return (ctx, simprocs)
+
+open Lean Elab Tactic Meta in
 /-- Split a postcondition and simplify each payload with the supplied rewrites. A conjunct
     outside the simplifier's reach can still close by direct readback or arithmetic folding. -/
 private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
-    (hints : Array Term) (goal : MVarId) : TacticM (List MVarId) := do
+    (rules : Simp.Context × Simp.SimprocsArray) (goal : MVarId) : TacticM (List MVarId) := do
   let (goal, target) ← goal.withContext do
     let raw ← instantiateMVars (← goal.getType)
-    let unfolded := cleanProdProjs (← unfoldConsumerPostDefs raw)
+    let body ← unfoldConsumerPostDefs raw
+    let unfolded := if body == raw then raw else cleanProdProjs body
     if unfolded != raw then
       let g' ← goal.replaceTargetDefEq unfolded
       pure (g', unfolded)
     else
       pure (goal, raw)
   let t := target.consumeMData
-  if let some #[_, _] := argumentsOf? t ``And 2 then
-    let splitGoals ← goal.withContext do
-      let saved ← saveState
-      try
-        let gs ← goal.apply (mkConst ``And.intro)
-        return some gs
-      catch _ =>
-        saved.restore
-        return none
-    if let some gs := splitGoals then
-      let mut openGoals : List MVarId := []
-      for subGoal in gs do
-        openGoals := openGoals ++ (← closeReturnPostWithHints readbacks hints subGoal)
-      return openGoals
+  if let some #[left, right] := argumentsOf? t ``And 2 then
+    let (first, rest) ← goal.withContext do
+      let first ← mkFreshExprSyntheticOpaqueMVar left (← goal.getTag)
+      let rest ← mkFreshExprSyntheticOpaqueMVar right (← goal.getTag)
+      goal.assign (mkApp4 (mkConst ``And.intro) left right first rest)
+      return (first.mvarId!, rest.mvarId!)
+    let remaining ← closeReturnPostWithHints readbacks rules first
+    return remaining ++ (← closeReturnPostWithHints readbacks rules rest)
   -- Reduce a `read ... = .ok expected` conjunct with a matching `frameReadback*` to a pure
   -- payload equality so `simp only` never traverses `read`, `Memory`, or `leaveFrame`.
   let payload? ← goal.withContext do
@@ -10047,17 +10095,9 @@ private partial def closeReturnPostWithHints (readbacks : Array (Expr × Expr))
         maxHeartbeats := if ctx.maxHeartbeats == 0 then 2000000
           else min ctx.maxHeartbeats 2000000 }) do
       Core.withCurrHeartbeats do
-        let rem ← Tactic.run workGoal do
-          let mut simpArgs : Array Term := hints ++ #[
-            mkCIdent ``CIL.Safety.numberBytes_pack256,
-            mkCIdent ``CIL.Safety.numberBytes_bitvec_append,
-            mkCIdent ``CIL.Safety.numberBytes_zero_eq_replicate,
-            mkCIdent ``List.append_assoc]
-          if (← getEnv).contains `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word then
-            simpArgs := simpArgs.push (mkCIdent `CIL.Safety.ArgumentView.ofNat_byteNumber_eq_word)
-          evalTactic (← `(tactic| (
-            try simp only [$[$simpArgs:term],*]
-            all_goals try first | rfl | exact True.intro | assumption)))
+        let (some next, _) ← simpTarget workGoal rules.1 rules.2 | return true
+        let rem ← Tactic.run next do
+          evalTactic (← `(tactic| try first | rfl | exact True.intro | assumption))
         return rem.isEmpty)
     (fun _ => pure false)
   if !closed then
@@ -10074,9 +10114,20 @@ elab_rules : tactic
     let framedTerm ← match framed? with
       | some t => pure t
       | none => pure (mkIdent `frameConfined)
+    -- Empty results do not determine the output. Inferring it can unfold the entire frame.
+    let unitOutput ← withMainContext do
+      let target ← instantiateMVars (← getMainTarget)
+      let some #[_, ret] := argumentsOf? target.consumeMData ``And 2 | return false
+      let some #[_, output, _, _, _, _, _] :=
+        argumentsOf? ret.consumeMData ``CIL.Safety.MethodContract.Returns 7 | return false
+      return output.consumeMData.isConstOf ``Unit
+    let inferred ← `(tactic| refine CIL.Safety.MethodContract.Holds.returns $framedTerm ?_)
+    let explicit ← `(tactic|
+      refine CIL.Safety.MethodContract.Holds.returns (output := ()) $framedTerm ?_)
+    let (preferred, fallback) := if unitOutput then (explicit, inferred) else (inferred, explicit)
     evalTactic (← `(tactic| first
-      | refine CIL.Safety.MethodContract.Holds.returns $framedTerm ?_
-      | refine CIL.Safety.MethodContract.Holds.returns (output := ()) $framedTerm ?_
+      | $preferred:tactic
+      | $fallback:tactic
       | refine ⟨$framedTerm, ?_⟩))
     let mut postGoals : List MVarId := []
     for g in ← getGoals do
@@ -10111,14 +10162,14 @@ elab_rules : tactic
             | some terms => terms.getElems
             | none => #[]
           if !hints.isEmpty then
-            replaceMainGoal (← closeReturnPostWithHints readbacks hints curG)
+            replaceMainGoal (← closeReturnPostWithHints readbacks (← returnRewrites hints) curG)
           else if let some prf ← tryCloseReturnPostTerm readbacks (← curG.getType) then
             curG.assign prf
             replaceMainGoal []
           else
             -- A manual continuation may still need the original read for `rw [frameReadback]`.
             let saved ← saveState
-            if (← closeReturnPostWithHints readbacks #[] curG).isEmpty then
+            if (← closeReturnPostWithHints readbacks (← returnRewrites #[]) curG).isEmpty then
               replaceMainGoal []
             else
               saved.restore

@@ -55,8 +55,14 @@ switch (args[2])
         break;
 
     case "initializer":
+        // A static constructor that stores a number has an effect a body could observe, unlike an empty one.
+        var count = new FieldDefinition("count", FieldAttributes.Static | FieldAttributes.Private,
+            module.TypeSystem.Int32);
+        owner.Fields.Add(count);
         var cctor = new MethodDefinition(".cctor", MethodAttributes.Static | MethodAttributes.Private |
             MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, module.TypeSystem.Void);
+        cctor.Body.Instructions.Add(Instruction.Create(OpCodes.Ldc_I4_1));
+        cctor.Body.Instructions.Add(Instruction.Create(OpCodes.Stsfld, count));
         cctor.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
         owner.Methods.Add(cctor);
         break;

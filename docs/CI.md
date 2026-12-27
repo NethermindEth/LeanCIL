@@ -70,10 +70,10 @@ eighth of the full automatic run's suite and library time, so a full run packs i
 wave across the eight runners without spawning single-suite tail jobs.
 Small selections use fewer runners. Jobs start longest first, with up to eight running at once.
 
-- The duration table `scripts/CI/verification-durations.json` includes each suite's full elapsed
-  time from its log group and the time to measure its verified outputs from the proof-cost log.
-  The table records the source run and its library measurement. The setup estimate is the
-  median time per job after subtracting suite and library work.
+- The duration table `scripts/CI/verification-durations.json` records the source runs. For each
+  suite it uses the median of the elapsed times from its log group plus the time to measure
+  its verified outputs in that run. The library estimate is the median of the library
+  measurements. Setup is the median job time left after subtracting suite and library work.
   A suite without a measured time runs alone.
 - `dotnet run --file scripts/EstimateVerificationSchedule.cs -- --jobs` prints the jobs of a full
   run with their estimated minutes, including the library measurement.
@@ -93,6 +93,8 @@ result and time.
 Within a generated proof batch, requests with the same extraction manifest, proof path and
 assembled Lean source share one elaboration and kernel replay. The verifier audits each requested
 theorem, writes its verification report and checks each output against its assembly.
+Each shard streams its cases into a single source file. Reports share its digest, checked
+before and after proof execution. A printed `sorryAx` anywhere in the batch fails the batch.
 
 The generated outline checks run in `outlines` (representative control, object and buffer cases
 selected from `Tests/ProofOutlines.cs` with `--group core`; `--group control|objects|buffers` and
@@ -207,8 +209,14 @@ executable permissions and links, so they download no release.
 reference figures for its size and restore time.
 
 The `tools` job builds the extractor and example assembly, the shared test runner, group runner,
-archive helper, proof-cost tool and contract-export fixtures once per workflow. Suite jobs
-authenticate the producer's checksum list before running the archive helper, which reports
+archive helper, proof-cost tool and contract-export fixtures once per workflow. It also publishes
+a framework-dependent ReadyToRun extractor for the runners and checks that both builds emit
+byte-identical Lean sources for a sample method. Jobs containing `blockers` or `outlines` keep
+the ordinary IL-only build because they extract methods from the extractor itself. Other jobs
+start with the precompiled tool to reduce repeated JIT compilation. Each extraction records the
+digest of the executable that produced it.
+
+Suite jobs authenticate the producer's checksum list before running the archive helper, which reports
 authentication, extraction and publication time separately, and authenticate the fixture manifest
 and compiled outputs before reuse. A source, SDK or runtime change falls back to a local build, and
 assembly mutation tests rebuild their changed inputs. The

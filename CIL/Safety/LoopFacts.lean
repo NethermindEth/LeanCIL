@@ -36,7 +36,8 @@ def entryEvidenceFields (proof type : Expr) : MetaM (Array (Name × Expr × Expr
 
 /-- Heads of the equations the loop tactics take from the context: checked steps, local, memory
     and static field loads and stores, span element, slice, validity, width and mode checks, array
-    validity, formed references and `Unsafe.Add` results. -/
+    validity and element type, formed references, `Unsafe.Add` results and shared-pool
+    operations. -/
 def loopFactHeads : List Lean.Name :=
   [``CIL.Safety.step, ``CIL.Safety.instruction, ``CIL.Safety.memoryInstruction,
     ``CIL.Safety.staticInstruction, ``CIL.Safety.staticLoad, ``CIL.Safety.staticAddress,
@@ -44,8 +45,10 @@ def loopFactHeads : List Lean.Name :=
     ``CIL.Safety.loadValue, ``CIL.Safety.loadSlot, ``CIL.Safety.storeValue,
     ``CIL.Safety.SpanView.element,
     ``CIL.Safety.SpanView.slice, ``CIL.Safety.SpanView.validate, ``CIL.Safety.SpanView.width,
-    ``CIL.Safety.SpanView.writable, ``CIL.Safety.ArrayView.validate, ``CIL.Safety.form,
-    ``CIL.Safety.add]
+    ``CIL.Safety.SpanView.writable, ``CIL.Safety.ArrayView.validate,
+    ``CIL.Safety.ArrayView.elementType, ``CIL.Safety.form,
+    ``CIL.Safety.add, ``CIL.Safety.sharedPool, ``CIL.Safety.poolReceiver,
+    ``CIL.Safety.rentArray, ``CIL.Safety.returnArray]
 
 /-- The facts about caller storage that read only allocations, so a loop frame carries them from
     its caller's memory to its own (`CIL.Safety.LoopCallerFacts`), with the lemma that does. -/
@@ -300,9 +303,9 @@ partial def executionMemories (expression : Lean.Expr) : Array Lean.Expr :=
     | _ => #[]
 
 open Lean Meta in
-/-- The scope of a loop goal: for `LoopReaches` or `LoopTerminates`, its states, any
-    postcondition and, only when the program reads an argument, the arguments; for any other
-    goal, all of it. -/
+/-- The scope of a loop goal: for `LoopReaches`, `LoopTerminates` or `LoopUnwinds`, its states,
+    any postcondition or predicate of the unwound memory and, only when the program reads an
+    argument, the arguments; for any other goal, all of it. -/
 def loopGoalScope (target : Expr) : MetaM LoopGoalScope := do
   let arguments := target.getAppArgs
   let (states, post) :=
@@ -311,13 +314,19 @@ def loopGoalScope (target : Expr) : MetaM LoopGoalScope := do
     else if let some #[_, _, _, post, source] :=
         argumentsOf? target `CIL.Safety.LoopTerminates 5 then
       (#[source], #[post])
+    else if let some #[_, _, _, _, after, source] :=
+        argumentsOf? target `CIL.Safety.LoopUnwinds 6 then
+      (#[source], #[after])
     else (#[], #[])
   if states.isEmpty then
     let memories := executionMemories target
     let memories := if memories.isEmpty then none else some memories
     return { parts := #[target], memories, returns := true }
-  -- Non-empty `states` means `target` is one of the two five-argument loop goals above.
-  let #[program, _, methodArguments, _, _] := arguments
+  -- Non-empty `states` means `target` is one of the loop goals above, whose first three
+  -- arguments are the program, the method and its arguments.
+  let some program := arguments[0]?
+    | throwError "loopGoalScope: expected a loop goal, but found{indentExpr target}"
+  let some methodArguments := arguments[2]?
     | throwError "loopGoalScope: expected a loop goal, but found{indentExpr target}"
   let read := if ← readsArguments program then #[methodArguments] else #[]
   let parts := states ++ post ++ read

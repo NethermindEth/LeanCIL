@@ -13,7 +13,9 @@ internal static partial class Program
         "Usage: leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory " +
         "[profile|@profile.json] [--assembly 'assembly name or full identity'] [--type-argument System.UInt64]... " +
         "[--assume-initialized Namespace.Type]... [--reference Lib.dll]... [--import Lib.leancil.contracts]... " +
-        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...";
+        "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
+        "[--assume-interface-contract 'Type::Member(parameter-types)=Module.contract']... " +
+        "[--assume-interface-source Module=path.lean]...";
 
     const string CheckUsage =
         "Usage: leancil check output-directory [--assembly-path assembly.dll] " +
@@ -57,19 +59,15 @@ internal static partial class Program
 
     internal static int CheckExtraction(string output) => Main(["check", output]);
 
-    /// <summary>The extracted methods, each defined from its decoder.</summary>
-    internal sealed record MethodDefinitions(MethodDefinition[] Methods);
-
     /// <summary>Runs <c>extract</c> or <c>check</c> in this process without printing its report;
-    /// a rejection throws instead of returning an exit code. A batch shares the files read by earlier runs, and
-    /// `definitions` receives the extracted methods.
+    /// a rejection throws instead of returning an exit code.
     /// </summary>
     internal static Sha256Digest? RunQuietly(string[] args, ExtractionBatch? batch = null,
-        Action<MethodDefinitions>? definitions = null)
+        Blockers.EntryExtraction? admission = null)
     {
         if (args is not ["extract" or "check", ..]) throw new ArgumentException(Usage);
         Sha256Digest? accepted = null;
-        Run(args, batch, report: TextWriter.Null, rethrow: true, definitions: definitions,
+        Run(args, batch, report: TextWriter.Null, rethrow: true, admission: admission,
             checkedManifest: digest => accepted = digest);
         return accepted;
     }
@@ -91,7 +89,8 @@ internal static partial class Program
     static int Run(string[] args, ExtractionBatch? batch = null,
         Action<TemplateEmitter.Variant>? checkedTemplate = null, TextWriter? report = null, bool rethrow = false,
         Action<ProofOutline.Extraction>? inspect = null, bool refresh = false,
-        Action<MethodDefinitions>? definitions = null, Action<Sha256Digest>? checkedManifest = null, bool gateInput = false)
+        Blockers.EntryExtraction? admission = null, Action<Sha256Digest>? checkedManifest = null,
+        bool gateInput = false)
     {
         report ??= Console.Out;
         if (args.Length == 0 || args is ["--help"] or ["-h"])
@@ -203,6 +202,7 @@ internal static partial class Program
             string? expectedAssembly = null;
             string? assemblyOverride = null;
             ImportOptions importOptions = new();
+            InterfaceAssumptions interfaceAssumptions = new();
             List<string> entryTypeArguments = [];
             List<string> referencePaths = [];
             var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
@@ -214,6 +214,12 @@ internal static partial class Program
                     string option = args[index];
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
                     importOptions.Add(option, args[index]);
+                }
+                else if (InterfaceAssumptions.Names(args[index]))
+                {
+                    string option = args[index];
+                    if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
+                    interfaceAssumptions.Add(option, args[index]);
                 }
                 else if (args[index] == "--type-argument")
                 {
@@ -279,7 +285,7 @@ internal static partial class Program
                     throw new InvalidDataException("Initialization assumptions differ from the recorded extraction.");
                 initializedTypes.UnionWith(names);
             }
-            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 3)
+            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 4)
                 throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
             var assemblyPath = recordedCheck
                 ? assemblyOverride ?? Path.GetFullPath(recorded!.Value.GetProperty("assemblyPath").GetString()!, output)
@@ -316,7 +322,9 @@ internal static partial class Program
                     global::Program.ExtractionIdentity.Resolve(output, pin.GetProperty("path").GetString()!),
                     pin.GetProperty("sha256").GetString()!));
             referenceSources.AddRange(referencePaths.Select(path => new PinnedAssemblies.Source(path)));
-            using PinnedAssemblies pinned = new(assemblySnapshot, referenceSources, batch);
+            using var owned = admission is null
+                ? new PinnedAssemblies(assemblySnapshot, referenceSources, batch) : null;
+            var pinned = owned ?? admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
             ModuleDefinition module = pinned.Selected;
             foreach ((JsonElement record, var reference) in recordedReferences.Zip(pinned.References))
                 if (record.GetProperty("assemblyIdentity").GetString() != reference.Pin.Identity ||
@@ -324,8 +332,10 @@ internal static partial class Program
                     throw new InvalidDataException("Stale or mismatched verification artifact: referenced assembly " +
                         $"{CliPaths.Display(reference.Path)} is not the recorded " +
                         $"{record.GetProperty("assemblyIdentity").GetString()}.");
-            var symbols = Symbols.Read(module, assemblyPath, out var symbolNotice,
-                batch is null ? null : batch.ReadPdb);
+            string? symbolNotice = null;
+            var symbols = admission is null
+                ? Symbols.Read(module, assemblyPath, out symbolNotice, batch is null ? null : batch.ReadPdb)
+                : admission.Symbols;
             var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
             stage = "contract import validation";
             List<ImportResolution.Source> importSources = [];
@@ -360,13 +370,28 @@ internal static partial class Program
                 }
             // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
             importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
-            using ImportResolution imports = new(importSources);
+            if (recorded is { } recordedAssumptions &&
+                recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
+            {
+                if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count > 0)
+                    throw new ArgumentException("check replays the recorded assumed interface contracts; do not pass them again.");
+                foreach (JsonElement contract in assumed.GetProperty("contracts").EnumerateArray())
+                    interfaceAssumptions.Add(InterfaceAssumptions.ContractOption,
+                        contract.GetProperty("member").GetString() + "=" + contract.GetProperty("contractConstant").GetString());
+                foreach (JsonElement contractSource in assumed.GetProperty("sources").EnumerateArray())
+                    interfaceAssumptions.Add(InterfaceAssumptions.SourceOption, contractSource.GetProperty("module").GetString() +
+                        "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
+            }
+            interfaceAssumptions.Validate();
+            using ImportResolution imports = new(importSources) { Interfaces = interfaceAssumptions };
+            using var interfaceScope = interfaceAssumptions.Activate(pinned);
             using var enumMetadata = EnumTypes.BeginScope();
             stage = "metadata and CIL validation";
             var callSites = new ResolvedCallSites();
             MethodDefinition[] methods = MetadataValidation.Validate(module, expectedAssembly ?? assemblyIdentity,
                 entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
-                importedByref: type => imports.ValidateByref(type, profile), callSites: callSites);
+                importedByref: type => imports.ValidateByref(type, profile), rewrites: admission?.Rewrites,
+                callSites: callSites);
             foreach (var node in imports.Nodes)
                 if (pinned.References.Any(reference => reference.Pin.Identity == node.AssemblyIdentity))
                     throw new InvalidDataException(
@@ -422,12 +447,12 @@ internal static partial class Program
 
                     """;
             SortedDictionary<string, string> importModules = imports.InterfaceModules();
-            if (imports.Bindings.Count > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
+            if (imports.SlotCount > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
             string manifest = JsonSerializer.Serialize(new
             {
-                schema = 3,
+                schema = 4,
                 imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
                 {
                     ImplementationPath = Path.GetRelativePath(output, binding.ImplementationPath).Replace('\\', '/'),
@@ -438,6 +463,22 @@ internal static partial class Program
                     SidecarPath = Path.GetRelativePath(output, node.SidecarPath).Replace('\\', '/'),
                     ImplementationPath = Path.GetRelativePath(output, node.ImplementationPath).Replace('\\', '/')
                 }, ContractInterface.Json)),
+                interfaceContracts = imports.InterfaceBindings.Select((binding, index) => new
+                {
+                    slot = imports.Bindings.Count + index, identity = binding.Identity, member = binding.Member,
+                    contractConstant = binding.ContractConstant, contractKind = "method",
+                    parameterCount = binding.ParameterCount, returnsValue = binding.ReturnsValue
+                }),
+                interfaceAssumptions = new
+                {
+                    contracts = interfaceAssumptions.Contracts.Select(pair =>
+                        new { member = pair.Key, contractConstant = pair.Value }),
+                    sources = interfaceAssumptions.Sources.Select(pair => new
+                    {
+                        module = pair.Key, path = Path.GetRelativePath(output, pair.Value).Replace('\\', '/'),
+                        sha256 = Hash(File.ReadAllBytes(pair.Value))
+                    })
+                },
                 importModules = importModuleHashes,
                 assemblyPath = recorded?.GetProperty("assemblyPath").GetString()
                     ?? Path.GetRelativePath(output, Path.GetFullPath(assemblyPath)).Replace('\\', '/'),
@@ -523,6 +564,11 @@ internal static partial class Program
                     ? $"  Caller assumption: {name} keeps the array its static constructor stored, " +
                         "with unchanged elements."
                     : $"  Caller assumption: {name} keeps the value its static constructor stored.");
+            foreach (var binding in imports.InterfaceBindings)
+                report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
+                    $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +
+                    "it. Each call's result and effect are assumed determined by the receiver, the arguments and the " +
+                    "modelled memory.");
             foreach (var name in opaqueStaticValues)
                 report.WriteLine($"  Unknown static value: {name} is not computed; " +
                     "loads read the caller's static binding.");
@@ -541,7 +587,7 @@ internal static partial class Program
                     DecoderInputs = emitted.TemplateInputs, ImageRows = emitted.ImageRows, Declarations = declarations
                 });
             }
-            definitions?.Invoke(new(methods));
+            if (admission is not null) admission.DecodedMethods = [.. methods.Select(method => method.FullName)];
             if (args[0] == "check" && !refresh)
             {
                 inspect?.Invoke(new(methods, emitted.Outlines, emitted.Views,

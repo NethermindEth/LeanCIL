@@ -135,7 +135,8 @@ private theorem nativeDispatchStorage_span {context : NativeDispatchContext} {ty
     spanStored storage = false ∧ spanLocal type = false := by
   revert stored
   cases type <;> simp [nativeDispatchStorage, nativeDispatchInteger, bind, Option.bind_eq_some_iff,
-    spanLocal, spanStorage, TypeExpr.spanApplication?] <;> (intros; subst_vars; rfl)
+    spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?] <;>
+    (intros; subst_vars; rfl)
 #print axioms nativeDispatchStorage_span
 
 /-- A generic instance's storage is span storage exactly for a span type. -/
@@ -160,7 +161,9 @@ private theorem typeStorage_apply_span {layouts : List RawLayout} {scope : Strin
         simp only [pure, Option.some.injEq] at found
         subst found
         rfl
-      · simp
+      · intro memory
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp memory
+        rfl
     simp only [typeStorage, typeStorageAt, spanned] at stored
     simp only [Option.isSome_some]
     cases element
@@ -200,7 +203,7 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
         Functor.map, Option.map] at stored <;>
       cases stored <;> rfl
   case pointer element =>
-    simp only [spanLocal, spanStorage, TypeExpr.spanApplication?]
+    simp only [spanLocal, spanStorage, TypeExpr.spanApplication?, TypeExpr.byteMemoryAccess?]
     cases element <;> simp only [typeStorage, typeStorageAt] at stored <;>
       (repeat' split at stored) <;> first | (cases stored; rfl) | simp_all [spanStored]
     obtain ⟨_, -, found⟩ := Option.bind_eq_some_iff.mp stored
@@ -221,8 +224,8 @@ private theorem typeStorage_span {layouts : List RawLayout} {type : TypeExpr}
     · cases found
   all_goals unfold typeStorage typeStorageAt at stored
   all_goals (try split at stored) <;> cases storage <;>
-    simp_all [spanStored, spanLocal, spanStorage, TypeExpr.spanApplication?, bind,
-      Option.bind_eq_some_iff]
+    simp_all [spanStored, spanLocal, spanStorage, TypeExpr.spanApplication?,
+      TypeExpr.byteMemoryAccess?, bind, Option.bind_eq_some_iff]
   all_goals
     (try obtain ⟨_, -, stored⟩ := stored)
     (repeat' split at stored) <;> simp_all

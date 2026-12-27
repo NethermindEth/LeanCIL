@@ -605,7 +605,8 @@ Starting from the same well-formed memory with bounded static bindings and bound
 literals, `ProgramRenaming.invoke_scalars` transfers a successful checked invocation with the same
 fuel and exact scalar results. Its final memories satisfy `BytesBelow` at the initial allocation counter:
 the caller's allocations, bytes and authority agree exactly. They satisfy `SlotsAgreeBelow` too:
-a caller field holds the same reference in both wherever the source holds null or a caller
+collection states agree on caller identities, and a caller field holds the same reference
+in both wherever the source holds null or a caller
 reference, while a field holding a fresh object may name another identity in the target.
 `invoke_confined` carries a `MemoryBelow` preservation claim, field references included, from the
 initial memory to the target's final memory. `ProgramRenaming.raises` transfers a named exception

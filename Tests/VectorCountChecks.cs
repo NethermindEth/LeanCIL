@@ -28,18 +28,11 @@ partial class Program
         foreach (var profile in new[] { "scalar", "x64-sse42", "x64-v3", "arm64-advsimd" })
         {
             var pending = new GeneratedQueue(verification, assembly);
-            var operands = new GeneratedEvidence(Path.Combine(root, profile, "Operands"));
-            ExtractBatch("extract", "Examples", expected.Select(example =>
-                new GeneratedExtraction(assembly, methods[example.Name].FullName,
-                    Path.Combine(root, profile, example.Name), profile)));
             foreach (var (name, count) in expected)
             {
                 var method = methods[name];
                 var output = Path.Combine(root, profile, name);
-                var operandProof = Path.Combine(output, "Operand.lean");
-                File.Copy(Path.Combine(output, "Extracted.lean"), operandProof, true);
-                ModelOperandChecks.Append(operandProof, method, _ => $".constant {count}");
-                operands.Add(operandProof, $"PASS exact vector count operand: {name} [{profile}]");
+                Directory.CreateDirectory(output);
                 var proof = Path.Combine(output, "Proof.lean");
                 File.WriteAllText(proof, $$"""
                     import Extracted
@@ -56,10 +49,13 @@ partial class Program
                     #print axioms correctness
                     end ExampleProof
                     """);
-                pending.Add(new(method.FullName, proof, output, Profile: profile),
-                    () => Console.WriteLine($"PASS compiled vector count: {name} [{profile}]"));
+                ModelOperandChecks.Append(proof, method, _ => $".constant {count}");
+                pending.Add(new(method.FullName, proof, output, Profile: profile), () =>
+                {
+                    Console.WriteLine($"PASS exact vector count operand: {name} [{profile}]");
+                    Console.WriteLine($"PASS compiled vector count: {name} [{profile}]");
+                });
             }
-            operands.Check();
             pending.Flush();
         }
 
