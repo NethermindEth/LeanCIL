@@ -52,11 +52,11 @@ def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEn
       code := decoded.code, initLocals := decoded.initLocals, handlers := decoded.handlers }
     arguments
 
-/-- Find a unique matching type row in a carried slice. Forwarders are resolved against
-the referenced assembly's identity columns before the implementation is searched. -/
+/-- Resolve a type reference from its own slice to a unique carried definition, following
+    forwarders by the referenced assembly's identity columns. -/
 private def constructorTypeLinks (env : MetadataEnv) (slices : List MetadataSlice)
-    (token : Nat) : Option (List MetadataLink) := do
-  let (columns, _, parts) ← (typeRefQualified env 0 resolveFuel token).toOption
+    (source token : Nat) : Option (List MetadataLink) := do
+  let (columns, _, parts) ← (typeRefQualified env source resolveFuel token).toOption
   let some referenced ← (env.referencePosition columns token).toOption | none
   let slice ← slices[referenced]?
   let index ← (env.slice referenced token).toOption
@@ -132,14 +132,17 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     let [position] := identities.zipIdx.filterMap (fun (id, i) =>
         if id == callee.assembly.identity then some i else none) | none
     return (⟨linkDefinition, token, position, callee.closed.token⟩ : MetadataLink)
-  let index ← (env.slice 0 first).toOption
-  let links := body.metadata.own.rows.flatMap fun (key, _) =>
-    if metadataTableOf key == Table.typeRef && (index.link linkDefinition key).isNone then
-      (constructorTypeLinks env initial.slices key).getD []
-    else []
-  let ordered := (members ++ links).foldr insertConstructorLink body.metadata.own.links
-  let own := { body.metadata.own with links := ordered }
-  let metadata := { initial with own }
+  -- Carrying a facade also changes how the caller's references resolve their base types.
+  let originals ← body.metadata.slices.zipIdx.mapM fun (slice, position) => do
+    let index ← (env.slice position first).toOption
+    let links := slice.rows.flatMap fun (key, _) =>
+      if metadataTableOf key == Table.typeRef && (index.link linkDefinition key).isNone then
+        (constructorTypeLinks env initial.slices position key).getD []
+      else []
+    let additions := if position == 0 then members ++ links else links
+    return { slice with links := additions.foldr insertConstructorLink slice.links }
+  let own :: others := originals | none
+  let metadata : MethodMetadata := { own, others := others ++ dependencies }
   let tables ← metadata.tables.toOption
   let linked := { body with metadata, identities, tables, pinned := pins }
   let env ← linked.environment.toOption

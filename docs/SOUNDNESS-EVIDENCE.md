@@ -623,10 +623,12 @@ that constructor reads no resource. The constructor's body gains the facade slic
 `System.Object`, and the call is linked `.direct` to that physical constructor, the first of the
 four CoreLib rows `ExceptionMessageCtor`, `ExceptionCtor`, `ObjectCtor` and `SetHResult`. The
 runtime slices follow any pinned references the constructor already uses. Their declaring-type
-links name the resulting slice positions. The decoder checks the external call and reads its
-token at the original instruction boundary. The linked body must decode with that same token
-at the same site. This checks instance field indices against the inherited fields from the
-carried rows, as [Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
+links name the resulting slice positions. The caller and each pinned reference resolve their
+own references to types in the carried facade, including a library helper's `System.Object` base.
+The decoder checks the external call and reads its token at the original instruction boundary.
+The linked body must decode with that same token at the same site. This checks instance field
+indices against the inherited fields from the carried rows, as
+[Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
 
 `Extracted.translation_valid.invoke target fuel args budget` starts from empty caller storage
 and reports binding, image loading and execution separately. The pinned .NET 11.0.0 Windows
