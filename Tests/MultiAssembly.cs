@@ -58,8 +58,16 @@ public interface IGet { ulong Get(); }
 public struct Holder : IGet { public ulong Value; public ulong Get() => Value + 1; }
 public struct GenericOn<T> : IFlag where T : unmanaged { public static bool IsActive => true; }
 public struct GenericPlain<T> : IScale where T : unmanaged { }
-// Last, so its constructor does not renumber the methods before it, whose tokens the strict audit cases name.
+// Append new types after the methods whose tokens the strict audit cases name.
 public sealed class Marker { }
+public static class Limits
+{
+    public static readonly ulong Cap = 16777216;
+    public static readonly ulong Seed = Echo(42);
+    public static readonly int[] Table = new int[2];
+    static ulong Echo(ulong x) => x;
+    public static ulong Clamp(ulong x) => x < Cap ? x : Cap;
+}
 """;
 
 string Library(string name, string step, string properties = "") =>
@@ -114,6 +122,13 @@ public struct Counter
         cell.Value = x;
         return Mix.Step(cell.Value);
     }
+}
+public static class LimitReader
+{
+    public static ulong Capped(ulong x) => x < Limits.Cap ? x : Limits.Cap;
+    public static ulong Seed() => Limits.Seed;
+    public static ulong Clamped(ulong x) => Limits.Clamp(x);
+    public static int Element() => Limits.Table[0];
 }
 """);
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
@@ -280,6 +295,35 @@ Decided(("RunAppGenericOff", false), ("RunGenericOn", true));
 Proved("ScaledGenericPlain", "MultiFixture.Application::ScaledGenericPlain(ulong)",
     "Tests/MultiAssembly/Scaled.lean", referencedBody: true);
 
+// Static readonly values and static constructors of Lib types, under initialization assumptions named
+// `Namespace.Type, Assembly`: App loads Lib's literal and helper-initialized fields, and Lib loads its own.
+const string capped = "MultiFixture.LimitReader::Capped(ulong)";
+const string limitsType = "MultiFixture.Limits";
+string[] limits = ["--assume-initialized", limitsType + ", " + libName];
+Proved("Capped", capped, "Tests/MultiAssembly/Capped.lean",
+    referencedBody: false, limits);
+Proved("Seed", "MultiFixture.LimitReader::Seed()", "Tests/MultiAssembly/Seed.lean",
+    referencedBody: true, limits);
+Proved("Clamped", "MultiFixture.LimitReader::Clamped(ulong)", "Tests/MultiAssembly/Capped.lean",
+    referencedBody: true, limits);
+Proved("Seeded", "MultiFixture.Application::Seeded(ulong)", "Tests/MultiAssembly/Seeded.lean",
+    referencedBody: true, "--assume-initialized", "MultiFixture.Seeded, " + libName);
+JsonElement limitsIdentity = JsonSerializer.Deserialize<JsonElement>(
+    File.ReadAllText(Path.Combine(Artifact("Clamped"), "identity.json")));
+string limitsAssembly = limitsIdentity.GetProperty("references")[0].GetProperty("assemblyIdentity").GetString()!;
+JsonElement assumption = limitsIdentity.GetProperty("initializationAssumptions").EnumerateArray().Single();
+JsonElement capField = limitsIdentity.GetProperty("staticIdentities").EnumerateArray().Single();
+const string capName = "System.UInt64 MultiFixture.Limits::Cap";
+if (assumption.GetProperty("assemblyIdentity").GetString() != limitsAssembly ||
+    assumption.GetProperty("typeName").GetString() != limitsType ||
+    capField.GetProperty("assemblyIdentity").GetString() != limitsAssembly ||
+    capField.GetProperty("fieldName").GetString() != capName ||
+    limitsIdentity.GetProperty("staticValues").EnumerateArray().Single().GetString() != capName + ", " + libName)
+    throw new InvalidOperationException("A referenced initialization assumption is not scoped to its assembly:\n" +
+        limitsIdentity);
+Run([.. cli, "check", Artifact("Clamped")]);
+Console.WriteLine("PASS a referenced type's initialization assumption and static value name its pinned assembly");
+
 // Compile the caller against the original facade, then supply the facade that forwards the type.
 (string Caller, string[] References) ProveForwardedCall()
 {
@@ -356,8 +400,26 @@ RejectedExtract("duplicate reference", "Duplicate pinned assembly identity", dir
 RejectedExtract("version mismatch", "Pinned assembly does not match its reference", direct, Reference(versioned));
 RejectedExtract("platform reference", "Platform assemblies are runtime models",
     direct, [.. Reference(lib), .. Reference(typeof(object).Assembly.Location)]);
-RejectedExtract("referenced static initialiser", "Unsupported static initialisation in a referenced assembly",
+RejectedExtract("referenced static initialiser",
+    $"pass --assume-initialized \"MultiFixture.Seeded, {libName}\"",
     "MultiFixture.Application::Seeded(ulong)", Reference(lib));
+RejectedExtract("referenced static value", $"requires --assume-initialized \"{limitsType}, {libName}\"",
+    capped, Reference(lib));
+RejectedExtract("referenced static array", "Unsupported referenced static array",
+    "MultiFixture.LimitReader::Element()", [.. Reference(lib), .. limits]);
+// A referenced type is named with its assembly; the bare name could be any pinned assembly's type.
+RejectedExtract("unqualified referenced initialization", "Initialization assumption must name a type",
+    capped, [.. Reference(lib), "--assume-initialized", limitsType]);
+string[] bothVersions = [.. Reference(lib), .. Reference(versioned)];
+RejectedExtract("ambiguous initialization", "Ambiguous initialization assumption",
+    capped, [.. bothVersions, .. limits]);
+string qualifiedLimits = limitsType + ", " + limitsAssembly;
+RejectedExtract("wrong version initialized", $"requires --assume-initialized \"{qualifiedLimits}\"",
+    capped, [.. bothVersions, "--assume-initialized", limitsType + ", " +
+        System.Reflection.AssemblyName.GetAssemblyName(versioned).FullName]);
+Run([.. cli, "extract", app, capped, Artifact("Qualified"), .. bothVersions,
+    "--assume-initialized", qualifiedLimits]);
+Run([.. cli, "check", Artifact("Qualified")]);
 RejectedExtract("unpinned entry type argument", "no single pinned --reference assembly",
     "MultiFixture.Application::Size(ulong)", "--type-argument", "MultiFixture.Cell, Other");
 // An interface of an unpinned assembly could hide a more specific body, so the default is not selected.

@@ -149,16 +149,21 @@ If the caller guarantees successful initialization before invocation, record tha
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
 ```
 
-Repeat `--assume-initialized` for each required type, using its exact metadata name. An assumption
-applies only to the named type in this assembly and does not propagate to helper types. It does
-not execute or prove initialization, or admit calls to static constructors.
+Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
+pinned `--reference` is named with that assembly's simple name, as
+`--assume-initialized "Namespace.Type, Lib"`, or with its full identity when two pins share the
+simple name. The extractor rejects ambiguous names and records each assumption under the
+declaring assembly's full identity in `initializationAssumptions`. An assumption applies only
+to the named type and does not propagate to helper types. It does not execute or prove
+initialization, or admit calls to static constructors.
 
-An assumption enables `ldsfld` of the type's static readonly struct fields whose value its static
+An assumption enables `ldsfld` of the type's static readonly value fields whose value its static
 constructor fixes (see [static readonly values](OPCODES.md#static-readonly-values)). Each such
 field is recorded in `staticValues` and reported as a caller assumption that it keeps the value
 its static constructor stored. A field whose value extraction cannot compute is also listed in
 `opaqueStaticValues` and reported as `Unknown static value`; its loads read the caller's static
-binding. A primitive array field is reported as keeping the array its static constructor stored,
+binding. Fields of references carry the assembly name in both lists. A primitive array field of
+the selected assembly is reported as keeping the array its static constructor stored,
 with unchanged elements.
 
 The generated Lean source and identity manifest retain the assumptions; `check` reuses them and
@@ -195,8 +200,11 @@ classes and the methods of its closed generic structs are specialized from its o
 their bodies stay attributed to its pin. A closed generic struct such as `Lib.Pair<ulong>` is laid
 out from the assembly that defines it, and its type arguments may be value types of the selected
 assembly or of any pinned reference, in either direction. Reference-type arguments, reference
-fields and layout cycles are rejected, as are static field loads, `calli` and types with static
-constructors in a referenced assembly. A closed entry type argument may name one of its structs as
+fields and layout cycles are rejected, as is `calli` in a referenced assembly.
+Under a qualified [initialization assumption](#initialization-assumptions), both assemblies
+can read the reference's static readonly values and call methods of the initialized type.
+Static primitive arrays and RVA data remain restricted to the selected assembly.
+A closed entry type argument may name one of its structs as
 `Namespace.Type, Assembly`, by simple or full assembly name:
 
 ```sh

@@ -86,16 +86,24 @@ internal static partial class StaticValues
         if (field is not null && ThreadStatic(field))
             throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  A [ThreadStatic] " +
                 "field holds a per-thread value that its static constructor does not initialize.");
-        if (field is null || reference.DeclaringType.Scope != module || reference.DeclaringType is TypeSpecification ||
-            field.Module != module || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
+        ModuleDefinition? home = reference.DeclaringType.Scope == module ? module :
+            PinnedAssemblies.Active?.ModuleOf(reference.DeclaringType);
+        if (field is null || home is null || reference.DeclaringType is TypeSpecification ||
+            field.Module != home || reference.FullName != field.FullName || !field.IsStatic || !field.IsInitOnly ||
             (field.Attributes & FieldAttributes.HasFieldRVA) != 0 ||
             field.DeclaringType.HasGenericParameters)
-            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only same-assembly " +
-                "static readonly integer, enum, reference-free struct or primitive array fields are loaded.");
-        if (ArrayElementOf(field) is null) RuntimeModels.ValidateTypeIdentity(field.FieldType, module, architecture);
+            throw new InvalidDataException($"Unsupported static field load: {reference.FullName}\n  Only static " +
+                "readonly integer, enum or reference-free struct fields of pinned assemblies and primitive " +
+                "array fields of the selected assembly are loaded.");
+        if (ArrayElementOf(field) is null) RuntimeModels.ValidateTypeIdentity(field.FieldType, home, architecture);
         _ = Width(field, architecture);
         return field;
     }
+
+    /// <summary>Each loaded field's name, qualified by its pin when a reference declares it.</summary>
+    internal static SortedSet<string> DisplayNames(IEnumerable<Value> values, ModuleDefinition selected) =>
+        new(values.Select(value => InitializationNames.Qualified(
+            value.Field.FullName, value.Field.Module, selected)), StringComparer.Ordinal);
 
     internal static Value Resolve(FieldReference reference, ModuleDefinition module, string architecture = "scalar") =>
         new Context(module).Resolve(reference, architecture);
