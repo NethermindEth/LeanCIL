@@ -1172,6 +1172,20 @@ theorem interpolation_character :
   decide +kernel
 #print axioms interpolation_character
 
+/-- The value remains live at the formatted call and must match the primitive's stack kind. -/
+theorem interpolation_stack_kind :
+    let role := some (FoldRole.interpolation false)
+    let character := instr 32 40 (formattedSite (.primitive .char))
+    let long := instr 32 40 (formattedSite (.primitive .int64))
+    scalarTransfer addRaw character [.word32, .object] role = some [.word32, .object] ∧
+    scalarTransfer addRaw long [.word64] role = some [.word64] ∧
+    scalarTransfer addRaw character [] role = none ∧
+    scalarTransfer addRaw character [.object] role = none ∧
+    scalarTransfer addRaw character [.word64] role = none ∧
+    scalarTransfer addRaw long [.word32] role = none := by
+  decide +kernel
+#print axioms interpolation_stack_kind
+
 /-- An external exception constructor taking a single string from the stack. -/
 private def messageConstructor (owner : String) (scope := runtimeScope) : RawInstruction :=
   let method : MethodRef :=
