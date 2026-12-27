@@ -92,6 +92,14 @@ theorem assignment_confined (memory stored : Safety.Memory) (view : SpanView)
   storeSpanField_confined assigned (List.mem_singleton_self _)
 #print axioms assignment_confined
 
+/-- Even the entry for the field's own allocation stays unchanged in the collection table. -/
+theorem assignment_preserves_collections (memory stored : Safety.Memory) (view : SpanView)
+    (address : Reference) (assigned : storeSpanField memory address view = .ok stored) :
+    stored.collections = memory.collections := by
+  obtain ⟨_, rfl⟩ := storeSpanField_ok assigned
+  rfl
+#print axioms assignment_preserves_collections
+
 /-- A write to `Tag` keeps the view `Buffer` loads, typed at its declaration. -/
 theorem buffer_survives_tag (memory written : Safety.Memory) (view : SpanView) (field : Reference)
     (loaded : loadSpanField memory field = .ok view)

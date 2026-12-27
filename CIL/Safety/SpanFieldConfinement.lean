@@ -5,16 +5,14 @@ import CIL.Safety.ViewReuse
 /-!
 # Span field assignments are confined
 
-Assigning a span field writes its reference slot and length cells and grants read authority over
-its 16 bytes, and changes nothing else. So the assignment is `Confined` to any footprint that
-lists the field (`storeSpanField_confined`), which is how a contract of a method that assigns a
-span field of a struct it is handed states the memory it changes.
+Assigning a span field writes its reference slot and length cells and grants read access.
+The collection table stays unchanged, even for the allocation that holds the field.
+`storeSpanField_confined` lets a method contract list just those 16 bytes in its footprint.
 -/
 
 namespace CIL.Safety
 
-/-- The memory once a span field holds a view changes only the field's slot, its length cells and
-    its read authority, all inside its 16 bytes. -/
+/-- Writing a view changes only the field's reference slot, length cells and read authority. -/
 theorem spanFieldWrite_confined {footprint : List (Reference × Nat)} {memory : Memory}
     {field : Reference} (view : SpanView) (member : (field, spanFieldSize) ∈ footprint) :
     Confined footprint memory (spanFieldWrite memory field view) := by
