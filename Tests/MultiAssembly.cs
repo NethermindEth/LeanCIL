@@ -68,6 +68,7 @@ public static class Limits
     static ulong Echo(ulong x) => x;
     public static ulong Clamp(ulong x) => x < Cap ? x : Cap;
 }
+public struct StructLimits { public ulong Value; public static readonly ulong Seed = 42; }
 """;
 
 string Library(string name, string step, string properties = "") =>
@@ -129,6 +130,12 @@ public static class LimitReader
     public static ulong Seed() => Limits.Seed;
     public static ulong Clamped(ulong x) => Limits.Clamp(x);
     public static int Element() => Limits.Table[0];
+    public static ulong StructSeed()
+    {
+        StructLimits value = default;
+        value.Value = StructLimits.Seed;
+        return value.Value;
+    }
 }
 """);
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
@@ -304,6 +311,8 @@ Proved("Capped", capped, "Tests/MultiAssembly/Capped.lean",
     referencedBody: false, limits);
 Proved("Seed", "MultiFixture.LimitReader::Seed()", "Tests/MultiAssembly/Seed.lean",
     referencedBody: true, limits);
+Proved("StructSeed", "MultiFixture.LimitReader::StructSeed()", "Tests/MultiAssembly/Seed.lean",
+    referencedBody: false, "--assume-initialized", "MultiFixture.StructLimits, " + libName);
 Proved("Clamped", "MultiFixture.LimitReader::Clamped(ulong)", "Tests/MultiAssembly/Capped.lean",
     referencedBody: true, limits);
 Proved("Seeded", "MultiFixture.Application::Seeded(ulong)", "Tests/MultiAssembly/Seeded.lean",

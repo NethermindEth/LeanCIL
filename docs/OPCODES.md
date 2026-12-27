@@ -644,8 +644,8 @@ value-returning method or a parameter are rejected with the modified type in the
 
 ### Static readonly values
 
-A `static readonly` field of the selected assembly or of a pinned reference is read as a fixed value
-when its static constructor stores it exactly once and its declaring type is named by
+A `static readonly` field on a class or struct in the selected assembly or a pinned reference is
+read as a fixed value when its static constructor stores it exactly once and the type is named by
 `--assume-initialized`. Each initializer is read in the field's own assembly, so "same-assembly"
 below means the assembly that declares the field. The admitted
 initializers are a checked helper call, a copy of an earlier field, a direct integer literal and

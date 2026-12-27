@@ -195,12 +195,13 @@ theorem RuntimeModelsAgree.foldOwnedSite {closed : RawMethod} {reachable : List 
 private def pinnedStaticOwner (methodOwner : String) (descriptor : StaticDescriptor) : Bool :=
   let scope := String.ofList ((metadataChars methodOwner).takeWhile (· != ':'))
   if scope.isEmpty || !ownedBy scope methodOwner then false else
-  match descriptor.field.owner with
-  | .object assembly _ | .atom assembly _ _ =>
+  let admits := fun (assembly : String) =>
     scope == assembly || descriptor.array.isNone && !assembly.isEmpty &&
       assembly != runtimeScope && assembly != coreLibraryScope
+  match descriptor.field.owner with
+  | .object assembly _ | .atom assembly _ _ => admits assembly
   | .primitive _ => scope == runtimeScope
-  | .aggregate identity _ => ownedBy scope identity
+  | .aggregate identity _ => (flatOwnerScope? identity).any admits
   | _ => false
 
 /-- Loads and addresses bind immutable storage; an array field is only loaded. A store does not
