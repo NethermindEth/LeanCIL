@@ -152,7 +152,7 @@ if (Sha(substitute) == libSha)
 
 string Artifact(string name) => fixture.Artifact(name);
 string[] Reference(string path) => MultiAssemblyFixture.Reference(path);
-// One Lean check covers every accepted case; `leancil verify` runs only where its recheck is tested.
+// Batch the ordinary proofs. Verify the bound CoreLib constructor in its own module.
 GeneratedEvidence evidence = new(Path.Combine(root, "accepted"));
 
 string Extract(string name, string selector, bool referencedBody, string[] extra)
@@ -190,7 +190,8 @@ void Proved(string name, string selector, string proof, bool referencedBody, par
 void Verified(string name, string selector, string proof, bool referencedBody, params string[] extra)
 {
     _ = Extract(name, selector, referencedBody, extra);
-    Run([.. cli, "verify", Artifact(name), "--proof", At(proof), "--theorem", "MultiAssemblyProof.correctness"]);
+    Run([.. cli, "verify", Artifact(name), "--proof", At(proof), "--theorem", "MultiAssemblyProof.correctness"],
+        streamOutput: true, progress: "Verify " + name);
     Console.WriteLine("PASS cross-assembly " + name + ": verified through the CLI");
 }
 
@@ -309,7 +310,7 @@ Proved("ScaledGenericPlain", "MultiFixture.Application::ScaledGenericPlain(ulong
     "Tests/MultiAssembly/Scaled.lean", referencedBody: true);
 
 // The constructor carries Lib's rows before the System.Runtime facade and CoreLib.
-Proved("ReaderException", "MultiFixture.ReaderException::Raise(ulong)",
+Verified("ReaderException", "MultiFixture.ReaderException::Raise(ulong)",
     "Tests/MultiAssembly/ReaderException.lean", referencedBody: true);
 
 // Static readonly values and static constructors of Lib types, under initialization assumptions named
