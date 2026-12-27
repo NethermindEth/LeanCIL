@@ -1184,6 +1184,9 @@ boilerplate and name clashes:
 - **Method indices in snapshot walks**. Use the index from `bind_method` or `bind_callee`
   directly in the contract. The snapshot walker unfolds the index to find the method's
   instructions and reuses that lookup when deciding which steps need fresh memory facts.
+- **Methods with only output arguments**. When the contract's output type is visibly `Unit`,
+  `cil_contract_returns` supplies `()` directly. This avoids inferring the output from an empty
+  result list before applying any `using` hints to the readbacks.
 - **`bind_entry` `Checked` theorems and local addresses**: `bind_entry ... allocating` emits
   derived theorems `Checked.wellFormed`, `Checked.staticWorld`, `Checked.writableHomes`, and
   `Checked.completeHomes` alongside `setup`, `entryMemory`, and `frame`
