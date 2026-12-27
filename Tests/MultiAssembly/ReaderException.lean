@@ -14,4 +14,23 @@ theorem correctness :
   cil_kernel_rfl
 
 #print axioms correctness
+
+/-- Rebind the base call at pc 2 with the same runtime rows after the caller's own pins. -/
+private def bindBase (body : Extraction.BodyEvidence) : Option Extraction.BodyEvidence := do
+  let callee ← Extracted.specializedMethods[Extracted.localMethods.length]?
+  let dependencies := Extracted.method1Body.metadata.others.drop body.metadata.others.length
+  body.bindConstructors? Extracted.method1SourceOriginal [(2, callee)] dependencies
+
+/-- Slot zero belongs to the inherited exception. Binding the constructor accepts the recorded
+    `Code` slot and refuses a claim that its store writes slot zero. -/
+theorem inherited_slot_refused :
+    let body := Extracted.method1SourceBody
+    let operands : List (Nat × Extraction.RawOperand) := body.tokens.operands.map fun
+      | (token, .field owner _ type name false) => (token, .field owner 0 type name false)
+      | entry => entry
+    let altered := { body with tokens := { operands } }
+    (bindBase body).isSome = true ∧ (bindBase altered).isNone = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
+
+#print axioms inherited_slot_refused
 end MultiAssemblyProof

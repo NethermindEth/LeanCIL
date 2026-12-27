@@ -85,10 +85,9 @@ private def insertConstructorLink (link : MetadataLink) : List MetadataLink → 
 
 /-- Resolve each distinct constructor MemberRef in first-site order. A repeated token must
 name the same complete specialization as its first occurrence. -/
-private def distinctConstructorSites? (body : BodyEvidence) (arity ownerArity : Nat)
+private def distinctConstructorSites? (body : BodyEvidence) (reader : Nat → Option Nat)
     (sites : List (Nat × SpecializedMethod)) :
     Option (List (Nat × CallSite × SpecializedMethod)) := do
-  let reader ← body.constructorTokenReader? arity ownerArity (indexed := !sites.tail.isEmpty)
   let (_, reversed) ← sites.foldlM
     (init := ((∅ : Std.TreeMap Nat SpecializedMethod), [])) fun (seen, kept) (pc, callee) => do
       let token ← reader pc
@@ -113,7 +112,9 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
   let arity := source.genericParameters.length
   let ownerArity := source.ownerParameters.length
   guard (!sites.isEmpty)
-  let distinct ← distinctConstructorSites? body arity ownerArity sites
+  let indexed := !sites.tail.isEmpty
+  let candidates ← body.constructorCandidates? arity ownerArity indexed
+  let distinct ← distinctConstructorSites? body candidates sites
   let (first, _, _) ← distinct.head?
   let slices := body.metadata.others ++ dependencies
   let initial := { body.metadata with others := slices }
@@ -165,7 +166,11 @@ def BodyEvidence.bindConstructors? (body : BodyEvidence) (source : RawMethod)
     match bound.lookup entry.1 with
     | some managed => (entry.1, .call managed)
     | none => entry
-  return { linked with tokens := { operands } }
+  let result := { linked with tokens := { operands } }
+  -- Check every field against the linked lineage and confirm each physical call site.
+  let physical ← result.constructorTokenReader? arity ownerArity indexed
+  guard (sites.all fun (pc, _) => physical pc == candidates pc)
+  return result
 
 /-- The feature certificate checks this method's mask and code against its pinned body's
     specialization, using the constant returns of the surrounding records. -/
