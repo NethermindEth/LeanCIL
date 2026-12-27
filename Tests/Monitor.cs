@@ -187,7 +187,7 @@ foreach (var (selector, arguments, final) in new[] {
         File.ReadAllText(Path.Combine(fixture, "AtomicCell.lean")) +
         "\nnamespace AtomicProof\n/-- The selected original CIL uses typed symbolic field atomics. -/\n" +
         $"theorem correctness : observation (execute [{arguments}]) =\n" +
-        $"    some ([.scalar (.i32 0)], numberBytes {final} 4, 1) := by rfl\n" +
+        $"    some ([.scalar (.i32 0)], CIL.Safety.numberBytes {final} 4, 1) := by rfl\n" +
         "#print axioms correctness\nend AtomicProof\n");
     verification.Verify(assembly, "Monitor", selector, proof, output,
         theorem: "AtomicProof.correctness", existingArtifacts: true);
