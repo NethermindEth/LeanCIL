@@ -482,6 +482,16 @@ def ConstructorImage.of? (overloads : List (ExceptionType × List TypeExpr)) :
     methods := firstByKey (·.2.token) (selected.flatMap (·.methods)),
     getters := firstByKey (·.token) (selected.flatMap (·.getter.toList)) }
 
+/-- The image's links use positions immediately after the caller's own slice. When the caller
+already carries other assemblies, the runtime slices follow them at correspondingly higher
+positions. The caller's existing links keep their positions. -/
+private def ConstructorImage.dependenciesFor (image : ConstructorImage)
+    (metadata : MethodMetadata) : List MetadataSlice :=
+  if metadata.others.isEmpty then image.dependencies else
+  image.dependencies.map fun slice =>
+    { slice with links := slice.links.map fun link =>
+        { link with slice := metadata.others.length + link.slice } }
+
 /-- Bind the live exception constructions at `pcs` in a caller whose program places the image's
 methods from slot `base`. Each site selects an overload of the image, and every entry to its
 `newobj` runs that overload's literal loads, so a declared getter is never reached. A `call` site
@@ -500,7 +510,7 @@ def ConstructorImage.bindCaller? (image : ConstructorImage) (base : Nat) (body :
     return (pc, site.opcode, overload.loads, callee, base + ordinal)
   let bound ← body.bindConstructors? source
     (sites.map fun (pc, _, _, callee, _) => (pc, ⟨[], callee, ⟨coreLibraryAssembly⟩⟩))
-    image.dependencies
+    (image.dependenciesFor body.metadata)
   let code ← (checkBody bound source []).toOption
   let raw := { source with
     code := code.code, initLocals := code.initLocals, handlers := code.handlers }

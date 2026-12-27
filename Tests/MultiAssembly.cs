@@ -137,6 +137,12 @@ public static class LimitReader
         return value.Value;
     }
 }
+public sealed class ReaderException : System.Exception
+{
+    public readonly ulong Code;
+    public ReaderException(ulong code) : base((string)null!) { Code = Mix.Step(code); }
+    public static void Raise(ulong code) => throw new ReaderException(code);
+}
 """);
 Run(["dotnet", "build", Path.Combine(appDirectory, "App.csproj"), "-c", "Release"]);
 string app = Path.Combine(appDirectory, "bin", "MultiFixture.App.dll");
@@ -301,6 +307,10 @@ Proved("RunAppGenericOff", "MultiFixture.Application::RunAppGenericOff(ulong)",
 Decided(("RunAppGenericOff", false), ("RunGenericOn", true));
 Proved("ScaledGenericPlain", "MultiFixture.Application::ScaledGenericPlain(ulong)",
     "Tests/MultiAssembly/Scaled.lean", referencedBody: true);
+
+// The constructor carries Lib's rows before the System.Runtime facade and CoreLib.
+Proved("ReaderException", "MultiFixture.ReaderException::Raise(ulong)",
+    "Tests/MultiAssembly/ReaderException.lean", referencedBody: true);
 
 // Static readonly values and static constructors of Lib types, under initialization assumptions named
 // `Namespace.Type, Assembly`: App loads Lib's literal and helper-initialized fields, and Lib loads its own.

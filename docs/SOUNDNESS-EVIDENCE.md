@@ -622,8 +622,9 @@ that constructor reads no resource. The constructor's body gains the facade slic
 `Exception(string)` rows, which hold `System.Exception` with all of its fields and
 `System.Object`, and the call is linked `.direct` to that physical constructor, the first of the
 four CoreLib rows `ExceptionMessageCtor`, `ExceptionCtor`, `ObjectCtor` and `SetHResult`. The
-class's metadata then resolves its lineage through the carried rows, as
-[Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
+runtime slices follow any pinned references the constructor already uses. Their declaring-type
+links name the resulting slice positions. The class's metadata resolves its lineage through the
+carried rows, as [Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
 
 `Extracted.translation_valid.invoke target fuel args budget` starts from empty caller storage
 and reports binding, image loading and execution separately. The pinned .NET 11.0.0 Windows
