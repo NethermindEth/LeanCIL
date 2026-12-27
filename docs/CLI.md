@@ -221,7 +221,9 @@ Their type arguments remain part of the extraction identity; typed contract impo
 
 `leancil blockers` runs admission, the validation `extract` performs, over an explicit list of
 method and profile pairs, and reports everything that blocks each one instead of stopping at the
-first failure. It checks no proofs and keeps no extraction artifacts:
+first failure. Entries share the manifest's pinned assemblies and debug symbols. Each entry
+validates its own profile and type arguments, and the extractor restores specialized call operands
+before checking the next entry. The command checks no proofs and keeps no extraction artifacts.
 
 ```sh
 leancil blockers assembly.dll --manifest blockers-manifest.json [--output blockers.json] \

@@ -59,19 +59,15 @@ internal static partial class Program
 
     internal static int CheckExtraction(string output) => Main(["check", output]);
 
-    /// <summary>The extracted methods, each defined from its decoder.</summary>
-    internal sealed record MethodDefinitions(MethodDefinition[] Methods);
-
     /// <summary>Runs <c>extract</c> or <c>check</c> in this process without printing its report;
-    /// a rejection throws instead of returning an exit code. A batch shares the files read by earlier runs, and
-    /// `definitions` receives the extracted methods.
+    /// a rejection throws instead of returning an exit code.
     /// </summary>
     internal static Sha256Digest? RunQuietly(string[] args, ExtractionBatch? batch = null,
-        Action<MethodDefinitions>? definitions = null)
+        Blockers.EntryExtraction? admission = null)
     {
         if (args is not ["extract" or "check", ..]) throw new ArgumentException(Usage);
         Sha256Digest? accepted = null;
-        Run(args, batch, report: TextWriter.Null, rethrow: true, definitions: definitions,
+        Run(args, batch, report: TextWriter.Null, rethrow: true, admission: admission,
             checkedManifest: digest => accepted = digest);
         return accepted;
     }
@@ -93,7 +89,8 @@ internal static partial class Program
     static int Run(string[] args, ExtractionBatch? batch = null,
         Action<TemplateEmitter.Variant>? checkedTemplate = null, TextWriter? report = null, bool rethrow = false,
         Action<ProofOutline.Extraction>? inspect = null, bool refresh = false,
-        Action<MethodDefinitions>? definitions = null, Action<Sha256Digest>? checkedManifest = null, bool gateInput = false)
+        Blockers.EntryExtraction? admission = null, Action<Sha256Digest>? checkedManifest = null,
+        bool gateInput = false)
     {
         report ??= Console.Out;
         if (args.Length == 0 || args is ["--help"] or ["-h"])
@@ -325,7 +322,9 @@ internal static partial class Program
                     global::Program.ExtractionIdentity.Resolve(output, pin.GetProperty("path").GetString()!),
                     pin.GetProperty("sha256").GetString()!));
             referenceSources.AddRange(referencePaths.Select(path => new PinnedAssemblies.Source(path)));
-            using PinnedAssemblies pinned = new(assemblySnapshot, referenceSources, batch);
+            using var owned = admission is null
+                ? new PinnedAssemblies(assemblySnapshot, referenceSources, batch) : null;
+            var pinned = owned ?? admission!.RequirePins(args[0], assemblyPath, assemblyHash, referenceSources);
             ModuleDefinition module = pinned.Selected;
             foreach ((JsonElement record, var reference) in recordedReferences.Zip(pinned.References))
                 if (record.GetProperty("assemblyIdentity").GetString() != reference.Pin.Identity ||
@@ -333,8 +332,10 @@ internal static partial class Program
                     throw new InvalidDataException("Stale or mismatched verification artifact: referenced assembly " +
                         $"{CliPaths.Display(reference.Path)} is not the recorded " +
                         $"{record.GetProperty("assemblyIdentity").GetString()}.");
-            var symbols = Symbols.Read(module, assemblyPath, out var symbolNotice,
-                batch is null ? null : batch.ReadPdb);
+            string? symbolNotice = null;
+            var symbols = admission is null
+                ? Symbols.Read(module, assemblyPath, out symbolNotice, batch is null ? null : batch.ReadPdb)
+                : admission.Symbols;
             var assemblyIdentity = module.Assembly?.Name.FullName ?? throw new InvalidDataException("Input must contain assembly metadata.");
             stage = "contract import validation";
             List<ImportResolution.Source> importSources = [];
@@ -389,7 +390,8 @@ internal static partial class Program
             var callSites = new ResolvedCallSites();
             MethodDefinition[] methods = MetadataValidation.Validate(module, expectedAssembly ?? assemblyIdentity,
                 entry, profile, initializedTypes, imports: imports, typeArguments: entryTypeArguments.ToArray(),
-                importedByref: type => imports.ValidateByref(type, profile), callSites: callSites);
+                importedByref: type => imports.ValidateByref(type, profile), rewrites: admission?.Rewrites,
+                callSites: callSites);
             foreach (var node in imports.Nodes)
                 if (pinned.References.Any(reference => reference.Pin.Identity == node.AssemblyIdentity))
                     throw new InvalidDataException(
@@ -585,7 +587,7 @@ internal static partial class Program
                     DecoderInputs = emitted.TemplateInputs, ImageRows = emitted.ImageRows, Declarations = declarations
                 });
             }
-            definitions?.Invoke(new(methods));
+            if (admission is not null) admission.DecodedMethods = [.. methods.Select(method => method.FullName)];
             if (args[0] == "check" && !refresh)
             {
                 inspect?.Invoke(new(methods, emitted.Outlines, emitted.Views,
