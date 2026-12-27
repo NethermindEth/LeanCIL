@@ -36,8 +36,8 @@ def entryEvidenceFields (proof type : Expr) : MetaM (Array (Name × Expr × Expr
 
 /-- Heads of the equations the loop tactics take from the context: checked steps, local, memory
     and static field loads and stores, span element, slice, validity, width and mode checks, array
-    validity and element type, formed references, `Unsafe.Add` results and shared-pool
-    operations. -/
+    validity and element type, formed references, `Unsafe.Add` results, shared-pool operations
+    and span field assignments, types and loads. -/
 def loopFactHeads : List Lean.Name :=
   [``CIL.Safety.step, ``CIL.Safety.instruction, ``CIL.Safety.memoryInstruction,
     ``CIL.Safety.staticInstruction, ``CIL.Safety.staticLoad, ``CIL.Safety.staticAddress,
@@ -48,7 +48,8 @@ def loopFactHeads : List Lean.Name :=
     ``CIL.Safety.SpanView.writable, ``CIL.Safety.ArrayView.validate,
     ``CIL.Safety.ArrayView.elementType, ``CIL.Safety.form,
     ``CIL.Safety.add, ``CIL.Safety.sharedPool, ``CIL.Safety.poolReceiver,
-    ``CIL.Safety.rentArray, ``CIL.Safety.returnArray]
+    ``CIL.Safety.rentArray, ``CIL.Safety.returnArray, ``CIL.Safety.storeSpanField,
+    ``CIL.Safety.spanFieldTyped, ``CIL.Safety.loadSpanField]
 
 /-- The facts about caller storage that read only allocations, so a loop frame carries them from
     its caller's memory to its own (`CIL.Safety.LoopCallerFacts`), with the lemma that does. -/
