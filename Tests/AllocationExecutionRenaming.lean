@@ -23,6 +23,7 @@ theorem initial_formed : initial.WellFormed where
   views := AllocationRenaming.caller_formed.views
   slots := AllocationRenaming.caller_formed.slots
   pools := AllocationRenaming.caller_formed.pools
+  collections := AllocationRenaming.caller_formed.collections
   frameLabels := AllocationRenaming.caller_formed.frameLabels
 #print axioms initial_formed
 

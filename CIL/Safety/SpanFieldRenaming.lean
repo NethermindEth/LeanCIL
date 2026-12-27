@@ -257,7 +257,7 @@ theorem Memory.Renamed.spanFieldWrite (related : Memory.Renamed mapping scopes s
   have saved := related.setSlot field bound view.reference
   refine ⟨saved.sourceLimit, saved.targetLimit, saved.allocations, ?_, ?_, saved.staticBindings,
     saved.stackLimit, saved.heapBudget, saved.slots, saved.literals, saved.literalsIssued,
-    saved.pools, saved.poolsIssued, saved.frameLabels⟩
+    saved.pools, saved.poolsIssued, saved.collections, saved.frameLabels⟩
   · intro identity identityBound offset
     have identities : mapping.image identity = mapping.image field.allocation ↔
         identity = field.allocation :=

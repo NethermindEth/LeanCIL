@@ -43,11 +43,35 @@ def arrayPoolElement : TypeExpr → Option ArrayElement
     else none
   | _ => none
 
-/-- Closed spans, byte memories, integer vectors and primitive pools retain their applications.
-    Other admitted generic structs use their layout index. -/
+/-- The exact `System.Collections` identity, the reference assembly defining `List<T>`. -/
+def collectionsScope : String :=
+  metadata_text%
+    "System.Collections, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a"
+
+/-- The metadata name of the runtime's generic List class. -/
+def listName : String :=
+  metadata_text% "System.Collections.Generic.List`1"
+
+/-- The element of the exact runtime List class instantiated with a primitive scalar. -/
+def listElement : TypeExpr → Option ArrayElement
+  | .apply (.objectConstructor scope name) (.primitive element) =>
+    if name == listName && scope == collectionsScope then
+      match element with
+      | .sbyte => some .signed8 | .byte => some .unsigned8
+      | .int16 => some .signed16 | .uint16 => some .unsigned16
+      | .int32 => some .signed32 | .uint32 => some .unsigned32
+      | .int64 => some .signed64 | .uint64 => some .unsigned64
+      | .intPtr => some .nativeInt | .uintPtr => some .nativeUInt
+      | .boolean => some .boolean | .char => some .character
+      | _ => none
+    else none
+  | _ => none
+
+/-- Closed spans, byte memories, integer vectors, primitive pools and primitive lists retain
+    their applications. Other admitted generic structs use their layout index. -/
 def objectApplicationAdmitted : TypeExpr → Bool
   | type@(.apply ..) => type.isRuntimeSpan || type.byteMemoryAccess?.isSome ||
-      (integerVectorWidth type).isSome || (arrayPoolElement type).isSome
+      (integerVectorWidth type).isSome || (arrayPoolElement type).isSome || (listElement type).isSome
   | _ => true
 
 /-- The storage of an enum over the primitive; `none` where `typeStorage` admits no enum. -/
@@ -192,7 +216,7 @@ def isInt128 (type : TypeExpr) : Bool :=
 /-- Decode storage independently from the exact metadata type identity. -/
 def typeStorageAt (layoutAt : Nat → Option RawLayout) : TypeExpr → Option StorageType
   | type@(.apply (.objectConstructor ..) _) =>
-    if (arrayPoolElement type).isSome then some .object else none
+    if (arrayPoolElement type).isSome || (listElement type).isSome then some .object else none
   | .primitive type => .field <$> type.fieldType?
   -- CoreLib defines its own primitives. Of the runtime-scope atoms only `Int128` has storage:
   -- its 16 little-endian bytes, as a 128-bit vector holds them.

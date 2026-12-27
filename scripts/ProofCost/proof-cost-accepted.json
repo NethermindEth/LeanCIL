@@ -3,6 +3,14 @@
     "group": "Tests.OpaqueClassFields",
     "name": "Tests.OpaqueClassFields.opaque_fields_copied",
     "measure": "heartbeats",
+    "from": 1307576,
+    "to": 1373491,
+    "reason": "Memory now carries the collection table, so every memory update in the walk copies one more field."
+  },
+  {
+    "group": "Tests.OpaqueClassFields",
+    "name": "Tests.OpaqueClassFields.opaque_fields_copied",
+    "measure": "heartbeats",
     "from": 942771,
     "to": 1307576,
     "reason": "Closed class storage now distinguishes primitive ArrayPool instances from opaque generic fields."

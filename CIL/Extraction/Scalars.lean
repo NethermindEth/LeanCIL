@@ -60,7 +60,7 @@ def scalarType : TypeExpr → ScalarKind
   | type@(.functionPointer ..) => (managedSignature type).map ScalarKind.methodPointer |>.getD .other
   | .object .. => .object
   | type@(.apply (.objectConstructor ..) _) =>
-    if (arrayPoolElement type).isSome then .object else .other
+    if (arrayPoolElement type).isSome || (listElement type).isSome then .object else .other
   | type@(.apply _ (.primitive .byte)) =>
     match type.byteMemoryAccess? with
     | some writable => .byteMemory writable false
@@ -91,7 +91,8 @@ def receiverKind (owner : TypeExpr) (constrained : Bool := false) : ScalarKind :
   match owner with
   | .object .. => .object
   | _ => if owner == .atom runtimeScope "System.Object" .classType ||
-        (arrayPoolElement owner).isSome || !constrained && owner.objectApplication then .object
+        (arrayPoolElement owner).isSome || (listElement owner).isSome ||
+        !constrained && owner.objectApplication then .object
     else scalarType (.byref owner)
 
 private def numeric (kind : ScalarKind) : Bool := kind ∈ [.word32, .word64, .native]
@@ -381,10 +382,10 @@ private def classOwned (instruction : RawInstruction) : Bool :=
   | _ => false
 
 /-- The kinds a class instance field holding references stores: an opaque reference or null in
-    a generic class instance other than a shared array pool, also an object in `System.Object`,
-    an object or null otherwise. -/
+    a generic class instance other than a shared array pool or a list, also an object in
+    `System.Object`, an object or null otherwise. -/
 private def storedReferences (type : TypeExpr) : List ScalarKind :=
-  if (arrayPoolElement type).isSome then [.object, .nullObject]
+  if (arrayPoolElement type).isSome || (listElement type).isSome then [.object, .nullObject]
   else if type.objectApplication then [.opaque, .nullObject]
   else if opaqueFieldType type then [.opaque, .object, .nullObject]
   else [.object, .nullObject]
@@ -745,7 +746,8 @@ private def pushedKind (raw : RawMethod)
     else if instruction.opcode == 123 || instruction.opcode == 126 then
       let .field owner _ type _ static := instruction.operand | none
       if instruction.opcode == 123 && !static && owner matches .object .. &&
-          opaqueFieldType type && (arrayPoolElement type).isNone then
+          opaqueFieldType type && (arrayPoolElement type).isNone &&
+          (listElement type).isNone then
         return .opaque
       return scalarType type
     -- `ldind.i`, `ldind.i8`, then `ldind.i1` through `ldind.u4` and `sizeof`.

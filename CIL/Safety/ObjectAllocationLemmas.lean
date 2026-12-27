@@ -149,7 +149,7 @@ theorem allocate_keeps {memory result : Memory} {descriptor : Allocation} {ident
 theorem setSlot_memory_below {watermark : Nat} (memory : Memory) {field : Reference}
     (above : watermark ≤ field.allocation) (value : ManagedReference) :
     MemoryBelow watermark memory (setSlot memory field value) := by
-  refine ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, ?_⟩
+  refine ⟨fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl, ?_, fun _ _ => rfl⟩
   intro id old offset
   simp only [setSlot, Nat.ne_of_lt (Nat.lt_of_lt_of_le old above), ite_false]
 
@@ -247,6 +247,7 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
           views := ?_
           slots := ready.slots
           pools := ready.pools
+          collections := ready.collections
           frameLabels := ready.frameLabels }
         intro permission member
         rcases List.mem_cons.mp member with rfl | member
@@ -265,6 +266,7 @@ theorem ObjectAllocationEffect.wellFormed {memory result : Memory} {type : Runti
         views := ?_
         slots := ready.slots
         pools := ready.pools
+        collections := ready.collections
         frameLabels := ready.frameLabels }
       intro permission member
       rcases List.mem_cons.mp member with rfl | member
@@ -319,7 +321,7 @@ theorem ObjectAllocationEffect.memoryBelow {memory result : Memory} {type : Runt
         (result = created ∨ ∃ bytes, write created ⟨identity, 0⟩ bytes 1 = .ok result) :=
       ⟨_, by
         have before := allocate_preserves_memory_below _ _ _ _ allocation
-        refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl⟩
+        refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl, fun _ _ => rfl⟩
         · intro identity old offset
           simp only [arrayMemory, fresh, beq_iff_eq, Nat.ne_of_lt old, ite_false]
         · intro identity old offset writing
@@ -335,7 +337,7 @@ theorem ObjectAllocationEffect.memoryBelow {memory result : Memory} {type : Runt
     have charged : MemoryBelow middle.nextIdentity middle
         { arrayMemory allocated identity size with
           heapBudget := middle.heapBudget.map (· - size) } := by
-      refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl⟩
+      refine before.trans ⟨fun _ _ => rfl, ?_, ?_, fun _ _ _ => rfl, fun _ _ => rfl⟩
       · intro other old position
         simp only [arrayMemory, fresh, beq_iff_eq, Nat.ne_of_lt old, ite_false]
       · intro other old position writing

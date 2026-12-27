@@ -44,7 +44,7 @@ theorem Memory.Equivalent.staticReference {m n : Memory} (same : m.Equivalent n)
     refine ⟨?_, rfl⟩
     refine ⟨equivalent.allocations, ?_, ?_, equivalent.nextIdentity, ?_,
         equivalent.stackLimit, equivalent.heapBudget, equivalent.slots, equivalent.literals,
-        equivalent.pools⟩
+        equivalent.pools, equivalent.collections⟩
     · simp only [equivalent.cells]
     · exact (equivalent.prependView _).permissions
     · simp only [equivalent.staticBindings]

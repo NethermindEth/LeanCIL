@@ -145,6 +145,7 @@ internal static class RuntimeModels
     private static AssemblyName DefiningAssembly(string name) =>
         name is "System.Buffers.Binary.BinaryPrimitives" or "System.MemoryExtensions"
             ? PlatformAssemblies.SystemMemory :
+        name == "System.Collections.Generic.List`1" ? PlatformAssemblies.SystemCollections :
         name.StartsWith("System.Runtime.Intrinsics.", StringComparison.Ordinal)
             ? PlatformAssemblies.SystemRuntimeIntrinsics : PlatformAssemblies.SystemRuntime;
 

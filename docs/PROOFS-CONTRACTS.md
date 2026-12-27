@@ -60,8 +60,10 @@ and the contract fixes none ([profiles](#carry-a-contract-across-profiles)).
 ### Footprints and confinement
 
 `Confined footprint before after` is the memory guarantee of `Holds`: earlier allocations and write
-authority are unchanged, and bytes and read authority change only inside the footprint (a write
-grants read access to what it wrote).
+authority are unchanged. Bytes, field references and read authority change only inside the
+footprint. A write grants read access to what it wrote. Each list's contents occupy logical
+offset zero of its allocation. To change a caller's list, cover that offset in the footprint.
+This grants no byte access. A list created during the call needs no footprint entry.
 
 | Need | Use |
 | --- | --- |
@@ -70,6 +72,7 @@ grants read access to what it wrote).
 | Compose a confined change with a step whose footprint entries lie `Within` the outer footprint | `Confined.trans_covered` |
 | Append a write to a fresh allocation (`≥ initial.nextIdentity`) or inside an outer footprint entry | `Confined.trans_write_fresh`, `Confined.trans_write_within` |
 | Widen to a footprint that contains every entry | `Confined.widen` |
+| Replace collection contents at a covered logical location | `Confined.setCollection` |
 | Confine a checked write whose interval is an entry | `Confined.write` |
 | Read back a checked write whose byte length equals a given width | `write_readback_of_len` |
 | Keep write access to memory that existed before the call | `Confined.access_write` |

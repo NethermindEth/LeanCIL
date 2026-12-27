@@ -169,6 +169,9 @@ theorem StepEffect.staticBindingsBounded {body : CIL.Method} {site : Nat}
     exact (allocateHome_staticBindingsBounded bounded allocated).preserve
       (storeLocal_staticBindings stored) (storeLocal_extends_allocations _ _ _ _ _ stored).next
   | resume => exact bounded
+  | collection _ => exact bounded.preserve rfl (Nat.le_refl _)
+  | collectionAllocation effect _ =>
+    exact bounded.preserve effect.registry effect.allocations.next
 #print axioms StepEffect.staticBindingsBounded
 
 /-- Successful frame entry only adds fresh homes and keeps the static registry. -/

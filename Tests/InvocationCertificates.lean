@@ -51,6 +51,7 @@ theorem empty_formed : empty.WellFormed where
   views _ member := nomatch member
   slots _ _ _ held := nomatch held
   pools _ member := nomatch member
+  collections _ _ held := nomatch held
   frameLabels := .of_unlabeled fun _ _ absent => nomatch absent
 
 /-- With no static descriptor and no binding, the static world is valid. -/
