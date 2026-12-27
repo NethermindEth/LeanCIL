@@ -151,8 +151,9 @@ leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-ini
 
 Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
 pinned `--reference` is named with that assembly's simple name, as
-`--assume-initialized "Namespace.Type, Lib"`, or with its full identity when two pins share the
-simple name. The extractor rejects ambiguous names and records each assumption under the
+`--assume-initialized "Namespace.Type, Lib"`. When two references share a simple name, use
+the full assembly identity even if only one version defines the static constructor.
+The extractor rejects duplicate or ambiguous assumptions and records each assumption under the
 declaring assembly's full identity in `initializationAssumptions`. An assumption applies only
 to the named type and does not propagate to helper types. It does not execute or prove
 initialization, or admit calls to static constructors.

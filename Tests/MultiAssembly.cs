@@ -413,7 +413,19 @@ RejectedExtract("unqualified referenced initialization", "Initialization assumpt
 string[] bothVersions = [.. Reference(lib), .. Reference(versioned)];
 RejectedExtract("ambiguous initialization", "Ambiguous initialization assumption",
     capped, [.. bothVersions, .. limits]);
+// Resolve the assembly before checking whether its type has a static constructor.
+string noInitializer = Path.Combine(root, "NoInitializer.dll");
+using (var image = Mono.Cecil.ModuleDefinition.ReadModule(versioned))
+{
+    var methods = image.GetType(limitsType).Methods;
+    methods.Remove(methods.Single(method => method.IsConstructor && method.IsStatic));
+    image.Write(noInitializer);
+}
+RejectedExtract("shared name with one initializer", "Ambiguous initialization assumption",
+    capped, [.. Reference(lib), .. Reference(noInitializer), .. limits]);
 string qualifiedLimits = limitsType + ", " + limitsAssembly;
+RejectedExtract("duplicate initialization aliases", "Duplicate initialization assumption",
+    capped, [.. Reference(lib), .. limits, "--assume-initialized", qualifiedLimits]);
 RejectedExtract("wrong version initialized", $"requires --assume-initialized \"{qualifiedLimits}\"",
     capped, [.. bothVersions, "--assume-initialized", limitsType + ", " +
         System.Reflection.AssemblyName.GetAssemblyName(versioned).FullName]);

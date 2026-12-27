@@ -27,26 +27,28 @@ internal static class InitializationNames
         {
             int separator = name.IndexOf(Separator, StringComparison.Ordinal);
             string type = separator < 0 ? name : name[..separator];
-            IEnumerable<ModuleDefinition> modules = [selected];
+            ModuleDefinition[] modules = [selected];
             if (separator >= 0)
             {
                 // A type spelled like a qualified name must never stand in for a reference's type.
                 if (selected.GetType(name) is not null)
                     throw new InvalidDataException("Ambiguous initialization assumption: " + name);
                 var qualifier = name[(separator + Separator.Length)..];
-                modules = pins?.Selected == selected ? pins.References.Select(reference => reference.Module)
+                modules = pins?.Selected == selected ? [.. pins.References.Select(reference => reference.Module)
                     .Where(module => module.Assembly.Name.Name == qualifier ||
-                        module.Assembly.Name.FullName == qualifier) : [];
+                        module.Assembly.Name.FullName == qualifier)] : [];
+                // A version without a static constructor must not disambiguate a shared assembly name.
+                if (modules.Length > 1)
+                    throw new InvalidDataException($"Ambiguous initialization assumption: {name}\n" +
+                        "  Qualify it with the full identity of the declaring assembly.");
             }
             TypeDefinition[] matches = [.. modules.SelectMany(module => module.GetTypes())
-                .Where(candidate => candidate.FullName == type &&
-                    candidate.Methods.Any(method => method.IsConstructor && method.IsStatic))];
-            if (matches.Length == 0)
+                .Where(candidate => candidate.FullName == type)];
+            if (matches.Length > 1)
+                throw new InvalidDataException("Ambiguous initialization assumption: " + name);
+            if (matches.Length == 0 || !matches[0].Methods.Any(method => method.IsConstructor && method.IsStatic))
                 throw new InvalidDataException("Initialization assumption must name a type with a static " +
                     $"constructor in this assembly, or in a pinned reference as `Namespace.Type, Assembly`: {name}");
-            if (matches.Length > 1)
-                throw new InvalidDataException($"Ambiguous initialization assumption: {name}\n" +
-                    "  Qualify it with the full identity of the declaring assembly.");
             if (!initialized.Add(matches[0]))
                 throw new InvalidDataException("Duplicate initialization assumption: " + name);
         }
