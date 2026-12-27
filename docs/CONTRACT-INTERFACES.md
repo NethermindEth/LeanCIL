@@ -389,8 +389,10 @@ depend on each other and trusted `CIL` and toolchain modules.
 
 The binding appears in `verified.json` with `acceptedVia` set to `assumed-contract` and in
 `assumedContracts`. The extraction's `identity.json` records the file's path and SHA-256,
-module names and whether the program is handler-free in `assumedContractsFile`. Each local
-slot has a `local` descriptor and an empty `closureDigest`. The `check` command replays the
+module names, the entry's contract constant if listed, and whether the program is handler-free
+in `assumedContractsFile`. Each local slot has a `local` descriptor and an empty `closureDigest`
+at extraction time. After kernel replay, `verified.json` records the audited canonical closure
+digests by constant in `localContractDigests`. The `check` command replays the
 manifest and rejects changed inputs. Contract export and forced full verification reject
 extractions with local slots.
 
@@ -402,6 +404,10 @@ is covered by a `verified` production row. Each covering proof must meet all of 
 - The entire recorded feature profile matches, including the capability flags.
 - The caller pins every assembly the proof uses, including references, with the same SHA-256.
 - The contracts file and the module names and source hashes match.
+- The audited contract definitions and their dependencies have the same canonical closure
+  digest. Identical source can elaborate to different terms in different builds. The
+  `libraryKey` must also match because the closure refers to trusted library and toolchain
+  declarations by name.
 - The proof has no initialization or static-value assumptions. Its extraction has no imports
   or exception clauses, as required by `Closed` and `HandlerFree` in `CIL.Safety.composed`.
 - It states `C.Holds Extracted.program 0` for the generated program, canonical zero and the
@@ -411,7 +417,8 @@ is covered by a `verified` production row. Each covering proof must meet all of 
 A `callvirt` that can reach an override leaves the row conditional. The slot records
 `dispatched` in this case. Composed rows still contain slots and cannot discharge further
 callers. Cycles remain visible as `verified-assuming`. The `--require-results` check recomputes
-composition across all plan groups using their trusted result files.
+composition across all plan groups using their trusted result files. Missing or duplicate
+callee rows cannot discharge a caller, even if an earlier result reported composition.
 
 The kernel checks each proof independently. The gate matches the premises of
 `CIL.Safety.composed` without building a single kernel term for the linked program.

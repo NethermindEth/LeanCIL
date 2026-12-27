@@ -31,7 +31,7 @@ Run one partition with `dotnet run --file scripts/Test.cs -- --suite NAME`:
 | `exportsinitialized` | A static-readonly struct library exports a named initialization premise; its caller retains the scoped premise, malformed descriptors reject, and full verification is unavailable |
 | `exportsprofiles` | One family theorem across three profiles, independent full composition, outcome families and scoped initialization premises; disagreeing flags, unequal programs, malformed selections, forged audit declarations and compiled-reference mutation reject |
 | `exportsassumed` | DllImport and LibraryImport callers export assumed contracts with no theorem; a caller verifies assuming them directly and through a gate (`verified-assuming`), and through a proved export that pins the assumption, and each report names it; a managed body, a proof artifact, a source bundle, assumed statics, a theorem beside an assumption, a certification that disagrees with its pinned export, a proved export that omits its assumed dependency, a proved native body and full verification reject |
-| `exportslocal` | Local and pinned methods, manifest replay, conditional proofs, composition across plan groups, changed references and profiles, dispatch, handler and import restrictions, cycles and forged statements |
+| `exportslocal` | Local and pinned methods, manifest replay, conditional proofs, composition across plan groups, missing and duplicate rows, changed definitions and library keys, references and profiles, dispatch, handler and import restrictions, cycles and forged statements |
 
 [ExportVerificationSuites.cs](../scripts/CI/ExportVerificationSuites.cs) registers the 15 partitions
 and their case IDs. [Suite jobs](CI.md#suite-jobs) gives their CI time limits.

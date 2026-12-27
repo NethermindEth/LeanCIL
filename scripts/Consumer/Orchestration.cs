@@ -530,6 +530,7 @@ partial class Program
                     {extractions[i].GeneratedSha256}
                     {symbols[i]}
                     {JsonSerializer.Serialize(extractions[i].Sources)}
+                    {extractions[i].AssumedEntryContract}
                     referenceOnly={ReferenceOnlyImports(extractions[i])}
                     """;
                 if (!groups.TryGetValue(key, out var members)) groups[key] = members = [];
@@ -727,7 +728,9 @@ partial class Program
                 CheckGroup(members, session, names, bound, first, share, prepared);
                 return;
             }
-            Dictionary<string, AuditedClosure>? checkedClosures = deepChecks is null ? null : [];
+            Dictionary<string, AuditedClosure>? checkedClosures =
+                deepChecks is not null || extractions[members[0]].Root.TryGetProperty("assumedContractsFile", out _)
+                    ? [] : null;
             if (interfaceModules.Length > 0)
             {
                 Stage(members, "contract interface validation");
@@ -1439,7 +1442,8 @@ partial class Program
                     compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,
                     initializationAssumptions: InitializationAssumptions(extraction),
                     statementIdentity: requests[i].Statement is null ? null : Identity(audits[i].Proof),
-                    refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction));
+                    refutation: audits[i].Refutation, assumedContracts: AssumedContractsOrNull(extraction),
+                    localContractDigests: baseUnchanged ? LocalContractDigests(extractions[i], checkedClosures) : null);
                 var receipt = Path.Combine(session, "certified-result-" + i);
                 Directory.CreateDirectory(receipt);
                 File.WriteAllText(Path.Combine(receipt, "report.json"), JsonSerializer.Serialize(report, Json));

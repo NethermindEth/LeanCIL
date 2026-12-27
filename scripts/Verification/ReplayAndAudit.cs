@@ -732,6 +732,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         internal string GeneratedSha256 => Root.GetProperty("generatedSha256").GetString()
             ?? throw new InvalidDataException("Missing generated source digest.");
 
+        /// <summary>The contract other extractions can assume of this entry, if the manifest names it.</summary>
+        internal string? AssumedEntryContract => Root.TryGetProperty("assumedContractsFile", out var file)
+            ? file.GetProperty("entryContract").GetString() : null;
+
         internal void RequireDigest(Sha256Digest checkedDigest)
         {
             if (Sha256 != checkedDigest.ToString())
@@ -885,6 +889,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         if (interfaces.Length == 0 && imports.Length + assumed.Length == 0) return;
         if (interfaces.Length == 0) throw new InvalidDataException("Contract imports without a published interface module");
         string[] constants = imports.Concat(assumed).Select(import => import.GetProperty("contractConstant").GetString()!)
+            .Concat(extraction.AssumedEntryContract is { } entry ? [entry] : Array.Empty<string>())
             .Distinct(StringComparer.Ordinal).ToArray();
         AuditedOleans audited = AuditOleans(leanPath, interfaces, [], interfaces: interfaces, closures: constants,
             replayTargets: replayTargets);
@@ -918,6 +923,26 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     static JsonElement[] ImportGraph(string output) => ExtractionIdentity.Read(output).Graph;
+
+    /// <summary>
+    /// Hash the audited definitions of local contracts, including the entry a caller could assume.
+    /// Identical source can elaborate to different definitions in separate workspaces.
+    /// </summary>
+    static SortedDictionary<string, string>? LocalContractDigests(ExtractionIdentity extraction,
+        Dictionary<string, AuditedClosure>? closures)
+    {
+        if (closures is null || !extraction.Root.TryGetProperty("assumedContractsFile", out _)) return null;
+        var digests = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var slot in extraction.Imports.Where(slot => slot.TryGetProperty("local", out _)))
+        {
+            var constant = slot.GetProperty("contractConstant").GetString()!;
+            digests[constant] = ContentKey(closures[constant].canonical!);
+        }
+        if (extraction.AssumedEntryContract is { } entry &&
+            closures[entry] is { error: null, canonical: { } canonical })
+            digests[entry] = ContentKey(canonical);
+        return digests.Count > 0 ? digests : null;
+    }
 
     // acceptedVia and sourceBundleDigest name a node whose export forced full verification re-checked.
     sealed record DeploymentDependency(string assemblyIdentity, string implementationSha256, string interfaceDigest,
@@ -982,7 +1007,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 closureDigest = import.GetProperty("closureDigest"), constant = import.GetProperty("contractConstant"),
                 kind = import.GetProperty("contractKind"), staticIdentities = import.GetProperty("staticIdentities")
             })
-        }));
+        }) + extraction.AssumedEntryContract);
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.

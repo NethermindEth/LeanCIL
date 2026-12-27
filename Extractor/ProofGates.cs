@@ -80,11 +80,12 @@ partial class Program
 
     /// <summary>
     /// A method is identified by its image digest and MethodDef token. A caller also pins every image the
-    /// callee may have used, including references. The profile and contract modules are compared by content.
+    /// callee may have used, including references. The contract closure names trusted declarations, so its
+    /// digest is meaningful only under the same library and toolchain key.
     /// </summary>
     sealed record GateContract(string identity, string implementationSha256, int token, string profile,
         string contract, ContractKind kind, string assumptionsSha256, string modulesDigest, string profileDigest,
-        string[] pins, bool dispatched = false);
+        string libraryKey, string closureDigest, string[] pins, bool dispatched = false);
 
     /// <summary>
     /// The results of one run: the digest of the manifest and catalogs that defined the rows, the consumer's
@@ -1355,19 +1356,22 @@ partial class Program
     static GateContract[]? LocalAssumptions(string output, Report report)
     {
         var identity = VerifiedIdentity(output, report);
-        if (AssumedModules(identity) is not { } staged) return null;
+        if (AssumedModules(identity) is not { } staged || report.libraryKey is not { } library ||
+            report.localContractDigests is not { } digests) return null;
         var slots = ImportSlots(identity);
-        if (slots.Length == 0 || slots.Any(slot => !slot.TryGetProperty("local", out _))) return null;
+        if (slots.Length == 0 || slots.Any(slot => !slot.TryGetProperty("local", out _) ||
+            !digests.ContainsKey(slot.GetProperty("contractConstant").GetString()!))) return null;
         var pins = Pins(identity);
         var profile = ProfileDigest(identity);
         GateContract[] local = [.. slots.Select(slot =>
         {
             var method = slot.GetProperty("local");
+            var constant = slot.GetProperty("contractConstant").GetString()!;
             return new GateContract(slot.GetProperty("identity").GetString()!,
                 slot.GetProperty("implementationSha256").GetString()!, method.GetProperty("token").GetInt32(),
-                slot.GetProperty("profile").GetString()!, slot.GetProperty("contractConstant").GetString()!,
+                slot.GetProperty("profile").GetString()!, constant,
                 slot.GetProperty("contractKind").Deserialize<ContractKind>(), staged.Sha256, staged.Digest,
-                profile, pins, method.GetProperty("dispatched").GetBoolean());
+                profile, library, digests[constant], pins, method.GetProperty("dispatched").GetBoolean());
         })];
         return report.assumedContracts!.All(contract => local.Any(own => own.identity == contract.Identity))
             ? local : null;
@@ -1407,6 +1411,8 @@ partial class Program
         if (kind is null) return null;
         var identity = VerifiedIdentity(output, report);
         if (AssumedModules(identity) is not { } staged || !staged.Modules.Contains(named.source) ||
+            report.libraryKey is not { } library ||
+            report.localContractDigests?.GetValueOrDefault(named.constant) is not { } digest ||
             identity.GetProperty("entryTypeArguments").GetArrayLength() != 0)
             return null;
         // CIL.Safety.composed relocates only closed programs without exception handlers.
@@ -1417,7 +1423,8 @@ partial class Program
         return new(identity.GetProperty("assemblyIdentity").GetString() + "::" +
             identity.GetProperty("entryDefinition").GetString(), identity.GetProperty("assemblySha256").GetString()!,
             entry.GetProperty("token").GetInt32(), identity.GetProperty("profile").GetProperty("Name").GetString()!,
-            named.constant, kind.Value, staged.Sha256, staged.Digest, ProfileDigest(identity), Pins(identity));
+            named.constant, kind.Value, staged.Sha256, staged.Digest, ProfileDigest(identity), library, digest,
+            Pins(identity));
     }
 
     /// <summary>The selected assembly and all references as sorted identity and SHA-256 pairs.</summary>
@@ -1457,6 +1464,7 @@ partial class Program
     /// assembly the proof was extracted from, with the same SHA-256.
     /// </summary>
     static bool Discharges(GateContract proof, GateContract assumed) =>
+        Sha256Text(proof.libraryKey) && Sha256Text(proof.closureDigest) &&
         proof.pins is { Length: > 0 } extracted && assumed.pins is { Length: > 0 } linked &&
         proof with { pins = linked } == assumed && extracted.All(linked.Contains);
 

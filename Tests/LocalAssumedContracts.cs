@@ -8,6 +8,7 @@
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 // A caller assumes the contract of a method of its own assembly: it verifies assuming it, its gate shows
 // verified-assuming, and once a gate proves that contract of the method the caller's row is verified-composed.
@@ -159,7 +160,9 @@ var verified = Execute([.. cli, "verify", caller, "--proof", Path.Combine(consum
 var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(caller, "verified.json"))).RootElement;
 var accepted = report.GetProperty("imports").EnumerateArray().Single().GetProperty("acceptedVia").GetString();
 var named = report.GetProperty("assumedContracts").EnumerateArray().Single();
+var callerDigest = report.GetProperty("localContractDigests").GetProperty("ImportFixture.addOne").GetString();
 if (verified.Code != 0 || named.GetProperty("identity").GetString() != addOne ||
+    !Sha256Text(callerDigest) ||
     named.GetProperty("assumption").GetString() != Assumption ||
     accepted != "assumed-contract" ||
     !verified.Output.Contains("Verified assuming unproved contracts", StringComparison.Ordinal))
@@ -210,6 +213,8 @@ var composed = RunGates(results, [VerifiedComposed, "verified"],
 var proves = composed[1].GetProperty("proves");
 if (proves.GetProperty("identity").GetString() != addOne ||
     proves.GetProperty("contract").GetString() != "ImportFixture.addOne" ||
+    proves.GetProperty("closureDigest").GetString() != callerDigest ||
+    proves.GetProperty("libraryKey").GetString() != report.GetProperty("libraryKey").GetString() ||
     composed[0].GetProperty("assumes").EnumerateArray().Single().GetProperty("identity").GetString() != addOne)
     throw new InvalidOperationException("The rows did not record the composed contract: " + composed[1]);
 var plan = Path.Combine(root, "plan.json");
@@ -238,6 +243,34 @@ var across = Execute([.. cli, "gates", gates, "--require-results", split, "--pla
 if (across.Code != 0 || !across.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
     throw new InvalidOperationException("The results check did not compose rows across files: " + across.Output);
 Console.WriteLine("PASS the results check composes a caller and callee proved in separate results files");
+
+// Results can already say composed. Recheck their evidence after collecting only unique rows from this plan.
+void CheckUncovered(string name, Action<JsonArray> change, string? problem = null)
+{
+    var changed = JsonNode.Parse(File.ReadAllText(results))!;
+    change(changed["rows"]!.AsArray());
+    var directory = Path.Combine(root, name);
+    Directory.CreateDirectory(directory);
+    File.WriteAllText(Path.Combine(directory, "results.json"), changed.ToJsonString());
+    var checkedRows = Execute([.. cli, "gates", gates, "--require-results", directory, "--plan", plan]);
+    if (checkedRows.Code != (problem is null ? 0 : 1) ||
+        problem is not null && !checkedRows.Output.Contains(problem, StringComparison.Ordinal) ||
+        !checkedRows.Output.Contains("ASSUMING caller/scalar/production", StringComparison.Ordinal) ||
+        checkedRows.Output.Contains("COMPOSED caller/scalar/production", StringComparison.Ordinal))
+        throw new InvalidOperationException(name + " incorrectly discharged a caller: " + checkedRows.Output);
+}
+foreach (var field in new[] { "libraryKey", "closureDigest" })
+{
+    CheckUncovered("different-" + field, rows => rows[1]!["proves"]![field] = new string('0', 64));
+    CheckUncovered("missing-" + field, rows =>
+    {
+        rows[0]!["assumes"]![0]!.AsObject().Remove(field);
+        rows[1]!["proves"]!.AsObject().Remove(field);
+    });
+}
+CheckUncovered("duplicate-callee", rows => rows.Add(rows[1]!.DeepClone()), "DUPLICATE callee/scalar/production");
+CheckUncovered("missing-callee", rows => rows.RemoveAt(1), "MISSING callee/scalar/production");
+Console.WriteLine("PASS composition needs unique rows and matching library and contract digests");
 
 // The same contract proved of another method discharges nothing.
 Gates(callerGate, Gate("callee", "Other", "LocalAddOneProof.lean", "LocalAddOneProof.correctness"));
@@ -269,6 +302,42 @@ Gates(stepPlain, Gate("plain", "LocalFixture.Counter::Plain", "LocalNeverProof.l
 RunGates(Path.Combine(root, "OtherContent", "results.json"), [VerifiedAssuming, "verified"],
     "ASSUMING plain-caller/scalar/production");
 Console.WriteLine("PASS a proof of a same-named contract declared by other source discharges nothing");
+
+// The source is identical but include_str sees each extraction's own generated program.
+var varying = Path.Combine(root, "Varying");
+var varyingResults = Path.Combine(varying, "Results");
+Directory.CreateDirectory(varyingResults);
+File.Copy(Path.Combine(contracts, "LocalContracts.lean"), Path.Combine(varying, "LocalContracts.lean"));
+File.WriteAllText(Path.Combine(varying, "LocalVacuous.lean"),
+    File.ReadAllText(Path.Combine(contracts, "LocalVacuous.lean")).Replace("post _ _ _ _ := True",
+        "post _ _ _ _ := (include_str \"Extracted.lean\") = \"\"", StringComparison.Ordinal));
+var varyingFile = Path.Combine(varying, "assumed.json");
+AssumeIn(varyingFile, Never("Plain"));
+Gates(Gate("caller", "LocalFixture.Counter::StepPlain", "LocalTrivialCaller.lean",
+        "LocalTrivialCaller.correctness", varyingFile),
+    Gate("callee", "LocalFixture.Counter::Plain", "LocalNeverProof.lean", "LocalNeverProof.correctness",
+        varyingFile));
+var varyingPlan = Path.Combine(varying, "plan.json");
+var varyingSelection = Execute([.. cli, "gates", gates, "--plan", "2", "--format", "json"]);
+if (varyingSelection.Code != 0) throw new InvalidOperationException(varyingSelection.Output);
+File.WriteAllText(varyingPlan, varyingSelection.Stdout);
+JsonElement VerifySeparately(string name)
+{
+    var file = Path.Combine(varyingResults, name + ".json");
+    Run([.. cli, "gates", gates, "--only", name, "--results", file],
+        environment: new Dictionary<string, string> { ["LEANCIL_DISABLE_SUCCESS_CACHE"] = "true" });
+    return JsonDocument.Parse(File.ReadAllText(file)).RootElement.GetProperty("rows")[0];
+}
+var differingAssumption = VerifySeparately("caller").GetProperty("assumes")[0];
+var differingProof = VerifySeparately("callee").GetProperty("proves");
+var varyingCheck = Run([.. cli, "gates", gates, "--require-results", varyingResults, "--plan", varyingPlan]);
+if (differingAssumption.GetProperty("modulesDigest").GetString() != differingProof.GetProperty("modulesDigest")
+        .GetString() ||
+    differingAssumption.GetProperty("closureDigest").GetString() == differingProof.GetProperty("closureDigest")
+        .GetString() ||
+    !varyingCheck.Contains("ASSUMING caller/scalar/production", StringComparison.Ordinal))
+    throw new InvalidOperationException("Different definitions must stay conditional: " + varyingCheck);
+Console.WriteLine("PASS identical sources elaborated to different definitions cannot compose");
 
 // Against the composing `LocalNeverProof` control above: a numeral whose instance denotes another method, a
 // single-component name that prints as the generated program, and an import premise the proof declares itself

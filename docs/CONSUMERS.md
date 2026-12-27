@@ -293,8 +293,9 @@ whose caller relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-cont
 `status` `verified-assuming` in place of `verified`, and the text output prints an `ASSUMING` line
 for it and counts such rows in its summary. When every contract it assumes is of its own
 assemblies' methods and other rows prove them, the row is `verified-composed` instead, with a
-`COMPOSED` line; `assumes` lists those contracts and a production row's `proves` names the
-contract it proves of its entry (see
+`COMPOSED` line. The `assumes` array lists those contracts and a production row's `proves`
+names the contract it proves of its entry. Both include the audited `closureDigest` and the
+`libraryKey` for the library and toolchain used to check it (see
 [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods)).
 The JSON
 document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,

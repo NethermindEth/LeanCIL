@@ -16,7 +16,7 @@ theorem correctness : MethodContract.Holds ImportFixture.addOne Extracted.progra
     rw [BitVec.sub_eq_add_neg]
     rfl
   refine MethodContract.Holds.intro (c := ImportFixture.addOne) (input := value)
-    memory (value + 1) ?execution (Confined.refl _ memory) ?post
+    memory.enterActivation (value + 1) ?execution (Confined.enterActivation _ memory) ?post
   case post => simp only [ImportFixture.addOne, CIL.importedPost]
   case execution =>
     cil_checked_steps [subtractMax]

@@ -542,6 +542,7 @@ internal static partial class Program
                 {
                     ["path"] = Path.GetRelativePath(output, assumedContracts.Path).Replace('\\', '/'),
                     ["sha256"] = assumedContracts.Sha256,
+                    ["entryContract"] = assumedContracts.Find(methods[0])?.Entry.contract,
                     ["handlerFree"] = methods.All(method => !method.Body.HasExceptionHandlers),
                     ["modules"] = new System.Text.Json.Nodes.JsonArray(
                         [.. assumedContracts.Modules.Keys.Select(name => (System.Text.Json.Nodes.JsonNode)name)])
