@@ -54,6 +54,18 @@ public readonly ref struct Holder
     public byte First() => Digits[0];
 }
 
+public readonly ref struct Cursor
+{
+    public readonly System.ReadOnlySpan<byte> Digits;
+    public readonly int Tag;
+}
+
+[System.Runtime.CompilerServices.InlineArray(2)]
+public ref struct Repeated
+{
+    public System.ReadOnlySpan<byte> Element;
+}
+
 public static class Locals
 {
     {{Sum(SmallLocals)}}
@@ -67,6 +79,14 @@ public static class Locals
     }
 
     public static byte ReadParameter(Holder value) => value.First();
+
+    public static int ReadTag(Cursor value) => value.Tag;
+
+    public static System.ReadOnlySpan<byte> ReadDigits(Cursor value) => value.Digits;
+
+    public static int ReadTagByReference(in Cursor value) => value.Tag;
+
+    public static int IgnoreRepeated(Repeated value) => 0;
 }
 """);
 Run(["dotnet", "build", Path.Combine(source, "Locals.csproj"), "-c", "Release"]);
@@ -109,6 +129,29 @@ if (!parameter.Any(message => message.StartsWith(
     throw new InvalidOperationException("A two-span parameter was admitted:\n" + string.Join('\n', parameter));
 }
 Console.WriteLine("PASS a holder with two span fields cannot be passed by value");
+
+// A direct read compiles to ldarg and ldfld, whose receiver is the holder's value rather than its address.
+foreach (var (entry, refusal) in new[]
+{
+    ("ReadTag(Cursor)", "Unsupported by-value field read of a struct with span fields: System.Int32 Cursor::Tag\n"),
+    ("ReadDigits(Cursor)", "Unsupported by-value field read of a struct with span fields: " +
+        "System.ReadOnlySpan`1<System.Byte> Cursor::Digits\n"),
+    ("IgnoreRepeated(Repeated)", "Unsupported inline array of spans: Repeated")
+})
+{
+    var reasons = Validate("Locals::" + entry).Blocked;
+    if (!reasons.Any(message => message.StartsWith(refusal, StringComparison.Ordinal)))
+    {
+        throw new InvalidOperationException($"{entry} was admitted or misreported:\n" + string.Join('\n', reasons));
+    }
+    Console.WriteLine("PASS refused span holder use: " + entry);
+}
+var byReference = Validate("Locals::ReadTagByReference(Cursor&)").Blocked;
+if (byReference.Length != 0)
+{
+    throw new InvalidOperationException("A read through a reference was refused:\n" + string.Join('\n', byReference));
+}
+Console.WriteLine("PASS a holder's field is read through a reference");
 
 // Every local of the timed methods is admitted, so no rejection path is timed.
 TimeSpan Admit(int count)

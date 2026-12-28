@@ -955,6 +955,7 @@ layout audit reads the count for a supported scalar inline array from its defini
 It requires the runtime constructor with one `int` parameter, a prolog of 1, a positive
 little-endian signed length and zero named arguments. A second instance field, an explicit
 layout, a declared size or a duplicate inline attribute is rejected.
+An inline array of more than one span, or of a struct holding one, is rejected as well: a layout row describes the single field, so it cannot place the spans of later elements.
 
 Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate
@@ -995,6 +996,8 @@ Replacing the callee's field leaves the caller's field unchanged, while writes t
 An `in` argument naming the field keeps its address across the call, so another argument that writes the field changes subsequent reads through the first.
 A `.holder` constructor link must match the checked size, field offset, element width and access. Its caller-owned temporary starts zeroed with an empty span and the same slot protection as a local.
 
+`ldfld` reads a field through the holder's address.
+The extractor refuses it on a holder value, as in `ldarg.0; ldfld` of a by-value parameter, because the model reads no field out of a `.holder` value.
 Multiple span fields still require address-only access.
 The extractor refuses `stobj`, `initobj`, `cpobj`, `Unsafe` and `MemoryMarshal` byte transfers of structs with span fields.
 `RuntimeHelpers.IsReferenceOrContainsReferences` of such a struct is refused, since the runtime answers `true` for it.

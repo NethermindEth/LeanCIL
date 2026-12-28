@@ -451,6 +451,9 @@ internal static class MetadataValidation
         // A smaller declared size cannot truncate fields; empty value types occupy one byte.
         var size = type.ClassSize > 0 ? Math.Max(end, type.ClassSize) : (end + alignment - 1) / alignment * alignment;
         size = Math.Max(1, size);
+        // The span list would describe only the first copy, leaving the others as ordinary bytes.
+        if (inlineLength is > 1 && spans.Count != 0)
+            throw new InvalidDataException($"Unsupported inline array of spans: {reference.FullName}");
         // An inline array repeats its one field `length` times; Lean derives the same size from inlineLength.
         if (inlineLength is { } length) size = checked(size * length);
         if (size > 65536) throw new InvalidDataException($"Unsupported aggregate size: {reference.FullName}");
