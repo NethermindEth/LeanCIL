@@ -32,7 +32,7 @@ def FrameAction.appendLocals (extra : List LocalSlot) : FrameAction → FrameAct
 /-- A step outcome the padded simulation carries: a success or a thrown exception. -/
 def StepKept : ExecutionResult α → Prop
   | .ok _ => True
-  | .error fault => ∃ exception, fault = .thrown exception
+  | .error fault => ∃ exception : ExceptionIdentity, fault = exception.fault
 
 /-- A local present in `frame` is the same slot after padding. -/
 theorem Frame.appendLocals_getElem? {frame : Frame} {extra : List LocalSlot} {index : Nat}
@@ -142,7 +142,8 @@ def PaddedAgrees (extra : List LocalSlot) (padded original : ExecutionResult Fra
 /-- A read in the padded frame that gives the original result, or the original read failed
     without throwing. -/
 def ReadAgrees {α : Type} (padded original : ExecutionResult α) : Prop :=
-  padded = original ∨ ∃ fault, original = .error fault ∧ ∀ exception, fault ≠ .thrown exception
+  padded = original ∨ ∃ fault, original = .error fault ∧
+    ∀ exception : ExceptionIdentity, fault ≠ exception.fault
 
 /-- A kept original outcome is the padded one, with padded frames. -/
 theorem PaddedAgrees.kept {extra : List LocalSlot} {padded original : ExecutionResult FrameAction}
@@ -199,8 +200,8 @@ theorem spanView_appendLocals (frame : Frame) (extra : List LocalSlot) (memory :
       simp only [spanView, Frame.appendLocals_getElem? found, found]
     | none =>
       right
-      refine ⟨.invalidState, by simp only [spanView, found], fun _ thrown => ?_⟩
-      cases thrown
+      refine ⟨.invalidState, by simp only [spanView, found], fun exception thrown => ?_⟩
+      cases exception <;> cases thrown
   | _ => exact Or.inl rfl
 
 /-- A call argument reads alike in the padded frame, unless the original read fails. -/
@@ -271,8 +272,8 @@ theorem initializeSpanHome_appendLocals (pc : Nat) (frame : Frame) (extra : List
     | none =>
       right
       simp only [StepKept]
-      intro ⟨_, thrown⟩
-      cases thrown
+      intro ⟨exception, thrown⟩
+      cases exception <;> cases thrown
     | some slot =>
       left
       have bound := (List.getElem?_eq_some_iff.mp found).1
@@ -311,8 +312,8 @@ theorem spanInPlaceCall_appendLocals (constructor : CIL.SpanConstructor) (pc : N
     | none =>
       right
       simp only [StepKept]
-      intro ⟨_, thrown⟩
-      cases thrown
+      intro ⟨exception, thrown⟩
+      cases exception <;> cases thrown
     | some slot =>
       left
       have bound := (List.getElem?_eq_some_iff.mp found).1
@@ -640,8 +641,8 @@ theorem step_appendLocals_ldloc (index : Nat) : StepAppendLocals (.ldloc index) 
       frame_natural
     | none =>
       simp only [obs, Bool.false_eq_true, ↓reduceIte, found, StepKept] at kept
-      rcases kept with ⟨_, thrown⟩
-      cases thrown
+      rcases kept with ⟨exception, thrown⟩
+      cases exception <;> cases thrown
 
 #print axioms step_appendLocals_ldloc
 
@@ -660,8 +661,8 @@ theorem step_appendLocals_ldloca (index : Nat) :
       frame_natural
     | none =>
       simp only [obs, Bool.false_eq_true, ↓reduceIte, found, StepKept] at kept
-      rcases kept with ⟨_, thrown⟩
-      cases thrown
+      rcases kept with ⟨exception, thrown⟩
+      cases exception <;> cases thrown
 
 #print axioms step_appendLocals_ldloca
 
@@ -686,8 +687,8 @@ theorem step_appendLocals_stloc (index : Nat) : StepAppendLocals (.stloc index) 
         frame_natural
       | none =>
         simp only [obs, Bool.false_eq_true, ↓reduceIte, found, StepKept] at kept
-        rcases kept with ⟨_, thrown⟩
-        cases thrown
+        rcases kept with ⟨exception, thrown⟩
+        cases exception <;> cases thrown
 
 #print axioms step_appendLocals_stloc
 

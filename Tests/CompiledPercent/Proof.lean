@@ -245,7 +245,8 @@ when the deployment budget covers this pinned constructor's allocation. -/
 theorem rangeExceptionAtEntry {executable : Program} {initial : Safety.Memory} {heapBytes : Nat}
     (extracted : linkedProgram = some executable)
     (loaded : initialMemory inputs heapBytes = .ok initial) (value : W32) (outside : 100 < value) :
-    RaisesCLR executable 0 [.scalar (.i32 value)] initial .argumentOutOfRange ↔ 128 ≤ heapBytes := by
+    RaisesCLR executable 0 [.scalar (.i32 value)] initial (.runtime .argumentOutOfRange) ↔
+      128 ≤ heapBytes := by
   obtain ⟨actual, start, linked, initialized, ran⟩ := outcome heapBytes
   have sameProgram := Option.some.inj (linked.symm.trans extracted)
   have sameMemory := Except.ok.inj (initialized.symm.trans loaded)
@@ -260,8 +261,9 @@ theorem rangeExceptionAtEntry {executable : Program} {initial : Safety.Memory} {
         Except LocatedFault (Safety.Memory × List Safety.Value)) := by
       change true ≠ false
       decide
-    have refused := RaisesCLR.not_of_invoke (exception := .argumentOutOfRange) settled branch
-      (by change none ≠ some ExceptionType.argumentOutOfRange; decide)
+    have refused := RaisesCLR.not_of_invoke (exception := .runtime .argumentOutOfRange)
+      settled branch
+      (by change none ≠ some (ExceptionIdentity.runtime .argumentOutOfRange); decide)
     exact iff_of_false refused (Nat.not_le.mpr short)
   · rw [ite_eq_right short] at branch
     exact iff_of_true (RaisesCLR.of_invoke branch rfl) (Nat.le_of_not_lt short)
@@ -307,7 +309,7 @@ theorem verified (heapBytes : Nat) :
         else if heapBytes < 128 then .error ⟨0, 5, .allocationFailure 128 heapBytes⟩
         else .error ⟨0, 6, .thrown .argumentOutOfRange⟩) ∧
       ∀ value : W32, 100 < value →
-        (RaisesCLR executable 0 [.scalar (.i32 value)] initial .argumentOutOfRange ↔
+        (RaisesCLR executable 0 [.scalar (.i32 value)] initial (.runtime .argumentOutOfRange) ↔
           128 ≤ heapBytes) := by
   obtain ⟨executable, initial, linked, loaded, runs⟩ := outcome heapBytes
   exact ⟨managedCallerValid, imageFromEmpty none, imageFromEmpty heapBytes, ordinary, bound,
