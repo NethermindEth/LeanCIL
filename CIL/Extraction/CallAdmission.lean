@@ -4,7 +4,8 @@ import CIL.Extraction.RuntimeModels
 # Call-site admission
 
 Managed links, builtin runtime models and consumer-declared external calls have distinct
-claims. An external declaration admits an exact static operand; it supplies no semantics.
+claims. An effect binding admits an exact operand or interprets its existing import slot;
+it supplies no runtime guarantee.
 -/
 
 namespace CIL.Extraction
@@ -17,22 +18,31 @@ inductive SiteClaim where
   | refused
   deriving DecidableEq, Repr
 
-/-- An external declaration retains the complete closed static signature and raw operand. -/
-def externalSite (calls : List MethodRef) (raw : RawInstruction) : Bool :=
-  match raw.operand with
-  | .call site =>
-    raw.opcode == 40 && calls.contains site.method &&
-      !site.method.hasThis && site.method.genericArity == 0 &&
+/-- A binding selects one dispatch shape and either an unlinked call or its designated import. -/
+def _root_.CIL.EffectBinding.matches (binding : EffectBinding) (opcode : CallOpcode)
+    (method : MethodRef) (link : Option Link) : Bool :=
+  binding.method == method && opcode == (if method.hasThis then .callvirt else .call) &&
+    match binding.target, link with
+    | none, none => true
+    | some expected, some (.direct actual) => expected == actual
+    | _, _ => false
+
+/-- An effect retains the complete signature and a raw external or imported operand. -/
+def externalSite (calls : List EffectBinding) (raw : RawInstruction) : Bool :=
+  match callOpcode? raw.opcode, raw.operand with
+  | some opcode, .call site =>
+    calls.any (fun binding => binding.matches opcode site.method none) &&
+      site.method.genericArity == 0 &&
       site.method.methodArguments.isEmpty && site.declared == site.method.signature 0 &&
       (site.target matches .external _) &&
       site.parameterCount == site.method.parameters.length && site.ownerArgumentCount == 0 &&
       site.typeArguments.isEmpty && site.returnsValue == (site.method.returnType != .void)
-  | _ => false
+  | _, _ => false
 
 /-- Managed links and builtin model claims precede separately declared external calls. -/
 def siteClaim (environment : LayoutEnvironment) (link : Option Link) (raw : RawInstruction)
     (claims : LayoutEnvironment → CallOpcode → MethodRef → Bool := runtimeModels.claims)
-    (externalCalls : List MethodRef := []) : SiteClaim :=
+    (externalCalls : List EffectBinding := []) : SiteClaim :=
   if !methodTokenCall raw.opcode then .refused else
   match raw.operand with
   | .call site =>
@@ -42,9 +52,9 @@ def siteClaim (environment : LayoutEnvironment) (link : Option Link) (raw : RawI
     else .refused
   | _ => .refused
 
-/-- Explicit declarations cover unlinked static calls without claiming a builtin model. -/
+/-- Effect-only calls remain distinct from builtin models and ordinary managed links. -/
 def callAdmitted (body : Method) (site : CallOpcode × MethodRef) : Bool :=
   if body.externalCalls.isEmpty then callModelled body site else callModelled body site ||
-    site.1 == .call && body.externalCalls.contains site.2
+    body.externalCalls.any (fun binding => binding.matches site.1 site.2 none)
 
 end CIL.Extraction

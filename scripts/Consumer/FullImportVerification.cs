@@ -189,8 +189,8 @@ partial class Program
         ExtractionIdentity identity = ExtractionIdentity.Read(output);
         JsonElement[] bindings = identity.Imports.OrderBy(BindingSlot).ToArray();
         if (bindings.Length == 0) throw new InvalidDataException(NoFullImports);
-        if (identity.InterfaceContracts.Length != 0)
-            throw new InvalidDataException("Full verification cannot discharge an assumed interface contract.");
+        if (identity.AssumedCalls.Length != 0)
+            throw new InvalidDataException("Full verification cannot discharge caller-selected assumptions or models.");
         for (int index = 0; index < bindings.Length; index++)
             if (BindingSlot(bindings[index]) != index)
                 throw new InvalidDataException("Full verification requires contiguous unique import slots.");

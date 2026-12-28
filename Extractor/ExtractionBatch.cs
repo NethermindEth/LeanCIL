@@ -106,7 +106,7 @@ internal static partial class Program
             var imports = request.Imports ?? [];
             var options = imports.Where((_, index) => index % 2 == 0);
             if (imports.Length % 2 != 0 ||
-                options.Any(option => !ImportOptions.Names(option) && !InterfaceAssumptions.Names(option)))
+                options.Any(option => !ImportOptions.Names(option) && !CallAssumptions.Names(option)))
                 throw new InvalidDataException("Extraction batch imports must be contract import option/value pairs.");
             // `check` replays the references its extraction recorded and takes none.
             if (args[0] == "check" && request.References is { Length: > 0 })

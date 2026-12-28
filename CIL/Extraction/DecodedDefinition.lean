@@ -197,6 +197,7 @@ deriving instance ToExpr for StaticArrayInitializer
 deriving instance ToExpr for StaticDescriptor
 deriving instance ToExpr for DeclaredSignature
 deriving instance ToExpr for Link
+deriving instance ToExpr for EffectBinding
 deriving instance ToExpr for HandlerKind
 deriving instance ToExpr for ExceptionClause
 deriving instance ToExpr for Extraction.MethodId

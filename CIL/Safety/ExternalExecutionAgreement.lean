@@ -32,7 +32,7 @@ theorem instruction_without_external (caller : Nat) (body : CIL.Method)
       .done ((CIL.Safety.step body operation pc args frame stack memory).map
         (FrameAction.mapStack (List.map Argument.value))) := by
   cases operation <;>
-    simp [instruction, undeclared, ordinary_values]
+    simp [instruction, callInstruction, undeclared, ordinary_values]
 
 #print axioms instruction_without_external
 

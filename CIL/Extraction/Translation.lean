@@ -163,7 +163,7 @@ instance (closed : RawMethod) (method : Method) :
 theorem MethodShapeValid.of_closed {profile : FeatureProfile} {environment : LayoutEnvironment}
     {links : List (Nat × Link)} {reachable : List Bool} {closed : RawMethod}
     {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method)
     (validProfile : profile.Valid)
@@ -426,6 +426,15 @@ instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout) (method 
     Decidable (MethodEnvironmentValid rawLayouts layouts method) :=
   inferInstanceAs (Decidable (_ = _))
 
+/-- An effect can name no body or an existing import, never an extracted managed method. -/
+def EffectTargetsValid (methods imports : Nat) (calls : List EffectBinding) : Prop :=
+  calls.all (fun binding => binding.target.all (fun target =>
+    decide (methods ≤ target ∧ target < methods + imports))) = true
+
+instance (methods imports : Nat) (calls : List EffectBinding) :
+    Decidable (EffectTargetsValid methods imports calls) :=
+  inferInstanceAs (Decidable (_ = _))
+
 /-- One emitted method against its evidence record: every per-method validator, in the
     order generated modules supply their proofs. `pins` are the assemblies the extraction pins,
     shared by every method. -/
@@ -456,7 +465,8 @@ def MethodEvidenceValid (rawLayouts : List RawLayout) (layouts : Array ComputedL
     ((ImportSlotIndex.ofList imports).forLinks all.length method.links) /\
   MethodEnvironmentValid rawLayouts layouts method ∧
   DeclaredValid item.closed method ∧
-  item.body.layoutDeclarations = layoutDeclarations rawLayouts ∧ item.links = method.links
+  item.body.layoutDeclarations = layoutDeclarations rawLayouts ∧
+  item.links = method.links ∧ EffectTargetsValid all.length imports.length method.externalCalls
 
 instance (rawLayouts : List RawLayout) (layouts : Array ComputedLayout)
     (pins : List AssemblyPin) (platform : PlatformTable) (all : List MethodEvidence)
@@ -471,7 +481,7 @@ theorem MethodEvidenceValid.links_eq {rawLayouts layouts pins platform all impor
     (valid : MethodEvidenceValid rawLayouts layouts pins platform all imports item method) :
     item.links = method.links := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, links⟩ := valid
-  exact links
+  exact links.1
 #print axioms MethodEvidenceValid.links_eq
 
 /-- Validated evidence decodes at its own links and mask to the complete executable method. -/

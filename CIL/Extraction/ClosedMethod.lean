@@ -50,7 +50,7 @@ def firstLiveHole : Nat → List Bool → List Instruction → Option MethodDeco
     checked layout size for each struct-typed field a constructor's class lists. -/
 def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (closed : RawMethod)
-    (storage : RawArguments) (externalCalls : List MethodRef := []) :
+    (storage : RawArguments) (externalCalls : List EffectBinding := []) :
     Except MethodDecodeError Method :=
   let code := methodCode profile environment links reachable closed externalCalls
   if let some failure := firstLiveHole 0 reachable code then .error failure else
@@ -76,7 +76,7 @@ def _root_.CIL.Method.ofClosed? (profile : FeatureProfile) (environment : Layout
 theorem _root_.CIL.Method.ofClosed?_fields {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) :
     method.code = methodCode profile environment links reachable closed externalCalls ∧
@@ -94,7 +94,7 @@ theorem _root_.CIL.Method.ofClosed?_fields {profile : FeatureProfile}
 theorem _root_.CIL.Method.ofClosed?_externalCalls {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) : method.externalCalls = externalCalls := by
   unfold Method.ofClosed? at decoded
@@ -110,7 +110,7 @@ theorem _root_.CIL.Method.ofClosed?_externalCalls {profile : FeatureProfile}
 theorem _root_.CIL.Method.ofClosed?_handlers {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) :
     method.handlers = closed.handlers := by
@@ -150,7 +150,7 @@ private theorem firstLiveHole_ne_none {start pc opcode : Nat} {reachable : List 
 /-- Successful closed decoding rules out every reachable hole at its instruction index. -/
 theorem _root_.CIL.Method.ofClosed?_no_live_hole {profile environment links reachable}
     {closed storage} {method : Method} {pc opcode : Nat}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method)
     (active : reachable[pc]? = some true) :
@@ -166,7 +166,7 @@ theorem _root_.CIL.Method.ofClosed?_no_live_hole {profile environment links reac
 
 /-- A feature-checked mask and successful decoding discharge every runtime call comparison. -/
 theorem RuntimeModelsAgree.of_closed {closed storage reachable layouts constants linkAt certificate}
-    {method : Method} {externalCalls : List MethodRef}
+    {method : Method} {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? method.profile method.environment method.links reachable closed
       storage externalCalls = .ok method)
     (features : FeatureFlowValid layouts constants linkAt closed
@@ -210,7 +210,7 @@ theorem ParameterHomesValid.of_closed {profile : FeatureProfile}
     {environment : LayoutEnvironment} {layouts : Array ComputedLayout}
     {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method)
     (sameLayouts : environment.layouts = layouts := by rfl) :
@@ -245,7 +245,7 @@ theorem ParameterHomesValid.of_closed {profile : FeatureProfile}
 private theorem _root_.CIL.Method.ofClosed?_opaqueLocals {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) :
     method.opaqueVectorLocals = rawOpaqueLocals closed reachable := by
@@ -263,7 +263,7 @@ private theorem _root_.CIL.Method.ofClosed?_opaqueLocals {profile : FeatureProfi
 theorem OpaqueLocalsValid.of_closed_none {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method)
     (noEligible : hasEligibleOpaqueLocal closed = false) :
@@ -284,7 +284,7 @@ theorem OpaqueLocalsValid.of_closed_none {profile : FeatureProfile}
 
 /-- Closed decoding never replaces a live call-family opcode with `pop`. -/
 theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants linkAt certificate}
-    {method : Method} {externalCalls : List MethodRef}
+    {method : Method} {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? method.profile method.environment method.links reachable closed
       storage externalCalls = .ok method)
     (features : FeatureFlowValid layouts constants linkAt closed method.profile certificate
@@ -314,7 +314,7 @@ theorem UnsafeCallsValid.of_closed {closed storage reachable layouts constants l
 theorem _root_.CIL.Method.ofClosed?_shape {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) :
     method.profile = profile ∧

@@ -96,6 +96,7 @@ internal static partial class Blockers
     {
         string? assemblyPath = null, manifestPath = null, outputPath = null, expectedAssembly = null;
         string? externalEffectsPath = null;
+        CallAssumptions assumptions = new();
         List<string> referencePaths = [];
         ImportOptions imports = new();
         for (var index = 0; index < args.Length; index++)
@@ -105,6 +106,9 @@ internal static partial class Blockers
                 case "--assume-contracts":
                     throw new ArgumentException("blockers does not take --assume-contracts.");
                 case var option when ImportOptions.Names(option): imports.Add(option, Option(args, ref index)); break;
+                case var option when CallAssumptions.Names(option):
+                    assumptions.Add(option, Option(args, ref index));
+                    break;
                 case "--manifest" when manifestPath is null: manifestPath = Option(args, ref index); break;
                 case "--output" when outputPath is null: outputPath = Option(args, ref index); break;
                 case "--assembly" when expectedAssembly is null: expectedAssembly = Option(args, ref index); break;
@@ -121,8 +125,9 @@ internal static partial class Blockers
             }
         }
         if (assemblyPath is null || manifestPath is null) throw new ArgumentException(Usage);
-        using ExternalEffects? externalEffects =
-            externalEffectsPath is null ? null : new(externalEffectsPath);
+        if (externalEffectsPath is not null) assumptions.AddEffects(externalEffectsPath);
+        assumptions.Validate();
+        var externalEffects = assumptions.Effects;
         assemblyPath = Path.GetFullPath(assemblyPath);
         manifestPath = Path.GetFullPath(manifestPath);
         var manifestDirectory = Path.GetDirectoryName(manifestPath)!;
@@ -225,7 +230,8 @@ internal static partial class Blockers
             {
                 List<ImportResolution.Source> sources = [];
                 imports.AddSources(sources, pinned, assemblyPath, module, discover: true);
-                using var resolution = new ImportResolution(sources);
+                using var resolution = new ImportResolution(sources) { Assumptions = assumptions };
+                using var assumedScope = assumptions.Activate(pinned);
                 using var enumMetadata = EnumTypes.BeginScope();
                 methods = MetadataValidation.Validate(module, expectedAssembly ?? identity, signature, profile,
                     initializedTypes, blocked, resolution, typeArguments,
@@ -240,7 +246,7 @@ internal static partial class Blockers
             finally { admission.RestoreOperands(); }
             // `admitted` means exactly that `extract` succeeds, so an entry without blockers is extracted.
             if (blocked.Count == 0 && Extract(batch, assemblyPath, signature, profileName, manifestDirectory,
-                    expectedAssembly, typeArguments, initializedTypes, references, imports, externalEffectsPath,
+                    expectedAssembly, typeArguments, initializedTypes, references, imports, assumptions,
                     admission) is { } rejected)
                 blocked.Add(Rejection(methods[0], rejected));
             if (blocked.Count == 0)
@@ -387,7 +393,7 @@ internal static partial class Blockers
     static Exception? Extract(Program.ExtractionBatch batch, string assemblyPath, string signature, string profileName,
         string manifestDirectory, string? expectedAssembly, string[] typeArguments,
         IEnumerable<string> initializedTypes, IEnumerable<string> references, ImportOptions imports,
-        string? externalEffectsPath, EntryExtraction admission)
+        CallAssumptions assumptions, EntryExtraction admission)
     {
         var output = Path.Combine(Path.GetTempPath(), "leancil-blockers-" + Guid.NewGuid().ToString("N"));
         string profile = profileName.StartsWith('@') ? "@" + Path.GetFullPath(profileName[1..], manifestDirectory) :
@@ -399,8 +405,7 @@ internal static partial class Blockers
                 .. typeArguments.SelectMany(argument => new[] { "--type-argument", argument }),
                 .. initializedTypes.SelectMany(type => new[] { "--assume-initialized", type }),
                 .. references.SelectMany(path => new[] { "--reference", path }), .. imports.Arguments(),
-                .. externalEffectsPath is null ? Array.Empty<string>() :
-                    ["--external-effects", externalEffectsPath]], batch,
+                .. assumptions.Arguments()], batch,
                 admission);
             return null;
         }

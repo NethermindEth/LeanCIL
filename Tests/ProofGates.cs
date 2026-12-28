@@ -1492,7 +1492,7 @@ static void CheckGateClaims()
     })
         if (problem?.Contains(expected, StringComparison.Ordinal) != true)
             throw new InvalidOperationException($"A gate claim was not refused with \"{expected}\": {problem}");
-    foreach (var slots in new[] { "imports", "interfaceContracts" })
+    foreach (var slots in new[] { "imports", "assumedCalls" })
     {
         using var imported = JsonDocument.Parse($$"""
             { "entry": "Entry()", "methods": [ { "signature": "Entry()" } ], "{{slots}}": [ { "slot": 0 } ] }

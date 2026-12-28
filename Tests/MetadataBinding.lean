@@ -1281,6 +1281,16 @@ private def namedIn (scope name : String) (kind : Extraction.TypeKind) (pinned :
     NamedType :=
   { scope := bytesOf scope, name := bytesOf name, parts := [], kind := kind, pinned := pinned }
 
+/-- Root-object locals retain exact scope; opaque interface receivers remain parameter-only. -/
+theorem local_reference_admission :
+    let receiverType := ResolvedType.named
+      { namedIn "L" "I" .interfaceType with parts := [[], bytesOf "I"] }
+    pairFrame.admitsLocal (.primitive 0x1C) (.object "C" "System.Object") &&
+      !pairFrame.admitsLocal (.primitive 0x1C) (.object "Other" "System.Object") &&
+      pairFrame.admitsParameter receiverType (.object "L" "I") &&
+      !pairFrame.admitsLocal receiverType (.object "L" "I") := by decide +kernel
+#print axioms local_reference_admission
+
 /-- A modified open parameter binds the modifier and the variable inside the reference. -/
 example :
     let frame := { pairFrame with rawIndices := true }

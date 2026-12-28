@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "opaqueTypes": [],
+  "calls": [
+    {
+      "kind": "interface",
+      "assembly": "InterfaceFixture.Spec, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null",
+      "signature": "System.Boolean InterfaceFixture.ILimits::get_IsEnabled()"
+    },
+    {
+      "kind": "interface",
+      "assembly": "InterfaceFixture.Spec, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null",
+      "signature": "System.Int32 InterfaceFixture.ILimits::get_MaxSize()"
+    }
+  ]
+}

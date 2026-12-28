@@ -1090,16 +1090,16 @@ partial class Program
     /// The contract imports a gate names, as the `extract` options of the same names. Sidecar and implementation
     /// paths are relative to the manifest's directory.
     /// </summary>
-    static (ImportOptions, InterfaceAssumptions) GateImports(ProofGateEntry gate, string directory)
+    static (ImportOptions, CallAssumptions) GateImports(ProofGateEntry gate, string directory)
     {
         var options = new ImportOptions();
-        var interfaces = new InterfaceAssumptions();
+        var interfaces = new CallAssumptions();
         try
         {
             foreach (var contract in gate.interfaceContracts ?? [])
-                interfaces.Add(InterfaceAssumptions.ContractOption, contract);
+                interfaces.Add(CallAssumptions.ContractOption, contract);
             foreach (var source in gate.interfaceSources ?? [])
-                interfaces.Add(InterfaceAssumptions.SourceOption, source, directory);
+                interfaces.Add(CallAssumptions.SourceOption, source, directory);
             interfaces.Validate();
             foreach (var sidecar in gate.imports ?? []) options.Add("--import", sidecar, directory);
             foreach (var (option, values) in new[]

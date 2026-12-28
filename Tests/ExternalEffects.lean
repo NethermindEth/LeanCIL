@@ -1,5 +1,6 @@
 import CIL.Safety.ExternalExecutionAgreement
 import CIL.Extraction.CallAdmission
+import CIL.Extraction.Translation
 
 /-! External requests retain checked continuations and use ordinary managed-call semantics. -/
 
@@ -17,7 +18,7 @@ private def release : MethodRef := { acquire with name := name!"Release" }
 /-- The original call and return remain in the instruction stream. -/
 private def body : CIL.Method :=
   { code := [.call acquire {}, .ret], returnsValue := false, locals := [],
-    externalCalls := [acquire] }
+    externalCalls := [⟨acquire, none⟩] }
 
 /-- The static operand, independently of any interpretation. -/
 private def callSite : RawInstruction :=
@@ -29,7 +30,7 @@ private def callSite : RawInstruction :=
 
 /-- A declaration admits an external call without labelling it a builtin runtime model. -/
 theorem declared_not_modelled :
-    siteClaim {} none callSite runtimeModels.claims [acquire] = .external ∧
+    siteClaim {} none callSite runtimeModels.claims [⟨acquire, none⟩] = .external ∧
       callModelled body (.call, acquire) = false ∧
       callAdmitted body (.call, acquire) = true := by
   exact ⟨rfl, rfl, rfl⟩
@@ -76,7 +77,7 @@ theorem symbolic_not_pointer (receiver : Reference) (field : FieldRef) :
 
 /-- Struct-typed class-field addresses retain their ordinary checked storage semantics. -/
 theorem aggregate_address_is_ordinary (caller pc : Nat) (body : CIL.Method) (field : FieldRef)
-    (args : List Value) (frame : Frame) (stack : List Argument) (memory : Memory)
+    (args : List Value) (frame : CIL.Safety.Frame) (stack : List Argument) (memory : Memory)
     (offset size : Nat) (shape : body.fieldShape field = .classSlot offset (.aggregate size)) :
     instruction caller body (.ldflda field) pc args frame stack memory =
       .done (ordinary body (.ldflda field) pc args frame stack memory) := by
@@ -131,7 +132,7 @@ private def guarded : CIL.Method :=
   { code := [.call acquire {}, .leave 4, .call release {}, .endfinally, .ret]
     locals := []
     returnsValue := false
-    externalCalls := [acquire, release]
+    externalCalls := [⟨acquire, none⟩, ⟨release, none⟩]
     handlers := [
       { tryStart := 0, tryEnd := 2, handlerStart := 2, handlerEnd := 4, kind := .finally }] }
 
@@ -169,5 +170,12 @@ theorem stale_pending_argument :
         fun _ => .done (.error ⟨⟨0, 0, .invalidState⟩, Memory.empty, Memory.empty, none⟩)⟩).world =
       1 := by rfl
 #print axioms stale_pending_argument
+
+/-- An explicit import interpretation cannot target an extracted managed method. -/
+theorem managed_effect_target_refused (methods imports target : Nat) (managed : target < methods) :
+    ¬ EffectTargetsValid methods imports [⟨acquire, some target⟩] := by
+  simp [EffectTargetsValid]
+  omega
+#print axioms managed_effect_target_refused
 
 end Tests.ExternalEffects

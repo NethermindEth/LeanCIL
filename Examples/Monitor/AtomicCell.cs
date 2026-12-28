@@ -10,6 +10,8 @@ public sealed class AtomicCell
 
     public static int ReadFresh() => new AtomicCell().Read();
 
+    public ref int Address() => ref this.value;
+
     public int CompareExchange(int replacement, int expected) =>
         Interlocked.CompareExchange(ref this.value, replacement, expected);
 

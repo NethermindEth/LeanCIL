@@ -1135,7 +1135,7 @@ def checkLocals (env : MetadataEnv) (arity signature : Nat) (locals : List TypeE
   let rec compare : Nat → List ResolvedType → List TypeExpr → Except MetadataError Unit
     | _, [], _ | _, _, [] => .ok ()
     | position, type :: types, claimed :: locals =>
-      if !hasModifier resolveFuel type && frame.admitsParameter type claimed then
+      if !hasModifier resolveFuel type && frame.admitsLocal type claimed then
         compare (position + 1) types locals
       else .error (.localMismatch position)
   compare 0 types locals

@@ -1042,7 +1042,7 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             // that assumption: its assembly is never read.
             foreach (var handle in group.Select(reference => reference.Handle))
                 if (group.Key.LookupToken(MetadataTokens.GetToken(handle)) is TypeReference type &&
-                    InterfaceAssumptions.Opaque(type))
+                    CallAssumptions.Opaque(type))
                     definitions.AddAssumedInterface(type);
         }
         foreach (var type in statedTypes) definitions.Add(type, Pinned.IsPlatform);

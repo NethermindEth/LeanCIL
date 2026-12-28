@@ -303,10 +303,29 @@ File.WriteAllText(identityPath, oldIdentity.ToJsonString());
 Reject([.. cli, "check", output], "Unsupported extraction manifest schema; run leancil extract again.");
 File.WriteAllText(identityPath, currentIdentity);
 string generated = File.ReadAllText(Path.Combine(output, "Extracted.lean"));
-if (identity.GetProperty("schema").GetInt32() != 4 || identity.GetProperty("imports").GetArrayLength() != 1 ||
+if (identity.GetProperty("schema").GetInt32() != 5 || identity.GetProperty("imports").GetArrayLength() != 1 ||
     DirectLinks(generated, 1).Length == 0 || generated.Contains(expectedHash, StringComparison.Ordinal) ||
     !File.ReadAllText(Path.Combine(output, "ExtractedImports.lean")).Contains("@_root_.CIL.Safety.MethodContract.Holds _ _ _root_.ImportFixture.addOne linked 1", StringComparison.Ordinal))
     throw new InvalidOperationException("Import slot, conditional contract or implementation-independent extraction missing.");
+string importedEffects = Path.Combine(directory, "imported-effects.json");
+File.WriteAllText(importedEffects, JsonSerializer.Serialize(new
+{
+    schema = 1, opaqueTypes = Array.Empty<string>(),
+    calls = new[] { new
+    {
+        assembly = System.Reflection.AssemblyName.GetAssemblyName(library).FullName,
+        signature = contract["exports"]![0]!["signature"]!.GetValue<string>()
+    } }
+}));
+Run(Command(extra: ["--external-effects", importedEffects]));
+Run([.. cli, "check", output]);
+JsonElement effectIdentity = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(identityPath));
+if (effectIdentity.GetProperty("imports").GetArrayLength() != 1 ||
+    !effectIdentity.GetProperty("imports")[0].GetProperty("effect").GetBoolean() ||
+    effectIdentity.GetProperty("assumedCalls").GetArrayLength() != 0)
+    throw new InvalidOperationException("An imported summary and effect must retain the same existing slot.");
+Console.WriteLine("PASS imported effects attach to the published binding without duplicating its slot");
+Run(Command());
 string deletedProofs = Path.Combine(directory, "deleted-library-proofs");
 Directory.CreateDirectory(deletedProofs);
 File.WriteAllText(Path.Combine(deletedProofs, "LibraryProof.lean"), "not supplied to the consumer");

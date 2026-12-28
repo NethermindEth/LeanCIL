@@ -16,6 +16,7 @@ internal static partial class Program
         "[--external-effects manifest.json] " +
         "[--import-implementation Lib=path]... [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]... " +
         "[--assume-interface-contract 'Type::Member(parameter-types)=Module.contract']... " +
+        "[--assume-interface-effect 'Type::Member(parameter-types)']... " +
         "[--assume-interface-source Module=path.lean]... " +
         "[--assume-contracts assumed.json]";
 
@@ -209,7 +210,7 @@ internal static partial class Program
             string? assemblyOverride = null;
             ImportOptions importOptions = new();
             string? externalEffectsPath = null;
-            InterfaceAssumptions interfaceAssumptions = new();
+            CallAssumptions interfaceAssumptions = new();
             List<string> entryTypeArguments = [];
             List<string> referencePaths = [];
             var initializedTypes = new SortedSet<string>(StringComparer.Ordinal);
@@ -230,7 +231,7 @@ internal static partial class Program
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
                     importOptions.Add(option, args[index]);
                 }
-                else if (InterfaceAssumptions.Names(args[index]))
+                else if (CallAssumptions.Names(args[index]))
                 {
                     string option = args[index];
                     if (++index == args.Length) throw new ArgumentException(option + " requires a value.");
@@ -300,7 +301,7 @@ internal static partial class Program
                     throw new InvalidDataException("Initialization assumptions differ from the recorded extraction.");
                 initializedTypes.UnionWith(names);
             }
-            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 4)
+            if (recorded is { } existing && existing.GetProperty("schema").GetInt32() != 5)
                 throw new InvalidDataException("Unsupported extraction manifest schema; run leancil extract again.");
             if (recorded is { } previousEffects &&
                 previousEffects.TryGetProperty("externalEffects", out JsonElement savedEffects) &&
@@ -313,7 +314,8 @@ internal static partial class Program
             }
             else if (recorded is not null && externalEffectsPath != null)
                 throw new InvalidDataException("Cannot add external effects to an existing extraction.");
-            using ExternalEffects? externalEffects = externalEffectsPath == null ? null : new(externalEffectsPath);
+            if (externalEffectsPath is not null) interfaceAssumptions.AddEffects(externalEffectsPath);
+            CallAssumptions.EffectInput? externalEffects = interfaceAssumptions.Effects;
             if (recorded is { } recordedEffects && externalEffects != null &&
                 recordedEffects.GetProperty("externalEffects").GetProperty("sha256").GetString() !=
                     externalEffects.Sha256)
@@ -404,19 +406,25 @@ internal static partial class Program
             // check replays only the recorded import graph; sidecars appearing after extraction are outside it.
             importOptions.AddSources(importSources, pinned, assemblyPath, module, discover: recorded is null);
             if (recorded is { } recordedAssumptions &&
-                recordedAssumptions.TryGetProperty("interfaceAssumptions", out JsonElement assumed))
+                recordedAssumptions.TryGetProperty("callAssumptions", out JsonElement assumed))
             {
-                if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count > 0)
-                    throw new ArgumentException("check replays the recorded assumed interface contracts; do not pass them again.");
+                if (interfaceAssumptions.Contracts.Count + interfaceAssumptions.Sources.Count +
+                    interfaceAssumptions.InterfaceEffects.Count > 0)
+                    throw new ArgumentException("check replays the recorded call assumptions; do not pass them again.");
                 foreach (JsonElement contract in assumed.GetProperty("contracts").EnumerateArray())
-                    interfaceAssumptions.Add(InterfaceAssumptions.ContractOption,
-                        contract.GetProperty("member").GetString() + "=" + contract.GetProperty("contractConstant").GetString());
+                    interfaceAssumptions.Add(CallAssumptions.ContractOption,
+                        contract.GetProperty("member").GetString() + "=" +
+                        contract.GetProperty("contractConstant").GetString());
                 foreach (JsonElement contractSource in assumed.GetProperty("sources").EnumerateArray())
-                    interfaceAssumptions.Add(InterfaceAssumptions.SourceOption, contractSource.GetProperty("module").GetString() +
-                        "=" + global::Program.ExtractionIdentity.Resolve(output, contractSource.GetProperty("path").GetString()!));
+                    interfaceAssumptions.Add(CallAssumptions.SourceOption,
+                        contractSource.GetProperty("module").GetString() + "=" +
+                        global::Program.ExtractionIdentity.Resolve(output,
+                            contractSource.GetProperty("path").GetString()!));
+                foreach (JsonElement effect in assumed.GetProperty("interfaceEffects").EnumerateArray())
+                    interfaceAssumptions.Add(CallAssumptions.EffectOption, effect.GetString()!);
             }
             interfaceAssumptions.Validate();
-            using ImportResolution imports = new(importSources) { Interfaces = interfaceAssumptions };
+            using ImportResolution imports = new(importSources) { Assumptions = interfaceAssumptions };
             using var interfaceScope = interfaceAssumptions.Activate(pinned);
             string? assumedPath = importOptions.AssumedContracts;
             JsonElement? recordedAssumed = recorded is { } recordedFile &&
@@ -497,17 +505,18 @@ internal static partial class Program
 
                     """;
             SortedDictionary<string, string> importModules = imports.InterfaceModules();
-            if (imports.SlotCount > 0) importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
+            if (imports.HasContractImports)
+                importModules.Add("ExtractedImports", imports.EmitImports(methods.Length));
             SortedDictionary<string, string> importModuleHashes = new(importModules.ToDictionary(pair => pair.Key,
                 pair => Hash(Encoding.UTF8.GetBytes(pair.Value))), StringComparer.Ordinal);
             var manifestRecord = new
             {
-                schema = 4,
+                schema = 5,
                 externalEffects = externalEffects == null ? null : new {
-                    path = Path.GetRelativePath(output, externalEffects.Path),
+                    path = Path.GetRelativePath(output, externalEffects.Path).Replace('\\', '/'),
                     sha256 = externalEffects.Sha256,
-                    boundary = "External calls have no ordinary interpreter semantics; " +
-                        "proofs require explicit effect contracts."
+                    boundary = "Effect interpretations are consumer-supplied; " +
+                        "ordinary execution does not invoke them."
                 },
                 imports = imports.Bindings.Select(binding => JsonSerializer.SerializeToElement(binding with
                 {
@@ -519,22 +528,11 @@ internal static partial class Program
                     SidecarPath = Path.GetRelativePath(output, node.SidecarPath).Replace('\\', '/'),
                     ImplementationPath = Path.GetRelativePath(output, node.ImplementationPath).Replace('\\', '/')
                 }, ContractInterface.Json)),
-                interfaceContracts = imports.InterfaceBindings.Select((binding, index) => new
-                {
-                    slot = imports.Bindings.Count + index, identity = binding.Identity, member = binding.Member,
-                    contractConstant = binding.ContractConstant, contractKind = "method",
-                    parameterCount = binding.ParameterCount, returnsValue = binding.ReturnsValue
-                }),
-                interfaceAssumptions = new
-                {
-                    contracts = interfaceAssumptions.Contracts.Select(pair =>
-                        new { member = pair.Key, contractConstant = pair.Value }),
-                    sources = interfaceAssumptions.Sources.Select(pair => new
-                    {
-                        module = pair.Key, path = Path.GetRelativePath(output, pair.Value).Replace('\\', '/'),
-                        sha256 = Hash(File.ReadAllBytes(pair.Value))
-                    })
-                },
+                assumedCalls = imports.AssumedBindings.Select(binding =>
+                    JsonSerializer.SerializeToElement(binding.Describe(imports.Bindings.Count),
+                        ContractInterface.Json)),
+                callAssumptions = JsonSerializer.SerializeToElement(
+                    interfaceAssumptions.DescribeInputs(output), ContractInterface.Json),
                 importModules = importModuleHashes,
                 assemblyPath = recorded?.GetProperty("assemblyPath").GetString()
                     ?? Path.GetRelativePath(output, Path.GetFullPath(assemblyPath)).Replace('\\', '/'),
@@ -642,11 +640,14 @@ internal static partial class Program
                 report.WriteLine($"  Assumed method contract: {binding.Identity} satisfies " +
                     $"{binding.ContractConstant}. {AssumedContract.LocalObligation(binding.Local!.Dispatched)} " +
                     binding.CertificationAssumption);
-            foreach (var binding in imports.InterfaceBindings)
+            foreach (var binding in imports.SummaryBindings)
                 report.WriteLine($"  Assumed interface contract: every implementation of {binding.Identity} satisfies " +
                     $"{binding.ContractConstant}; no implementation, certification or deployment check discharges " +
                     "it. Each call's result and effect are assumed determined by the receiver, the arguments and the " +
                     "modelled memory.");
+            foreach (string identity in imports.EffectIdentities)
+                report.WriteLine($"  Effect interpretation: {identity}; the consumer supplies its " +
+                    "runtime model. This does not discharge a summary or prove runtime correspondence.");
             foreach (var name in opaqueStaticValues)
                 report.WriteLine($"  Unknown static value: {name} is not computed; " +
                     "loads read the caller's static binding.");

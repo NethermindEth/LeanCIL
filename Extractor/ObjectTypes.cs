@@ -219,16 +219,16 @@ internal static class ObjectTypes
     /// supported shared array pools and lists.
     /// </summary>
     internal static bool Reference(TypeReference type) =>
-        ExternalEffects.Active?.Opaque(type) == true ||
+        CallAssumptions.OpaqueRoot(type) ||
         Is(type) || ClosedGeneric(type) || IsString(type) || IsObjectDefinition(type) || ArrayPools.Reference(type) ||
-        Lists.Reference(type) || InterfaceAssumptions.Opaque(type);
+        Lists.Reference(type) || CallAssumptions.Opaque(type);
 
     /// <summary>
     /// Class, string, pool, list and opaque receiver handles live in roots without addressable byte storage.
     /// </summary>
     internal static bool Rooted(TypeReference type) =>
         Candidate(type) || GenericCandidate(type) || IsString(type) || ArrayPools.Reference(type) ||
-        Lists.Reference(type) || InterfaceAssumptions.Opaque(type);
+        Lists.Reference(type) || CallAssumptions.Opaque(type);
 
     /// <summary>
     /// A class, interface or delegate type outside the model, such as <c>string</c>, a generic or library class:
@@ -257,7 +257,7 @@ internal static class ObjectTypes
         if (StructField(type, layouts))
             return new(store, GenericEvidence.ObjectType(owner), FieldSlot * layouts.ClassFieldIndex(owner, resolved),
                 ClassViews.FieldKind.Aggregate, layouts.Size(type), false, null);
-        if (address && ExternalEffects.Active is null)
+        if (address && !CallAssumptions.HasEffects)
             throw new InvalidDataException("Unsupported field address on a class instance: " + field.FullName +
                 "\n  Only a struct-typed field has storage of its own; the model chooses the offsets of other " +
                 "class fields, so no address may observe them.");

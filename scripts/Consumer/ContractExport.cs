@@ -358,9 +358,10 @@ partial class Program
                 "Contract export method/entry or implementation differs from its selected artifact.");
         if (identity.TryGetProperty("staticValues", out var staticValues) && staticValues.GetArrayLength() != 0)
             throw new InvalidDataException("Contract export rejects static-value assumptions: staticValues");
-        // An assumed interface contract is never discharged, so an export would publish it as proved.
-        if (identity.TryGetProperty("interfaceContracts", out var assumed) && assumed.GetArrayLength() != 0)
-            throw new InvalidDataException("Contract export rejects assumed interface contracts: interfaceContracts");
+        // A selected summary or interpretation cannot be published as a proved implementation.
+        if (identity.TryGetProperty("assumedCalls", out var assumed) && assumed.GetArrayLength() != 0)
+            throw new InvalidDataException(
+                "Contract export rejects caller-selected summaries or effects: assumedCalls");
         string proof = ExportProof(manifest, request);
         StaticIdentityRecord[] statics = identity.GetProperty("staticIdentities")
             .Deserialize<StaticIdentityRecord[]>(ContractInterface.Json)

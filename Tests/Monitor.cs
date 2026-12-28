@@ -68,6 +68,13 @@ if (drift.Code != 1 || !drift.Output.Contains(
     throw new InvalidOperationException("Recheck must reject external descriptor drift.");
 Console.WriteLine("PASS changing the descriptor invalidates extraction replay");
 
+var unusedEffects = Execute(["dotnet", ExtractorPath, "extract", assembly,
+    "ExternalExample.AtomicCell::Address()", At("artifacts/Monitor/UnusedEffectAddress"),
+    "--external-effects", Path.Combine(fixture, "atomic-effects.json")]);
+if (unusedEffects.Code != 1 || !unusedEffects.Output.Contains("reached effect binding", StringComparison.Ordinal))
+    throw new InvalidOperationException("Unused effect selections must not admit scalar class-field addresses.");
+Console.WriteLine("PASS symbolic field admission requires an actually reached effect binding");
+
 using var verification = new Program();
 string Proof(string output, string control, bool lockSafety = true)
 {
@@ -202,12 +209,14 @@ File.WriteAllText(Path.Combine(managed, "Lib/Library.csproj"),
     "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
     "</PropertyGroup></Project>");
 File.WriteAllText(Path.Combine(managed, "Lib/Library.cs"),
-    "public static class ManagedLibrary { public static int Value() => 7; }");
+    "public static class ManagedLibrary { public static int Value() => 7; " +
+    "public static string Echo(string value) => value; }");
 File.WriteAllText(Path.Combine(managed, "App/App.csproj"),
     "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>" +
     "</PropertyGroup><ItemGroup><ProjectReference Include=\"../Lib/Library.csproj\" /></ItemGroup></Project>");
 File.WriteAllText(Path.Combine(managed, "App/Entry.cs"),
-    "public static class ManagedEntry { public static int Read() => ManagedLibrary.Value(); }");
+    "public static class ManagedEntry { public static int Read() => ManagedLibrary.Value(); " +
+    "public static string Echo(string value) => ManagedLibrary.Echo(value); }");
 Run(["dotnet", "build", Path.Combine(managed, "App/App.csproj"), "-c", "Release"]);
 var library = Path.Combine(managed, "Lib/bin/Library.dll");
 var managedAssembly = Path.Combine(managed, "App/bin/App.dll");
@@ -242,3 +251,22 @@ File.WriteAllText(managedProof, """
 verification.Verify(managedAssembly, "App", "ManagedEntry::Read()", managedProof, managedOutput,
     theorem: "ManagedProof.correctness", existingArtifacts: true);
 Console.WriteLine("PASS pinned managed bodies retain precedence over external declarations");
+
+var stringBaseline = Path.Combine(managed, "string-baseline");
+var stringSelected = Path.Combine(managed, "string-selected");
+var stringDescriptor = Path.Combine(managed, "string-effects.json");
+using (var module = ModuleDefinition.ReadModule(new MemoryStream(File.ReadAllBytes(library))))
+    File.WriteAllText(stringDescriptor, JsonSerializer.Serialize(new {
+        schema = 1, opaqueTypes = Array.Empty<string>(),
+        calls = new[] { new { assembly = module.Assembly.Name.FullName,
+            signature = "System.String ManagedLibrary::Echo(System.String)" } }
+    }));
+Run(["dotnet", ExtractorPath, "extract", managedAssembly, "ManagedEntry::Echo(string)", stringBaseline,
+    "--reference", library]);
+Run(["dotnet", ExtractorPath, "extract", managedAssembly, "ManagedEntry::Echo(string)", stringSelected,
+    "--reference", library, "--external-effects", stringDescriptor]);
+Run(["dotnet", ExtractorPath, "check", stringSelected]);
+if (File.ReadAllText(Path.Combine(stringBaseline, "Extracted.lean")) !=
+    File.ReadAllText(Path.Combine(stringSelected, "Extracted.lean")))
+    throw new InvalidOperationException("An ignored effect selection changed the managed string extraction.");
+Console.WriteLine("PASS ignored effects preserve managed signatures outside the effect operand profile");

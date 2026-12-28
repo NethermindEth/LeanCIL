@@ -299,14 +299,15 @@ internal static class LeanEmitter
         layoutEvidence.EmitLayouts(lean, inputs);
         // One shared constant, so each method and its evidence name the tables instead of repeating them.
         const string tables = "{ rawLayouts := rawLayouts, layouts := computedLayouts }";
-        var external = ExternalEffects.Active?.Reached ?? [];
+        IReadOnlyList<(MethodReference Reference, int? Slot)> external =
+            importResolution?.EffectBindings.ToArray() ?? [];
         var environment = $"def {FrameMetadata.EnvironmentLean} : LayoutEnvironment := {tables}";
         lean.AppendLine($"@[cil_code] {environment}");
         inputs?.AppendLine(environment);
         // The shape facts are written here once every method has been translated, so admission reports its own
         // refusals first, and every method's components see them.
         IReadOnlyList<ImportResolution.Binding> importBindings = importResolution?.Bindings ?? [];
-        IReadOnlyList<InterfaceAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
+        IReadOnlyList<CallAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
         var slotCount = importBindings.Count + interfaceBindings.Count;
         var managed = constructor is not null;
         var package = managed ? null : ManagedConstructorPackage.Bind(methods, profile, slotCount);
@@ -316,8 +317,11 @@ internal static class LeanEmitter
             managed || package is not null ? "sourceAssemblies" : "assemblies", packagePins: package is not null);
         if (external.Count != 0)
         {
-            var definition = "def externalCalls : List Extraction.MethodRef := [" +
-                string.Join(", ", external.Select(genericEvidence.ExternalMethod)) + "]\n";
+            var definition = "def externalCalls : List CIL.EffectBinding := [" +
+                string.Join(", ", external.Select(binding => "{ method := " +
+                    genericEvidence.ExternalMethod(binding.Reference) +
+                    (binding.Slot is { } slot ? $", target := some {methods.Length + slot}" : "") + " }")) +
+                "]\n";
             int atEnvironment = lean.ToString().IndexOf("@[cil_code] " + environment, StringComparison.Ordinal);
             lean.Insert(atEnvironment, definition);
             inputs?.Insert(0, definition);
@@ -466,7 +470,7 @@ internal static class LeanEmitter
                 $"computedLayouts method{n}RawArguments method{n}Reachable method{n} := " +
                 $"Extraction.ParameterHomesValid.of_closed method{n}_decoder_eq");
             FeatureEvidence.Emit(lean, m, n, featureCertificate);
-            ScalarEvidence.Emit(lean, m, n, scalarCertificate, objectProof);
+            ScalarEvidence.Emit(lean, m, n, scalarCertificate, objectProof, external.Count != 0);
             // The command states `method{n}_instruction{pc}` for each pc and `method{n}_link{pc}` for each call site,
             // in time linear in the body, so a stepping proof reads a link without evaluating the table lookup.
             lean.AppendLine($"cil_instruction_equations method{n}");
@@ -577,7 +581,7 @@ internal static class LeanEmitter
                     : $"Extraction.OpaqueLocalsValid.of_closed_none method{n}_decoder_eq ({Decide})";
             lean.AppendLine($"theorem method{n}_opaque_validated : Extraction.OpaqueLocalsValid method{n}Closed method{n} := {opaqueProof}");
             lean.AppendLine($"theorem method{n}_environment_validated : " +
-                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := by rfl");
+                $"Extraction.MethodEnvironmentValid rawLayouts computedLayouts method{n} := rfl");
             lean.AppendLine($"theorem method{n}_declared_validated : " +
                 $"Extraction.DeclaredValid method{n}Closed method{n} := rfl");
             lean.AppendLine($"theorem method{n}_evidence_validated : Extraction.MethodEvidenceValid rawLayouts " +
@@ -592,7 +596,8 @@ internal static class LeanEmitter
             // A bound body is computed by its binding, which only the kernel evaluates.
             string bodyFact = package?.Of(methods[n]) is null ? "rfl" : "by cil_kernel_rfl";
             lean.AppendLine(
-                $"    method{n}_environment_validated, method{n}_declared_validated, {bodyFact}, {bodyFact}\u27e9");
+                $"    method{n}_environment_validated, method{n}_declared_validated, {bodyFact}, " +
+                $"\u27e8{bodyFact}, {Decide}\u27e9\u27e9");
         }
         lean.AppendLine("theorem import_layouts_validated : Extraction.ImportedLayoutsValid imports profile.architecture := " + Decide);
         lean.AppendLine("#print axioms import_layouts_validated");

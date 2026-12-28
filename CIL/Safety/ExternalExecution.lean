@@ -1,5 +1,6 @@
 import CIL.Safety.Execution
 import CIL.Safety.ExternalEffects
+import CIL.Extraction.CallAdmission
 
 /-!
 # External requests in checked execution
@@ -98,21 +99,41 @@ def respond (caller pc : Nat) (method : MethodRef) (frame : Frame) (stack : List
         .ok (.next (pc + 1)
           (values.map Argument.value ++ stack.drop method.argumentCount) frame memory)
 
-/-- Suspend declared unlinked static calls, never managed links or builtin models. -/
+/-- Reuse checked call arguments and object validity before interpreting an interface receiver. -/
+def effectArguments (method : MethodRef) (frame : Frame) (stack : List Argument)
+    (memory : Memory) : ExecutionResult (List Argument) := do
+  if stack.length < method.argumentCount then .error .invalidState else pure ()
+  let arguments ←
+    (stack.take method.argumentCount).reverse.mapM (checkedArgument frame memory)
+  if method.hasThis then
+    let .value (.object receiver) :: _ := arguments | .error .invalidState
+    if ← objectNonNull memory receiver then pure arguments else .error (.thrown .nullReference)
+  else pure arguments
+
+/-- A binding interprets only its declared dispatch and target, after builtin-model precedence. -/
+def callInstruction (caller : Nat) (body : CIL.Method) (operation : CIL.Instruction)
+    (opcode : CallOpcode) (method : MethodRef) (allowed : Bool) (pc : Nat)
+    (args : List Value) (frame : Frame) (stack : List Argument) (memory : Memory) :
+    Computation (ExecutionResult (FrameAction (List Argument))) :=
+  if allowed &&
+      body.externalCalls.any (fun binding => binding.matches opcode method (body.linkAt pc)) &&
+      (runtimeModel body.environment opcode method).isNone then
+    match effectArguments method frame stack memory with
+    | .error fault => .done (.error fault)
+    | .ok arguments =>
+      .request ⟨caller, pc, method, arguments, memory⟩
+        (fun response => .done (respond caller pc method frame stack response))
+  else .done (ordinary body operation pc args frame stack memory)
+
+/-- Dispatch effects through common bindings; other instructions use the checked step. -/
 def instruction (caller : Nat) (body : CIL.Method) (operation : CIL.Instruction) (pc : Nat)
     (args : List Value) (frame : Frame) (stack : List Argument) (memory : Memory) :
     Computation (ExecutionResult (FrameAction (List Argument))) :=
   if let .call method prefixes := operation then
-    if !prefixes.tail && body.linkAt pc == none && body.externalCalls.contains method &&
-        (runtimeModel body.environment .call method).isNone then
-      if stack.length < method.argumentCount then .done (.error .invalidState)
-      else
-        match (stack.take method.argumentCount).reverse.mapM (checkedArgument frame memory) with
-        | .error fault => .done (.error fault)
-        | .ok arguments =>
-          .request ⟨caller, pc, method, arguments, memory⟩
-            (fun response => .done (respond caller pc method frame stack response))
-    else .done (ordinary body operation pc args frame stack memory)
+    callInstruction caller body operation .call method (!prefixes.tail)
+      pc args frame stack memory
+  else if let .callvirt method := operation then
+    callInstruction caller body operation .callvirt method true pc args frame stack memory
   else if let .ldflda field := operation then
     if body.externalCalls.isEmpty || !(body.fieldShape field matches .classSlot _ (.word ..)) then
       .done (ordinary body operation pc args frame stack memory)

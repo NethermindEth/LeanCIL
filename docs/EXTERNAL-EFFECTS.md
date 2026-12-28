@@ -1,8 +1,8 @@
 # Explicit external effects
 
-An external-effects manifest admits selected static calls without claiming that LeanCIL
+Explicit effect selections admit static or assumed-interface calls without claiming that LeanCIL
 implements their runtime behavior. The extracted instructions, method bodies and exception
-clauses remain unchanged. Ordinary `CIL.Safety.invoke` refuses an unlinked external effect.
+clauses remain unchanged. Ordinary execution supplies no implementation for effect-only calls.
 
 Use the opt-in `CIL.Safety.ExternalExecution` runner to supply an interpretation in Lean and
 compose conditional proofs over that interpretation. This is not a concurrent CLR model.
@@ -34,16 +34,37 @@ The explicit manifest has schema 1:
 }
 ```
 
-Calls must match the full assembly identity and exact closed signature. The first slice
-supports static, non-generic `call` sites and the exact runtime `System.Object` opaque
-identity. Other overloads, instance calls and unsupported types remain rejected.
+Calls must match the full assembly identity and exact closed signature. The optional `kind`
+is `"static"` by default; `"interface"` selects an assumed-interface `callvirt`.
+Both forms require nongeneric members of nongeneric types and unprefixed calls.
+The only additional opaque runtime identity is the exact `System.Object` root.
+Other overloads, ordinary class-instance calls and unsupported types remain rejected.
 Registered runtime models retain precedence; an external declaration does not replace one.
 Pinned managed callees retain their bodies and links even when the descriptor names them.
+An explicitly imported or locally assumed summary may additionally have an effect provider
+on its existing slot; that provider does not certify the summary.
+
+An assumed interface member can instead be selected directly:
+
+```text
+leancil extract application.dll 'Type::Method(Spec.ILimits)' extracted \
+  --assume-interface-effect 'Spec.ILimits::get_MaxSize()'
+```
+
+These selectors share assembly qualification, receiver restrictions and binding identity with
+[assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts).
+Selecting a summary and effect for the same member creates one binding with both roles.
+An interface effect reuses the existing typed import slot and metadata checks, including the
+null-receiver check before any handler runs. A slot declares call shape, not a callee body or
+a logical guarantee. Effect-only bindings therefore generate no `Extracted.ImportsHold`
+premise. When a summary is also selected, its existing empty-footprint restriction and
+`HoldsGiven` premise remain; an effect interpretation does not discharge either.
 
 The native descriptor's path and SHA-256 are recorded in `identity.json`. `check` reopens it
 and rejects drift. The decoded method records its explicit external-call declarations.
-The Lean decoder checks the original static call shape and metadata; it does not erase a
-call, substitute an arbitrary implementation, or grant a runtime guarantee from a digest.
+Identity schema 5 records resolved `assumedCalls` and replayable `callAssumptions`, alongside
+the selection-file pin. The Lean decoder checks the original call shape and metadata; it does
+not erase a call, substitute an arbitrary implementation, or grant a runtime guarantee from a digest.
 Root `System.Object` field loads now retain the object-reference scalar kind needed by
 object locals. Unnamed generic class fields remain opaque.
 
@@ -124,8 +145,10 @@ provide the boundary needed for a consumer-owned Wait/Pulse model.
 
 ## Library boundary
 
-`Method.externalCalls` and the optional declaration arguments of closed/raw/body decoding
-carry admission explicitly. Layout environments and builtin model resolution are unchanged.
+`Method.externalCalls` carries `EffectBinding` records: an exact method reference and an
+optional imported target. The target must lie in the declared import range, never among
+extracted managed bodies. Closed/raw/body decoding carries the same bindings explicitly.
+Layout environments and builtin model resolution are unchanged.
 `ScalarFlowValid` and `scalarEmissionMatches` retain their default refusal of scalar class-field
 addresses; validated methods opt into symbolic field operands only when they carry external
 declarations. Scalar encoding facts expose that same flag rather than silently weakening
@@ -168,10 +191,11 @@ identity, coverage of competing accesses and any reentrant callback exposure.
 
 ## Validation
 
-Run the `monitor` suite through the standard runner:
+Run the `monitor` and `interfaces` suites through the standard runner:
 
 ```text
 dotnet run --file scripts/Test.cs -- --suite monitor
+dotnet run --file scripts/Test.cs -- --suite interfaces
 ```
 
 The suite extracts and rechecks all five unchanged methods, rejects undeclared effects and
@@ -179,3 +203,5 @@ wrong signatures, and verifies the composed proofs through the normal kernel rep
 axiom audit. Descriptor drift is rejected on replay. Retain `identity.json`, the original
 extracted program, the complete proof and
 `verified.json`; extraction alone is not proof evidence.
+Interface controls cover effect-only and mixed summary/effect bindings, normal execution,
+null rejection and blocking/resumption without manufacturing contract premises.

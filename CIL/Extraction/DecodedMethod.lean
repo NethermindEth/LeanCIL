@@ -23,7 +23,7 @@ namespace CIL.Extraction
 /-- The method a raw definition denotes at its type arguments, with the supplied link table. -/
 def _root_.CIL.Method.ofRaw? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (source : RawMethod)
-    (arguments : List TypeExpr) (externalCalls : List MethodRef := []) : Option Method := do
+    (arguments : List TypeExpr) (externalCalls : List EffectBinding := []) : Option Method := do
   let closed ← instantiateMethod environment.rawLayouts source arguments
   let storage ← closedArguments environment.rawLayouts closed reachable
   (Method.ofClosed? profile environment links reachable closed storage externalCalls).toOption
@@ -34,7 +34,7 @@ theorem SpecializationValid.ofRaw?_eq_ofClosed? {environment : LayoutEnvironment
     {reachable : List Bool}
     (valid : SpecializationValid environment.rawLayouts source arguments closed reachable storage)
     (profile : FeatureProfile) (links : List (Nat × Link))
-    (externalCalls : List MethodRef := []) :
+    (externalCalls : List EffectBinding := []) :
     Method.ofRaw? profile environment links reachable source arguments externalCalls =
       (Method.ofClosed? profile environment links reachable closed storage
         externalCalls).toOption := by
@@ -45,7 +45,7 @@ theorem SpecializationValid.ofRaw?_eq_ofClosed? {environment : LayoutEnvironment
 /-- Raw decoding retains exactly the external declarations supplied by its caller. -/
 theorem _root_.CIL.Method.ofRaw?_externalCalls {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
-    {source : RawMethod} {arguments : List TypeExpr} {externalCalls : List MethodRef}
+    {source : RawMethod} {arguments : List TypeExpr} {externalCalls : List EffectBinding}
     {method : Method}
     (decoded : Method.ofRaw? profile environment links reachable source arguments externalCalls =
       some method) : method.externalCalls = externalCalls := by
@@ -73,7 +73,7 @@ theorem _root_.CIL.Method.ofRaw?_externalCalls {profile : FeatureProfile}
     from the bytes. -/
 def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (body : BodyEvidence)
-    (original : RawMethod) (arguments : List TypeExpr) (externalCalls : List MethodRef := []) :
+    (original : RawMethod) (arguments : List TypeExpr) (externalCalls : List EffectBinding := []) :
     Option Method := do
   let decoded ← (checkBody body original arguments).toOption
   Method.ofRaw? profile environment links reachable
@@ -85,7 +85,7 @@ def _root_.CIL.Method.ofBody? (profile : FeatureProfile) (environment : LayoutEn
 theorem _root_.CIL.Method.ofBody?_externalCalls {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {body : BodyEvidence} {original : RawMethod} {arguments : List TypeExpr}
-    {externalCalls : List MethodRef} {method : Method}
+    {externalCalls : List EffectBinding} {method : Method}
     (decoded : Method.ofBody? profile environment links reachable body original arguments
       externalCalls = some method) : method.externalCalls = externalCalls := by
   unfold Method.ofBody? at decoded
@@ -353,7 +353,7 @@ theorem _root_.CIL.Method.ofBody?_of_decodes {pins : List AssemblyPin} {platform
     {links : List (Nat × Link)} {reachable : List Bool}
     {calls : BodyImports}
     (decodes : BodyDecodes pins platform pin body original arguments signature calls)
-    (externalCalls : List MethodRef := []) :
+    (externalCalls : List EffectBinding := []) :
     Method.ofBody? profile environment links reachable body original arguments externalCalls =
       Method.ofRaw? profile environment links reachable original arguments externalCalls := by
   obtain ⟨decoded, checks, sameCode, sameInit, sameHandlers⟩ := BodyDecodes.code decodes
@@ -388,7 +388,7 @@ theorem MethodEvidenceValid.ofBody? {rawLayouts layouts pins platform all import
 theorem _root_.CIL.Method.ofClosed?_code {profile : FeatureProfile}
     {environment : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
     {closed : RawMethod} {storage : RawArguments} {method : Method}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     (decoded : Method.ofClosed? profile environment links reachable closed storage externalCalls =
       .ok method) :
     method.code = methodCode profile environment links reachable closed externalCalls :=

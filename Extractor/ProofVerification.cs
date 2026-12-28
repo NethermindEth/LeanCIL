@@ -773,8 +773,8 @@ partial class Program
         {
             ["librarySourcesSha256"] = ContentKey(JsonSerializer.Serialize(LibrarySources(inputs)))
         };
-        foreach (var field in new[] { "references", "imports", "importGraph", "interfaceContracts", "importModules",
-            "interfaceAssumptions", "initializationAssumptions", "staticValues", "opaqueStaticValues",
+        foreach (var field in new[] { "references", "imports", "importGraph", "assumedCalls", "importModules",
+            "callAssumptions", "initializationAssumptions", "staticValues", "opaqueStaticValues",
             "initializedTypes", "staticIdentities", "assumedContractsFile" })
             if (manifest.TryGetProperty(field, out var value))
                 dependencies[field] = JsonSerializer.SerializeToNode(value);

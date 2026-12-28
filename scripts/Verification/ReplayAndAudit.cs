@@ -846,8 +846,9 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .SequenceEqual(Encoding.UTF8.GetBytes(Root.GetRawText()));
 
         internal JsonElement[] Imports => Root.TryGetProperty("imports", out JsonElement imports) ? [.. imports.EnumerateArray()] : [];
-        internal JsonElement[] InterfaceContracts => Root.TryGetProperty("interfaceContracts", out JsonElement contracts)
-            ? [.. contracts.EnumerateArray()] : [];
+        internal JsonElement[] AssumedCalls => Root.TryGetProperty("assumedCalls", out JsonElement calls)
+            ? [.. calls.EnumerateArray()] : [];
+        internal JsonElement[] InterfaceContracts => AssumedCallSlots(Root);
         internal JsonElement[] Graph => Root.TryGetProperty("importGraph", out JsonElement graph) ? [.. graph.EnumerateArray()] : [];
 
         internal static string Resolve(string output, string recorded) => Path.GetFullPath(recorded, output);
@@ -1174,10 +1175,16 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             ? ImportSlots(extraction.Root).Length > 0
             : throw new InvalidDataException("Contract import slots and the generated import premise disagree");
 
-    // Published imports, then assumed interface contracts, in the slot order of `Extracted.ImportsHold`.
+    // Effects and summaries share bindings; only summaries contribute a logical import premise.
+    static JsonElement[] AssumedCallSlots(JsonElement extraction) =>
+        extraction.TryGetProperty("assumedCalls", out JsonElement calls)
+            ? calls.EnumerateArray().Where(call =>
+                call.GetProperty("contractConstant").ValueKind == JsonValueKind.String).ToArray() : [];
+
+    // Published imports, then assumed summaries, in the slot order of `Extracted.ImportsHold`.
     static JsonElement[] ImportSlots(JsonElement extraction) =>
         [.. extraction.TryGetProperty("imports", out JsonElement imports) ? imports.EnumerateArray() : [],
-            .. extraction.TryGetProperty("interfaceContracts", out JsonElement assumed) ? assumed.EnumerateArray() : []];
+            .. AssumedCallSlots(extraction)];
 
     // With imports, only a claim conditional on exactly the generated import premise is certified.
     static AuditRequest ProofTheorem(string theorem, ExtractionIdentity extraction) => !HasContractImports(extraction) ? ProofTheorem(theorem)
@@ -1210,14 +1217,14 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         string acceptedVia, string deploymentObligation);
 
     static AssumedInterfaceContract[] InterfaceContractAssumptions(JsonElement extraction) =>
-        extraction.TryGetProperty("interfaceContracts", out JsonElement contracts) ? contracts.EnumerateArray().Select(contract =>
+        AssumedCallSlots(extraction).Select(contract =>
             new AssumedInterfaceContract(contract.GetProperty("slot").GetInt32(), contract.GetProperty("identity").GetString()!,
                 contract.GetProperty("member").GetString()!, contract.GetProperty("contractConstant").GetString()!,
                 "assumed-interface-contract",
                 "Assumed, not proved: every implementation the runtime can select for this interface member must satisfy " +
                 "the contract, with each call's result and effect determined by the receiver, the arguments and the " +
                 "modelled memory. No implementation, certification or deployment check discharges it, and an " +
-                "unsatisfiable contract makes the caller proof vacuous.")).ToArray() : [];
+                "unsatisfiable contract makes the caller proof vacuous.")).ToArray();
 
 }
 

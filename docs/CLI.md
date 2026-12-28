@@ -82,10 +82,12 @@ without `--assembly`.
 
 ## Extract
 
-For explicitly assumed static effects such as Monitor calls, see
+For explicitly selected static effects such as Monitor calls and assumed-interface effects, see
 [external effects](EXTERNAL-EFFECTS.md). `--external-effects manifest.json` preserves
 the original compiled instructions and requires a separate effect interpretation in Lean;
 it does not add ordinary runtime semantics or prove the external implementation.
+Interface members can also use `--assume-interface-effect 'Type::Member(parameter-types)'`,
+sharing the same binding and source-pinning machinery as interface contracts.
 
 ```text
 leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' output-directory

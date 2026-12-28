@@ -1184,7 +1184,7 @@ theorem unclaimedSiteRefused (environment : LayoutEnvironment) (raw : RawInstruc
     (unclaimed : (callOpcode? raw.opcode).any
       (fun op => claims environment op site.method) = false) :
     siteClaim environment none raw claims = .refused := by
-  simp [siteClaim, token, operand, unclaimed, externalSite]
+  cases opcode : callOpcode? raw.opcode <;> simp_all [siteClaim, externalSite]
 
 #print axioms unclaimedSiteRefused
 

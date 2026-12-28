@@ -16,6 +16,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         InstructionPrefixes.ValidatePrefix(method, site);
         if (site.Previous is { } previous) InstructionPrefixes.ValidatePrefix(method, previous);
         if (boundConstructors?.Contains(site) == true || imports?.Slot(site) is not null ||
+            imports?.IsEffect(site) == true ||
             Interpolations.Analyze(method).Folded.Contains(site))
         {
             return;
@@ -151,7 +152,14 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
             throw new InvalidDataException("Unsupported field of a generic class instance: " + operand.FullName +
                 "\n  The heap model locates fields of non-generic classes only.");
         if (ObjectTypes.Candidate(operand.DeclaringType))
-            ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
+        {
+            var operation = ObjectTypes.FieldOperation(operand, field, code == Code.Stfld,
+                code == Code.Ldflda, layouts);
+            if (code == Code.Ldflda && operation.Kind != ClassViews.FieldKind.Aggregate &&
+                (operation.Kind != ClassViews.FieldKind.Word || imports?.HasEffects != true))
+                throw new InvalidDataException("A symbolic class-field address requires a scalar field " +
+                    "and a reached effect binding: " + operand.FullName);
+        }
         else
             InstructionOperands.StructField(operand, field, code, method, profile, layouts);
     }
@@ -197,8 +205,7 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
                 InstructionOperands.ValidateVirtualTarget(entry, methods, methods[method]);
             return;
         }
-        if (code == Code.Call &&
-            (RuntimeModels.CallModel(reference, profile) || ExternalEffects.IsDeclaredCall(site)) ||
+        if (code == Code.Call && RuntimeModels.CallModel(reference, profile) ||
             code == Code.Newobj && RuntimeModels.NewobjModel(reference, profile.Architecture)) return;
         RuntimeModels.ValidateCallScope(reference);
         var (target, _) = InstructionOperands.DirectTarget(reference, TailCalls.IsCall(site),

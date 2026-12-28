@@ -499,7 +499,7 @@ internal static class MetadataValidation
     internal static void Type(TypeReference type, ModuleDefinition module, bool returns = false, string architecture = "scalar",
         bool strings = false)
     {
-        if (ExternalEffects.Active?.Opaque(type) == true) return;
+        if (CallAssumptions.OpaqueRoot(type)) return;
         if (ManagedPointers.Signature(type) is { } managed)
         {
             ManagedPointers.Validate(managed, module, architecture);
@@ -831,7 +831,7 @@ internal static class MetadataValidation
                     var type = InReferences.Parameter(parameter.ParameterType);
                     if (SpanReferences.Is(type))
                         SpanReferences.ValidateParameter(method, parameter, module, profile.Architecture);
-                    else if (InterfaceAssumptions.Opaque(type)) return;
+                    else if (CallAssumptions.Opaque(type)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
                     ByValue(type, module, profile.Architecture);
@@ -890,17 +890,6 @@ internal static class MetadataValidation
                 {
                     return;
                 }
-                if (imports is not null && instruction.OpCode.Code == Code.Callvirt)
-                {
-                    bool assumed;
-                    try { assumed = imports.AdmitInterface(reference, instruction, module); }
-                    catch (InvalidDataException error) when (Rejections.Of(error) is null)
-                    {
-                        throw Call("Rejected interface call", reference, method, instruction, error.Message, error);
-                    }
-                    if (assumed) return;
-                }
-
                 if (ObjectTypes.ReceiverCall(instruction))
                 {
                     if (VirtualDispatch.Is(instruction))
@@ -1114,9 +1103,9 @@ internal static class MetadataValidation
                             callSites?.AddModel(instruction);
                             return;
                         }
-                        if (ExternalEffects.IsDeclaredCall(instruction))
+                        if (imports?.AdmitCallAssumption(reference, instruction, module, profile) == true)
                         {
-                            callSites?.AddExternal(instruction);
+                            if (imports.IsEffect(instruction)) callSites?.AddExternal(instruction);
                             return;
                         }
                         RuntimeModels.ValidateCallScope(reference);

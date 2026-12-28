@@ -247,11 +247,12 @@ A `verified.json` certificate lists `imports` accepted via `published-certificat
 obligations.
 Hashes and certification records never discharge those assumptions.
 
-`identity.json` schema 4 records each slot's identity, implementation path/hash,
+`identity.json` schema 5 records each slot's identity, implementation path/hash,
 kind, sidecar path/hash, interface digest, contract constant and closure digest.
 It also hashes each generated interface source, and records each
-[assumed interface contract](#assumed-interface-contracts) with its slot and the options that
-named it. The final extraction recheck
+[assumed interface contract](#assumed-interface-contracts) in `assumedCalls`, with its slot and
+the replayable `callAssumptions` options that named it. Effect interpretations share these
+bindings without discharging any summary. The final extraction recheck
 runs before a successful report is published. A manifest of another schema is
 rejected; run `leancil extract` again.
 
@@ -335,8 +336,8 @@ The admitted shape is narrow:
   constrained-call resolution it has without the options.
 - Values of the type are admitted only as parameters. A local, field, return value or array
   element of the type remains unsupported.
-- Every member a method calls on such a type needs a contract; the extraction fails at the first
-  call of a member without one.
+- Every member a method calls on such a type needs a selected contract or
+  [effect interpretation](EXTERNAL-EFFECTS.md); the extraction fails at the first unselected call.
 - A contract must be a `MethodContract` whose footprint is empty for every input, for members
   that change no memory the caller can see. `ExtractedImports.lean` checks this by `rfl`, so
   verification fails for a contract whose footprint is not definitionally `[]`.
@@ -354,6 +355,13 @@ contract on the CLI as an assumed interface contract and lists it in `verified.j
 from published imports. Gates report `verified-assuming` for a caller that relies on one.
 An extraction with an assumed interface contract cannot export contracts and
 cannot use full implementation verification, since nothing discharges the assumption.
+
+`--assume-interface-effect 'Type::Member(parameters)'` selects an executable interpretation
+through this same binding machinery. It can stand alone or accompany the member's contract.
+Both roles reuse the typed slot and receiver checks; only the contract contributes a logical
+premise. The consumer supplies explicit world, blocking and exception behavior through the
+[external executor](EXTERNAL-EFFECTS.md#proof-interface). Its model-relative execution does
+not prove ordinary contract satisfaction, runtime correspondence or termination.
 
 ## Assumed contracts of the extracted assembly's methods
 

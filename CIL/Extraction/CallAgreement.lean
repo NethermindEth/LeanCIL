@@ -56,19 +56,19 @@ def ModelCatalog.runtimeRequirement (catalog : ModelCatalog) (environment : Call
     else missing
   | _, _ => missing
 
-/-- An explicit static effect preserves the complete closed declaration and raw call operand. -/
-def ModelCatalog.externalSite (catalog : ModelCatalog) (externalCalls : List MethodRef)
+/-- An explicit effect preserves the complete closed declaration and raw call operand. -/
+def ModelCatalog.externalSite (catalog : ModelCatalog) (externalCalls : List EffectBinding)
     (raw : RawInstruction) : Bool :=
   match raw.operand with
   | .call site =>
     CIL.Extraction.externalSite externalCalls raw &&
-      (catalog.table.entry? .call site.method).isNone
+      (callOpcode? raw.opcode).any (fun opcode => (catalog.table.entry? opcode site.method).isNone)
   | _ => false
 
 /-- Decode the raw claim using the layouts, profile and explicitly declared external effects. -/
 def ModelCatalog.callRequirement (catalog : ModelCatalog) (environment : CallLayouts)
     (profile : FeatureProfile) (link : Option Link) (raw : RawInstruction)
-    (externalCalls : List MethodRef := []) : CallRequirement :=
+    (externalCalls : List EffectBinding := []) : CallRequirement :=
   let missing := CallRequirement.hole raw.opcode
   let layouts := environment.toLayoutEnvironment
   match siteClaim layouts link raw catalog.table.claims externalCalls with
@@ -78,7 +78,11 @@ def ModelCatalog.callRequirement (catalog : ModelCatalog) (environment : CallLay
   | .external =>
     if catalog.externalSite externalCalls raw then
       match raw.operand with
-      | .call site => .instruction (.call site.method {})
+      | .call site =>
+        match callOpcode? raw.opcode with
+        | some .call => .instruction (.call site.method {})
+        | some .callvirt => .instruction (.callvirt site.method)
+        | _ => missing
       | _ => missing
     else missing
 
@@ -97,7 +101,7 @@ def CallRequirement.accepts (live : Bool) (emitted : Instruction) : CallRequirem
 /-- A method-token site satisfies its raw claim. At other opcodes no call obligation applies. -/
 def ModelCatalog.agreesAt (catalog : ModelCatalog) (environment : CallLayouts)
     (profile : FeatureProfile) (raw : RawInstruction) (emitted : Instruction)
-    (link : Option Link) (live : Bool) (externalCalls : List MethodRef := []) : Bool :=
+    (link : Option Link) (live : Bool) (externalCalls : List EffectBinding := []) : Bool :=
   if methodTokenCall raw.opcode then
     (catalog.callRequirement environment profile link raw externalCalls).accepts live emitted
   else true
@@ -106,14 +110,14 @@ def ModelCatalog.agreesAt (catalog : ModelCatalog) (environment : CallLayouts)
 def ModelCatalog.siteAgrees (catalog : ModelCatalog) (environment : LayoutEnvironment)
     (profile : FeatureProfile) (raw : RawInstruction) (emitted : Instruction)
     (link : Option Link := none) (live : Bool := false)
-    (externalCalls : List MethodRef := []) : Bool :=
+    (externalCalls : List EffectBinding := []) : Bool :=
   catalog.agreesAt environment.callLayouts profile raw emitted link live externalCalls
 
 /-- A folded site emits its role, a live call satisfies its claim, and a dead call is a hole. -/
 def ModelCatalog.emissionAgrees (catalog : ModelCatalog) (layouts : CallLayouts)
     (profile : FeatureProfile) (raw : RawInstruction) (emitted : Instruction)
     (link : Option Link) (role : Option FoldRole) (live : Bool)
-    (externalCalls : List MethodRef := []) : Bool :=
+    (externalCalls : List EffectBinding := []) : Bool :=
   if live then
     if foldOwnsSite role then decide (role.bind (Instruction.ofRole? · none raw) = some emitted)
     else catalog.agreesAt layouts profile raw emitted link true externalCalls
@@ -122,7 +126,7 @@ def ModelCatalog.emissionAgrees (catalog : ModelCatalog) (layouts : CallLayouts)
 /-- The instruction walk checks live claims and the representation of dead calls. -/
 private def modelSitesAgree (catalog : ModelCatalog) (environment : LayoutEnvironment)
     (profile : FeatureProfile) (closed : RawMethod) (reachable : List Bool)
-    (code : List Instruction) (links : Array (Option Link)) (externalCalls : List MethodRef) :
+    (code : List Instruction) (links : Array (Option Link)) (externalCalls : List EffectBinding) :
     Bool :=
   let layouts := environment.callLayouts
   let roles := (foldRoles closed.code).toArray
@@ -135,13 +139,13 @@ private def modelSitesAgree (catalog : ModelCatalog) (environment : LayoutEnviro
 def ModelsAgree (catalog : ModelCatalog) (environment : LayoutEnvironment)
     (profile : FeatureProfile) (closed : RawMethod) (reachable : List Bool)
     (code : List Instruction) (links : Array (Option Link) := #[])
-    (externalCalls : List MethodRef := []) : Prop :=
+    (externalCalls : List EffectBinding := []) : Prop :=
   closed.code.length = reachable.length ∧ closed.code.length = code.length ∧
     modelSitesAgree catalog environment profile closed reachable code links externalCalls = true
 
 instance (catalog : ModelCatalog) (environment : LayoutEnvironment) (profile : FeatureProfile)
     (closed : RawMethod) (reachable : List Bool) (code : List Instruction)
-    (links : Array (Option Link)) (externalCalls : List MethodRef) :
+    (links : Array (Option Link)) (externalCalls : List EffectBinding) :
     Decidable (ModelsAgree catalog environment profile closed reachable code links
       externalCalls) :=
   decidable_of_iff (modelSitesAgree catalog environment profile closed reachable code links
@@ -168,7 +172,8 @@ instance (closed : RawMethod) (reachable : List Bool) (method : Method) :
 
 /-- A live method-token site outside a fold has a claim. -/
 def SiteClaimTotal (environment : LayoutEnvironment) (link : Option Link) (raw : RawInstruction)
-    (live : Bool) (role : Option FoldRole := none) (externalCalls : List MethodRef := []) : Prop :=
+    (live : Bool) (role : Option FoldRole := none)
+    (externalCalls : List EffectBinding := []) : Prop :=
   (live && !foldOwnsSite role) = true → methodTokenCall raw.opcode = true →
     siteClaim environment link raw runtimeModels.claims externalCalls ≠ .refused
 
@@ -283,7 +288,7 @@ private def staticInstruction (profile : FeatureProfile) (environment : CallLayo
 def methodInstruction (profile : FeatureProfile) (environment : CallLayouts)
     (methodOwner : String) (statics : Std.TreeMap Nat StaticFieldSite) (occupied : Std.TreeSet Nat)
     (roles : Array (Option FoldRole)) (reachable : Array Bool)
-    (externalCalls : List MethodRef := []) :
+    (externalCalls : List EffectBinding := []) :
     SiteDecoder :=
   let live := fun pc => (indexedRead? reachable pc).getD false
   Instruction.withSiteDecoder roles live fun pc previous raw =>
@@ -317,7 +322,7 @@ private theorem plainCode_eq (code : List RawInstruction) (previous : Option Raw
 /-- The closed body's instruction list, including call claims at its occupied and unlinked pcs. -/
 def methodCode (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (closed : RawMethod)
-    (externalCalls : List MethodRef := []) : List Instruction :=
+    (externalCalls : List EffectBinding := []) : List Instruction :=
   if plainBody closed.code reachable then plainCode none closed.code
   else
     let occupied := Std.TreeSet.ofList (links.map Prod.fst) compare
@@ -329,7 +334,7 @@ def methodCode (profile : FeatureProfile) (environment : LayoutEnvironment)
 /-- Both decoding paths implement the same reachability, link and fold rule at every pc. -/
 theorem methodCode_eq (profile : FeatureProfile) (environment : LayoutEnvironment)
     (links : List (Nat × Link)) (reachable : List Bool) (closed : RawMethod)
-    (externalCalls : List MethodRef := []) :
+    (externalCalls : List EffectBinding := []) :
     methodCode profile environment links reachable closed externalCalls =
       Instruction.ofRawCode none closed.code (methodInstruction profile environment.callLayouts
         closed.owner (firstEntryIndex closed.staticFields)
@@ -388,7 +393,7 @@ private theorem malformedCall (previous : Option RawInstruction) (raw : RawInstr
 /-- The runtime agreement check holds at every decoded site except a live refused instruction. -/
 theorem RuntimeModelsAgree.of_decoded_site {profile : FeatureProfile}
     {env : LayoutEnvironment} {links : List (Nat × Link)} {reachable : List Bool}
-    {externalCalls : List MethodRef}
+    {externalCalls : List EffectBinding}
     {closed : RawMethod} {pc : Nat} {raw : RawInstruction} {live : Bool} {emitted : Instruction}
     (found : closed.code[pc]? = some raw) (active : reachable[pc]? = some live)
     (decoded : (methodCode profile env links reachable closed externalCalls)[pc]? = some emitted)
@@ -486,7 +491,7 @@ private theorem runtimeRequirement_ne_pop (catalog : ModelCatalog) (environment 
 /-- Neither a registered call nor an explicit external effect erases a call as a pop. -/
 private theorem callRequirement_ne_pop (catalog : ModelCatalog) (environment : CallLayouts)
     (profile : FeatureProfile) (link : Option Link) (raw : RawInstruction)
-    (externalCalls : List MethodRef) :
+    (externalCalls : List EffectBinding) :
     catalog.callRequirement environment profile link raw externalCalls ≠ .instruction .pop := by
   intro eq
   unfold ModelCatalog.callRequirement at eq
@@ -496,7 +501,8 @@ private theorem callRequirement_ne_pop (catalog : ModelCatalog) (environment : C
   · cases eq
   · exact runtimeRequirement_ne_pop catalog environment profile raw eq
   · split at eq
-    · cases operand : raw.operand <;> simp only [operand] at eq <;> cases eq
+    · cases operand : raw.operand <;> simp only [operand] at eq
+      all_goals first | cases eq | (split at eq <;> cases eq)
     · cases eq
 
 /-- `methodInstruction` never replaces a call-family opcode with `.pop`. -/
@@ -504,7 +510,7 @@ theorem methodInstruction_callEmitsNoPop (profile : FeatureProfile) (environment
     (methodOwner : String) (statics : Std.TreeMap Nat StaticFieldSite)
     (occupied : Std.TreeSet Nat) (roles : Array (Option FoldRole)) (reachable : Array Bool)
     (pc : Nat) (previous : Option RawInstruction) (raw : RawInstruction)
-    (externalCalls : List MethodRef := []) :
+    (externalCalls : List EffectBinding := []) :
     callEmitsNoPop raw (methodInstruction profile environment methodOwner statics occupied
       roles reachable externalCalls pc previous raw) = true := by
   suffices h : callFamilyOpcodes.contains raw.opcode = true →

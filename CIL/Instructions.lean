@@ -538,6 +538,12 @@ def ExceptionClause.isFinally (clause : ExceptionClause) : Bool :=
   | .finally => true
   | .catch _ => false
 
+/-- One externally interpreted call; a target identifies its existing typed import slot. -/
+structure EffectBinding where
+  method : Extraction.MethodRef
+  target : Option Nat := none
+  deriving DecidableEq, Repr
+
 /-- An extracted method body with the frame layout the interpreter needs. -/
 structure Method where
   /-- The hardware features the method was compiled against. -/
@@ -554,7 +560,7 @@ structure Method where
   /-- Program-wide layouts, the same value for every method of an extraction. -/
   environment : LayoutEnvironment := {}
   /-- Explicit call declarations, separate from layouts and builtin runtime semantics. -/
-  externalCalls : List Extraction.MethodRef := []
+  externalCalls : List EffectBinding := []
   /-- Call-family pc to link; the first entry for a pc wins. -/
   links : List (Nat × Link) := []
   returnsValue : Bool
