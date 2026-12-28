@@ -740,8 +740,10 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   `CIL.objectFieldSlot * 2 ≤ initial.heapBudget.getD (CIL.objectFieldSlot * 2)` for its slots and a `fresh1Element` def naming its
   element class; its elements start as owned nulls, the array is `fresh1` with `fresh1Identity`
   dating it after every caller allocation, and the footprint forgets its elements through
-  `Confined.forget_fresh`. An index into it that is not a literal below its length is a
-  `not outlined:` hole, as is a method with a loop.
+  `Confined.forget_fresh`. A caller's fields and array elements stay readable across the
+  allocation. A reference read from an argument array can be copied to the fresh array
+  with its formation and covariance premises. An index into the fresh array that is not
+  a literal below its length is a `not outlined:` hole, as is a method with a loop.
 - A word array keeps its `ArrayView` and element bindings beside a class instance argument or
   receiver, so indexed element reads and loops use the outline of a standalone word array. Storing
   the array into a class field also requires its `WholeArray` fact and its storage's origin to

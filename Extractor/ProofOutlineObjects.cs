@@ -1505,6 +1505,10 @@ internal static partial class ProofOutline
         string ExecutionMemory(int stores) => stores == 0 && frame is null
             ? (spec.Symbolic ? "initial" : "Memory.empty") + ".enterActivation" : ObjectWalk.Memory(stores);
 
+        // An allocation is the first write, after entry has reserved the activation's identity.
+        string AllocationWellFormed => frame is null
+            ? "(initial.enterActivation_setup.wellFormed wellFormed)" : "wellFormed";
+
         int localReads;
         readonly Dictionary<string, ViewField> fieldEqualities = entryFields ?? [];
 
@@ -1631,9 +1635,8 @@ internal static partial class ProofOutline
             if (formed == "rfl") return formed;
             var key = formed.EndsWith(".formed", StringComparison.Ordinal) ? formed[..^".formed".Length] : formed;
             known.TryAdd((key, 0), formed);
-            // The allocation is the first write, so `initial`'s well-formedness dates what forms in it.
             return Carry(key, stores, (previous, level) => stored[level - 1] is Allocation
-                ? $"formObject_of_confined framed{level} wellFormed {previous}"
+                ? $"formObject_of_confined framed{level} {AllocationWellFormed} {previous}"
                 : $"(formObject_of_allocations {Kept(level)} _).trans {previous}");
         }
 
@@ -1645,7 +1648,8 @@ internal static partial class ProofOutline
             return Carry(access.Storable!, stores, (previous, level) => access.Target is { } target
                 ? $"ReferenceArray.storableIn_after_confined {previous} framed{level} {Live(target, level - 1)}.old"
                 : stored[level - 1] is Allocation
-                    ? $"ReferenceArray.storableIn_of_confined {previous} framed{level} wellFormed {access.Formed}"
+                    ? $"ReferenceArray.storableIn_of_confined {previous} framed{level} " +
+                        $"{AllocationWellFormed} {FormedAt(access.Formed!, level - 1)}"
                     : $"(ReferenceArray.storableIn_of_allocations {Kept(level)} _ _).trans {previous}");
         }
 
@@ -1885,7 +1889,7 @@ internal static partial class ProofOutline
             var number = made.Stores + 1;
             var array = made.Array;
             var memory = ExecutionMemory(made.Stores);
-            var formed = frame is null ? "(initial.enterActivation_setup.wellFormed wellFormed)" : "wellFormed";
+            var formed = AllocationWellFormed;
             var created = $"(objectMemory {memory} (referenceArrayType {made.Element}) " +
                 $"(CIL.objectFieldSlot * {made.Length}))";
             string Fresh(string index) =>

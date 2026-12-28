@@ -152,6 +152,8 @@ var catalog = new (string Name, string Selector, string Group)[]
         "objects"),
     // A fresh array charged to the heap budget, filled and read back, forgotten by the footprint.
     ("FreshPair", "NodeArrays::Pair(Examples.Node,Examples.Node)", "objects"),
+    // The caller's element and field remain readable across the allocation.
+    ("CopyAndRead", "Objects::CopyAndRead(Examples.Node[],Examples.Node)", "objects"),
     // A writable span filled from the front, directly or through a helper storing its first element, and that
     // helper alone.
     ("SpanFill", "Loops::Fill(System.Span`1<System.UInt32>,uint)", "buffers"),
@@ -198,7 +200,7 @@ var coreCases = new HashSet<string>(StringComparer.Ordinal)
     "Countdown", "WordByte", "FillWords", "CountUntil", "CountCalls", "SpanAllZero", "SpanSum",
     "Choose", "SizeOfBranch", "SizeOfEqual", "Narrow", "CheckedAdd", "PacketValue",
     "HelperThrows", "HelperObjectThrows", "HelperWordsInTurn", "LinkedValueAfterHelpers", "ElementAfterHelpers",
-    "ElementStampAfterHelper",
+    "ElementStampAfterHelper", "CopyAndRead",
     "Deposit", "DepositBoth", "DepositFrom", "IsIdle", "CopyTag", "ArrayElement", "ArrayCovariance", "FreshPair",
     "SpanFill", "TypedReadUInt32", "ArraySum", "SampleCount", "TileRelane", "PairLength"
 };
@@ -1659,6 +1661,20 @@ foreach (var (name, fills) in new (string Name, (string Hole, string Filled)[] F
             "def Postcondition (_ second : Reference) (_ _ : Memory) (result : ManagedReference) : Prop :=\n" +
             "  result = .address second"),
         ("sorry -- Postcondition of the returned value, with `held2`, `held3` the stored fields", "rfl")]),
+    // The fresh array and the write into it leave the caller's field unchanged.
+    ("CopyAndRead", [
+        ("(node : Reference) (initial : Memory) : Prop := sorry",
+            "(node : Reference) (initial : Memory) : Prop := True"),
+        ("(node : Reference) (initial final : Memory) (result : W64) : Prop := sorry",
+            "(node : Reference) (initial final : Memory) (result : W64) : Prop :=\n" +
+            "  result = Node.Value.of initial node"),
+        ("sorry -- Postcondition of the returned value, with `held2` the stored fields",
+            """
+            have allocated := (nodeValue.frame framed1 (by simp)).2
+              have copied := (nodeValue1.frame framed2 (ReferenceArray.apart_single (show
+                node.allocation ≠ fresh1.allocation from fresh1Live1.field_ne nodeValue1.located rfl))).2
+              exact copied.trans (allocated.trans nodeValueEntered.2)
+            """)]),
     // A written span needs authority over its elements, not readable contents; the invariant states the
     // filled prefix from the span's own address.
     ("SpanFill", [
