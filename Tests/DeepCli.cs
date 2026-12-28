@@ -48,9 +48,13 @@ if (args is ["--enums"])
     CheckEnumStorage();
     return;
 }
-if (args is ["--corelib" or "--corelib-claims", var runtimeDirectory])
+if (args is ["--corelib" or "--corelib-claims", ..])
 {
-    CheckPinnedCoreLib(Path.GetFullPath(runtimeDirectory), args[0] == "--corelib");
+    if (args.Length != 2 || string.IsNullOrWhiteSpace(args[1]))
+    {
+        throw new ArgumentException($"{args[0]} requires exactly one runtime directory.");
+    }
+    CheckPinnedCoreLib(Path.GetFullPath(args[1]), args[0] == "--corelib");
     return;
 }
 if (args is ["--package"])
@@ -955,9 +959,17 @@ void CheckDeclarationChanges(string output, string[] paths)
             end DeclarationClaims
             """);
     }
-    Run(["lake", "build", "CIL", "StrictBinding.Evidence"]);
-    Run(["lake", "env", "lean", path]);
+    CheckLean(["lake", "build", "CIL", "StrictBinding.Evidence"]);
+    CheckLean(["lake", "env", "lean", path]);
     Console.WriteLine("PASS real managed declaration body and MethodDef mutations are rejected by the kernel");
+
+    static void CheckLean(string[] command)
+    {
+        if (Run(command).Contains("sorryAx", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"The declaration checks depend on sorryAx in {string.Join(' ', command)}.");
+        }
+    }
 }
 
 // The packaged constructor rows of Throws.Percent are System.Private.CoreLib rows behind System.Runtime forwarders.
