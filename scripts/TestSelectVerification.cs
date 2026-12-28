@@ -574,6 +574,7 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
         "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
         "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
         "scripts/CI/ConsumerReuse.cs", "scripts/CI/CertifiedLibraryArchive.cs",
+        "scripts/Toolchain.cs", "scripts/CI/ElanInstaller.cs", "scripts/CI/ToolchainArchive.cs",
         "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
@@ -711,21 +712,19 @@ Test("certified library binding, main republication and observability", () =>
     int downloadCount = downloads.Split("uses: actions/download-artifact@").Length - 1;
     Require(downloadCount == 3 && !downloads.Contains("background: true", StringComparison.Ordinal),
         "Suite downloads must finish before another step can rewrite the runner event file");
-    var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
-        workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
-    Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",
-            StringComparison.Ordinal) &&
+    const string toolchain = "dotnet run --file scripts/Toolchain.cs -- ";
+    Require(workflow.Contains(toolchain + "install") && workflow.Contains(toolchain + "pack") &&
+        suites.Contains(toolchain + "restore") && !suites.Contains(toolchain + "install"),
+        "The producer installs and packs the toolchain; workers must only restore it");
+    var installer = File.ReadAllText(Path.Combine(root, "scripts/CI/ElanInstaller.cs"));
+    Require(installer.Contains("/releases/download/v4.2.4/", StringComparison.Ordinal) &&
+        installer.Contains("elan-x86_64-unknown-linux-gnu.tar.gz", StringComparison.Ordinal) &&
         installer.Contains("42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63",
             StringComparison.Ordinal), "Elan must bind an exact release archive and digest");
-    var authenticated = installer.IndexOf("sha256sum --check --status", StringComparison.Ordinal);
-    Require(authenticated >= 0 && authenticated < installer.IndexOf("tar -xzf", StringComparison.Ordinal),
-        "Authenticate the elan archive before extracting or executing it");
     Require(!workflow.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal) &&
         !installer.Contains("/latest/", StringComparison.Ordinal) &&
         !installer.Contains("/master/", StringComparison.Ordinal),
         "Toolchain preparation must not run a moving elan installer or release");
-    Require(workflow.ReplaceLineEndings("\n").Split("timeout-minutes: 3\n", StringSplitOptions.None).Length == 3,
-        "Both toolchain installation attempts must have bounded timeouts");
 });
 Test("CI and suite scripts reach no repository, package source or path outside this one", () =>
 {

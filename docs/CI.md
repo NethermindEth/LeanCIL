@@ -205,7 +205,7 @@ when available. Other PRs that reuse a library download the donor's artifact dir
 The pinned .NET SDK writes and restores one authenticated tar/zstd library archive.
 [Library distribution](performance/LibraryDistribution.md) defines the format, the restore
 checks, the raw-file donor case and how to measure them. The separate Lean toolchain archive
-still requires the runner's tar and zstd commands.
+uses the same SDK compression API and preserves links.
 
 `scripts/TestFindCertifiedLibrary.cs` covers `main` pushes, unchanged and changed PR producer
 paths, non-main bases, forks, PR entry and head mismatches, unreachable pushes, ambiguous main
@@ -219,13 +219,15 @@ runner rewrites the job's event file at each step, and the download action reads
 The authenticated toolchain and library restores run in parallel. Both must succeed before
 verification starts.
 
-The `prepare` job installs elan 4.2.4 from its Linux x64 release archive and checks the pinned
-SHA-256 before extracting or executing the installer; it uses no moving installer script or
-release alias. The archive download retries once after 30 seconds, and each attempt is limited to
-150 seconds. Lean and Lake resolve the checkout's `lean-toolchain` pin; the toolchain installation
-and its one retry, 30 seconds later, each have a three-minute limit.
+After SDK setup, `scripts/Toolchain.cs` chooses the pinned elan 4.2.4 installer for Linux x64,
+Linux ARM64, macOS ARM64 or Windows x64. The release matrix checks the expected runtime before
+installing. Download attempts have a 150-second limit and one retry after 30 seconds. A SHA256
+mismatch fails before extraction. The installer runs directly in a fresh `ELAN_HOME` under the
+runner's temporary directory. Lean and Lake must both resolve the checkout's `lean-toolchain`
+pin within three minutes, with one retry after 30 seconds. Only a successful check publishes
+the directory and executable path for later steps.
 
-The job publishes that installation as a Zstandard archive holding the complete installation.
+The verification producer packs the Linux x64 installation in a Zstandard archive.
 Suite jobs verify the producer's archive hash and the `lean-toolchain` file hash before restoring
 executable permissions and links, so they download no release.
 [Toolchain distribution](performance/ToolchainDistribution.md) gives the archive command and
