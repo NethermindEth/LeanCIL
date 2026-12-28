@@ -46,6 +46,10 @@ on:
         description: Bash commands to build assemblies and resolve the proof package in each worker.
         type: string
         default: ''
+      after-group:
+        description: Trusted Bash commands to check a successful group using LEANCIL_RESULTS.
+        type: string
+        default: ''
       costs:
         description: Relative path to costs from a previous run.
         type: string
@@ -274,6 +278,21 @@ jobs:
           retention-days: 14
           include-hidden-files: true
           if-no-files-found: ignore
+      # The required check reads the immutable upload even if the consumer replaces its local copy.
+      - name: Check the verified group
+        if: success() && matrix.group != 'audit' && inputs.after-group != ''
+        shell: bash
+        working-directory: consumer
+        env:
+          AFTER_GROUP: ${{ inputs.after-group }}
+          LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json
+        run: |
+          expected="$(sha256sum < "$LEANCIL_RESULTS")"
+          bash -eo pipefail -c "$AFTER_GROUP"
+          if [[ "$(sha256sum < "$LEANCIL_RESULTS")" != "$expected" ]]; then
+            echo "after-group changed results.json" >&2
+            exit 1
+          fi
 
   require:
     name: Require verified contracts

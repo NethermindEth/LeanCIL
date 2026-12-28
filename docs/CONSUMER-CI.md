@@ -65,9 +65,10 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `revision` | Optional extra assertion that the called workflow commit equals this full SHA. |
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
-| `group-timeout` | Positive integer minutes per worker, including setup, build and upload. Default 60. |
+| `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
 | `build` | Trusted Bash commands, run once per worker. Defaults to empty. |
+| `after-group` | Trusted Bash commands, run from the consumer root after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
 | `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
 | `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
@@ -87,6 +88,21 @@ through one module.
         UInt256Model
         UInt256Proof
 ```
+
+Use `after-group` to check the built assemblies and extracted outputs on the same worker.
+It runs with the same privileges as `build`. The supporting audit skips this step. For example,
+a project can run a native witness script on the rejected variants in this group's results.
+
+```yaml
+      after-group: |
+        pwsh -File verification/native-witness.ps1 -Results "$LEANCIL_RESULTS"
+```
+
+`LEANCIL_RESULTS` is the absolute path to this group's `results.json`. Each row's `output`
+points to the extraction directory. Resolve `assemblyPath` in its `identity.json` relative
+to that directory. The worker uploads the results before running the commands. A failed
+command, a failed pipeline or a change to the results file fails the worker and the required
+check. The final report uses the uploaded copy.
 
 The job summary gives each selected row's verdict and elapsed seconds. A deliberately incorrect
 variant must meet the catalog's [refutation requirements](CONSUMERS.md#run-a-proof-catalog) to

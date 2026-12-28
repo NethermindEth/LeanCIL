@@ -86,6 +86,39 @@ Expect(prepare >= 0 && prepare < planStep &&
     workflow[prepare..planStep].Contains("bash -eo pipefail -c \"$BEFORE_PLAN\""),
     "prebuilt assemblies can be prepared before changed-file selection");
 
+// Run the workflow's actual Bash step against a local results file.
+var yaml = workflow.ReplaceLineEndings("\n");
+int upload = yaml.IndexOf("path: ${{ runner.temp }}/report/results.json", StringComparison.Ordinal);
+int hook = yaml.IndexOf("if: success() && matrix.group != 'audit' && inputs.after-group != ''",
+    StringComparison.Ordinal);
+Expect(upload > run && hook > upload && yaml[hook..].Contains("working-directory: consumer") &&
+    yaml[hook..].Contains("LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json") &&
+    yaml[hook..].Contains("AFTER_GROUP: ${{ inputs.after-group }}"),
+    "only successful groups run the consumer check after results upload");
+const string block = "        run: |\n";
+int start = yaml.IndexOf(block, hook, StringComparison.Ordinal) + block.Length;
+var commands = string.Join('\n', yaml[start..].Split('\n').TakeWhile(line =>
+    line.StartsWith("          ", StringComparison.Ordinal)).Select(line => line[10..]));
+void AfterGroup(string script, bool passes)
+{
+    const string file = "group results.json";
+    File.WriteAllText(Path.Combine(scratch, file), "verified");
+    var bash = OperatingSystem.IsWindows() ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+    ProcessStartInfo check = new(bash)
+    {
+        WorkingDirectory = scratch,
+        ArgumentList = { "-eo", "pipefail", "-c", commands },
+        Environment = { ["AFTER_GROUP"] = script, ["LEANCIL_RESULTS"] = file }
+    };
+    using var process = Process.Start(check) ?? throw new InvalidOperationException("Could not start Bash");
+    process.WaitForExit();
+    Expect((process.ExitCode == 0) == passes, "after-group " + script);
+}
+AfterGroup("test \"$(cat \"$LEANCIL_RESULTS\")\" = verified", true);
+AfterGroup("false\ntrue", false);
+AfterGroup("false | true", false);
+AfterGroup("echo changed > \"$LEANCIL_RESULTS\"", false);
+
 string Check(string name, bool expected, string matrix = "success", bool multiple = false,
     string? fault = null, bool audit = false, string costs = "")
 {
