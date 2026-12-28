@@ -51,7 +51,7 @@ runs:
   using: composite
   steps:
     - name: Build the consumer
-      shell: bash
+      shell: sh
       working-directory: ${{ env.LEANCIL_ROOT }}
       env:
         CONSUMER_ROOT: ${{ inputs.consumer }}
@@ -61,7 +61,7 @@ runs:
       run: dotnet run --file scripts/ConsumerWorkflow.cs -- build
     - name: Verify the assigned group
       id: verify
-      shell: bash
+      shell: sh
       working-directory: ${{ env.LEANCIL_ROOT }}
       env:
         CONSUMER_ROOT: ${{ inputs.consumer }}

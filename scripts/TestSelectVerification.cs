@@ -480,6 +480,8 @@ Test("export leaf selection, strict files and shared inputs", () =>
         Require(Selects("Tests/FullImportVerification.cs", entry.Name), "Full change lost " + entry.Name);
     Equal(Select(["scripts/CI/ExportVerificationSuites.cs"]), allSuites);
     Equal(Select(["scripts/CI/VerificationSuites.cs"]), allSuites);
+    Equal(Select(["scripts/VerificationWorkflow.cs"]), allSuites);
+    Equal(Select(["scripts/CI/VerificationSteps.cs"]), allSuites);
     Equal(Select(["Tests/ModularStaticExports.cs"]).Order(StringComparer.Ordinal),
         ["exportsfullstatics", "exportsstatics"]);
     Equal(Select(["Tests/TransitiveImports.cs"]), ["exportstransitive"]);
@@ -571,7 +573,7 @@ Test("consumer fixture only runs for its inputs and complete runs", () =>
         ".github/actions/setup/action.yml", "Examples/Gates/Proofs/Add.lean", "scripts/ConsumerWorkflow.cs",
         "scripts/CI/ConsumerJobs.cs", "scripts/CI/ConsumerHooks.cs", "scripts/ConsumerFixture.cs",
         "scripts/CI/ActionsApi.cs", "scripts/CI/ConsumerArtifacts.cs", "scripts/FindConsumerArtifacts.cs",
-        "scripts/CI/ConsumerReuse.cs",
+        "scripts/CI/ConsumerReuse.cs", "scripts/CI/CertifiedLibraryArchive.cs",
         "scripts/LibraryArchive.cs", "Extractor/ProofGates.cs", "Tests/GatePlans.cs" })
         Require(VerificationSelection.ConsumerFixture("pull_request", [path]) && Select([path]).Length > 0,
             "Consumer fixture would skip " + path);
@@ -648,9 +650,14 @@ Test("certified library binding, main republication and observability", () =>
             "steps.donor.outputs.artifact-id }}",
         "artifact-run-id: " + dollar + "{{ steps.library-artifact.outputs.artifact-id && github.run_id || " +
             "steps.donor.outputs.run-id }}",
-        "--reuse \"" + dollar + "DONATED_SHA256\" \"" + dollar + "{producer[@]}\"",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- prepare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- compare",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- authenticate",
+        "run: dotnet run --file scripts/VerificationWorkflow.cs -- run",
+        "path: " + dollar + "{{ runner.temp }}/verification-tools",
+        "FIXTURE_CHECKSUMS_SHA256: " + dollar + "{{ needs.tools.outputs.fixture-checksums-sha256 }}",
+        "PRECOMPILED: " + dollar + "{{ !contains(matrix.suites, 'blockers') && !contains(matrix.suites, 'outlines') }}",
         "REVIEWED_PRODUCER: " + dollar + "{{ steps.donor.outputs.reviewed-producer }}",
-        "if [ \"" + dollar + "REVIEWED_PRODUCER\" = true ]; then producer=(--producer-replayed); fi",
         "name: verification-results-" + dollar + "{{ matrix.suite }}-" + dollar + "{{ github.run_attempt }}",
         // A job measures its own proof suites by the group runner's record of when each started.
         "if: " + dollar + "{{ !cancelled() && matrix.proof }}",
@@ -660,7 +667,9 @@ Test("certified library binding, main republication and observability", () =>
         "pattern: proof-cost-head-rows-*",
         // The proof cost job searches the checked-out history and authenticates rows from main.
         "fetch-depth: 12", "Compare proof cost with the nearest published rows",
-        "--merge-base \"" + dollar + "(git rev-parse \"" + dollar + "BASE\")\"",
+        "--merge-base \"" + dollar + "BASE\"",
+        "BASE: " + dollar + "{{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}",
+        "--base HEAD^1", "--jobs auto",
         "--repository \"" + dollar + "GITHUB_REPOSITORY\" --workflow verification.yml --downloads \"" +
             dollar + "RUNNER_TEMP/published-rows\"",
         "--commit \"" + dollar + "GITHUB_SHA\"",

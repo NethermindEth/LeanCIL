@@ -67,7 +67,12 @@ try
     else Console.WriteLine("SKIP archive reached through a link: no directory link or junction could be made");
     var digest = CertifiedLibraryArchive.Pack(source, archive, manifest);
     var restored = Path.Combine(root, "restored");
-    CertifiedLibraryArchive.Restore(download, restored + Path.DirectorySeparatorChar, manifest, digest);
+    CertifiedLibraryArchive.RestoreRequired(download, restored + Path.DirectorySeparatorChar, manifest, digest);
+    foreach (var (expectedManifest, expectedArchive) in
+        new[] { (manifest, ""), ("", digest), (manifest, digest + "\n") })
+        Reject("required archive needs two complete digests", () =>
+            CertifiedLibraryArchive.RestoreRequired(source, Path.Combine(root, "rejected"),
+                expectedManifest, expectedArchive), "Expected both producer digests");
     foreach (var path in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
     {
         var target = Path.Combine(restored, Path.GetRelativePath(source, path));

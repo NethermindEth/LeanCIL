@@ -124,6 +124,15 @@ static class CertifiedLibraryArchive
         throw new InvalidDataException("Unexpected data at the end of the library archive");
     }
 
+    /// <summary>Consumer workers always require a packed archive and both producer digests.</summary>
+    public static void RestoreRequired(string download, string destination, string manifest, string archive)
+    {
+        const string digest = @"\A[0-9a-f]{64}\z";
+        if (!Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+            throw new InvalidDataException("Expected both producer digests.");
+        Restore(download, destination, manifest, archive);
+    }
+
     /// <summary>Authenticates before decompression, then publishes only a complete, path-safe library.</summary>
     public static void Restore(string download, string destination, string manifestDigest, string archiveDigest)
     {

@@ -1,6 +1,9 @@
 name: Set up LeanCIL
 description: Install the pinned SDK and build the verifier from this checkout.
 inputs:
+  sdk-installed:
+    description: The caller installed the pinned SDK before checkout.
+    default: 'false'
   lean:
     description: Also install the pinned Linux x64 Lean toolchain.
     default: 'true'
@@ -10,24 +13,43 @@ inputs:
 runs:
   using: composite
   steps:
+    - if: inputs.sdk-installed != 'true'
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: '11.0.100'
     - name: Identify the verifier checkout
       id: root
-      shell: bash
+      shell: dotnet run --file "{0}"
+      working-directory: ${{ runner.temp }}
       env:
         EXPECTED: ${{ inputs.revision }}
       run: |
-        root="$(git -C "$GITHUB_ACTION_PATH" rev-parse --show-toplevel)"
-        revision="$(git -C "$root" rev-parse HEAD)"
-        test -z "$EXPECTED" || test "$EXPECTED" = "$revision"
-        echo "path=$root" >> "$GITHUB_OUTPUT"
-        echo "LEANCIL_ROOT=$root" >> "$GITHUB_ENV"
-        echo "LEANCIL_REVISION=$revision" >> "$GITHUB_ENV"
-        echo "LEANCIL_TOOL=$root/Extractor/bin/Nethermind.LeanCIL.dll" >> "$GITHUB_ENV"
-    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-      with:
-        global-json-file: ${{ steps.root.outputs.path }}/global.json
+        #!/usr/bin/env dotnet
+        #:property PublishAot=false
+        using System.Diagnostics;
+        static string Input(string name) => Environment.GetEnvironmentVariable(name)
+            ?? throw new InvalidDataException("Missing " + name);
+        static string Git(string directory, string argument)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = directory, RedirectStandardOutput = true };
+            start.ArgumentList.Add("rev-parse");
+            start.ArgumentList.Add(argument);
+            using var git = Process.Start(start) ?? throw new IOException("Could not start Git.");
+            var value = git.StandardOutput.ReadToEnd().TrimEnd('\r', '\n');
+            git.WaitForExit();
+            if (git.ExitCode != 0 || value.Length == 0 || value.Contains('\n') || value.Contains('\r'))
+                throw new InvalidDataException("Could not identify the verifier checkout.");
+            return value;
+        }
+        var root = Git(Input("GITHUB_ACTION_PATH"), "--show-toplevel");
+        var revision = Git(root, "HEAD");
+        if (Environment.GetEnvironmentVariable("EXPECTED") is { Length: > 0 } expected && revision != expected)
+            throw new InvalidDataException("The checked out verifier does not match the requested commit.");
+        File.AppendAllText(Input("GITHUB_OUTPUT"), $"path={root}\n");
+        File.AppendAllText(Input("GITHUB_ENV"), $"LEANCIL_ROOT={root}\nLEANCIL_REVISION={revision}\n" +
+            $"LEANCIL_TOOL={root}/Extractor/bin/Nethermind.LeanCIL.dll\n");
     - name: Build LeanCIL
-      shell: bash
+      shell: sh
       working-directory: ${{ steps.root.outputs.path }}
       run: dotnet build Extractor -c Release
     - name: Install pinned elan and Lean

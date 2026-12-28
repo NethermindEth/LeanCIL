@@ -32,9 +32,7 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: false
       - name: Record the installed servicing runtime
-        run: |
-          mkdir -p artifacts
-          dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/linux-runtime.json
+        run: dotnet run --file scripts/ProbeRuntimeProfiles.cs -- artifacts/linux-runtime.json
       - name: Check observed profiles in both validators
         run: |
           dotnet build Extractor/Extractor.csproj -c Release
