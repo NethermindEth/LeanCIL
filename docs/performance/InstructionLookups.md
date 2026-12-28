@@ -168,7 +168,8 @@ The tuple queries alternate between two oversized raw rows with the same compute
 The arity check stops at the first surplus field. Runtime heartbeats measure allocation work
 and can miss extra traversals that allocate nothing. Each row also runs a quadratic control
 at sizes 32 and 64, repeating the full check once per element. The same growth test must reject
-that control. A wrong answer fails either run immediately. Run these rows alone with
+that control. A wrong answer fails either run immediately. The core suite checks all three
+rows. Run them alongside the model table checks with
 `dotnet run --file Tests/LookupScaling.cs -- --model-table-only`.
 
 The platform lookup benchmark measures the kernel cost of resolving a reference, admitting an

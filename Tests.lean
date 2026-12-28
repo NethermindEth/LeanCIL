@@ -71,6 +71,7 @@ import Tests.LiteralDisplay
 import Tests.LocalCalls
 import Tests.LocalSnapshots
 import Tests.LocalSnapshotSteps
+import Tests.LookupWork
 import Tests.LoopDiagnostics
 import Tests.LoopFrames
 import Tests.LoopOutcome
