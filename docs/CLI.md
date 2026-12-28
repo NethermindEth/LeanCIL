@@ -1266,6 +1266,61 @@ option `cil.goals` set (see [PROOFS-STEPPING](PROOFS-STEPPING.md#observer-linter
 its result is cached apart from one without it. With `--format json` the goals are the report's
 `goals`. [`leancil watch --goals`](CONSUMERS.md#watch) prints them after every save.
 
+### Inspect saved goals
+
+Save the JSON from a single verification with `--goals`. An unfinished proof exits with code
+1 and still writes its report to standard output. Once the run has captured its proof inputs,
+the report includes a `revision`. You can inspect that file as often as needed without running
+Lean, opening the package or reading paths named by the report.
+
+```sh
+leancil verify artifacts/Countdown --proof Proofs/Countdown.lean --goals --format json > goals.json
+leancil obligations goals.json
+leancil obligations goals.json --id "$goal_id" --format json
+leancil obligations goals.json --compare earlier.json
+```
+
+`obligations` always emits JSON. A successful inspection means the query succeeded. It issues
+no certificate. A saved report can be edited, so use the ordinary verification and replay
+process for any assurance decision.
+
+In schema 1, `obligations` lists the open goals. Each has a proof location, a kind, a goal
+and an `id`. Use the ID verbatim with `--id`. Repeated goals at one position have separate IDs.
+An ID belongs to the selected method, theorem and input fingerprints. Reordering JSON fields
+keeps the same IDs. A changed revision or an unknown ID fails the lookup. Save a new report
+after editing a proof to see new goals.
+
+For a recognized execution goal on the extracted program, `method.index` and `cil.pc` locate
+the step. `cil.ilOffset` and `cil.instruction` identify the original instruction.
+`cil.leanInstruction` is the observation from Lean. `cil.source` uses matching PDB information
+for navigation. `unknown` explains missing fields, for example when the goal is a proposition
+with no CIL position. A goal's `diagnostics` contains zero-based indexes into the report's
+`diagnostics` at the same proof location. Those records carry available state, missing facts
+and suggestions. One tactic can leave several goals.
+
+The `observation` is `unproved`, `unsupported`, `refutation-reported`, `inconclusive` or
+`no-open-goals`. `goalsObserved` distinguishes an empty list of observed goals from an
+unavailable observation. A timeout alone supplies no counterexample.
+
+`--compare` requires the same entry method and theorem. Each field in `changes` is `same`,
+`changed` or `unknown`. `fingerprints` separates the assembly, generated extraction, extractor,
+profile, proof file, dependencies and specification. Dependencies cover the library sources,
+recorded assembly and contract inputs, and the rest of the consumer package snapshot, so even
+an unrelated change in that snapshot can invalidate an ID. The specification compares the
+printed statement and its observed definitions. If either run lacks the statement, the
+specification change is unknown.
+
+For a local MCP client, configure `leancil` as the command with arguments
+`obligations goals.json --mcp`. You may include `--compare earlier.json` before `--mcp`.
+The server uses MCP 2025-11-25 over standard input and output. To list goals, send
+`{"name":"list_obligations","arguments":{}}` as the parameters of `tools/call`. To look up
+one goal, use `{"name":"inspect_obligation","arguments":{"id":"..."}}` with its full ID.
+Both tools return the CLI result in `structuredContent` and as JSON text.
+Each call rereads only the files selected at startup,
+so replacing a file with a new report invalidates old IDs. The client cannot select paths,
+edit proofs or start verification. Each report is limited to 32 MiB and each request to
+16 KiB. Closing standard input ends the session.
+
 ## Diagnostics
 
 Method and call validation failures name the rejected item and the method containing it. A
@@ -1424,8 +1479,9 @@ the `axioms`, the `statement` and its `specification`, the definitions
 certificate's [`binding`](#reading-the-report) section; a run that issued no certificate has
 `binding` `null` and says so in `unknown.binding`. The proof's own
 Lean messages are in `messages`, and `rerun` repeats the run. With `--goals`, `goals` lists each
-open goal with its `file`, `line`, `column`, `kind` (`sorry`, `failing tactic` or `unsolved`) and
-`goal`; without it `goals` is `null` and `unknown.goals` says why, as it does when the run stopped
+open goal with its `file`, `line`, `column`, `kind` (`sorry`, `failing tactic` or `unsolved`),
+`goal` and any observed [method and CIL position](#inspect-saved-goals). Without the option
+`goals` is `null` and `unknown.goals` says why, as it does when the run stopped
 before the proof was checked. `failures` holds one record per Lean error, or per goal a tactic
 stopped on, located in the developer's file as in the text report:
 
