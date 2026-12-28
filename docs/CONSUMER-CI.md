@@ -89,7 +89,7 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
 | `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
-| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
+| `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The hosted setup uses Bash, Git, curl, tar, sha256sum and timeout. |
 | `build` | C# file to run once per worker. Defaults to empty. |
 | `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
@@ -197,8 +197,10 @@ Only the lookup and cross-run download steps receive the token for reading prior
 
 To use an existing trusted producer in the same repository, supply all four of `library-id`
 (artifact ID), `library-run` (run ID), `manifest-sha256` and `archive-sha256` as strings from
-that job's outputs. The artifact must contain `certified-library.tar.zst`. Never derive the
-expected digests from the download. A producer in the current run supplies the library
+that job's outputs. The artifact must contain `certified-library.tar.zst`. The pinned .NET SDK
+reads the archive directly. Keep the artifact name and digest inputs when switching to that
+reader. Never derive the expected digests from the download.
+A producer in the current run supplies the library
 directly. A producer in another run must be a successful push to this repository's
 `main` branch. Its library goes through the same checks and replay as an automatic match.
 
