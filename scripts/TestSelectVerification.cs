@@ -709,6 +709,10 @@ Test("certified library binding, main republication and observability", () =>
     var suites = workflow[workflow.IndexOf("  suites:", StringComparison.Ordinal)..];
     Require(!suites.Contains("uses: leanprover/lean-action@", StringComparison.Ordinal),
         "Suite jobs must restore the producer toolchain without another installation");
+    var downloads = suites[..suites.IndexOf("        id: restore-toolchain", StringComparison.Ordinal)];
+    int downloadCount = downloads.Split("uses: actions/download-artifact@").Length - 1;
+    Require(downloadCount == 3 && !downloads.Contains("background: true", StringComparison.Ordinal),
+        "Suite downloads must finish before another step can rewrite the runner event file");
     var installer = workflow[workflow.IndexOf("      - name: Install pinned elan", StringComparison.Ordinal)..
         workflow.IndexOf("      - name: Install Lean toolchain", StringComparison.Ordinal)];
     Require(installer.Contains("/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz",

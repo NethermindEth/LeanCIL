@@ -204,8 +204,10 @@ refs, unknown merge bases and other runs.
 ## Toolchain and shared tools
 
 The preparation job searches for a certified library donor while it installs and packages Lean.
-Each suite job downloads the toolchain, certified library and shared tools concurrently into
-separate directories. It waits for both authenticated restores before starting verification.
+Each suite job downloads the toolchain, certified library and shared tools in sequence. The
+runner rewrites the job's event file at each step, and the download action reads it at startup.
+The authenticated toolchain and library restores run in parallel. Both must succeed before
+verification starts.
 
 The `prepare` job installs elan 4.2.4 from its Linux x64 release archive and checks the pinned
 SHA-256 before extracting or executing the installer; it uses no moving installer script or
