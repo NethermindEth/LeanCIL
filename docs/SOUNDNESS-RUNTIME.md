@@ -726,7 +726,9 @@ a struct. Which fields get storage is bound to metadata: a class constructor's d
 each such field by model index and struct (`RawMethod.objectStructFields`), and Lean resolves the
 signature of every instance field of the class and its bases and requires the list to be exactly
 the fields holding a struct of the class's own assembly whose non-generic layout the extraction
-declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the constructor checks
+declares, each named by that struct (`ClassLayouts.structFieldsMatch`). The constructor check
+indexes the declarations in that assembly once, keeping namespace and name columns separate.
+The supplied field list cannot influence this index. Decoding the constructor checks
 each listed size against the struct's computed layout, and the `.object` link of every
 construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
 A struct field of another assembly, or one without a declared layout, gets no storage, so any

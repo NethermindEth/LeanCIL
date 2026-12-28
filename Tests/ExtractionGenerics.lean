@@ -248,19 +248,40 @@ def keyedFields : List (Nat × ResolvedType) :=
     leaving one out, listing another field, listing one twice or naming it by another type is
     refused. Without a declared layout in the class's scope, no field gets storage. -/
 theorem struct_fields_bound :
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(1, pairStorage, 16)] = true ∧
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [] = false ∧
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(0, pairStorage, 16)] = false ∧
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields [(2, pairStorage, 16)] = false ∧
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields
-      [(1, pairStorage, 16), (1, pairStorage, 16)] = false ∧
-    pairFrame.structFieldsMatch (bytesOf testScope) keyedFields
-      [(1, .primitive .uint64, 16)] = false ∧
-    pairFrame.declaresLayoutIn (bytesOf testScope) = true ∧
-    fixtureFrame.declaresLayoutIn (bytesOf testScope) = false ∧
-    fixtureFrame.structFieldsMatch (bytesOf testScope) keyedFields [] = true := by
+    let layouts := pairFrame.classLayouts (bytesOf testScope)
+    let absent := fixtureFrame.classLayouts (bytesOf testScope)
+    layouts.structFieldsMatch keyedFields [(1, pairStorage, 16)] = true ∧
+    layouts.structFieldsMatch keyedFields [] = false ∧
+    layouts.structFieldsMatch keyedFields [(0, pairStorage, 16)] = false ∧
+    layouts.structFieldsMatch keyedFields [(2, pairStorage, 16)] = false ∧
+    layouts.structFieldsMatch keyedFields [(1, pairStorage, 16), (1, pairStorage, 16)] = false ∧
+    layouts.structFieldsMatch keyedFields [(1, .primitive .uint64, 16)] = false ∧
+    layouts.names.isEmpty = false ∧ absent.names.isEmpty = true ∧
+    absent.structFieldsMatch keyedFields [] = true := by
   decide +kernel
 #print axioms struct_fields_bound
+
+/-- A foreign declaration, a different namespace column or a generic instance cannot supply
+    storage for `Pair`. Neither a foreign index nor an out-of-range one can name its layout. -/
+theorem class_layouts_scoped :
+    let levels := (ClassName.ofText "Pair").levels
+    let localName := testScope ++ "::Pair"
+    let foreignName := "Other::Pair"
+    let foreign := { pairRow with scope := bytesOf "Other" }
+    let frame := { fixtureFrame with layoutDeclarations := some #[
+      ⟨foreignName, levels, none⟩, ⟨localName, levels, none⟩] }
+    let layouts := frame.classLayouts (bytesOf testScope)
+    let others := { fixtureFrame with layoutDeclarations := some #[
+      ⟨foreignName, levels, none⟩, ⟨localName, (ClassName.ofText "N.Pair").levels, none⟩,
+      ⟨localName, levels, some .nil⟩] }
+    let fields : List (Nat × ResolvedType) := [(0, .named foreign), (1, .named pairRow)]
+    (others.classLayouts (bytesOf testScope)).ownsStorage (.named pairRow) = false ∧
+    layouts.structFieldsMatch fields [(1, .aggregate localName 1, 16)] = true ∧
+    layouts.structFieldsMatch fields [] = false ∧
+    layouts.structFieldsMatch fields [(1, .aggregate localName 0, 16)] = false ∧
+    layouts.structFieldsMatch fields [(1, .aggregate localName 2, 16)] = false := by
+  decide +kernel
+#print axioms class_layouts_scoped
 
 /-- `Tally`'s constructor when its class holds a 16-byte `Pair` at field 1. -/
 def keyedConstructors (index : Nat) : Option SpecializedMethod :=
