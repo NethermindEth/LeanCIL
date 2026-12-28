@@ -21,6 +21,7 @@ runs:
         test -z "$EXPECTED" || test "$EXPECTED" = "$revision"
         echo "path=$root" >> "$GITHUB_OUTPUT"
         echo "LEANCIL_ROOT=$root" >> "$GITHUB_ENV"
+        echo "LEANCIL_REVISION=$revision" >> "$GITHUB_ENV"
         echo "LEANCIL_TOOL=$root/Extractor/bin/Nethermind.LeanCIL.dll" >> "$GITHUB_ENV"
     - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:

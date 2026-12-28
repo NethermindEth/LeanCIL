@@ -34,9 +34,7 @@ jobs:
       groups: 8
       max-parallel: 4
       group-timeout: 90
-      build: |
-        cd Proofs
-        lake env lean --version
+      build: verification/Build.cs
 ```
 
 Require **Require verified contracts** in branch protection. The workflow cancels superseded
@@ -44,10 +42,35 @@ runs of this workflow and manifest on the same ref. Rerun **all jobs** to start 
 The final check accepts results only from the current attempt. Use one invocation per caller
 workflow run, listing additional catalogs in `regressions`.
 
-Each worker starts in a clean checkout. The `build` script runs in Bash from the consumer root,
-after library authentication. Resolve each Lake package's pinned dependencies here. For a gate
-using `assembly` instead of `build`, add `dotnet build MyLibrary.csproj -c Release` before
-changing directory. Build and proof code runs with the same privileges as any other PR build.
+Each worker starts in a clean checkout. It runs `build` after authenticating the library.
+To migrate an inline command, put its work in a trusted C# file in the consumer repository
+and supply the file's relative path. The workflow uses `dotnet run --file` with the verifier's
+SDK. It sets the program's working directory to the consumer root. The only argument is
+`before-plan`, `build` or `after-group`. Paths may contain spaces. Absolute paths, parent
+traversal and links are rejected. A hook that starts a second `dotnet` command there should
+ensure the consumer's SDK is installed.
+
+Keep hook files outside project directories. If a project at the repository root includes
+all C# files by default, add `<Compile Remove="verification/**/*.cs" />` to an `ItemGroup`
+in that project so its library build excludes the hook programs.
+
+For example, `verification/Build.cs` can resolve the proof package's pinned dependencies.
+
+```csharp
+using System.Diagnostics;
+
+using var lake = Process.Start(new ProcessStartInfo("lake")
+{
+    WorkingDirectory = "Proofs",
+    ArgumentList = { "env", "lean", "--version" },
+    UseShellExecute = false
+}) ?? throw new InvalidOperationException("Could not start Lake.");
+lake.WaitForExit();
+return lake.ExitCode;
+```
+
+For prebuilt DLLs, also build the project with `dotnet build MyLibrary.csproj -c Release`
+and propagate a nonzero exit code. Hooks run with the same privileges as any other PR build.
 Use isolated runners and keep secrets out of the build. Never run this workflow on
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target).
 The workflow uses read permissions compatible with fork pull requests. Both checkouts disable
@@ -61,14 +84,14 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `regressions` | Additional manifest paths, one per line. Each has its own plan. |
 | `only` | Optional `--only` prefixes, one per line, for the primary manifest. Empty selects all rows. |
 | `changed` | Set to `true` to apply each catalog's [changed-file selection](CONSUMERS.md#run-a-proof-catalog) on pull requests. Default `false`. |
-| `before-plan` | Trusted Bash commands to run at the consumer root before planning a pull request with `changed: true`. Defaults to empty. |
+| `before-plan` | C# file to run before planning a pull request with `changed: true`. Defaults to empty. |
 | `revision` | Optional extra assertion that the called workflow commit equals this full SHA. |
 | `max-parallel` | Concurrent workers across all catalogs and the optional audit. Integer from 1 to 256, default 2. |
 | `groups` | Maximum groups per catalog, up to 256. Omit or set to 0 to use `max-parallel`. The combined matrix including the audit must fit 256 jobs. |
 | `group-timeout` | Positive integer minutes per worker, including setup, build, upload and `after-group`. Default 60. |
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
-| `build` | Trusted Bash commands, run once per worker. Defaults to empty. |
-| `after-group` | Trusted Bash commands, run from the consumer root after each successful group. Defaults to empty. |
+| `build` | C# file to run once per worker. Defaults to empty. |
+| `after-group` | C# file to run after each successful group. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
 | `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
 | `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
@@ -94,15 +117,16 @@ It runs with the same privileges as `build`. The supporting audit skips this ste
 a project can run a native witness script on the rejected variants in this group's results.
 
 ```yaml
-      after-group: |
-        pwsh -File verification/native-witness.ps1 -Results "$LEANCIL_RESULTS"
+      after-group: verification/NativeWitness.cs
 ```
 
-`LEANCIL_RESULTS` is the absolute path to this group's `results.json`. Each row's `output`
+Read `Environment.GetEnvironmentVariable("LEANCIL_RESULTS")` for the absolute path to
+this group's `results.json`. Each row's `output`
 points to the extraction directory. Resolve `assemblyPath` in its `identity.json` relative
-to that directory. The worker uploads the results before running the commands. A failed
-command, a failed pipeline or a change to the results file fails the worker and the required
-check. The final report uses the uploaded copy.
+to that directory. The worker uploads the results before running the check. A nonzero exit
+or a change to the results file fails the worker and the required check. The final report
+uses the uploaded copy. The [workflow fixture](../scripts/ConsumerFixture.cs) checks the
+rejected assembly against its recorded digest using only .NET.
 
 The job summary gives each selected row's verdict and elapsed seconds. A deliberately incorrect
 variant must meet the catalog's [refutation requirements](CONSUMERS.md#run-a-proof-catalog) to
@@ -119,9 +143,9 @@ Pushes, manual runs and missing, empty or oversized diffs use the full catalog. 
 
 Selecting by C# source needs the compiled assemblies and symbols. The planner can build
 projects named in the manifest. For a manifest with prebuilt `assembly` paths, set
-`before-plan` to the build command, for example `dotnet build MyLibrary.csproj -c Release`.
+`before-plan` to a C# file such as `verification/BuildAssemblies.cs`.
 It runs with the same privileges as `build`, even if the diff ends up selecting no rows.
-Workers still need their own `build` command. Missing assemblies can select every row.
+Workers still need their own `build` step. Missing assemblies can select every row.
 List files containing only type or field declarations in `selection.all` for prebuilt
 assemblies. Their changes can alter compiled methods without producing a sequence point.
 
@@ -163,8 +187,9 @@ For a custom pipeline, check out the pinned LeanCIL commit in `leancil/` and inv
 [restore-library](../.github/actions/restore-library/action.yml),
 [run-shard](../.github/actions/run-shard/action.yml) and
 [require-results](../.github/actions/require-results/action.yml) actions by their local paths.
-Setup sets `LEANCIL_ROOT` and `LEANCIL_TOOL` for later steps. Pass the restore destination as
-`library` and the producer's `manifest-sha256` to `run-shard` for the worker's own check.
+Setup sets `LEANCIL_ROOT`, `LEANCIL_REVISION` and `LEANCIL_TOOL` for later steps. Pass the
+restore destination as `library` and the producer's `manifest-sha256` to `run-shard` for the
+worker's own check.
 The worker and final actions use
 the same `schedule.json` produced by the workflow's planning step. The workflow shows the
 artifact names, paths and inputs expected by each action.

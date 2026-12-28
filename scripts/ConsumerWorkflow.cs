@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include CI/ConsumerJobs.cs
+#:include CI/ConsumerHooks.cs
 
 using System.Text.Json;
 
@@ -8,7 +9,17 @@ using System.Text.Json;
 static string Optional(string key) => Environment.GetEnvironmentVariable(key) ?? "";
 static string Input(string key) => Optional(key) is { Length: > 0 } value
     ? value : throw new InvalidDataException("Missing input " + key);
-var jobs = new ConsumerJobs(Input("LEANCIL_TOOL"), Input("CONSUMER_ROOT"), Input("PLANS"), Input("GITHUB_SHA"));
+var root = Input("CONSUMER_ROOT");
+switch (args)
+{
+    case ["before-plan"]:
+        return ConsumerHooks.Run(root, Input("HOOK"), "before-plan");
+    case ["build"]:
+        return ConsumerHooks.Build(root, Optional("HOOK"), Input("LIBRARY"), Input("MANIFEST"));
+    case ["after-group"]:
+        return ConsumerHooks.CheckGroup(root, Input("HOOK"), Input("LEANCIL_RESULTS"));
+}
+var jobs = new ConsumerJobs(Input("LEANCIL_TOOL"), root, Input("PLANS"), Input("GITHUB_SHA"));
 switch (args)
 {
     case ["plan"]:
@@ -31,5 +42,5 @@ switch (args)
     case ["require"]:
         return jobs.Require(Input("DOWNLOADS"), Input("PREFIX"), Input("OUTPUT"),
             Input("GITHUB_STEP_SUMMARY"), Input("MATRIX_RESULT"));
-    default: throw new ArgumentException("Usage: ConsumerWorkflow.cs plan|run|require");
+    default: throw new ArgumentException("Usage: ConsumerWorkflow.cs before-plan|plan|build|run|after-group|require");
 }

@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       before-plan:
-        description: Trusted Bash commands to prepare assemblies for changed-file selection on pull requests.
+        description: Consumer-relative path to a C# file that prepares assemblies for changed-file selection.
         type: string
         default: ''
       revision:
@@ -43,11 +43,11 @@ on:
         type: string
         default: '["ubuntu-26.04"]'
       build:
-        description: Bash commands to build assemblies and resolve the proof package in each worker.
+        description: Consumer-relative path to a C# file that builds the worker inputs.
         type: string
         default: ''
       after-group:
-        description: Trusted Bash commands to check a successful group using LEANCIL_RESULTS.
+        description: Consumer-relative path to a C# file that checks a successful group using LEANCIL_RESULTS.
         type: string
         default: ''
       costs:
@@ -151,11 +151,11 @@ jobs:
           fi
       - name: Prepare assemblies for changed-file selection
         if: inputs.changed && github.event_name == 'pull_request' && inputs.before-plan != ''
-        shell: bash
-        working-directory: consumer
+        working-directory: leancil
         env:
-          BEFORE_PLAN: ${{ inputs.before-plan }}
-        run: bash -eo pipefail -c "$BEFORE_PLAN"
+          CONSUMER_ROOT: ${{ github.workspace }}/consumer
+          HOOK: ${{ inputs.before-plan }}
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- before-plan
       - name: Plan selected rows
         id: plan
         working-directory: leancil
@@ -281,18 +281,12 @@ jobs:
       # The required check reads the immutable upload even if the consumer replaces its local copy.
       - name: Check the verified group
         if: success() && matrix.group != 'audit' && inputs.after-group != ''
-        shell: bash
-        working-directory: consumer
+        working-directory: leancil
         env:
-          AFTER_GROUP: ${{ inputs.after-group }}
+          CONSUMER_ROOT: ${{ github.workspace }}/consumer
+          HOOK: ${{ inputs.after-group }}
           LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json
-        run: |
-          expected="$(sha256sum < "$LEANCIL_RESULTS")"
-          bash -eo pipefail -c "$AFTER_GROUP"
-          if [[ "$(sha256sum < "$LEANCIL_RESULTS")" != "$expected" ]]; then
-            echo "after-group changed results.json" >&2
-            exit 1
-          fi
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- after-group
 
   require:
     name: Require verified contracts

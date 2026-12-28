@@ -1,6 +1,7 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
 #:include CI/ConsumerJobs.cs
+#:include CI/ConsumerHooks.cs
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -81,43 +82,140 @@ int prepare = workflow.IndexOf("if: inputs.changed && github.event_name == 'pull
     "inputs.before-plan != ''", StringComparison.Ordinal);
 int planStep = workflow.IndexOf("id: plan", StringComparison.Ordinal);
 Expect(prepare >= 0 && prepare < planStep &&
-    workflow[prepare..planStep].Contains("working-directory: consumer") &&
-    workflow[prepare..planStep].Contains("BEFORE_PLAN: ${{ inputs.before-plan }}") &&
-    workflow[prepare..planStep].Contains("bash -eo pipefail -c \"$BEFORE_PLAN\""),
+    workflow[prepare..planStep].Contains("HOOK: ${{ inputs.before-plan }}") &&
+    workflow[prepare..planStep].Contains("dotnet run --file scripts/ConsumerWorkflow.cs -- before-plan"),
     "prebuilt assemblies can be prepared before changed-file selection");
-
-// Run the workflow's actual Bash step against a local results file.
-var yaml = workflow.ReplaceLineEndings("\n");
-int upload = yaml.IndexOf("path: ${{ runner.temp }}/report/results.json", StringComparison.Ordinal);
-int hook = yaml.IndexOf("if: success() && matrix.group != 'audit' && inputs.after-group != ''",
+Expect(workerAction.Contains("HOOK: ${{ inputs.build }}") &&
+    workerAction.Contains("dotnet run --file scripts/ConsumerWorkflow.cs -- build"),
+    "the worker authenticates the library before running the consumer build");
+int upload = workflow.IndexOf("path: ${{ runner.temp }}/report/results.json", StringComparison.Ordinal);
+int hook = workflow.IndexOf("if: success() && matrix.group != 'audit' && inputs.after-group != ''",
     StringComparison.Ordinal);
-Expect(upload > run && hook > upload && yaml[hook..].Contains("working-directory: consumer") &&
-    yaml[hook..].Contains("LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json") &&
-    yaml[hook..].Contains("AFTER_GROUP: ${{ inputs.after-group }}"),
+Expect(upload > run && hook > upload &&
+    workflow[hook..].Contains("LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json") &&
+    workflow[hook..].Contains("HOOK: ${{ inputs.after-group }}") &&
+    workflow[hook..].Contains("dotnet run --file scripts/ConsumerWorkflow.cs -- after-group"),
     "only successful groups run the consumer check after results upload");
-const string block = "        run: |\n";
-int start = yaml.IndexOf(block, hook, StringComparison.Ordinal) + block.Length;
-var commands = string.Join('\n', yaml[start..].Split('\n').TakeWhile(line =>
-    line.StartsWith("          ", StringComparison.Ordinal)).Select(line => line[10..]));
-void AfterGroup(string script, bool passes)
+
+static void RejectHook(Action action, string name)
 {
-    const string file = "group results.json";
-    File.WriteAllText(Path.Combine(scratch, file), "verified");
-    var bash = OperatingSystem.IsWindows() ? "C:/Program Files/Git/bin/bash.exe" : "bash";
-    ProcessStartInfo check = new(bash)
-    {
-        WorkingDirectory = scratch,
-        ArgumentList = { "-eo", "pipefail", "-c", commands },
-        Environment = { ["AFTER_GROUP"] = script, ["LEANCIL_RESULTS"] = file }
-    };
-    using var process = Process.Start(check) ?? throw new InvalidOperationException("Could not start Bash");
-    process.WaitForExit();
-    Expect((process.ExitCode == 0) == passes, "after-group " + script);
+    try { action(); }
+    catch (InvalidDataException) { Console.WriteLine("PASS " + name); return; }
+    throw new InvalidOperationException("Expected refusal: " + name);
 }
-AfterGroup("test \"$(cat \"$LEANCIL_RESULTS\")\" = verified", true);
-AfterGroup("false\ntrue", false);
-AfterGroup("false | true", false);
-AfterGroup("echo changed > \"$LEANCIL_RESULTS\"", false);
+
+var consumer = Directory.CreateDirectory(Path.Combine(scratch, "consumer root")).FullName;
+// Only the verifier SDK is installed by setup. A consumer may pin a different one.
+File.WriteAllText(Path.Combine(consumer, "global.json"), """
+    {"sdk":{"version":"8.0.999","rollForward":"disable"}}
+    """);
+const string script = "my checks/Run.cs";
+Directory.CreateDirectory(Path.Combine(consumer, "my checks"));
+File.WriteAllText(Path.Combine(consumer, script), """
+    #:property PublishAot=false
+    var path = Environment.GetEnvironmentVariable("LEANCIL_RESULTS");
+    if ((args is ["before-plan"] or ["build"]) && string.IsNullOrEmpty(path))
+    {
+        File.WriteAllText(args[0], "ran");
+        return 0;
+    }
+    if (args is not ["after-group"] || !Path.IsPathFullyQualified(path!)) return 2;
+    switch (File.ReadAllText(path))
+    {
+        case "verified": return File.Exists("build") ? 0 : 3;
+        case "change": File.WriteAllText(path, "changed"); return 0;
+        default: return 19;
+    }
+    """);
+foreach (var invalid in new[] { "../other.cs", Path.Combine(consumer, script), "run.cmd", "dotnet build", "a\nb.cs" })
+    RejectHook(() => ConsumerHooks.Run(consumer, invalid, "before-plan"), "invalid hook path");
+void CheckLinkedHooks()
+{
+    FileSystemInfo? fileLink = null, folderLink = null;
+    try
+    {
+        fileLink = File.CreateSymbolicLink(Path.Combine(consumer, "linked.cs"), Path.Combine(consumer, script));
+        folderLink = Directory.CreateSymbolicLink(Path.Combine(consumer, "linked"),
+            Path.Combine(consumer, "my checks"));
+        foreach (var linked in new[] { "linked.cs", "linked/Run.cs" })
+            RejectHook(() => ConsumerHooks.Run(consumer, linked, "build"), "linked hook path " + linked);
+    }
+    catch (Exception error) when (OperatingSystem.IsWindows() && folderLink is null &&
+        error is UnauthorizedAccessException or IOException)
+    {
+        Console.WriteLine("SKIP linked hooks: Windows did not permit symbolic links.");
+    }
+    finally
+    {
+        // The planner below scans the entire scratch directory and rejects linked sources.
+        folderLink?.Delete();
+        fileLink?.Delete();
+    }
+}
+CheckLinkedHooks();
+Expect(ConsumerHooks.Run(consumer, script, "before-plan") == 0 && File.Exists(Path.Combine(consumer, "before-plan")),
+    "preparation runs at the consumer root");
+var library = Directory.CreateDirectory(Path.Combine(scratch, "library")).FullName;
+File.WriteAllBytes(Path.Combine(library, "cache-manifest.json"), [1, 2, 3]);
+var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[] { 1, 2, 3 }));
+RejectHook(() => ConsumerHooks.Build(consumer, script, library, new string('0', 64)), "incorrect manifest digest");
+Expect(ConsumerHooks.Build(consumer, "", library, digest) == 0 && !File.Exists(Path.Combine(consumer, "build")),
+    "no build on rejection or an empty input");
+Expect(ConsumerHooks.Build(consumer, script, library, digest) == 0 && File.Exists(Path.Combine(consumer, "build")),
+    "authenticated worker build");
+var resultPath = Path.Combine(scratch, "group results.json");
+File.WriteAllText(resultPath, "verified");
+Expect(ConsumerHooks.CheckGroup(consumer, script, resultPath) == 0, "group check sees results and build outputs");
+File.WriteAllText(resultPath, "failure");
+Expect(ConsumerHooks.CheckGroup(consumer, script, resultPath) == 19, "group check propagates a failed C# program");
+File.WriteAllText(resultPath, "change");
+RejectHook(() => ConsumerHooks.CheckGroup(consumer, script, resultPath), "group check changed results");
+
+void CheckFixture()
+{
+    const string source = "scripts/ConsumerFixture.cs";
+    var folder = Directory.CreateDirectory(Path.Combine(scratch, "subtract variant")).FullName;
+    var assembly = Path.Combine(scratch, "Subtract.dll");
+    File.WriteAllBytes(assembly, [1, 2, 3]);
+    File.WriteAllText(Path.Combine(folder, "identity.json"), JsonSerializer.Serialize(new
+    {
+        assemblyPath = "../Subtract.dll", assemblySha256 = digest
+    }));
+    File.WriteAllText(resultPath, JsonSerializer.Serialize(new
+    {
+        rows = new[] { new { status = "rejected", output = folder } }
+    }));
+    Expect(ConsumerHooks.CheckGroup(root, source, resultPath) == 0, "fixture checks the extracted assembly");
+    File.WriteAllBytes(assembly, [3, 2, 1]);
+    Expect(ConsumerHooks.CheckGroup(root, source, resultPath) != 0, "fixture rejects a changed assembly");
+
+    int Report(string commit, string statement = "same", string refutation = "verified", string program = "passed")
+    {
+        object[] rows =
+        [
+            new { id = "add/scalar/production", status = "verified" },
+            new { id = "add/scalar/subtract", status = "rejected", statement = new { status = statement },
+                refutation = new { status = refutation }, program }
+        ];
+        File.WriteAllText(resultPath, JsonSerializer.Serialize(new
+        {
+            passed = true, revision = commit, catalogs = new[] { new { results = new { rows } } }
+        }));
+        using var process = Process.Start(new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { "run", "--file", source, "--", "report" },
+            Environment = { ["GITHUB_SHA"] = revision, ["REPORT"] = resultPath }
+        }) ?? throw new InvalidOperationException("Could not run the consumer fixture.");
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    Expect(Report(revision) == 0, "verified and refuted rows for this revision");
+    Expect(Report("another revision") != 0 && Report(revision, statement: "changed") != 0 &&
+        Report(revision, refutation: "failed") != 0 && Report(revision, program: "failed") != 0,
+        "fixture refuses another revision, a changed statement or a failed comparison");
+}
+CheckFixture();
 
 string Check(string name, bool expected, string matrix = "success", bool multiple = false,
     string? fault = null, bool audit = false, string costs = "")
