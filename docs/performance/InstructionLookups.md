@@ -154,18 +154,21 @@ Checking the complete body with `ModelsAgree` costs 253,782, 840,794 and 3,195,5
 when every site retains its call. The cost per retained call must stay flat or decrease.
 It falls from 31,723 to 26,275 to 24,965 heartbeats.
 
-The compiled checks interleave sizes across nine trials. The table gives median times in
-milliseconds. Each size doubles the instruction count or both the tuple field count and query
-count. Tuple queries retain the same computed layout and change only the indexed raw row.
+The three compiled rows count runtime allocation heartbeats with `IO.getNumHeartbeats` after
+preparing the inputs. The sizes are 512, 1,024 and 2,048. The check rejects zero measurements.
+Each doubling has the following limit on total work relative to the preceding size.
 
-| Production check | 512 | 1,024 | 2,048 |
-| --- | ---: | ---: | ---: |
-| `RuntimeModelsAgree`, live nops | 1.811 | 3.515 | 7.257 |
-| `RuntimeModelsAgree`, dead nops with reverse-ordered links | 1.514 | 2.906 | 6.203 |
-| `integerTupleResult`, oversized DivRem tuple | 0.486 | 0.973 | 1.908 |
+| Production check | What doubles | Maximum growth |
+| --- | --- | ---: |
+| `RuntimeModelsAgree`, live nops | Instructions | 2.30× |
+| `RuntimeModelsAgree`, dead nops with reverse-ordered links | Instructions and links | 2.30× |
+| `integerTupleResult`, oversized DivRem tuple | Field count and queries | 2.50× |
 
-Each doubling permits up to 1.15 times the preceding median cost per instruction, or 1.25
-times the preceding median cost per tuple query. Run these rows alone with
+The tuple queries alternate between two oversized raw rows with the same computed layout.
+The arity check stops at the first surplus field. Runtime heartbeats measure allocation work
+and can miss extra traversals that allocate nothing. Each row also runs a quadratic control
+at sizes 32 and 64, repeating the full check once per element. The same growth test must reject
+that control. A wrong answer fails either run immediately. Run these rows alone with
 `dotnet run --file Tests/LookupScaling.cs -- --model-table-only`.
 
 The platform lookup benchmark measures the kernel cost of resolving a reference, admitting an
