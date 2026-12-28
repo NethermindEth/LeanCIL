@@ -510,8 +510,9 @@ targets included. To remove an irrelevant open argument, supply the definition t
 the fact list; reduction justifies the removal, with no assumption about that argument's value.
 
 `bound.certificate` transports an `InvocationCertificate` and `bound.descriptors` the program's
-static descriptor list; `ProgramRefines.set` composes several bound methods. Named exceptions
-transfer too: `bound.raises` transports `Raises`, `bound.holds` an `OutcomeContract.Holds` with both
+static descriptor list. `ProgramRefines.set` composes several bound methods. Both runtime and
+declared exception identities transfer. `bound.raises` transports `Raises`, `bound.holds` an
+`OutcomeContract.Holds` with both
 clauses (from `CIL.Safety.Embedding.Outcomes`), and `Embeds.invoke_raise` states the actual fault,
 whose pc is the one the map assigns in the throwing method. Other faults, including fuel exhaustion
 and the fault of a hole, do not transfer. The pc map is computed outside the kernel and then checked by
@@ -612,8 +613,9 @@ collection states agree on caller identities, and a caller field holds the same 
 in both wherever the source holds null or a caller
 reference, while a field holding a fresh object may name another identity in the target.
 `invoke_confined` carries a `MemoryBelow` preservation claim, field references included, from the
-initial memory to the target's final memory. `ProgramRenaming.raises` transfers a named exception
-and additionally requires valid initial arguments. These theorems use the proved complete
+initial memory to the target's final memory. `ProgramRenaming.raises` transfers a
+`.runtime` exception and additionally requires valid initial arguments. This allocation
+renaming theorem does not cover `.declared` exceptions. These theorems use the proved complete
 dispatcher internally. The allocation relation extends through local setup, nested calls,
 constructors, static allocation and `localloc`; frame ownership and expiry remain checked.
 Each frame reserves its activation identity before allocating local or parameter homes, and
@@ -657,7 +659,7 @@ for the extraction's layout tables, parameters for the feature flags it reads, a
 indices keyed by full method identity. Each `Templates.InputN` namespace contains the closed raw
 bodies, argument metadata, links, layout environment and reachability masks for that input.
 Lean defines each input method with `cil_decoded_method` over `Method.ofClosed?`.
-For an extraction of several methods that binds exception constructions to CoreLib constructors,
+For an extraction that binds exception constructions to CoreLib constructors, even a single caller,
 the namespace also holds each bound caller's binding, the pins, platform table and constructor
 image its source body reads, and the appended CoreLib rows over that input's local methods. A row's
 template takes its callees, including the getter declarations after the program, as parameters

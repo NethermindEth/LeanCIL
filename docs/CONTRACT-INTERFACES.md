@@ -355,6 +355,80 @@ from published imports. Gates report `verified-assuming` for a caller that relie
 An extraction with an assumed interface contract cannot export contracts and
 cannot use full implementation verification, since nothing discharges the assumption.
 
+## Assumed contracts of the extracted assembly's methods
+
+To prove a private helper separately, pass `--assume-contracts assumed.json` to `extract` for
+both the caller and the helper. The helper can belong to the selected assembly or to a pinned
+`--reference`. The file names each method and the Lean modules that declare its contract.
+
+```json
+{
+  "schema": 1,
+  "modules": [{ "name": "Fixture.Contracts", "path": "Contracts.lean" }],
+  "contracts": [{
+    "method": "Fixture.Ops::AddOne(ulong)",
+    "contract": "Fixture.addOne",
+    "kind": "method",
+    "assumption": "AddOne is proved by its own gate."
+  }]
+}
+```
+
+Each `method` selector must resolve in exactly one pinned assembly. If the file lists methods
+from several assemblies, every extraction using it must pin all of them. List the other
+assemblies in the callee's `references` even if its body never calls them. Constructors, interface
+members and generic methods or declaring types are excluded. The `kind` is `method` by default
+or `outcome`. The `assumption` explains why the contract is assumed.
+
+An unprefixed `call` or `callvirt` links to an import slot. The kernel checks the definition
+token, assembly scope, arity, receiver and result shape. The caller's extraction skips checking
+the assumed body and its static initialization. A virtual call assumes the contract for every
+reachable override and assumes the receiver, arguments and modelled memory determine the
+result and effect. Extracting the method itself as the entry still selects its body.
+
+Module paths are relative to the manifest. Keep the modules outside the proof root. They are
+staged as [contract interface](#generated-proof-interface-and-guarantees) sources for every
+extraction that names the file, so the callee's proof can import the same definition. They may
+depend on each other and trusted `CIL` and toolchain modules.
+
+The binding appears in `verified.json` with `acceptedVia` set to `assumed-contract` and in
+`assumedContracts`. The extraction's `identity.json` records the file's path and SHA-256,
+module names, the entry's contract constant if listed, and whether the program is handler-free
+in `assumedContractsFile`. Each local slot has a `local` descriptor and an empty `closureDigest`
+at extraction time. After kernel replay, `verified.json` records the audited canonical closure
+digests by constant in `localContractDigests`. The `check` command replays the
+manifest and rejects changed inputs. Contract export and forced full verification reject
+extractions with local slots.
+
+Set `assumptions` in each gate or in `defaults` to the file path relative to the gate manifest.
+Set a gate's `assumptions` to `""` to clear the default and extract the real helper bodies.
+A `verified-assuming` row becomes `verified-composed` only if all its slots are local and each
+is covered by a `verified` production row. Each covering proof must meet all of these conditions.
+
+- Its entry matches the assembly SHA-256 and MethodDef token of the assumed method.
+- The entire recorded feature profile matches, including the capability flags.
+- The caller pins every assembly the proof uses, including references, with the same SHA-256.
+- The contracts file and the module names and source hashes match.
+- The audited contract definitions and their dependencies have the same canonical closure
+  digest. Identical source can elaborate to different terms in different builds. The
+  `libraryKey` must also match because the closure refers to trusted library and toolchain
+  declarations by name.
+- The proof has no initialization or static-value assumptions. Its extraction has no imports
+  or exception clauses, as required by `Closed` and `HandlerFree` in `CIL.Safety.composed`.
+- It states `C.Holds Extracted.program 0` for the generated program, canonical zero and the
+  same contract constant declared by one of the file's modules. A `HoldsGiven` premise or a
+  contract declared in the proof module cannot discharge a caller.
+
+A `callvirt` that can reach an override leaves the row conditional. The slot records
+`dispatched` in this case. Composed rows still contain slots and cannot discharge further
+callers. Cycles remain visible as `verified-assuming`. The `--require-results` check recomputes
+composition across all plan groups using their trusted result files. Missing or duplicate
+callee rows cannot discharge a caller, even if an earlier result reported composition.
+
+The kernel checks each proof independently. The gate matches the premises of
+`CIL.Safety.composed` without building a single kernel term for the linked program.
+The individual caller's `verified.json` still records its assumptions.
+
 ## Transitive imports
 
 [Transitive contract imports](CONSUMERS.md#transitive-contract-imports) states how to supply and

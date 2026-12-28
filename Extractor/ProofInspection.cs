@@ -1,0 +1,190 @@
+using System.Buffers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Nethermind.LeanCIL;
+
+/// <summary>Read one saved verification report without executing or loading its proof package.</summary>
+internal static class ProofInspection
+{
+    internal const string Usage = "Usage: leancil obligations report.json [--compare earlier.json] " +
+        "[--mcp | [--id id] [--format json]]";
+
+    internal static int Run(string[] args)
+    {
+        var server = args is [_, .., "--mcp"];
+        if (server) args = args[..^1];
+        if (args.Length % 2 != 1) throw new ArgumentException(Usage);
+        string? selected = null, earlier = null;
+        bool format = false;
+        for (int i = 1; i < args.Length; i += 2)
+            switch (args[i])
+            {
+                case "--id" when !server && selected is null: selected = args[i + 1]; break;
+                case "--compare" when earlier is null: earlier = args[i + 1]; break;
+                case "--format" when !server && !format && args[i + 1] == "json": format = true; break;
+                default: throw new ArgumentException(Usage);
+            }
+        JsonObject Lookup(string? id) => Inspect(Read(args[0]), id, earlier is null ? null : Read(earlier));
+        if (server) InspectionServer.Serve(Lookup);
+        else Console.Write(VerifyReports.Serialize(Lookup(selected)));
+        return 0;
+    }
+
+    // Paths inside a report are untrusted display data. Only the arguments select files.
+    static JsonObject Read(string path)
+    {
+        using var input = File.OpenRead(path);
+        const int maxReportBytes = 32 * 1024 * 1024;
+        if (input.Length > maxReportBytes)
+            throw new InvalidDataException("Inspection needs a report of at most 32 MiB.");
+        var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 48 };
+        if (JsonNode.Parse(input, documentOptions: options) is not JsonObject report ||
+            report["schema"]?.GetValue<int>() != VerifyReports.Schema ||
+            report["result"]?.GetValue<string>() is not ("verified" or "failed") ||
+            string.IsNullOrEmpty(report["theorem"]?.GetValue<string>()) ||
+            report["failures"] is not JsonArray failures || failures.Any(row => row is not JsonObject) ||
+            report["goals"] is not (null or JsonArray) || report["revision"] is not JsonObject revision ||
+            revision["profile"] is not JsonObject || revision["dependencies"] is not JsonObject ||
+            !DigestPresent(revision, "proofSha256") || !DigestPresent(revision, "extractionSha256") ||
+            !DigestPresent(revision, "extractorSha256") || report["method"] is not JsonObject method ||
+            !DigestPresent(method, "assemblySha256") || string.IsNullOrEmpty(method["entry"]?.GetValue<string>()))
+            throw new InvalidDataException("Expected a report from leancil verify --goals --format json.");
+        return report;
+    }
+
+    static bool DigestPresent(JsonObject source, string name) =>
+        source[name]?.GetValue<string>() is { Length: 64 } digest && digest.All(char.IsAsciiHexDigit);
+
+    // A JSON editor may reorder fields without changing a proof input. Array order remains significant.
+    static void WriteInput(Utf8JsonWriter writer, JsonNode? input)
+    {
+        switch (input)
+        {
+            case JsonObject fields:
+                writer.WriteStartObject();
+                foreach (var (key, value) in fields.OrderBy(field => field.Key, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(key);
+                    WriteInput(writer, value);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonArray items:
+                writer.WriteStartArray();
+                foreach (var item in items) WriteInput(writer, item);
+                writer.WriteEndArray();
+                break;
+            case null: writer.WriteNullValue(); break;
+            default: input.WriteTo(writer); break;
+        }
+    }
+
+    static string Digest(JsonNode node)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer)) WriteInput(writer, node);
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
+    }
+
+    /// <summary>Keep an unread statement distinct from an established empty specification.</summary>
+    static JsonObject Fingerprints(JsonObject report)
+    {
+        var revision = report["revision"]!;
+        var statement = report["statement"];
+        return new JsonObject
+        {
+            ["implementation"] = report["method"]?["assemblySha256"]?.DeepClone(),
+            ["extraction"] = revision["extractionSha256"]?.DeepClone(),
+            ["extractor"] = revision["extractorSha256"]?.DeepClone(),
+            ["profile"] = revision["profile"] is { } profile ? Digest(profile) : null,
+            ["proof"] = revision["proofSha256"]?.DeepClone(),
+            ["dependencies"] = revision["dependencies"] is { } dependencies ? Digest(dependencies) : null,
+            ["specification"] = statement is null ? null
+                : Digest(new JsonArray(statement.DeepClone(), report["specification"]?.DeepClone()))
+        };
+    }
+
+    static JsonObject Changes(JsonObject report, JsonObject fingerprints, JsonObject earlier)
+    {
+        if (!JsonNode.DeepEquals(report["theorem"], earlier["theorem"]) ||
+            !JsonNode.DeepEquals(report["method"]?["entry"], earlier["method"]?["entry"]))
+            throw new InvalidDataException("The reports must name the same theorem and method.");
+        var before = Fingerprints(earlier);
+        var changes = new JsonObject();
+        foreach (var (field, current) in fingerprints)
+            changes[field] = current is null || before[field] is null ? "unknown"
+                : JsonNode.DeepEquals(current, before[field]) ? "same" : "changed";
+        return changes;
+    }
+
+    readonly record struct Location(string File, int Line, int Column);
+
+    static Location? Position(JsonNode? source) =>
+        source?["file"]?.GetValue<string>() is { } file && source["line"]?.GetValue<int>() is { } line &&
+        source["column"]?.GetValue<int>() is { } column ? new(file, line, column) : null;
+
+    /// <summary>Identify a goal within one proof and semantic revision, independently of checkout paths.</summary>
+    static JsonArray Obligations(JsonObject report, JsonObject fingerprints, JsonArray failures, string? selected)
+    {
+        var scope = Digest(new JsonArray(report["theorem"]?.DeepClone(), report["method"]?["entry"]?.DeepClone(),
+            fingerprints.DeepClone()));
+        var byLocation = failures.Select((item, index) => (At: Position(item!["source"]), Index: index))
+            .Where(item => item.At.HasValue).ToLookup(item => item.At!.Value, item => item.Index);
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
+        var obligations = new JsonArray();
+        foreach (var item in report["goals"]?.AsArray() ?? [])
+        {
+            if (item is not JsonObject goal || Position(goal) is not { } at ||
+                goal["goal"]?.GetValue<string>() is not { } text || goal["kind"]?.GetValue<string>() is not { } kind)
+                throw new InvalidDataException("An open goal requires its proof position, kind and goal.");
+            var key = Digest(new JsonArray(scope, at.Line, at.Column, kind, text.ReplaceLineEndings("\n"),
+                goal["method"]?["index"]?.DeepClone(), goal["cil"]?["pc"]?.DeepClone()));
+            var ordinal = occurrences.GetValueOrDefault(key);
+            occurrences[key] = ordinal + 1;
+            var id = Digest(new JsonArray(key, ordinal));
+            if (selected is not null && id != selected) continue;
+            var result = goal.DeepClone().AsObject();
+            result["id"] = id;
+            // A single failing tactic can have several goals. Preserve every diagnostic at that location.
+            result["diagnostics"] = JsonSerializer.SerializeToNode(byLocation[at].ToArray());
+            obligations.Add(result);
+        }
+        if (selected is not null && obligations.Count != 1)
+            throw new InvalidDataException("Unknown or stale obligation id for this report.");
+        return obligations;
+    }
+
+    /// <summary>Inspection describes saved observations. Only verification can issue a certificate.</summary>
+    internal static JsonObject Inspect(JsonObject report, string? selected, JsonObject? earlier)
+    {
+        var fingerprints = Fingerprints(report);
+        var failures = report["failures"]!.AsArray();
+        var goals = Obligations(report, fingerprints, failures, selected);
+        var kinds = failures.Select(failure => failure!["kind"]?.GetValue<string>()).ToHashSet();
+        var observation = kinds.Contains(FailureReports.Refutation) ? "refutation-reported"
+            : kinds.Contains(FailureReports.UnsupportedExtraction) ? "unsupported"
+            : goals.Count > 0 || kinds.Contains(FailureReports.UnsolvedGoal) ? "unproved"
+            : report["goals"] is JsonArray && failures.Count == 0 &&
+              report["result"]?.GetValue<string>() == "verified" ? "no-open-goals" : "inconclusive";
+        return new JsonObject
+        {
+            ["schema"] = 1,
+            ["observation"] = observation,
+            ["theorem"] = report["theorem"]?.DeepClone(),
+            ["method"] = report["method"]?.DeepClone(),
+            ["profile"] = report["revision"]?["profile"]?.DeepClone(),
+            ["fingerprints"] = fingerprints,
+            ["changes"] = earlier is null ? null : Changes(report, fingerprints, earlier),
+            ["statement"] = report["statement"]?.DeepClone(),
+            ["specification"] = report["specification"]?.DeepClone(),
+            ["dependencies"] = report["revision"]?["dependencies"]?.DeepClone(),
+            ["assumedContracts"] = report["assumedContracts"]?.DeepClone(),
+            ["goalsObserved"] = report["goals"] is JsonArray,
+            ["stage"] = report["stage"]?.DeepClone(),
+            ["obligations"] = goals,
+            ["diagnostics"] = failures.DeepClone()
+        };
+    }
+}

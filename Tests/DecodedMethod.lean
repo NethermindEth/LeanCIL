@@ -179,7 +179,9 @@ theorem ordinaryStaticStoreRefused :
 
 #print axioms ordinaryStaticStoreRefused
 
-/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. -/
+/-- A mismatched value leaves a hole at the access. A volatile prefix is itself a live hole. A
+    framework scope's field is refused here; another assembly's field is bound to a pinned slice
+    by `StaticIdentitiesValid` instead. -/
 theorem ordinaryStaticRefusals :
     let field := bias.field
     let descriptor := bias
@@ -187,7 +189,7 @@ theorem ordinaryStaticRefusals :
     let changed := { init with literal := some (.i32 8) }
     let wrongLiteral := { descriptor with initializer := some changed }
     let wrongCallee := { descriptor with initializer := some { init with method := 1 } }
-    let other := { field with owner := .object "Foreign" "Statics" }
+    let other := { field with owner := .object Extraction.runtimeScope "Statics" }
     [126, 127, 128].all (fun opcode =>
       let pc := if opcode == 128 then 1 else 0
       let wrong := [{ field with name := name!"Other" }, { field with index := 0 },
@@ -233,13 +235,34 @@ theorem ordinaryStaticSignednessRefused :
     ordinaryLoad { bias with scalar := some true } = liveHoleAt 0 126 := by decide +kernel
 #print axioms ordinaryStaticSignednessRefused
 
-/-- A static field on an aggregate owner requires that aggregate's assembly to match. -/
-theorem ordinaryStaticAggregateOwnerRefused :
+/-- An aggregate can declare a readonly value in the caller's assembly or a pinned reference. -/
+theorem ordinaryStaticAggregateOwners :
     let localSite := { bias with field.owner := .aggregate (ownScope ++ "::Statics") 0 }
     let foreignSite := { localSite with field.owner := .aggregate "Foreign::Statics" 0 }
     ordinaryLoad localSite = .ok [.ldsfld localSite.field, .ret] ∧
-      ordinaryLoad foreignSite = liveHoleAt 0 126 := by decide +kernel
-#print axioms ordinaryStaticAggregateOwnerRefused
+      ordinaryLoad foreignSite = .ok [.ldsfld foreignSite.field, .ret] := by decide +kernel
+#print axioms ordinaryStaticAggregateOwners
+
+/-- An aggregate owner needs a scoped type name and cannot claim a framework assembly. -/
+theorem ordinaryStaticInvalidAggregateOwners :
+    ["Statics", "Foreign:Statics", "::Statics", "Foreign::",
+      Extraction.runtimeScope ++ "::Statics", Extraction.coreLibraryScope ++ "::Statics"].all
+      (fun identity => decide (ordinaryLoad { bias with field.owner := .aggregate identity 0 } =
+        liveHoleAt 0 126)) = true := by decide +kernel
+#print axioms ordinaryStaticInvalidAggregateOwners
+
+/-- An array load needs a local owner, including when the owner is a struct. -/
+theorem ordinaryStaticArraysStayLocal :
+    let site : StaticDescriptor :=
+      { identity := 9, field := ⟨.aggregate (ownScope ++ "::Statics") 0, 1, .array uint32,
+          name!"Table"⟩, bytes := List.replicate objectFieldSlot 0, array := some .unsigned32,
+        opaqueValue := true }
+    let foreignOwners : List TypeExpr := [.aggregate "Foreign::Statics" 0,
+      .object "Foreign" "Statics", .atom "Foreign" "Statics" .classType]
+    ordinaryLoad site = .ok [.ldsfld site.field, .ret] ∧
+      foreignOwners.all (fun owner => decide (ordinaryLoad { site with field.owner := owner } =
+        liveHoleAt 0 126)) = true := by decide +kernel
+#print axioms ordinaryStaticArraysStayLocal
 
 /-- Matching empty assembly names cannot establish ownership of a static field. -/
 theorem ordinaryStaticEmptyScopeRefused :

@@ -56,6 +56,7 @@ The fact list holds proved facts the steps depend on: hypotheses, lemmas or appl
 | One fetched instruction's `step` equation | `cil_checked_step [facts]` | |
 | `WP`, or an existential successful execution | `cil_contract_steps [facts]` | Applies callee contracts; see [contract stepping](PROOFS-CONTRACTS.md#step-a-caller-through-its-callees) |
 | The same, stopping early | `cil_contract_steps n [facts]`, or `[facts] until continuation` | Takes at most `n` steps and stops without an error when one fails |
+| Paths that rejoin | `cil_contract_steps [facts] until cut`, with `cut : RunCut ...` | Stops each path at the cut's pc and leaves the cut's invariant; see [cuts](#cut-a-method-where-paths-rejoin) |
 | One contract step | `cil_contract_step [facts]` | `cil_contract_step_normalized [facts]` is the same step over facts already prepared during a walk |
 | A `Raises` goal | `cil_raise_steps [facts]` | See [exceptional outcomes](PROOFS-CONTRACTS.md#name-exceptional-outcomes) |
 | Numeric local stores and loads over symbolic memory | `cil_checked_steps (snapshots := snapshots) [facts]`, `cil_contract_steps (snapshots := snapshots) [facts]` | See [snapshot walks](PROOFS-CONTRACTS.md#walk-local-stores-and-loads-with-snapshots) |
@@ -99,6 +100,48 @@ starts at the caller's next instruction. `cil_checked_steps`, `cil_contract_step
 - Concrete decidable witnesses over extracted programs (such as accepted-safety or static-flag
   predicates) can exhaust elaborator `whnf` heartbeats under `rfl` or `decide`. Close them with
   `decide +kernel` instead; it is checked directly by the Lean kernel and adds no axioms.
+
+### Prove a leaf with a fixed fuel budget
+
+State the budget in `run`. Both forms of `cil_checked_steps` use the same fact preparation as
+a contract walk over `run`, including object evidence from the context. The optional number
+after the tactic controls how many instructions to step in this invocation of the tactic.
+It does not change the budget in the statement.
+
+In this unsigned comparison, both paths execute five instructions. Step the two loads once,
+split on the comparison at pc 2 and pass the branch fact to finish each path. The branch
+consumes one unit, the constant another and the return the last one.
+
+```lean
+import CIL.Safety.SymbolicExecution
+
+namespace ProofGuide
+
+/-- Return the unsigned comparison as an Int32 flag. -/
+@[cil_code] def lessFlag : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .blt_un 5, .ldc_i4 0, .ret, .ldc_i4 1, .ret]
+  locals := [], returnsValue := true }
+
+/-- Five units suffice for either path, including the return. -/
+theorem lessFlag_run (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory)
+    (left right : CIL.W64) :
+    CIL.Safety.run [lessFlag] 5 0 0 [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
+      .ok (CIL.Safety.leaveFrame frame memory,
+        [.scalar (.i32 (if left < right then 1 else 0))]) := by
+  cil_checked_steps 2
+  by_cases lower : left < right
+  · rw [ite_eq_left lower]
+    cil_checked_steps [lower]
+  · rw [ite_eq_right lower]
+    cil_checked_steps [lower]
+#print axioms lessFlag_run
+
+end ProofGuide
+```
+
+With four units this leaf stops with `fuelExhausted` at pc 6 when the branch is taken
+and pc 4 otherwise. For signed `blt`, split on `left.toInt < right.toInt`. When a caller
+already supplies the comparison fact, use `cil_checked_steps [lower]` from the start.
 
 ### Lookups
 
@@ -433,6 +476,22 @@ exhaustion, is rejected. `cil_contract_steps` accepts this form directly. `Metho
 and method metadata, since equal instruction lists alone do not justify relocating absolute
 branches. `MethodContract.Holds.of_embeds` transports the complete contract through
 `CIL.MethodEmbeds`, including its footprint and precondition.
+
+### Cut a method where paths rejoin
+
+A body whose branches rejoin has one path per combination of arms.
+[`RunCut`](../CIL/Safety/RunCut.lean) states once what the run from one pc achieves from every
+stack and memory an invariant admits, with the method's postcondition. Prove it by stepping from
+that pc under the invariant. Then `cil_contract_steps [facts] until cut`, also in the snapshot
+form, stops each path at the cut's pc and leaves the invariant at that path's state as the only
+goal. A path whose state the invariant does not admit is left with an obligation it cannot
+prove, and the cut applies nowhere but its own pc.
+
+Over a frame with numeric locals, state the invariant with a `LoopFrame` and the locals' values.
+At each path's arrival, `cil_confined` proves the caller confinement from the stores, writes
+and calls the walk left in context, and `LoopFrame.forget` or `LocalSnapshots.forget` drop
+the locals the path remembers that the cut does not name. `RunCut.wp` states the cut's run as a
+`WP` goal, and `RunCut.consequence` strengthens its invariant or weakens its postcondition.
 
 ### Place code and compose segments
 
@@ -915,7 +974,11 @@ error itself is unchanged.
 With `cil.goals`, the observer logs the goal at each `sorry` written in the source, as a term or a
 tactic, the goal before each tactic that raised an error and each goal of an `unsolved goals`
 error, once each and in source order, as a message starting `[LeanCIL goal v1] ` and `sorry`,
-`error` or `unsolved`, followed by the goal as Lean prints it.
+`error` or `unsolved`, followed by the goal as Lean prints it. With `cil.diagnostics` also
+enabled, a stepping goal on `Extracted.program` can carry a JSON object after the kind on the
+marker line. It gives the observed method index, pc and Lean instruction where available.
+An invocation has no pc. Unsolved goals need a corresponding metavariable in the tactic tree.
+The CLI keeps this metadata separate from the displayed goal.
 
 `leancil verify --trace`, `--goals` and `--format json` add the import to the start of the
 proof's first import line, which moves no other line or column, set these options and report the

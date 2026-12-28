@@ -88,7 +88,7 @@ using var pinned = new PinnedMetadata(extractor, assembly);
     GC.Collect();
     GC.WaitForPendingFinalizers();
     var timer = Stopwatch.StartNew();
-    validate.Invoke(null, [pinned.Module, "Locals", entry, scalar, null, blocked, null, null, null, null, null]);
+    validate.Invoke(null, [pinned.Module, "Locals", entry, scalar, null, blocked, null, null, null, null, null, null]);
     timer.Stop();
     return (timer.Elapsed, blocked.Cast<object>()
         .Select(item => ((Exception)blockedType.GetProperty("Error")!.GetValue(item)!).Message).ToArray());

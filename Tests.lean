@@ -17,6 +17,7 @@ import Tests.BufferContents
 import Tests.CallDecoding
 import Tests.CallingFields
 import Tests.CertificateFlow
+import Tests.ClassLayoutScaling
 import Tests.CodeAt
 import Tests.ConfinedFootprints
 import Tests.ConstantCalls
@@ -71,6 +72,7 @@ import Tests.LiteralDisplay
 import Tests.LocalCalls
 import Tests.LocalSnapshots
 import Tests.LocalSnapshotSteps
+import Tests.LookupWork
 import Tests.LoopDiagnostics
 import Tests.LoopFrames
 import Tests.LoopOutcome
@@ -116,6 +118,7 @@ import Tests.ResolutionFacts
 import Tests.RetainedNumericLocals
 import Tests.ReturnMetadataBinding
 import Tests.ReturnOpcode
+import Tests.RunCut
 import Tests.RuntimeExceptions
 import Tests.RuntimeModels
 import Tests.ScalarEvidence
@@ -145,6 +148,7 @@ import Tests.StrictBinding
 import Tests.StructuralLabels
 import Tests.Support
 import Tests.ThrowEvidence
+import Tests.ExceptionLineage
 import Tests.TruncatingConversions
 import Tests.TypeTestEvidence
 import Tests.UnsafeBlocks

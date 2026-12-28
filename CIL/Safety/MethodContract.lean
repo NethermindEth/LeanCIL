@@ -12,6 +12,7 @@ import CIL.Safety.ExecutionInvariants
 import CIL.Safety.FrameInvariants
 import CIL.Safety.FrameStaticWorld
 import CIL.Safety.WeakestPrecondition
+import CIL.Safety.RunCut
 import CIL.Safety.UnknownHomes
 import CIL.TermAccess
 
@@ -668,6 +669,38 @@ def MethodContract.Holds {Input Output : Type} (c : MethodContract Input Output)
     WP (Execution (fun fuel => invoke program fuel method (c.args input) initial))
       (fun (final, values) =>
         Confined (c.footprint input) initial final ∧ c.Returns input initial final values)
+
+/-- Every argument of a witnessed integer call has the declared width, including unused ones. -/
+private def integerArguments : List CIL.Extraction.TypeExpr → List Value → Bool
+  | [], [] => true
+  | .primitive .int32 :: types, .scalar (.i32 _) :: args
+  | .primitive .uint32 :: types, .scalar (.i32 _) :: args
+  | .primitive .int64 :: types, .scalar (.i64 _) :: args
+  | .primitive .uint64 :: types, .scalar (.i64 _) :: args => integerArguments types args
+  | _, _ => false
+
+/-- The witness names a static entry and supplies its full list of 32- or 64-bit integers. -/
+def witnessArguments (program : CIL.Program) (method : Nat) (args : List Value) : Bool :=
+  match program[method]? with
+  | some body => body.declared.receiver.isNone && integerArguments body.declared.parameters args
+  | none => false
+
+/-- A permitted input in well-formed memory reaches a normal return satisfying this contract. -/
+def MethodContract.HasReturn {Input Output : Type} (c : MethodContract Input Output)
+    (program : CIL.Program) (method : Nat) : Prop :=
+  ∃ input initial, Memory.WellFormed initial ∧ witnessArguments program method (c.args input) ∧
+    c.pre input initial ∧ ∃ fuel final values,
+      invoke program fuel method (c.args input) initial = .ok (final, values) ∧
+      Confined (c.footprint input) initial final ∧ c.Returns input initial final values
+
+/-- A correctness proof gives an execution once the user supplies an admissible call. -/
+theorem MethodContract.Holds.hasReturn {Input Output : Type} {c : MethodContract Input Output}
+    {program : CIL.Program} {method : Nat} (holds : c.Holds program method)
+    (input : Input) {initial : Memory} (formed : initial.WellFormed)
+    (args : witnessArguments program method (c.args input) = true) (pre : c.pre input initial) :
+    c.HasReturn program method :=
+  ⟨input, initial, formed, args, pre, WP.adequate.mp (holds input initial pre)⟩
+#print axioms MethodContract.Holds.hasReturn
 
 /-- How a settled outcome of an invocation at `input` from `initial` fails `c`: any fault, or a
     return outside the footprint or `post`. -/
@@ -7558,7 +7591,7 @@ syntax "cil_contract_steps" "[" term,* "]" : tactic
 syntax "cil_contract_steps" "[" term,* "]" " with " ident ident ident : tactic
 /-- As `cil_contract_steps`, but stop silently after at most `count` steps. -/
 syntax "cil_contract_steps" num "[" term,* "]" : tactic
-/-- As `cil_contract_steps`, but stop silently once `continuation` closes the goal. -/
+/-- Stop once `continuation` closes the goal or a `RunCut` leaves its invariant. -/
 syntax "cil_contract_steps" "[" term,* "]" " until " term : tactic
 
 open Lean Elab Tactic Meta in
@@ -7592,19 +7625,33 @@ def cilNameCall (before : Array FVarId) (called output call : Name) : TacticM Bo
   return found
 
 open Lean Elab Tactic in
-/-- Cache a continuation and adapt an existing WP proof once, retaining contextual elaboration. -/
+/-- Beta-reduces the head of the main goal, as an applied invariant leaves it. -/
+elab "cil_head_beta" : tactic => do (← getMainGoal).headBetaType
+
+open Lean Elab Tactic in
+/-- Cache a continuation and adapt an existing WP proof once, retaining contextual elaboration.
+    A `RunCut` continuation is applied at its program counter and leaves its invariant, through
+    `RunCut.wp` on the `WP` goal a walk steps and `RunCut.apply` on an existential one. -/
 def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `tactic) :=
   withMainContext do
   let saved ← saveState
   try
-    unless continuation.raw.isIdent || continuation.raw.isOfKind ``Lean.Parser.Term.app do
+    let shape := match continuation with
+      | `(term| ($inner:term)) => inner.raw
+      | _ => continuation.raw
+    unless shape.isIdent || shape.isOfKind ``Lean.Parser.Term.app do
       throwError "The continuation requires its reached goal"
     let proof ← Term.withoutErrToSorry <| Term.withSynthesize <|
       Term.elabTerm continuation none
     let proof ← instantiateMVars proof
     if proof.hasMVar then throwError "The continuation requires its reached goal"
     let direct ← Term.exprToSyntax proof
-    let suffix ← if (← Meta.whnfUntil (← Meta.inferType proof) ``WP).isSome then
+    let type ← Meta.inferType proof
+    if (← Meta.whnfUntil type ``RunCut).isSome then
+      return (direct, ← `(tactic| (first
+        | (refine CIL.Safety.RunCut.wp $direct _ _ ?_; cil_head_beta)
+        | (refine CIL.Safety.RunCut.apply $direct _ _ ?_; cil_head_beta))))
+    let suffix ← if (← Meta.whnfUntil type ``WP).isSome then
       let adapted ← Term.withoutErrToSorry <| Term.withSynthesize <|
         Term.elabTerm (← `(term| CIL.Safety.WP.adequate.mp $direct)) none
       Term.exprToSyntax adapted
@@ -7614,7 +7661,9 @@ def cilContractContinuation (continuation : Term) : TacticM (Term × TSyntax `ta
     -- Contextual terms still receive each reached goal as their expected type.
     saved.restore
     pure (continuation, ← `(tactic| first
-      | exact $continuation | exact CIL.Safety.WP.adequate.mp $continuation))
+      | exact $continuation | exact CIL.Safety.WP.adequate.mp $continuation
+      | (refine CIL.Safety.RunCut.wp $continuation _ _ ?_; cil_head_beta)
+      | (refine CIL.Safety.RunCut.apply $continuation _ _ ?_; cil_head_beta)))
 
 open Lean Elab Tactic Meta in
 /-- Build an informative error message when `cil_contract_steps ... with` finishes without
@@ -9254,6 +9303,15 @@ def exposeWalkTailNames (initialNumIndices : Nat) (initialMem? endMem? : Option 
       updatedGoals := updatedGoals.push nextGoal
   setGoals updatedGoals.toList
 
+open Lean Elab Tactic in
+/-- Prove caller confinement from the stores, writes and calls of a contract walk. -/
+elab "cil_confined" : tactic => focus do
+  let saved ← saveState
+  exposeWalkTailNames 0 none none
+  unless (← getGoals).isEmpty do
+    saved.restore
+    throwError "cil_confined: the context does not confine the changes to the footprint"
+
 open Lean Elab Tactic Meta in
 private def unfoldInvokeContractsIfNeeded : TacticM Unit := withMainContext do
   let target ← instantiateMVars (← getMainTarget)
@@ -9399,11 +9457,20 @@ elab_rules : tactic
         return false
     unless closedDirect do
       let prepared ← prepareContractWalk facts.getElems
-      withMainContext <| evalTactic (← `(tactic| (
-        cil_normal_run
-          repeat first
-          | (cil_strict $finish)
-          | cil_contract_step_normalized [$[$prepared:term],*])))
+      let finish ← `(tactic| cil_strict $finish)
+      withMainContext <| withNormalRun do
+        repeat
+          if (← getGoals).isEmpty then break
+          let saved ← saveState
+          try
+            evalTactic finish
+            -- The cut invariant belongs to the caller, even when it is itself a run.
+            break
+          catch _ => saved.restore
+          try cilContractStepNormalized prepared
+          catch _ =>
+            saved.restore
+            break
     exposeWalkTailNames initialNumIndices initialMem? none
 
 open Lean Elab Tactic Meta in

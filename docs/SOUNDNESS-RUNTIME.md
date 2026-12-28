@@ -365,7 +365,9 @@ store error.
 RVA storage is immutable and extraction-bound. Static keys hash full assembly/field identities;
 hash injectivity is not assumed. Within one extraction, `TranslationValid` requires each identity
 to name exactly one field and each field to have one identity, by the metadata row its token
-resolves to (`StaticIdentitiesValid`). Across imports, extraction/import checks reject
+resolves to (`StaticIdentitiesValid`). That row must lie in a carried, pinned slice, so a
+readonly value of a pinned reference can be loaded in another assembly. Framework fields still
+require their own models. Across imports, extraction/import checks reject
 collisions, and composed full verification proves `linkChecked`, which compares the linked
 descriptors and fails with the first `StaticCollision`. Raw `link` alone supplies no collision
 guarantee.
@@ -452,9 +454,10 @@ model does not describe that caller.
 
 ## Class instances
 
-An admitted class is non-generic, derives from `System.Object` in `System.Runtime` directly or
-through admitted classes, has sequential or auto layout and no finalizer; an abstract class is
-admitted as a type but never constructed. A reference to it is `Value.object`: null, or offset 0
+An admitted class is non-generic, derives from `System.Object` or `System.Exception` in
+`System.Runtime` directly or through admitted classes, has sequential or auto layout and no
+finalizer; an abstract class is admitted as a type but never constructed. A reference to it is
+`Value.object`: null, or offset 0
 of a live allocation whose kind is `.object` with a runtime type (`formObject`). The runtime type
 records the instance's class and its bases, nearest first, up to but excluding `System.Object`
 (`RuntimeType.bases`); the class and its bases form its lineage (`RuntimeType.lineage`). Object
@@ -507,6 +510,27 @@ constructor has no effect on an instance. The model entry matches that exact met
 a constructor of another scope or signature has no model. No frame owns
 an instance, so leaving the method that created it never expires it: an instance lives as long
 as a reference can observe it, which is the reachability the collector maintains.
+
+A class may instead derive, directly or through admitted classes, from `System.Exception` in
+`System.Runtime`. Its lineage ends at CoreLib's `System.Exception`, whose 14 instance fields take
+the first slots, so the class's own fields follow them. Such a lineage resolves only through
+CoreLib rows. On the scalar and x64 profiles, the base call `call System.Exception::.ctor(string)` of a direct
+subclass's constructor is a bound construction
+([bound constructors](SOUNDNESS-EVIDENCE.md#folded-instruction-patterns)). `bindCaller?` carries
+the System.Runtime facade and the rows of CoreLib's `Exception(string)` into that constructor's
+body, links the base `TypeRef` to CoreLib's `System.Exception` and the call `.direct` to that
+constructor's physical body. The kernel then derives the class's bases and field count from the
+carried rows (`MetadataEnv.classChain`), and the CoreLib bodies initialize the inherited slots.
+Any other instance method of such a class, a deeper subclass's constructor included, and a field access on
+it outside that constructor carry no such rows, so the extractor refuses them by name; a base call
+to another `System.Exception` constructor stays an unbound external call. `throw` of such an
+instance raises `.thrownClass`.
+
+A message built by the default interpolated string handler with integer holes can pass through
+the same constructor. For example, `throw new ReaderException($"value {value} does not fit a byte")`
+allocates an opaque string before constructing the exception. The fault preserves the same
+class as a literal message. An explicit heap budget stops the run at `newString` because the
+message size is unknown.
 
 Memory a caller passes may record any runtime type, so `Memory.WellFormed` alone does not stop
 one allocation from claiming two unrelated classes, and fields of two such classes may then
@@ -702,7 +726,9 @@ a struct. Which fields get storage is bound to metadata: a class constructor's d
 each such field by model index and struct (`RawMethod.objectStructFields`), and Lean resolves the
 signature of every instance field of the class and its bases and requires the list to be exactly
 the fields holding a struct of the class's own assembly whose non-generic layout the extraction
-declares, each named by that struct (`Frame.structFieldsMatch`). Decoding the constructor checks
+declares, each named by that struct (`ClassLayouts.structFieldsMatch`). The constructor check
+indexes the declarations in that assembly once, keeping namespace and name columns separate.
+The supplied field list cannot influence this index. Decoding the constructor checks
 each listed size against the struct's computed layout, and the `.object` link of every
 construction must carry exactly the constructor's indices and sizes (`validateConstructionWith`).
 A struct field of another assembly, or one without a declared layout, gets no storage, so any
@@ -925,9 +951,10 @@ sizes it as `n` times that field. The extraction states `n` as the row's `inline
 extracted size that disagrees with either. Its elements are
 reached through the compiler's `InlineArrayElementRef` and `InlineArrayAsSpan` helpers, which are
 ordinary extracted methods over `Unsafe.As`, `Unsafe.Add` and `MemoryMarshal.CreateSpan`. The
-layout audit does not read the attribute, so like any struct with a custom attribute an inline
-array leaves the layout coverage bit false. A second instance field, an explicit layout, a declared
-size, or an attribute without one positive `int` length is rejected.
+layout audit reads the count for a supported scalar inline array from its defining image.
+It requires the runtime constructor with one `int` parameter, a prolog of 1, a positive
+little-endian signed length and zero named arguments. A second instance field, an explicit
+layout, a declared size or a duplicate inline attribute is rejected.
 
 Open or class generic owners, explicit/auto generic layouts, reference/float fields
 and recursive/depth-over-128 layouts are rejected. Vector512 fields are excluded because their aggregate

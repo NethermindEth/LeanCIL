@@ -99,7 +99,7 @@ def throwContract : OutcomeContract Unit where
   pre _ _ := True
   footprint _ := []
   post _ _ _ _ := False
-  raises _ _ := some .notSupported
+  raises _ _ := some (.runtime .notSupported)
 
 /-- Under `avx2Profile` method 1 raises the named exception. -/
 theorem throw_holds : throwContract.Holds program 1 := by

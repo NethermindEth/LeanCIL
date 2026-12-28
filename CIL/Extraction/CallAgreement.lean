@@ -220,14 +220,18 @@ theorem RuntimeModelsAgree.foldOwnedSite {closed : RawMethod} {reachable : List 
 
 #print axioms RuntimeModelsAgree.foldOwnedSite
 
-/-- An ordinary static field belongs to a closed type in the method's assembly. -/
-private def localStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
+/-- A readonly value can have a non-framework owner in another assembly. `StaticIdentitiesValid`
+    binds its token to a carried field row. Array owners stay local. -/
+private def pinnedStaticOwner (methodOwner : String) (descriptor : StaticDescriptor) : Bool :=
   let scope := String.ofList ((metadataChars methodOwner).takeWhile (· != ':'))
   if scope.isEmpty || !ownedBy scope methodOwner then false else
-  match owner with
-  | .object assembly _ | .atom assembly _ _ => scope == assembly
+  let admits := fun (assembly : String) =>
+    scope == assembly || descriptor.array.isNone && !assembly.isEmpty &&
+      assembly != runtimeScope && assembly != coreLibraryScope
+  match descriptor.field.owner with
+  | .object assembly _ | .atom assembly _ _ => admits assembly
   | .primitive _ => scope == runtimeScope
-  | .aggregate identity _ => ownedBy scope identity
+  | .aggregate identity _ => (flatOwnerScope? identity).any admits
   | _ => false
 
 /-- Loads and addresses bind immutable storage; an array field is only loaded. A store does not
@@ -235,7 +239,7 @@ private def localStaticOwner (methodOwner : String) (owner : TypeExpr) : Bool :=
 private def ordinaryStaticInstruction (environment : CallLayouts) (methodOwner : String)
     (descriptor : StaticDescriptor) (opcode : Nat) : Option Instruction := do
   let field := descriptor.field
-  guard (localStaticOwner methodOwner field.owner && descriptor.alignment == 1)
+  guard (pinnedStaticOwner methodOwner descriptor && descriptor.alignment == 1)
   guard (staticStorageMatches field.type descriptor)
   if descriptor.array.isSome then
     guard (opcode == 126 && initializerYields [] descriptor)

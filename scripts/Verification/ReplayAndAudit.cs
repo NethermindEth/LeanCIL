@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 // Kernel replay, olean theorem/axiom auditing and extraction manifest checks.
@@ -408,7 +409,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             .. identity is null ? Array.Empty<string>() : ["--assembly", identity]];
 
     sealed record GeneratedExtraction(string Assembly, string Entry, string Output, string Profile = "scalar",
-        string[]? InitializedTypes = null, string[]? TypeArguments = null, string[]? Imports = null);
+        string[]? InitializedTypes = null, string[]? TypeArguments = null, string[]? Imports = null,
+        string[]? References = null);
 
     // Share immutable assembly bytes and signature validation, retaining fresh modules per request
     // and the extractor's final check that every assembly, symbol and profile input is unchanged.
@@ -422,7 +424,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             {
                 assembly = request.Assembly, identity, entry = request.Entry, output = request.Output,
                 profile = request.Profile, initializedTypes = request.InitializedTypes,
-                typeArguments = request.TypeArguments, imports = request.Imports
+                typeArguments = request.TypeArguments, imports = request.Imports, references = request.References
             })));
             Run(["dotnet", extractor ?? ExtractorPath, "generated-extraction-batch", mode, path]);
         }
@@ -447,9 +449,32 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
 
     static readonly string[] ApprovedAxioms = ["propext", "Quot.sound", "Classical.choice"];
 
+    /// <summary>A reviewed contract constant and the SHA-256 of its canonical declaration closure.</summary>
+    internal sealed record ContractPin(string constant, string sha256,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessRequest? witness = null);
+
+    /// <summary>A separate theorem witnessing one permitted execution of the reviewed contract.</summary>
+    internal sealed record WitnessRequest(string theorem, string kind)
+    {
+        internal string? Predicate => kind switch
+        {
+            "method-return" => "CIL.Safety.MethodContract.HasReturn",
+            "outcome-return" => "CIL.Safety.OutcomeContract.HasReturn",
+            "outcome-exception" => "CIL.Safety.OutcomeContract.HasException",
+            _ => null
+        };
+    }
+
+    /// <summary>A single witnessed execution says nothing about coverage of the input domain.</summary>
+    sealed record WitnessAudit(string theorem, string kind, string[] axioms)
+    {
+        public string scope => "oneModelExecution";
+        public string domainCoverage => "notChecked";
+    }
+
     sealed record AuditRequest(string name, object? type = null, string[]? axioms = null,
         bool statement = false, bool refutation = false, string[]? allowedModules = null, bool term = false,
-        object? expected = null);
+        object? expected = null, [property: JsonIgnore] ContractPin? pin = null);
     /// <summary>
     /// The contract a refutation theorem refutes, the program constant and method index it names when the audit
     /// could read them, and the theorem's position.
@@ -461,7 +486,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// audit could read them, and whether it holds under the <c>Extracted.ImportsHold</c> premise, null when the audit
     /// did not report it.
     /// </summary>
-    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports);
+    internal sealed record AuditClaim(string contract, string? program, int? method, bool? usesImports,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        EntryContract? entryContract = null);
+
+    /// <summary>A contract constant and declaring module for a direct claim on the generated entry.</summary>
+    internal sealed record EntryContract(string constant, string source);
 
     /// <summary>
     /// A method of an extraction by signature, with the identity and digest of the assembly defining it.
@@ -514,19 +545,21 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     sealed record AuditedTheorem(string name, string? error, string[]? axioms, string? statement,
         AuditRefutation? refutes,
         JsonElement? term = null, string? termError = null, bool? matches = null, string? mismatch = null,
-        AuditClaim? holds = null);
+        AuditClaim? holds = null, [property: JsonIgnore] ContractPin? pin = null,
+        [property: JsonIgnore] WitnessAudit? witness = null);
 
     /// <summary>
     /// What a gate asks of a verified theorem's statement: its <c>term</c>, to compare other statements with, or
     /// that the kernel accept the theorem at <c>Expected</c>, the term of another theorem, or, when <c>Refuted</c>, at
     /// the counterexample predicate of the contract whose <c>Holds</c> that term states.
     /// </summary>
-    sealed record StatementRequest(bool Term, string? Expected = null, bool Refuted = false)
+    sealed record StatementRequest(bool Term, string? Expected = null, bool Refuted = false,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? Pin = null)
     {
         /// <summary>The audit request fields, with <c>Expected</c> as the JSON the audit decodes.</summary>
         internal AuditRequest Apply(AuditRequest audit) => audit with
         {
-            term = Term,
+            term = Term, pin = Pin,
             expected = Expected is null ? null
                 : new { term = JsonDocument.Parse(Expected).RootElement, refuted = Refuted }
         };
@@ -538,7 +571,9 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     /// contract <c>Holds</c> it states, if any.
     /// </summary>
     sealed record StatementIdentity(JsonElement? term, string? termError, bool? matches, string? mismatch,
-        AuditClaim? holds = null);
+        AuditClaim? holds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null);
 
     /// <summary>
     /// A theorem that verified but that the kernel did not accept at the statement its request expected, so it
@@ -548,10 +583,58 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         $"Verified statement does not match the requested contract: {mismatch}");
 
     static StatementIdentity Identity(AuditedTheorem audited) =>
-        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds);
+        new(audited.term, audited.termError, audited.matches, audited.mismatch, audited.holds, audited.pin,
+            audited.witness);
     sealed record AuditConstantRequest(string name, object value, object? type = null, string[]? axioms = null);
     sealed record AuditedInterfaces(string? error);
     sealed record AuditedClosure(string name, string? error, string? kind, string? canonical);
+
+    // The witness predicate lives in the same framework module as the pinned Holds predicate.
+    // Keep the proof's import closure so a neighboring proof cannot supply a missing witness.
+    static AuditRequest WitnessTheorem(AuditRequest proof, ContractPin pin, WitnessRequest witness)
+    {
+        var predicate = witness.Predicate ?? throw new InvalidDataException("Unsupported execution witness.");
+        var type = new { app = new object[] { AuditConstant(predicate), "_", "_", AuditConstant(pin.constant),
+            AuditConstant(ExtractedProgram), new { nat = 0 } } };
+        return new(witness.theorem, type, ApprovedAxioms, allowedModules: proof.allowedModules);
+    }
+
+    /// <summary>Production must prove the named contract at the extracted entry. A variant must
+    /// prove or refute production's statement with the same contract definitions in its own image.</summary>
+    static AuditedTheorem CheckPinnedContract(AuditRequest request, AuditedTheorem proof,
+        ContractPin pin, AuditedClosure closure, AuditedTheorem? execution)
+    {
+        if (proof.error is not null) return proof;
+        AuditedTheorem Reject(string reason) =>
+            proof with { error = $"Expected contract {pin.constant} for {proof.name}: {reason}" };
+        if (closure.error is not null || closure.canonical is null)
+            return Reject(closure.error ?? "missing canonical contract closure");
+        var digest = ContentKey(closure.canonical);
+        if (digest != pin.sha256)
+            return Reject($"closure SHA-256 is {digest}, expected {pin.sha256}");
+        if (request.term)
+        {
+            string? predicate = closure.kind switch
+            {
+                "method" => "CIL.Safety.MethodContract.Holds",
+                "outcome" => "CIL.Safety.OutcomeContract.Holds",
+                _ => null
+            };
+            if (predicate is null || proof.holds is not
+                { entryContract: { } named, program: ExtractedProgram, method: 0, usesImports: false } claim ||
+                named.constant != pin.constant || claim.contract != predicate)
+                return Reject("the theorem must state its Holds on Extracted.program at method 0");
+        }
+        else if (request.expected is null || proof.matches != true)
+            return Reject(proof.mismatch ?? "no matching production statement");
+        if (pin.witness is not { } witness) return proof with { pin = pin };
+        if (closure.kind != (witness.kind == "method-return" ? "method" : "outcome"))
+            return Reject($"unsupported execution witness {witness.kind} for a {closure.kind} contract");
+        if (execution is null || execution.name != witness.theorem || execution.error is not null ||
+            execution.axioms is null || execution.axioms.Any(axiom => !ApprovedAxioms.Contains(axiom)))
+            return Reject($"execution witness {witness.theorem} failed: {execution?.error ?? "missing audit"}");
+        return proof with { pin = pin, witness = new(witness.theorem, witness.kind, execution.axioms) };
+    }
     sealed record AuditNamespaces(string[] prefixes, string[] axioms);
     sealed record AuditedNamespaces(int count, Dictionary<string, int> prefixes, Dictionary<string, int> modules, string[] axioms,
         AuditedTheorem[] rejected, string? error);
@@ -597,6 +680,15 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             constants ??= [];
             interfaces ??= [];
             closures ??= [];
+            var requested = theorems;
+            bool pinned = requested.Any(theorem => theorem.pin is not null);
+            if (pinned)
+            {
+                closures = [.. closures.Concat(requested.Where(t => t.pin is not null)
+                    .Select(t => t.pin!.constant)).Distinct(StringComparer.Ordinal)];
+                theorems = [.. requested, .. requested.Where(t => t.pin?.witness is not null)
+                    .Select(t => WitnessTheorem(t, t.pin!, t.pin!.witness!))];
+            }
             File.WriteAllText(request, JsonSerializer.Serialize(new { modules, theorems, constants, interfaces,
                 closures = closures.Select(name => new { name }), namespaces, replayTargets }, AuditJson));
             Run([executable, request, result], leanPath: leanPath, environment: LeanEnvironment,
@@ -614,6 +706,20 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 (replayTargets is not null && (audited.replayed is null || audited.fused is null ||
                     !audited.replayed.SequenceEqual(replayTargets))))
                 throw new InvalidDataException("Incomplete theorem audit result");
+            if (pinned)
+            {
+                var byName = audited.closures.ToDictionary(closure => closure.name, StringComparer.Ordinal);
+                int nextWitness = requested.Length;
+                for (int i = 0; i < requested.Length; i++)
+                {
+                    if (requested[i].pin is not { } pin) continue;
+                    var execution = pin.witness is null ? null : audited.theorems[nextWitness++];
+                    audited.theorems[i] = CheckPinnedContract(requested[i], audited.theorems[i],
+                        pin, byName[pin.constant], execution);
+                }
+                // Callers address the original theorem list by position, including the extraction certificate.
+                audited = audited with { theorems = audited.theorems[..requested.Length] };
+            }
             if (replayTargets is not null) LogAuditFused(audited.fused, modules);
             return audited;
         }
@@ -725,6 +831,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         internal string GeneratedSha256 => Root.GetProperty("generatedSha256").GetString()
             ?? throw new InvalidDataException("Missing generated source digest.");
 
+        /// <summary>The contract other extractions can assume of this entry, if the manifest names it.</summary>
+        internal string? AssumedEntryContract => Root.TryGetProperty("assumedContractsFile", out var file)
+            ? file.GetProperty("entryContract").GetString() : null;
+
         internal void RequireDigest(Sha256Digest checkedDigest)
         {
             if (Sha256 != checkedDigest.ToString())
@@ -796,10 +906,13 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         SortedDictionary<string, string> sources = extraction.Sources;
         if (sources.Count == 0) return [];
         Dictionary<string, string[]> dependencies = ContractModuleImports(destination, sources);
+        HashSet<string> local = extraction.Root.TryGetProperty("assumedContractsFile", out var file)
+            ? [.. file.GetProperty("modules").EnumerateArray().Select(module => module.GetString()!)] : [];
         foreach ((string module, string[] imports) in dependencies)
             if (module != "ExtractedImports")
                 foreach (string dependency in imports)
-                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports") && !TrustedContractModule(dependency))
+                    if ((!sources.ContainsKey(dependency) || dependency == "ExtractedImports" ||
+                        local.Contains(module) && !local.Contains(dependency)) && !TrustedContractModule(dependency))
                         throw new InvalidDataException("Undeclared contract interface dependency: " + dependency);
         List<string> ordered = [];
         HashSet<string> complete = new(StringComparer.Ordinal);
@@ -875,6 +988,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
         if (interfaces.Length == 0 && imports.Length + assumed.Length == 0) return;
         if (interfaces.Length == 0) throw new InvalidDataException("Contract imports without a published interface module");
         string[] constants = imports.Concat(assumed).Select(import => import.GetProperty("contractConstant").GetString()!)
+            .Concat(extraction.AssumedEntryContract is { } entry ? [entry] : Array.Empty<string>())
             .Distinct(StringComparer.Ordinal).ToArray();
         AuditedOleans audited = AuditOleans(leanPath, interfaces, [], interfaces: interfaces, closures: constants,
             replayTargets: replayTargets);
@@ -886,7 +1000,10 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             string constant = import.GetProperty("contractConstant").GetString()!;
             AuditedClosure closure = closures[constant];
             if (closure.error is not null) throw new InvalidDataException(closure.error);
-            if (ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
+            // A contract a caller assumes of its own assembly's method is read from the consumer's sources, with
+            // no published closure to match.
+            if (!import.TryGetProperty("local", out _) &&
+                ContentKey(closure.canonical!) != import.GetProperty("closureDigest").GetString())
                 throw new InvalidDataException("Published contract canonical closure digest mismatch: " + constant);
             if (closure.kind != import.GetProperty("contractKind").GetString())
                 throw new InvalidDataException("Published contract canonical type mismatch: " + constant);
@@ -905,6 +1022,26 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
     }
 
     static JsonElement[] ImportGraph(string output) => ExtractionIdentity.Read(output).Graph;
+
+    /// <summary>
+    /// Hash the audited definitions of local contracts, including the entry a caller could assume.
+    /// Identical source can elaborate to different definitions in separate workspaces.
+    /// </summary>
+    static SortedDictionary<string, string>? LocalContractDigests(ExtractionIdentity extraction,
+        Dictionary<string, AuditedClosure>? closures)
+    {
+        if (closures is null || !extraction.Root.TryGetProperty("assumedContractsFile", out _)) return null;
+        var digests = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var slot in extraction.Imports.Where(slot => slot.TryGetProperty("local", out _)))
+        {
+            var constant = slot.GetProperty("contractConstant").GetString()!;
+            digests[constant] = ContentKey(closures[constant].canonical!);
+        }
+        if (extraction.AssumedEntryContract is { } entry &&
+            closures[entry] is { error: null, canonical: { } canonical })
+            digests[entry] = ContentKey(canonical);
+        return digests.Count > 0 ? digests : null;
+    }
 
     // acceptedVia and sourceBundleDigest name a node whose export forced full verification re-checked.
     sealed record DeploymentDependency(string assemblyIdentity, string implementationSha256, string interfaceDigest,
@@ -969,7 +1106,7 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
                 closureDigest = import.GetProperty("closureDigest"), constant = import.GetProperty("contractConstant"),
                 kind = import.GetProperty("contractKind"), staticIdentities = import.GetProperty("staticIdentities")
             })
-        }));
+        }) + extraction.AssumedEntryContract);
     }
 
     // Certification fields are sidecar text outside every pinned digest; sidecarSha256 names the bytes they came from.
@@ -996,6 +1133,8 @@ unsafe def replayConsumerModules (args : List String) (profile : Bool) : IO Unit
             import.GetProperty("certificationTheorem").GetString(),
             import.GetProperty("certificationStatement").GetString(), import.GetProperty("certificationStatementDigest").GetString(),
             import.GetProperty("staticIdentities"),
+            import.TryGetProperty("local", out var local) ?
+            AssumedContract.LocalObligation(local.GetProperty("dispatched").GetBoolean()) :
             "This conditional caller proof is not a deployment guarantee: an unsatisfiable imported contract can make it vacuous. " +
             (ImportedAssumedContracts(import).Length == 0 ? "" : AssumedImportObligation) +
             "Deployment must use these exact implementation bytes and discharge the published contract at this identity, signature and profile. " +
@@ -1088,6 +1227,15 @@ sealed record AssumedContract(
     [property: System.Text.Json.Serialization.JsonPropertyName("identity")] string Identity,
     [property: System.Text.Json.Serialization.JsonPropertyName("assumption")] string Assumption)
 {
+    /// <summary>The premise associated with a local slot, shared by extraction and the caller's report.</summary>
+    internal static string LocalObligation(bool dispatched) =>
+        "The caller's extraction skips checking the assumed method's body and its static initialization. " +
+        (dispatched
+            ? "The caller assumes this contract for every reachable override. The receiver, arguments and " +
+              "modelled memory determine each call's result and effect. A proof of the named method alone " +
+              "cannot discharge this assumption."
+            : "A separate proof must cover the same method and execution profile.");
+
     internal static AssumedContract[] Ordered(IEnumerable<AssumedContract> contracts) => [.. contracts.Distinct()
         .OrderBy(item => item.AssemblyIdentity, StringComparer.Ordinal)
         .ThenBy(item => item.Identity, StringComparer.Ordinal)];

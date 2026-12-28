@@ -1,0 +1,68 @@
+name: Verify a LeanCIL shard
+description: Run one planned group or its supporting-library audit after setup and library restore.
+inputs:
+  consumer:
+    description: Absolute path to the consumer checkout.
+    required: true
+  library:
+    description: Absolute path to the restored library.
+    required: true
+  manifest-sha256:
+    description: Expected manifest digest from the library producer.
+    required: true
+  plans:
+    description: Directory with the planner's schedule.json.
+    required: true
+  catalog:
+    description: Manifest number in the matrix.
+    required: true
+  group:
+    description: Group id in the matrix.
+    required: true
+  output:
+    description: Directory for this job's results.json.
+    required: true
+  build:
+    description: Trusted Bash commands to build assemblies and resolve the proof package.
+    default: ''
+  audit-project:
+    description: Relative path of a supporting Lake project.
+    default: ''
+  audit-module:
+    description: Module and theorem namespace for the supporting-library audit.
+    default: ''
+  fresh:
+    description: Force consumer replay without proof or support cache hits.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Build the consumer
+      shell: bash
+      working-directory: ${{ inputs.consumer }}
+      env:
+        LIBRARY: ${{ inputs.library }}
+        MANIFEST: ${{ inputs.manifest-sha256 }}
+        BUILD: ${{ inputs.build }}
+      run: |
+        [[ -d "$LIBRARY" && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+        actual="$(sha256sum < "$LIBRARY/cache-manifest.json")"
+        test "${actual%% *}" = "$MANIFEST"
+        bash -eo pipefail -c "$BUILD"
+    - name: Verify the assigned group
+      shell: bash
+      working-directory: ${{ env.LEANCIL_ROOT }}
+      env:
+        CONSUMER_ROOT: ${{ inputs.consumer }}
+        PLANS: ${{ inputs.plans }}
+        CATALOG: ${{ inputs.catalog }}
+        GROUP: ${{ inputs.group }}
+        OUTPUT: ${{ inputs.output }}
+        AUDIT_PROJECT: ${{ inputs.audit-project }}
+        AUDIT_MODULE: ${{ inputs.audit-module }}
+        FRESH: ${{ inputs.fresh }}
+        LEANCIL_CERTIFIED_LIBRARY: ${{ inputs.library }}
+        LEANCIL_CERTIFIED_LIBRARY_SHA256: ${{ inputs.manifest-sha256 }}
+        LEANCIL_DISABLE_SUCCESS_CACHE: 'true'
+        LEANCIL_EXPORT_CONSUMER_SUPPORT: ${{ inputs.output }}/support
+      run: dotnet run --file scripts/ConsumerWorkflow.cs -- run

@@ -12,12 +12,12 @@ using Srm = System.Reflection.Metadata;
 partial class Program
 {
     sealed record GateProject(string path, string assembly, Dictionary<string, string>? properties = null);
-    sealed record GateBuild(string project, Dictionary<string, string>? properties = null);
+    internal sealed record GateBuild(string project, Dictionary<string, string>? properties = null);
     sealed record GateTemplate(string path, Dictionary<string, TemplateValue>? values = null);
     sealed record GateTemplateUse(string template, Dictionary<string, TemplateValue>? values = null);
-    sealed record GateRefutation(string theorem, string? proof = null, string? template = null,
+    internal sealed record GateRefutation(string theorem, string? proof = null, string? template = null,
         Dictionary<string, TemplateValue>? values = null);
-    sealed record GateVariant(string name, string expect, string? assembly = null, GateBuild? build = null,
+    internal sealed record GateVariant(string name, string expect, string? assembly = null, GateBuild? build = null,
         string[]? profiles = null, JsonElement? proof = null, string? theorem = null,
         string[]? initializedTypes = null, string? program = null, string? programOf = null,
         GateRefutation? refutation = null, string? statement = null);
@@ -26,12 +26,14 @@ partial class Program
         string[]? initializedTypes = null, string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null,
-        string[]? interfaceContracts = null, string[]? interfaceSources = null);
+        string[]? interfaceContracts = null, string[]? interfaceSources = null,
+        string? assumptions = null, string[]? references = null, ContractPin? expectedContract = null);
     sealed record GateDefaults(string? assembly = null, GateBuild? build = null, string[]? initializedTypes = null,
         string[]? typeArguments = null, string[]? imports = null,
         Dictionary<string, string>? importImplementations = null, Dictionary<string, string>? importSha256 = null,
         Dictionary<string, string>? importInterfaceSha256 = null,
-        string[]? interfaceContracts = null, string[]? interfaceSources = null);
+        string[]? interfaceContracts = null, string[]? interfaceSources = null,
+        string? assumptions = null, string[]? references = null);
     sealed record GateSelectionRules(string[]? all = null, string[]? ignore = null);
     sealed record GateManifest(int schema, string proofRoot, string outputRoot, ProofGateEntry[] gates,
         Dictionary<string, GateProject>? projects = null, string? generatedRoot = null,
@@ -65,7 +67,27 @@ partial class Program
     sealed record GateResult(string id, string output, string proof, string theorem, string expect, string status,
         string stage, string? error, string[]? axioms, string? libraryBuild, FailureReports.Report? failure,
         double elapsedSeconds, string gate, string profile, string variant, string? build, string? extraction,
-        string? program, GateRefutationResult? refutation, GateStatement? statement);
+        string? program, GateRefutationResult? refutation, GateStatement? statement,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract[]? assumes = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GateContract? proves = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ContractPin? expectedContract = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WitnessAudit? nonVacuity = null);
+
+    [JsonConverter(typeof(JsonStringEnumConverter<ContractKind>))]
+    enum ContractKind
+    {
+        [JsonStringEnumMemberName("method")] Method,
+        [JsonStringEnumMemberName("outcome")] Outcome
+    }
+
+    /// <summary>
+    /// A method is identified by its image digest and MethodDef token. A caller also pins every image the
+    /// callee may have used, including references. The contract closure names trusted declarations, so its
+    /// digest is meaningful only under the same library and toolchain key.
+    /// </summary>
+    sealed record GateContract(string identity, string implementationSha256, int token, string profile,
+        string contract, ContractKind kind, string assumptionsSha256, string modulesDigest, string profileDigest,
+        string libraryKey, string closureDigest, string[] pins, bool dispatched = false);
 
     /// <summary>
     /// The results of one run: the digest of the manifest and catalogs that defined the rows, the consumer's
@@ -99,12 +121,19 @@ partial class Program
     /// <summary>The status of a certifying row whose proof holds only under contracts assumed without proof.</summary>
     const string VerifiedAssuming = "verified-assuming";
 
+    /// <summary>
+    /// The status of a certifying row whose every assumed contract another row of the same results proves of the
+    /// same method, implementation and profile, with no cycle.
+    /// </summary>
+    const string VerifiedComposed = "verified-composed";
+
     /// <summary>One variant of a gate under one profile, and the first stage at which it failed.</summary>
     sealed class GateRow
     {
         internal required string Gate, Profile, Variant, Expect, Output, Proof, Theorem;
         internal required string? Assembly, ExpectedProgram, ProgramOf, RefutationProof, RefutationTheorem, Statement;
         internal required GateBuildPlan? Build;
+        internal required ContractPin? Pin;
         internal required GateGenerated[] Generated;
         internal required string[]? InitializedTypes, TypeArguments;
         internal required string Method, ExtractionProfile;
@@ -112,6 +141,8 @@ partial class Program
         internal required string[] Imports;
         /// <summary>Changes to named sidecars, implementations or interface sources select this row.</summary>
         internal required string[] ImportFiles;
+        /// <summary>Absolute paths of the referenced assemblies available to this extraction.</summary>
+        internal required string[] References;
         internal required string[] Inputs;
         internal GateRow? ProgramBase;
         internal GeneratedExtraction? Extraction;
@@ -335,6 +366,7 @@ partial class Program
         var inputs = rows.SelectMany(row => row.Generated.Select(generated => generated.Template).Concat(row.Inputs))
             .ToHashSet(GatePathComparer);
         bool InputAffected(GateRow row) => changed.Contains(gates.Path) ||
+            (row.Assembly is { } assembly && changed.Contains(assembly)) || row.References.Any(changed.Contains) ||
             row.Generated.Any(generated => changed.Contains(generated.Template)) ||
             row.Inputs.Any(changed.Contains) || row.ImportFiles.Any(changed.Contains) ||
             (row.ExtractionProfile.StartsWith('@') && changed.Contains(row.ExtractionProfile[1..])) ||
@@ -494,6 +526,8 @@ partial class Program
             ? Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
                 .ToArray() : [];
         var planned = plan.selected.ToHashSet(StringComparer.Ordinal);
+        var pins = gates.Rows.Where(row => row.Pin is not null)
+            .ToDictionary(row => row.Name, row => row.Pin!, StringComparer.Ordinal);
         var found = new Dictionary<string, List<(string File, GateResult Row)>>(StringComparer.Ordinal);
         var problems = new List<string>();
         foreach (var file in files)
@@ -510,13 +544,21 @@ partial class Program
                 else (found.TryGetValue(row.id, out var list) ? list : found[row.id] = []).Add((file, row));
             }
         }
-        string[] passing = ["verified", VerifiedAssuming, "rejected", "unchanged"];
+        string[] passing = ["verified", VerifiedAssuming, VerifiedComposed, "rejected", "unchanged"];
+        // Rows of different plan groups discharge each other's assumptions only once all results are read.
+        var composed = Compose([.. found.Values.Where(list => list.Count == 1).Select(list => list[0].Row)]);
         foreach (var id in plan.selected)
         {
             if (!found.TryGetValue(id, out var results)) problems.Add("MISSING " + id);
             else if (results.Count > 1)
                 problems.Add($"DUPLICATE {id} in " + string.Join(", ", results.Select(result =>
                     CliPaths.Display(result.File))));
+            else if (pins.TryGetValue(id, out var pin) && passing.Contains(results[0].Row.status) &&
+                results[0].Row.expectedContract != pin)
+                problems.Add($"FAILED {id} (missing or different expected contract {pin.constant})");
+            else if (pin?.witness is { } witness && passing.Contains(results[0].Row.status) &&
+                (results[0].Row.status != "verified" || !WitnessMatches(witness, results[0].Row.nonVacuity)))
+                problems.Add($"FAILED {id} (missing or different execution witness {witness.theorem})");
             else if (!passing.Contains(results[0].Row.status))
             {
                 var row = results[0].Row;
@@ -526,7 +568,22 @@ partial class Program
                 problems.Add($"FAILED {id} (status: {row.status}, stage: {row.stage}{kindNote})");
             }
         }
+        if (options.Batch.Json)
+        {
+            var unique = composed.ToDictionary(row => row.id, StringComparer.Ordinal);
+            var merged = new GateResults(plan.manifest, plan.revision,
+                [.. plan.selected.Where(unique.ContainsKey).Select(id => unique[id])]);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                passed = problems.Count == 0, problems, results = merged
+            }, Json).ReplaceLineEndings("\n"));
+            return problems.Count == 0 ? 0 : 1;
+        }
         foreach (var problem in problems) Console.WriteLine(problem);
+        foreach (var row in composed.Where(row => row.status == VerifiedComposed))
+            Console.WriteLine($"COMPOSED {row.id}: every assumed contract is proved by another row");
+        foreach (var row in composed.Where(row => row.status == VerifiedAssuming))
+            Console.WriteLine($"ASSUMING {row.id}: verified only under contracts assumed without proof");
         Console.WriteLine(problems.Count == 0
             ? $"Results: all {plan.selected.Length} planned rows passed, from {files.Length} results files."
             : $"Results: {problems.Count} problems for {plan.selected.Length} planned rows in {files.Length} files.");
@@ -618,7 +675,7 @@ partial class Program
             JsonSerializer.Serialize(new BatchManifest(1, gates.ProofRoot, [.. requests]), Json) + "\n");
         var statements = new StatementRequest?[requests.Count];
         foreach (var (row, index) in requestIndex.Where(pair => pair.Key.Variant == "production" && !options.CheckOnly))
-            statements[index.Proof] = new(Term: true);
+            statements[index.Proof] = new(Term: true, Pin: row.Pin);
         var first = Run(0, firstCount);
         foreach (var row in compared)
         {
@@ -627,9 +684,12 @@ partial class Program
             var index = requestIndex[row];
             // Without production's statement the variant still verifies, and its statement is unavailable; a raw
             // statement has no counterexample predicate, so a refutation of it is never compared.
-            if (origin is { } term && (row.Expect != "rejected" || StatesContract(term)))
-                statements[row.Expect == "rejected" ? index.Refutation!.Value : index.Proof] =
-                    new(false, term.GetRawText(), row.Expect == "rejected");
+            bool refuted = row.Expect == "rejected";
+            string? expected = origin is { } term && (!refuted || StatesContract(term))
+                ? term.GetRawText() : null;
+            // Missing production evidence must also block publication of a pinned variant's certificate.
+            if (expected is not null || row.Pin is not null)
+                statements[refuted ? index.Refutation!.Value : index.Proof] = new(false, expected, refuted, row.Pin);
         }
         var second = Run(firstCount, requests.Count);
         var run = new BatchRun([.. first.Results, .. second.Results],
@@ -641,13 +701,22 @@ partial class Program
                 gates.OutputRoot, options, [.. statements.Skip(start).Take(end - start)]);
         Report? Verified(int? index) => index is { } at ? run.Verified[at] : null;
         // A compared variant also depends on production when the selection omits production itself.
+        static string? ContractProblem(GateRow row, Report proved)
+        {
+            if (row.Pin is not { } pin) return null;
+            if (proved.statementIdentity?.expectedContract != pin)
+                return $"No audit of the expected contract {pin.constant} for {row.Name}.";
+            return pin.witness is { } witness && !WitnessMatches(witness, proved.statementIdentity.nonVacuity)
+                ? $"No audit of the execution witness {witness.theorem} for {row.Name}." : null;
+        }
         var invalidClaims = new Dictionary<GateRow, string>();
         foreach (var (row, index) in requestIndex)
         {
             if (options.CheckOnly || row.Variant != "production" || Verified(index.Proof) is not { } proved)
                 continue;
-            if (GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output))
-                is not { } problem) continue;
+            var problem = ContractProblem(row, proved) ??
+                GateClaimProblem(proved.theorem, proved.statementIdentity?.holds, ReadIdentity(row.Output));
+            if (problem is null) continue;
             invalidClaims.Add(row, problem);
             File.Delete(Path.Combine(row.Output, "verified.json"));
         }
@@ -656,6 +725,7 @@ partial class Program
             if (options.CheckOnly || !requestIndex.TryGetValue(row, out var index)) return (null, null);
             if (row.Variant == "production") return (null, invalidClaims.GetValueOrDefault(row));
             var own = Verified(row.Expect == "rejected" ? index.Refutation : index.Proof);
+            if (own is not null && ContractProblem(row, own) is { } error) return (null, error);
             if (row.Statement == "independent")
                 return (new("independent", null, own is null ? null : StatementOf(own)), null);
             var origin = production[(row.Gate, row.Profile)];
@@ -665,10 +735,10 @@ partial class Program
                 $"Production {origin.Name}", origin.Stage ?? (verified ? run.Results[at.Proof].stage : "build"),
                 verified ? Verified(at.Proof) : null, own);
         }
-        var results = selected.Select(row => GateOutcome(row, options.CheckOnly,
+        var results = Compose(selected.Select(row => GateOutcome(row, options.CheckOnly,
             requestIndex.TryGetValue(row, out var index) ? index : null, run.Results, Statement(row),
-            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof)?.assumedContracts : null,
-            gates.ProofRoot)).ToArray();
+            requestIndex.TryGetValue(row, out var at) ? Verified(at.Proof) : null,
+            gates.ProofRoot)).ToArray());
         var failed = results.Count(result => result.status == "failed");
         var processInitFailed = results.Count(result => result.status == "failed" &&
             (result.failure?.kind == FailureReports.ProcessInitFailed ||
@@ -686,9 +756,15 @@ partial class Program
             CliDiagnostics.Write(new CliFailure(StatementIdentityStage, new InvalidOperationException(result.error)),
                 StatementIdentityStage, invalid: true);
         }
+        foreach (var (row, result) in selected.Zip(results))
+            if (!options.Json && row.Pin is not null && result.status == "failed" && result.stage == "theorem audit")
+                Console.WriteLine($"FAIL {row.Name} (expected contract {row.Pin.constant})");
         foreach (var result in results.Where(result => result.status == VerifiedAssuming && !options.Json))
             Console.WriteLine($"ASSUMING {result.id}: verified only under imported contracts assumed without proof; " +
                 $"see {CliPaths.Display(Path.Combine(result.output, "verified.json"))}");
+        foreach (var result in results.Where(result => result.status == VerifiedComposed && !options.Json))
+            Console.WriteLine($"COMPOSED {result.id}: every contract it assumes is proved by another row: " +
+                string.Join(", ", result.assumes!.Select(contract => contract.identity)));
         foreach (var result in results.Where(result => result.status == "failed" && result.error is null))
             if (!options.Json)
             {
@@ -715,7 +791,9 @@ partial class Program
         else Console.WriteLine($"Gates: {results.Length - failed} passed, {failedSummary} of {results.Length} " +
             "variant profiles." + (options.CheckOnly ? " No verification certificate." : "") +
             (results.Count(result => result.status == VerifiedAssuming) is > 0 and var assuming
-                ? $" {assuming} verified assuming unproved contracts." : ""));
+                ? $" {assuming} verified assuming unproved contracts." : "") +
+            (results.Count(result => result.status == VerifiedComposed) is > 0 and var composed
+                ? $" {composed} verified by composing proved contracts." : ""));
         return failed == 0 ? 0 : 1;
     }
 
@@ -767,7 +845,8 @@ partial class Program
             manifestMethods.Contains(gate.Method)
             ? throw new InvalidDataException($"The manifest lists a gate for {gate.Method}, which " +
                 $"{CliPaths.Display(catalog.Path)} also generates; give that proof as a handwritten catalog entry.")
-            : (Entry: new ProofGateEntry(gate.Name, gate.Method, gate.Profiles, gate.Proof, gate.Theorem),
+            : (Entry: new ProofGateEntry(gate.Name, gate.Method, gate.Profiles, gate.Proof, gate.Theorem,
+                    variants: gate.Variants, expectedContract: gate.ExpectedContract),
                 gate.Inputs))).ToArray();
         var defaults = manifest.defaults ?? new();
         if (defaults.assembly is not null && defaults.build is not null)
@@ -846,12 +925,14 @@ partial class Program
             {
                 initializedTypes = gate.initializedTypes ?? defaults.initializedTypes,
                 typeArguments = gate.typeArguments ?? defaults.typeArguments,
+                references = gate.references ?? defaults.references,
                 interfaceContracts = gate.interfaceContracts ?? defaults.interfaceContracts,
                 interfaceSources = gate.interfaceSources ?? defaults.interfaceSources,
                 imports = gate.imports ?? defaults.imports,
                 importImplementations = gate.importImplementations ?? defaults.importImplementations,
                 importSha256 = gate.importSha256 ?? defaults.importSha256,
-                importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256
+                importInterfaceSha256 = gate.importInterfaceSha256 ?? defaults.importInterfaceSha256,
+                assumptions = gate.assumptions ?? defaults.assumptions
             };
             if (!SafeGateName(gate.name) || !names.Add(gate.name) ||
                 (gate.assembly is null) == (gate.build is null) || string.IsNullOrWhiteSpace(gate.method) ||
@@ -860,8 +941,19 @@ partial class Program
                 gate.profiles.Distinct(StringComparer.Ordinal).Count() != gate.profiles.Length)
                 throw new InvalidDataException("Invalid or duplicate gate entry " + gate.name + "; a gate gives " +
                     "one of assembly or build, or takes it from defaults.");
+            ValidateContractPin(gate.name, gate.expectedContract, gate.variants);
+            if (gate.expectedContract?.witness is not null &&
+                (gate.imports is { Length: > 0 } || gate.interfaceContracts is { Length: > 0 } ||
+                    gate.assumptions is not null))
+                throw new InvalidDataException(
+                    $"Gate {gate.name} cannot witness execution under imported or assumed contracts.");
             var gatePlan = Plan(gate.name, gate.build);
             var (imports, interfaces) = GateImports(gate, directory);
+            if (gate.references?.Any(string.IsNullOrWhiteSpace) == true)
+                throw new InvalidDataException("Gate " + gate.name + " lists an empty reference.");
+            string[] references = [.. (gate.references ?? []).Select(path => Path.GetFullPath(path, directory))];
+            if (references.Distinct(GatePathComparer).Count() != references.Length)
+                throw new InvalidDataException("Gate " + gate.name + " lists a duplicate reference.");
             var gateRows = new List<GateRow>();
             foreach (var profile in gate.profiles)
                 gateRows.Add(Row("production", "verified", gate.assembly, gatePlan, profile, gate.proof, null,
@@ -943,6 +1035,12 @@ partial class Program
                 return new()
                 {
                     Gate = gate.name, Profile = profile, Variant = variant, Expect = expect,
+                    Pin = expect switch
+                    {
+                        "unchanged" => null,
+                        "rejected" when gate.expectedContract is { } pin => pin with { witness = null },
+                        _ => gate.expectedContract
+                    },
                     Output = Path.Combine(outputRoot, gate.name, ContentKey(profile)[..12], variant),
                     Proof = proofPath, Theorem = theorem,
                     Assembly = assembly is null ? null : Path.GetFullPath(assembly, directory), Build = plan,
@@ -950,7 +1048,9 @@ partial class Program
                     RefutationTheorem = refutation?.theorem, Statement = statement, Generated = [.. generated],
                     InitializedTypes = initializedTypes, TypeArguments = gate.typeArguments, Method = gate.method,
                     Imports = [.. imports.Arguments(), .. interfaces.Arguments()],
-                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values, .. interfaces.Sources.Values],
+                    References = references,
+                    ImportFiles = [.. imports.Paths, .. imports.Implementations.Values, .. interfaces.Sources.Values,
+                        .. Nethermind.LeanCIL.AssumedContracts.Files(imports.AssumedContracts)],
                     Inputs = inputs,
                     ExtractionProfile = profileFiles.TryGetValue(profile, out var file) ? file
                         : profile.StartsWith('@') ? "@" + Path.GetFullPath(profile[1..], directory) : profile
@@ -960,8 +1060,28 @@ partial class Program
         return rows;
     }
 
+    static bool WitnessMatches(WitnessRequest witness, WitnessAudit? audit) =>
+        audit is { axioms: not null } && audit.theorem == witness.theorem && audit.kind == witness.kind &&
+        audit.axioms.All(axiom => ApprovedAxioms.Contains(axiom));
+
+    /// <summary>A reviewed contract binds every proof of a gate, including certifying variants.</summary>
+    static void ValidateContractPin(string gate, ContractPin? pin, GateVariant[]? variants)
+    {
+        if (pin is null) return;
+        if (string.IsNullOrWhiteSpace(pin.constant) || pin.constant.Split('.').Any(string.IsNullOrEmpty) ||
+            pin.constant.Any(char.IsWhiteSpace) || pin.sha256 is not { Length: 64 } ||
+            !pin.sha256.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException($"Gate {gate} expectedContract requires a constant and lowercase SHA-256.");
+        if (pin.witness is { } witness &&
+            (witness.Predicate is null || !ContractModules.Name(witness.theorem)))
+            throw new InvalidDataException($"Gate {gate} requires a named execution witness of kind " +
+                "method-return, outcome-return or outcome-exception.");
+        if (variants?.Any(variant => variant?.statement == "independent") == true)
+            throw new InvalidDataException($"Gate {gate} has an expectedContract and cannot compare independently.");
+    }
+
     /// <summary>
-    /// The contract imports a gate names, as the `extract` options of the same names; sidecar and implementation
+    /// The contract imports a gate names, as the `extract` options of the same names. Sidecar and implementation
     /// paths are relative to the manifest's directory.
     /// </summary>
     static (ImportOptions, InterfaceAssumptions) GateImports(ProofGateEntry gate, string directory)
@@ -982,6 +1102,8 @@ partial class Program
                 ("--import-interface-sha256", gate.importInterfaceSha256)
             })
                 foreach (var (name, value) in values ?? []) options.Add(option, name + "=" + value, directory);
+            if (gate.assumptions is { Length: > 0 } assumptions)
+                options.Add("--assume-contracts", assumptions, directory);
         }
         catch (ArgumentException error)
         {
@@ -1125,7 +1247,7 @@ partial class Program
         var ready = rows.Where(row => !row.Failed).ToArray();
         foreach (var row in ready)
             row.Extraction = new(row.Assembly!, row.Method, row.Output, row.ExtractionProfile, row.InitializedTypes,
-                row.TypeArguments, row.Imports);
+                row.TypeArguments, row.Imports, row.References);
         Extract(ready);
 
         // One extraction process stops at its first failure, so a failed batch is retried per row.
@@ -1256,9 +1378,10 @@ partial class Program
     /// at its own stage. An `unchanged` variant passes on its program comparison alone.
     /// </summary>
     static GateResult GateOutcome(GateRow row, bool checkOnly, (int? Refutation, int Proof)? index,
-        BatchResult[] results, (GateStatement? Statement, string? Error) statement, AssumedContract[]? assumed,
+        BatchResult[] results, (GateStatement? Statement, string? Error) statement, Report? report,
         string? proofRoot = null)
     {
+        var assumed = report?.assumedContracts;
         if (index is not { } requested)
         {
             var unchanged = row.Expect == "unchanged" && !row.Failed;
@@ -1282,8 +1405,142 @@ partial class Program
             mismatch ? statement.Error : proof.error, proof.axioms, proof.libraryBuild, proof.failure,
             proof.elapsedSeconds, row.Gate, row.Profile, row.Variant, row.BuildStatus, row.ExtractionStatus,
             row.ProgramStatus, refutation is null ? null : new(refutation.proof, refutation.theorem, refutation.status,
-                refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement);
+                refutation.stage, refutation.error, refutation.axioms, refutation.failure), statement.Statement,
+            status == VerifiedAssuming ? LocalAssumptions(proof.output, report!) : null,
+            status == "verified" && row.Variant == "production" && report is not null
+                ? ProvedContract(proof.output, report) : null,
+            passed && !mismatch && !checkOnly ? row.Pin : null,
+            status == "verified" ? report?.statementIdentity?.nonVacuity : null);
     }
+
+    /// <summary>The exact extraction the theorem was checked against, including its contract sources.</summary>
+    static JsonElement VerifiedIdentity(string output, Report report)
+    {
+        var identity = ReadIdentity(output);
+        if (ContentKey(identity.GetRawText()) != report.identitySha256)
+            throw new InvalidDataException("Extraction identity changed after verification: " +
+                CliPaths.Display(output));
+        return identity;
+    }
+
+    /// <summary>
+    /// The complete set of local premises. A published or interface slot requires a separate justification,
+    /// so a caller combining either with a local premise stays conditional.
+    /// </summary>
+    static GateContract[]? LocalAssumptions(string output, Report report)
+    {
+        var identity = VerifiedIdentity(output, report);
+        if (AssumedModules(identity) is not { } staged || report.libraryKey is not { } library ||
+            report.localContractDigests is not { } digests) return null;
+        var slots = ImportSlots(identity);
+        if (slots.Length == 0 || slots.Any(slot => !slot.TryGetProperty("local", out _) ||
+            !digests.ContainsKey(slot.GetProperty("contractConstant").GetString()!))) return null;
+        var pins = Pins(identity);
+        var profile = ProfileDigest(identity);
+        GateContract[] local = [.. slots.Select(slot =>
+        {
+            var method = slot.GetProperty("local");
+            var constant = slot.GetProperty("contractConstant").GetString()!;
+            return new GateContract(slot.GetProperty("identity").GetString()!,
+                slot.GetProperty("implementationSha256").GetString()!, method.GetProperty("token").GetInt32(),
+                slot.GetProperty("profile").GetString()!, constant,
+                slot.GetProperty("contractKind").Deserialize<ContractKind>(), staged.Sha256, staged.Digest,
+                profile, library, digests[constant], pins, method.GetProperty("dispatched").GetBoolean());
+        })];
+        return report.assumedContracts!.All(contract => local.Any(own => own.identity == contract.Identity))
+            ? local : null;
+    }
+
+    /// <summary>
+    /// The SHA-256 of the assumed-contracts file an extraction staged, the modules it declares, and a digest of
+    /// their names and source hashes; null when it staged none.
+    /// </summary>
+    static (string Sha256, string[] Modules, string Digest)? AssumedModules(JsonElement identity)
+    {
+        if (!identity.TryGetProperty("assumedContractsFile", out var file)) return null;
+        string[] modules = [.. file.GetProperty("modules").EnumerateArray().Select(name => name.GetString()!)
+            .Order(StringComparer.Ordinal)];
+        var hashes = identity.GetProperty("importModules");
+        return (file.GetProperty("sha256").GetString()!, modules, ContentKey(string.Join("\n", modules.Select(name =>
+            name + "=" + hashes.GetProperty(name).GetString()))));
+    }
+
+    /// <summary>
+    /// A verified production proof of an unconditional contract on its own entry. Only an audited constant
+    /// declared by the assumed-contracts file can match a caller, even if the proof defines a similar contract.
+    /// </summary>
+    static GateContract? ProvedContract(string output, Report report)
+    {
+        if (report.statementIdentity?.holds is not
+            { entryContract: { } named, program: ExtractedProgram, method: 0, usesImports: false } claim ||
+            report.initializedTypes is { Length: > 0 } || report.staticValues is { Length: > 0 } ||
+            report.opaqueStaticValues is { Length: > 0 } || report.initializationAssumptions is { Length: > 0 })
+            return null;
+        ContractKind? kind = claim.contract switch
+        {
+            "CIL.Safety.MethodContract.Holds" => ContractKind.Method,
+            "CIL.Safety.OutcomeContract.Holds" => ContractKind.Outcome,
+            _ => null
+        };
+        if (kind is null) return null;
+        var identity = VerifiedIdentity(output, report);
+        if (AssumedModules(identity) is not { } staged || !staged.Modules.Contains(named.source) ||
+            report.libraryKey is not { } library ||
+            report.localContractDigests?.GetValueOrDefault(named.constant) is not { } digest ||
+            identity.GetProperty("entryTypeArguments").GetArrayLength() != 0)
+            return null;
+        // CIL.Safety.composed relocates only closed programs without exception handlers.
+        if (ImportSlots(identity).Length != 0 ||
+            !identity.GetProperty("assumedContractsFile").GetProperty("handlerFree").GetBoolean())
+            return null;
+        var entry = identity.GetProperty("methods")[0];
+        return new(identity.GetProperty("assemblyIdentity").GetString() + "::" +
+            identity.GetProperty("entryDefinition").GetString(), identity.GetProperty("assemblySha256").GetString()!,
+            entry.GetProperty("token").GetInt32(), identity.GetProperty("profile").GetProperty("Name").GetString()!,
+            named.constant, kind.Value, staged.Sha256, staged.Digest, ProfileDigest(identity), library, digest,
+            Pins(identity));
+    }
+
+    /// <summary>The selected assembly and all references as sorted identity and SHA-256 pairs.</summary>
+    static string[] Pins(JsonElement identity) =>
+    [
+        .. identity.GetProperty("references").EnumerateArray()
+            .Select(reference => reference.GetProperty("assemblyIdentity").GetString() + "=" +
+                reference.GetProperty("sha256").GetString())
+            .Append(identity.GetProperty("assemblyIdentity").GetString() + "=" +
+                identity.GetProperty("assemblySha256").GetString())
+            .Order(StringComparer.Ordinal)
+    ];
+
+    /// <summary>A digest of the whole feature profile an extraction recorded, not only its free-text name.</summary>
+    static string ProfileDigest(JsonElement identity) =>
+        ContentKey(JsonSerializer.Serialize(identity.GetProperty("profile")));
+
+    /// <summary>
+    /// Recompute composition from verified production proofs across all plan groups. Only closed leaves
+    /// discharge callers. A composed row still has import slots, so chains and cycles cannot prove themselves.
+    /// </summary>
+    static GateResult[] Compose(GateResult[] rows)
+    {
+        var proved = rows.Where(row => row.status == "verified" && row.variant == "production" &&
+                row.proves is not null)
+            .Select(row => row.proves!).ToLookup(proof => (proof.implementationSha256, proof.token));
+        bool Covered(GateContract assumed) => !assumed.dispatched &&
+            proved[(assumed.implementationSha256, assumed.token)].Any(proof => Discharges(proof, assumed));
+        return [.. rows.Select(row => row.status is VerifiedAssuming or VerifiedComposed
+            ? row with { status = row.assumes is { Length: > 0 } && row.assumes.All(Covered)
+                ? VerifiedComposed : VerifiedAssuming }
+            : row)];
+    }
+
+    /// <summary>
+    /// Whether <paramref name="proof"/> states the assumed contract of the same method and the caller pins every
+    /// assembly the proof was extracted from, with the same SHA-256.
+    /// </summary>
+    static bool Discharges(GateContract proof, GateContract assumed) =>
+        Sha256Text(proof.libraryKey) && Sha256Text(proof.closureDigest) &&
+        proof.pins is { Length: > 0 } extracted && assumed.pins is { Length: > 0 } linked &&
+        proof with { pins = linked } == assumed && extracted.All(linked.Contains);
 
     /// <summary>
     /// How the statement of `report`, a verified theorem, relates to the statement `T` of `originReport`, the
@@ -1409,7 +1666,6 @@ partial class Program
     // PDBs only select work. Missing source information conservatively selects the method.
     static bool GateMethodAffected(GeneratedExtraction extraction, HashSet<string> changed)
     {
-        if (changed.Contains(extraction.Assembly)) return true;
         if (changed.Any(path => Path.GetExtension(path) is ".csproj" or ".props" or ".targets")) return true;
         var identityPath = Path.Combine(extraction.Output, "identity.json");
         using var identity = JsonDocument.Parse(File.ReadAllText(identityPath));

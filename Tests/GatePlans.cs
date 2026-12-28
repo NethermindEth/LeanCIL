@@ -30,6 +30,11 @@ File.WriteAllText(Path.Combine(proofs, "Catalog.json"), """
                 "proof": "@op@@file@.lean", "theorem": "Binding.@op@@file@" } } ] }
     """);
 var manifest = Path.Combine(root, "gates.json");
+var reviewed = new
+{
+    constant = "Second.contract", sha256 = new string('a', 64),
+    witness = new { theorem = "Second.exampleCall", kind = "method-return" }
+};
 var assembly = Path.GetRelativePath(root, At("Examples/Assembly/bin/Examples.dll")).Replace('\\', '/');
 JsonObject Manifest() => JsonNode.Parse($$"""
     { "schema": 1, "proofRoot": "Proofs", "outputRoot": "Outputs",
@@ -42,6 +47,7 @@ JsonObject Manifest() => JsonNode.Parse($$"""
           "variants": [ { "name": "again", "assembly": {{JsonSerializer.Serialize(assembly)}},
                           "profiles": [ "scalar" ], "expect": "certifies" } ] },
         { "name": "second", "method": "Missing::Second(ulong,ulong)", "profiles": [ "scalar" ],
+          "expectedContract": {{JsonSerializer.Serialize(reviewed)}},
           "proof": "Second.lean", "theorem": "Second.correctness" } ] }
     """)!.AsObject();
 void Write(JsonObject document) => File.WriteAllText(manifest, document.ToJsonString());
@@ -151,6 +157,8 @@ JsonObject Gate(string name, string method) => JsonNode.Parse($$"""
     """)!.AsObject();
 Invalid("overlaps between all and ignore", "Overlapping selection prefixes were accepted", document =>
     document["selection"]!["ignore"]!.AsArray().Add("Shared/Generated"));
+Invalid("under imported or assumed contracts", "A conditional execution witness was accepted", document =>
+    document["gates"]![1]!["assumptions"] = "assumptions.json");
 Invalid("also generates", "A listed gate for a generated method was accepted", document =>
     document["gates"]!.AsArray().Add(Gate("extra", "Missing::Add(ulong,ulong)")));
 Invalid("Invalid or duplicate gate entry Add-scalar", "A listed gate with a generated gate's name was accepted",
@@ -187,16 +195,54 @@ Expect(first["manifest"]!.GetValue<string>() == saved["manifest"]!.GetValue<stri
     "A group's results did not carry the plan's digest, revision and rows");
 
 (int Code, string Output, string Stdout) Require() => Gates("--require-results", results, "--plan", planPath);
+void CheckReport(string? problem = null, string[]? omitted = null, string status = "verified")
+{
+    var run = Gates("--require-results", results, "--plan", planPath, "--format", "json");
+    var report = JsonNode.Parse(run.Stdout)!;
+    var merged = report["results"]!;
+    var rows = merged["rows"]!.AsArray();
+    var problems = Strings(report["problems"]);
+    Expect(run.Code == (problem is null ? 0 : 1) && report["passed"]!.GetValue<bool>() == (problem is null) &&
+        (problem is null ? problems.Length == 0 : problems.Any(message => message.StartsWith(problem))) &&
+        JsonNode.DeepEquals(merged["manifest"], saved["manifest"]) &&
+        JsonNode.DeepEquals(merged["revision"], saved["revision"]) &&
+        rows.Select(row => row!["id"]!.GetValue<string>()).SequenceEqual(all.Except(omitted ?? [])) &&
+        rows.All(row => row!["status"]!.GetValue<string>() == status), "Unexpected merged results: " + run.Output);
+}
 var failing = Require();
 Expect(failing.Code == 1 && all.All(id => failing.Output.Contains($"FAILED {id} (status: failed, stage: extraction)")),
     "Failed rows were not reported by id:\n" + failing.Output);
+CheckReport("FAILED ", status: "failed");
+string? secondResult = null;
 foreach (var file in Directory.GetFiles(results, "*.json", SearchOption.AllDirectories))
 {
     var document = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
-    foreach (var row in document["rows"]!.AsArray()) row!["status"] = "verified";
+    foreach (var row in document["rows"]!.AsArray())
+    {
+        row!["status"] = "verified";
+        if (row["gate"]!.GetValue<string>() == "second") secondResult = file;
+    }
     File.WriteAllText(file, document.ToJsonString());
 }
+CheckReport("FAILED second/scalar/production (missing or different expected contract");
+var group = JsonNode.Parse(File.ReadAllText(secondResult!))!;
+var pinned = group["rows"]!.AsArray().Single(row => row!["gate"]!.GetValue<string>() == "second")!;
+pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed with { sha256 = new string('b', 64) });
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different expected contract");
+pinned["expectedContract"] = JsonSerializer.SerializeToNode(reviewed);
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different execution witness");
+pinned["nonVacuity"] = JsonSerializer.SerializeToNode(new
+{
+    theorem = reviewed.witness.theorem, kind = reviewed.witness.kind, axioms = new[] { "sorryAx" }
+});
+File.WriteAllText(secondResult!, group.ToJsonString());
+CheckReport("FAILED second/scalar/production (missing or different execution witness");
+pinned["nonVacuity"]!["axioms"] = new JsonArray();
+File.WriteAllText(secondResult!, group.ToJsonString());
 Expect(Require().Code == 0, "Every planned row passing did not satisfy the plan:\n" + Require().Output);
+CheckReport();
 var second = Path.Combine(results, "job-2", "results.json");
 var secondText = File.ReadAllText(second);
 File.Delete(second);
@@ -208,10 +254,14 @@ var copy = Path.Combine(results, "copy", "results.json");
 Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
 File.WriteAllText(copy, secondText);
 Fails(Require(), "DUPLICATE " + Strings(saved["groups"]![1]!["rows"])[0], "A duplicated result was accepted");
+CheckReport("DUPLICATE ", Strings(saved["groups"]![1]!["rows"]));
 var foreign = JsonNode.Parse(secondText)!.AsObject();
 foreign["revision"] = "another";
 File.WriteAllText(copy, foreign.ToJsonString());
 Fails(Require(), "FOREIGN " + Strings(saved["groups"]![1]!["rows"])[0], "A result of another revision was accepted");
+File.Delete(second);
+CheckReport("FOREIGN ", Strings(saved["groups"]![1]!["rows"]));
+File.WriteAllText(second, secondText);
 File.WriteAllText(copy, "{ \"schema\": 1 }");
 Fails(Require(), "Not a gates results file", "A file that is not a results file was accepted");
 File.Delete(copy);

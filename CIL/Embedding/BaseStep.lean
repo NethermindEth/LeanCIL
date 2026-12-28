@@ -162,6 +162,11 @@ macro "base_relabel_truth " negate:term : tactic => `(tactic| (
   · intro r t; rfl
   · intro t; rfl))
 
+-- The comparison proofs can request these equations concurrently. Give their implicit
+-- equality binders one macro scope independent of which proof reaches simp first.
+#guard_msgs (drop info) in
+#print equations widenMixed
+
 theorem base_relabel_nop : BaseRelabel (.nop) :=
   base_relabel_fallthrough (evaluate := fun stack _ => some stack)
     (fun _ _ _ => rfl) (fun _ => rfl) rfl

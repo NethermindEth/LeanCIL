@@ -65,6 +65,9 @@ partial class Program
     /// </summary>
     bool showsGoals { get; init; }
 
+    /// <summary>Identify the proof and dependencies in the single request's own source snapshot.</summary>
+    Action<SortedDictionary<string, string>, string>? observeInputs { get; init; }
+
     /// <summary>The Lean option `cil.goals`, which `CIL.Observe` reads.</summary>
     internal const string GoalsOption = "-Dweak.cil.goals=true";
 
@@ -585,7 +588,10 @@ partial class Program
         AssumedInterfaceContract[]? interfaceContracts = null,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        AssumedContract[]? assumedContracts = null);
+        AssumedContract[]? assumedContracts = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        SortedDictionary<string, string>? localContractDigests = null);
 
     static JsonElement[] InitializationAssumptions(JsonElement extraction) =>
         extraction.TryGetProperty("initializationAssumptions", out var assumptions)
@@ -687,6 +693,7 @@ partial class Program
         var before = Inputs(proof, settings);
         if (before["proof:" + proof] != proofSourceHash)
             throw new InvalidOperationException("Proof inputs changed before their source snapshot");
+        observeInputs?.Invoke(before, proof);
         ExtractionIdentity extraction = ExtractionIdentity.Read(output);
         if (initialDigest is { } acceptedDigest) extraction.RequireDigest(acceptedDigest);
         Sha256Digest RecheckManifest()
@@ -852,7 +859,8 @@ partial class Program
                 extractionPublication = publication;
             }
             var bound = OleanHashes(fresh, session);
-            Dictionary<string, AuditedClosure>? checkedClosures = deepChecks is null ? null : [];
+            Dictionary<string, AuditedClosure>? checkedClosures =
+                deepChecks is not null || extraction.Root.TryGetProperty("assumedContractsFile", out _) ? [] : null;
             // Interfaces, symbols and the proof each run code when built: each build may add only its own oleans.
             // A keyed module only re-exports its plain one, which is what the audits below read.
             void BuildSelected(bool symbolsModules)
@@ -1202,7 +1210,8 @@ partial class Program
                 compositionTheorem: fullResult?.Theorem, compositionAudit: fullResult?.Audit,
                 initializationAssumptions: InitializationAssumptions(extraction.Root), libraryModules: libraryModules,
                 statementIdentity: statement is null ? null : Identity(proved), refutation: refutation,
-                assumedContracts: AssumedContractsOrNull(extraction.Root));
+                assumedContracts: AssumedContractsOrNull(extraction.Root),
+                localContractDigests: LocalContractDigests(extraction, checkedClosures));
             RequireContractInterfaceArtifacts(fresh, importModules, acceptedInterfaceArtifacts);
             var deepPublication = deep is null ? null : StageDeepResult(deep, fresh);
             if (!proofRestored) PublishProof();

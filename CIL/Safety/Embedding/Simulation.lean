@@ -290,7 +290,7 @@ def LocatedFault.relocate (maps : Nat → Nat → Nat) (fault : LocatedFault) : 
     fault. -/
 def Transported : Except LocatedFault α → Prop
   | .ok _ => True
-  | .error fault => ∃ exception, fault.fault = .thrown exception
+  | .error fault => ∃ exception : ExceptionIdentity, fault.fault = exception.fault
 
 /-- An expected result or throw is the actual run's from the renamed pc, with the fault
     relocated. -/
@@ -305,8 +305,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
   | zero =>
     intro _ _ _ _ _ _ _ h transported
     subst h
-    obtain ⟨_, thrown⟩ := transported
-    cases thrown
+    obtain ⟨exception, thrown⟩ := transported
+    cases exception <;> cases thrown
   | succ fuel ih =>
     intro method pc args frame stack m outcome h transported
     cases fetched : expected[method]? with
@@ -314,8 +314,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
       rw [run_succ _ _ _ _ _ _ _ _ (unprotected_of_none fetched pc)] at h
       simp only [fetched] at h
       subst h
-      obtain ⟨_, thrown⟩ := transported
-      cases thrown
+      obtain ⟨exception, thrown⟩ := transported
+      cases exception <;> cases thrown
     | some body =>
       obtain ⟨target, found, refined⟩ := refines.method method body fetched
       rw [run_succ _ _ _ _ _ _ _ _
@@ -326,8 +326,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
       | none =>
         simp only [decoded] at h
         subst h
-        obtain ⟨_, thrown⟩ := transported
-        cases thrown
+        obtain ⟨exception, thrown⟩ := transported
+        cases exception <;> cases thrown
       | some op =>
         simp only [decoded, bind, Except.bind] at h
         cases stepped : step body op pc args frame stack m with
@@ -340,7 +340,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
           have live : op.live = true := by
             cases op <;> first
               | rfl
-              | (change Except.error (ExecutionFault.unsupported _) = _ at stepped; cases stepped)
+              | (change Except.error (ExecutionFault.unsupported _) = _ at stepped
+                 cases exception <;> cases stepped)
           obtain ⟨code, statics, link, next⟩ := refined.code pc op decoded live
           have arguments := Method.argumentAccess_congr refined.parameterHomes
             (congrArg List.length refined.localKinds) refined.declared refined.environment
@@ -372,8 +373,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
             | none =>
               simp only [child] at h
               subst h
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at h ⊢
               obtain ⟨childTarget, childFound, childRefines⟩ :=
@@ -405,8 +406,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
             | none =>
               simp only [child] at h
               subst h
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at h ⊢
               obtain ⟨childTarget, childFound, childRefines⟩ :=
@@ -414,7 +415,9 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
               simp only [childFound, childRefines.returnsValue, refined.returnsValue,
                 enterFrame_congr childRefines]
               split at h
-              · subst h; obtain ⟨_, thrown⟩ := transported; cases thrown
+              · subst h
+                obtain ⟨exception, thrown⟩ := transported
+                cases exception <;> cases thrown
               · rename_i returns
                 simp only [returns]
                 cases checked : arguments.mapM (checkedValue (leaveFrame frame m')) with
@@ -434,8 +437,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
             | none =>
               simp only [child] at h
               subst h
-              obtain ⟨_, thrown⟩ := transported
-              cases thrown
+              obtain ⟨exception, thrown⟩ := transported
+              cases exception <;> cases thrown
             | some childBody =>
               simp only [child] at h ⊢
               obtain ⟨childTarget, childFound, childRefines⟩ :=
@@ -459,8 +462,8 @@ theorem run_outcome_refines {expected actual : CIL.Program} {maps : Nat → Nat 
                   simp only [childRun, Except.mapError]
                   split at h
                   · subst h
-                    obtain ⟨_, thrown⟩ := transported
-                    cases thrown
+                    obtain ⟨exception, thrown⟩ := transported
+                    cases exception <;> cases thrown
                   · rename_i empty
                     simp only [empty]
                     cases loaded : loadLocal returned.1 (constructorSlot kind temporary) with
@@ -492,9 +495,9 @@ theorem run_refines {expected actual : CIL.Program} {maps : Nat → Nat → Nat}
 theorem run_raise_refines {expected actual : CIL.Program} {maps : Nat → Nat → Nat}
     (refines : ProgramRefines expected actual maps) {fuel method pc : Nat} {args : List Value}
     {frame : Frame} {stack : List Value} {m : Memory} {fault : LocatedFault}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (h : run expected fuel method pc args frame stack m = .error fault)
-    (thrown : fault.fault = .thrown exception) :
+    (thrown : fault.fault = exception.fault) :
     run actual fuel method (maps method pc) args frame stack m = .error (fault.relocate maps) :=
   run_outcome_refines refines fuel method pc args frame stack m _ h ⟨exception, thrown⟩
 
@@ -510,8 +513,8 @@ theorem invoke_outcome_refines {expected actual : CIL.Program} {maps : Nat → N
   | none =>
     simp only [fetched] at h
     subst h
-    obtain ⟨_, thrown⟩ := transported
-    cases thrown
+    obtain ⟨exception, thrown⟩ := transported
+    cases exception <;> cases thrown
   | some body =>
     obtain ⟨target, found, refined⟩ := refines.method method body fetched
     simp only [fetched, found, enterFrame_congr refined, bind, Except.bind,
@@ -547,9 +550,9 @@ theorem invoke_refines {expected actual : CIL.Program} {maps : Nat → Nat → N
     relocated pc. -/
 theorem invoke_raise_refines {expected actual : CIL.Program} {maps : Nat → Nat → Nat}
     (refines : ProgramRefines expected actual maps) {fuel method : Nat} {args : List Value}
-    {m : Memory} {fault : LocatedFault} {exception : ExceptionType}
+    {m : Memory} {fault : LocatedFault} {exception : ExceptionIdentity}
     (h : invoke expected fuel method args m = .error fault)
-    (thrown : fault.fault = .thrown exception) :
+    (thrown : fault.fault = exception.fault) :
     invoke actual fuel method args m = .error (fault.relocate maps) :=
   invoke_outcome_refines refines h ⟨exception, thrown⟩
 
@@ -626,9 +629,9 @@ theorem _root_.CIL.Embeds.invoke_raise {program : CIL.Program} {index : Nat}
     {expected target : CIL.Method} {map : List Nat} (found : program[index]? = some target)
     (embeds : Embeds expected target map)
     {fuel method : Nat} {args : List Value} {m : Memory} {fault : LocatedFault}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     (h : CIL.Safety.invoke (program.set index expected) fuel method args m = .error fault)
-    (thrown : fault.fault = .thrown exception)
+    (thrown : fault.fault = exception.fault)
     (free : HandlerFree program := by handler_free) :
     CIL.Safety.invoke program fuel method args m =
       .error (fault.relocate fun j => if j = index then rename map target.code.length else id) :=

@@ -195,8 +195,8 @@ def ImportSlotIndex.forLinks (imports : ImportSlotIndex) (methodCount : Nat)
       return (pc, <- slots.get? (target - methodCount))
     { calls, layouts := imports.layouts }
 
-/-- Each mention of an imported method in the instruction stream is a call at its linked pc, or
-    exactly a `callvirt` when the slot stands for every implementation of an interface member. -/
+/-- Every imported call has the expected slot at its pc. External calls match its identity and
+    dispatch kind, and managed calls match its definition token. -/
 def BodyImports.checkUses (bound : BodyImports)
     (identities : Std.TreeMap (List Nat) ImportSlot) (code : List RawInstruction) : Bool :=
   let positions := Std.TreeMap.ofList bound.calls
@@ -206,9 +206,11 @@ def BodyImports.checkUses (bound : BodyImports)
       match site.target, expected with
       | .external name, some slot =>
         (!slot.interfaceDispatch && instruction.opcode == 0x28 ||
-          slot.interfaceDispatch && instruction.opcode == 0x6F) && slot.identity == name
+          slot.interfaceDispatch && instruction.opcode == 0x6F) &&
+          (slot.identity == name && slot.token.isNone)
       | .external name, none => !identities.contains (bytesOf name)
-      | .managed _, slot => slot.isNone
+      | .managed token, slot =>
+        slot.all fun entry => !entry.interfaceDispatch && entry.token == some token
     | _, slot => slot.isNone
 
 /-- Every use of a registered import identity has its own direct call at its linked pc; an
@@ -231,7 +233,8 @@ theorem BodyImports.checked_call_has_link {bound : BodyImports}
   | none => simp [operand, target, entry, registered] at accepted
   | some slot =>
     refine Exists.intro slot (And.intro rfl ?_)
-    simpa [operand, target, entry] using accepted
+    simp [operand, target, entry] at accepted
+    exact ⟨accepted.1, accepted.2.1⟩
 
 #print axioms BodyImports.checked_call_has_link
 
@@ -789,33 +792,60 @@ private theorem indexedUnsigned?_eq (bytes : List Nat) (width offset site : Nat)
       cases readUnsigned site width rest <;> rfl
 #print axioms indexedUnsigned?_eq
 
-/-- A reader for the physical tokens at decoded `newobj` instructions of one checked body.
-Multiple sites share indexed instructions and bytes. A single site reads the two lists directly. -/
+/-- Physical tokens at decoded `newobj` and `call` instructions. Multiple sites share indexed
+    instructions and bytes. A single site reads the two lists directly. -/
+private def constructorTokens (code : List RawInstruction) (bytes : List Nat) (indexed : Bool) :
+    Nat → Option Nat :=
+  let lookup := if indexed then indexedRead? code.toArray else (code[·]?)
+  let operand := if indexed then
+      let indexedBytes := bytes.toArray
+      fun offset => indexedUnsigned? indexedBytes 4 (offset + 1)
+    else fun offset => (readUnsigned offset 4 (bytes.drop (offset + 1))).toOption.map Prod.fst
+  fun pc => do
+    let site ← lookup pc
+    guard (site.opcode == 0x73 || site.opcode == 0x28)
+    operand site.offset
+
+/-- The external calls a constructor can bind, before the defining assembly supplies its base
+    class. An instance field's index depends on that base. Only the full decoder on the linked
+    body can certify the index and confirm the constructor sites. -/
+def BodyEvidence.constructorCandidates? (body : BodyEvidence) (arity ownerArity : Nat)
+    (indexed : Bool) : Option (Nat → Option Nat) := do
+  let env ← body.environment.toOption
+  let frame ← (env.frame arity ownerArity).toOption
+  let (header, bytes) ← (checkedHeader body).toOption
+  let code := bytes.take header.codeSize
+  guard (code.length == header.codeSize)
+  let imports := body.imports.byIdentity
+  let (fields, ready) := body.tokens.operands.partition fun (_, operand) =>
+    operand matches .field _ _ _ _ false
+  let checked ← (checkTable env frame imports ready {}).toOption
+  let tokens ← fields.foldlM (init := checked) fun table (token, operand) => do
+    guard (!table.contains token)
+    return table.insert token (operand, {})
+  let (raw, _) ← (decodeInstructions tokens code.length 0 0 code).toOption
+  guard (body.imports.calls.isEmpty || body.imports.checkUses imports raw)
+  return constructorTokens raw bytes indexed
+
+/-- Physical constructor tokens in a body whose operands, branches and handlers all check
+    against its metadata. -/
 def BodyEvidence.constructorTokenReader? (body : BodyEvidence) (arity ownerArity : Nat)
     (indexed : Bool) : Option (Nat → Option Nat) := do
   let env ← body.environment.toOption
   let (header, bytes) ← (checkedHeader body).toOption
   let decoded ← (decodePayload env arity ownerArity body header bytes).toOption
-  let lookup := if indexed then indexedRead? decoded.code.toArray else (decoded.code[·]?)
-  let operand := if indexed then
-      let indexedBytes := bytes.toArray
-      fun offset => indexedUnsigned? indexedBytes 4 (offset + 1)
-    else fun offset => (readUnsigned offset 4 (bytes.drop (offset + 1))).toOption.map Prod.fst
-  return fun pc => do
-    let site ← lookup pc
-    guard (site.opcode == 0x73)
-    operand site.offset
+  return constructorTokens decoded.code bytes indexed
 
 /-- An indexed reader returns the same tokens and failures as individual list reads. -/
 theorem BodyEvidence.constructorTokenReader?_indexed (body : BodyEvidence)
     (arity ownerArity : Nat) :
     body.constructorTokenReader? arity ownerArity true =
       body.constructorTokenReader? arity ownerArity false := by
-  simp [BodyEvidence.constructorTokenReader?, ← indexedUnsigned?_eq]
+  simp [BodyEvidence.constructorTokenReader?, constructorTokens, ← indexedUnsigned?_eq]
 #print axioms BodyEvidence.constructorTokenReader?_indexed
 
-/-- The metadata token encoded at a decoded `newobj` instruction. The byte offset comes from
-the decoder, so an earlier call or a matching byte inside another operand cannot select it. -/
+/-- The metadata token encoded at a decoded `newobj` or `call` instruction. The byte offset comes
+from the decoder, so a matching byte inside another operand cannot select it. -/
 def BodyEvidence.constructorTokenAt? (body : BodyEvidence) (arity ownerArity pc : Nat) :
     Option Nat := do
   let reader ← body.constructorTokenReader? arity ownerArity false

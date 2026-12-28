@@ -325,6 +325,23 @@ File.Copy(Path.Combine(genericShared, "TemplateBindings0.lean"), Path.Combine(ge
 Compile(generic, "TemplateBindings0", genericPath);
 Console.WriteLine("PASS distinct closed generic callee identities and exact bindings");
 
+// Percent's one local caller and the seven CoreLib constructor rows all occur in its bound package.
+var percent = Path.Combine(directory, "Percent");
+var percentShared = Path.Combine(directory, "PercentShared");
+Run(Extract("extract", At("Examples/Assembly/bin/Examples.dll"), "Examples", "Throws::Percent(uint)", percent));
+Run(["dotnet", ExtractorPath, "templates", percentShared, percent, "--omit-equations"]);
+var percentBindings = Path.Combine(percentShared, "TemplateBindings0.lean");
+const int percentMethods = 8;
+if (File.ReadLines(percentBindings).Count(line => line.StartsWith("@[cil_code] theorem method",
+        StringComparison.Ordinal)) != percentMethods)
+    throw new InvalidOperationException("The Percent template did not bind the entire constructor package.");
+var percentPath = percent + Path.PathSeparator + percentShared + Path.PathSeparator + library;
+Compile(percentShared, "Templates", percentPath);
+Compile(percent, "Extracted", percentPath);
+File.Copy(percentBindings, Path.Combine(percent, "TemplateBindings0.lean"), overwrite: true);
+Compile(percent, "TemplateBindings0", percentPath);
+Console.WriteLine("PASS exact template bindings for Percent and its CoreLib constructor rows");
+
 // A class constructor calls the System.Object constructor with no link. The template steps that call through its
 // runtime model, so a proof over the template needs no fact an extraction states.
 var constructed = Path.Combine(directory, "Constructor");

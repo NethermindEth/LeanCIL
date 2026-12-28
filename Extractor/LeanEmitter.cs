@@ -232,6 +232,28 @@ internal static class LeanEmitter
         StaticIdentityRecord[]? staticIdentities = null, bool collectOutlines = false, bool templateInputs = false,
         bool compareOriginal = false)
     {
+        var imports = importResolution?.SlotCount ?? 0;
+        var constructor = ManagedConstructorPackage.Site(methods, profile, imports);
+        var source = EmitProgram(methods, profile, pinned, callSites, importResolution, staticIdentities,
+            collectOutlines, templateInputs && constructor is null, compareOriginal, constructor);
+        if (!templateInputs || constructor is null) return source;
+
+        // A single caller's extraction binds the whole package at once. Templates and program comparisons
+        // need each method separately, including the constructor rows after the caller.
+        var decoded = EmitProgram(methods, profile, pinned, callSites, importResolution, staticIdentities,
+            collectOutlines: false, templateInputs: true, compareOriginal, constructor: null);
+        if (decoded.ImageRows == 0)
+            throw new InvalidDataException($"Cannot decode the constructor image of {methods[0].FullName}.");
+        return source with
+        {
+            Templates = decoded.Templates, TemplateInputs = decoded.TemplateInputs, ImageRows = decoded.ImageRows
+        };
+    }
+
+    static Emission EmitProgram(MethodDefinition[] methods, FeatureProfile profile, PinnedAssemblies pinned,
+        ResolvedCallSites callSites, ImportResolution? importResolution, StaticIdentityRecord[]? staticIdentities,
+        bool collectOutlines, bool templateInputs, bool compareOriginal, Instruction? constructor)
+    {
         var methodIndices = methods.Select((method, index) => (method, index))
             .ToDictionary(pair => pair.method, pair => pair.index);
         var templates = new List<TemplateEmitter.Method>();
@@ -286,9 +308,8 @@ internal static class LeanEmitter
         IReadOnlyList<ImportResolution.Binding> importBindings = importResolution?.Bindings ?? [];
         IReadOnlyList<InterfaceAssumptions.Binding> interfaceBindings = importResolution?.InterfaceBindings ?? [];
         var slotCount = importBindings.Count + interfaceBindings.Count;
-        var constructor = ManagedConstructorPackage.Site(methods, profile, slotCount);
         var managed = constructor is not null;
-        var package = ManagedConstructorPackage.Bind(methods, profile, slotCount);
+        var package = managed ? null : ManagedConstructorPackage.Bind(methods, profile, slotCount);
         IReadOnlySet<Instruction>? BoundSites(MethodDefinition method) =>
             constructor is not null ? new HashSet<Instruction> { constructor } : package?.Of(method);
         GenericEvidence genericEvidence = new(pinned, layoutEvidence, importResolution,

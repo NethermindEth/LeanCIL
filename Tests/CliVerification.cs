@@ -730,14 +730,28 @@ string Stages(JsonElement[] records) => string.Join("; ", records.Select(record 
 if (!refusalStages.Any(ReplaysOrAudits) || goalsStages.Any(ReplaysOrAudits))
     throw new InvalidOperationException("verify --goals did not end at the proof check. After it, verify --goals " +
         $"ran [{Stages(goalsStages)}] and the refused verification ran [{Stages(refusalStages)}].");
-var outlineGoalsJson = JsonNode.Parse(Exited(Execute([.. cli, "verify", outlined, "--proof", addOutline, "--goals",
+// Observe one literal CIL position and one ordinary proposition in the same proof check as the outline.
+var inspectProof = Path.Combine(outlines, "Inspect.lean");
+File.WriteAllText(inspectProof, outlineText + "\n" + """
+    private def observedAlias := Extracted.program
+    open CIL.Safety in
+    example (frame : Frame) (memory : Memory) :
+        ∃ fuel result, run observedAlias fuel 0 0 [] frame [] memory = .ok result := by
+      sorry
+    example : True := by sorry
+    """);
+var outlineGoalsJson = JsonNode.Parse(Exited(Execute([.. cli, "verify", outlined, "--proof", inspectProof, "--goals",
     "--format", "json"]), 1).Stdout) as JsonObject;
 var jsonGoals = outlineGoalsJson?["goals"]?.AsArray();
 if (outlineGoalsJson?["result"]?.GetValue<string>() != "failed" ||
     outlineGoalsJson["stage"]?.GetValue<string>() != "open goals" ||
     outlineGoalsJson["failures"]?[0]?["kind"]?.GetValue<string>() != "unsolved-goal" ||
-    jsonGoals is not { Count: 3 } || jsonGoals.Any(goal => goal!["kind"]!.GetValue<string>() != "sorry") ||
-    !jsonGoals.Select(goal => (goal!["line"]!.GetValue<int>(), goal["column"]!.GetValue<int>())).SequenceEqual(holes) ||
+    jsonGoals is not { Count: 5 } || jsonGoals.Any(goal => goal!["kind"]!.GetValue<string>() != "sorry") ||
+    !jsonGoals.Take(3).Select(goal => (goal!["line"]!.GetValue<int>(), goal["column"]!.GetValue<int>()))
+        .SequenceEqual(holes) ||
+    jsonGoals[3]?["method"]?["index"]?.GetValue<int>() != 0 ||
+    jsonGoals[3]?["cil"]?["pc"]?.GetValue<int>() != 0 || jsonGoals[3]?["cil"]?["ilOffset"]?.GetValue<int>() != 0 ||
+    jsonGoals[4]?["cil"] is not null || jsonGoals[4]?["unknown"]?["cil"] is null ||
     !jsonGoals[0]!["goal"]!.GetValue<string>().Contains("⊢ Prop") ||
     outlineGoalsJson["messages"]!.AsArray().Any(message =>
         message!["text"]!.GetValue<string>().Contains("[LeanCIL goal")) ||
@@ -746,6 +760,94 @@ if (outlineGoalsJson?["result"]?.GetValue<string>() != "failed" ||
         outlineGoalsJson?.ToJsonString());
 Console.WriteLine("PASS CLI --goals prints one goal per hole in source order, starts no kernel replay or audit " +
     "after the proof check, and prints the goal of a failing tactic");
+
+var observations = Path.Combine(outlines, "observations.json");
+File.WriteAllText(observations, outlineGoalsJson.ToJsonString());
+JsonObject InspectGoals(string report, params string[] options) =>
+    JsonNode.Parse(Exited(Execute([.. cli, "obligations", report, .. options]), 0).Stdout)!.AsObject();
+var observed = InspectGoals(observations);
+var identifiers = observed["obligations"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()).ToArray();
+if (observed["observation"]?.GetValue<string>() != "unproved" || identifiers.Distinct().Count() != 5 ||
+    InspectGoals(observations, "--id", identifiers[3])["obligations"] is not JsonArray { Count: 1 } match ||
+    match[0]?["cil"]?["pc"]?.GetValue<int>() != 0)
+    throw new InvalidOperationException("Inspection lost a distinct goal or its instruction.");
+var updated = Path.Combine(outlines, "updated.json");
+var changedReport = outlineGoalsJson.DeepClone();
+var savedRevision = changedReport["revision"]!.AsObject();
+foreach (string field in new[] { "profile", "dependencies" })
+{
+    var original = savedRevision[field]!.AsObject();
+    savedRevision[field] = new JsonObject(original.Reverse().Select(pair =>
+        KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
+}
+File.WriteAllText(updated, changedReport.ToJsonString());
+var reordered = InspectGoals(updated, "--compare", observations, "--id", identifiers[3]);
+if (reordered["changes"]?["profile"]?.GetValue<string>() != "same" ||
+    reordered["changes"]?["dependencies"]?.GetValue<string>() != "same")
+    throw new InvalidOperationException("Reordering JSON fields changed the observed inputs.");
+savedRevision["proofSha256"] = new string('a', 64);
+File.WriteAllText(updated, changedReport.ToJsonString());
+var differences = InspectGoals(updated, "--compare", observations)["changes"]!;
+if (differences["proof"]!.GetValue<string>() != "changed" ||
+    differences["implementation"]!.GetValue<string>() != "same" ||
+    differences["specification"]!.GetValue<string>() != "unknown" ||
+    Execute([.. cli, "obligations", updated, "--id", identifiers[0]]).Code == 0 ||
+    Execute([.. cli, "obligations", Path.Combine(outlined, "identity.json")]).Code == 0)
+    throw new InvalidOperationException("Inspection confused a proof edit, unknown contract or stale handle.");
+Console.WriteLine("PASS offline goal inspection distinguishes proof edits and rejects stale ids");
+
+void CheckInspectionServer()
+{
+    var start = new System.Diagnostics.ProcessStartInfo(cli[0])
+    {
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+        RedirectStandardOutput = true, RedirectStandardError = true
+    };
+    foreach (var arg in cli.Skip(1).Concat(["obligations", observations, "--mcp"])) start.ArgumentList.Add(arg);
+    using var server = System.Diagnostics.Process.Start(start)!;
+    var errorText = server.StandardError.ReadToEndAsync();
+    server.StandardInput.AutoFlush = true;
+    JsonNode Request(int id, string method, object parameters)
+    {
+        server.StandardInput.WriteLine(JsonSerializer.Serialize(new
+            { jsonrpc = "2.0", id, method, @params = parameters }));
+        var line = server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+        if (line is null || JsonNode.Parse(line) is not { } reply || reply["id"]?.GetValue<int>() != id)
+            throw new InvalidOperationException("Missing or misidentified inspection response " + id);
+        return reply;
+    }
+    var initialized = Request(1, "initialize", new
+    {
+        protocolVersion = "2025-11-25", capabilities = new { }, clientInfo = new { name = "fixture", version = "1" }
+    });
+    server.StandardInput.WriteLine("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+    var tools = Request(2, "tools/list", new { });
+    var listed = Request(3, "tools/call", new { name = "list_obligations" });
+    var lookup = new { name = "inspect_obligation", arguments = new { id = identifiers[3] } };
+    var found = Request(4, "tools/call", lookup);
+    var refused = Request(5, "tools/call", new { name = "list_obligations", arguments = new { path = updated } });
+    // Replace the selected report only after the server answered for the original revision.
+    File.Copy(updated, observations, overwrite: true);
+    var stale = Request(6, "tools/call", lookup);
+    var changed = Request(7, "tools/call", new { name = "list_obligations" });
+    server.StandardInput.Close();
+    if (!server.WaitForExit(30000))
+    {
+        server.Kill(entireProcessTree: true);
+        throw new InvalidOperationException("The inspection server did not stop at EOF.");
+    }
+    var replacement = changed["result"]?["structuredContent"]?["obligations"]?[3]?["id"]?.GetValue<string>();
+    if (server.ExitCode != 0 || initialized["result"]?["protocolVersion"]?.GetValue<string>() != "2025-11-25" ||
+        tools["result"]?["tools"] is not JsonArray { Count: 2 } ||
+        !JsonNode.DeepEquals(listed["result"]?["structuredContent"], observed) ||
+        !JsonNode.DeepEquals(found["result"]?["structuredContent"]?["obligations"], match) ||
+        refused["error"]?["code"]?.GetValue<int>() != -32602 ||
+        stale["result"]?["isError"]?.GetValue<bool>() != true ||
+        replacement is null || identifiers.Contains(replacement))
+        throw new InvalidOperationException("Inspection transport disagrees with the CLI: " + errorText.Result);
+}
+CheckInspectionServer();
+Console.WriteLine("PASS MCP and CLI show the same goals and refuse stale ids or supplied paths");
 var overwrite = Execute([.. cli, "new-proof", outlined, addOutline]);
 if (overwrite.Code == 0 || !overwrite.Stderr.Contains("already exists; new-proof never overwrites a proof") ||
     File.ReadAllText(addOutline) != outlineText)
@@ -798,7 +900,7 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
     }
     string HelpText(string command) => string.Join("\n", helpByCommand[command]);
     foreach (var command in new[] { "blockers", "templates", "lint-exceptions", "export-contracts", "workspace",
-        "new-proof", "verify", "verify-batch", "gates", "bindings", "audit-library", "resolve-imports" })
+        "new-proof", "verify", "obligations", "verify-batch", "gates", "bindings", "audit-library", "resolve-imports" })
     {
         var error = Exited(Execute([.. cli, command]), 1);
         foreach (var line in helpByCommand[command])
@@ -856,10 +958,11 @@ Console.WriteLine("PASS CLI version names the framework revision and toolchain")
                 "var root ="), []),
         ("watch", SourceSlice("scripts/Consumer/ProofWatch.cs", "static WatchSettings ParseWatchSettings("), []),
         ("blockers", SourceSlice("Extractor/Blockers.cs", "internal static int Run(",
-            "if (assemblyPath is null || manifestPath is null)") + "\n" + importNames, []),
+            "if (assemblyPath is null || manifestPath is null)") + "\n" + importNames, ["--assume-contracts"]),
         ("new-proof", SourceSlice("Extractor/ProofOutline.cs", "internal static void Run(", "var directory ="), []),
         ("verify", SourceSlice("Extractor/ProofVerification.cs", "internal static void VerifyArtifacts(",
             "Exception Rejected("), []),
+        ("obligations", SourceSlice("Extractor/ProofInspection.cs", "internal static int Run("), []),
         ("verify-batch", batchOptions, []),
         ("gates", SourceSlice("Extractor/ProofGates.cs", "static GateOptions ParseGateOptions(") + "\n" +
             batchOptions, []),

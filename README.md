@@ -84,6 +84,7 @@ generic methods, loops, memory access and compiled F#.
 | `leancil check` | Check extraction artifacts against their assembly and settings |
 | `leancil new-proof` | Write a starting proof, with its holes marked, for an extraction |
 | `leancil verify` | Check, kernel-replay and audit a named theorem |
+| [`leancil obligations`](docs/CLI.md#inspect-saved-goals) | Inspect or compare saved proof goals from the CLI or a local MCP client |
 | `leancil workspace` | Generate a method's extraction into the proof's package for live editor goals |
 | `leancil watch` | Rebuild C# on change, refresh the changed extractions and verify the affected proofs |
 | `leancil verify-batch` | Verify multiple requests against one consumer snapshot |
@@ -128,6 +129,8 @@ Instance methods of closed generic classes and structs are specialized at their 
 A generic class instance is a receiver the caller supplies; it is never constructed and its fields are never read.
 Strings, including interned literals and `string.Empty`, and classes outside the model are opaque references that are passed, stored, compared and tested against null but never read.
 `new string(char, int)` creates a string.
+A class deriving directly from `System.Exception` can forward a message to its base constructor
+on scalar and x64 profiles. Throwing it preserves its exact [runtime class](docs/SOUNDNESS-RUNTIME.md#class-instances).
 Framework argument guards such as `ArgumentNullException.ThrowIfNull` are checked as runtime contracts.
 
 Each has restrictions documented in the [opcode support table](docs/OPCODES.md) and

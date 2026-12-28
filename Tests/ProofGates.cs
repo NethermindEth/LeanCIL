@@ -100,13 +100,7 @@ const string PastEnd = """
       let entries : Array Nat := #[]
       if entries[1]! == 7 then logInfo "seven"
     """;
-string Correctness(string name, string support, string operation, string prefix = "", string tactic = "") => $$"""
-    import Extracted
-    import CIL.Safety.SymbolicExecution
-    import CIL.Safety.MethodContract
-    import {{support}}Support
-    open CIL.Safety
-    {{prefix}}
+string ArithmeticContract(string name, string operation) => $$"""
     /-- The extracted method returns wrapping arithmetic of its arguments and keeps caller memory. -/
     def {{name}}.contract : MethodContract (CIL.W64 × CIL.W64) where
       args input := [.scalar (.i64 input.1), .scalar (.i64 input.2)]
@@ -114,6 +108,16 @@ string Correctness(string name, string support, string operation, string prefix 
       footprint _ := []
       post input initial final values :=
         final = initial.enterActivation ∧ values = [.scalar (.i64 (input.1 {{operation}} input.2))]
+    """;
+string Correctness(string name, string support, string operation, string prefix = "", string tactic = "",
+    bool sharedContract = false) => $$"""
+    import Extracted
+    import CIL.Safety.SymbolicExecution
+    import CIL.Safety.MethodContract
+    import {{support}}Support
+    open CIL.Safety
+    {{prefix}}
+    {{(sharedContract ? "" : ArithmeticContract(name, operation))}}
     /-- The extracted method meets its contract in arbitrary caller memory. -/
     theorem {{name}}.correctness : {{name}}.contract.Holds Extracted.program 0 := by
       rintro ⟨left, right⟩ memory -
@@ -462,6 +466,7 @@ NoRejectedCertificates(all);
 Expect(Directory.GetDirectories(Path.Combine(outputs, "builds")).Length == 4 &&
     Assembly(Row(all, "production")) == Assembly(Row(all, "baseline", "x64-v3")),
     "Production and baseline, with the same project and properties, did not share one build");
+CheckExpectedContract(Assembly(Row(all, "production")), Assembly(Row(all, "reordered")));
 foreach (var (variant, profile, witness) in
     new[] { ("wrong-xor", "x64-v3", "WrongXor"), ("wrong-sub", "scalar", "WrongSub") })
 {
@@ -670,6 +675,51 @@ Mutate(secondAssembly, "Methods", "Second", "wrong-add", subtraction => subtract
     .Single(instruction => instruction.OpCode == OpCodes.Sub).OpCode = OpCodes.Add);
 File.WriteAllText(Path.Combine(package, "SecondRefutation.lean.in"),
     Witness("SecondWitness", "SecondWitness.contract.Refuted Extracted.program 0", "", "-"));
+// A changed implementation flag exercises semantic comparison with an unchanged decoded program.
+Mutate(examples, "Examples.Throws", "Percent", "no-inline", method =>
+    method.ImplAttributes |= MethodImplAttributes.NoInlining);
+Mutate(examples, "Examples.Throws", "Percent", "zero", method =>
+{
+    var result = method.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ret).Previous;
+    if (result.OpCode != OpCodes.Ldarg_0) throw new InvalidOperationException("Expected Percent to return its input.");
+    result.OpCode = OpCodes.Ldc_I4_0;
+});
+const string PercentContract = """
+    /-- At the upper boundary Percent returns its argument without changing caller memory. -/
+    def NAME.contract : MethodContract Unit where
+      args _ := [.scalar (.i32 100)]
+      pre _ _ := True
+      footprint _ := []
+      post _ initial final values := final = initial.enterActivation ∧ values = [.scalar (.i32 100)]
+    """;
+File.WriteAllText(Path.Combine(package, "Percent.lean"), $$"""
+    import Extracted
+    import CIL.Safety.MethodContract
+    /-! A single bound caller on its last non-throwing input. -/
+    open CIL.Safety
+    {{PercentContract.Replace("NAME", "PercentGate", StringComparison.Ordinal)}}
+    /-- The comparison includes the upper endpoint. -/
+    theorem PercentGate.correctness : PercentGate.contract.Holds Extracted.program 0 := by
+      intro input memory _
+      exact MethodContract.Holds.intro (c := PercentGate.contract) (input := input)
+        memory.enterActivation [.scalar (.i32 100)] ⟨16, rfl⟩ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
+    #print axioms PercentGate.correctness
+
+    """);
+File.WriteAllText(Path.Combine(package, "PercentWitness.lean"), $$"""
+    import Extracted
+    import CIL.Safety.MethodContract
+    /-! The changed Percent caller returns zero. -/
+    open CIL.Safety
+    {{PercentContract.Replace("NAME", "PercentWitness", StringComparison.Ordinal)}}
+    /-- The observed zero at the endpoint violates the expected return. -/
+    theorem PercentWitness.refuted : PercentWitness.contract.Refuted Extracted.program 0 :=
+      .of_return (input := ()) (initial := Memory.empty) trivial
+        (rfl : invoke Extracted.program 16 0 [.scalar (.i32 100)] Memory.empty = .ok _)
+        (by rintro ⟨-, out, rfl, -, wrong⟩; revert wrong; decide)
+    #print axioms PercentWitness.refuted
+
+    """);
 // Rent binds its exhausted throw to CoreLib rows, which program comparison and both proofs read. A changed message
 // keeps the null-pool contract; a null-pool return refutes it.
 void MutateRent(string name, Action<MethodDefinition> mutate) =>
@@ -692,7 +742,7 @@ const string NullPoolContract = """
       pre _ memory := memory.WellFormed
       footprint _ := []
       post _ _ _ _ := True
-      raises _ _ := some .nullReference
+      raises _ _ := some (.runtime .nullReference)
     """;
 File.WriteAllText(Path.Combine(package, "Rent.lean"), $$"""
     import Extracted
@@ -716,7 +766,7 @@ File.WriteAllText(Path.Combine(package, "Rent.lean"), $$"""
     theorem RentGate.correctness : RentGate.contract.Holds Extracted.program 0 := by
       intro _ memory wellFormed
       obtain ⟨home, entered, enter⟩ := RentGate.entry.checked memory .null wellFormed
-      show Raises Extracted.program RentGate.rent [.object .null] memory .nullReference
+      show Raises Extracted.program RentGate.rent [.object .null] memory (.runtime .nullReference)
       have ran : ∃ fuel, invoke Extracted.program fuel RentGate.rent [.object .null] memory =
           .error ⟨RentGate.rent, 1, .thrown .nullReference⟩ := by
         cil_checked_steps [enter.setup]
@@ -745,6 +795,17 @@ File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
     schema = 1, proofRoot = "Package", outputRoot = "VariantOutputs", generatedRoot = "VariantGenerated",
     gates = new object[] { new
     {
+        name = "percent", assembly = examples, method = "Throws::Percent(uint)", profiles = scalar,
+        proof = "Percent.lean", theorem = "PercentGate.correctness",
+        variants = new object[]
+        {
+            new { name = "no-inline", assembly = "Variants/no-inline/Examples.dll", expect = "certifies",
+                program = "same" },
+            new { name = "zero", assembly = "Variants/zero/Examples.dll", expect = "rejected", program = "different",
+                refutation = new { proof = "PercentWitness.lean", theorem = "PercentWitness.refuted" } }
+        }
+    }, new
+    {
         name = "rent", assembly = examples, method = "ItemPool::Rent()", profiles = scalar, proof = "Rent.lean",
         theorem = "RentGate.correctness",
         variants = new object[]
@@ -770,14 +831,22 @@ File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
     } }
 }));
 var variantRun = Execute([.. cli, "gates", variantManifest, "--results", variantResults]);
-Expect(variantRun.Code == 0, "The bound Rent or Second gate failed:\n" + variantRun.Output);
+Expect(variantRun.Code == 0, "The Percent, Rent or Second gate failed:\n" + variantRun.Output);
 var variantRows = JsonDocument.Parse(File.ReadAllText(variantResults)).RootElement.GetProperty("rows").EnumerateArray()
     .ToArray();
 var (rentMessage, rentReturn) =
     (Row(variantRows, "message", gate: "rent"), Row(variantRows, "null-returns", gate: "rent"));
-Expect(variantRows.Length == 6 && Text(Row(variantRows, "production", gate: "rent"), "status") == "verified" &&
+Expect(variantRows.Length == 9 && Text(Row(variantRows, "production", gate: "percent"), "status") == "verified" &&
+    Text(Row(variantRows, "production", gate: "rent"), "status") == "verified" &&
     Text(Row(variantRows, "production", gate: "second"), "status") == "verified",
-    "The bound Rent or Second production proof did not verify:\n" + variantRun.Output);
+    "The Percent, Rent or Second production proof did not verify:\n" + variantRun.Output);
+var percentSame = Row(variantRows, "no-inline", gate: "percent");
+var percentZero = Row(variantRows, "zero", gate: "percent");
+Expect(Text(percentSame, "status") == "verified" && Text(percentSame, "program") == "passed" &&
+    StatementStatus(percentSame) == "same", "An unchanged Percent did not certify", percentSame);
+Expect(Text(percentZero, "status") == "rejected" && Text(percentZero, "program") == "passed" &&
+    percentZero.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
+    StatementStatus(percentZero) == "same", "A changed Percent return was not refuted", percentZero);
 var (secondSame, secondAdd) =
     (Row(variantRows, "identical", gate: "second"), Row(variantRows, "wrong-add", gate: "second"));
 Expect(Text(secondSame, "status") == "verified" && Text(secondSame, "program") == "passed" &&
@@ -791,6 +860,7 @@ Expect(Text(rentReturn, "status") == "rejected" && Text(rentReturn, "program") =
     rentReturn.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
     StatementStatus(rentReturn) == "same", "A null-pool return was not refuted in the kernel", rentReturn);
 NoRejectedCertificates(variantRows);
+Console.WriteLine("PASS a single bound Percent certifies with unchanged CIL and refutes a changed return");
 Console.WriteLine("PASS a bound Rent compares its CoreLib rows, certifies a new message and refutes a null return");
 Console.WriteLine("PASS an unchanged Second certifies and an addition in place of its subtraction is refuted");
 
@@ -874,6 +944,75 @@ Expect(mispinned.Code != 0 && Text(mispinnedRow, "stage") == "extraction" &&
     Text(mispinnedRow, "error")!.Contains("Import implementation SHA-256 mismatch", StringComparison.Ordinal),
     "A gate's independent implementation pin did not reach extraction", mispinnedRow);
 Console.WriteLine("PASS a gate's contract imports reach extraction, select it when changed and verify its caller");
+
+// A gate names referenced assemblies as `extract --reference` does; their bodies join its extraction.
+File.WriteAllText(Path.Combine(package, "ReferenceEntry.lean"), """
+    import Extracted
+    import CIL.Safety.MethodContract
+
+    /-! `Entry` with `AddOne` extracted from the gate's pinned reference. -/
+
+    open CIL CIL.Safety
+    namespace ReferenceEntry
+
+    /-- The caller increments its argument without writing to any caller-owned storage. -/
+    def contract : MethodContract W64 W64 where
+      args input := [.scalar (.i64 input)]
+      results value := [.scalar (.i64 value)]
+      pre _ _ := True
+      footprint _ := []
+      post input _ _ value := value = input + 1
+
+    /-- The call to the pinned implementation of `AddOne` meets the caller's contract. -/
+    theorem correctness : contract.Holds Extracted.program 0 := by
+      intro input memory _
+      exact MethodContract.Holds.intro (c := contract) (input := input)
+        memory.enterActivation.enterActivation (input + 1) ⟨32, rfl⟩
+        ((Confined.enterActivation _ memory).trans (Confined.enterActivation _ _)) rfl
+    #print axioms correctness
+
+    end ReferenceEntry
+    """);
+var referenceManifest = Path.Combine(directory, "references.json");
+const string ReferenceLibrary = "Imports/Lib/bin/ImportFixture.Lib.dll";
+File.WriteAllText(referenceManifest, JsonSerializer.Serialize(new
+{
+    schema = 1, proofRoot = "Package", outputRoot = "ReferenceOutputs",
+    defaults = new { references = new[] { ReferenceLibrary } },
+    gates = new object[] { new
+    {
+        name = "reference-caller", assembly = "Imports/App/bin/ImportFixture.App.dll",
+        method = "ImportFixture.Application::Entry(ulong)", profiles = scalar, proof = "ReferenceEntry.lean",
+        theorem = "ReferenceEntry.correctness"
+    }, new
+    {
+        name = "reference-root", assembly = ReferenceLibrary, references = Array.Empty<string>(),
+        method = "ImportFixture.Library::AddOne(ulong)", profiles = scalar, proof = "ReferenceEntry.lean",
+        theorem = "ReferenceEntry.correctness"
+    }, new
+    {
+        name = "unrelated", assembly = secondAssembly, references = Array.Empty<string>(),
+        method = "Methods::Second(ulong,ulong)", profiles = scalar, proof = "Second.lean",
+        theorem = "Second.correctness"
+    } }
+}));
+var referenceResults = Path.Combine(directory, "references-results.json");
+var referenceRun = Execute([.. cli, "gates", referenceManifest, "--only", "reference-caller",
+    "--results", referenceResults]);
+var referenceRow = Row(JsonDocument.Parse(File.ReadAllText(referenceResults)).RootElement.GetProperty("rows")
+    .EnumerateArray().ToArray(), "production", gate: "reference-caller");
+Expect(referenceRun.Code == 0 && Text(referenceRow, "status") == "verified" &&
+    JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(referenceRow, "output")!, "identity.json"))).RootElement
+        .GetProperty("references").EnumerateArray().Single().GetProperty("sha256").GetString() == Sha(importLibrary),
+    "A gate's referenced assembly did not reach its extraction:\n" + referenceRun.Output, referenceRow);
+var referencePlan = Execute([.. cli, "gates", referenceManifest, "--plan", "1", "--changed", importLibrary,
+    "--format", "json"]);
+Expect(referencePlan.Code == 0 && JsonDocument.Parse(referencePlan.Stdout).RootElement.GetProperty("selected")
+        .EnumerateArray().Select(id => id.GetString())
+        .SequenceEqual(["reference-caller/scalar/production", "reference-root/scalar/production"]),
+    "A changed DLL must select just its own gate and the gate referencing it:\n" + referencePlan.Output);
+Console.WriteLine("PASS a gate's referenced assembly is pinned in its extraction, selects it when changed and " +
+    "verifies a caller through the reference's body");
 
 // Reduced fixtures with shifted callee tokens, sequential vs explicit layout with identical computed
 // offsets, stripped interfaces, changed method impl flags and different assembly version/name must
@@ -1113,6 +1252,117 @@ foreach (var (theorem, refusal) in claims)
 }
 Expect(claimRun.Code == 1, "Refused gate theorems did not fail the run:\n" + claimRun.Output);
 Console.WriteLine("PASS gate theorems name their entry method through bind_method and HoldsGiven");
+
+void CheckExpectedContract(string baseline, string reordered)
+{
+    const string constant = "Reviewed.contract";
+    const string vacuous = "Vacuous.contract";
+    var reviewed = "import CIL.Safety.MethodContract\nopen CIL.Safety\n" +
+        ArithmeticContract("Reviewed", "+") + "\n" + ArithmeticContract("Other", "+") + "\n" +
+        ArithmeticContract("Vacuous", "+").Replace("pre _ _ := True", "pre _ _ := False") + "\n";
+    using var verifier = new Program();
+    var digest = verifier.ContractClosureDigest(Path.Combine(directory, "review-probe"), "FirstSupport",
+        reviewed, constant);
+    var impossible = verifier.ContractClosureDigest(Path.Combine(directory, "vacuous-probe"), "FirstSupport",
+        reviewed, vacuous);
+    var support = Path.Combine(package, "FirstSupport.lean");
+    var original = File.ReadAllText(support);
+    var catalog = Path.Combine(package, "Reviewed.json");
+    var pinnedManifest = Path.Combine(directory, "pinned.json");
+    var pinnedResults = Path.Combine(directory, "pinned-results.json");
+    File.WriteAllText(Path.Combine(package, "Reviewed.lean.in"),
+        Correctness("@name@", "First", "+", sharedContract: true) + """
+        /-- The reviewed operation returns on an admitted pair of words. -/
+        theorem @name@.exampleCall : @name@.contract.HasReturn Extracted.program 0 :=
+          @name@.correctness.hasReturn (0, 1) Memory.empty_wellFormed rfl (by simp [@name@.contract])
+        #print axioms @name@.exampleCall
+
+        /-- A correctness theorem alone can admit no inputs at all. -/
+        theorem Vacuous.correctness : Vacuous.contract.Holds Extracted.program 0 :=
+          fun _ _ impossible => False.elim impossible
+        #print axioms Vacuous.correctness
+        """ + "\n");
+    File.WriteAllText(pinnedManifest, JsonSerializer.Serialize(new
+    {
+        schema = 1, proofRoot = "Package", outputRoot = "PinnedOutputs", defaults = new { assembly = baseline },
+        catalogs = new[] { "Package/Reviewed.json" }, gates = Array.Empty<object>()
+    }));
+    void Catalog(string name, string sha256, bool empty = false)
+    {
+        var family = new
+        {
+            template = "Reviewed.lean.in", rows = new[] { new { name, sha256 } },
+            gate = new
+            {
+                name = "pin", method = "Methods::First(ulong,ulong)", profiles = scalar,
+                proof = "Sum.lean", theorem = empty ? "Vacuous.correctness" : "@name@.correctness",
+                expectedContract = new
+                {
+                    constant = empty ? vacuous : constant, sha256 = "@sha256@",
+                    witness = new { theorem = "@name@.exampleCall", kind = "method-return" }
+                },
+                variants = new[] { new { name = "swap", assembly = reordered,
+                    expect = "certifies", program = "different" } }
+            }
+        };
+        File.WriteAllText(catalog, JsonSerializer.Serialize(new
+        {
+            schema = 1, generatedRoot = "ReviewedBindings", families = new[] { family }
+        }));
+    }
+    JsonElement[] RunPinned(string? failure = null)
+    {
+        string[] only = failure is null ? [] : ["--only", "pin/scalar/production"];
+        var run = Execute([.. cli, "gates", pinnedManifest, "--results", pinnedResults, .. only]);
+        Expect(run.Code == (failure is null ? 0 : 1), "Unexpected contract check result:\n" + run.Output);
+        var rows = JsonDocument.Parse(File.ReadAllText(pinnedResults)).RootElement.GetProperty("rows")
+            .EnumerateArray().ToArray();
+        if (failure is null) return rows;
+        var row = rows.Single();
+        Expect(Text(row, "id") == "pin/scalar/production" && Text(row, "status") == "failed" &&
+            Text(row, "error")!.Contains(failure, StringComparison.Ordinal) &&
+            !File.Exists(Path.Combine(Text(row, "output")!, "verified.json")),
+            "An unexpected contract was certified or the failure did not name its gate:\n" + run.Output, row);
+        return rows;
+    }
+    try
+    {
+        File.WriteAllText(support, reviewed);
+        Catalog("Reviewed", digest);
+        var rows = RunPinned();
+        Expect(rows.Length == 2 && StatementStatus(Row(rows, "swap", gate: "pin")) == "same",
+            "The variant did not prove production's reviewed statement");
+        foreach (var row in rows)
+        {
+            var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(Text(row, "output")!, "verified.json")));
+            var identity = report.RootElement.GetProperty("statementIdentity");
+            var pin = identity.GetProperty("expectedContract");
+            var witness = identity.GetProperty("nonVacuity");
+            Expect(Text(witness, "theorem") == "Reviewed.exampleCall" &&
+                Text(witness, "scope") == "oneModelExecution" && Text(witness, "domainCoverage") == "notChecked" &&
+                Text(row.GetProperty("nonVacuity"), "kind") == "method-return", "Missing execution evidence", row);
+            Expect(Text(pin, "constant") == constant && Text(pin, "sha256") == digest &&
+                Text(row.GetProperty("expectedContract"), "sha256") == digest,
+                "A gate or certificate omitted the reviewed contract", row);
+        }
+        // Both theorems replay, but the permitted call witnesses the other contract.
+        Catalog("Reviewed", impossible, empty: true);
+        RunPinned("execution witness Reviewed.exampleCall");
+        // A cached proof of the old request cannot satisfy a different digest.
+        Catalog("Reviewed", new string('0', 64));
+        RunPinned("closure SHA-256");
+        Catalog("Other", digest);
+        RunPinned("Expected contract " + constant);
+        Catalog("Reviewed", digest);
+        File.WriteAllText(support, reviewed.Replace("pre _ _ := True", "pre input _ := input.1 = 0"));
+        RunPinned("closure SHA-256");
+    }
+    finally
+    {
+        File.WriteAllText(support, original);
+    }
+    Console.WriteLine("PASS reviewed catalog contract, generated proof, variant, stale digest and changed premise");
+}
 
 static void CheckContractSpineScaling()
 {

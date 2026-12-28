@@ -280,30 +280,51 @@ def MetadataEnv.chainFields (env : MetadataEnv) :
     let own ← env.ownFields index position (← env.chainFieldCount rest) (stop - start) start
     return (← env.chainFields rest) ++ own
 
-/-- Whether a class field of resolved type `type` gets storage of its own: a struct of the scope
-    `scope`, not a runtime primitive, whose non-generic layout the frame's table declares. -/
-def Frame.ownsStorage (frame : Frame) (scope : List Nat) : ResolvedType → Bool
+section
+
+attribute [local instance] lexOrd
+
+/-- The declared layouts in a class's scope, keyed by the unscoped spelling and the separate
+    namespace and name columns at each level. Distinct declarations can share a spelling. -/
+structure ClassLayouts where
+  frame : Frame
+  scope : List Nat
+  names : Std.TreeMap.Raw (List Nat × List (MetadataName × MetadataName)) Unit
+
+/-- The physical columns that distinguish types even when their flattened names agree. -/
+private def layoutColumns (levels : List TypeLevel) : List (MetadataName × MetadataName) :=
+  levels.map fun level => (level.typeNamespace, level.name)
+
+/-- All non-generic declarations in the constructor's assembly, independent of the fields
+    the constructor lists. One index serves the entire class chain. -/
+def Frame.classLayouts (frame : Frame) (scope : List Nat) : ClassLayouts := Id.run do
+  let scopePrefix := scope ++ [58, 58]
+  let mut names : Std.TreeMap.Raw (List Nat × List (MetadataName × MetadataName)) Unit := {}
+  for row in frame.layoutDeclarations.getD #[] do
+    if row.arguments.isNone then
+      let spelling := bytesOf row.spelling
+      if scopePrefix.isPrefixOf spelling then
+        names := names.insert (spelling.drop scopePrefix.length, layoutColumns row.levels) ()
+  return ⟨frame, scope, names⟩
+
+/-- A class field gets its own storage for a declared non-primitive struct in the same scope. -/
+def ClassLayouts.ownsStorage (layouts : ClassLayouts) : ResolvedType → Bool
   | .named named =>
-    named.kind == .valueType && !named.fixedStorage && named.scope == scope &&
-      (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
-        bytesOf row.spelling == named.scope ++ [58, 58] ++ named.name &&
-        declarationMatches row.levels named.parts
+    named.kind == .valueType && !named.fixedStorage && named.scope == layouts.scope &&
+      (ClassName.ofParts? named.parts).any fun declaration =>
+        layouts.names.contains (named.name, layoutColumns declaration.levels)
   | _ => false
 
-/-- Whether the frame's table declares a non-generic layout in `scope`, without which no field
-    of a class of that scope gets storage of its own. -/
-def Frame.declaresLayoutIn (frame : Frame) (scope : List Nat) : Bool :=
-  (frame.layoutDeclarations.getD #[]).any fun row => row.arguments.isNone &&
-    (bytesOf row.spelling).take (scope.length + 2) == scope ++ [58, 58]
+end
 
 /-- Whether `listed` names, in index order, exactly those of a class's instance `fields` that get
-    storage of their own, each by a type the frame admits for it. -/
-def Frame.structFieldsMatch (frame : Frame) (scope : List Nat)
+    storage of their own. Each supplied layout index must independently name the right row. -/
+def ClassLayouts.structFieldsMatch (layouts : ClassLayouts)
     (fields : List (Nat × ResolvedType)) (listed : List (Nat × TypeExpr × Nat)) : Bool :=
-  let structs := fields.filter fun (_, type) => frame.ownsStorage scope type
+  let structs := fields.filter fun (_, type) => layouts.ownsStorage type
   structs.length == listed.length &&
     (structs.zip listed).all fun ((index, type), (expected, expr, _)) =>
-      index == expected && frame.admits type expr
+      index == expected && layouts.frame.admits type expr
 
 /-- The model index of an instance field: counting the fields of the bases of a class first,
     then the instance fields of the owner before the field. -/
@@ -1322,9 +1343,10 @@ def methodIdentityValid (env : MetadataEnv) (method : RawMethod)
       throw (.methodMismatch method.token)
     -- A constructor lists exactly the fields `newobj` gives storage of their own.
     if isConstructorRow row.flags name then
-      let fields ← if frame.declaresLayoutIn owner.scope then
-        env.chainFields ((0, ownerToken) :: chain) else pure []
-      if !frame.structFieldsMatch owner.scope fields method.objectStructFields then
+      let layouts := frame.classLayouts owner.scope
+      let fields ← if layouts.names.isEmpty then pure [] else
+        env.chainFields ((0, ownerToken) :: chain)
+      if !layouts.structFieldsMatch fields method.objectStructFields then
         throw (.methodMismatch method.token)
     else if !method.objectStructFields.isEmpty then throw (.methodMismatch method.token)
     let names ← bases.mapM fun base => do

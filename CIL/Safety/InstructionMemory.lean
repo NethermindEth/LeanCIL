@@ -63,6 +63,9 @@ inductive ExecutionFault where
   | unsupported (description : String)
   /-- The method raised the CLR exception named `exception`. -/
   | thrown (exception : ExceptionType)
+  /-- The method raised an object of class `identity`, outside `ExceptionType`, whose lineage
+      includes `System.Exception`, such as an exception class an extracted assembly declares. -/
+  | thrownClass (identity : CIL.Extraction.TypeExpr)
   /-- `run` ran out of fuel before the method returned. -/
   | fuelExhausted
   /-- Dynamic stack demand exceeded the caller-supplied per-activation quota.
@@ -72,6 +75,47 @@ inductive ExecutionFault where
       Like stack exhaustion, this model resource failure is not a CLR exception. -/
   | allocationFailure (requested available : Nat)
   deriving DecidableEq, Repr
+
+/-- The exact exception named by an outcome contract, either a known runtime exception or
+    the scoped runtime class of a user-defined exception. -/
+inductive ExceptionIdentity where
+  | runtime (exception : ExceptionType)
+  | declared (identity : CIL.Extraction.TypeExpr)
+  deriving DecidableEq, Repr
+
+/-- The fault that witnesses an explicit throw of a contract's exception. -/
+def ExceptionIdentity.fault : ExceptionIdentity → ExecutionFault
+  | .runtime exception => .thrown exception
+  | .declared identity => .thrownClass identity
+
+/-- A known runtime exception witnesses a throw of its runtime type. -/
+@[simp] theorem ExceptionIdentity.fault_runtime (exception : ExceptionType) :
+    (ExceptionIdentity.runtime exception).fault = .thrown exception := rfl
+#print axioms ExceptionIdentity.fault_runtime
+
+/-- A declared exception witnesses a throw of its scoped class. -/
+@[simp] theorem ExceptionIdentity.fault_declared (identity : CIL.Extraction.TypeExpr) :
+    (ExceptionIdentity.declared identity).fault = .thrownClass identity := rfl
+#print axioms ExceptionIdentity.fault_declared
+
+/-- Exhausting the interpreter's fuel never witnesses a raise. -/
+@[simp] theorem ExceptionIdentity.fault_ne_fuelExhausted (exception : ExceptionIdentity) :
+    exception.fault ≠ .fuelExhausted := by
+  cases exception <;> simp
+#print axioms ExceptionIdentity.fault_ne_fuelExhausted
+
+/-- An invalid state never witnesses a raise, even when the caller chose the exception. -/
+@[simp] theorem ExecutionFault.invalidState_ne_raise (exception : ExceptionIdentity) :
+    ExecutionFault.invalidState ≠ exception.fault := by
+  cases exception <;> simp
+#print axioms ExecutionFault.invalidState_ne_raise
+
+/-- An operation outside the model never witnesses a raise. -/
+@[simp] theorem ExecutionFault.unsupported_ne_raise (description : String)
+    (exception : ExceptionIdentity) :
+    ExecutionFault.unsupported description ≠ exception.fault := by
+  cases exception <;> simp
+#print axioms ExecutionFault.unsupported_ne_raise
 
 /-- A checked result: a value, or the fault that stopped execution. -/
 abbrev ExecutionResult := Except ExecutionFault

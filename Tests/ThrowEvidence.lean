@@ -474,6 +474,67 @@ theorem scoped_object :
       .error ⟨0, 1, .unsupported _⟩) = true := by
   exact ⟨by cil_kernel_rfl, by cil_kernel_rfl⟩
 #print axioms scoped_object
+
+/-- An assembly's own exception class, derived from CoreLib's `System.Exception`. -/
+private def declaredClass : TypeExpr := .object owner "Fixture.ReaderException"
+
+/-- One live object of `declaredClass` whose lineage lists `bases`. -/
+private def declaredMemory (bases : List TypeExpr) : Safety.Memory :=
+  { Safety.Memory.empty with
+    nextIdentity := 1
+    allocations := fun id => if id = 0 then
+      some ⟨.object ⟨declaredClass, bases⟩, ⟨8, 8, []⟩, true, []⟩ else none }
+
+/-- The defining class of `System.Exception`. -/
+private def coreException : TypeExpr := .object coreLibraryScope "System.Exception"
+
+/-- The reference assembly's spelling of `System.Exception`. -/
+private def referencedException : TypeExpr := .atom runtimeScope "System.Exception" .classType
+
+/-- A matching name outside the two platform scopes cannot establish exception identity. -/
+private def shadowException : TypeExpr := .object owner "System.Exception"
+
+/-- A declared exception raises its own class; without `System.Exception` in its lineage the
+    outcome stays inconclusive. -/
+theorem declared_object :
+    let raise := fun bases => invoke [throwBody [.ldarg 0, .throw]] 12 0
+      [.object (.address ⟨0, 0⟩)] (declaredMemory bases)
+    raise [coreException] = .error ⟨0, 1, .thrownClass declaredClass⟩ ∧
+    (raise [] matches .error ⟨0, 1, .unsupported _⟩) = true ∧
+    (raise [shadowException] matches .error ⟨0, 1, .unsupported _⟩) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms declared_object
+
+/-- A throw of the fixture object guarded by a single typed catch returning seven. -/
+private def guardedThrow (bases : List TypeExpr) (caught : TypeExpr) :
+    Except LocatedFault (List Safety.Value) :=
+  let guarded : Method :=
+    { code := [.ldarg 0, .throw, .pop, .leave 4, .ldc_i4 7, .ret]
+      locals := []
+      returnsValue := true
+      handlers := [⟨0, 2, 2, 4, .catch caught⟩] }
+  (invoke [guarded] 12 0 [.object (.address ⟨0, 0⟩)] (declaredMemory bases)).map Prod.snd
+
+/-- A typed catch of the declared class, or of `System.Exception`, takes the raised object; a
+    catch of an unrelated class lets it leave the method. -/
+theorem declared_catch :
+    let run := guardedThrow [coreException]
+    run declaredClass = .ok [.scalar (.i32 7)] ∧
+    run coreException = .ok [.scalar (.i32 7)] ∧
+    run (.object owner "Fixture.OtherException") = .error ⟨0, 1, .thrownClass declaredClass⟩ := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms declared_catch
+
+/-- Both platform spellings catch the same base. A name alone cannot establish a match. -/
+theorem declared_catch_scopes :
+    guardedThrow [coreException] referencedException = .ok [.scalar (.i32 7)] ∧
+    guardedThrow [referencedException] coreException = .ok [.scalar (.i32 7)] ∧
+    (guardedThrow [coreException] shadowException matches
+      .error ⟨0, 1, .unsupported _⟩) = true ∧
+    (guardedThrow [shadowException] coreException matches
+      .error ⟨0, 1, .unsupported _⟩) = true := by
+  exact ⟨by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl, by cil_kernel_rfl⟩
+#print axioms declared_catch_scopes
 end
 
 end Tests.ThrowEvidence

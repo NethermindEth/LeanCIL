@@ -173,7 +173,10 @@ and locals against the metadata it carries ([Metadata binding](#metadata-binding
 Only the kernel decides `BodyDecodes`: the elaborator's `decide` is refused at once with `failed to reduce`.
 Extractions prove it per method as `method{n}_body_validated`, whose `bodyMatches` part uses `cil_body_decodes`:
 it runs `decide +kernel` and, when the kernel refutes it, reports the method and either the error the check
-raised or the part of the decoded body that differs from the emitted definition. The kernel keeps nothing between
+raised or the part of the decoded body that differs from the emitted definition. An instruction
+mismatch identifies the first differing byte offset, opcode, operand or branch target index by
+its zero-based instruction position. A mismatched exception table is reported separately.
+The kernel keeps nothing between
 declarations, so the lookup tables of the method's own metadata slice are written out as a literal (see below)
 and the method's check reads them by name: its cost is its own bytes and tokens times a logarithm of its slice,
 whatever the number of methods or rows of the extraction.
@@ -407,9 +410,13 @@ What `MetadataResolution` and `MetadataBinding` check:
   time for rows in coded owner order and sorts out-of-order rows before indexing them.
   An owner's carried rows must form its
   whole zero-based run. An owner with none carried must be shown to have none by its neighbours in
-  the table, which ECMA-335 requires sorted by coded owner: the first carried row above the
+  the table. The first carried row above the
   owner's coded value is row 1 or follows a carried row below it, or the table's last row lies
-  below it, or the table is empty. A method whose signature lacks the GENERIC flag and that has
+  below it, or the table is empty. The default check trusts the coded owner order required by
+  ECMA-335. Deep verification checks adjacent physical rows in every pinned image under
+  `generic-constraints`, independently of the table header's sorted bit and the selection of
+  generic declarations. This order check also applies when constraint coverage is partial.
+  A method whose signature lacks the GENERIC flag and that has
   no carried run has none, as ECMA-335 requires of its rows. A `TypeDef` or pinned `TypeRef` that
   names a type alone, a class's base, and the declaring type of a `Field` or `MethodDef` token
   used as an operand have no generic parameters, and the head of a generic instance has one per
@@ -477,9 +484,13 @@ static. For each selected `System.ValueTuple<T1,T2>` or `System.ValueTuple<T1,T2
 audit follows its own scoped TypeRef and forwarding chain. It checks the defining TypeDef's
 generic parameters and the names and signatures of its instance fields in physical declaration
 order.
-For explicit and sequential scalar structs without custom attributes or interfaces, the audit
+For explicit and sequential scalar structs without interfaces, the audit
 compares the entire raw layout with the defining TypeDef, ClassLayout, Field and FieldLayout
 rows. It checks instance field signatures and order, packing, declared size and explicit offsets.
+The only supported type attribute is a single `InlineArrayAttribute`. Lean follows its
+CustomAttribute row through MemberRef and TypeRef to the exact System.Runtime AssemblyRef,
+checks the instance constructor signature and compares the positive Int32 in the attribute
+blob with the emitted repeat count. Other type attributes leave the layout uncovered.
 The audit compares each layout an import slot selected with the same rows of the image pinned
 under the recorded implementation digest; a nested struct field leaves those layouts uncovered.
 For a supported generic selection, Lean reads the GenericParam and GenericParamConstraint
@@ -558,7 +569,7 @@ output can lose admission without invalidating a theorem over an already admitte
 | Closed `typeof` equality/inequality calls, reference `ceq` and comparison branches | Exact type handles, runtime helper identities, substituted types, result and selected target; all encoded targets validated and no branch into the interior | Forwarding/scoped identity ambiguities, decorated names and arbitrary runtime `System.Type` use remain unsupported. Reference comparison relies on [CoreCLR runtime type equality](https://github.com/dotnet/runtime/blob/v11.0.0/src/libraries/System.Private.CoreLib/src/System/Type.cs) and [GetTypeFromHandle](https://github.com/dotnet/runtime/blob/v11.0.0/src/coreclr/System.Private.CoreLib/src/System/Type.CoreCLR.cs). |
 | `throw new E(...)` | An allowlisted constructor takes literal or null arguments. The [two-string argument exception patterns](OPCODES.md#throws) also admit a literal message and a live parameter name load. Scalar flow checks the declared string type and excludes the receiver. `ArgumentException(string)` also takes the immediate result of the compiled interpolation below. The constructor must immediately precede `throw`. No branch may enter after the first instruction of the combined sequence. | The fold preserves the exception type and throw site. It models no exception object, constructor effects or exhaustion from constructing the exception. An interpolated message still allocates its string. A protected throw is refused. A construction bound to its CoreLib constructor runs that constructor. |
 | Compiled interpolated string `$"...{v}..."` | The sequence starts with `ldloca h`, two `ldc.i4` instructions and a call to System.Runtime's `DefaultInterpolatedStringHandler..ctor(int, int)`. The counts must match the UTF-16 literal length and number of holes. Each `ldloca h` that follows begins a literal segment (`ldstr` and `AppendLiteral(string)`), a hole (`AppendFormatted<T>(T)` on a constant, argument or different local) or the final `ToStringAndClear()` call. `T` must be `char` or a signed or unsigned 8-, 16-, 32- or 64-bit integer. Scalar flow checks that each load supplies the stack width of `T`. The decoder requires at least one hole, binds every call token and rejects branches into the interior. | Handler instructions emit `nop`. Each formatted value is pushed as itself and popped at the next handler address, so argument and local checks still see its load. `ToStringAndClear` emits `newString`, a fresh `System.String` object without characters, which is refused under an explicit heap budget. The handler's code is not run, so the message text is not modelled. Formatting a negative signed value reads the current culture, which [the runtime premises](SOUNDNESS-RUNTIME.md) assume runs no user code. The handler local holds an object slot, and no live instruction outside a fold may load, store or address it. |
-| `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its supported runtime exception class, checked against the platform reference or defining CoreLib scope. | An unknown class is inconclusive. Handler execution and rethrow are unsupported. |
+| `throw` | Operand-free opcode and the top object reference. Null raises `System.NullReferenceException`. A live object raises its named exception or, for another class whose lineage includes `System.Exception`, its exact runtime class. | A lineage outside `System.Exception` or an unresolved catch identity is inconclusive. [Typed catch and finally handlers](OPCODES.md#throws) run. The `rethrow` opcode is unsupported. |
 
 For a recognized exception constructor, the contract identifies the exception type on the throwing
 path. A proof can use the same contract in every locale. The kernel theorem
@@ -615,6 +626,20 @@ its constructions to the CoreLib definitions placed once after the local methods
 getter declarations to `managedDeclarations`. Each appended row passes
 `ManagedPackage.rowValid` against the callable table, and a bound caller's body is checked
 against the source pins with CoreLib appended.
+
+The same package binds the base call `call System.Exception::.ctor(string)` in a constructor of a
+pinned class that derives directly from `System.Exception`. Its message needs no literal, since
+that constructor reads no resource. The constructor's body gains the facade slice and CoreLib's
+`Exception(string)` rows, which hold `System.Exception` with all of its fields and
+`System.Object`, and the call is linked `.direct` to that physical constructor, the first of the
+four CoreLib rows `ExceptionMessageCtor`, `ExceptionCtor`, `ObjectCtor` and `SetHResult`. The
+runtime slices follow any pinned references the constructor already uses. Their declaring-type
+links name the resulting slice positions. The caller and each pinned reference resolve their
+own references to types in the carried facade, including a library helper's `System.Object` base.
+The decoder checks the external call and reads its token at the original instruction boundary.
+The linked body must decode with that same token at the same site. This checks instance field
+indices against the inherited fields from the carried rows, as
+[Class instances](SOUNDNESS-RUNTIME.md#class-instances) describes.
 
 `Extracted.translation_valid.invoke target fuel args budget` starts from empty caller storage
 and reports binding, image loading and execution separately. The pinned .NET 11.0.0 Windows
@@ -735,9 +760,11 @@ trusted inputs on the same terms as the selected one; no other assembly can cont
 
 Resolution never searches directories. A pinned full name resolves to its pinned module, the
 four framework public-key tokens resolve to the runtime's trusted platform list as runtime
-models, and anything else fails. A referenced type with a static constructor, a static field load
-or `calli` in a referenced body, and a method signature shared by two pinned assemblies are
-rejected. Constrained dispatch reads metadata from the selected assembly and the pinned
+models, and anything else fails. An [initialization assumption](CLI.md#initialization-assumptions)
+on a referenced type binds the declaring assembly's full identity. The extractor reads a static
+readonly value's initializer from that same pinned module. A `calli` in a referenced body and
+a method signature shared by two pinned assemblies are rejected.
+Constrained dispatch reads metadata from the selected assembly and the pinned
 references only, so a struct may implement an interface of another pinned assembly. The rule's
 invariant is catalog completeness: the receiver's interface list is closed under inheritance and
 every entry is present, so no unseen override can be more specific than the selected body, and

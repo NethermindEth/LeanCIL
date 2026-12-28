@@ -1,0 +1,278 @@
+name: Verify consumer contracts
+
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        type: string
+        default: leancil.gates.json
+      regressions:
+        description: Additional manifest paths, one per line.
+        type: string
+        default: ''
+      only:
+        description: Optional gate or row prefixes for the first manifest, one per line.
+        type: string
+        default: ''
+      revision:
+        description: If supplied, require this exact LeanCIL commit.
+        type: string
+        default: ''
+      max-parallel:
+        type: number
+        default: 2
+      runners:
+        description: JSON array of Linux x64 runner labels.
+        type: string
+        default: '["ubuntu-26.04"]'
+      build:
+        description: Bash commands to build assemblies and resolve the proof package in each worker.
+        type: string
+        default: ''
+      costs:
+        description: Relative path to costs from a previous run.
+        type: string
+        default: ''
+      audit-project:
+        type: string
+        default: ''
+      audit-module:
+        type: string
+        default: ''
+      fresh:
+        description: Require fresh consumer replay.
+        type: boolean
+        default: false
+      library-id:
+        description: Optional certified archive artifact from a trusted producer in this repository.
+        type: string
+        default: ''
+      library-run:
+        type: string
+        default: ''
+      manifest-sha256:
+        type: string
+        default: ''
+      archive-sha256:
+        type: string
+        default: ''
+    outputs:
+      results-id:
+        description: Artifact containing results.json and reusable costs.
+        value: ${{ jobs.require.outputs.results-id }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leancil-consumer-${{ github.workflow }}-${{ github.ref }}-${{ inputs.manifest }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  plan:
+    name: Plan contracts and prepare the library
+    runs-on: ${{ fromJSON(inputs.runners) }}
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      schedule-id: ${{ steps.schedule.outputs.artifact-id }}
+      library-id: ${{ steps.library.outputs.artifact-id || inputs.library-id }}
+      library-run: ${{ inputs.library-run || github.run_id }}
+      manifest-sha256: ${{ steps.prepare.outputs.manifest-sha256 || inputs.manifest-sha256 }}
+      archive-sha256: ${{ steps.pack.outputs.archive-sha256 || inputs.archive-sha256 }}
+    steps:
+      # The verifier always comes from the called workflow commit. The caller is a sibling checkout.
+      - &identity
+        name: Require a called workflow identity
+        shell: bash
+        env:
+          SOURCE: ${{ job.workflow_repository }}
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          [[ -n "$SOURCE" && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+      - &verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: leancil
+          fetch-depth: 0
+          persist-credentials: false
+      - &consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: consumer
+          persist-credentials: false
+      - uses: ./leancil/.github/actions/setup
+        with:
+          revision: ${{ inputs.revision || job.workflow_sha }}
+          lean: ${{ inputs.library-id == '' }}
+      - name: Validate the library source
+        shell: bash
+        env:
+          ID: ${{ inputs.library-id }}
+          RUN: ${{ inputs.library-run }}
+          MANIFEST: ${{ inputs.manifest-sha256 }}
+          ARCHIVE: ${{ inputs.archive-sha256 }}
+        run: |
+          if [[ -n "$ID$RUN$MANIFEST$ARCHIVE" ]]; then
+            [[ "$ID" =~ ^[1-9][0-9]*$ && "$RUN" =~ ^[1-9][0-9]*$ ]]
+            [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$ARCHIVE" =~ ^[0-9a-f]{64}$ ]]
+          fi
+      - name: Plan selected rows
+        id: plan
+        working-directory: leancil
+        env:
+          CONSUMER_ROOT: ${{ github.workspace }}/consumer
+          PLANS: ${{ runner.temp }}/plans
+          MANIFEST: ${{ inputs.manifest }}
+          REGRESSIONS: ${{ inputs.regressions }}
+          ONLY: ${{ inputs.only }}
+          LIMIT: ${{ inputs.max-parallel }}
+          COSTS: ${{ inputs.costs }}
+          AUDIT_PROJECT: ${{ inputs.audit-project }}
+          AUDIT_MODULE: ${{ inputs.audit-module }}
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- plan
+      - id: schedule
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leancil-plans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/plans/schedule.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Build and kernel-replay the library
+        id: prepare
+        if: inputs.library-id == ''
+        working-directory: leancil
+        run: dotnet run --file scripts/PrepareLibrary.cs -- "$RUNNER_TEMP/library"
+      - id: pack
+        if: inputs.library-id == ''
+        working-directory: leancil
+        env:
+          MANIFEST: ${{ steps.prepare.outputs.manifest-sha256 }}
+        run: >-
+          dotnet run --file scripts/LibraryArchive.cs -c Release -- pack "$RUNNER_TEMP/library"
+          "$RUNNER_TEMP/certified-library.tar.zst" "$MANIFEST"
+      - id: library
+        if: inputs.library-id == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leancil-library-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/certified-library.tar.zst
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+
+  shard:
+    name: Verify ${{ matrix.catalog }} / ${{ matrix.group }}
+    needs: plan
+    # Only this job can fetch a library from an earlier run in the caller repository.
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ${{ fromJSON(inputs.runners) }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - *identity
+      - *verifier
+      - *consumer
+      - uses: ./leancil/.github/actions/setup
+        with:
+          revision: ${{ inputs.revision || job.workflow_sha }}
+      - &schedule
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.schedule-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/plans
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.library-id }}
+          run-id: ${{ needs.plan.outputs.library-run }}
+          github-token: ${{ inputs.library-run && inputs.library-run != github.run_id && github.token || '' }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/download
+      - uses: ./leancil/.github/actions/restore-library
+        with:
+          download: ${{ runner.temp }}/download
+          destination: ${{ runner.temp }}/library
+          archive-sha256: ${{ needs.plan.outputs.archive-sha256 }}
+          manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}
+      - uses: ./leancil/.github/actions/run-shard
+        with:
+          consumer: ${{ github.workspace }}/consumer
+          library: ${{ runner.temp }}/library
+          manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}
+          plans: ${{ runner.temp }}/plans
+          output: ${{ runner.temp }}/report
+          catalog: ${{ matrix.catalog }}
+          group: ${{ matrix.group }}
+          build: ${{ inputs.build }}
+          audit-project: ${{ inputs.audit-project }}
+          audit-module: ${{ inputs.audit-module }}
+          fresh: ${{ inputs.fresh }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leancil-row-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.catalog }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/report/results.json
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leancil-support-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.catalog }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/report/support
+          retention-days: 14
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  require:
+    name: Require verified contracts
+    if: always()
+    needs: [plan, shard]
+    runs-on: ${{ fromJSON(inputs.runners) }}
+    timeout-minutes: 15
+    outputs:
+      results-id: ${{ steps.results.outputs.artifact-id }}
+    steps:
+      - name: Require successful planning
+        env:
+          RESULT: ${{ needs.plan.result }}
+        run: test "$RESULT" = success
+      - *identity
+      - *verifier
+      - *consumer
+      - uses: ./leancil/.github/actions/setup
+        with:
+          revision: ${{ inputs.revision || job.workflow_sha }}
+          lean: 'false'
+      - *schedule
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: leancil-row-${{ github.run_id }}-${{ github.run_attempt }}-*
+          digest-mismatch: error
+          path: ${{ runner.temp }}/rows
+      - uses: ./leancil/.github/actions/require-results
+        with:
+          consumer: ${{ github.workspace }}/consumer
+          plans: ${{ runner.temp }}/plans
+          downloads: ${{ runner.temp }}/rows
+          prefix: leancil-row-${{ github.run_id }}-${{ github.run_attempt }}-
+          output: ${{ runner.temp }}/merged
+          matrix-result: ${{ needs.shard.result }}
+      - id: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leancil-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/merged
+          retention-days: 14
+          if-no-files-found: error

@@ -75,7 +75,7 @@ File.WriteAllText(digestFile, digests);
 // ExportedType and an AssemblyRef. A defined object has one physical Field row.
 static void WritePlatformImage(string path, AssemblyName name, FieldAttributes field, AssemblyName? forward = null,
     AssemblyName? pairForward = null, bool definePair = false, bool reverseSlots = false,
-    bool definitionKeyFlag = true, bool mathInterface = false)
+    bool definitionKeyFlag = true, bool mathInterface = false, bool genericOwners = false)
 {
     var rows = new MetadataBuilder();
     rows.AddModule(0, rows.GetOrAddString(name.Name + ".dll"), rows.GetOrAddGuid(Guid.Empty), default, default);
@@ -128,11 +128,57 @@ static void WritePlatformImage(string path, AssemblyName name, FieldAttributes f
             rows.AddGenericParameter(pair, default, rows.GetOrAddString("T" + (slot + 1)), slot);
         }
     }
+    if (genericOwners)
+    {
+        foreach (string type in new[] { "First`1", "Second`1" })
+        {
+            var owner = rows.AddTypeDefinition(TypeAttributes.Public, system, rows.GetOrAddString(type),
+                MetadataTokens.TypeDefinitionHandle(2), MetadataTokens.FieldDefinitionHandle(2), firstMethod);
+            rows.AddGenericParameter(owner, default, rows.GetOrAddString("T"), 0);
+        }
+    }
     var builder = new ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(),
         new MetadataRootBuilder(rows), new BlobBuilder());
     var bytes = new BlobBuilder();
     builder.Serialize(bytes);
     File.WriteAllBytes(path, bytes.ToArray());
+}
+
+// An entry without generic parameters must reject a decreasing owner in a pinned platform table.
+void CheckGenericOwnerOrder(string reference)
+{
+    ReverseGenericOwners(reference);
+    File.WriteAllText(digestFile, digests + Sha(reference) + "  " + Path.GetFileName(reference) + "\n");
+    var run = ReservingMemory(SeparateReplayMemory,
+        () => Execute([.. verify, "--deep-checks", digestFile, "--format", "json"]));
+    var order = JsonSerializer.Deserialize<JsonElement>(run.Stdout).GetProperty("binding")
+        .GetProperty("facts").EnumerateArray().Single(f => f.GetProperty("id").GetString() == "generic-constraints");
+    const string expected = "unsortedTable 42 2";
+    if (run.Code == 0 || File.Exists(Path.Combine(output, "verified.json")) ||
+        order.GetProperty("status").GetString() != "failed" ||
+        !order.GetProperty("reason").GetString()!.Contains(expected, StringComparison.Ordinal))
+        throw new InvalidOperationException("Expected a GenericParam owner order failure at row 2: " + run.Output);
+    Console.WriteLine("PASS a rehashed platform pin with reversed GenericParam owners fails at the second row");
+}
+
+// Swap both rows intact so the sorted bit, row count and individual declarations still match.
+static void ReverseGenericOwners(string reference)
+{
+    var bytes = File.ReadAllBytes(reference);
+    using (var pe = new PEReader(new MemoryStream(bytes)))
+    {
+        var metadata = pe.GetMetadataReader();
+        const TableIndex table = TableIndex.GenericParam;
+        if (metadata.GetTableRowCount(table) != 2) throw new InvalidOperationException("Expected two owners.");
+        var offset = pe.PEHeaders.MetadataStartOffset + metadata.GetTableMetadataOffset(table);
+        var size = metadata.GetTableRowSize(table);
+        var first = bytes.AsSpan(offset, size);
+        var second = bytes.AsSpan(offset + size, size);
+        var saved = first.ToArray();
+        second.CopyTo(first);
+        saved.CopyTo(second);
+    }
+    File.WriteAllBytes(reference, bytes);
 }
 
 void CheckPlatformObject()
@@ -192,9 +238,10 @@ void CheckPlatformObject()
         }
     }
 
-    WritePlatformImage(reference, runtime, FieldAttributes.Static);
+    WritePlatformImage(reference, runtime, FieldAttributes.Static, genericOwners: true);
     Check("reconfirmed", (reference, runtime));
     Console.WriteLine("PASS the exact platform reference permits a static field on System.Object");
+    CheckGenericOwnerOrder(reference);
     WritePlatformImage(reference, runtime, default, core);
     var older = typeof(object).Assembly.GetName();
     older.Version = new Version(core.Version!.Major - 1, 0, 0, 0);
@@ -720,6 +767,12 @@ void CheckLayoutContent()
             }
             [StructLayout(LayoutKind.Sequential, Pack = {{(changed ? 8 : 1)}})]
             public struct Packed { public short Flag; public uint Count; }
+            [System.Runtime.CompilerServices.InlineArray(513)]
+            public struct Buffer { private int first; }
+            [System.Runtime.CompilerServices.InlineArray(2)]
+            public struct Pair { private int first; }
+            [System.Obsolete]
+            public struct Other { public int Value; }
             public static class Reader {
                 public static int Read(ref Overlay row) => row.Value;
                 public static uint ReadPacked(ref Packed row) => row.Count;

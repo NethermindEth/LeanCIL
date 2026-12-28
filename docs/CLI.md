@@ -95,6 +95,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
     [--import-sha256 Lib=hex]... [--import-interface-sha256 Lib=hex]...
     [--assume-interface-contract 'Type::Member(parameters)=Module.contract']...
     [--assume-interface-source Module=path.lean]...
+    [--assume-contracts assumed.json]
 ```
 
 | Option | Meaning |
@@ -106,6 +107,7 @@ leancil extract assembly.dll '[return-type ]Type::Method(parameter-types)' outpu
 | `--reference` | A referenced assembly whose bodies are extracted too; see [referenced assemblies](#extract-from-referenced-assemblies). |
 | `--import` and `--import-*` | Contract imports; see [contract interfaces](CONTRACT-INTERFACES.md). |
 | `--assume-interface-contract` and `--assume-interface-source` | A contract the caller assumes of every implementation of an interface member, and the Lean source that states it; see [assumed interface contracts](CONTRACT-INTERFACES.md#assumed-interface-contracts). |
+| `--assume-contracts` | Contracts assumed of methods of the pinned assemblies; see [assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods). |
 
 Build the example assembly and extract a method from it:
 
@@ -152,16 +154,22 @@ If the caller guarantees successful initialization before invocation, record tha
 leancil extract assembly.dll 'Type::Method(ulong)' artifacts/Method --assume-initialized Namespace.Type
 ```
 
-Repeat `--assume-initialized` for each required type, using its exact metadata name. An assumption
-applies only to the named type in this assembly and does not propagate to helper types. It does
-not execute or prove initialization, or admit calls to static constructors.
+Repeat `--assume-initialized` for each required type, using its exact metadata name. A type of a
+pinned `--reference` is named with that assembly's simple name, as
+`--assume-initialized "Namespace.Type, Lib"`. When two references share a simple name, use
+the full assembly identity even if only one version defines the static constructor.
+The extractor rejects duplicate or ambiguous assumptions and records each assumption under the
+declaring assembly's full identity in `initializationAssumptions`. An assumption applies only
+to the named type and does not propagate to helper types. It does not execute or prove
+initialization, or admit calls to static constructors.
 
-An assumption enables `ldsfld` of the type's static readonly struct fields whose value its static
+An assumption enables `ldsfld` of the type's static readonly value fields whose value its static
 constructor fixes (see [static readonly values](OPCODES.md#static-readonly-values)). Each such
 field is recorded in `staticValues` and reported as a caller assumption that it keeps the value
 its static constructor stored. A field whose value extraction cannot compute is also listed in
 `opaqueStaticValues` and reported as `Unknown static value`; its loads read the caller's static
-binding. A primitive array field is reported as keeping the array its static constructor stored,
+binding. Fields of references carry the assembly name in both lists. A primitive array field of
+the selected assembly is reported as keeping the array its static constructor stored,
 with unchanged elements.
 
 The generated Lean source and identity manifest retain the assumptions; `check` reuses them and
@@ -198,8 +206,11 @@ classes and the methods of its closed generic structs are specialized from its o
 their bodies stay attributed to its pin. A closed generic struct such as `Lib.Pair<ulong>` is laid
 out from the assembly that defines it, and its type arguments may be value types of the selected
 assembly or of any pinned reference, in either direction. Reference-type arguments, reference
-fields and layout cycles are rejected, as are static field loads, `calli` and types with static
-constructors in a referenced assembly. A closed entry type argument may name one of its structs as
+fields and layout cycles are rejected, as is `calli` in a referenced assembly.
+Under a qualified [initialization assumption](#initialization-assumptions), both assemblies
+can read the reference's static readonly values and call methods of the initialized type.
+Static primitive arrays and RVA data remain restricted to the selected assembly.
+A closed entry type argument may name one of its structs as
 `Namespace.Type, Assembly`, by simple or full assembly name:
 
 ```sh
@@ -415,15 +426,17 @@ definition with the wrong storage code fails verification.
 For `layout-content`, Lean locates each supported top-level struct by its namespace and simple name
 columns in the pinned image. It checks
 sequential or explicit layout, packing, declared size, instance field order and integer field
-signatures, and explicit field offsets. The certified extraction uses those same raw layouts
-to compute sizes, alignments and offsets for its architecture. An empty selection, imports,
-missing images, or structs with unhandled fields, generics, custom attributes or interfaces
-leave the fact `not covered`. A conflicting supported layout fails the audit.
+signatures, and explicit field offsets. For a scalar inline array it checks the runtime
+attribute constructor and reads the repeat count from its argument blob. The certified
+extraction uses those same raw layouts to compute sizes, alignments and offsets for its
+architecture. An empty selection, imports, missing images, or structs with unhandled fields,
+generics, other custom attributes or interfaces leave the fact `not covered`. A conflicting
+supported layout, a duplicate inline attribute or a malformed repeat count fails the audit.
 
 For `imported-layouts`, supply the implementation image of each typed import, the file whose
 digest the extraction records for the import. Lean reconstructs each layout an import slot
 selected from its TypeDef in that image, as for `layout-content`, and compares the layout kind,
-packing, declared size, field order, field signatures and explicit offsets. The extraction
+packing, declared size, field order, field signatures, inline counts and explicit offsets. The extraction
 certificate makes the published layouts of a slot equal its selected layouts, so the check covers
 both. An extraction without selected layouts, a layout whose assembly is not pinned under the
 recorded implementation digest, or a nested struct field leaves the fact `not covered`. A
@@ -450,7 +463,12 @@ Missing pins, constrained calls, unsupported constraint types, interface dispatc
 additional metadata modules and unsupported signatures leave the fact `not covered`. Conflicting
 class identities, supported catalogs or target tables fail verification.
 
-For `generic-constraints`, Lean locates each selected method and its declaring type in the
+For `generic-constraints`, Lean first checks that the GenericParam rows of every pinned image
+are sorted by coded owner, even when no generic parameters are selected. A decreasing owner
+fails the run with `unsortedTable 42` and the first offending row number. A successful check
+of this order alone leaves the rest of the fact uncovered.
+
+Lean locates each selected method and its declaring type in the
 pinned image. It compares each parameter's ordinal, flags and complete constraint list,
 including nested reference types in pinned generic interface constraints. For value-type layouts
 it compares the direct interface implementations. A local interface such as `IClosed<Box<int>>`
@@ -727,8 +745,10 @@ closed from `pre` by `cil_loop_obligation`. The outline handles these shapes:
   `CIL.objectFieldSlot * 2 ≤ initial.heapBudget.getD (CIL.objectFieldSlot * 2)` for its slots and a `fresh1Element` def naming its
   element class; its elements start as owned nulls, the array is `fresh1` with `fresh1Identity`
   dating it after every caller allocation, and the footprint forgets its elements through
-  `Confined.forget_fresh`. An index into it that is not a literal below its length is a
-  `not outlined:` hole, as is a method with a loop.
+  `Confined.forget_fresh`. A caller's fields and array elements stay readable across the
+  allocation. A reference read from an argument array can be copied to the fresh array
+  with its formation and covariance premises. An index into the fresh array that is not
+  a literal below its length is a `not outlined:` hole, as is a method with a loop.
 - A word array keeps its `ArrayView` and element bindings beside a class instance argument or
   receiver, so indexed element reads and loops use the outline of a standalone word array. Storing
   the array into a class field also requires its `WholeArray` fact and its storage's origin to
@@ -1251,6 +1271,61 @@ option `cil.goals` set (see [PROOFS-STEPPING](PROOFS-STEPPING.md#observer-linter
 its result is cached apart from one without it. With `--format json` the goals are the report's
 `goals`. [`leancil watch --goals`](CONSUMERS.md#watch) prints them after every save.
 
+### Inspect saved goals
+
+Save the JSON from a single verification with `--goals`. An unfinished proof exits with code
+1 and still writes its report to standard output. Once the run has captured its proof inputs,
+the report includes a `revision`. You can inspect that file as often as needed without running
+Lean, opening the package or reading paths named by the report.
+
+```sh
+leancil verify artifacts/Countdown --proof Proofs/Countdown.lean --goals --format json > goals.json
+leancil obligations goals.json
+leancil obligations goals.json --id "$goal_id" --format json
+leancil obligations goals.json --compare earlier.json
+```
+
+`obligations` always emits JSON. A successful inspection means the query succeeded. It issues
+no certificate. A saved report can be edited, so use the ordinary verification and replay
+process for any assurance decision.
+
+In schema 1, `obligations` lists the open goals. Each has a proof location, a kind, a goal
+and an `id`. Use the ID verbatim with `--id`. Repeated goals at one position have separate IDs.
+An ID belongs to the selected method, theorem and input fingerprints. Reordering JSON fields
+keeps the same IDs. A changed revision or an unknown ID fails the lookup. Save a new report
+after editing a proof to see new goals.
+
+For a recognized execution goal on the extracted program, `method.index` and `cil.pc` locate
+the step. `cil.ilOffset` and `cil.instruction` identify the original instruction.
+`cil.leanInstruction` is the observation from Lean. `cil.source` uses matching PDB information
+for navigation. `unknown` explains missing fields, for example when the goal is a proposition
+with no CIL position. A goal's `diagnostics` contains zero-based indexes into the report's
+`diagnostics` at the same proof location. Those records carry available state, missing facts
+and suggestions. One tactic can leave several goals.
+
+The `observation` is `unproved`, `unsupported`, `refutation-reported`, `inconclusive` or
+`no-open-goals`. `goalsObserved` distinguishes an empty list of observed goals from an
+unavailable observation. A timeout alone supplies no counterexample.
+
+`--compare` requires the same entry method and theorem. Each field in `changes` is `same`,
+`changed` or `unknown`. `fingerprints` separates the assembly, generated extraction, extractor,
+profile, proof file, dependencies and specification. Dependencies cover the library sources,
+recorded assembly and contract inputs, and the rest of the consumer package snapshot, so even
+an unrelated change in that snapshot can invalidate an ID. The specification compares the
+printed statement and its observed definitions. If either run lacks the statement, the
+specification change is unknown.
+
+For a local MCP client, configure `leancil` as the command with arguments
+`obligations goals.json --mcp`. You may include `--compare earlier.json` before `--mcp`.
+The server uses MCP 2025-11-25 over standard input and output. To list goals, send
+`{"name":"list_obligations","arguments":{}}` as the parameters of `tools/call`. To look up
+one goal, use `{"name":"inspect_obligation","arguments":{"id":"..."}}` with its full ID.
+Both tools return the CLI result in `structuredContent` and as JSON text.
+Each call rereads only the files selected at startup,
+so replacing a file with a new report invalidates old IDs. The client cannot select paths,
+edit proofs or start verification. Each report is limited to 32 MiB and each request to
+16 KiB. Closing standard input ends the session.
+
 ## Diagnostics
 
 Method and call validation failures name the rejected item and the method containing it. A
@@ -1409,8 +1484,9 @@ the `axioms`, the `statement` and its `specification`, the definitions
 certificate's [`binding`](#reading-the-report) section; a run that issued no certificate has
 `binding` `null` and says so in `unknown.binding`. The proof's own
 Lean messages are in `messages`, and `rerun` repeats the run. With `--goals`, `goals` lists each
-open goal with its `file`, `line`, `column`, `kind` (`sorry`, `failing tactic` or `unsolved`) and
-`goal`; without it `goals` is `null` and `unknown.goals` says why, as it does when the run stopped
+open goal with its `file`, `line`, `column`, `kind` (`sorry`, `failing tactic` or `unsolved`),
+`goal` and any observed [method and CIL position](#inspect-saved-goals). Without the option
+`goals` is `null` and `unknown.goals` says why, as it does when the run stopped
 before the proof was checked. `failures` holds one record per Lean error, or per goal a tactic
 stopped on, located in the developer's file as in the text report:
 

@@ -20,7 +20,9 @@ def method2Signature : String := "System.UInt64 Outcomes.Calls::Percent(System.U
                                       locals := [], code :=
   [.ldarg 0, .call (Tests.callee 1) {}, .brfalse 5, .ldarg 0, .ret, .nop, .nop,
       .throw (some .argument)] }
-@[cil_code] def method2 : Method := { returnsValue := true, locals := [], code :=
+@[cil_code] def method2 : Method := {
+  declared := { parameters := [.primitive .uint64], returnType := .primitive .uint64 }
+  returnsValue := true, locals := [], code :=
   [.ldarg 0, .ldc_i4 (BitVec.ofInt 32 100), .conv_i8, .ble_un 7, .nop, .nop,
     .throw (some .argumentOutOfRange), .ldarg 0, .ret] }
 @[cil_code] def program : Program := [method0, method1, method2]
@@ -39,7 +41,7 @@ open CIL.Safety
 /-- Any live supported exception raises its own type, independently of its fields. -/
 theorem raises_argument (memory : Memory) (reference : Reference) (kind : CIL.ExceptionType)
     (object : ExceptionObject memory reference kind) :
-    Raises [raiseArgument] 0 [.object (.address reference)] memory kind := by
+    Raises [raiseArgument] 0 [.object (.address reference)] memory (.runtime kind) := by
   have entered : ExceptionObject memory.enterActivation reference kind :=
     ⟨object.start, object.classOf⟩
   cil_raise_steps [object.forms, entered.thrown []]
@@ -58,11 +60,11 @@ def percentContract : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post v _ _ out := out = v
-  raises v _ := if v ≤ 100 then none else some .argumentOutOfRange
+  raises v _ := if v ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
-def strictRaises (v : CIL.W64) : Option CIL.ExceptionType :=
-  if v ≤ 100 then if v = 0 then some .argument else none
-  else some .argumentOutOfRange
+def strictRaises (v : CIL.W64) : Option ExceptionIdentity :=
+  if v ≤ 100 then if v = 0 then some (.runtime .argument) else none
+  else some (.runtime .argumentOutOfRange)
 
 def strictContract : OutcomeContract CIL.W64 CIL.W64 where
   args v := [.scalar (.i64 v)]
@@ -90,6 +92,38 @@ theorem percent_holds : percentContract.Holds Extracted.program percent := by
   · have bound : ¬ v ≤ 100#64 := within
     simp only [percentContract, within, ite_false]
     cil_raise_steps [bound]
+
+/-- A permitted value reaches the normal return at the inclusive bound. -/
+theorem percent_returns : percentContract.HasReturn Extracted.program percent :=
+  percent_holds.hasReturn 100 Memory.empty_wellFormed rfl trivial rfl
+#print axioms percent_returns
+
+/-- The next value witnesses the actual exception, independently of the normal witness. -/
+theorem percent_raises : percentContract.HasException Extracted.program percent :=
+  percent_holds.hasException 101 Memory.empty_wellFormed rfl trivial
+    (exception := .runtime .argumentOutOfRange) rfl
+#print axioms percent_raises
+
+/-- An entry witness cannot silently omit a parameter or supply a word of a different width. -/
+theorem witness_signature :
+    witnessArguments Extracted.program percent [] = false ∧
+    witnessArguments Extracted.program percent [.scalar (.i32 0)] = false ∧
+    witnessArguments Extracted.program percent [.scalar (.i64 1), .scalar (.i64 2)] = false ∧
+    witnessArguments Extracted.program 3 [.scalar (.i64 1)] = false :=
+  ⟨rfl, rfl, rfl, rfl⟩
+#print axioms witness_signature
+
+/-- With a contradictory precondition even the real return of Percent supplies no witness. -/
+theorem vacuous_has_no_witness :
+    let empty := { percentContract with pre := fun _ _ => False }
+    empty.Holds Extracted.program percent ∧ ¬ empty.HasReturn Extracted.program percent ∧
+      ¬ empty.HasException Extracted.program percent := by
+  refine ⟨fun _ _ impossible => False.elim impossible, ?_, ?_⟩
+  · rintro ⟨_, _, _, _, impossible, _⟩
+    exact impossible
+  · rintro ⟨_, _, _, _, impossible, _⟩
+    exact impossible
+#print axioms vacuous_has_no_witness
 
 /-- All three outcomes come from `Percent`'s contract; its body is not unfolded. Zero returns
     from the callee and then raises in this caller. -/
@@ -188,7 +222,7 @@ theorem root_formed (strictHolds : strictContract.Holds Extracted.program strict
 
 /-- The raising-after form: zero returns from `Percent` and then raises here. -/
 example (percentHolds : percentContract.Holds Extracted.program percent) (m : Memory) (formed : m.WellFormed) :
-    Raises Extracted.program strict [.scalar (.i64 0)] m .argument := by
+    Raises Extracted.program strict [.scalar (.i64 0)] m (.runtime .argument) := by
   cil_raise_steps []
   cil_formed_outcome_call percentHolds 0 at percentSite []
   case precondition => trivial
@@ -201,7 +235,7 @@ example (percentHolds : percentContract.Holds Extracted.program percent) (m : Me
 
 #print axioms root_formed
 
-/-! A raised outcome is exactly `.thrown`: no other fault satisfies it at any fuel. -/
+/-! Neither unsupported faults nor fuel exhaustion witness a raise. -/
 
 @[cil_code] def stuck : CIL.Method :=
   { returnsValue := false, locals := [], code := [.unadmitted 0] }
@@ -210,7 +244,8 @@ example (percentHolds : percentContract.Holds Extracted.program percent) (m : Me
 /-- A hole gives an unsupported fault and leaves the method's exception behavior unknown. -/
 example (m : Memory) :
     invoke [stuck] 1 0 [] m = .error ⟨0, 0, .unsupported "Opcode not admitted"⟩ ∧
-      (∀ exception, ExecutionFault.unsupported "Opcode not admitted" ≠ .thrown exception) ∧
+      (∀ exception : ExceptionIdentity,
+        ExecutionFault.unsupported "Opcode not admitted" ≠ exception.fault) ∧
       ¬ Settled (.error ⟨0, 0, .unsupported "Opcode not admitted"⟩ :
         Except LocatedFault (Memory × List Value)) :=
   ⟨rfl, fun _ => by simp, by decide⟩
@@ -221,7 +256,7 @@ theorem spin_exhausts (m : Memory) (frame : Frame) (fuel : Nat) :
   | zero => rfl
   | succ fuel ih => exact (show run [spin] (fuel + 1) 0 0 [] frame [] m = run [spin] fuel 0 0 [] frame [] m from rfl).trans ih
 
-example (m : Memory) : ¬ Raises [spin] 0 [] m .baseException := by
+example (m : Memory) : ¬ Raises [spin] 0 [] m (.runtime .baseException) := by
   rintro ⟨fuel, fault, ran, thrown⟩
   change run [spin] fuel 0 0 [] _ [] m.enterActivation = _ at ran
   rw [spin_exhausts] at ran

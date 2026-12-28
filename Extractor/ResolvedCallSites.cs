@@ -41,11 +41,14 @@ internal sealed class ResolvedCallSites
     internal (CallKind Kind, int Method, int Arguments)? OutlineTarget(Instruction site,
         IReadOnlyDictionary<MethodDefinition, int> indices, ImportResolution? imports)
     {
-        if (site.OpCode.Code is not (Code.Call or Code.Callvirt)) return null;
+        var code = site.OpCode.Code;
+        if (code is not (Code.Call or Code.Callvirt)) return null;
         if (imports?.Slot(site) is int slot)
-            return site.OpCode.Code == Code.Callvirt
-                ? (CallKind.Instance, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count + 1)
-                : (CallKind.Static, indices.Count + slot, ((MethodReference)site.Operand).Parameters.Count);
+        {
+            var reference = (MethodReference)site.Operand;
+            return (code == Code.Callvirt ? CallKind.Instance : CallKind.Static, indices.Count + slot,
+                reference.Parameters.Count + (reference.HasThis ? 1 : 0));
+        }
         if (!direct.TryGetValue(site, out var callee) || virtualSlots.ContainsKey(site)) return null;
         var kind = TailCalls.IsCall(site) ? CallKind.Tail :
             ObjectTypes.ReceiverCall(site) ? CallKind.Instance : CallKind.Static;

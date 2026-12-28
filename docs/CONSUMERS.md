@@ -10,6 +10,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
+| Verify a catalog on every pull request | [Reusable GitHub Actions workflow](CONSUMER-CI.md) |
 | Generate proof sources from a table of variables | [Binding catalogs](#binding-catalogs) |
 | Verify a list of existing extractions | [Batch verification](#batch-verification) |
 | Compile proofs without certifying them | [Check compilation](#check-compilation) |
@@ -110,11 +111,14 @@ A change to a named interface source selects the gate with `--changed`.
 | `assembly` or `build` | Exactly one per gate and variant: a built assembly, or a project of `projects` to build. |
 | `projects.<name>` | The project's `path`, the file name of the `assembly` it builds and default build `properties`. |
 | `build.properties` | Build properties that replace the project's defaults of the same name. |
+| `expectedContract` | The reviewed contract constant and its [closure digest](#pin-a-reviewed-contract). Applies to production and every proof or refutation of a variant. |
 | `variants[].profiles` | A nonempty subset of the gate's profiles; the default is all of them. |
 | `variants[].expect` | `certifies`, `rejected` or `unchanged`; see the table of verdicts below. |
 | `variants[].proof`, `variants[].theorem` | Given together, they replace the gate's proof and theorem for the variant. `proof` is a path, or a `template` and optional `values` as for a refutation. |
 | `variants[].statement` | `independent` lets a `certifies` variant verify a theorem other than production's statement, such as one that accepts a witness. It is never the default. |
 | `imports`, `importImplementations`, `importSha256`, `importInterfaceSha256` | [Contract imports](CONTRACT-INTERFACES.md) of the gate, as the `extract` options `--import`, `--import-implementation`, `--import-sha256` and `--import-interface-sha256`: a list of sidecars and three objects keyed by assembly simple name. Paths are relative to the manifest. Every variant of the gate extracts with them. |
+| `assumptions` | Path to the [assumed contracts](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods) file, relative to the manifest. Omitting the key or setting it to `null` inherits `defaults.assumptions`. Use `""` to clear the default and extract the helper bodies. A change to the file or a module it names selects each gate using it under `--changed`. |
+| `references` | A list of [referenced assemblies](CLI.md#extract-from-referenced-assemblies) relative to the manifest. Every variant passes these DLLs to `extract --reference`, which pins each DLL's identity, MVID and SHA-256 for replay. A gate can replace the default list with `[]`. |
 | `variants[].initializedTypes` | Replaces the gate's list. |
 | `variants[].program` | `same`, `renamed` or `different`: how the variant's program must relate to production's. Required with `unchanged` or `programOf`. |
 | `variants[].programOf` | Another variant of the gate whose extraction `program` compares with instead of production's. It must run under the same profiles. |
@@ -122,7 +126,7 @@ A change to a named interface source selects the gate with `--changed`.
 | `templates.<name>` | A template's `path` and default `values`; a use that names it merges its own `values` over these. |
 | `profiles.<name>` | An `@file` execution profile, relative to the manifest, that gates and variants name by `<name>`. |
 | `generatedRoot` | Required with any template: the directory under `proofRoot` that receives instantiated proofs. |
-| `defaults` | `assembly` or `build`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
+| `defaults` | `assembly` or `build`, `references`, `assumptions`, `initializedTypes`, `typeArguments`, `interfaceContracts`, `interfaceSources` and the contract import keys for every gate that does not give its own; each key is taken separately. |
 | `selection.all`, `selection.ignore` | Path prefixes, relative to the manifest, for `--changed`: a path under an `all` prefix selects every row, and one under an `ignore` prefix selects nothing. The two lists must not overlap. |
 | `catalogs` | [Binding catalogs](#binding-catalogs), relative to the manifest, each of whose generated gates is a gate of this manifest. |
 
@@ -137,7 +141,9 @@ reference other projects, and a multi-targeted project should select one framewo
 `TargetFramework` property. A build failure fails every variant that uses it; the other variants
 still run. The build runs the consumer's project, which is executable code like its Lake package.
 
-A gate that a catalog generates has no variants and takes its assembly or build from `defaults`.
+A gate that a catalog generates takes its production assembly or build from `defaults`.
+The family's optional `gate.variants` list applies unchanged to every row. Its paths and project
+names use the same rules as variants listed directly in the manifest.
 No gate the manifest lists may name a method that a catalog generates; give a different proof for
 one of a catalog's rows as a `handwritten` entry of the catalog. `gates` writes the sources of
 every catalog, then every template-generated proof, before it reads or hashes any proof source,
@@ -159,7 +165,7 @@ within the compared program (or that decode to `unadmitted` under the profile), 
 assembly's scope and version, program-wide static-field identity hashes (retaining exact aliasing
 between sites), and struct layout declarations that do not change computed field offsets, sizes,
 alignments, storage types or `byRefLike` (such as `Sequential` vs `Explicit` layout kind and
-interface lists). In an extraction of several methods, a CoreLib constructor row that an exception
+interface lists). Even for a single caller, a CoreLib constructor row that an exception
 construction appends after the local methods compares by its CoreLib definition and its decoded
 method, and a row where the other program has a local method gives `different`. The gate compares
 method signatures separately. Equal bodies and signatures give `same`. A signature change alone
@@ -289,7 +295,13 @@ before its proof is checked, `stage` and `error` name that step. An `unchanged` 
 `status` is `unchanged` and its `proof` and `theorem` are the gate's, unchecked. A certifying row
 whose caller relies on an [assumed contract](CONTRACT-INTERFACES.md#assumed-contracts) passes with
 `status` `verified-assuming` in place of `verified`, and the text output prints an `ASSUMING` line
-for it and counts such rows in its summary. The JSON
+for it and counts such rows in its summary. When every contract it assumes is of its own
+assemblies' methods and other rows prove them, the row is `verified-composed` instead, with a
+`COMPOSED` line. The `assumes` array lists those contracts and a production row's `proves`
+names the contract it proves of its entry. Both include the audited `closureDigest` and the
+`libraryKey` for the library and toolchain used to check it (see
+[assumed contracts of the extracted assembly's methods](CONTRACT-INTERFACES.md#assumed-contracts-of-the-extracted-assemblys-methods)).
+The JSON
 document has `schema`, `passed` and `failed` counted over these results, `variants` holding them,
 and `requests` as `verify-batch --format json` prints them. The exit code is `0` only when every variant passed.
 
@@ -312,7 +324,7 @@ paths select by file kind:
   assembly compiled from that file, as the assemblies' portable PDBs record. Matching is textual:
   `const`, `enum`, `DefaultParameterValue`, `DefaultParameterValueAttribute` and assignments
   count even in a comment. A removed file counts as declaring an inlined value.
-- An assembly selects the variants extracted from it.
+- An assembly selects the variants extracted from it and those listing it in `references`.
 - A `.csproj`, `.props` or `.targets` file selects every candidate.
 
 A variant whose program is compared still extracts the variant it compares with, and a variant
@@ -351,9 +363,17 @@ seconds. The text form prints one group per line. An empty selection plans no gr
 `manifest` is the digest of the current manifest and catalogs; it takes no selection option.
 `--require-results directory --plan plan.json` reads every `*.json` file under the directory,
 each of which must be a results file. It fails unless each row the plan selected has exactly one
-result, with `status` `verified`, `verified-assuming`, `rejected` or `unchanged`, and every file
-has the plan's `manifest` and `revision`, and prints a `MISSING`, `DUPLICATE`, `FAILED` or `FOREIGN` line for
-each row id that breaks a rule. A plan with no rows passes.
+result, with `status` `verified`, `verified-assuming`, `verified-composed`, `rejected` or
+`unchanged`, and every file has the plan's `manifest` and `revision`, and prints a `MISSING`,
+`DUPLICATE`, `FAILED` or `FOREIGN` line for each row id that breaks a rule. It composes the rows of
+all files together, so a callee proved in another group discharges its callers, and prints a
+`COMPOSED` or `ASSUMING` line for each row that ends so. A plan with no rows passes.
+
+Add `--format json` to the results check for a single object with a boolean `passed`,
+a `problems` array of diagnostic strings and a `results` object in the same format as
+`--results`. Check `passed` and the exit code before relying on the report. The merged
+`results.rows` follow plan order and carry the verdicts after composition across groups.
+The report retains failed rows for diagnosis and omits missing, duplicate and foreign rows.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
 run. Restore only support that a trusted run exported, such as a run of the same repository on a
@@ -453,9 +473,9 @@ expands as follows:
 - Each `assign` entry, in order, adds its `set` variables to every row that matches its `match`.
 - A `handwritten` entry gives variables, a `proof` and a `theorem`. Every row it matches takes
   that proof and theorem and generates no source. An entry that matches no row adds a row of its
-  own, which needs the variables of the gate's name, method and profiles.
+  own, which needs the variables of the gate's name, method, profiles and any expected contract.
 - Each row yields a gate by recursively expanding each `@NAME@` and `@for NAME [sep "TEXT"]@ ... @end for@`
-  block of the `gate` patterns with the row's values, and, unless the row is handwritten, a source
+  block of the `gate` patterns outside `variants` with the row's values and, unless handwritten, a source
   at `proof` with the template's text expanded the same way. Values in `dimensions`, `rows`, and
   `assign[].set` are strings (which may be empty or span lines) or JSON arrays of objects for
   `@for` repetition (including nested arrays); `exclude`, `assign[].match`, and `handwritten` match
@@ -485,6 +505,84 @@ a catalog's `generatedRoot` that no row produces, and verifies each generated ga
 one. Generated sources are ordinary proof sources: they are hashed, elaborated, kernel-replayed
 and audited like handwritten files, and generation establishes no theorem. Use the extractor's
 [profile templates](PROOFS-BINDING.md#generated-profile-templates) for shared extracted bodies.
+
+### Pin a reviewed contract
+
+To check a generated proof against a separately reviewed specification, add these fields to the
+family's `gate` and supply `spec` and `digest` in each row. A gate listed directly in the manifest
+can use literal values for both fields.
+
+```json
+{
+  "expectedContract": { "constant": "@spec@", "sha256": "@digest@" },
+  "variants": [
+    { "name": "other", "assembly": "alternate/Library.dll", "expect": "certifies" }
+  ]
+}
+```
+
+In a Lean file importing `CIL.Interface.Closure` and the reviewed definitions, run
+`#leancil_contract_closure Arithmetic.add` with the fully qualified contract name. Use that name
+as `constant` and the lowercase SHA-256 of the UTF-8 bytes of the decoded `canonical` JSON string
+as `sha256`, with no trailing newline. Review changes to that digest separately from the proof.
+The [canonical closure](CONTRACT-INTERFACES.md#sidecar-schema-1) covers the definition and the
+consumer definitions it depends on. It references CIL and toolchain declarations by name.
+
+Production must state the named method or outcome contract's `Holds` directly on
+`Extracted.program` at index zero. The audit compares the closure in the replayed proof environment
+before writing a certificate. A certifying variant proves the same statement and a rejected
+variant refutes it, each with the same closure. A pinned gate disallows `statement: independent`.
+An `unchanged` variant only compares programs. Compile-only checks make no contract claim.
+
+A mismatch fails the affected row and identifies its gate, profile and variant. A passing proof
+row records `expectedContract` in the results and in the certificate's `statementIdentity` when
+it has a certificate. When collecting jobs, `--require-results` checks the recorded pin too.
+
+### Require a reachable outcome
+
+A proof of `Holds` can succeed if no input satisfies the precondition. To require an
+admissible execution as well, include a second theorem in the proof and name it in the pin.
+For example, a catalog can request a return from its reviewed method.
+
+```json
+{
+  "expectedContract": {
+    "constant": "@spec@",
+    "sha256": "@digest@",
+    "witness": { "kind": "method-return", "theorem": "@name@.exampleCall" }
+  }
+}
+```
+
+The witness theorem must state the indicated predicate directly on the named contract,
+`Extracted.program` and method zero. Use the same proof package as the correctness theorem.
+
+| Kind | Predicate | Evidence to supply alongside the correctness theorem |
+| --- | --- | --- |
+| `method-return` | `MethodContract.HasReturn` | A permitted call |
+| `outcome-return` | `OutcomeContract.HasReturn` | A permitted call whose `raises` is `none` |
+| `outcome-exception` | `OutcomeContract.HasException` | A permitted call selecting a particular exception |
+
+For a two-word addition with an unrestricted precondition, a proof of
+`Arithmetic.add.HasReturn Extracted.program 0` can use
+`Arithmetic.correctness.hasReturn (0, 1) Memory.empty_wellFormed rfl trivial`.
+Supply the input, well-formedness of the initial memory, agreement of the arguments with the
+entry signature and the precondition proof. The outcome helpers `hasReturn` and `hasException`
+also take the equation selecting that outcome. The proof establishes the actual checked return
+within the footprint and postcondition, or the declared exception.
+
+Witnesses cover static methods with zero or more signed or unsigned 32-bit or 64-bit integer
+arguments. They concern the selected profile in the checked model. The certificate's runtime
+and initialization assumptions still apply. Calls under imported or assumed contracts are
+unsupported. A missing, mismatched or unproved witness fails verification when requested.
+Each certifying variant needs its own evidence. Refutations and program comparisons make
+no claim about reaching the specified outcome.
+
+The certificate's `statementIdentity.nonVacuity` and the result row's `nonVacuity` record
+the witness theorem, kind and audited axioms. Their absence gives no evidence of a feasible
+call. The scope is `oneModelExecution` and `domainCoverage` stays `notChecked`. Review which
+inputs the precondition excludes and whether all intended outcomes are covered separately.
+
 ## Proof-authoring workspace
 
 `leancil workspace` generates one method's extraction into the proof's Lake package so the proof
@@ -646,7 +744,9 @@ module therefore changes nothing verification reads, and a certificate depends o
 The whole-library cache key covers the framework sources and build configuration, the
 runtime identifier, the Lean compiler and checker binaries, and the cache format. Independent
 builds can have the same key and different compiled bytes. For example, a module may record
-the absolute path of its source in a temporary build directory.
+the absolute path of its source in a temporary build directory. A generated binder name can
+also depend on which command first requests an equation. Canonical fingerprints omit stored
+linter diagnostics but retain declaration names, binder names and proof terms.
 
 Keep each build with its own `cache-manifest.json` and the trusted digest or local receipt
 for that manifest. A different build's digest cannot authenticate changed files, even if

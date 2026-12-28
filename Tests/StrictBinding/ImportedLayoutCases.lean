@@ -1,8 +1,9 @@
 import Extracted
 import LayoutImage
 import StrictBinding.ImportedLayouts
+import Tests.StrictBinding.Mutation
 
-/-! Imported layout checks of the compiled DeepCli.Layouts Overlay rows, as extracted and forged. -/
+/-! Physical and imported layout checks of scalar structs in the compiled DeepCli.Layouts. -/
 
 namespace ImportedLayoutCases
 open StrictBinding CIL.Extraction
@@ -45,5 +46,105 @@ theorem forged :
       some false ∧
     (checkImportedLayouts images [slot []]).toOption = some false := by decide +kernel
 #print axioms forged
+
+/-- The fixture has a multi-byte repeat count and one signed 32-bit field. -/
+private def buffer : RawLayout := {
+  identity := Extracted.assembly0Scope ++ "::Gates.Buffer"
+  declaration := [⟨name!"Gates", name!"Buffer"⟩]
+  explicit := false, packing := -1, declaredSize := -1
+  inlineLength := some 513, fields := [⟨.signed32, none⟩] }
+
+/-- The pinned assembly containing Buffer, Pair and Other. -/
+private def pinned : PinnedImage := ⟨Extracted.assembly0Scope, LayoutImage.image⟩
+
+/-- Buffer's repeat count is covered both directly and through import slots. -/
+theorem inlineCoverage :
+    LayoutContentChecked images [buffer] [] true ∧
+    ImportedLayoutsChecked images [slot [buffer]] true ∧
+    LayoutContentChecked images [{ buffer with
+      identity := Extracted.assembly0Scope ++ "::Gates.Other"
+      declaration := [⟨name!"Gates", name!"Other"⟩], inlineLength := none }] [] false := by
+  decide +kernel
+#print axioms inlineCoverage
+
+/-- A forged count, a missing count and a different element type all contradict the image. -/
+theorem inlineClaims :
+    let rejects := fun layout => Tests.StrictBinding.failsWith
+      (checkLayoutContent images [layout] []) (.layoutMismatch buffer.identity)
+    rejects { buffer with inlineLength := some 1 } ∧
+    rejects { buffer with inlineLength := none } ∧
+    rejects { buffer with fields := [⟨.signed16, none⟩] } := by decide +kernel
+#print axioms inlineClaims
+
+/-- Find the CustomAttribute token for a named struct without relying on compiler row order. -/
+private def attributeToken (image : PreparedImage) (name : String) : Option Nat := do
+  let some owner ← (enumDefinition? image 0 [bytesOf "Gates", bytesOf name]).toOption | none
+  let table := 0x0c
+  for index in [:image.layout.rowCount table] do
+    let token := StrictBinding.tokenOf table (index + 1)
+    if (← (image.layout.cell image.view token 0).toOption) == owner * 32 + 3 then return token
+  none
+
+/-- Keep the attribute name but change its constructor parameter or AssemblyRef version. -/
+private def lookalikes : Option Bool := do
+  let image ← (prepareOne pinned).toOption
+  let token ← attributeToken image "Buffer"
+  let coded ← (image.layout.cell image.view token 1).toOption
+  let member := image.layout.cellOfRow image.view Table.memberRef (coded / 8)
+  let key ← (member 2).toOption
+  let start := image.layout.pe.blobs.start + key
+  let (prefixSize, length) ← (blobPrefix image.view start).toOption
+  let parent ← (member 0).toOption
+  let scope ← (image.layout.cellOfRow image.view Table.typeRef (parent / 8) 0).toOption
+  let reference := StrictBinding.tokenOf Table.assemblyRef (scope / 4)
+  let (version, _) ← (image.layout.cellAt reference 0).toOption
+  let uncovered := fun offset =>
+    let changed := Tests.StrictBinding.flipByte pinned.image offset 1
+    (checkLayoutContent [{ pinned with image := changed }] [buffer] []).toOption == some false
+  return uncovered (start + prefixSize + length - 1) && uncovered version
+
+/-- A UInt32 parameter or a different runtime version leaves the layout uncovered. -/
+theorem exactConstructor : lookalikes = some true := by decide +kernel
+#print axioms exactConstructor
+
+/-- Reject malformed attributes before comparing the physical count with any emitted claim. -/
+private def mismatch (bytes : ImageBytes) : Option Bool := do
+  let image ← (prepareOne { pinned with image := bytes }).toOption
+  return Tests.StrictBinding.failsWith (physicalLayout [image] buffer.identity buffer.declaration)
+    (.layoutMismatch buffer.identity)
+
+/-- Give the second real InlineArray row the same parent as the first. -/
+private def duplicateAttribute : Option Bool := do
+  let image ← (prepareOne pinned).toOption
+  let first ← attributeToken image "Buffer"
+  let second ← attributeToken image "Pair"
+  let parent ← (image.layout.cell image.view first 0).toOption
+  let (offset, width) ← (image.layout.cellAt second 0).toOption
+  mismatch (Tests.StrictBinding.writeImageBytes pinned.image offset (littleBytes width parent))
+
+/-- Two candidate lengths for one TypeDef cannot give complete coverage. -/
+theorem duplicateRejected : duplicateAttribute = some true := by decide +kernel
+#print axioms duplicateRejected
+
+/-- Replace the complete argument blob, retaining the assembly identity and attribute row. -/
+private def replaceBlob (blob : List Nat) : Option Bool := do
+  let image ← (prepareOne pinned).toOption
+  let token ← attributeToken image "Buffer"
+  let key ← (image.layout.cell image.view token 2).toOption
+  let start := image.layout.pe.blobs.start + key
+  mismatch (Tests.StrictBinding.writeImageBytes pinned.image start (blob.length :: blob))
+
+/-- Neither zero nor a negative signed count can be used as a repeat count. -/
+theorem nonpositiveRejected :
+    replaceBlob [1, 0, 0, 0, 0, 0, 0, 0] = some true ∧
+    replaceBlob [1, 0, 1, 2, 0, 128, 0, 0] = some true := by decide +kernel
+#print axioms nonpositiveRejected
+
+/-- A wrong prolog, a missing byte or a nonzero named-argument count invalidates the blob. -/
+theorem malformedRejected :
+    replaceBlob [0, 0, 1, 2, 0, 0, 0, 0] = some true ∧
+    replaceBlob [1, 0, 1, 2, 0, 0, 0] = some true ∧
+    replaceBlob [1, 0, 1, 2, 0, 0, 1, 0] = some true := by decide +kernel
+#print axioms malformedRejected
 
 end ImportedLayoutCases

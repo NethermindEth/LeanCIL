@@ -76,7 +76,12 @@ internal static class MethodSelector
         reference.Parameters.Select(parameter => NormalizeType(parameter.ParameterType.FullName))
             .SequenceEqual(selector.Parameters);
 
-    internal static MethodDefinition Resolve(ModuleDefinition module, string selector)
+    internal static MethodDefinition Resolve(ModuleDefinition module, string selector) =>
+        ResolveOrNull(module, selector) ?? throw Rejections.Tag(Rejection.Selector,
+            new InvalidDataException($"No method matches selector '{selector}'"));
+
+    /// <summary>Returns null for an absent method. An ambiguous or malformed selector still fails.</summary>
+    internal static MethodDefinition? ResolveOrNull(ModuleDefinition module, string selector)
     {
         var (declaringType, methodName, returnType, parameters) = Parse(selector);
 
@@ -93,7 +98,7 @@ internal static class MethodSelector
         return matches.Length switch
         {
             1 => matches[0],
-            0 => throw Rejections.Tag(Rejection.Selector, new InvalidDataException($"No method matches selector '{selector}'")),
+            0 => null,
             _ => throw Rejections.Tag(Rejection.Selector, new InvalidDataException($"Ambiguous method selector '{selector}'. Candidates:\n" +
                 string.Join("\n", matches.Select(method => "  " + method.FullName).Order(StringComparer.Ordinal))))
         };
