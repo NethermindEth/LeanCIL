@@ -45,64 +45,10 @@ jobs:
           global-json-file: global.json
       - name: Determine certified library source key and release tag
         id: identity
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          identity_output="$(dotnet run --file scripts/PackageCertifiedLibrary.cs -- --release-tag)"
-          source_key=""
-          release_tag=""
-          while IFS='=' read -r k v; do
-            v="${v%$'\r'}"
-            case "$k" in
-              source-key) source_key="$v" ;;
-              release-tag) release_tag="$v" ;;
-            esac
-          done <<< "$identity_output"
-          if [[ -z "$source_key" || -z "$release_tag" ]]; then
-            echo "Failed to determine certified library source key:" >&2
-            printf '%s\n' "$identity_output" >&2
-            exit 1
-          fi
-          if [[ "$REF" == refs/tags/v* ]]; then
-            tag="$REF_NAME"
-            version="${tag#v}"
-            prerelease="false"
-          elif [[ "$REF" == refs/heads/main && "$EVENT_NAME" == "push" ]]; then
-            tag="$release_tag"
-            version="0.1.0-main.${source_key:0:12}"
-            prerelease="true"
-          else
-            tag="${INPUT_TAG:-v0.0.0-manual}"
-            version="${tag#v}"
-            prerelease="true"
-          fi
-          if [[ -z "$tag" || -z "$version" ]]; then
-            echo "Failed to determine release tag or package version." >&2
-            exit 1
-          fi
-          publish_needed="true"
-          if [[ "$REF" == refs/heads/main && "$EVENT_NAME" == "push" ]]; then
-            if assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null)"; then
-              if grep -Fxq "certified-library-release.linux-x64.json" <<< "$assets" && \
-                 grep -Fxq "certified-library-release.win-x64.json" <<< "$assets" && \
-                 grep -Fxq "certified-library-release.osx-arm64.json" <<< "$assets"; then
-                echo "Certified libraries for $tag are already published for all runtimes; skipping rebuild."
-                publish_needed="false"
-              fi
-            fi
-          fi
-          {
-            echo "source-key=$source_key"
-            echo "release-tag=$tag"
-            echo "package-version=$version"
-            echo "prerelease=$prerelease"
-            echo "publish-needed=$publish_needed"
-          } >> "$GITHUB_OUTPUT"
+        run: dotnet run --file scripts/ReleaseWorkflow.cs -- plan
 
   certify:
     name: Certify and package (${{ matrix.rid }})
@@ -176,21 +122,16 @@ jobs:
       - name: Download certified release assets for all runtimes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: certified-library-release-*
+          # Only runtime pairs. A rerun can also see the combined bundle from an earlier attempt.
+          pattern: certified-library-release-*-*
           merge-multiple: true
           path: artifacts/release
       - name: Pack leancil tool with all runtime release descriptors
-        shell: bash
         env:
+          RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
           PACKAGE_VERSION: ${{ needs.plan.outputs.package-version }}
-        run: |
-          for rid in linux-x64 win-x64 osx-arm64; do
-            test -f "artifacts/release/certified-library-release.$rid.json"
-          done
-          dotnet pack Extractor/Extractor.csproj -c Release \
-            -p:CertifiedLibraryReleaseDirectory="$PWD/artifacts/release" \
-            -p:PackageVersion="$PACKAGE_VERSION" \
-            --output artifacts/tool-package
+          INPUT_TAG: ${{ inputs.tag }}
+        run: dotnet run --file scripts/ReleaseWorkflow.cs -- pack
       - name: Upload combined release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -204,23 +145,8 @@ jobs:
         if: >-
           startsWith(github.ref, 'refs/tags/v') ||
           (github.ref == 'refs/heads/main' && github.event_name == 'push')
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.release-tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release-tag }}
           SOURCE_KEY: ${{ needs.plan.outputs.source-key }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg --clobber
-          elif [ "$PRERELEASE" = "true" ]; then
-            gh release create "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg \
-              --target "$COMMIT_SHA" \
-              --title "Certified library $SOURCE_KEY" \
-              --notes "Certified LeanCIL libraries (linux-x64, win-x64, osx-arm64) for source key \`$SOURCE_KEY\` built from \`$COMMIT_SHA\`. Download \`certified-library-release.*.json\` into a pinned directory and set \`LEANCIL_CERTIFIED_LIBRARY_DESCRIPTOR\`, or install the attached \`leancil\` tool package." \
-              --prerelease
-          else
-            gh release create "$TAG" artifacts/release/* artifacts/tool-package/*.nupkg \
-              --title "$TAG" --generate-notes
-          fi
+        run: dotnet run --file scripts/ReleaseWorkflow.cs -- publish

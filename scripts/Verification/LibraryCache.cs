@@ -347,8 +347,11 @@ partial class Program
         return (Directory.Exists(full) ? Path.Combine(full, ReleaseDescriptorName(runtime)) : full, true);
     }
 
-    static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key) => asset.Schema == 1 &&
-        asset.Runtime == RuntimeInformation.RuntimeIdentifier && asset.LibraryKey == key &&
+    static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key) =>
+        ValidReleaseAsset(asset, key, RuntimeInformation.RuntimeIdentifier);
+
+    static bool ValidReleaseAsset(CertifiedReleaseAsset asset, string key, string runtime) => asset.Schema == 1 &&
+        asset.Runtime == runtime && asset.LibraryKey == key &&
         asset.Tag is not null && Regex.IsMatch(asset.Tag, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") &&
         asset.Archive == ReleaseAssetName(asset.Runtime, key) &&
         asset.ArchiveBytes is > 0 and <= 4L * 1024 * 1024 * 1024 &&
