@@ -125,6 +125,29 @@ if (rejected.Code != 1 || File.Exists(Path.Combine(mixed, "Extracted.lean")) ||
 Console.WriteLine("PASS mixed delegate cache rejected");
 
 const string repeatSelector = "Strings::Repeat(System.Int32,System.Char)";
+
+// The search for other cache accesses covers the whole module, but it resolves only fields that can be a cache.
+var unrelated = Path.Combine(root, "UnpinnedField");
+Directory.CreateDirectory(unrelated);
+var unrelatedDll = Path.Combine(unrelated, "Examples.dll");
+using (var module = ModuleDefinition.ReadModule(assembly))
+{
+    var vendor = new AssemblyNameReference("Vendor", new Version(1, 0, 0, 0));
+    module.AssemblyReferences.Add(vendor);
+    var box = new TypeReference("Vendor", "Box", module, vendor);
+    var read = new MethodDefinition("ReadVendor", Mono.Cecil.MethodAttributes.Public |
+        Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Int32);
+    read.Parameters.Add(new ParameterDefinition(box));
+    var il = read.Body.GetILProcessor();
+    il.Emit(OpCodes.Ldarg_0);
+    il.Emit(OpCodes.Ldfld, new FieldReference("Value", module.TypeSystem.Int32, box));
+    il.Emit(OpCodes.Ret);
+    module.GetType("Examples.Strings").Methods.Add(read);
+    module.Write(unrelatedDll);
+}
+Run(["dotnet", ExtractorPath, "extract", unrelatedDll, repeatSelector, unrelated]);
+Console.WriteLine("PASS delegate cache beside a field of an unpinned assembly");
+
 foreach (var (mutation, expected) in new[]
 {
     ("cacheCleared", "every access to the cache is such a window with the same target"),

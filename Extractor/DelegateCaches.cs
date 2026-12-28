@@ -281,17 +281,21 @@ internal static class DelegateCaches
             _ => true
         });
 
-    // Every static field access of the module, with the method holding it, by the field it names.
+    // Every access of a private nested class's static field in the module, with the method holding it, by its field.
+    // `Validate` admits no other cache or receiver. Resolving any other field could need an unpinned assembly.
     static Dictionary<FieldDefinition, List<(MethodDefinition Method, Instruction Site)>> Uses(
         ModuleDefinition module) =>
         uses.GetValue(module, static module =>
         {
             Dictionary<FieldDefinition, List<(MethodDefinition, Instruction)>> accesses = [];
+            var candidates = module.GetTypes().Where(type => type.IsNestedPrivate).SelectMany(type => type.Fields)
+                .Where(field => field.IsStatic).Select(field => (field.DeclaringType.FullName, field.Name)).ToHashSet();
             foreach (var method in module.GetTypes().SelectMany(type => type.Methods).Where(method => method.HasBody))
             {
                 foreach (var instruction in method.Body.Instructions)
                 {
                     if (instruction.Operand is FieldReference reference &&
+                        candidates.Contains((reference.DeclaringType.GetElementType().FullName, reference.Name)) &&
                         reference.Resolve() is { IsStatic: true } field)
                     {
                         if (!accesses.TryGetValue(field, out var sites))
