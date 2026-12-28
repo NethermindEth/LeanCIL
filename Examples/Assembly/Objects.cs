@@ -447,4 +447,12 @@ public static class Objects
         Bump(first, amount);
         Bump(second, amount);
     }
+
+    /// <summary>Copies the first node into a fresh array before reading a caller's field.</summary>
+    public static ulong CopyAndRead(Node?[] nodes, Node node)
+    {
+        var copy = new Node?[1];
+        copy[0] = nodes[0];
+        return node.Value;
+    }
 }
