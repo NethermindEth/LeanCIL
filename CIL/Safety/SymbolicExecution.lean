@@ -7180,16 +7180,23 @@ def unlinkedPc (body pc : Expr) (facts : Array Term := #[]) : TacticM Bool := wi
   statesNone fact
 
 open Lean Elab Tactic Meta in
-/-- A known empty link selects runtime model lookup for a call or constructor at the fetched pc. -/
-def unlinkedModelSite (operation : Name) (instructionFound : Term) (facts : Array Term) : TacticM Bool :=
-    withMainContext do
+/-- The link expression proved at a fetched call or constructor, if the lookup is known. -/
+private def fetchedLink? (operation : Name) (instructionFound : Term) (facts : Array Term) :
+    TacticM (Option Expr) := withMainContext do
   unless operation == ``CIL.Instruction.call || operation == ``CIL.Instruction.newobj do
-    return false
+    return none
   let found ← instantiateMVars (← inferType (← Term.elabTerm instructionFound none))
-  let some (_, lookup, _) := found.consumeMData.eq? | return false
-  let some (code, pc) := indexedLookup? lookup | return false
-  let some #[body] := argumentsOf? code ``CIL.Method.code 1 | return false
-  unlinkedPc body pc facts
+  let some (_, lookup, _) := found.consumeMData.eq? | return none
+  let some (code, pc) := indexedLookup? lookup | return none
+  let some #[body] := argumentsOf? code ``CIL.Method.code 1 | return none
+  let some proof ← stepLinkFact? body pc facts | return none
+  return (← inferType proof).eq?.map (·.2.2)
+
+open Lean Elab Tactic in
+/-- A known empty link selects runtime model lookup for a call or constructor. -/
+def unlinkedModelSite (operation : Name) (instructionFound : Term) (facts : Array Term) :
+    TacticM Bool := do
+  return (← fetchedLink? operation instructionFound facts).any (·.isAppOf ``Option.none)
 
 open Lean Elab Tactic Meta in
 /-- One `run` step: prove the method and instruction lookups once, then apply only the
@@ -7213,20 +7220,25 @@ def cilRunStepNodes (facts : Array Term) : TacticM Unit := withMainContext do
     | none => pure false
   let (methodSyntax, instructionSyntax, operation) ←
     cilFetchedOp ``CIL.Safety.run_next (fun e => e.eq?.map (·.2.1)) 3 facts
-  -- A construction under an `.object` link runs its constructor as a call before continuing in
-  -- the caller; under an `.aggregate` link it steps on as any other instruction does.
+  -- An aggregate constructor or a zero-length String.Create can continue without a callee.
+  -- Retrying a failed direct call as an ordinary step repeats the failed proof search.
   let constructs := operation == ``CIL.Instruction.newobj
-  let modelled ← unlinkedModelSite operation instructionSyntax facts
+  let link ← fetchedLink? operation instructionSyntax facts
+  let modelled := link.any (·.isAppOf ``Option.none)
+  let callback := link.any fun value =>
+    match argumentsOf? value ``Option.some 2 with
+    | some #[_, target] => target.consumeMData.isAppOf ``CIL.Link.indirect
+    | _ => false
   -- These fault before their callee runs: a call site the link table omits, a short heap
   -- budget, a null receiver, or a receiver whose class a dispatch table omits.
   let faultsFirst := constructs || callsCallee operation
   evalTactic (← if operation == ``CIL.Instruction.ret then
       `(tactic| cil_checked_return_at $methodSyntax $instructionSyntax [$facts,*])
     else if (callsCallee operation || constructs) && !modelled then
-      let call ← if constructs then
-          `(tactic| first
-            | cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*]
-            | cil_checked_next_at $methodSyntax $instructionSyntax [$facts,*])
+      let call ← if constructs || callback then
+        `(tactic| first
+          | cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*]
+          | cil_checked_next_at $methodSyntax $instructionSyntax [$facts,*])
         else `(tactic| cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*])
       if faulting && faultsFirst then
         `(tactic| first

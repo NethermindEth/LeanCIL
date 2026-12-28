@@ -995,6 +995,19 @@ internal static class MetadataValidation
                 callSites?.Add(instruction, callee);
                 Enter(callee, reference, instruction);
             }
+            // `String.Create` enters the callback its folded delegate names, a body of this module.
+            void CallbackSite(Instruction instruction, DelegateCaches.Fold fold)
+            {
+                if (module != selected)
+                    throw new InvalidDataException(
+                        "Unsupported String.Create callback in a referenced assembly: " + method.FullName);
+                DelegateCaches.Validate(method, fold);
+                var target = fold.Target is GenericInstanceMethod || fold.Target.DeclaringType is GenericInstanceType
+                    ? specializations.Instantiate(fold.Target)
+                    : fold.Target.Resolve() ?? throw Call("Unresolved call", fold.Target, method, instruction);
+                callSites?.AddCallback(instruction, target);
+                Enter(target, fold.Target, instruction);
+            }
             void StaticLoad(Instruction instruction, FieldReference loaded)
             {
                 StaticValues.Value value;
@@ -1035,8 +1048,20 @@ internal static class MetadataValidation
                 }
                 if (value.Initializer is { } initializer) Enter(initializer, initializer, instruction);
             }
+            var delegates = DelegateCaches.Analyze(method);
             foreach (Instruction instruction in reachable)
             {
+                // A folded delegate cache keeps only its target's address, which the call enters.
+                if (delegates.Owned.Contains(instruction))
+                {
+                    continue;
+                }
+                if (delegates.Calls.TryGetValue(instruction, out var fold))
+                {
+                    if (!Check(method, instruction, () => CallbackSite(instruction, fold)))
+                        skipped.Add(instruction);
+                    continue;
+                }
                 if (instruction.OpCode.Code == Code.Calli && instruction.Operand is Mono.Cecil.CallSite site)
                 {
                     Check(method, instruction, () =>

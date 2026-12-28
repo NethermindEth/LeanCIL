@@ -871,7 +871,51 @@ The model checks the operands in that order, as the runtime does.
 A created string is an instance of CoreLib's `System.String`, charged to `Memory.heapBudget` like any instance (`allocateString`), and holds the bytes a loaded literal holds: its length, four bytes of padding, two bytes per UTF-16 code unit and a two-byte terminator.
 That layout is the model's, not the runtime's object layout; an object reference carries no byte position, so no code reads a string's bytes, and the layout only records which code units the string holds.
 Running out of budget is the model's `allocationFailure`, which is not a CLR exception.
+
+`string.Create(int length, TState state, SpanAction<char, TState> action)` of System.Runtime, under `call` without `tail.`, runs as .NET 11's `string.Create` ([StringCreate](../Examples/Proofs/StringCreate.lean)).
+A negative length throws `System.ArgumentOutOfRangeException`, and a zero length returns `string.Empty` without invoking the action.
+Any other length allocates the string as the constructor above does, with every code unit zero, as `FastAllocateString` leaves it.
+The action is then invoked with a writable `Span<char>` over exactly the string's code units and the state, and the call returns the string.
+The span is an argument of the callback's frame and nothing it can reach outlives the callback, since a `Span<char>` is a ref struct, so the string's code units are unchanged once the call returns.
+The runtime checks for a null action before the length, but every admitted action is a delegate the method has just created or loaded, so the model has no null case.
+
+The action must be the compiler's cached delegate of a static lambda, which the decoder folds ([cached delegates](#cached-delegates)).
+The call's link is a catalog that names the lambda's body, and the step enters it, as `calli` enters a catalog target.
+The lambda is an instance method of the compiler's `<>c` class whose body never loads, addresses or stores its receiver (`receiverUnused`), so the model passes a null receiver in place of the singleton `<>c` instance the delegate closes over.
+Lean checks the receiver rule on the body's own instructions.
 The model rejects every other `String` constructor and member.
+
+### Cached delegates
+
+C# compiles a static lambda passed as a delegate into a lazily cached delegate of an instance method of a nested `<>c` class:
+
+```text
+ldsfld   <>9__N_0          // the cache
+dup
+brtrue.s MERGE
+pop
+ldsfld   <>9               // the singleton
+ldftn    <M>b__N_0
+newobj   SpanAction`2::.ctor(object, native int)
+dup
+stsfld   <>9__N_0
+MERGE:
+call     String::Create<TState>(int, !!0, SpanAction<char, !!0>)
+```
+
+The decoder folds the window into the `ldftn` alone, whose method pointer is the action `string.Create` consumes (`delegateCacheFold`).
+Lean checks the window's shape: the store names the cache the window loads, both static fields belong to the lambda's declaring class, the branch lands on the call, the constructor is the delegate's `(object, native int)` constructor, the delegate is the call's last parameter, and no branch or handler enters the window.
+The fold is equivalent to the runtime's run when both delegates the window can pass invoke the same method with an equivalent receiver, which needs two facts about the whole module that the extractor checks and Lean trusts (`DelegateCaches`).
+Every load and store of the cache in the module is a window of the same lambda and singleton, so the cache holds null or such a delegate.
+The singleton is a `static readonly` field of the lambda's class that only that class's static constructor stores, and that constructor is [unobservable](SOUNDNESS-SPEC.md), so the delegate's receiver is a field-less `<>c` instance that the lambda never reads.
+The extractor requires a private compiler-generated nested class, shared fields and no `UnsafeAccessor` methods in the module.
+As with readonly storage, the model excludes writes from outside the module through reflection or other unmodeled access.
+Allocating the delegate and the singleton is not charged to `Memory.heapBudget`, since neither object is observable.
+For a generic lambda class, the cache load, singleton load, target and cache store must all name the same instantiation.
+The singleton's type must be that class and the target method itself must have no generic parameters.
+The constructor and the call must agree on the closed state type, including the layout of a generic struct used as state.
+The decoder checks every use of each such field token before folding it.
+No storage is shared between instantiations and no ordinary access to a generic static is admitted by this rule.
 
 ## Argument guards
 

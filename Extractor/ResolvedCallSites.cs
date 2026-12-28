@@ -12,6 +12,7 @@ internal sealed class ResolvedCallSites
     readonly Dictionary<Instruction, VirtualDispatch.Entry[]> virtualSlots = [];
     readonly Dictionary<MethodDefinition, string> instanceLinks = [];
     readonly HashSet<Instruction> modelCalls = [];
+    readonly Dictionary<Instruction, MethodDefinition> callbacks = [];
 
     internal void Add(Instruction site, MethodDefinition target)
     {
@@ -22,6 +23,9 @@ internal sealed class ResolvedCallSites
     internal void AddVirtual(Instruction site, VirtualDispatch.Entry[] targets) => virtualSlots.Add(site, targets);
 
     internal void AddModel(Instruction site) => modelCalls.Add(site);
+
+    /// <summary>A <c>String.Create</c> call entering the callback its folded delegate names.</summary>
+    internal void AddCallback(Instruction site, MethodDefinition target) => callbacks.Add(site, target);
 
     internal bool IsModel(Instruction site) => modelCalls.Contains(site);
 
@@ -64,7 +68,7 @@ internal sealed class ResolvedCallSites
             Code.Call or Code.Callvirt when site.Previous?.OpCode.Code == Code.Constrained =>
                 direct.ContainsKey(site) || IsModel(site) && GenericMath.TruncatingCall(site),
             Code.Call when TailCalls.IsCall(site) => direct.ContainsKey(site),
-            Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site),
+            Code.Call or Code.Newobj => direct.ContainsKey(site) || IsModel(site) || callbacks.ContainsKey(site),
             Code.Callvirt => site.Previous?.OpCode.OpCodeType != OpCodeType.Prefix &&
                 (site.Operand is MethodReference pool &&
                     (ArrayPools.CallModel(pool, code) || Lists.CallModel(pool, code)) ||
@@ -100,6 +104,11 @@ internal sealed class ResolvedCallSites
                 string Name(int index) => LeanText.MethodNumber(Callee(index));
                 var table = string.Join(", ", catalog.Select(target => target.Lean(Name)));
                 entries.Add((pc, $".indirect [{table}]"));
+            }
+            else if (callbacks.TryGetValue(site, out var callback))
+            {
+                var target = ManagedPointers.Target(callback, Callee(indices[callback]));
+                entries.Add((pc, $".indirect [{target.Lean(LeanText.MethodNumber)}]"));
             }
             else if (virtualSlots.TryGetValue(site, out var targets))
             {

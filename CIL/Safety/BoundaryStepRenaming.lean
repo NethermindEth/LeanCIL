@@ -996,9 +996,107 @@ private theorem Memory.Renamed.stepCallvirt {indices : LocalIndexMap}
             exact .error _
 #print axioms Memory.Renamed.stepCallvirt
 
-/-- A direct call transports as a call or, under `tail.`, as a tail call: both bodies link its
-    pc to the same callee, so both runs enter it with related arguments or fault alike. Without a
-    link both run the model one environment gives its method, which continues at the next pc. -/
+/-- `String.Create` throws alike or loads the related literal in both memories.
+    Otherwise both create related strings and enter the same callback with related arguments.
+    The allocation map is extended by the new string. -/
+private theorem Memory.Renamed.callbackCall {indices : LocalIndexMap}
+    {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
+    {sourceFrame targetFrame : Frame} (related : Memory.Renamed mapping scopes source target)
+    (frames : Frame.Renamed indices mapping scopes sourceFrame targetFrame)
+    (formed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit)
+    (method : CIL.Extraction.MethodRef) (catalog : List CIL.ManagedTarget) (tail : Bool)
+    (pc : Nat) (stack : List Value) (bounds : ∀ value ∈ stack, value.Below mapping.sourceLimit)
+    (observable : SuccessOrThrow (callbackCall method catalog tail pc sourceFrame stack source)) :
+    ∃ later, mapping.Extends later ∧
+    ResultRenamed later (FrameAction.Renamed indices later scopes)
+      (callbackCall method catalog tail pc sourceFrame stack source)
+      (callbackCall method catalog tail pc targetFrame (stack.map (indices.value mapping))
+        target) := by
+  unfold CIL.Safety.callbackCall at observable ⊢
+  cases found : CIL.Extraction.stringCreateCallback? method with
+  | none => exact ⟨mapping, .refl _, .error _⟩
+  | some callback =>
+    simp only [found] at observable ⊢
+    cases tail with
+    | true => exact ⟨mapping, .refl _, .error _⟩
+    | false =>
+    simp only [Bool.false_eq_true, ite_false] at observable ⊢
+    unfold CIL.Safety.stringCreateStep at observable ⊢
+    cases stack with
+    | nil => exact ⟨mapping, .refl _, .error _⟩
+    | cons first rest =>
+    cases first <;> try exact ⟨mapping, .refl _, .error _⟩
+    rename_i pointer
+    cases rest with
+    | nil => exact ⟨mapping, .refl _, .error _⟩
+    | cons state rest =>
+    cases rest with
+    | nil => exact ⟨mapping, .refl _, .error _⟩
+    | cons count rest =>
+    cases count <;> try exact ⟨mapping, .refl _, .error _⟩
+    rename_i scalar
+    cases scalar <;> try exact ⟨mapping, .refl _, .error _⟩
+    rename_i length
+    have stateBound := bounds state (by simp)
+    have restBounds : ∀ value ∈ rest, value.Below mapping.sourceLimit := fun value member =>
+      bounds value (by simp [member])
+    have pointerValue :
+        indices.value mapping (.methodPointer pointer) = .methodPointer pointer := rfl
+    have lengthValue : indices.value mapping (.scalar (.i32 length)) = .scalar (.i32 length) := rfl
+    simp only [List.map_cons, pointerValue, lengthValue]
+    cases selected : indirectTarget callback catalog pointer with
+    | none => exact ⟨mapping, .refl _, .error _⟩
+    | some callee =>
+    simp only [selected, Bind.bind, Except.bind, Pure.pure, Except.pure] at observable ⊢
+    by_cases negative : length.toInt < 0
+    · simp only [negative, ite_true]
+      exact ⟨mapping, .refl _, .error _⟩
+    simp only [negative, ite_false] at observable ⊢
+    by_cases empty : length = 0
+    · simp only [empty, ite_true] at observable ⊢
+      refine ⟨mapping, .refl _, ?_⟩
+      apply (related.stringLiteralInstructionResult (indices := indices) formed "" rest
+        observable.bind_left).bind
+      rintro ⟨memory, values⟩ ⟨otherMemory, otherValues⟩ ⟨memories, same⟩
+      simp only at memories same
+      subst same
+      exact .ok (.next memories frames)
+    simp only [empty, ite_false] at observable ⊢
+    by_cases large : length.toNat > maxStringLength
+    · simp only [large, ite_true]
+      exact ⟨mapping, .refl _, .error _⟩
+    simp only [large, ite_false] at observable ⊢
+    cases allocated : CIL.Safety.allocateString source (List.replicate length.toNat 0) with
+    | error fault =>
+      rw [allocated] at observable
+      cases fault <;> simp only [SuccessOrThrow] at observable
+      rename_i exception
+      exact False.elim (allocateString_not_thrown _ _ exception allocated)
+    | ok created =>
+      obtain ⟨string, sourceAfter⟩ := created
+      obtain ⟨targetAfter, targetAllocated, memories⟩ := related.allocateString formed
+        targetFormed staticBounds _ string sourceAfter allocated
+      have extension := mapping.allocate_extends
+      refine ⟨mapping.allocate, extension, ?_⟩
+      simp only [targetAllocated]
+      rw [← indices.value_extends extension state stateBound,
+        ← indices.values_extends extension rest restBounds]
+      apply (Frame.Renamed.callArgument memories (frames.extend extension (fun _ _ proof => proof))
+        state (Value.Below.mono extension.source state stateBound)).bind
+      intro argument otherArgument same
+      subst same
+      exact .ok (.call memories)
+
+#print axioms Memory.Renamed.callbackCall
+
+/-- A direct call transports as a call or, under `tail.`, as a tail call.
+    Both bodies link its pc to the same callee.
+    Both runs enter it with related arguments or fault alike.
+    Without a link both run the model that one environment gives its method.
+    That model continues at the next pc.
+    Under a catalog link both run `String.Create` as `Memory.Renamed.callbackCall` relates. -/
 private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
     {mapping : AllocationRenaming} {scopes : Nat → Nat → Prop} {source target : Memory}
     {sourceFrame targetFrame : Frame} (related : Memory.Renamed mapping scopes source target)
@@ -1034,13 +1132,16 @@ private theorem Memory.Renamed.stepCall {indices : LocalIndexMap}
       exact runtimeModel_stepRenamed found related frames formed targetFormed staticBounds
         sourceBody targetBody metadata
         pc stack bounds observable
-  · refine ⟨mapping, .refl _, ?_⟩
-    by_cases guard : unspecifiedOperands method.argumentCount stack = true
+  · by_cases guard : unspecifiedOperands method.argumentCount stack = true
     · simp only [guard, ite_true]
-      exact .error _
-    simp only [guard, Bool.false_eq_true, ite_false]
-    cases link <;> try exact .error _
+      exact ⟨mapping, .refl _, .error _⟩
+    simp only [guard, Bool.false_eq_true, ite_false] at observable ⊢
+    cases link <;> try exact ⟨mapping, .refl _, .error _⟩
+    case indirect catalog =>
+      exact related.callbackCall frames formed targetFormed staticBounds method catalog
+        prefixes.tail pc stack bounds observable
     rename_i callee
+    refine ⟨mapping, .refl _, ?_⟩
     try dsimp only
     by_cases tail : prefixes.tail = true
     · simp only [tail, ite_true]

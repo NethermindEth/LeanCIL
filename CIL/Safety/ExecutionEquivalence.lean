@@ -731,6 +731,29 @@ theorem Memory.Equivalent.stringFillInstruction {m n : Memory} (same : m.Equival
 
 #print axioms Memory.Equivalent.stringFillInstruction
 
+/-- Equivalent memories give `String.Create` the same outcome.
+    Both load the same literal or enter the same callback with the same arguments. -/
+theorem Memory.Equivalent.callbackCall {m n : Memory} (same : m.Equivalent n)
+    (method : CIL.Extraction.MethodRef) (catalog : List CIL.ManagedTarget) (tail : Bool)
+    (pc : Nat) (frame : Frame) (stack : List Value) :
+    ResultEquivalent FrameActionEquivalent (callbackCall method catalog tail pc frame stack m)
+      (callbackCall method catalog tail pc frame stack n) := by
+  unfold CIL.Safety.callbackCall CIL.Safety.stringCreateStep
+  repeat' first
+    | exact .error _
+    | (apply ResultEquivalent.bind (same.stringLiteralInstruction _ _)
+       rintro ⟨memory, values⟩ ⟨otherMemory, otherValues⟩ ⟨memories, rfl⟩
+       exact .ok (.next memories _ _ _))
+    | (apply ResultEquivalent.bind (same.allocateString _)
+       rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
+       simp only [memories.callArgument]
+       apply ResultEquivalent.bind_same
+       intro argument
+       exact .ok (.call memories _ _ _))
+    | split
+
+#print axioms Memory.Equivalent.callbackCall
+
 /-- Equivalent memories give a call's runtime model equivalent results. -/
 theorem Memory.Equivalent.modelStep {m n : Memory} (same : m.Equivalent n)
     (model : Option CIL.RuntimeModel) (body : CIL.Method) (pc : Nat) (frame : Frame)
@@ -865,6 +888,7 @@ theorem Memory.Equivalent.step {m n : Memory} (same : m.Equivalent n)
   all_goals repeat' first
     | exact same.calliStep _ _ _ _ _
     | with_reducible exact same.newobjStep _ _ _ _ _ _
+    | with_reducible exact same.callbackCall _ _ _ _ _ _
     | with_reducible exact same.leaveStep _ _ _ _
     | with_reducible exact same.endFinallyStep _ _ _
     | unfold returnFrom

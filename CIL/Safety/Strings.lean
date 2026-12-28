@@ -14,6 +14,8 @@ Two bytes per code unit and a two-byte terminator follow.
 An object reference carries no byte position, so code reaches no byte of a string through it.
 `stringFillInstruction` runs `new string(char, int)`.
 `CIL/Safety/Execution.lean` calls it for the `stringFill` runtime model.
+`String.Create` allocates a string of zero code units (`stringCreateStep`).
+It passes its callback a writable span of those code units.
 -/
 
 namespace CIL.Safety
@@ -48,6 +50,9 @@ theorem stringBytes_length (units : List Nat) :
   omega
 
 #print axioms stringBytes_length
+
+/-- The offset of a string's first code unit, after its length and padding. -/
+def stringCharacterOffset : Nat := 8
 
 /-- A fresh string of the code `units`: an instance of `stringType` that holds `stringBytes units`.
     Its bytes are charged to the heap budget, and exceeding it is `allocationFailure`. -/

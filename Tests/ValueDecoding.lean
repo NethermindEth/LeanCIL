@@ -330,13 +330,15 @@ theorem callable_substitution :
   decide +kernel
 #print axioms callable_substitution
 
-/-- Taking an instance method's address cannot produce a static parameterless pointer. -/
-theorem instance_address_refused :
+/-- Taking an instance method's address decodes to a pointer whose signature omits the receiver.
+    The scalar flow refuses that pointer outside a cached delegate's fold.
+    No `calli` catalog lists an instance target either. -/
+theorem instance_address_refused (raw : RawMethod) (stack : List ScalarKind) :
     let site := { callSite with
       declared := { convention := 0x20 },
       method := { callSite.method with name := name!"M", hasThis := true, parameters := [] },
       name := "M", parameterCount := 0 }
-    Instruction.ofRaw? none ⟨0, 0xfe06, .call site⟩ = none := by decide +kernel
+    scalarTransfer raw ⟨0, 0xfe06, .call site⟩ stack = none := by rfl
 #print axioms instance_address_refused
 
 /-- A reachable folded argument load names a declared argument and emits its encoded index. -/

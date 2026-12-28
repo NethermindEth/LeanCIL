@@ -26,7 +26,8 @@ foreach (var (source, entry) in new[]
     ("Examples/Proofs/StringLiterals.lean", "Strings::SameText()"),
     ("Examples/Proofs/StringDefault.lean", "Strings::OrNone(System.String)"),
     ("Examples/Proofs/StringEmpty.lean", "Strings::Empty()"),
-    ("Examples/Proofs/StringFill.lean", "Strings::Stars(System.Int32)")
+    ("Examples/Proofs/StringFill.lean", "Strings::Stars(System.Int32)"),
+    ("Examples/Proofs/StringCreate.lean", "Strings::Repeat(System.Int32,System.Char)")
 })
 {
     var proof = Path.GetFileNameWithoutExtension(source);
@@ -83,6 +84,106 @@ foreach (var mutation in new[] { "emptyScope", "emptyType", "fillScope" })
         throw new InvalidOperationException($"String lookalike accepted or misreported: {mutation}\n{result.Output}");
     }
     Console.WriteLine($"PASS string lookalike rejected: {mutation}");
+}
+
+// String.Create folds the compiler's cached delegate only when no other code changes the cache or its singleton.
+// The lambda must also never read its receiver, which the model passes as null.
+const string genericEntry = "GenericStrings`1::Repeat(System.Int32,System.Char)";
+var closed = Path.Combine(root, "GenericCache");
+Run(["dotnet", ExtractorPath, "extract", assembly, genericEntry, closed, "--type-argument", "System.Byte"]);
+var sessionPath = verification.SessionLeanPath(verification.Library(CommonInputs()));
+var diagnostics = Run([verification.LeanExecutable, Path.Combine(closed, "Extracted.lean")], leanPath: sessionPath);
+if (diagnostics.Contains("sorryAx", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException(diagnostics);
+}
+Console.WriteLine("PASS generic delegate cache");
+
+// The store names the right FieldDef but writes a different instantiation's cache.
+var mixed = Path.Combine(root, "MixedCache");
+Directory.CreateDirectory(mixed);
+var mixedDll = Path.Combine(mixed, "Examples.dll");
+using (var module = ModuleDefinition.ReadModule(assembly))
+{
+    var method = module.GetType("Examples.GenericStrings`1").Methods.Single(method => method.Name == "Repeat");
+    var store = method.Body.Instructions.Single(instruction => instruction.OpCode.Code == Code.Stsfld);
+    var cache = (FieldReference)store.Operand;
+    var owner = new GenericInstanceType(((GenericInstanceType)cache.DeclaringType).ElementType)
+    {
+        GenericArguments = { module.TypeSystem.Int32 }
+    };
+    store.Operand = new FieldReference(cache.Name, cache.FieldType, owner);
+    module.Write(mixedDll);
+}
+var rejected = Execute(["dotnet", ExtractorPath, "extract", mixedDll, genericEntry, mixed,
+    "--type-argument", "System.Byte"]);
+if (rejected.Code != 1 || File.Exists(Path.Combine(mixed, "Extracted.lean")) ||
+    !rejected.Output.Contains("Unsupported static field load: System.Buffers.SpanAction", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException($"Mixed delegate cache accepted or misreported\n{rejected.Output}");
+}
+Console.WriteLine("PASS mixed delegate cache rejected");
+
+const string repeatSelector = "Strings::Repeat(System.Int32,System.Char)";
+foreach (var (mutation, expected) in new[]
+{
+    ("cacheCleared", "every access to the cache is such a window with the same target"),
+    ("publicOwner", "a private compiler-generated class owns the cache"),
+    ("threadReceiver", "both fields are shared"),
+    ("singletonStored", "no code but its static constructor writes or addresses the receiver"),
+    ("receiverRead", "the target is a non-virtual instance method that never reads its receiver"),
+})
+{
+    var output = Path.Combine(root, "DelegateCache-" + mutation);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var strings = module.GetType("Examples.Strings");
+        var lambdas = strings.NestedTypes.Single(type => type.Name == "<>c");
+        var cache = lambdas.Fields.Single(field => field.Name.StartsWith("<>9__", StringComparison.Ordinal));
+        var singleton = lambdas.Fields.Single(field => field.Name == "<>9");
+        var stars = strings.Methods.Single(method => method.Name == "Stars").Body.GetILProcessor();
+        var first = stars.Body.Instructions[0];
+        switch (mutation)
+        {
+            case "publicOwner":
+                lambdas.IsNestedPublic = true;
+                break;
+            case "threadReceiver":
+                var threadStatic = new TypeReference("System", "ThreadStaticAttribute",
+                    module, module.TypeSystem.CoreLibrary);
+                var constructor = new MethodReference(".ctor", module.TypeSystem.Void, threadStatic) { HasThis = true };
+                singleton.CustomAttributes.Add(new CustomAttribute(constructor));
+                break;
+            case "cacheCleared":
+                stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
+                stars.InsertBefore(first, stars.Create(OpCodes.Stsfld, cache));
+                break;
+            case "singletonStored":
+                stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
+                stars.InsertBefore(first, stars.Create(OpCodes.Stsfld, singleton));
+                break;
+            case "receiverRead":
+                var lambda = lambdas.Methods
+                    .Single(method => method.Name.StartsWith("<Repeat>", StringComparison.Ordinal))
+                    .Body.GetILProcessor();
+                var entry = lambda.Body.Instructions[0];
+                lambda.InsertBefore(entry, lambda.Create(OpCodes.Ldarg_0));
+                lambda.InsertBefore(entry, lambda.Create(OpCodes.Pop));
+                break;
+            default: throw new InvalidOperationException("Unknown delegate cache fixture: " + mutation);
+        }
+        module.Write(dll);
+    }
+    var result = Execute(["dotnet", ExtractorPath, "extract", dll, repeatSelector, output]);
+    if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+        !result.Output.Replace("\r\n", "\n").Contains(expected, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            $"Delegate cache mutation accepted or misreported: {mutation}\n{result.Output}");
+    }
+    Console.WriteLine($"PASS delegate cache mutation rejected: {mutation}");
 }
 
 // The compiled #US entry contains controls and both ends of the supplementary scalar range.
