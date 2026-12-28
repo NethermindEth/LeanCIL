@@ -155,7 +155,7 @@ def contract : OutcomeContract W32 W32 where
   pre _ _ := True
   footprint _ := []
   post value _ _ result := result = value
-  raises value _ := if value ≤ 100 then none else some .argumentOutOfRange
+  raises value _ := if value ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
 /-- The public verifier's default theorem. The certificate supplies the methods and the loader
 constructs the initial memory. The caller supplies neither runtime bodies nor message text. -/

@@ -1823,7 +1823,7 @@ example (memory : Memory) (left right : CIL.W64) :
 
 open Lean Elab Tactic Meta in
 /-- Raise stepping leaves the goals that plain simplification gives. -/
-example (memory : Memory) (left right : CIL.W64) (exception : CIL.ExceptionType) : True := by
+example (memory : Memory) (left right : CIL.W64) (exception : ExceptionIdentity) : True := by
   run_tac withMainContext do
     let original ← getGoals
     let statement ← `(Raises recordProgram 0 [.scalar (.i64 $(mkIdent `left)),

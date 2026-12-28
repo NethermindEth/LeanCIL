@@ -232,7 +232,7 @@ def throwerDead : Method := {
 
 /-- A throw of the expected body is raised by the extraction with the dead local. -/
 theorem thrower_dead_raises (memory : Safety.Memory) :
-    Safety.Raises [throwerDead] 0 [] memory .overflow :=
+    Safety.Raises [throwerDead] 0 [] memory (.runtime .overflow) :=
   have embeds : MethodEmbedsDeadLocals [throwerDead] 0 thrower := by cil_embed
   embeds.raises ⟨2, _, rfl, rfl⟩
 
@@ -242,7 +242,8 @@ theorem thrower_dead_fault (memory : Safety.Memory) :
   have embeds : EmbedsDeadLocals thrower throwerDead [0, 2] := by
     refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
     constructor <;> rfl
-  exact embeds.invoke_raise (index := 0) rfl (fault := ⟨0, 1, .thrown .overflow⟩) rfl rfl
+  exact embeds.invoke_raise (index := 0) (exception := .runtime .overflow) rfl
+    (fault := ⟨0, 1, .thrown .overflow⟩) rfl rfl
 
 -- A dead numeric local allocates a home and shifts later allocation identities.
 /--
