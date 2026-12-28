@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 
 /// <summary>Exercise the two privileged programs with an in-memory client and no checkout or job token.</summary>

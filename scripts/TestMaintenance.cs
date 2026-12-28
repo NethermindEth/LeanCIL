@@ -34,7 +34,14 @@ try
         #:include proof-cost-status.cs
 
         """ + File.ReadAllText("scripts/CI/MaintenanceTests.cs"));
-    var start = new ProcessStartInfo("dotnet") { ArgumentList = { "run", "--file", entry } };
+    var start = new ProcessStartInfo("dotnet")
+    {
+        ArgumentList =
+        {
+            "run", "--file", entry, "-p:EnforceCodeStyleInBuild=true",
+            "-p:GenerateDocumentationFile=true", "-p:WarningsAsErrors=IDE0005"
+        }
+    };
     start.Environment.Remove("GH_TOKEN");
     start.Environment.Remove("GITHUB_TOKEN");
     using var child = Process.Start(start) ?? throw new IOException("Could not start the maintenance tests.");
