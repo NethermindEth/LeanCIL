@@ -591,6 +591,12 @@ jobs:
         name = "SumContract"
         EOF
         lake update
+      after-group: |
+        test -f Examples/Gates/leancil.gates.json
+        output="$(jq -er '.rows[] | select(.status == "rejected") | .output' "$LEANCIL_RESULTS")"
+        assembly="$(jq -er '.assemblyPath' "$output/identity.json")"
+        digest="$(sha256sum < "$output/$assembly")"
+        test "${digest%% *}" = "$(jq -er '.assemblySha256 | ascii_downcase' "$output/identity.json")"
 
   verify:
     name: Build and verify
