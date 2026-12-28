@@ -5,7 +5,7 @@ import DerivedImage
 import StrictBinding.DispatchCatalogs
 import Tests.StrictBinding.Mutation
 
-/-! Physical MethodImpl controls for two explicit implementations with identical signatures. -/
+/-! Physical TypeDef, InterfaceImpl and MethodImpl checks on a virtual call catalog. -/
 
 namespace DispatchOverrideCases
 open StrictBinding CIL.Extraction
@@ -66,13 +66,30 @@ private def eraseByref (item : MethodEvidence) : MethodEvidence := { item with
         | .byref element => element
         | other => other } } }
 
-/-- The unaltered MethodImpl catalog binds and both carried changes fail at its MethodDef. -/
+/-- Keep Triangle and the linked targets, omitting the subclass that inherits its override. -/
+private def omitDescendant (item : MethodEvidence) : MethodEvidence := { item with
+  dispatchTypes := item.dispatchTypes.filter fun entry =>
+    entry.identity != .object Extracted.assembly0Scope "Geometry.Polygons/Equilateral" }
+
+/-- Keep both explicit IShapeTag overrides and omit only Triangle's marker interface. -/
+private def omitMarker (item : MethodEvidence) : MethodEvidence := { item with
+  dispatchTypes := item.dispatchTypes.map fun entry =>
+    if entry.identity == .object Extracted.assembly0Scope "Geometry.Triangle" then
+      { entry with interfaces := entry.interfaces.filter fun implemented =>
+        implemented != .atom Extracted.assembly0Scope "Geometry.IColour" .interfaceType }
+    else entry }
+
+/-- The unaltered catalog binds and each carried change fails at the caller's MethodDef. -/
 theorem originalChecks :
     DispatchCatalogsChecked (images DispatchImage.image) Extracted.assemblies
       Extracted.methodEvidence Extracted.imports true ∧
     mismatch (audit DispatchImage.image (Extracted.methodEvidence.map erase))
       Extracted.method0Original.token = true ∧
     mismatch (audit DispatchImage.image (Extracted.methodEvidence.map eraseByref))
+      Extracted.method0Original.token = true ∧
+    mismatch (audit DispatchImage.image (Extracted.methodEvidence.map omitDescendant))
+      Extracted.method0Original.token = true ∧
+    mismatch (audit DispatchImage.image (Extracted.methodEvidence.map omitMarker))
       Extracted.method0Original.token = true := by
   decide +kernel
 #print axioms originalChecks
@@ -94,8 +111,22 @@ theorem missingOverrides :
 theorem byrefMismatch :
     mismatch (audit DispatchImage.image (Extracted.methodEvidence.map eraseByref))
       Extracted.method0Original.token = true :=
-  originalChecks.2.2
+  originalChecks.2.2.1
 #print axioms byrefMismatch
+
+/-- A descendant needs its own entry even when its base supplies the dispatch body. -/
+theorem missingDescendant :
+    mismatch (audit DispatchImage.image (Extracted.methodEvidence.map omitDescendant))
+      Extracted.method0Original.token = true :=
+  originalChecks.2.2.2.1
+#print axioms missingDescendant
+
+/-- The catalog must include the marker named by InterfaceImpl even though it declares no slots. -/
+theorem missingMarker :
+    mismatch (audit DispatchImage.image (Extracted.methodEvidence.map omitMarker))
+      Extracted.method0Original.token = true :=
+  originalChecks.2.2.2.2
+#print axioms missingMarker
 
 private def crossed (owner : Bool) : Option Bool := do
   let image := DispatchImage.image

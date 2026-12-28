@@ -178,6 +178,16 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 The [export page](VALIDATION-EXPORTS.md#export-suite-selection) lists the cases of each `exports`
 partition.
 
+### Dispatch catalog checks
+
+The `cli` suite checks a complete virtual dispatch catalog against the pinned assemblies and
+requires the deep verification report to mark it as reconfirmed. It then checks that each
+omission causes a mismatch at the caller. The cases omit explicit overrides, a nested subclass
+that inherits an override, or a marker interface with no methods.
+
+The `core` suite checks virtual class chains and indirect call tables with 8, 32 and 128 entries.
+Each fourfold increase may use at most six times as many kernel heartbeats.
+
 ### Counterexamples to production contracts
 
 A rejected variant must verify a counterexample to the production statement for that profile.
