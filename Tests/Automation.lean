@@ -374,6 +374,40 @@ theorem signed_bound_checked (program : CIL.Program) (index : Nat) (profile : CI
       .ok (memory.enterActivation, [.scalar (.i64 x)]) := by
   cil_checked_steps [above]
 
+/-- Each path loads two words, branches, pushes a flag and returns. -/
+def signedLessFlag (profile : CIL.FeatureProfile) : CIL.Method :=
+  { profile, returnsValue := true, locals := [],
+    code := [.ldarg 0, .ldarg 1, .blt 5, .ldc_i4 0, .ret, .ldc_i4 1, .ret] }
+
+/-- A method lookup and the signed comparison suffice for both exact five-step runs. -/
+theorem exact_signed_flag (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
+    (found : program[index]? = some (signedLessFlag profile)) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (left right : CIL.W64) :
+    CIL.Safety.run program 5 index 0 [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
+      .ok (CIL.Safety.leaveFrame frame memory,
+        [.scalar (.i32 (if left.toInt < right.toInt then 1 else 0))]) := by
+  by_cases lower : left.toInt < right.toInt
+  · rw [if_pos lower]
+    cil_checked_steps [lower]
+  · rw [if_neg lower]
+    cil_checked_steps [lower]
+#print axioms exact_signed_flag
+
+/-- With one step missing the budget expires at the return on the selected path. -/
+theorem short_signed_flag (program : CIL.Program) (index : Nat) (profile : CIL.FeatureProfile)
+    (found : program[index]? = some (signedLessFlag profile)) (frame : CIL.Safety.Frame)
+    (memory : CIL.Safety.Memory) (left right : CIL.W64) :
+    CIL.Safety.run program 4 index 0 [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
+      .error ⟨index, if left.toInt < right.toInt then 6 else 4, .fuelExhausted⟩ := by
+  by_cases lower : left.toInt < right.toInt
+  · rw [if_pos lower]
+    cil_checked_steps 4 [lower]
+    rfl
+  · rw [if_neg lower]
+    cil_checked_steps 4 [lower]
+    rfl
+#print axioms short_signed_flag
+
 -- The step equations alone rewrite a compare-branch; the dispatcher stays folded.
 example (body : CIL.Method) (args : List CIL.Safety.Value) (frame : CIL.Safety.Frame) (m : CIL.Safety.Memory)
     (x y : CIL.W64) (above : ¬ x < y) :

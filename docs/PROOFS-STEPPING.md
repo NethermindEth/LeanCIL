@@ -101,6 +101,48 @@ starts at the caller's next instruction. `cil_checked_steps`, `cil_contract_step
   predicates) can exhaust elaborator `whnf` heartbeats under `rfl` or `decide`. Close them with
   `decide +kernel` instead; it is checked directly by the Lean kernel and adds no axioms.
 
+### Prove a leaf with a fixed fuel budget
+
+State the budget in `run`. Both forms of `cil_checked_steps` use the same fact preparation as
+a contract walk over `run`, including object evidence from the context. The optional number
+after the tactic controls how many instructions to step in this invocation of the tactic.
+It does not change the budget in the statement.
+
+In this unsigned comparison, both paths execute five instructions. Step the two loads once,
+split on the comparison at pc 2 and pass the branch fact to finish each path. The branch
+consumes one unit, the constant another and the return the last one.
+
+```lean
+import CIL.Safety.SymbolicExecution
+
+namespace ProofGuide
+
+/-- Return the unsigned comparison as an Int32 flag. -/
+@[cil_code] def lessFlag : CIL.Method := {
+  code := [.ldarg 0, .ldarg 1, .blt_un 5, .ldc_i4 0, .ret, .ldc_i4 1, .ret]
+  locals := [], returnsValue := true }
+
+/-- Five units suffice for either path, including the return. -/
+theorem lessFlag_run (frame : CIL.Safety.Frame) (memory : CIL.Safety.Memory)
+    (left right : CIL.W64) :
+    CIL.Safety.run [lessFlag] 5 0 0 [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
+      .ok (CIL.Safety.leaveFrame frame memory,
+        [.scalar (.i32 (if left < right then 1 else 0))]) := by
+  cil_checked_steps 2
+  by_cases lower : left < right
+  · rw [if_pos lower]
+    cil_checked_steps [lower]
+  · rw [if_neg lower]
+    cil_checked_steps [lower]
+#print axioms lessFlag_run
+
+end ProofGuide
+```
+
+With four units this leaf stops with `fuelExhausted` at pc 6 when the branch is taken
+and pc 4 otherwise. For signed `blt`, split on `left.toInt < right.toInt`. When a caller
+already supplies the comparison fact, use `cil_checked_steps [lower]` from the start.
+
 ### Lookups
 
 Every stepping, call and loop tactic closes method and instruction lookups with
