@@ -557,6 +557,17 @@ partial class Program
                 problems.Add($"FAILED {id} (status: {row.status}, stage: {row.stage}{kindNote})");
             }
         }
+        if (options.Batch.Json)
+        {
+            var unique = composed.ToDictionary(row => row.id, StringComparer.Ordinal);
+            var merged = new GateResults(plan.manifest, plan.revision,
+                [.. plan.selected.Where(unique.ContainsKey).Select(id => unique[id])]);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                passed = problems.Count == 0, problems, results = merged
+            }, Json).ReplaceLineEndings("\n"));
+            return problems.Count == 0 ? 0 : 1;
+        }
         foreach (var problem in problems) Console.WriteLine(problem);
         foreach (var row in composed.Where(row => row.status == VerifiedComposed))
             Console.WriteLine($"COMPOSED {row.id}: every assumed contract is proved by another row");

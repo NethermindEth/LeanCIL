@@ -10,6 +10,7 @@ commands and their output are in the [CLI reference](CLI.md).
 | Verify a proof that imports your own modules | [Consumer proof packages](#consumer-proof-packages) |
 | Verify every method, profile and proof of a project | [Run a proof catalog](#run-a-proof-catalog) |
 | Split a catalog over CI jobs and check that every job passed | [Plan jobs](#plan-jobs) |
+| Verify a catalog on every pull request | [Reusable GitHub Actions workflow](CONSUMER-CI.md) |
 | Generate proof sources from a table of variables | [Binding catalogs](#binding-catalogs) |
 | Verify a list of existing extractions | [Batch verification](#batch-verification) |
 | Compile proofs without certifying them | [Check compilation](#check-compilation) |
@@ -364,6 +365,12 @@ result, with `status` `verified`, `verified-assuming`, `verified-composed`, `rej
 `DUPLICATE`, `FAILED` or `FOREIGN` line for each row id that breaks a rule. It composes the rows of
 all files together, so a callee proved in another group discharges its callers, and prints a
 `COMPOSED` or `ASSUMING` line for each row that ends so. A plan with no rows passes.
+
+Add `--format json` to the results check for a single object with a boolean `passed`,
+a `problems` array of diagnostic strings and a `results` object in the same format as
+`--results`. Check `passed` and the exit code before relying on the report. The merged
+`results.rows` follow plan order and carry the verdicts after composition across groups.
+The report retains failed rows for diagnosis and omits missing, duplicate and foreign rows.
 
 Each group can export and restore [portable support](#portable-support-across-machines) like any
 run. Restore only support that a trusted run exported, such as a run of the same repository on a

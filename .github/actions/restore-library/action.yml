@@ -1,0 +1,28 @@
+name: Restore LeanCIL library
+description: Authenticate a downloaded library against the producer job's outputs before running consumer code.
+inputs:
+  download:
+    description: Directory containing certified-library.tar.zst.
+    required: true
+  destination:
+    description: Absolute path for the restored library. Must not exist.
+    required: true
+  manifest-sha256:
+    description: Digest from PrepareLibrary.
+    required: true
+  archive-sha256:
+    description: Digest from LibraryArchive.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ env.LEANCIL_ROOT }}
+      env:
+        DOWNLOAD: ${{ inputs.download }}
+        DESTINATION: ${{ inputs.destination }}
+        MANIFEST: ${{ inputs.manifest-sha256 }}
+        ARCHIVE: ${{ inputs.archive-sha256 }}
+      run: |
+        [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$ARCHIVE" =~ ^[0-9a-f]{64}$ ]]
+        dotnet run --file scripts/LibraryArchive.cs -c Release -- restore "$DOWNLOAD" "$DESTINATION" "$MANIFEST" "$ARCHIVE"

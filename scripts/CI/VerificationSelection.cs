@@ -419,6 +419,17 @@ internal static class VerificationSelection
         return false;
     }
 
+    /// <summary>Exercise the reusable workflow on main, manual runs and changes to its inputs.</summary>
+    internal static bool ConsumerFixture(string eventName, IEnumerable<string> paths) =>
+        eventName != "pull_request" || paths.Any(path =>
+            path.StartsWith(".github/actions/", StringComparison.Ordinal) ||
+            path.StartsWith("Examples/Gates/", StringComparison.Ordinal) ||
+            path is ".github/workflows/consumer.yml" or ".github/workflows/verification.yml" or
+                "scripts/ConsumerWorkflow.cs" or "scripts/CI/ConsumerJobs.cs" or "scripts/TestConsumerWorkflow.cs" or
+                "scripts/CI/VerificationSelection.cs" or "scripts/SelectVerification.cs" or
+                "scripts/PrepareLibrary.cs" or "scripts/LibraryArchive.cs" or "Extractor/ProofGates.cs" or
+                "Extractor/ProofBindingCatalog.cs" or "Tests/GatePlans.cs" or "global.json" or "lean-toolchain");
+
     internal static string[] Select(IReadOnlyDictionary<string, HashSet<string>> inputs,
         IEnumerable<string> paths, string eventName = "pull_request", string? root = null)
     {
@@ -441,8 +452,9 @@ internal static class VerificationSelection
                 continue;
             }
             if (path == "LICENSE") continue;
-            // Other workflows run in their own jobs; only this workflow's definition feeds the suites.
-            if (path.StartsWith(".github/workflows/", StringComparison.Ordinal) && path != ".github/workflows/verification.yml") continue;
+            // Verification calls the consumer workflow as its fixture. Other workflows run independently.
+            if (path.StartsWith(".github/workflows/", StringComparison.Ordinal) &&
+                path is not (".github/workflows/verification.yml" or ".github/workflows/consumer.yml")) continue;
             if (path is "scripts/CI/ExportVerificationSuites.cs" or "scripts/CI/VerificationSuites.cs") return all;
             if (TrySelectScopedSubsystem(root, path, inputs, manual, ambientCil, exportSuites, out var scoped))
             {
