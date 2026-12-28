@@ -45,10 +45,11 @@ theorem negative_throws (memory : Memory) (count fill : CIL.W32) (negative : cou
 
 #print axioms negative_throws
 
-/-- The string's bytes after `Repeat(2, 'A')` in empty memory. -/
+/-- The bytes that `Repeat(2, 'A')` leaves in its string, from empty memory. -/
 private def filled : Option (List (BitVec 8)) :=
   match invoke Extracted.program 64 0 [.scalar (.i32 2), .scalar (.i32 65)] Memory.empty with
-  | .ok (memory, [.object (.address string)]) => (read memory string 14 1).toOption
+  | .ok (memory, [.object (.address string)]) =>
+    some ((List.range 14).map fun offset => (memory.cells string.allocation offset).bits)
   | _ => none
 
 /-- `Repeat(2, 'A')` returns a fresh string of length two whose code units are both `A`. -/

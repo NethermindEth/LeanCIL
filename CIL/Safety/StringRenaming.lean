@@ -36,6 +36,27 @@ theorem allocateString_not_thrown (memory : Memory) (units : List Nat)
 
 #print axioms allocateString_not_thrown
 
+/-- Limiting authority over one allocation and over its image keeps two memories related. -/
+theorem Memory.Renamed.limitAuthority {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target) (identity start length : Nat)
+    (bound : identity < mapping.sourceLimit) :
+    Memory.Renamed mapping scopes (limitAuthority source identity start length)
+      (limitAuthority target (mapping.image identity) start length) := by
+  refine ⟨related.sourceLimit, related.targetLimit, related.allocations, related.cells, ?_,
+    related.staticBindings, related.stackLimit, related.heapBudget, related.slots,
+    related.literals, related.literalsIssued, related.pools, related.poolsIssued,
+    related.collections, related.frameLabels⟩
+  intro reference issued writing
+  have same : (mapping.reference reference).allocation = mapping.image identity ↔
+      reference.allocation = identity :=
+    ⟨mapping.injective _ _ issued bound, congrArg mapping.image⟩
+  rw [limitAuthority_permitted, limitAuthority_permitted, related.permissions reference issued]
+  simp only [same]
+  rfl
+
+#print axioms Memory.Renamed.limitAuthority
+
 /-- Related memories create related strings.
     The target's string is the source's under the map extended by the fresh identity. -/
 theorem Memory.Renamed.allocateString {mapping : AllocationRenaming}
@@ -71,7 +92,7 @@ theorem Memory.Renamed.allocateString {mapping : AllocationRenaming}
       simp only [written, targetWritten, checkedAt, Except.mapError, Except.ok.injEq,
         Prod.mk.injEq] at success ⊢
       obtain ⟨rfl, rfl⟩ := success
-      exact ⟨targetFinal, ⟨rfl, rfl⟩, finalRelated⟩
+      exact ⟨_, ⟨rfl, rfl⟩, finalRelated.limitAuthority object.allocation _ _ bound⟩
 
 #print axioms Memory.Renamed.allocateString
 

@@ -39,13 +39,15 @@ theorem stringFillInstruction_zero (character : BitVec 32) (rest : List Value) (
 #print axioms stringFillInstruction_zero
 
 /-- In well-formed memory with budget for its bytes, a string is created at the next identity.
-    It needs fewer than `nativeLimit` bytes, and it is a fresh instance of `stringType`. -/
+    It needs fewer than `nativeLimit` bytes, and it is a fresh instance of `stringType`.
+    Code may access its code units alone. -/
 theorem allocateString_ok {memory : Memory} (formed : memory.WellFormed) (units : List Nat)
     (affordable : (stringBytes units).length ≤ memory.heapBudget.getD (stringBytes units).length)
     (bounded : (stringBytes units).length < nativeLimit) :
-    ∃ result, write (objectMemory memory stringType (stringBytes units).length)
-        ⟨memory.nextIdentity, 0⟩ (stringBytes units) 1 = .ok result ∧
-      allocateString memory units = .ok (⟨memory.nextIdentity, 0⟩, result) := by
+    ∃ written, write (objectMemory memory stringType (stringBytes units).length)
+        ⟨memory.nextIdentity, 0⟩ (stringBytes units) 1 = .ok written ∧
+      allocateString memory units = .ok (⟨memory.nextIdentity, 0⟩,
+        limitAuthority written memory.nextIdentity stringCharacterOffset (2 * units.length)) := by
   have nonempty : 0 < (stringBytes units).length := by rw [stringBytes_length]; omega
   obtain ⟨result, written⟩ := write_succeeds (objectMemory_access (offset := 0)
     (width := (stringBytes units).length) memory stringType bounded (by omega) nonempty true)
@@ -74,14 +76,15 @@ theorem stringFillInstruction_fresh {count : BitVec 32} (character : BitVec 32)
   have length : (stringBytes (List.replicate count.toNat (character.setWidth 16).toNat)).length =
       10 + 2 * count.toNat := by
     rw [stringBytes_length, List.length_replicate]
-  obtain ⟨result, written, created⟩ := allocateString_ok formed
+  obtain ⟨filled, written, created⟩ := allocateString_ok formed
     (List.replicate count.toNat (character.setWidth 16).toNat) (by rw [length]; exact affordable)
     (by rw [length]; simp only [maxStringLength, nativeLimit] at bounded ⊢; omega)
-  refine ⟨result, ?_, ?_⟩
+  refine ⟨limitAuthority filled memory.nextIdentity stringCharacterOffset
+    (2 * (List.replicate count.toNat (character.setWidth 16).toNat).length), ?_, ?_⟩
   · simp only [stringFillInstruction, notNegative, nonzero, within, ite_false, created,
       Bind.bind, Except.bind, Pure.pure, Except.pure]
-  · rw [runtimeTypeOf_of_allocations (write_allocations _ _ _ _ _ written)]
-    exact objectMemory_runtimeTypeOf memory stringType _
+  · have kept := write_allocations _ _ _ _ _ written
+    exact (runtimeTypeOf_of_allocations kept _).trans (objectMemory_runtimeTypeOf memory stringType _)
 
 #print axioms stringFillInstruction_fresh
 
@@ -180,10 +183,10 @@ theorem callbackCall_fresh {method : CIL.Extraction.MethodRef}
   have within : ¬ length.toNat > maxStringLength := by omega
   have size : (stringBytes (List.replicate length.toNat 0)).length = 10 + 2 * length.toNat := by
     rw [stringBytes_length, List.length_replicate]
-  obtain ⟨result, _, created⟩ := allocateString_ok formed (List.replicate length.toNat 0)
+  obtain ⟨_, _, created⟩ := allocateString_ok formed (List.replicate length.toNat 0)
     (by rw [size]; exact affordable)
     (by rw [size]; simp only [maxStringLength, nativeLimit] at bounded ⊢; omega)
-  refine ⟨result, created, ?_⟩
+  refine ⟨_, created, ?_⟩
   cases found : CIL.Extraction.stringCreateCallback? method with
   | none => simp [found] at selected
   | some callback =>

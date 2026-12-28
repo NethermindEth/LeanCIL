@@ -10,6 +10,7 @@ It is laid out as a loader-owned literal is (`CIL/Safety/LiteralImage.lean`).
 Its UTF-16 length takes four bytes, followed by four bytes of padding.
 Two bytes per code unit and a two-byte terminator follow.
 `allocateString` charges the heap budget and writes the string's bytes.
+Code may access the code units alone, since the layout around them is the model's.
 `newString` models an interpolation whose result has an unknown size and opaque contents.
 An object reference carries no byte position, so code reaches no byte of a string through it.
 `stringFillInstruction` runs `new string(char, int)`.
@@ -55,13 +56,15 @@ theorem stringBytes_length (units : List Nat) :
 def stringCharacterOffset : Nat := 8
 
 /-- A fresh string of the code `units`: an instance of `stringType` that holds `stringBytes units`.
-    Its bytes are charged to the heap budget, and exceeding it is `allocationFailure`. -/
+    Its bytes are charged to the heap budget, and exceeding it is `allocationFailure`.
+    Only the code units may be read or written through a reference into the string. -/
 def allocateString (memory : Memory) (units : List Nat) :
     ExecutionResult (Reference × Memory) := do
   let bytes := stringBytes units
   let (string, memory) ← allocateObject memory stringType bytes.length
   let memory ← checkedAt (.address string) bytes.length (write memory string bytes 1)
-  return (string, memory)
+  return (string,
+    limitAuthority memory string.allocation stringCharacterOffset (2 * units.length))
 
 /-- `new string(char c, int count)` with the count on top, as .NET 11's `String.Ctor` runs it.
     A negative count throws `ArgumentOutOfRangeException`.

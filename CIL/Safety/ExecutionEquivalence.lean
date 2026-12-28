@@ -702,6 +702,18 @@ theorem Memory.Equivalent.spanToArrayInstruction {m n : Memory} (same : m.Equiva
 
 #print axioms Memory.Equivalent.spanToArrayInstruction
 
+/-- Limiting authority over one allocation keeps equivalent memories equivalent. -/
+theorem Memory.Equivalent.limitAuthority {m n : Memory} (same : m.Equivalent n)
+    (identity start length : Nat) :
+    (limitAuthority m identity start length).Equivalent
+      (limitAuthority n identity start length) :=
+  ⟨same.allocations, same.cells, fun writing reference => by
+      rw [limitAuthority_permitted, limitAuthority_permitted, same.permissions],
+    same.nextIdentity, same.staticBindings, same.stackLimit, same.heapBudget, same.slots,
+    same.literals, same.pools, same.collections⟩
+
+#print axioms Memory.Equivalent.limitAuthority
+
 /-- Equivalent memories create equivalent strings at the same identity. -/
 theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
     (units : List Nat) :
@@ -711,7 +723,7 @@ theorem Memory.Equivalent.allocateString {m n : Memory} (same : m.Equivalent n)
   rintro ⟨string, memory⟩ ⟨otherString, otherMemory⟩ ⟨rfl, memories⟩
   apply ResultEquivalent.bind ((memories.write _ _ _).mapError _)
   intro written otherWritten equivalent
-  exact .ok ⟨rfl, equivalent⟩
+  exact .ok ⟨rfl, equivalent.limitAuthority _ _ _⟩
 
 #print axioms Memory.Equivalent.allocateString
 

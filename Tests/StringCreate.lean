@@ -273,8 +273,28 @@ theorem enters_callback :
 
 /-- The fresh string holds its length and zero code units. -/
 example : (match stringCreateStep callback catalog 5 frame (operands 2) interned with
-    | .ok (.call _ _ _ memory) => (read memory ⟨1, 0⟩ 14 1).toOption
+    | .ok (.call _ _ _ memory) =>
+      some ((List.range 14).map fun offset => (memory.cells 1 offset).bits)
     | _ => none) = some [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] := by decide +kernel
+
+/-- The fault of a checked access, or `none` when it succeeds. -/
+private def refusal {α : Type} : Checked α → Option Fault
+  | .ok _ => none
+  | .error fault => some fault
+
+/-- The callback may read and write the string's one code unit, at offset 8.
+    The padding just before it, the length and the terminator just after it refuse both.
+    On .NET 11 those bytes hold other values than the model's layout gives them. -/
+theorem callback_authority :
+    (match stringCreateStep callback catalog 5 frame (operands 1) interned with
+      | .ok (.call _ _ _ memory) => [0, 6, 8, 10].map fun offset =>
+        (refusal (read memory ⟨1, offset⟩ 2 1), refusal (write memory ⟨1, offset⟩ [65, 0] 1))
+      | _ => []) =
+      [(some .unreadable, some .unwritable), (some .unreadable, some .unwritable),
+        (none, none), (some .unreadable, some .unwritable)] := by
+  decide +kernel
+
+#print axioms callback_authority
 
 /-- `String.Create` under `tail.` faults, and another method under a catalog link faults. -/
 example : callbackCall (stringCreateMethod state) catalog true 5 frame (operands 3) interned =

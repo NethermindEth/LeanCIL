@@ -59,7 +59,7 @@ example : (stringFillInstruction [.scalar (.i32 3), .scalar (.i32 42)] interned)
 
 /-- The fresh string holds the length three and three copies of `*` after four bytes of padding. -/
 example : (stringFillInstruction [.scalar (.i32 3), .scalar (.i32 42)] interned).toOption.bind
-    (fun (memory, _) => (read memory ⟨1, 0⟩ 16 1).toOption) =
+    (fun (memory, _) => some ((List.range 16).map fun offset => (memory.cells 1 offset).bits)) =
       some [3, 0, 0, 0, 0, 0, 0, 0, 42, 0, 42, 0, 42, 0, 0, 0] := by decide +kernel
 
 /-- Only the high bits of the character are dropped: `char` is 16 bits wide. -/
