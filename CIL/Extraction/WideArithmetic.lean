@@ -10,6 +10,23 @@ def integerTupleIdentity (arity : Nat) (element : String) : String :=
   let argument := s!"{runtimeScope}::{element}"
   s!"{runtimeScope}::System.ValueTuple`{arity}<{",".intercalate (List.replicate arity argument)}>"
 
+/-- Exactly the requested tuple arity. One extra field rules out even a very large row. -/
+private def tupleFieldCount {α : Type} : Nat → List α → Bool
+  | 0, [] => true
+  | arity + 1, _ :: rest => tupleFieldCount arity rest
+  | _, _ => false
+
+/-- The bounded arity check agrees with counting the whole list, including malformed rows. -/
+private theorem tupleFieldCount_eq {α : Type} (arity : Nat) (fields : List α) :
+    tupleFieldCount arity fields = (fields.length == arity) := by
+  induction arity generalizing fields with
+  | zero => cases fields <;> rfl
+  | succ arity ih =>
+    cases fields with
+    | nil => rfl
+    | cons _ rest => exact (ih rest).trans (Bool.eq_iff_iff.mpr (by simp))
+#print axioms tupleFieldCount_eq
+
 /-- A closed tuple of `arity` items of `element`, with item `i` at offset `i * width` and the
     auto-layout instance size and field alignment: the layout CoreCLR gives a value tuple whose
     items share one width. -/
@@ -18,13 +35,13 @@ def integerTupleResult (environment : CallLayouts) (type : TypeExpr)
   match type with
   | .aggregate identity index =>
     let validRaw := (layoutAt? environment.indexedRaw index).any fun raw =>
-      raw.identity == identity && raw.packing <= 0 && raw.fields.length == arity &&
+      raw.identity == identity && raw.packing <= 0 && tupleFieldCount arity raw.fields &&
         element.fieldType?.any fun kind => raw.fields.all (·.type == kind)
     identity == integerTupleIdentity arity element.display && validRaw &&
       (layoutAt? environment.layouts index).any fun entry =>
         entry.alignment == min (autoInstanceSize (arity * width)) 8 &&
           entry.layout.size == autoInstanceSize (arity * width) &&
-          entry.layout.fields.length == arity &&
+          tupleFieldCount arity entry.layout.fields &&
           entry.layout.fields.zipIdx.all fun (field, position) =>
             field.offset == position * width && field.width == width && !field.aggregate
   | _ => false

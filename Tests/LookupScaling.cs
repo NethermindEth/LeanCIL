@@ -2329,62 +2329,12 @@ void ModelTableCosts()
           { token := 0, owner := "", hasThis := false, explicitThis := false, callingConvention := 0,
             attributes := 0, implementation := 0, returnType := .void, parameters := [], locals := [],
             initLocals := true, maxStack := 1, genericParameters := [], code := [] }
-        /-- Interleave the three sizes so each median samples the same period of machine load. -/
-        def checkScaling (label : String) (limit : Nat) (measure : Nat → Nat → IO Nat) : IO Unit := do
-          let sizes := #[512, 1024, 2048]
-          let timers := (sizes.map measure).toList.zipIdx
-          let mut samples : Array (Array Nat) := Array.replicate sizes.size #[]
-          for trial in [:9] do
-            for (timer, index) in timers do
-              let elapsed <- timer trial
-              samples := samples.modify index (·.push elapsed)
-          let mut previous := 0
-          for (count, values) in sizes.toList.zip samples.toList do
-            let elapsed := values.qsortOrd[4]!
-            IO.println s!"{label} {count}: {elapsed} ns"
-            if elapsed == 0 || (previous != 0 && elapsed * 100 > previous * limit) then
-              throw (IO.userError s!"{label} exceeded {limit}% of the preceding time per doubling")
-            previous := elapsed
-        /-- Repeated DivRem queries against two identical oversized rows. -/
-        def timeOversizedTuple (count : Nat) : Nat → IO Nat :=
-          let identity := integerTupleIdentity 2 "System.UInt64"
-          let row : RawLayout := {
-            identity, explicit := false, packing := 0, declaredSize := 0,
-            fields := List.replicate count ⟨.unsigned64, none⟩ }
-          let layout : ComputedLayout := ⟨⟨16, [⟨0, 8, false⟩, ⟨8, 8, false⟩]⟩, 8, []⟩
-          let environment := LayoutEnvironment.callLayouts {
-            rawLayouts := [row, row], layouts := #[layout, layout] }
-          fun trial => do
-            let start <- IO.monoNanosNow
-            for i in [:count] do
-              let pair := TypeExpr.aggregate identity ((i + trial) % 2)
-              if integerTupleResult environment pair .uint64 8 2 then
-                throw (IO.userError "DivRem accepted an oversized tuple")
-            return (← IO.monoNanosNow) - start
-        #eval checkScaling "DivRem oversized tuple queries" 250 timeOversizedTuple
-        /-- Decide the production relation on the supplied body. -/
-        @[noinline] def agreedNops (raw : RawMethod) (reachable : List Bool) (body : Method) : Bool :=
-          decide (RuntimeModelsAgree raw reachable body)
-        /-- Prepare the body, reachability and links before timing a walk. -/
-        def timeNops (live : Bool) (count : Nat) : Nat → IO Nat :=
-          let raw := { shell with code := List.replicate count (.mk 0 0 .none) }
-          let links := if live then [] else (List.range count).reverse.map fun pc => (pc, Link.direct pc)
-          let body : Method := { code := List.replicate count .nop, links, locals := [], returnsValue := false }
-          let reachable := List.replicate count live
-          fun trial => do
-            let start <- IO.monoNanosNow
-            unless agreedNops { raw with token := trial } reachable body do
-              throw (IO.userError "RuntimeModelsAgree refused nops")
-            return (← IO.monoNanosNow) - start
-        #eval checkScaling "RuntimeModelsAgree live nops" 230 (timeNops true)
-        #eval checkScaling "RuntimeModelsAgree dead nops with reversed links" 230 (timeNops false)
         {{string.Join("\n", siteCounts.Select(Sites))}}
         """);
     var output = Run(["lake", "env", "lean", "-DElab.async=false", path], cwd: FixturePackage());
-    foreach (var line in output.Split('\n').Where(line =>
-        line.StartsWith("RuntimeModelsAgree ", StringComparison.Ordinal) ||
-        line.StartsWith("DivRem ", StringComparison.Ordinal)))
-        Console.WriteLine(line.TrimEnd());
+    var work = Run(["lake", "env", "lean", "-DElab.async=false", At("Tests/LookupWork.lean")],
+        cwd: FixturePackage());
+    Console.WriteLine(work.TrimEnd());
     var costs = LookupPatterns.ModelTableCost.Matches(output).ToDictionary(
         match => (match.Groups[1].Value, int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)),
         match => long.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture));
