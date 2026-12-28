@@ -76,10 +76,12 @@ string[] everyProfile =
 ];
 const string avx2And = "System.UInt64 Examples.DivisionIntrinsics::And(System.UInt64,System.UInt64)";
 var extracted = new List<string>();
+var folds = new SortedSet<string>(StringComparer.Ordinal);
 foreach (var (profile, path) in reports)
 {
     using var report = JsonDocument.Parse(File.ReadAllText(path));
     var names = Extracted(path, report.RootElement);
+    CheckFolds(profile, report.RootElement);
     // A generated method counts toward its source method.
     extracted.AddRange(names.Select(name => profile + " " + StableNames.Of(name)));
     Console.WriteLine($"{profile}: {names.Count} methods extracted for the admitted entries among the " +
@@ -90,6 +92,8 @@ foreach (var (profile, path) in reports)
     if (profile == "x64-v3" && !names.Contains(avx2And))
         throw new InvalidOperationException($"{avx2And} must be extracted under {profile} in {path}.");
 }
+File.WriteAllLines(Path.Combine(examplesDirectory, "folded-throws.tsv"), folds);
+Console.WriteLine($"PASS {folds.Count} folded construction sites counted by profile");
 Console.WriteLine("PASS field sites and Mutate are extracted under every profile and Avx2.And under x64-v3");
 var current = extracted.Order(StringComparer.Ordinal).ToArray();
 var baseline = File.Exists(baselinePath) ? File.ReadAllLines(baselinePath).Where(line => line.Length != 0) : [];
@@ -116,3 +120,66 @@ if (added.Length != 0 || removed.Length != 0)
     Console.WriteLine($"NOTE {baselinePath}: {added.Length} newly extracted and {removed.Length} removed methods " +
         $"(refresh with `{UpdateCommand}`).");
 Console.WriteLine($"PASS example admission: {current.Length} methods extracted across the profiles with no regressions");
+
+void CheckFolds(string profile, JsonElement report)
+{
+    const string divide = "System.Void Examples.Throws::ThrowDivideByZero()";
+    const string quotient = "System.UInt32 Examples.Throws::Quotient(System.UInt32,System.UInt32)";
+    const string conditional = "System.UInt32 Examples.ExceptionDocumentation::Profile(System.UInt32)";
+    const string percent = "System.UInt32 Examples.Throws::Percent(System.UInt32)";
+    const string rent = "Examples.PooledItem Examples.ItemPool::Rent()";
+    const string returnItem = "System.Void Examples.ItemPool::Return(Examples.PooledItem)";
+    const string throwCharacter = "System.Void Examples.Throws::ThrowCharacter(System.Char)";
+    var entries = report.GetProperty("entries").EnumerateArray();
+    foreach (var entry in entries)
+    {
+        var admitted = entry.GetProperty("status").GetString() == "admitted";
+        var sites = entry.GetProperty("foldedThrows");
+        if (sites.GetArrayLength() == 0) continue;
+        var methods = entry.GetProperty("decodedMethods").EnumerateArray().Select(m => m.GetString()).ToHashSet();
+        foreach (var site in sites.EnumerateArray())
+        {
+            var method = site.GetProperty("method").GetString();
+            var offset = site.GetProperty("ilOffset").GetInt32();
+            var constructor = site.GetProperty("constructor").GetString();
+            var kind = site.GetProperty("alwaysReadsResource").GetBoolean() ? "always" : "other";
+            if (!admitted || !methods.Contains(method) || offset < 0)
+                throw new InvalidDataException($"Fold outside the extracted methods at {site}.");
+            folds.Add($"{kind}\t{profile}\t{method}\tIL_{offset:x4}\t{constructor}");
+        }
+    }
+
+    JsonElement[] Sites(string signature)
+    {
+        var entry = entries.Single(entry => entry.GetProperty("signature").GetString() == signature);
+        if (entry.GetProperty("status").GetString() != "admitted")
+            throw new InvalidOperationException($"{signature} was refused on {profile}.");
+        return [.. entry.GetProperty("foldedThrows").EnumerateArray()];
+    }
+
+    var helper = Sites(quotient).Single();
+    if (helper.GetProperty("method").GetString() != divide || helper.GetProperty("ilOffset").GetInt32() != 0 ||
+        helper.GetProperty("constructor").GetString() != "System.Void System.DivideByZeroException::.ctor()" ||
+        !helper.GetProperty("alwaysReadsResource").GetBoolean())
+        throw new InvalidOperationException($"Missing the helper's default message in {quotient} on {profile}.");
+    var live = profile is "x64-v3" or "x64-v4";
+    var guarded = Sites(conditional);
+    if (guarded.Length != (live ? 1 : 0) || guarded.Any(site => !site.GetProperty("alwaysReadsResource").GetBoolean()))
+        throw new InvalidOperationException($"Wrong conditional parameter-name fold on {profile}.");
+    void CheckMessageSites(string signature, int count)
+    {
+        var sites = Sites(signature);
+        var offsets = sites.Select(site => site.GetProperty("ilOffset").GetInt32());
+        if (sites.Length != count || offsets.Distinct().Count() != count ||
+            sites.Any(site => site.GetProperty("method").GetString() != signature ||
+                site.GetProperty("alwaysReadsResource").GetBoolean()))
+            throw new InvalidOperationException($"Wrong folded constructors in {signature} on {profile}.");
+    }
+
+    // Percent binds on its own and Rent binds as part of a package on the supported x64 image.
+    var unbound = profile == "arm64-advsimd" ? 1 : 0;
+    CheckMessageSites(percent, unbound);
+    CheckMessageSites(rent, unbound);
+    CheckMessageSites(returnItem, 2);
+    CheckMessageSites(throwCharacter, 1);
+}

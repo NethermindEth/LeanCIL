@@ -20,6 +20,12 @@ if (args is ["hold-entry", var heldByChild, var childSignal, var childStop])
     return;
 }
 
+var firstStart = System.Diagnostics.Stopwatch.GetTimestamp();
+Run(["dotnet", "run", "--file", At("Tests/LibraryFirstVerification.cs")],
+    streamOutput: true, progress: "Checking the CLI certificate from a reused closure and library completion");
+var firstElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(firstStart);
+Console.WriteLine($"PASS CLI cached closure certificate and failed completion in {firstElapsed.TotalSeconds:F2}s");
+
 // Fast cache-integrity regressions; end-to-end cold/warm verification exercises the builder.
 Run(["dotnet", "run", "--file", At("Tests/LibrarySourceExtension.cs")]);
 Run(["dotnet", "run", "--file", At("Tests/LibraryIncremental.cs")]);

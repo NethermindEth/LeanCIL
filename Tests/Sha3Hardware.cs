@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include ../scripts/Verification/FixtureFailures.cs
 
 // Compares the host CPU's ARM64 SHA3 instructions with the Lean model on seeded random vectors. It
 // needs only Lean and CIL.SIMD.Sha3, so an ARM64 SHA3 runner can run it alone; other hosts skip it.

@@ -25,6 +25,11 @@ MultiAssemblyFixture fixture = new("DeepCli");
 const long SeparateReplayMemory = 20L << 30;
 const long PlatformAuditMemory = 6L << 30;
 const long VerifyMemory = 4L << 30;
+const string DispatchOverrideCases = "Tests/StrictBinding/DispatchOverrideCases.lean";
+const string TwoCatalogCases = "Tests/StrictBinding/TwoCatalogCases.lean";
+const string ClassTestCases = "Tests/StrictBinding/ClassTestCases.lean";
+const string ImportedLayoutCases = "Tests/StrictBinding/ImportedLayoutCases.lean";
+const string StaticSiteCases = "Tests/StrictBinding/StaticSiteCases.lean";
 var cli = args is [var executable] && !executable.StartsWith("--", StringComparison.Ordinal)
     ? new[] { Path.GetFullPath(executable) } : fixture.Cli;
 if (args is ["--constraints"])
@@ -546,7 +551,7 @@ void CheckDispatchCatalog(bool changed)
             var derived = "";
             Concurrently(() => derived = CheckForeignOverride(assembly, selector, changed: false),
                 () => CheckForeignOverride(assembly, selector, changed: true));
-            IncludeImageCases(proof, "DispatchOverrideCases", ("DispatchImage", assembly),
+            IncludeImageCases(proof, DispatchOverrideCases, ("DispatchImage", assembly),
                 ("NeighbourImage", neighbour!), ("DerivedImage", derived));
         }
         Run([.. cli, "verify", output, "--proof", proof, "--theorem", "DispatchGate.correctness", .. binding]);
@@ -564,7 +569,7 @@ void CheckDispatchCatalog(bool changed)
         if (fact.GetProperty("status").GetString() != "reconfirmed" ||
             fact.GetProperty("theorem").GetString() != "BindingAudit.dispatchCatalogs")
             throw new InvalidOperationException("Incorrect dispatch binding report: " + fact);
-        RequireImageCaseAxioms(output, "DispatchOverrideCases");
+        RequireImageCaseAxioms(output, DispatchOverrideCases);
         Console.WriteLine("PASS physical dispatch binds nested owners, byrefs and other pinned images");
     });
 }
@@ -673,7 +678,7 @@ void CheckTwoAssemblyCatalogs()
         File.WriteAllLines(pins, new[] { app, image }.Select(path => Sha(path) + "  " + path));
         string[] binding = original ? ["--deep-checks", pins] : [];
         if (original)
-            IncludeImageCases(proof, "TwoCatalogCases", ("AppImage", app), ("LibImage", library));
+            IncludeImageCases(proof, TwoCatalogCases, ("AppImage", app), ("LibImage", library));
         Run([.. cli, "verify", output, "--proof", proof, "--theorem", "BothCatalogs.correctness", .. binding]);
         using var receipt = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
         if (!original)
@@ -689,7 +694,7 @@ void CheckTwoAssemblyCatalogs()
         if (fact.GetProperty("status").GetString() != "reconfirmed" ||
             fact.GetProperty("theorem").GetString() != "BindingAudit.dispatchCatalogs")
             throw new InvalidOperationException("Expected both methods' physical class catalogs: " + fact);
-        RequireImageCaseAxioms(output, "TwoCatalogCases");
+        RequireImageCaseAxioms(output, TwoCatalogCases);
     }
     Console.WriteLine("PASS changing the foreign class token refutes the unchanged caller's return contract");
 }
@@ -739,7 +744,7 @@ void CheckClassTests(string assembly, string build, bool changed)
     File.WriteAllText(pins, Sha(assembly) + "  " + assembly + "\n");
     string[] binding = changed ? [] : ["--deep-checks", pins];
     if (!changed)
-        IncludeImageCases(proof, "ClassTestCases", ("TypeTestImage", assembly));
+        IncludeImageCases(proof, ClassTestCases, ("TypeTestImage", assembly));
     Run([.. cli, "verify", output, "--proof", proof, "--theorem", "ClassTest.correctness", .. binding]);
     using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
     if (changed)
@@ -755,7 +760,7 @@ void CheckClassTests(string assembly, string build, bool changed)
     if (fact.GetProperty("status").GetString() != "reconfirmed" ||
         fact.GetProperty("theorem").GetString() != "BindingAudit.dispatchCatalogs")
         throw new InvalidOperationException("Incorrect class-test binding: " + fact);
-    RequireImageCaseAxioms(output, "ClassTestCases");
+    RequireImageCaseAxioms(output, ClassTestCases);
 }
 
 void CheckLayoutContent()
@@ -805,7 +810,7 @@ void CheckLayoutContent()
                 "#print axioms correctness\nend LayoutGate\n");
             string[] binding = changed ? [] : ["--deep-checks", pins];
             if (!changed && method == "Read")
-                IncludeImageCases(proof, "ImportedLayoutCases", ("LayoutImage", assembly));
+                IncludeImageCases(proof, ImportedLayoutCases, ("LayoutImage", assembly));
             Run([.. cli, "verify", output, "--proof", proof, "--theorem", "LayoutGate.correctness", .. binding]);
             using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "verified.json")));
             if (changed)
@@ -823,35 +828,48 @@ void CheckLayoutContent()
                 fact.GetProperty("theorem").GetString() != "BindingAudit.layoutContent")
                 throw new InvalidOperationException("Incorrect layout binding report: " + fact);
             if (method != "Read") continue;
-            RequireImageCaseAxioms(output, "ImportedLayoutCases");
+            RequireImageCaseAxioms(output, ImportedLayoutCases);
             Console.WriteLine("PASS an import slot's extracted Overlay rows bind and forged rows are refused");
         }
     }
     // Both assemblies contain the same ReadPacked instructions. The changed packing moves Count.
     var manifest = Path.Combine(fixture.Root, "layout-gates.json");
     var results = Path.Combine(fixture.Root, "layout-results.json");
+    var proofRoot = ConsumerPackage("LayoutConsumer");
+    File.Copy(Path.Combine(fixture.Artifact("OriginalFieldsReadPacked"), "Proof.lean"),
+        Path.Combine(proofRoot, "Proof.lean"));
+    File.Copy(Path.Combine(fixture.Artifact("RelocatedFieldsReadPacked"), "Proof.lean"),
+        Path.Combine(proofRoot, "Moved.lean"));
     File.WriteAllText(manifest, JsonSerializer.Serialize(new
     {
-        schema = 1, proofRoot = fixture.Artifact("OriginalFieldsReadPacked"), outputRoot = "layout-gates",
+        schema = 1, proofRoot, outputRoot = "layout-gates",
         gates = new[] { new
         {
             name = "packed", method = "Gates.Reader::ReadPacked(Gates.Packed&)", profiles = new[] { "scalar" },
             assembly = assemblies[0], proof = "Proof.lean", theorem = "LayoutGate.correctness",
-            variants = new[]
+            variants = new object[]
             {
                 new { name = "identical", assembly = assemblies[0], expect = "unchanged", program = "same" },
                 new { name = "moved", assembly = assemblies[1], expect = "unchanged", program = "different" },
+                new { name = "wrong-pack", assembly = assemblies[1], expect = "rejected", program = "different",
+                    refutation = new { proof = "Moved.lean", theorem = "LayoutGate.correctness" } },
                 new { name = "claimed-same", assembly = assemblies[1], expect = "unchanged", program = "same" }
             }
         } }
     }));
-    var compared = Execute([.. cli, "gates", manifest, "--only", "packed/scalar/identical",
-        "--only", "packed/scalar/moved", "--only", "packed/scalar/claimed-same", "--results", results]);
+    var compared = Execute([.. cli, "gates", manifest, "--results", results]);
     if (compared.Code != 1) throw new InvalidOperationException(compared.Output);
     using var receipt = JsonDocument.Parse(File.ReadAllText(results));
     var rows = receipt.RootElement.GetProperty("rows").EnumerateArray().ToDictionary(row =>
         row.GetProperty("variant").GetString()!);
-    if (rows["identical"].GetProperty("status").GetString() != "unchanged" ||
+    var wrongPack = rows["wrong-pack"];
+    if (rows.Count != 5 || rows["production"].GetProperty("status").GetString() != "verified" ||
+        wrongPack.GetProperty("status").GetString() != "rejected" ||
+        wrongPack.GetProperty("program").GetString() != "passed" ||
+        wrongPack.GetProperty("statement").GetProperty("status").GetString() != "same" ||
+        wrongPack.GetProperty("refutation").GetProperty("status").GetString() != "verified" ||
+        File.Exists(Path.Combine(wrongPack.GetProperty("output").GetString()!, "verified.json")) ||
+        rows["identical"].GetProperty("status").GetString() != "unchanged" ||
         rows["moved"].GetProperty("status").GetString() != "unchanged" ||
         rows["claimed-same"].GetProperty("status").GetString() != "failed" ||
         rows["claimed-same"].GetProperty("stage").GetString() != "program comparison" ||
@@ -1337,7 +1355,7 @@ void CheckStaticTable()
         end ExampleProof
 
         """);
-    IncludeImageCases(tableProof, "StaticSiteCases", ("RvaImage", tables));
+    IncludeImageCases(tableProof, StaticSiteCases, ("RvaImage", tables));
     Run([.. cli, "verify", tableOutput, "--proof", tableProof, "--deep-checks", tableDigest]);
     var binding = JsonSerializer.Deserialize<JsonElement>(
         File.ReadAllText(Path.Combine(tableOutput, "verified.json"))).GetProperty("binding");
@@ -1348,7 +1366,7 @@ void CheckStaticTable()
         throw new InvalidOperationException("The compiled table has no audited physical-data theorem.");
     Console.WriteLine("PASS the third word comes from a 32-byte RVA field in the pinned table assembly");
 
-    RequireImageCaseAxioms(tableOutput, "StaticSiteCases");
+    RequireImageCaseAxioms(tableOutput, StaticSiteCases);
     Console.WriteLine("PASS the pinned FieldRVA rejects a matching prefix, changed bytes and a missing RVA marker");
 }
 
@@ -1366,7 +1384,7 @@ static void IncludeImageCases(string proof, string cases, params (string Module,
         return string.Join('\n', lines.Skip(count));
     }
     var original = Body(proof);
-    var controls = Body(At("Tests/StrictBinding/" + cases + ".lean"));
+    var controls = Body(At(cases));
     var mutations = imports.Remove("Tests.StrictBinding.Mutation") ? Body(At("Tests/StrictBinding/Mutation.lean")) : "";
     var definitions = new List<string>();
     foreach (var (module, assembly) in images)
@@ -1393,9 +1411,10 @@ static void RequireImageCaseAxioms(string output, string cases)
 {
     const string print = "#print axioms ";
     var messages = File.ReadAllText(Path.Combine(output, "proof-messages.txt"));
-    var theorems = File.ReadLines(At("Tests/StrictBinding/" + cases + ".lean"))
+    var module = Path.GetFileNameWithoutExtension(cases);
+    var theorems = File.ReadLines(At(cases))
         .Where(line => line.StartsWith(print, StringComparison.Ordinal))
-        .Select(line => cases + "." + line[print.Length..].Trim()).ToArray();
+        .Select(line => module + "." + line[print.Length..].Trim()).ToArray();
     if (theorems.Length == 0 || messages.Contains("sorryAx", StringComparison.Ordinal))
         throw new InvalidDataException("Missing or incomplete proof of physical cases: " + cases);
     foreach (var theorem in theorems)
@@ -1411,9 +1430,9 @@ if (args is ["--final-mutations"])
     CheckDeepBinding(fixture.Root, cli, output, app, lib, libName, verify, finalOnly: true);
 if (args is ["--consumer"]) CheckConsumerRoot();
 
-void CheckConsumerRoot()
+string ConsumerPackage(string directory)
 {
-    var package = Path.Combine(fixture.Root, "Consumer");
+    var package = Path.Combine(fixture.Root, directory);
     Directory.CreateDirectory(package);
     var revision = Run(["git", "rev-parse", "HEAD"], Root).Trim();
     File.WriteAllText(Path.Combine(package, "lakefile.toml"), $"""
@@ -1424,9 +1443,15 @@ void CheckConsumerRoot()
         rev = "{revision}"
         """);
     File.Copy(At("lean-toolchain"), Path.Combine(package, "lean-toolchain"));
+    Run(["lake", "update"], package);
+    return package;
+}
+
+void CheckConsumerRoot()
+{
+    var package = ConsumerPackage("Consumer");
     var consumerProof = Path.Combine(package, "Proof.lean");
     File.Copy(proof, consumerProof);
-    Run(["lake", "update"], package);
     string[] consumer = [.. cli, "verify", output, "--proof", consumerProof, "--theorem",
         "MultiAssemblyProof.correctness", "--proof-root", package, "--deep-checks", digestFile, "--format", "json"];
     var checkedConsumer = Execute(consumer);

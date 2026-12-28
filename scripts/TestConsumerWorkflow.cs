@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 #:include CI/ConsumerJobs.cs
 #:include CI/ConsumerHooks.cs
 #:include CI/ConsumerArtifacts.cs

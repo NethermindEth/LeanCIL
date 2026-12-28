@@ -9,6 +9,7 @@ on:
       - 'CIL/SIMD/Intrinsics.lean'
       - 'CIL/SIMD/Vector.lean'
       - 'Tests/AdvSimdHardware.cs'
+      - 'scripts/Verification/FixtureFailures.cs'
       - '.github/workflows/arm64-advsimd.yml'
       - 'scripts/Toolchain.cs'
       - 'scripts/CI/ElanInstaller.cs'

@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:property PublishAot=false
+#:include Verification/FixtureFailures.cs
 #:include CI/CertifiedLibraryDonor.cs
 #:include CI/ActionsApi.cs
 
