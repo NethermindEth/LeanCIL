@@ -9,6 +9,8 @@
 #:include ../scripts/Checking/BindingImage.cs
 #:include ../scripts/Checking/DeepCheckInputs.cs
 
+using System.Runtime.InteropServices;
+
 // Child mode: an independent process holding the use lock of one entry until told to stop.
 if (args is ["hold-entry", var heldByChild, var childSignal, var childStop])
 {
@@ -1004,18 +1006,24 @@ try
     {
         var pipeRoot = NewEvictionRoot();
         var pipeEntry = PlantEntry(pipeRoot, LibraryKeyOf('a'), Days(30));
-        var pipePackage = Path.Combine(packageOwner, "pipe");
+        var pipePackage = Path.Combine(packageOwner, "pipe package");
         Directory.CreateDirectory(pipePackage);
-        using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", Path.Combine(pipePackage, "lakefile.toml"))!)
-            mkfifo.WaitForExit();
+        var pipe = Path.Combine(pipePackage, "lakefile.toml");
+        if (MakeFifo(pipe, UnixFileMode.UserRead | UnixFileMode.UserWrite) != 0)
+            throw new IOException($"Cannot create {pipe} ({Marshal.GetLastPInvokeErrorMessage()})");
         PlantPin(pipeRoot, pipeEntry, pipePackage, 2);
         packageReadLimit = TimeSpan.FromMilliseconds(500);
         try
         {
+            var report = new PassReport();
             var pipeRead = System.Diagnostics.Stopwatch.StartNew();
-            if (EvictLibraries(pipeRoot).Count != 0 || !Directory.Exists(pipeEntry) ||
+            var evicted = EvictUnused(pipeRoot, KeyName, LibraryStaging, Days(7), library: true, report: report);
+            var pipeEntryExists = Directory.Exists(pipeEntry);
+            if (report.Unjudged != 1 || evicted.Count != 0 || !pipeEntryExists ||
                 pipeRead.Elapsed > TimeSpan.FromSeconds(30))
-                throw new Exception("A lakefile that is a named pipe delayed the pass, or its entry was removed");
+                throw new Exception("Expected one timed-out pipe read and a retained entry. " +
+                    $"Unjudged {report.Unjudged}, evicted [{string.Join(", ", evicted)}], " +
+                    $"entry present {pipeEntryExists}, elapsed {pipeRead.Elapsed}");
         }
         finally { packageReadLimit = savedReadLimit; }
     }
@@ -1364,3 +1372,6 @@ static void ExpectRejection(Action action, string message)
     catch (InvalidOperationException error) when (error.Message.Contains(message)) { return; }
     throw new Exception("Expected rejection: " + message);
 }
+
+[DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+static extern int MakeFifo(string path, UnixFileMode mode);
