@@ -299,7 +299,9 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
             declaringType = resolved.DeclaringType;
         }
         // Rendering a type can number its layout.
-        var ownerType = Type(declaringType, true);
+        // Opaque value admission must not change a builtin declaring owner's metadata identity.
+        var ownerType = CallAssumptions.OpaqueRoot(declaringType)
+            ? Atom(declaringType) : Type(declaringType, true);
         var typeArguments = List(arguments.Select(Type));
         var returnType = Type(Returned(signature));
         ValueList<string> parameters = [.. CallReturnType.Parameters(signature).Select(Parameter)];
