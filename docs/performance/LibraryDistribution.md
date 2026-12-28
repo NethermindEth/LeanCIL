@@ -102,5 +102,7 @@ The tests cover complete payloads, hidden files, executable permissions, hard-li
 source symlink rejection, an archive inside the library or reached through a link into it,
 missing and wrong digests, truncated compressed streams, raw-directory artifacts, traversal, tar
 links and devices, and duplicate entries. Every unsafe tar has a valid manifest and must fail for
-its specific unsafe entry, not for a missing manifest. The hard-link and source symlink cases run
-on Linux only; the archive through a link prints SKIP where no directory link can be made.
+its specific unsafe entry. The Linux tests create hard links through the library cache helper
+and reject source symlinks. The archive through a link tries a junction first on Windows and
+reports a skipped junction before trying a directory symlink if that fails. It prints SKIP
+where the filesystem cannot create either link.
