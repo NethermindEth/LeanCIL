@@ -387,9 +387,9 @@ theorem exact_signed_flag (program : CIL.Program) (index : Nat) (profile : CIL.F
       .ok (CIL.Safety.leaveFrame frame memory,
         [.scalar (.i32 (if left.toInt < right.toInt then 1 else 0))]) := by
   by_cases lower : left.toInt < right.toInt
-  · rw [if_pos lower]
+  · rw [ite_eq_left lower]
     cil_checked_steps [lower]
-  · rw [if_neg lower]
+  · rw [ite_eq_right lower]
     cil_checked_steps [lower]
 #print axioms exact_signed_flag
 
@@ -400,10 +400,10 @@ theorem short_signed_flag (program : CIL.Program) (index : Nat) (profile : CIL.F
     CIL.Safety.run program 4 index 0 [.scalar (.i64 left), .scalar (.i64 right)] frame [] memory =
       .error ⟨index, if left.toInt < right.toInt then 6 else 4, .fuelExhausted⟩ := by
   by_cases lower : left.toInt < right.toInt
-  · rw [if_pos lower]
+  · rw [ite_eq_left lower]
     cil_checked_steps 4 [lower]
     rfl
-  · rw [if_neg lower]
+  · rw [ite_eq_right lower]
     cil_checked_steps 4 [lower]
     rfl
 #print axioms short_signed_flag
