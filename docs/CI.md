@@ -202,9 +202,10 @@ can supply later PRs directly. Runs with the consumer fixture also upload after 
 fixture can authenticate a library from the current run. Suite jobs take this run's artifact
 when available. Other PRs that reuse a library download the donor's artifact directly.
 
-A library is transferred between jobs as one authenticated tar/zstd archive;
-[library distribution](performance/LibraryDistribution.md) defines the format, the restore checks,
-the raw-file donor case and how to measure them.
+The pinned .NET SDK writes and restores one authenticated tar/zstd library archive.
+[Library distribution](performance/LibraryDistribution.md) defines the format, the restore
+checks, the raw-file donor case and how to measure them. The separate Lean toolchain archive
+still requires the runner's tar and zstd commands.
 
 `scripts/TestFindCertifiedLibrary.cs` covers `main` pushes, unchanged and changed PR producer
 paths, non-main bases, forks, PR entry and head mismatches, unreachable pushes, ambiguous main
