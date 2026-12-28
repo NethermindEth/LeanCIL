@@ -16,7 +16,7 @@ namespace CIL.Safety
 /-- The loop run from `state` returns satisfying `post` when `raises` is `none`, and throws
     exactly the named exception otherwise. -/
 def LoopOutcome (program : CIL.Program) (method : Nat) (args : List Value)
-    (post : Memory → List Value → Prop) (raises : Option ExceptionType) (state : LoopState) :
+    (post : Memory → List Value → Prop) (raises : Option ExceptionIdentity) (state : LoopState) :
     Prop :=
   match raises with
   | some exception =>
@@ -30,7 +30,7 @@ theorem loop_outcome_none {program : CIL.Program} {method : Nat} {args : List Va
 
 theorem loop_outcome_some {program : CIL.Program} {method pc : Nat} {args stack : List Value}
     {post : Memory → List Value → Prop} {frame : Frame} {memory : Memory}
-    {exception : ExceptionType} :
+    {exception : ExceptionIdentity} :
     LoopOutcome program method args post (some exception) ⟨pc, frame, stack, memory⟩ =
       RunRaises program method pc args frame stack memory exception := rfl
 
@@ -38,7 +38,7 @@ theorem loop_outcome_some {program : CIL.Program} {method pc : Nat} {args stack 
     proves it directly. -/
 theorem loop_outcome_induction {α : Type} (program : CIL.Program) (method : Nat)
     (args : List Value) (configuration : α → LoopState) (invariant : α → Prop) (measure : α → Nat)
-    (post : Memory → List Value → Prop) (raises : Option ExceptionType)
+    (post : Memory → List Value → Prop) (raises : Option ExceptionIdentity)
     (progress : ∀ state, invariant state →
       (∀ next, invariant next → measure next < measure state →
         LoopOutcome program method args post raises (configuration next)) →
@@ -55,7 +55,7 @@ theorem loop_outcome_induction {α : Type} (program : CIL.Program) (method : Nat
 theorem loop_outcome_next {program : CIL.Program} {method pc next : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack values : List Value}
     {frame nextFrame : Frame} {memory updated : Memory} {post : Memory → List Value → Prop}
-    {raises : Option ExceptionType}
+    {raises : Option ExceptionIdentity}
     (found : program[method]? = some body)
     (instruction : body.code[pc]? = some op)
     (stepped : step body op pc args frame stack memory = .ok (.next next values nextFrame updated))
@@ -67,7 +67,8 @@ theorem loop_outcome_next {program : CIL.Program} {method pc next : Nat}
 
 /-- A loop path to a state with the outcome gives the outcome at its source. -/
 theorem loop_reaches_outcome {program : CIL.Program} {method : Nat} {args : List Value}
-    {source target : LoopState} {post : Memory → List Value → Prop} {raises : Option ExceptionType}
+    {source target : LoopState} {post : Memory → List Value → Prop}
+    {raises : Option ExceptionIdentity}
     (path : LoopReaches program method args source target)
     (finished : LoopOutcome program method args post raises target) :
     LoopOutcome program method args post raises source := by
@@ -83,7 +84,7 @@ theorem loop_reaches_outcome {program : CIL.Program} {method : Nat} {args : List
 theorem loop_outcome_call {Input Output : Type} {c : OutcomeContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {post : Memory → List Value → Prop} {raises : Option ExceptionType}
+    {post : Memory → List Value → Prop} {raises : Option ExceptionIdentity}
     (holds : c.Holds program callee) (input : Input)
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped :
@@ -109,7 +110,7 @@ theorem loop_outcome_call {Input Output : Type} {c : OutcomeContract Input Outpu
 theorem loop_outcome_call_formed {Input Output : Type} {c : OutcomeContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {post : Memory → List Value → Prop} {raises : Option ExceptionType}
+    {post : Memory → List Value → Prop} {raises : Option ExceptionIdentity}
     (holds : c.Holds program callee) (input : Input)
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped :
@@ -132,7 +133,7 @@ theorem loop_outcome_call_formed {Input Output : Type} {c : OutcomeContract Inpu
 theorem loop_outcome_call_raises {Input Output : Type} {c : OutcomeContract Input Output}
     {program : CIL.Program} {method pc callee : Nat} {body : CIL.Method} {op : CIL.Instruction}
     {args stack arguments rest : List Value} {frame : Frame} {memory updated : Memory}
-    {post : Memory → List Value → Prop} {exception : ExceptionType}
+    {post : Memory → List Value → Prop} {exception : ExceptionIdentity}
     (holds : c.Holds program callee) (input : Input)
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
     (stepped :
@@ -149,9 +150,9 @@ theorem loop_outcome_call_raises {Input Output : Type} {c : OutcomeContract Inpu
 theorem loop_outcome_throw {program : CIL.Program} {method pc : Nat}
     {body : CIL.Method} {op : CIL.Instruction} {args stack : List Value} {frame : Frame}
     {memory : Memory}
-    {post : Memory → List Value → Prop} {exception : ExceptionType}
+    {post : Memory → List Value → Prop} {exception : ExceptionIdentity}
     (methodFound : program[method]? = some body) (instructionFound : body.code[pc]? = some op)
-    (stepped : step body op pc args frame stack memory = .error (.thrown exception))
+    (stepped : step body op pc args frame stack memory = .error exception.fault)
     (unprotected : body.unprotectedAt pc = true := by unprotected_at) :
     LoopOutcome program method args post (some exception) ⟨pc, frame, stack, memory⟩ :=
   run_throw_raises methodFound instructionFound stepped
@@ -161,16 +162,16 @@ theorem loop_outcome_throw {program : CIL.Program} {method pc : Nat}
 theorem loop_outcome_some_refuted {program : CIL.Program} {fuel method pc : Nat}
     {args stack : List Value}
     {frame : Frame} {memory : Memory} {post : Memory → List Value → Prop}
-    {exception : ExceptionType}
+    {exception : ExceptionIdentity}
     {outcome : Except LocatedFault (Memory × List Value)}
     (ran : run program fuel method pc args frame stack memory = outcome) (settled : Settled outcome)
-    (other : ∀ fault, outcome = .error fault → fault.fault ≠ .thrown exception) :
+    (other : ∀ fault, outcome = .error fault → fault.fault ≠ exception.fault) :
     ¬ LoopOutcome program method args post (some exception) ⟨pc, frame, stack, memory⟩ := by
   rintro ⟨later, fault, raised, thrown⟩
   have up :=
     run_mono program fuel later method pc args frame stack memory outcome settled.stable ran
   have down := run_mono program later fuel method pc args frame stack memory (.error fault)
-    (by simp [Stable, thrown]) raised
+    (by cases exception <;> simp [Stable, thrown]) raised
   rw [Nat.add_comm] at down
   exact other fault (up.symm.trans down) thrown
 
@@ -179,7 +180,7 @@ theorem loop_outcome_some_refuted {program : CIL.Program} {fuel method pc : Nat}
 def EnsuresOutcome (program : CIL.Program) (method : Nat)
     (pre : List Value → Memory → Prop)
     (post : List Value → Memory → Memory → List Value → Prop)
-    (raises : List Value → Memory → Option ExceptionType) : Prop :=
+    (raises : List Value → Memory → Option ExceptionIdentity) : Prop :=
   ∀ args initial, pre args initial →
     match raises args initial with
     | some exception => Raises program method args initial exception
@@ -196,7 +197,7 @@ theorem ensures_outcome_none {program : CIL.Program} {method : Nat}
 theorem ensures_outcome_of_loop (program : CIL.Program) (method : Nat)
     (pre : List Value → Memory → Prop)
     (post : List Value → Memory → Memory → List Value → Prop)
-    (raises : List Value → Memory → Option ExceptionType)
+    (raises : List Value → Memory → Option ExceptionIdentity)
     (verified : ∀ args initial, pre args initial →
       ∃ body frame entered,
         program[method]? = some body ∧

@@ -191,7 +191,7 @@ inductive SegmentExit where
   | diverges
 
 /-- The exit's fault names this CLR exception, including arithmetic exceptions. -/
-def SegmentExit.Raises (exit : SegmentExit) (exception : CIL.ExceptionType) : Prop :=
+def SegmentExit.Raises (exit : SegmentExit) (exception : ExceptionIdentity) : Prop :=
   Exists fun fault => And (exit = .faults fault) (fault.fault.clrException = some exception)
 
 /-- An exit has interpreter evidence. A fault exit is definite, so an `unsupported` fault is no
@@ -373,7 +373,7 @@ theorem SegmentContract.Holds.wp {contract : SegmentContract} {program : CIL.Pro
 /-- Named exceptions at an exit or its continuation give the same exception at entry. -/
 theorem SegmentContract.Holds.raises {contract : SegmentContract} {program : CIL.Program}
     {method start : Nat} {arguments : List Value} {before : SegmentState}
-    {exception : CIL.ExceptionType}
+    {exception : ExceptionIdentity}
     (holds : contract.Holds program method start) (permitted : contract.pre arguments before)
     (next : forall exit, SegmentResult contract program method start arguments before exit ->
       Or (exit.Raises exception) (Exists fun pc => Exists fun after =>

@@ -20,7 +20,7 @@ def percentExact : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post value _ _ output := output = value
-  raises value _ := if value ≤ 100 then none else some .argumentOutOfRange
+  raises value _ := if value ≤ 100 then none else some (.runtime .argumentOutOfRange)
 
 /-- Each input returns itself or throws the named exception. -/
 theorem percent_exact : percentExact.Holds Extracted.program 0 := by
@@ -75,7 +75,7 @@ theorem percent_hundred : ∃ fuel final,
 
 /-- `Percent(101)` raises `ArgumentOutOfRangeException`. -/
 theorem percent_above : Raises Extracted.program 0 [.scalar (.i64 101)] Memory.empty
-    .argumentOutOfRange :=
+    (.runtime .argumentOutOfRange) :=
   percent_exact.raising (input := 101) trivial (by decide)
 
 #print axioms percent_above
@@ -144,7 +144,7 @@ theorem weaker_pre_rejected : percentUnguarded.Refuted Extracted.program 0 := by
     `ArgumentException`. -/
 def percentRenamed : OutcomeContract CIL.W64 CIL.W64 :=
   { DerivedInterface.percentBounded with
-    raises := fun value _ => if value ≤ 100 then none else some .argument }
+    raises := fun value _ => if value ≤ 100 then none else some (.runtime .argument) }
 
 /-- The exact contract does not refine a renamed exception. -/
 theorem changed_exception_not_refines : ¬ percentExact.Refines percentRenamed :=

@@ -158,7 +158,7 @@ verification.VerifyContractVariant(assembly, "Examples", lengthSelector, Path.Co
       footprint _ := []
       post input before after value :=
         after = before.enterActivation ∧ ∃ nodes size, input = some (nodes, size) ∧ value = BitVec.ofNat 32 size
-      raises input _ := if input.isNone then some .nullReference else none
+      raises input _ := if input.isNone then some (.runtime .nullReference) else none
     """, """
     theorem correctness : arrayLength.HoldsCLR Extracted.program 0 := by
       intro input memory live

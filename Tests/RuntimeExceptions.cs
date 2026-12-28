@@ -75,7 +75,7 @@ def contract (exception : CIL.ExceptionType) : OutcomeContract Unit where
   pre _ _ := True
   footprint _ := []
   post _ _ _ _ := False
-  raises _ _ := some exception
+  raises _ _ := some (.runtime exception)
 def empty : Memory := {
   allocations := fun _ => none, cells := fun _ _ => ⟨0, false⟩, views := [], nextIdentity := 0 }
 theorem invoked (memory : Memory) : invoke Extracted.program 4 0 {{values}} memory =

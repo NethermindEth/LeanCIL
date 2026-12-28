@@ -1002,7 +1002,7 @@ theorem invoke_rename_scalars (transport : StepTransport)
   exact ⟨targetFinal, targetSuccess, memory.bytesBelow, memory.slotsAgree⟩
 #print axioms invoke_rename_scalars
 
-/-- Same-input named exception contracts survive local relocation and private frame allocations. -/
+/-- Runtime exceptions survive local relocation and private frame allocations. -/
 theorem Raises.rename (transport : StepTransport)
     {sourceProgram targetProgram : CIL.Program}
     (programs : ProgramRenaming sourceProgram targetProgram)
@@ -1010,8 +1010,8 @@ theorem Raises.rename (transport : StepTransport)
     (literals : initial.LiteralsBounded) {method : Nat} {arguments : List Value}
     (argumentValues : ValuesValid initial arguments)
     {exception : ExceptionType}
-    (raised : Raises sourceProgram method arguments initial exception) :
-    Raises targetProgram method arguments initial exception := by
+    (raised : Raises sourceProgram method arguments initial (.runtime exception)) :
+    Raises targetProgram method arguments initial (.runtime exception) := by
   have sourceFree := programs.sourceFree
   have targetFree := programs.targetFree
   obtain ⟨fuel, fault, failed, thrown⟩ := raised

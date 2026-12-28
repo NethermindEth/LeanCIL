@@ -1284,14 +1284,19 @@ struct.
 
 ## Name exceptional outcomes
 
-An `OutcomeContract` (`CIL.Safety.OutcomeContract`) adds `raises : Input → Memory → Option ExceptionType`
-to a `MethodContract`: where it is `some exception` the method must end in exactly `.thrown
-exception` (`Raises`), and elsewhere the normal clause applies. `CIL.ExceptionType` lists the
-exceptions the model raises, such as `.argumentOutOfRange`; each member stands for one type of
-namespace `System` in the runtime assembly (`CIL.ExceptionType.typeIdentity`). Fuel exhaustion, unsupported
-instructions and memory faults never satisfy `Raises`, so a contract cannot be met by getting stuck.
-Memory after a throw is not observable to the caller, so `Raises` states none; runtime exceptions
-count only where the semantics models them as `.thrown`.
+An `OutcomeContract` adds `raises : Input → Memory → Option ExceptionIdentity` to a
+`MethodContract`. When it returns `none`, the normal clause applies. Otherwise `Raises` requires
+the exact fault selected by the exception identity.
+
+| Contract value | Required fault |
+| --- | --- |
+| `some (.runtime exception)` | `.thrown exception` for the given `CIL.ExceptionType` |
+| `some (.declared identity)` | `.thrownClass identity` for the given `CIL.Extraction.TypeExpr` |
+
+Use a declared class's complete assembly scope and name. An exception with the same name in
+another assembly does not satisfy the contract. This comparison is exact even when a catch for a
+base class would accept the object. Neither form observes the message or memory after the throw.
+Fuel exhaustion, unsupported instructions and memory faults never satisfy `Raises`.
 
 ```lean
 import CIL
@@ -1304,7 +1309,7 @@ def percentContract : OutcomeContract CIL.W64 CIL.W64 where
   pre _ _ := True
   footprint _ := []
   post v _ _ out := out = v
-  raises v _ := if v ≤ 100 then none else some .argumentOutOfRange
+  raises v _ := if v ≤ 100 then none else some (.runtime .argumentOutOfRange)
 ```
 
 | Name | Use |
@@ -1319,7 +1324,7 @@ For a CLR contract refutation, a fault must also be definite. An unsupported ope
 the CLR outcome unknown at every fuel budget.
 
 [CountUntil](../Examples/Proofs/CountUntil.lean) proves `bumpContract`, which raises
-`.invalidOperation` when its two arguments are equal, with `cil_raise_steps` and
+`.runtime .invalidOperation` when its two arguments are equal, with `cil_raise_steps` and
 `cil_checked_steps`, then proves its loop returns or propagates that exception through the contract
 alone.
 
@@ -1330,9 +1335,10 @@ normal-return clause, footprint and `raises` field unchanged. Its fixed
 
 | Fault | Named CLR exception |
 | --- | --- |
-| `.thrown exception` | `exception` |
-| `.arithmetic .overflow` | `.overflow` |
-| `.arithmetic .divideByZero` | `.divideByZero` |
+| `.thrown exception` | `.runtime exception` |
+| `.thrownClass identity` | `.declared identity` |
+| `.arithmetic .overflow` | `.runtime .overflow` |
+| `.arithmetic .divideByZero` | `.runtime .divideByZero` |
 | Every other fault | None |
 
 Checked add, subtract, multiply and integer conversions report overflow through this mapping.
@@ -1382,7 +1388,7 @@ in `memory.literals` and its `formObject`, and heap budget for the exception's s
 `InvalidOperationException` this way, deriving `Owned` facts for the fresh exception's message,
 `_xcode` and `_HResult` fields and its `runtimeTypeOf` for `throwFault`.
 
-For a wide-integer `Divide` or `Mod` contract, select `some .divideByZero` in
+For a wide-integer `Divide` or `Mod` contract, select `some (.runtime .divideByZero)` in
 `raises` when its divisor is zero and prove `HoldsCLR`. Both an explicit throw and the mapped
 arithmetic failure can establish this exact outcome. The proof must reach that fault through the
 actual extracted program. `run_fault_raisesCLR`, `run_next_raisesCLR` and `raisesCLR_of_run`
@@ -1586,7 +1592,7 @@ relocates it into a linked program:
 - `run_relocate` and `invoke_relocate` then give exactly the same result: the same memory and
   values on return, and on a fault the same pc and fault with only its method index renamed to
   `f method`.
-- A raise is still the same `.thrown`, so `MethodContract.Holds.relocate` and
+- Both `.thrown` and `.thrownClass` keep their identity, so `MethodContract.Holds.relocate` and
   `OutcomeContract.Holds.relocate` move a contract proved on the library alone to its relocated
   index.
 

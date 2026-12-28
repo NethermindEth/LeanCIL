@@ -180,7 +180,7 @@ theorem contract_normalize_once (words : Nat → Nat) (memory : Memory) (_zero :
 @[cil_code] def twentySevenRaisesProgram : CIL.Program := [twentySevenRaises]
 
 theorem raise_normalize_once (words : Nat → Nat) (memory : Memory) (_zero : words 0 = 0) :
-    Raises twentySevenRaisesProgram 0 [] memory .baseException := by
+    Raises twentySevenRaisesProgram 0 [] memory (.runtime .baseException) := by
   fact_normalizations 1 in
     cil_raise_steps [_zero]
 
