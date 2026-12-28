@@ -374,14 +374,14 @@ def resultChanges (before : Array (String × Expr)) (result : Expr) :
   let some #[_, _, value] := argumentsOf? result ``Except.ok 3 | return #[]
   let action ← whnfR value
   let args := action.getAppArgs
-  if let some #[pc, stack, frame, memory] :=
-      argumentsOf? action `CIL.Safety.FrameAction.next 4 then
+  if let some #[_, pc, stack, frame, memory] :=
+      argumentsOf? action `CIL.Safety.FrameAction.next 5 then
     return ← stateChanges before (statePartNames.zip #[pc, frame, stack, memory])
-  if let some #[returned, _] := argumentsOf? action `CIL.Safety.FrameAction.returned 2 then
+  if let some #[_, returned, _] := argumentsOf? action `CIL.Safety.FrameAction.returned 3 then
     return #[m!"returns {returned}"]
   if action.isAppOf `CIL.Safety.FrameAction.call || action.isAppOf `CIL.Safety.FrameAction.tailCall
       || action.isAppOf `CIL.Safety.FrameAction.construct then
-    if let (some callee, some arguments) := (args[0]?, args[1]?) then
+    if let (some callee, some arguments) := (args[1]?, args[2]?) then
       return #[m!"calls method {callee} with {arguments}"]
   return #[m!"ends in {action}"]
 

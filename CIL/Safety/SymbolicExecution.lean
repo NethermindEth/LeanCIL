@@ -1709,11 +1709,12 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
       (mkApp (mkConst ``Option.none [Level.zero]) (mkConst ``CIL.NarrowKind))
     let atArgRhs := mkApp2 (mkConst ``Option.some [Level.zero]) (mkConst ``Value) argVal
     let optValTy := mkApp (mkConst ``Option [Level.zero]) (mkConst ``Value)
-    let outAction := mkApp4 (mkConst ``FrameAction.next)
+    let stackType := mkApp (mkConst ``List [Level.zero]) (mkConst ``Value)
+    let outAction := mkApp5 (mkConst ``FrameAction.next) stackType
       pcNext (mkApp3 (mkConst ``List.cons [Level.zero]) (mkConst ``Value) argVal stack)
       frame memory
     let outOk := mkApp3 (mkConst ``Except.ok [Level.zero, Level.zero])
-      (mkConst ``ExecutionFault) (mkConst ``FrameAction) outAction
+      (mkConst ``ExecutionFault) (mkApp (mkConst ``FrameAction) stackType) outAction
     if isKnownScalarValue argVal then
       let some #[sv] := argumentsOf? argVal.consumeMData ``Value.scalar 1 | return false
       let saved ← saveState
@@ -1887,9 +1888,10 @@ private def tryDirectScalarStep (step targetRhs : Expr) (facts : Array Term) :
           linkProof,
           refl checkedResTy checkedOk,
           refl (mkConst ``Bool) (mkConst ``Bool.false)]
-      let outAction := mkApp4 (mkConst ``FrameAction.call) calleeExpr rawList rest memory
+      let stackType := mkApp (mkConst ``List [Level.zero]) (mkConst ``Value)
+      let outAction := mkApp5 (mkConst ``FrameAction.call) stackType calleeExpr rawList rest memory
       let outOk := mkApp3 (mkConst ``Except.ok [Level.zero, Level.zero])
-        (mkConst ``ExecutionFault) (mkConst ``FrameAction) outAction
+        (mkConst ``ExecutionFault) (mkApp (mkConst ``FrameAction) stackType) outAction
       if ← isDefEq targetRhs outOk then
         (← getMainGoal).assign proof
         return true
