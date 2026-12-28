@@ -243,12 +243,12 @@ theorem writeSnapshot_pools {memory result : Memory} {reference : Reference}
 
 /-- Storing a span holder keeps the pool state across both byte writes and the field store. -/
 theorem storeHolder_pools {memory result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder memory home size field bytes view = .ok result) :
     result.pools = memory.pools := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
   obtain ⟨-, rfl⟩ := storeSpanField_ok assigned
-  exact (write_pools back).trans (write_pools front)
+  exact (writeSnapshot_pools back).trans (writeSnapshot_pools front)
 #print axioms storeHolder_pools
 
 /-- Storing a local keeps the pool state. -/

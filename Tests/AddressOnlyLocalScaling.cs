@@ -65,6 +65,8 @@ public static class Locals
         var copy = holder;
         return copy.First();
     }
+
+    public static byte ReadParameter(Holder value) => value.First();
 }
 """);
 Run(["dotnet", "build", Path.Combine(source, "Locals.csproj"), "-c", "Release"]);
@@ -99,6 +101,14 @@ var copied = Validate("Locals::Copy(System.Byte[])").Blocked;
 if (!copied.Contains("Structs with span fields are admitted only by address: Holder"))
     throw new InvalidOperationException("A copied span holder local was admitted:\n" + string.Join('\n', copied));
 Console.WriteLine("PASS a holder with two span fields cannot be copied by value");
+
+var parameter = Validate("Locals::ReadParameter(Holder)").Blocked;
+if (!parameter.Any(message => message.StartsWith(
+        "Unsupported by-value struct with span fields: Holder\n", StringComparison.Ordinal)))
+{
+    throw new InvalidOperationException("A two-span parameter was admitted:\n" + string.Join('\n', parameter));
+}
+Console.WriteLine("PASS a holder with two span fields cannot be passed by value");
 
 // Every local of the timed methods is admitted, so no rejection path is timed.
 TimeSpan Admit(int count)

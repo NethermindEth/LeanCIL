@@ -459,6 +459,8 @@ Examples:System.Int32 Examples.SpanConstructors::AggregateLocal(Examples.Aggrega
 Examples:System.Int32 Examples.SpanConstructors::BytePointerLocal(System.Byte*,System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanConstructors::LayoutLocal(Examples.AggregateSpans/VectorRecord*,System.Int32)	B	B	B	B	B	B	B	B
 Examples:System.Int32 Examples.SpanConstructors::Local(System.Int32&)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.SpanFieldCursors::NextOfParameter(System.ReadOnlySpan`1<System.Byte>)	A	A	A	A	A	A	A	A
+Examples:System.Int32 Examples.SpanFieldCursors::ReadParameter(Examples.ByteCursor)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanHelpers::Count(System.ReadOnlySpan`1<T>)	B	B	B	B	B	B	B	B
 Examples:System.Int32 Examples.SpanReferences::Argument(System.ReadOnlySpan`1<System.Byte>)	A	A	A	A	A	A	A	A
 Examples:System.Int32 Examples.SpanReferences::Caller(System.Byte[])	A	A	A	A	A	A	A	A

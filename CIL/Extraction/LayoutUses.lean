@@ -65,6 +65,8 @@ def validateLayoutUse (raw : List RawLayout) (layouts : Array ComputedLayout)
       let layout ← layouts[type]?
       match (← method.parameterHomes[slot]?).2 with
       | .aggregate size => return size.val == layout.layout.size && layout.spans.isEmpty
+      | .structWithSpans size [field] =>
+        return size.val == layout.layout.size && layout.spans == [field]
       | _ => return false).getD false
 
 /-- The layout table is valid for the method's architecture and every listed use agrees

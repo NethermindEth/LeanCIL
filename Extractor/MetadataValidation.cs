@@ -833,7 +833,7 @@ internal static class MetadataValidation
                     else if (InterfaceAssumptions.Opaque(type)) return;
                     else if (type is not ByReferenceType || importedByref?.Invoke(type) != true)
                         Type(type, module, architecture: profile.Architecture, strings: true);
-                    ByValue(type, module, profile.Architecture);
+                    Movable(type, module, profile.Architecture);
                 }, named: true);
             HashSet<VariableDefinition>? copiedLocals = null;
             foreach (VariableDefinition local in method.Body.Variables)

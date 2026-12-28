@@ -31,7 +31,7 @@ namespace CIL.Safety
 #print axioms guard_spanHome
 
 /-- The checked byte ranges of a holder carry no unspecified vector lanes. -/
-@[cil_guard] theorem guard_holder (bytes : List (BitVec 8) × List (BitVec 8)) (view : SpanView) :
+@[cil_guard] theorem guard_holder (bytes : HolderBytes) (view : SpanView) :
     Value.hasUnspecified (.holder bytes view) = false := rfl
 #print axioms guard_holder
 

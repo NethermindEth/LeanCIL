@@ -434,15 +434,13 @@ tail call, a call cycle and a call to an imported method leave both edges live.
 integer Vector128/256/512 types are admitted as by-value parameters and reusable locals.
 Length, indexing, slicing and readonly conversion keep the element width and allocation
 lifetime. `MemoryMarshal.CreateSpan` and `CreateReadOnlySpan` form views over existing storage.
-Forming a view, or a reference from one, keeps the backing allocation, lifetime and readonly
-capability, allocates nothing, neither reads nor initializes bytes and grants no byte-access
-authority; other writable aliases can still update a readonly view's memory
-([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)). Slicing
-checks signed input ranges and permits an empty view at the allocation end. Ref structs other
-than spans can hold span fields by address. Single-span holders can also move through
-`ldloc`, `stloc`, `ldobj`, `newobj` and returns
-([span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs)); see
-[span reference parameters](#span-reference-parameters) for `in` and `ref readonly` spans.
+Forming a view or a reference from one preserves the backing allocation, lifetime and readonly capability.
+It allocates nothing, neither reads nor initializes bytes and grants no byte-access authority.
+Other writable aliases can still update a readonly view's memory ([arrays, views and bulk memory](SOUNDNESS-RUNTIME.md#arrays-views-and-bulk-memory)).
+Slicing checks signed input ranges and permits an empty view at the allocation end.
+Ref structs can hold [span fields](SOUNDNESS-RUNTIME.md#span-fields-in-ref-structs) by address.
+A struct with one span field can also move by value through `ldloc`, `stloc`, `ldobj`, `newobj`, parameters and returns.
+See [span reference parameters](#span-reference-parameters) for `in` and `ref readonly` spans.
 
 Indexing, length, both `Slice` overloads, `IsEmpty`, `GetPinnableReference` and `Empty` keep their
 direct call. The same rule applies to conversions from an array to either span type and from

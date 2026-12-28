@@ -85,11 +85,11 @@ theorem leaveFrame_preserves_wellFormed (frame : Frame) (m : Memory)
 
 /-- A successful holder store consists of two checked writes around one field assignment. -/
 theorem storeHolder_cases {memory result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (stored : storeHolder memory home size field bytes view = .ok result) :
     ∃ first second,
-      write memory home bytes.1 1 = .ok first ∧
-      write first { home with offset := home.offset + (field.offset + spanFieldSize) }
+      writeSnapshot memory home bytes.1 1 = .ok first ∧
+      writeSnapshot first { home with offset := home.offset + (field.offset + spanFieldSize) }
         bytes.2 1 = .ok second ∧
       storeSpanField second { home with offset := home.offset + field.offset } view =
         .ok result := by
@@ -105,12 +105,13 @@ theorem storeHolder_cases {memory result : Memory} {home : Reference} {size : Na
 
 /-- A holder store preserves the bounds of every retained reference. -/
 theorem storeHolder_wellFormed {memory result : Memory} {home : Reference} {size : Nat}
-    {field : SpanField} {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {field : SpanField} {bytes : HolderBytes} {view : SpanView}
     (formed : memory.WellFormed) (stored : storeHolder memory home size field bytes view =
       .ok result) : result.WellFormed := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
-  have first := write_preserves_wellFormed _ _ _ _ _ formed front
-  exact storeSpanField_wellFormed (write_preserves_wellFormed _ _ _ _ _ first back) assigned
+  have first := writeSnapshot_preserves_wellFormed _ _ _ _ _ formed front
+  exact storeSpanField_wellFormed
+    (writeSnapshot_preserves_wellFormed _ _ _ _ _ first back) assigned
 #print axioms storeHolder_wellFormed
 
 theorem storeLocal_preserves_wellFormed (m result : Memory) (slot final : LocalSlot)

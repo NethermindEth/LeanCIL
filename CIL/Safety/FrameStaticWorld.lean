@@ -36,13 +36,13 @@ theorem allocateHome_preserves_static_world {alignment : Nat} {reserved : List (
 /-- Both byte writes and the protected span assignment preserve the static bindings. -/
 theorem storeHolder_preserves_static_world {descriptors : List CIL.StaticDescriptor}
     {m result : Memory} {home : Reference} {size : Nat} {field : SpanField}
-    {bytes : List (BitVec 8) × List (BitVec 8)} {view : SpanView}
+    {bytes : HolderBytes} {view : SpanView}
     (world : StaticWorldValid descriptors m)
     (stored : storeHolder m home size field bytes view = .ok result) :
     StaticWorldValid descriptors result := by
   obtain ⟨_, _, front, back, assigned⟩ := storeHolder_cases stored
-  have first := (InstructionEffect.write front).staticWorld descriptors world
-  have second := (InstructionEffect.write back).staticWorld descriptors first
+  have first := writeSnapshot_preserves_static_world _ _ _ _ _ _ world front
+  have second := writeSnapshot_preserves_static_world _ _ _ _ _ _ first back
   exact (InstructionEffect.spanField assigned).staticWorld descriptors second
 #print axioms storeHolder_preserves_static_world
 

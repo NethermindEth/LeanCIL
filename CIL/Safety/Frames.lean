@@ -72,8 +72,8 @@ inductive LocalSlot where
   | methodTable (signature : CIL.ManagedSignature) (value : Option CIL.MethodTable)
   /-- An object reference root; `none` until an unmodeled local is first stored. -/
   | object (value : Option ManagedReference)
-  /-- The home of a byref-like struct holding span fields. Its bytes are no value: only its
-      address is taken, and its span fields are read and assigned through field instructions. -/
+  /-- A local or parameter home with reserved span slots.
+      A single span travels with the ordinary bytes, while multiple spans require an address. -/
   | structWithSpans (size : Fin (2^64)) (spans : List CIL.SpanField) (reference : Reference)
   deriving DecidableEq, Repr
 
