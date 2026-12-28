@@ -105,6 +105,11 @@ if (cohort == "full")
         }
         JsonElement[] stages = Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
             .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        if (!consumerMode && !stages.Any(stage =>
+                stage.GetProperty("stage").GetString() == "Selecting certified library scope" &&
+                stage.GetProperty("cwd").GetString() == Path.GetFullPath(Path.Combine(root, "OrdinaryApp")) &&
+                stage.GetProperty("command")[0].GetString() == "whole"))
+            throw new InvalidOperationException("Full verification did not request the whole certified library.");
         var expectedRuns = consumerMode ? 2 : 1;
         var proofRuns = stages.GroupBy(stage => stage.GetProperty("processId").GetInt32())
             .Select(group => group.Select(stage => stage.GetProperty("stage").GetString()!).ToArray())

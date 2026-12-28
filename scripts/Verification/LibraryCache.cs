@@ -378,6 +378,15 @@ partial class Program
         PublishEntry(staging, cached);
     }
 
+    // A local receipt binds exactly the published manifest bytes to this library or closure key.
+    void WriteLibraryReceipt(string directory, string key, SortedDictionary<string, string> manifest)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
+        File.WriteAllBytes(Path.Combine(directory, "cache-manifest.json"), bytes);
+        File.WriteAllBytes(Path.Combine(directory, "cache-receipt.hmac"),
+            HMACSHA256.HashData(ReceiptKey, Encoding.UTF8.GetBytes(key).Concat(bytes).ToArray()));
+    }
+
     static SortedDictionary<string, string> LibrarySources(SortedDictionary<string, string> snapshot) =>
         new(snapshot.Where(p => IsCertifiedLibrarySource(p.Key) ||
             p.Key is "lakefile.toml" or "lake-manifest.json" or "lean-toolchain").ToDictionary(), StringComparer.Ordinal);
@@ -1382,9 +1391,7 @@ partial class Program
                 manifest = CacheFiles(library);
                 if (!fresh)
                 {
-                    File.WriteAllText(Path.Combine(library, "cache-manifest.json"), JsonSerializer.Serialize(manifest, Json));
-                    File.WriteAllBytes(Path.Combine(library, "cache-receipt.hmac"), HMACSHA256.HashData(ReceiptKey,
-                        Encoding.UTF8.GetBytes(libraryKey).Concat(File.ReadAllBytes(Path.Combine(library, "cache-manifest.json"))).ToArray()));
+                    WriteLibraryReceipt(library, libraryKey, manifest);
                     var staging = cached + "." + Guid.NewGuid().ToString("N");
                     try
                     {
@@ -1644,10 +1651,7 @@ partial class Program
             var manifest = CacheFiles(build);
             if (!ClosureManifest(manifest, CommonInputs(libraryOnly: true), modules))
                 throw new InvalidDataException("Library sources changed during preparation");
-            File.WriteAllText(Path.Combine(build, "cache-manifest.json"), JsonSerializer.Serialize(manifest, Json));
-            var manifestBytes = File.ReadAllBytes(Path.Combine(build, "cache-manifest.json"));
-            File.WriteAllBytes(Path.Combine(build, "cache-receipt.hmac"), HMACSHA256.HashData(ReceiptKey,
-                Encoding.UTF8.GetBytes(key).Concat(manifestBytes).ToArray()));
+            WriteLibraryReceipt(build, key, manifest);
             CopyTree(build, staging);
             PublishEntry(staging, directory);
             if (!held) UseEntry(directory);

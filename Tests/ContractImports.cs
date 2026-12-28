@@ -329,6 +329,10 @@ finally
 }
 JsonElement[] stages = Directory.EnumerateFiles(trace, "*.jsonl").SelectMany(File.ReadLines)
     .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+if (!stages.Any(stage => stage.GetProperty("stage").GetString() == "Selecting certified library scope" &&
+        stage.GetProperty("cwd").GetString() == Path.GetFullPath(output) &&
+        stage.GetProperty("command")[0].GetString() == "whole"))
+    throw new InvalidOperationException("An imported contract did not request the whole certified library.");
 if (stages.Any(stage => stage.GetProperty("command").EnumerateArray().Any(argument =>
         argument.GetString()!.StartsWith(deletedProofs, StringComparison.Ordinal))) ||
     stages.Any(stage => stage.GetProperty("command").EnumerateArray().Any(argument => argument.GetString() == "extract")))
