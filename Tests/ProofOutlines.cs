@@ -28,6 +28,25 @@ for (var index = 0; index < args.Length; index++)
 }
 if (group is not (null or "core" or "control" or "objects" or "buffers") || group is null && !list)
     throw new ArgumentException("Choose --group core|control|objects|buffers, or --list for every group");
+
+const string wordByteOwner = "Nethermind.LeanCIL.StaticValues";
+const string wordByteMethod = "<Bytes>b__0";
+const string closurePlaceholder = "WordByteClosure";
+
+// Roslyn renumbers display classes when unrelated members change.
+static string WordByteClosure(string assembly)
+{
+    using var image = ModuleDefinition.ReadModule(assembly);
+    var method = image.GetType(wordByteOwner).NestedTypes
+        .Where(type => Regex.IsMatch(type.Name, @"\A<>c__DisplayClass[0-9]+_[0-9]+\z"))
+        .SelectMany(type => type.Methods)
+        .Single(candidate => candidate.Name == wordByteMethod && !candidate.IsStatic && candidate.HasThis &&
+            !candidate.ExplicitThis && candidate.CallingConvention == MethodCallingConvention.Default &&
+            !candidate.HasGenericParameters && candidate.ReturnType.MetadataType == MetadataType.Byte &&
+            candidate.Parameters is [{ ParameterType.MetadataType: MetadataType.Int32 }]);
+    return method.DeclaringType.Name;
+}
+
 // A generated starting proof must elaborate with only its holes open, and verification must refuse it
 // until every hole is filled; otherwise an author could mistake the outline for a proof.
 // Each selected method has an independent extraction; the straight-line
@@ -37,7 +56,7 @@ if (group is not (null or "core" or "control" or "objects" or "buffers") || grou
 var catalog = new (string Name, string Selector, string Group)[]
 {
     ("Countdown", "Loops::Countdown(uint)", "control"),
-    ("WordByte", "Nethermind.LeanCIL.StaticValues/<>c__DisplayClass24_0::<Bytes>b__0(System.Int32)", "control"),
+    ("WordByte", $"{wordByteOwner}/{closurePlaceholder}::{wordByteMethod}(System.Int32)", "control"),
     ("FillWords", "Loops::FillWords(ulong&,ulong,int)", "control"),
     ("CountUntil", "Loops::CountUntil(uint,uint)", "control"),
     ("CountCalls", "Loops::CountCalls(uint)", "control"),
@@ -211,6 +230,16 @@ if (catalog.Select(entry => entry.Name).Distinct(StringComparer.Ordinal).Count()
     throw new InvalidOperationException("Outline catalog names must be unique");
 if (cases?.Except(outlined.Select(entry => entry.Name), StringComparer.Ordinal).ToArray() is { Length: > 0 } absent)
     throw new ArgumentException($"No case of the {group} group is named {string.Join(", ", absent)}");
+var extractor = At("Extractor/bin/Nethermind.LeanCIL.dll");
+var wordByteIndex = Array.FindIndex(outlined, entry => entry.Name == "WordByte");
+var closure = closurePlaceholder;
+// Listing cases before building the extractor still shows the selector template.
+if (wordByteIndex >= 0 && (!list || File.Exists(extractor)))
+{
+    closure = WordByteClosure(extractor);
+    outlined[wordByteIndex].Selector = outlined[wordByteIndex].Selector
+        .Replace(closurePlaceholder, closure, StringComparison.Ordinal);
+}
 if (list)
 {
     Console.WriteLine(JsonSerializer.Serialize(outlined.Select(entry =>
@@ -234,7 +263,7 @@ var elaborated = outlined.AsParallel().WithDegreeOfParallelism(Environment.Proce
     var scratch = Path.Combine(outlineRoot, name);
     Directory.CreateDirectory(scratch);
     var extraction = Path.Combine(scratch, "Extraction");
-    var sourceAssembly = name == "WordByte" ? At("Extractor/bin/Nethermind.LeanCIL.dll") : assembly;
+    var sourceAssembly = name == "WordByte" ? extractor : assembly;
     if (name == "TypedReadUInt32")
     {
         // The live generic read and the unreachable byte allocation have different closed element types.
@@ -2271,9 +2300,12 @@ if (Selected("WordByte"))
     static string Statement(string source) =>
         Regex.Match(source.ReplaceLineEndings("\n"), @"^theorem correctness .*?:= by$",
             RegexOptions.Singleline | RegexOptions.Multiline).Value;
-    var wordByteProof = At("Tests/Outlines/WordByte.lean");
+    var wordByteProof = Path.Combine(wordByte, "Filled.lean");
+    var filled = File.ReadAllText(At("Tests/Outlines/WordByte.lean"))
+        .Replace($"«{closurePlaceholder}»", $"«{closure}»", StringComparison.Ordinal);
+    File.WriteAllText(wordByteProof, filled);
     var outlineStatement = Statement(wordByteSource);
-    if (outlineStatement.Length == 0 || outlineStatement != Statement(File.ReadAllText(wordByteProof)))
+    if (outlineStatement.Length == 0 || outlineStatement != Statement(filled))
         throw new InvalidOperationException("Tests/Outlines/WordByte.lean no longer states the outline's theorem:\n" +
             outlineStatement);
     var wordByteVerified = Execute(Cli("verify", wordByteExtraction, "--proof", wordByteProof));

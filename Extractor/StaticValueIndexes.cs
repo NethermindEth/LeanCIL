@@ -54,6 +54,11 @@ internal static partial class StaticValues
             return stores.First(field, constructor);
         }
 
+        // Names compares spellings before it resolves, so an unrelated field of an unpinned assembly is never resolved.
+        internal MethodDefinition? SlotAddress(FieldDefinition field) =>
+            module.GetTypes().SelectMany(type => type.Methods).FirstOrDefault(method => method.HasBody &&
+                method.Body.Instructions.Any(site => Names(site, field, Code.Ldsflda)));
+
         internal MethodDefinition? InitializerStaticAccess(MethodDefinition initializer)
         {
             if (initializerStatics.TryGetValue(initializer, out var first)) return first;
