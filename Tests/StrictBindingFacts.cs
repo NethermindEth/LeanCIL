@@ -547,11 +547,7 @@ static partial class StrictBindingFacts
         return "[" + string.Join("\n" + indent + " ", lines) + "]";
     }
 
-    /// <summary>
-    /// The page and image definitions of a fixture image of at most one page: its 64-byte chunks listed, each split
-    /// into its high and low 32 bytes, so that each line of the checked-in module stays within the line width. The
-    /// page is the same list of the same type that the audit reads through the same reader as a generated page.
-    /// </summary>
+    /// <summary>The fixture lists half chunks so the packed page fits the Lean line width.</summary>
     static string FixturePage(byte[] file)
     {
         const int chunkBytes = 64;
@@ -560,14 +556,19 @@ static partial class StrictBindingFacts
         file.CopyTo(padded, 0);
         var rows = padded.Chunk(chunkBytes).Select(chunk => Convert.ToHexStringLower(chunk))
             .Select(hex => $"  joinHalves 0x{hex[..halfDigits]}\n    0x{hex[halfDigits..]}");
-        return $"def page0 : List Nat := [\n{string.Join(",\n", rows)}\n]\n\n" +
+        return "def page0 : StrictBinding.ImagePage := StrictBinding.ImagePage.ofChunks [\n" +
+            string.Join(",\n", rows) + "\n]\n\n" +
             BindingImage.ImageDefinition(file.Length);
     }
 
     /// <summary>The bytes of the image a fixture module holds.</summary>
     internal static byte[] ReadImage(string module)
     {
-        var length = int.Parse(Length.Match(module).Groups[1].Value);
+        if (!int.TryParse(Length.Match(module).Groups[1].ValueSpan, out var length))
+        {
+            throw new InvalidDataException("Expected a packed image definition in the strict binding fixture.");
+        }
+
         var chunks = Chunk.Matches(module).Select(match => match.Groups[1].Value + match.Groups[2].Value);
         var bytes = Convert.FromHexString(string.Concat(chunks));
         return bytes[..length];
@@ -577,7 +578,7 @@ static partial class StrictBindingFacts
 
     static string Hex(byte value) => "0x" + value.ToString("x2");
 
-    [GeneratedRegex(@"length := (\d+),")]
+    [GeneratedRegex(@"^def image : StrictBinding\.ImageBytes := ⟨([0-9]+), pages0⟩$", RegexOptions.Multiline)]
     private static partial Regex Length { get; }
 
     [GeneratedRegex(@"^  joinHalves 0x([0-9a-f]{64})\n    0x([0-9a-f]{64}),?$", RegexOptions.Multiline)]

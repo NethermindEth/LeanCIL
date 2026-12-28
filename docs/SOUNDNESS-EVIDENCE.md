@@ -658,9 +658,10 @@ allocation failure at `newobj`. At image entry, the decoded method satisfies `Ra
 bytes. Allocation failure settles the modeled run at every sufficient fuel. The quota measures
 modeled allocation capacity. The proof works for arbitrary representable literal texts, including
 equal texts. Inputs through 100 also return with every caller memory untouched in the bare
-interpreter. Deep verification does not reconfirm the bodies and rows of these CoreLib methods:
-the package declares the resource getter, whose bytes no claim reads, so `body-bytes` and
-`metadata-rows` are `not covered` for this extraction.
+interpreter.
+The [deep verification](CLI.md#deep-verification) body and metadata claims include the declared resource getter.
+These claims require both the runtime facade and the defining CoreLib image alongside the caller's assembly.
+Verification reports them as reconfirmed only after joint kernel replay and theorem audit.
 
 An in-place span constructor runs as a runtime-model call on a span home.
 `ObjectOperandsValid` requires its receiver to be the address of a local or parameter of the

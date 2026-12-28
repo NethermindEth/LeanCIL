@@ -14,11 +14,14 @@ open _root_.StrictBinding
 
 /-- Apply a change to the chunk containing the byte offset. -/
 private def modifyChunk (image : ImageBytes) (offset : Nat) (change : Nat → Nat) : ImageBytes :=
-  let rec update : List (List Nat) → Nat → List (List Nat)
+  let rec update : List ImagePage → Nat → List ImagePage
     | [], _ => []
     | page :: rest, chunk =>
-      if chunk < page.length then page.modify chunk change :: rest
-      else page :: update rest (chunk - page.length)
+      if chunk < page.count then
+        let value := page.at chunk
+        let shift := chunkBits * (page.count - 1 - chunk)
+        { page with code := page.code ^^^ ((value ^^^ change value) <<< shift) } :: rest
+      else page :: update rest (chunk - page.count)
   { image with pages := update image.pages (offset / 64) }
 
 /-- The position of a byte within a big-endian 64-byte chunk, in bits. -/
@@ -41,9 +44,11 @@ def writeImageBytes (image : ImageBytes) (offset : Nat) (replacement : List Nat)
         chunk ^^^ ((oldByte ^^^ (byte % 256)) <<< shift)
       writeImageBytes updated (offset + 1) rest
 
+set_option exponentiation.threshold 512 in
 /-- A write can cross a page boundary and leaves the padding after the last byte unchanged. -/
 private theorem write_across_pages :
-    writeImageBytes ⟨65, [[0], [0]]⟩ 63 [1, 2, 3] = ⟨65, [[1], [2 <<< 504]]⟩ := rfl
+    writeImageBytes ⟨65, [⟨1, 0⟩, ⟨1, 0⟩]⟩ 63 [1, 2, 3] =
+      ⟨65, [⟨1, 1⟩, ⟨1, 2 <<< 504⟩]⟩ := rfl
 #print axioms write_across_pages
 
 /-- The image with several bytes changed: each `(offset, mask)` xor-ed in turn. -/

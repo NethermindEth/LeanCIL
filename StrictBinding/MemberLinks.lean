@@ -62,18 +62,19 @@ def linkClaims (metadata : List MethodMetadata) : Except AuditError (List LinkCl
 /-- The FieldList and MethodList columns of the image's TypeDef rows never decrease and stay
     within one past their tables, so each member row has exactly one owner (II.22.37). -/
 def memberListsAscend (image : PreparedImage) : Except AuditError Unit := do
-  let cell := image.layout.cellOfRow image.view Table.typeDef
+  let fields ← image.layout.columnValues image.view Table.typeDef typeDefFieldListColumn
+  let methods ← image.layout.columnValues image.view Table.typeDef methodListColumn
   let fieldLimit := image.layout.rowCount Table.field + 1
   let methodLimit := image.layout.rowCount Table.methodDef + 1
-  let mut previous := (1, 1)
-  for index in [:image.layout.rowCount Table.typeDef] do
-    let row := index + 1
-    let fields ← cell row typeDefFieldListColumn
-    let methods ← cell row methodListColumn
-    unless previous.1 ≤ fields && fields ≤ fieldLimit && previous.2 ≤ methods &&
-        methods ≤ methodLimit do
-      throw (.unsortedTable Table.typeDef row)
-    previous := (fields, methods)
+  let rec check : List Nat → List Nat → Nat → Nat → Nat → Except AuditError Unit
+    | [], [], _, _, _ => .ok ()
+    | field :: fs, method :: ms, row, lastField, lastMethod =>
+      if Nat.ble lastField field && Nat.ble field fieldLimit &&
+          Nat.ble lastMethod method && Nat.ble method methodLimit then
+        check fs ms (row + 1) field method
+      else .error (.unsortedTable Table.typeDef row)
+    | _, _, row, _, _ => .error (.unsortedTable Table.typeDef row)
+  check fields methods 1 1 1
 
 /-- The last TypeDef row in `[low, high)` whose member list in `column` starts at or before
     `member`, by halving the range; `fuel` bounds the number of halvings. -/
