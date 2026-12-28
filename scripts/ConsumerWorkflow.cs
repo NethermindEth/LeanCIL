@@ -10,15 +10,16 @@ var jobs = new ConsumerJobs(Input("LEANCIL_TOOL"), Input("CONSUMER_ROOT"), Input
 switch (args)
 {
     case ["plan"]:
-        if ((Optional("AUDIT_PROJECT") == "") != (Optional("AUDIT_MODULE") == ""))
-            throw new InvalidDataException("Specify both audit-project and audit-module.");
+        var prefixes = ConsumerJobs.AuditPrefixes(Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"),
+            Optional("AUDIT_PREFIXES"));
         var matrix = jobs.Plan(Input("MANIFEST"), Optional("REGRESSIONS"), int.Parse(Input("LIMIT")),
-            Optional("COSTS"), Optional("ONLY"), Optional("AUDIT_MODULE") != "");
+            Optional("COSTS"), Optional("ONLY"), prefixes.Length != 0);
         File.AppendAllText(Input("GITHUB_OUTPUT"), "matrix=" + matrix + "\n");
         return 0;
     case ["run"]:
         return jobs.Run(new(int.Parse(Input("CATALOG")), Input("GROUP")), Input("OUTPUT"),
-            Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"), bool.Parse(Input("FRESH")));
+            Optional("AUDIT_PROJECT"), Optional("AUDIT_MODULE"), Optional("AUDIT_PREFIXES"),
+            bool.Parse(Input("FRESH")));
     case ["require"]:
         return jobs.Require(Input("DOWNLOADS"), Input("PREFIX"), Input("OUTPUT"),
             Input("GITHUB_STEP_SUMMARY"), Input("MATRIX_RESULT"));

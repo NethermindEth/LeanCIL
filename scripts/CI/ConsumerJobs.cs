@@ -35,6 +35,17 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     static string[] Lines(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries |
         StringSplitOptions.TrimEntries);
 
+    /// <summary>Each requested namespace must match a theorem in the audited library.</summary>
+    internal static string[] AuditPrefixes(string project, string module, string prefixes)
+    {
+        if (project == "" && module == "" && prefixes == "") return [];
+        if (string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(module))
+            throw new InvalidDataException("Specify both audit-project and audit-module.");
+        if (prefixes == "") return [module];
+        var names = Lines(prefixes);
+        return names.Length > 0 ? names : throw new InvalidDataException("Missing namespace in audit-prefixes.");
+    }
+
     /// <summary>Only catalog numbers and CLI group identifiers enter the Actions matrix.</summary>
     internal string Plan(string manifest, string regressions, int limit, string costs, string only, bool audit)
     {
@@ -90,15 +101,19 @@ internal sealed class ConsumerJobs(string tool, string consumer, string plans, s
     }
 
     /// <summary>Run exactly the assigned group, or the separately requested support audit.</summary>
-    internal int Run(Job job, string directory, string auditProject, string auditModule, bool fresh)
+    internal int Run(Job job, string directory, string auditProject, string auditModule,
+        string auditPrefixes, bool fresh)
     {
         var schedule = Read();
         if (!schedule.include.Contains(job)) throw new InvalidDataException("Unplanned job " + job);
         Directory.CreateDirectory(directory);
         var results = Path.Combine(directory, "results.json");
         if (job.group == "audit")
+        {
+            var prefixes = AuditPrefixes(auditProject, auditModule, auditPrefixes);
             return Invoke(["audit-library", "--project", Input(auditProject), "--module", auditModule,
-                "--prefix", auditModule, "--results", results]);
+                .. prefixes.SelectMany(name => new[] { "--prefix", name }), "--results", results]);
+        }
         var catalog = schedule.catalogs[job.catalog - 1];
         return Invoke(["gates", Input(catalog.path), "--plan-group", WritePlan(job.catalog, catalog), job.group,
             "--results", results, .. fresh ? new[] { "--fresh" } : []]);

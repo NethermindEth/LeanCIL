@@ -39,6 +39,10 @@ on:
       audit-module:
         type: string
         default: ''
+      audit-prefixes:
+        description: Theorem namespace prefixes, one per line. Defaults to the audit module.
+        type: string
+        default: ''
       fresh:
         description: Require fresh consumer replay.
         type: boolean
@@ -136,6 +140,7 @@ jobs:
           COSTS: ${{ inputs.costs }}
           AUDIT_PROJECT: ${{ inputs.audit-project }}
           AUDIT_MODULE: ${{ inputs.audit-module }}
+          AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}
         run: dotnet run --file scripts/ConsumerWorkflow.cs -- plan
       - id: schedule
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -218,6 +223,7 @@ jobs:
           build: ${{ inputs.build }}
           audit-project: ${{ inputs.audit-project }}
           audit-module: ${{ inputs.audit-module }}
+          audit-prefixes: ${{ inputs.audit-prefixes }}
           fresh: ${{ inputs.fresh }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

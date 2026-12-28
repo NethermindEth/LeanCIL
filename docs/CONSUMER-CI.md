@@ -63,8 +63,21 @@ credential persistence. The workflow does not pass a GitHub token to the build o
 | `runners` | JSON array of Linux x64 labels, default `["ubuntu-26.04"]`. The runner needs Bash, Git, curl, tar and zstd. |
 | `build` | Trusted Bash commands, run once per worker. Defaults to empty. |
 | `costs` | Directory in the caller checkout containing a previous result's `costs` files in the same manifest order. |
-| `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). The module name is also the theorem namespace prefix. |
+| `audit-project`, `audit-module` | Set both to run [a supporting-library audit](CONSUMERS.md#library-audits). |
+| `audit-prefixes` | Theorem namespace prefixes, one per line. Defaults to the module name. Each prefix must match at least one theorem. |
 | `fresh` | Set to `true` to force [fresh consumer replay](CLI.md#verify) without proof or support cache hits. |
+
+When the module and theorem namespaces differ, set the prefixes explicitly in the workflow
+or `run-shard` inputs. For example, a package under `Proofs` can expose two theorem namespaces
+through one module.
+
+```yaml
+      audit-project: Proofs
+      audit-module: UInt256
+      audit-prefixes: |
+        UInt256Model
+        UInt256Proof
+```
 
 The job summary gives each selected row's verdict and elapsed seconds. A deliberately incorrect
 variant must meet the catalog's [refutation requirements](CONSUMERS.md#run-a-proof-catalog) to
