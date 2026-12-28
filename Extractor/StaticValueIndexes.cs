@@ -15,7 +15,6 @@ internal static partial class StaticValues
         readonly Dictionary<MethodDefinition, MethodDefinition?> initializerStatics = new();
         readonly Dictionary<string, MethodSpecialization> specializations = new(StringComparer.Ordinal);
         FieldUses? stores;
-        FieldUses? slotAddresses;
 
         internal MethodDefinition Specialize(MethodReference reference, string architecture)
         {
@@ -55,12 +54,10 @@ internal static partial class StaticValues
             return stores.First(field, constructor);
         }
 
-        internal MethodDefinition? SlotAddress(FieldDefinition field)
-        {
-            slotAddresses ??= FieldUses.Scan(module.GetTypes().SelectMany(type => type.Methods)
-                .Where(method => method.HasBody), Code.Ldsflda);
-            return slotAddresses.First(field);
-        }
+        // Names compares spellings before it resolves, so an unrelated field of an unpinned assembly is never resolved.
+        internal MethodDefinition? SlotAddress(FieldDefinition field) =>
+            module.GetTypes().SelectMany(type => type.Methods).FirstOrDefault(method => method.HasBody &&
+                method.Body.Instructions.Any(site => Names(site, field, Code.Ldsflda)));
 
         internal MethodDefinition? InitializerStaticAccess(MethodDefinition initializer)
         {

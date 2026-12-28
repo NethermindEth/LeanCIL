@@ -10,8 +10,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-// Two listed gates and a catalog of four. Every method is absent from the assembly, so a run fails each row
-// at extraction and no check here needs Lean.
+// The main catalog's methods are absent, so each row fails at extraction. The PDB fixture only plans rows.
 var root = At("artifacts/GatePlans-" + Guid.NewGuid().ToString("N"));
 var proofs = Path.Combine(root, "Proofs");
 Directory.CreateDirectory(proofs);
@@ -135,6 +134,40 @@ Expect(Strings(Plan("--plan", "2", "--changed", Path.Combine(proofs, "Catalog.js
     .SequenceEqual(all[4..]), "A changed catalog did not select exactly its gates");
 Expect(Strings(Plan("--plan", "2", "--changed", Path.Combine(proofs, "FirstSupport.lean"))["selected"])
     .SequenceEqual(all[..3]), "A changed proof import did not select exactly the gates that import it");
+var support = Path.Combine(proofs, "FirstSupport.lean");
+var source = File.ReadAllText(support);
+File.Delete(support);
+Expect(Strings(Plan("--plan", "2", "--changed", support)["selected"]).SequenceEqual(all),
+    "A deleted proof import was lost from changed-file selection");
+File.WriteAllText(support, source);
+
+// Deterministic builds can give the PDB a source root outside the checkout.
+var mapped = Directory.CreateDirectory(Path.Combine(root, "Mapped")).FullName;
+var project = Path.Combine(mapped, "Mapped.csproj");
+File.WriteAllText(project, """
+    <Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+    </Project>
+    """);
+var arithmetic = Path.Combine(mapped, "Arithmetic.cs");
+File.WriteAllText(arithmetic, "public static class Arithmetic { public static ulong Id(ulong value) => value; }");
+var build = Execute(["dotnet", "build", project, "-c", "Release", "-p:PathMap=" + mapped + "=/_"]);
+Expect(build.Code == 0, build.Output);
+Write(JsonNode.Parse("""
+    { "schema": 1, "proofRoot": "Proofs", "outputRoot": "MappedOutputs",
+      "gates": [ { "name": "id", "assembly": "Mapped/bin/Mapped.dll",
+        "method": "Arithmetic::Id(ulong)", "profiles": [ "scalar" ],
+        "proof": "First.lean", "theorem": "First.correctness" } ] }
+    """)!.AsObject());
+var affected = Strings(Plan("--plan", "1", "--changed", arithmetic)["selected"]);
+Expect(Directory.EnumerateFiles(Path.Combine(root, "MappedOutputs"), "identity.json",
+    SearchOption.AllDirectories).Any(), "The path-mapped fixture was not extracted");
+Expect(affected is ["id/scalar/production"], "A path-mapped PDB hid a changed source");
+File.Delete(arithmetic);
+Expect(Strings(Plan("--plan", "1", "--changed", arithmetic)["selected"]) is ["id/scalar/production"],
+    "A deleted C# source was dropped from the plan");
+Console.WriteLine("PASS changed source with a path-mapped PDB");
+Write(Manifest());
 var ignored = Plan("--plan", "2", "--changed", Path.Combine(root, "Notes", "Plan.md"));
 Expect(Strings(ignored["selected"]).Length == 0 && Groups(ignored).Length == 0,
     "An ignored path selected rows, or an empty selection did not plan zero groups");

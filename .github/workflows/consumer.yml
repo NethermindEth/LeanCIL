@@ -14,19 +14,40 @@ on:
         description: Optional gate or row prefixes for the first manifest, one per line.
         type: string
         default: ''
+      changed:
+        description: On pull requests, plan each catalog from the paths changed against the base.
+        type: boolean
+        default: false
+      before-plan:
+        description: Consumer-relative path to a C# file that prepares assemblies for changed-file selection.
+        type: string
+        default: ''
       revision:
         description: If supplied, require this exact LeanCIL commit.
         type: string
         default: ''
       max-parallel:
+        description: Maximum number of workers across all catalogs and the optional audit.
         type: number
         default: 2
+      groups:
+        description: Groups to plan per catalog. Zero uses max-parallel.
+        type: number
+        default: 0
+      group-timeout:
+        description: Time limit in minutes for each worker.
+        type: number
+        default: 60
       runners:
         description: JSON array of Linux x64 runner labels.
         type: string
         default: '["ubuntu-26.04"]'
       build:
-        description: Bash commands to build assemblies and resolve the proof package in each worker.
+        description: Consumer-relative path to a C# file that builds the worker inputs.
+        type: string
+        default: ''
+      after-group:
+        description: Consumer-relative path to a C# file that checks a successful group using LEANCIL_RESULTS.
         type: string
         default: ''
       costs:
@@ -39,8 +60,16 @@ on:
       audit-module:
         type: string
         default: ''
+      audit-prefixes:
+        description: Theorem namespace prefixes, one per line. Defaults to the audit module.
+        type: string
+        default: ''
       fresh:
         description: Require fresh consumer replay.
+        type: boolean
+        default: false
+      reuse:
+        description: Look for certified inputs from successful main pushes of this caller workflow.
         type: boolean
         default: false
       library-id:
@@ -75,25 +104,52 @@ env:
 jobs:
   plan:
     name: Plan contracts and prepare the library
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ fromJSON(inputs.runners) }}
     timeout-minutes: 60
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      has-work: ${{ steps.plan.outputs.has-work }}
       schedule-id: ${{ steps.schedule.outputs.artifact-id }}
       library-id: ${{ steps.library.outputs.artifact-id || inputs.library-id }}
-      library-run: ${{ inputs.library-run || github.run_id }}
+      key: ${{ steps.lookup.outputs.key }}
+      support-run: ${{ steps.lookup.outputs.support-run }}
+      support-ids: ${{ steps.lookup.outputs.support-ids }}
+      support-sha256: ${{ steps.lookup.outputs.support-sha256 }}
       manifest-sha256: ${{ steps.prepare.outputs.manifest-sha256 || inputs.manifest-sha256 }}
       archive-sha256: ${{ steps.pack.outputs.archive-sha256 || inputs.archive-sha256 }}
     steps:
       # The verifier always comes from the called workflow commit. The caller is a sibling checkout.
+      - &sdk
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.100'
       - &identity
-        name: Require a called workflow identity
-        shell: bash
+        name: Require a called workflow identity and complete library inputs
+        shell: dotnet run --file "{0}"
+        working-directory: ${{ runner.temp }}
         env:
           SOURCE: ${{ job.workflow_repository }}
           REVISION: ${{ job.workflow_sha }}
+          ID: ${{ inputs.library-id }}
+          RUN: ${{ inputs.library-run }}
+          MANIFEST: ${{ inputs.manifest-sha256 }}
+          ARCHIVE: ${{ inputs.archive-sha256 }}
         run: |
-          [[ -n "$SOURCE" && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          #!/usr/bin/env dotnet
+          #:property PublishAot=false
+          using System.Text.RegularExpressions;
+          static string Value(string name) => Environment.GetEnvironmentVariable(name) ?? "";
+          if (string.IsNullOrWhiteSpace(Value("SOURCE")) || !Regex.IsMatch(Value("REVISION"), @"\A[0-9a-f]{40}\z"))
+              throw new InvalidDataException("Missing called workflow identity.");
+          string id = Value("ID"), run = Value("RUN"), manifest = Value("MANIFEST"), archive = Value("ARCHIVE");
+          if ((id + run + manifest + archive).Length == 0) return;
+          const string number = @"\A[1-9][0-9]*\z", digest = @"\A[0-9a-f]{64}\z";
+          if (!Regex.IsMatch(id, number) || !Regex.IsMatch(run, number) ||
+              !Regex.IsMatch(manifest, digest) || !Regex.IsMatch(archive, digest))
+              throw new InvalidDataException("Expected a library ID, run ID and both SHA256 digests.");
       - &verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,27 +158,36 @@ jobs:
           path: leancil
           fetch-depth: 0
           persist-credentials: false
-      - &consumer
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: consumer
+          fetch-depth: ${{ inputs.changed && github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
-          lean: ${{ inputs.library-id == '' }}
-      - name: Validate the library source
-        shell: bash
+          lean: ${{ inputs.library-run != github.run_id }}
+      - name: Find certified inputs from main
+        id: lookup
+        if: inputs.reuse || (inputs.library-id != '' && inputs.library-run != github.run_id)
+        working-directory: leancil
         env:
-          ID: ${{ inputs.library-id }}
-          RUN: ${{ inputs.library-run }}
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ inputs.reuse }}
+          FRESH: ${{ inputs.fresh }}
+          LIBRARY_ID: ${{ inputs.library-id }}
+          LIBRARY_RUN: ${{ inputs.library-run }}
           MANIFEST: ${{ inputs.manifest-sha256 }}
           ARCHIVE: ${{ inputs.archive-sha256 }}
-        run: |
-          if [[ -n "$ID$RUN$MANIFEST$ARCHIVE" ]]; then
-            [[ "$ID" =~ ^[1-9][0-9]*$ && "$RUN" =~ ^[1-9][0-9]*$ ]]
-            [[ "$MANIFEST" =~ ^[0-9a-f]{64}$ && "$ARCHIVE" =~ ^[0-9a-f]{64}$ ]]
-          fi
+        run: dotnet run --file scripts/FindConsumerArtifacts.cs
+      - name: Prepare assemblies for changed-file selection
+        if: inputs.changed && github.event_name == 'pull_request' && inputs.before-plan != ''
+        working-directory: leancil
+        env:
+          CONSUMER_ROOT: ${{ github.workspace }}/consumer
+          HOOK: ${{ inputs.before-plan }}
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- before-plan
       - name: Plan selected rows
         id: plan
         working-directory: leancil
@@ -132,10 +197,16 @@ jobs:
           MANIFEST: ${{ inputs.manifest }}
           REGRESSIONS: ${{ inputs.regressions }}
           ONLY: ${{ inputs.only }}
+          CHANGED: ${{ inputs.changed }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LIMIT: ${{ inputs.max-parallel }}
+          GROUP_COUNT: ${{ inputs.groups }}
+          GROUP_TIMEOUT: ${{ inputs.group-timeout }}
           COSTS: ${{ inputs.costs }}
           AUDIT_PROJECT: ${{ inputs.audit-project }}
           AUDIT_MODULE: ${{ inputs.audit-module }}
+          AUDIT_PREFIXES: ${{ inputs.audit-prefixes }}
         run: dotnet run --file scripts/ConsumerWorkflow.cs -- plan
       - id: schedule
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -144,24 +215,38 @@ jobs:
           path: ${{ runner.temp }}/plans/schedule.json
           retention-days: 14
           if-no-files-found: error
-      - name: Build and kernel-replay the library
+      - id: cached-library
+        if: steps.plan.outputs.has-work == 'true' && steps.lookup.outputs.library-id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.lookup.outputs.library-id }}
+          run-id: ${{ steps.lookup.outputs.library-run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/cached-library
+      - name: Authenticate and replay the cached library or build from source
         id: prepare
-        if: inputs.library-id == ''
+        if: steps.plan.outputs.has-work == 'true' && inputs.library-run != github.run_id
         working-directory: leancil
-        run: dotnet run --file scripts/PrepareLibrary.cs -- "$RUNNER_TEMP/library"
+        env:
+          MANIFEST: ${{ steps.cached-library.outcome == 'success' && steps.lookup.outputs.manifest-sha256 || '' }}
+          ARCHIVE: ${{ steps.lookup.outputs.archive-sha256 }}
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- prepare
       - id: pack
-        if: inputs.library-id == ''
+        if: steps.prepare.outcome == 'success'
         working-directory: leancil
         env:
           MANIFEST: ${{ steps.prepare.outputs.manifest-sha256 }}
+          DIRECTORY: ${{ steps.prepare.outputs.directory }}
         run: >-
-          dotnet run --file scripts/LibraryArchive.cs -c Release -- pack "$RUNNER_TEMP/library"
+          dotnet run --file scripts/LibraryArchive.cs -c Release -- pack "$RUNNER_TEMP/$DIRECTORY"
           "$RUNNER_TEMP/certified-library.tar.zst" "$MANIFEST"
       - id: library
-        if: inputs.library-id == ''
+        if: steps.pack.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: leancil-library-${{ github.run_id }}-${{ github.run_attempt }}
+          name: leancil-library-${{ github.run_attempt }}-${{ steps.lookup.outputs.key || github.run_id }}-${{ steps.prepare.outputs.manifest-sha256 }}-${{ steps.pack.outputs.archive-sha256 }}
           path: ${{ runner.temp }}/certified-library.tar.zst
           retention-days: 14
           compression-level: 0
@@ -170,22 +255,28 @@ jobs:
   shard:
     name: Verify ${{ matrix.catalog }} / ${{ matrix.group }}
     needs: plan
-    # Only this job can fetch a library from an earlier run in the caller repository.
+    if: needs.plan.outputs.has-work == 'true'
     permissions:
       contents: read
       actions: read
     runs-on: ${{ fromJSON(inputs.runners) }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.group-timeout }}
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max-parallel }}
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
+      - *sdk
       - *identity
       - *verifier
-      - *consumer
+      - &consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: consumer
+          persist-credentials: false
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
       - &schedule
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -196,8 +287,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.plan.outputs.library-id }}
-          run-id: ${{ needs.plan.outputs.library-run }}
-          github-token: ${{ inputs.library-run && inputs.library-run != github.run_id && github.token || '' }}
           digest-mismatch: error
           path: ${{ runner.temp }}/download
       - uses: ./leancil/.github/actions/restore-library
@@ -206,7 +295,19 @@ jobs:
           destination: ${{ runner.temp }}/library
           archive-sha256: ${{ needs.plan.outputs.archive-sha256 }}
           manifest-sha256: ${{ needs.plan.outputs.manifest-sha256 }}
+      - id: cached-support
+        if: matrix.group != 'audit' && !inputs.fresh && needs.plan.outputs.support-ids != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.support-ids }}
+          run-id: ${{ needs.plan.outputs.support-run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/cached-support
       - uses: ./leancil/.github/actions/run-shard
+        id: worker
         with:
           consumer: ${{ github.workspace }}/consumer
           library: ${{ runner.temp }}/library
@@ -218,7 +319,10 @@ jobs:
           build: ${{ inputs.build }}
           audit-project: ${{ inputs.audit-project }}
           audit-module: ${{ inputs.audit-module }}
+          audit-prefixes: ${{ inputs.audit-prefixes }}
           fresh: ${{ inputs.fresh }}
+          support: ${{ runner.temp }}/cached-support
+          support-sha256: ${{ steps.cached-support.outcome == 'success' && needs.plan.outputs.support-sha256 || '' }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -228,11 +332,20 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: leancil-support-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.catalog }}-${{ matrix.group }}
+          name: leancil-support-${{ github.run_attempt }}-${{ needs.plan.outputs.key || github.run_id }}-${{ matrix.catalog }}-${{ matrix.group }}-${{ steps.worker.outputs.consumer-support-sha256 }}
           path: ${{ runner.temp }}/report/support
           retention-days: 14
           include-hidden-files: true
           if-no-files-found: ignore
+      # The required check reads the immutable upload even if the consumer replaces its local copy.
+      - name: Check the verified group
+        if: success() && matrix.group != 'audit' && inputs.after-group != ''
+        working-directory: leancil
+        env:
+          CONSUMER_ROOT: ${{ github.workspace }}/consumer
+          HOOK: ${{ inputs.after-group }}
+          LEANCIL_RESULTS: ${{ runner.temp }}/report/results.json
+        run: dotnet run --file scripts/ConsumerWorkflow.cs -- after-group
 
   require:
     name: Require verified contracts
@@ -243,19 +356,26 @@ jobs:
     outputs:
       results-id: ${{ steps.results.outputs.artifact-id }}
     steps:
+      - *sdk
       - name: Require successful planning
-        env:
-          RESULT: ${{ needs.plan.result }}
-        run: test "$RESULT" = success
+        if: needs.plan.result != 'success'
+        shell: dotnet run --file "{0}"
+        working-directory: ${{ runner.temp }}
+        run: |
+          #!/usr/bin/env dotnet
+          #:property PublishAot=false
+          throw new InvalidDataException("The planning job did not succeed.");
       - *identity
       - *verifier
       - *consumer
       - uses: ./leancil/.github/actions/setup
         with:
+          sdk-installed: 'true'
           revision: ${{ inputs.revision || job.workflow_sha }}
           lean: 'false'
       - *schedule
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.has-work == 'true'
         with:
           pattern: leancil-row-${{ github.run_id }}-${{ github.run_attempt }}-*
           digest-mismatch: error

@@ -29,8 +29,11 @@ if (args is ["--release-tag"] or ["--key"])
     }
     return;
 }
+if (args is ["--workflow"])
+    args = ["artifacts/certified-library", Environment.GetEnvironmentVariable("MANIFEST_SHA256") ?? "",
+        Environment.GetEnvironmentVariable("RELEASE_TAG") ?? "", "artifacts/release"];
 if (args is not [_, _, _, _])
-    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs --release-tag | --key | " +
+    throw new ArgumentException("Usage: PackageCertifiedLibrary.cs --release-tag | --key | --workflow | " +
         "<certified-directory> <trusted-manifest-sha256> <release-tag> <output-directory>");
 var directory = Path.GetFullPath(args[0]);
 var digest = args[1];

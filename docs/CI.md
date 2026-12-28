@@ -57,7 +57,10 @@ Lean build or fixture SDK project.
 
 The required `Build and verify` check always runs. Selection must succeed, every selected job
 must pass and every unselected job must be skipped. Keep this aggregate check required, since
-individual matrix jobs may be absent on a PR.
+individual matrix jobs may be absent on a PR. The last step runs
+`dotnet run --file scripts/SelectVerification.cs -- --require-success` against the results
+of the upstream jobs. The selection tests exercise all 9,216 combinations of those statuses
+and the two selection flags.
 
 The consumer fixture runs on main, manual runs and PRs that change its workflows, actions,
 example, planning, library preparation or toolchain inputs. It runs after the suites with one
@@ -138,6 +141,12 @@ with at least a day of retention left. A PR or merged-tree run donates even if i
 are still running, since only the `prepare` job produces the library. The digest is read from the
 donor job's log, never from the artifact.
 
+The lookup and proof cost scripts use .NET with the step's `GH_TOKEN` for read access to this
+repository. They do not require the GitHub CLI or use a local login. Only log and artifact
+downloads follow a redirect, once and over HTTPS, without forwarding the token.
+If a proof cost ZIP cannot be downloaded, lookup continues with the next candidate commit.
+A downloaded file with an invalid digest still fails the comparison.
+
 Transient HTTP failures (408, 429, 500, 502, 503 and 504) get at most two retries, after one and
 two seconds. An unavailable listing, job, artifact or log skips that candidate instead of aborting
 the search, and a failed response never supplies evidence. If no candidate qualifies, CI builds
@@ -188,14 +197,15 @@ lakefile. `Tests/LibraryConfiguration.cs` checks both directions.
 
 ### Publication and transfer
 
-A run uploads the library it built. A `main` push also uploads after exact reuse, so that the
-push stays a donor for later PRs without a chain of earlier runs. Suite jobs take the current
-run's artifact when it uploaded one; a PR run that reused a donor takes that donor's artifact
-directly.
+A run uploads the library it built. After exact reuse, a `main` push uploads the library so it
+can supply later PRs directly. Runs with the consumer fixture also upload after reuse so the
+fixture can authenticate a library from the current run. Suite jobs take this run's artifact
+when available. Other PRs that reuse a library download the donor's artifact directly.
 
-A library is transferred between jobs as one authenticated tar/zstd archive;
-[library distribution](performance/LibraryDistribution.md) defines the format, the restore checks,
-the raw-file donor case and how to measure them.
+The pinned .NET SDK writes and restores one authenticated tar/zstd library archive.
+[Library distribution](performance/LibraryDistribution.md) defines the format, the restore
+checks, the raw-file donor case and how to measure them. The separate Lean toolchain archive
+uses the same SDK compression API and preserves links.
 
 `scripts/TestFindCertifiedLibrary.cs` covers `main` pushes, unchanged and changed PR producer
 paths, non-main bases, forks, PR entry and head mismatches, unreachable pushes, ambiguous main
@@ -209,13 +219,15 @@ runner rewrites the job's event file at each step, and the download action reads
 The authenticated toolchain and library restores run in parallel. Both must succeed before
 verification starts.
 
-The `prepare` job installs elan 4.2.4 from its Linux x64 release archive and checks the pinned
-SHA-256 before extracting or executing the installer; it uses no moving installer script or
-release alias. The archive download retries once after 30 seconds, and each attempt is limited to
-150 seconds. Lean and Lake resolve the checkout's `lean-toolchain` pin; the toolchain installation
-and its one retry, 30 seconds later, each have a three-minute limit.
+After SDK setup, `scripts/Toolchain.cs` chooses the pinned elan 4.2.4 installer for Linux x64,
+Linux ARM64, macOS ARM64 or Windows x64. The release matrix checks the expected runtime before
+installing. Download attempts have a 150-second limit and one retry after 30 seconds. A SHA256
+mismatch fails before extraction. The installer runs directly in a fresh `ELAN_HOME` under the
+runner's temporary directory. Lean and Lake must both resolve the checkout's `lean-toolchain`
+pin within three minutes, with one retry after 30 seconds. Only a successful check publishes
+the directory and executable path for later steps.
 
-The job publishes that installation as a Zstandard archive holding the complete installation.
+The verification producer packs the Linux x64 installation in a Zstandard archive.
 Suite jobs verify the producer's archive hash and the `lean-toolchain` file hash before restoring
 executable permissions and links, so they download no release.
 [Toolchain distribution](performance/ToolchainDistribution.md) gives the archive command and
@@ -229,9 +241,13 @@ the ordinary IL-only build because they extract methods from the extractor itsel
 start with the precompiled tool to reduce repeated JIT compilation. Each extraction records the
 digest of the executable that produced it.
 
-Suite jobs authenticate the producer's checksum list before running the archive helper, which reports
-authentication, extraction and publication time separately, and authenticate the fixture manifest
-and compiled outputs before reuse. A source, SDK or runtime change falls back to a local build, and
+Before running any prepared program, `scripts/VerificationWorkflow.cs` checks the checksum file
+against the producer job's SHA256 output. It recomputes the list from an isolated download
+under the runner's temporary directory. Any changed, missing, additional or linked file fails
+the check. Only then does the worker move the extractor, example binaries and fixtures into
+the checkout and select the extractor build. The archive helper reports authentication, extraction and publication
+time separately. The worker checks the fixture manifest and compiled outputs before reuse.
+A source, SDK or runtime change falls back to a local build, and
 assembly mutation tests rebuild their changed inputs. The
 [coverage page](VALIDATION-COVERAGE.md#preparation-and-shared-infrastructure) describes the
 fixture identity.
@@ -248,8 +264,9 @@ also names the merge base because it includes intervening changes on the base br
 ### Measures
 
 `scripts/ProofCost.cs measure` builds `scripts/ProofCost.lean` once with the checkout's Lean
-toolchain. Each module runs in a fresh process on one thread. The report records one row per
-command and one per module.
+toolchain. Each module runs in a fresh process on one thread. CI passes `--jobs auto` to use
+the processor count available to .NET. Without `--jobs`, local measurements use half that
+count, rounded down with a minimum of one. The report records one row per command and one per module.
 
 | Measure | Meaning | Decides the result |
 | --- | --- | --- |
@@ -520,12 +537,36 @@ the extractor in `Release` and runs
 any method the extractor admits and reporting refused methods and diagnostics in the job summary
 and uploaded `artifacts/SelfAdmission/` files.
 
-The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushed
-`v*` tags and on manual dispatch. It installs the pinned Lean toolchain, certifies `CIL` and
-`StrictBinding` with `scripts/PrepareLibrary.cs`, packages the release archive and descriptor with
-`scripts/PackageCertifiedLibrary.cs`, verifies the release roundtrip with `Tests/LibraryRelease.cs`,
-packs `Extractor/Extractor.csproj` with the generated descriptor embedded, and uploads the release
-assets to the tag's GitHub release.
+## Maintenance and releases
+
+The hosted maintenance jobs use `actions/setup-dotnet` to make the SDK version from `global.json`
+available. They run the C# in the trusted workflow from runner temporary storage without a
+checkout or artifact download. In that directory, `dotnet` can select a newer installed SDK.
+The jobs need the Actions token, HTTPS access to GitHub and, when the SDK is missing, access to
+Microsoft's .NET download hosts.
+
+- `cache-cleanup.yml` has Actions write and pull request read access. Closing a PR removes
+  caches for its merge ref. The hourly sweep and manual runs also catch late writes to closed PRs
+  and remove caches for open PRs after 24 hours without access.
+- `proof-cost-status.yml` has Actions read and checks write access. It uses the triggering
+  verification run and attempt to post the [neutral check](#proof-cost) on the PR head.
+
+The certified library release workflow (`.github/workflows/release-library.yml`) runs on pushes to
+`main`, `v*` tags and manual dispatch. A main push skips the build if all three platform descriptors
+are already uploaded for its [source key](performance/LibraryDistribution.md). Otherwise each
+platform installs the pinned Lean toolchain, certifies `CIL` and `StrictBinding`, packages the library
+and verifies the roundtrip with `Tests/LibraryRelease.cs`. `scripts/ReleaseWorkflow.cs` checks each
+archive against its descriptor and packs one tool with all three descriptors.
+
+A manual run on a branch uploads only the workflow bundle and platform artifacts. The release
+step uses a contents write token only on a release tag or a push to `main`. New releases stay in
+draft until all uploads succeed. An interrupted run can resume the workflow's draft. Uploads
+to an existing maintainer draft leave it unpublished. Reruns keep identical and unrelated
+assets, retry transient failures and replace incomplete uploads. An older main run skips
+publication if a later push has already published all three descriptors for the same key.
+Run `dotnet run --file scripts/TestMaintenance.cs` and
+`dotnet run --file scripts/TestReleasePublication.cs` to check the operations with simulated
+GitHub responses. These tests use no credentials.
 
 Downstream libraries check their own compatibility with LeanCIL in their own CI, pinning a
 LeanCIL revision and advancing it through a reviewed change; LeanCIL's checks build no consumer.

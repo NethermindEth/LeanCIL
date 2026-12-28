@@ -6,8 +6,9 @@ namespace Nethermind.LeanCIL;
 internal static partial class StaticValues
 {
     /// <summary>A direct return of the owner's static slot with exactly its declared closed class type.</summary>
+    /// <remarks>Specialization clears a clone's generic parameters, so the original definition is checked.</remarks>
     internal static bool SingletonGetter(MethodDefinition method) =>
-        method.IsStatic && !method.HasParameters && !method.HasGenericParameters &&
+        method.IsStatic && !method.HasParameters && !MethodSpecialization.Definition(method).HasGenericParameters &&
         !method.DeclaringType.HasGenericParameters && ObjectTypes.GenericCandidate(method.ReturnType) &&
         !method.Body.HasVariables && !method.Body.HasExceptionHandlers &&
         method.Body.Instructions is
@@ -30,10 +31,12 @@ internal static partial class StaticValues
         }
         ObjectTypes.ValidateGeneric(type);
         RuntimeModels.ValidateTypeIdentity(argument, field.Module, architecture);
+        MetadataValidation.ByValue(argument, field.Module, architecture);
     }
 
+    // The emitter states an admitted class as an object owner, the only owner Lean gives a singleton slot.
     static bool PrivateClassSlot(FieldDefinition field) =>
-        field.IsPrivate && !field.HasConstant && !field.DeclaringType.IsValueType && !field.DeclaringType.IsInterface;
+        field.IsPrivate && !field.HasConstant && ObjectTypes.Is(field.DeclaringType);
 
     // Both the reference and its identity are observable. Require a fresh object even with --assume-initialized.
     static Value Singleton(FieldDefinition field, Context context, IList<Instruction> code, int store)

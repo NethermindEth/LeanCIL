@@ -19,7 +19,8 @@ for (var i = 0; i < args.Length; i++)
 string repository = options["--repository"], workflow = options["--workflow"], output = options["--output"];
 var actions = new VerificationRuns(repository, workflow, Warning);
 var selected = actions.Find(CertifiedLibraryDonor.Candidates(() => actions.Runs(options["--head"], ""),
-    PullAncestorRuns, MergedPullRuns, () => actions.Runs(options["--base"], "&event=push&branch=main"),
+    PullAncestorRuns, MergedPullRuns,
+    () => actions.Runs(Revision(options["--base"]), "&event=push&branch=main"),
     RecentMainRuns));
 if (selected is null)
     Console.WriteLine("No certified library to reuse; building from sources.");

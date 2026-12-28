@@ -161,8 +161,20 @@ internal sealed class InstructionAdmission(MethodDefinition method, FeatureProfi
         if (ObjectTypes.Candidate(operand.DeclaringType))
             ObjectTypes.FieldOperation(operand, field, code == Code.Stfld, code == Code.Ldflda, layouts);
         else
+        {
             InstructionOperands.StructField(operand, field, code, method, profile, layouts);
+            if (code == Code.Ldfld && !ThroughReference(site) &&
+                layouts.AggregateLayout(operand.DeclaringType).Spans.Count > 0)
+            {
+                throw new InvalidDataException("Unsupported by-value field read of a struct with span fields: " +
+                    operand.FullName + "\n  Read the field through a reference to the struct.");
+            }
+        }
     }
+
+    // The field loads of a span holder are modeled for a reference receiver only.
+    bool ThroughReference(Instruction site) =>
+        native.Incoming.TryGetValue(site, out var stack) && stack is [.., { Kind: NativeOperands.Kind.Reference }];
 
     bool CheckArray(Instruction site)
     {
