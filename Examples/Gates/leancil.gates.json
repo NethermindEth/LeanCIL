@@ -3,7 +3,11 @@
   "proofRoot": "Proofs",
   "outputRoot": "../../artifacts/ConsumerGates",
   "projects": {
-    "library": { "path": "Library/Library.csproj", "assembly": "Library.dll" }
+    "library": {
+      "path": "Library/Library.csproj",
+      "assembly": "Library.dll",
+      "properties": { "Configuration": "Release" }
+    }
   },
   "gates": [{
     "name": "add",

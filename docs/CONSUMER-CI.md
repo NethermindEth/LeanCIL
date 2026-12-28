@@ -11,6 +11,9 @@ same commit. A project still needs a manifest. C# project discovery is not avail
 Save this as `.github/workflows/contracts.yml`. Replace `LEANCIL_COMMIT` with the full SHA
 of a release or commit containing the workflow. This example assumes a catalog in
 `leancil.gates.json` with `proofRoot` set to `Proofs` and `build` entries for its DLLs.
+Set `"Configuration": "Release"` in each project's `properties`, as in the
+[example catalog](../Examples/Gates/leancil.gates.json). All variants inherit that setting
+unless they override it.
 
 ```yaml
 name: Verify contracts
