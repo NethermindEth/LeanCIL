@@ -830,28 +830,41 @@ void CheckLayoutContent()
     // Both assemblies contain the same ReadPacked instructions. The changed packing moves Count.
     var manifest = Path.Combine(fixture.Root, "layout-gates.json");
     var results = Path.Combine(fixture.Root, "layout-results.json");
+    var proofRoot = ConsumerPackage("LayoutConsumer");
+    File.Copy(Path.Combine(fixture.Artifact("OriginalFieldsReadPacked"), "Proof.lean"),
+        Path.Combine(proofRoot, "Proof.lean"));
+    File.Copy(Path.Combine(fixture.Artifact("RelocatedFieldsReadPacked"), "Proof.lean"),
+        Path.Combine(proofRoot, "Moved.lean"));
     File.WriteAllText(manifest, JsonSerializer.Serialize(new
     {
-        schema = 1, proofRoot = fixture.Artifact("OriginalFieldsReadPacked"), outputRoot = "layout-gates",
+        schema = 1, proofRoot, outputRoot = "layout-gates",
         gates = new[] { new
         {
             name = "packed", method = "Gates.Reader::ReadPacked(Gates.Packed&)", profiles = new[] { "scalar" },
             assembly = assemblies[0], proof = "Proof.lean", theorem = "LayoutGate.correctness",
-            variants = new[]
+            variants = new object[]
             {
                 new { name = "identical", assembly = assemblies[0], expect = "unchanged", program = "same" },
                 new { name = "moved", assembly = assemblies[1], expect = "unchanged", program = "different" },
+                new { name = "wrong-pack", assembly = assemblies[1], expect = "rejected", program = "different",
+                    refutation = new { proof = "Moved.lean", theorem = "LayoutGate.correctness" } },
                 new { name = "claimed-same", assembly = assemblies[1], expect = "unchanged", program = "same" }
             }
         } }
     }));
-    var compared = Execute([.. cli, "gates", manifest, "--only", "packed/scalar/identical",
-        "--only", "packed/scalar/moved", "--only", "packed/scalar/claimed-same", "--results", results]);
+    var compared = Execute([.. cli, "gates", manifest, "--results", results]);
     if (compared.Code != 1) throw new InvalidOperationException(compared.Output);
     using var receipt = JsonDocument.Parse(File.ReadAllText(results));
     var rows = receipt.RootElement.GetProperty("rows").EnumerateArray().ToDictionary(row =>
         row.GetProperty("variant").GetString()!);
-    if (rows["identical"].GetProperty("status").GetString() != "unchanged" ||
+    var wrongPack = rows["wrong-pack"];
+    if (rows.Count != 5 || rows["production"].GetProperty("status").GetString() != "verified" ||
+        wrongPack.GetProperty("status").GetString() != "rejected" ||
+        wrongPack.GetProperty("program").GetString() != "passed" ||
+        wrongPack.GetProperty("statement").GetProperty("status").GetString() != "same" ||
+        wrongPack.GetProperty("refutation").GetProperty("status").GetString() != "verified" ||
+        File.Exists(Path.Combine(wrongPack.GetProperty("output").GetString()!, "verified.json")) ||
+        rows["identical"].GetProperty("status").GetString() != "unchanged" ||
         rows["moved"].GetProperty("status").GetString() != "unchanged" ||
         rows["claimed-same"].GetProperty("status").GetString() != "failed" ||
         rows["claimed-same"].GetProperty("stage").GetString() != "program comparison" ||
@@ -1411,9 +1424,9 @@ if (args is ["--final-mutations"])
     CheckDeepBinding(fixture.Root, cli, output, app, lib, libName, verify, finalOnly: true);
 if (args is ["--consumer"]) CheckConsumerRoot();
 
-void CheckConsumerRoot()
+string ConsumerPackage(string directory)
 {
-    var package = Path.Combine(fixture.Root, "Consumer");
+    var package = Path.Combine(fixture.Root, directory);
     Directory.CreateDirectory(package);
     var revision = Run(["git", "rev-parse", "HEAD"], Root).Trim();
     File.WriteAllText(Path.Combine(package, "lakefile.toml"), $"""
@@ -1424,9 +1437,15 @@ void CheckConsumerRoot()
         rev = "{revision}"
         """);
     File.Copy(At("lean-toolchain"), Path.Combine(package, "lean-toolchain"));
+    Run(["lake", "update"], package);
+    return package;
+}
+
+void CheckConsumerRoot()
+{
+    var package = ConsumerPackage("Consumer");
     var consumerProof = Path.Combine(package, "Proof.lean");
     File.Copy(proof, consumerProof);
-    Run(["lake", "update"], package);
     string[] consumer = [.. cli, "verify", output, "--proof", consumerProof, "--theorem",
         "MultiAssemblyProof.correctness", "--proof-root", package, "--deep-checks", digestFile, "--format", "json"];
     var checkedConsumer = Execute(consumer);

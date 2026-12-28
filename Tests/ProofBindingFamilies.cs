@@ -9,6 +9,7 @@
 
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 var framework = args switch
 {
@@ -27,7 +28,7 @@ Directory.CreateDirectory(package);
 Directory.CreateDirectory(negativePackage);
 var revision = Run(["git", "rev-parse", "HEAD"], framework).Trim();
 File.Copy(Path.Combine(framework, "lean-toolchain"), Path.Combine(package, "lean-toolchain"), overwrite: true);
-foreach (var file in new[] { "Support.lean", "Binding.lean.in", "Bindings.json" })
+foreach (var file in new[] { "Support.lean", "Binding.lean.in" })
     File.Copy(At("Tests/BindingFamilies/" + file), Path.Combine(package, file), overwrite: true);
 File.WriteAllText(Path.Combine(package, "lakefile.toml"),
     "name = \"binding-families\"\n[[require]]\nname = \"leancil\"\ngit = " +
@@ -45,14 +46,49 @@ string Build(string name, bool changed)
         </PropertyGroup></Project>
         """);
     var methods = File.ReadAllText(At("Tests/BindingFamilies/Methods.cs"));
-    File.WriteAllText(Path.Combine(source, "Methods.cs"), changed
-        ? methods.Replace("left ^ right", "left | right", StringComparison.Ordinal) : methods);
+    if (changed)
+        methods = methods
+            .Replace("uint right) => left == right", "uint right) => left != right", StringComparison.Ordinal)
+            .Replace("long right) => left != right", "long right) => left == right", StringComparison.Ordinal)
+            .Replace("left & right", "left | right", StringComparison.Ordinal)
+            .Replace("left ^ right", "left | right", StringComparison.Ordinal);
+    File.WriteAllText(Path.Combine(source, "Methods.cs"), methods);
     Run(["dotnet", "build", source, "-c", "Release", "-o", Path.Combine(source, "output"),
         "-p:EnforceCodeStyleInBuild=true", "-p:GenerateDocumentationFile=true"]);
     return Path.Combine(source, "output/Methods.dll");
 }
 var assembly = Build("Production", changed: false);
 var changedAssembly = Build("Changed", changed: true);
+
+// A catalog variant names a literal proof file. Give each operation one witness shared by both profiles.
+void WriteCatalog()
+{
+    var catalog = JsonNode.Parse(File.ReadAllText(At("Tests/BindingFamilies/Bindings.json")))!;
+    var families = catalog["families"]!.AsArray();
+    var pattern = families.Single()!;
+    var changedPath = Path.GetRelativePath(directory, changedAssembly).Replace('\\', '/');
+    families.Clear();
+    foreach (var operation in pattern["dimensions"]![0]!.AsArray())
+    {
+        var name = operation!["name"]!.GetValue<string>();
+        var proof = name + "Refutation.lean";
+        var value = operation["value"]!.GetValue<string>().Replace("left", "input.1", StringComparison.Ordinal)
+            .Replace("right", "input.2", StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(package, proof),
+            Refutation(operation["width"]!.GetValue<string>(), value, 1, name == "And" ? 0 : 1));
+        var family = pattern.DeepClone();
+        family["dimensions"]![0] = new JsonArray(operation.DeepClone());
+        family["gate"]!["variants"] = JsonSerializer.SerializeToNode(new[]
+        {
+            new { name = "wrong-result", assembly = changedPath,
+                expect = "rejected", program = "different",
+                refutation = new { proof, theorem = "Refutation.refuted" } }
+        });
+        families.Add(family);
+    }
+    File.WriteAllText(Path.Combine(package, "Bindings.json"), catalog.ToJsonString());
+}
+WriteCatalog();
 
 // The manifest lists no gate itself: every gate comes from the catalog, generated before any source is read.
 var manifest = Path.Combine(directory, "gates.json");
@@ -63,15 +99,32 @@ File.WriteAllText(manifest, JsonSerializer.Serialize(new
     catalogs = new[] { "Package/Bindings.json" }
 }));
 var resultsPath = Path.Combine(directory, "results.json");
+var selected = Execute([.. cli, "gates", manifest, "--plan", "1", "--method", "Xor", "--profile", "x64-v3",
+    "--format", "json"]);
+if (selected.Code != 0 || !JsonDocument.Parse(selected.Stdout).RootElement.GetProperty("selected").EnumerateArray()
+    .Select(row => row.GetString()).SequenceEqual(["Xor-x64-v3/x64-v3/production", "Xor-x64-v3/x64-v3/wrong-result"]))
+    throw new InvalidOperationException("Expected both Xor rows on x64-v3 only: " + selected.Output);
 var timer = Stopwatch.StartNew();
 Run([.. cli, "gates", manifest, "--results", resultsPath]);
 var verificationSeconds = timer.Elapsed.TotalSeconds;
 var results = JsonDocument.Parse(File.ReadAllText(resultsPath)).RootElement.GetProperty("rows").EnumerateArray()
     .ToArray();
-if (results.Length != 8 || results.Any(result => result.GetProperty("status").GetString() != "verified"))
-    throw new InvalidOperationException("Every generated family/profile gate must certify.");
-foreach (var result in results)
+const int RegisteredGates = 8;
+if (results.Length != 2 * RegisteredGates)
+    throw new InvalidOperationException("Expected a production statement and a refutation per binding.");
+foreach (var operation in new[] { "Equal", "Different", "And", "Xor" })
+foreach (var profile in new[] { "scalar", "x64-v3" })
 {
+    var prefix = $"{operation}-{profile}/{profile}/";
+    var result = results.Single(row => row.GetProperty("id").GetString() == prefix + "production");
+    var mutant = results.Single(row => row.GetProperty("id").GetString() == prefix + "wrong-result");
+    if (result.GetProperty("status").GetString() != "verified" ||
+        mutant.GetProperty("status").GetString() != "rejected" ||
+        mutant.GetProperty("program").GetString() != "passed" ||
+        mutant.GetProperty("statement").GetProperty("status").GetString() != "same" ||
+        mutant.GetProperty("refutation").GetProperty("status").GetString() != "verified" ||
+        File.Exists(Path.Combine(mutant.GetProperty("output").GetString()!, "verified.json")))
+        throw new InvalidOperationException($"Expected a certified statement and its refutation: {result}\n{mutant}");
     var certificate = Path.Combine(result.GetProperty("output").GetString()!, "verified.json");
     if (!File.Exists(certificate)) throw new InvalidOperationException("Missing certificate: " + certificate);
     using var report = JsonDocument.Parse(File.ReadAllText(certificate));
@@ -149,6 +202,7 @@ if (negative.Code != 1)
 static string Refutation(string width, string value, int left, int right) => $$"""
     import Extracted
     import CIL.Safety.MethodContract
+    /-! A counterexample to a binding's claimed result on the extracted method. -/
     open CIL.Safety
     namespace Refutation
     /-- The result the mutated binding claims for every pair of words. -/
@@ -156,7 +210,8 @@ static string Refutation(string width, string value, int left, int right) => $$"
       args input := [.scalar (.i{{width}} input.1), .scalar (.i{{width}} input.2)]
       pre _ _ := True
       footprint _ := []
-      post input initial final values := final = initial.enterActivation ∧ values = [.scalar ({{value}})]
+      post input initial final values :=
+        final = initial.enterActivation ∧ values = [.scalar ({{value}})]
     /-- The extracted method returns another value at `({{left}}, {{right}})`. -/
     theorem refuted : contract.Refuted Extracted.program 0 :=
       .of_return (input := ({{left}}, {{right}})) (initial := Memory.empty) trivial
@@ -172,7 +227,7 @@ int Lines(string path) => File.ReadLines(path).Count();
 var generatedFiles = Directory.GetFiles(Path.Combine(package, "Bindings"), "*.lean");
 var sizes = new
 {
-    Schema = 1, FrameworkRevision = revision, RegisteredGates = results.Length,
+    Schema = 1, FrameworkRevision = revision, RegisteredGates, VerifiedRefutations = results.Length - RegisteredGates,
     MaintainedCatalogLines = Lines(At("Tests/BindingFamilies/Bindings.json")) +
         Lines(At("Tests/BindingFamilies/Binding.lean.in")),
     SharedProofLines = Lines(At("Tests/BindingFamilies/Support.lean")),
@@ -189,4 +244,4 @@ var sizes = new
 File.WriteAllText(Path.Combine(directory, "sizes.json"),
     JsonSerializer.Serialize(sizes, new JsonSerializerOptions { WriteIndented = true }) + "\n");
 Console.WriteLine(JsonSerializer.Serialize(sizes));
-Console.WriteLine("PASS equality/bitwise bindings, exact signed widths, refuted polarity and changed body");
+Console.WriteLine("PASS equality/bitwise bindings and their refutations on both profiles, exact signed widths");

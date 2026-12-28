@@ -178,6 +178,24 @@ come from [VerificationSuites.cs](../scripts/CI/VerificationSuites.cs) and
 The [export page](VALIDATION-EXPORTS.md#export-suite-selection) lists the cases of each `exports`
 partition.
 
+### Counterexamples to production contracts
+
+A rejected variant must verify a counterexample to the production statement for that profile.
+The suites check the changed program, the kernel's comparison of the two statements and the
+refutation result. A failed proof on its own cannot satisfy a rejection.
+
+| Suite | Family | Rejected variant and profiles |
+| --- | --- | --- |
+| `core` | Equal, Different, And, Xor | `wrong-result` reverses equality or inequality, or substitutes bitwise OR, on scalar and x64-v3 |
+| `gates` | first | `wrong-xor` on scalar and x64-v3, `wrong-sub` on scalar |
+| `gates` | second | `wrong-add` on scalar, x64-v3 and the named profile plain |
+| `gates` | third-scalar, third-x64-v3 | `wrong-product` adds instead of multiplying on both profiles |
+| `gates` | percent, rent | `zero` changes the return and `null-returns` returns from a null pool, both on scalar |
+| `cli` | packed | `wrong-pack` moves the field without changing the read instructions on scalar |
+
+The separate plan fixtures exercise scheduling, filtering and result collection. Their synthetic
+rows do not assert contracts.
+
 ## Proof cost
 
 The `lookups` closed-argument row checks primitive storage at 1, 4 and 16 parameters with
