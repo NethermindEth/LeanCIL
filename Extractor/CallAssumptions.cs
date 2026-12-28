@@ -227,6 +227,8 @@ internal sealed class CallAssumptions
             _ = AssemblyNameReference.Parse(call.Assembly);
             string selector = "[" + call.Assembly + "]" + call.Signature;
             var parsed = MethodSelector.Parse(call.Signature);
+            if (parsed.Return is null)
+                throw new InvalidDataException("An external effect requires a full signature including its return type.");
             if (!requested.TryAdd(selector, new(selector, null, call.Assembly, parsed,
                     call.Kind == "interface", null, true)))
                 throw new InvalidDataException("Duplicate assumed effect: " + selector);

@@ -56,6 +56,23 @@ if (missing.Code != 1 || !missing.Output.Contains(
     throw new InvalidOperationException("An external effect of another signature must not admit this call.");
 Console.WriteLine("PASS another Monitor overload cannot substitute for the compiled call");
 
+var noReturnDescriptor = At("artifacts/Monitor/no-return-effects.json");
+using (var descriptor = JsonDocument.Parse(original))
+    File.WriteAllText(noReturnDescriptor, JsonSerializer.Serialize(new {
+        schema = 1, opaqueTypes = new[] { "System.Object" },
+        calls = descriptor.RootElement.GetProperty("calls").EnumerateArray().Select(call => new {
+            assembly = call.GetProperty("assembly").GetString(),
+            signature = call.GetProperty("signature").GetString()!.Split(' ', 2)[1]
+        }).ToArray()
+    }));
+var noReturn = Execute(["dotnet", ExtractorPath, "extract", assembly,
+    "VeilKindExample.RundownClient::TryEnter()", At("artifacts/Monitor/MissingReturn"),
+    "--external-effects", noReturnDescriptor]);
+if (noReturn.Code != 1 || !noReturn.Output.Contains("full signature including its return type",
+        StringComparison.Ordinal))
+    throw new InvalidOperationException("Manifest effects must retain exact return-type selection.");
+Console.WriteLine("PASS return-type-free CLI selectors cannot weaken effect-manifest signatures");
+
 var driftDescriptor = At("artifacts/Monitor/drift-effects.json");
 File.WriteAllBytes(driftDescriptor, original);
 var driftOutput = At("artifacts/Monitor/DescriptorDrift");
