@@ -722,8 +722,14 @@ partial class Program
 
         // Use a source-bound build; CI and --rebuild-library bypass the local library cache.
         stage?.Invoke("Lean library build");
+        var selectionStart = DateTimeOffset.UtcNow;
+        var selection = System.Diagnostics.Stopwatch.GetTimestamp();
         // A closure entry holds no StrictBinding build, so deep checks open the whole library.
         var closureRoots = deepChecks is null ? ClosureRoots(proofSource, output, symbolsSource, extraction) : null;
+        // A supplied library can mask whether this proof required the whole library.
+        Trace("Selecting certified library scope", selectionStart, output,
+            System.Diagnostics.Stopwatch.GetElapsedTime(selection), 0, "",
+            closureRoots is null ? ["whole"] : ["closure", .. closureRoots]);
         var session = Library(before, closureRoots: closureRoots);
         if (deepChecks is not null) PrepareBindingLibrary(session);
         void RequireDeepBindingStable()
