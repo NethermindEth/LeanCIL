@@ -675,6 +675,51 @@ Mutate(secondAssembly, "Methods", "Second", "wrong-add", subtraction => subtract
     .Single(instruction => instruction.OpCode == OpCodes.Sub).OpCode = OpCodes.Add);
 File.WriteAllText(Path.Combine(package, "SecondRefutation.lean.in"),
     Witness("SecondWitness", "SecondWitness.contract.Refuted Extracted.program 0", "", "-"));
+// A changed implementation flag exercises semantic comparison with an unchanged decoded program.
+Mutate(examples, "Examples.Throws", "Percent", "no-inline", method =>
+    method.ImplAttributes |= MethodImplAttributes.NoInlining);
+Mutate(examples, "Examples.Throws", "Percent", "zero", method =>
+{
+    var result = method.Body.Instructions.Single(instruction => instruction.OpCode == OpCodes.Ret).Previous;
+    if (result.OpCode != OpCodes.Ldarg_0) throw new InvalidOperationException("Expected Percent to return its input.");
+    result.OpCode = OpCodes.Ldc_I4_0;
+});
+const string PercentContract = """
+    /-- At the upper boundary Percent returns its argument without changing caller memory. -/
+    def NAME.contract : MethodContract Unit where
+      args _ := [.scalar (.i32 100)]
+      pre _ _ := True
+      footprint _ := []
+      post _ initial final values := final = initial.enterActivation ∧ values = [.scalar (.i32 100)]
+    """;
+File.WriteAllText(Path.Combine(package, "Percent.lean"), $$"""
+    import Extracted
+    import CIL.Safety.MethodContract
+    /-! A single bound caller on its last non-throwing input. -/
+    open CIL.Safety
+    {{PercentContract.Replace("NAME", "PercentGate", StringComparison.Ordinal)}}
+    /-- The comparison includes the upper endpoint. -/
+    theorem PercentGate.correctness : PercentGate.contract.Holds Extracted.program 0 := by
+      intro input memory _
+      exact MethodContract.Holds.intro (c := PercentGate.contract) (input := input)
+        memory.enterActivation [.scalar (.i32 100)] ⟨16, rfl⟩ (Confined.enterActivation _ memory) ⟨rfl, rfl⟩
+    #print axioms PercentGate.correctness
+
+    """);
+File.WriteAllText(Path.Combine(package, "PercentWitness.lean"), $$"""
+    import Extracted
+    import CIL.Safety.MethodContract
+    /-! The changed Percent caller returns zero. -/
+    open CIL.Safety
+    {{PercentContract.Replace("NAME", "PercentWitness", StringComparison.Ordinal)}}
+    /-- The observed zero at the endpoint violates the expected return. -/
+    theorem PercentWitness.refuted : PercentWitness.contract.Refuted Extracted.program 0 :=
+      .of_return (input := ()) (initial := Memory.empty) trivial
+        (rfl : invoke Extracted.program 16 0 [.scalar (.i32 100)] Memory.empty = .ok _)
+        (by rintro ⟨-, out, rfl, -, wrong⟩; revert wrong; decide)
+    #print axioms PercentWitness.refuted
+
+    """);
 // Rent binds its exhausted throw to CoreLib rows, which program comparison and both proofs read. A changed message
 // keeps the null-pool contract; a null-pool return refutes it.
 void MutateRent(string name, Action<MethodDefinition> mutate) =>
@@ -750,6 +795,17 @@ File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
     schema = 1, proofRoot = "Package", outputRoot = "VariantOutputs", generatedRoot = "VariantGenerated",
     gates = new object[] { new
     {
+        name = "percent", assembly = examples, method = "Throws::Percent(uint)", profiles = scalar,
+        proof = "Percent.lean", theorem = "PercentGate.correctness",
+        variants = new object[]
+        {
+            new { name = "no-inline", assembly = "Variants/no-inline/Examples.dll", expect = "certifies",
+                program = "same" },
+            new { name = "zero", assembly = "Variants/zero/Examples.dll", expect = "rejected", program = "different",
+                refutation = new { proof = "PercentWitness.lean", theorem = "PercentWitness.refuted" } }
+        }
+    }, new
+    {
         name = "rent", assembly = examples, method = "ItemPool::Rent()", profiles = scalar, proof = "Rent.lean",
         theorem = "RentGate.correctness",
         variants = new object[]
@@ -775,14 +831,22 @@ File.WriteAllText(variantManifest, JsonSerializer.Serialize(new
     } }
 }));
 var variantRun = Execute([.. cli, "gates", variantManifest, "--results", variantResults]);
-Expect(variantRun.Code == 0, "The bound Rent or Second gate failed:\n" + variantRun.Output);
+Expect(variantRun.Code == 0, "The Percent, Rent or Second gate failed:\n" + variantRun.Output);
 var variantRows = JsonDocument.Parse(File.ReadAllText(variantResults)).RootElement.GetProperty("rows").EnumerateArray()
     .ToArray();
 var (rentMessage, rentReturn) =
     (Row(variantRows, "message", gate: "rent"), Row(variantRows, "null-returns", gate: "rent"));
-Expect(variantRows.Length == 6 && Text(Row(variantRows, "production", gate: "rent"), "status") == "verified" &&
+Expect(variantRows.Length == 9 && Text(Row(variantRows, "production", gate: "percent"), "status") == "verified" &&
+    Text(Row(variantRows, "production", gate: "rent"), "status") == "verified" &&
     Text(Row(variantRows, "production", gate: "second"), "status") == "verified",
-    "The bound Rent or Second production proof did not verify:\n" + variantRun.Output);
+    "The Percent, Rent or Second production proof did not verify:\n" + variantRun.Output);
+var percentSame = Row(variantRows, "no-inline", gate: "percent");
+var percentZero = Row(variantRows, "zero", gate: "percent");
+Expect(Text(percentSame, "status") == "verified" && Text(percentSame, "program") == "passed" &&
+    StatementStatus(percentSame) == "same", "An unchanged Percent did not certify", percentSame);
+Expect(Text(percentZero, "status") == "rejected" && Text(percentZero, "program") == "passed" &&
+    percentZero.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
+    StatementStatus(percentZero) == "same", "A changed Percent return was not refuted", percentZero);
 var (secondSame, secondAdd) =
     (Row(variantRows, "identical", gate: "second"), Row(variantRows, "wrong-add", gate: "second"));
 Expect(Text(secondSame, "status") == "verified" && Text(secondSame, "program") == "passed" &&
@@ -796,6 +860,7 @@ Expect(Text(rentReturn, "status") == "rejected" && Text(rentReturn, "program") =
     rentReturn.GetProperty("refutation").GetProperty("status").GetString() == "verified" &&
     StatementStatus(rentReturn) == "same", "A null-pool return was not refuted in the kernel", rentReturn);
 NoRejectedCertificates(variantRows);
+Console.WriteLine("PASS a single bound Percent certifies with unchanged CIL and refutes a changed return");
 Console.WriteLine("PASS a bound Rent compares its CoreLib rows, certifies a new message and refutes a null return");
 Console.WriteLine("PASS an unchanged Second certifies and an addition in place of its subtraction is refuted");
 

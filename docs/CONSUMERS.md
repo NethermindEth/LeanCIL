@@ -165,7 +165,7 @@ within the compared program (or that decode to `unadmitted` under the profile), 
 assembly's scope and version, program-wide static-field identity hashes (retaining exact aliasing
 between sites), and struct layout declarations that do not change computed field offsets, sizes,
 alignments, storage types or `byRefLike` (such as `Sequential` vs `Explicit` layout kind and
-interface lists). In an extraction of several methods, a CoreLib constructor row that an exception
+interface lists). Even for a single caller, a CoreLib constructor row that an exception
 construction appends after the local methods compares by its CoreLib definition and its decoded
 method, and a row where the other program has a local method gives `different`. The gate compares
 method signatures separately. Equal bodies and signatures give `same`. A signature change alone

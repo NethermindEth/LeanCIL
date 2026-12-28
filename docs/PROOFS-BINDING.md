@@ -659,7 +659,7 @@ for the extraction's layout tables, parameters for the feature flags it reads, a
 indices keyed by full method identity. Each `Templates.InputN` namespace contains the closed raw
 bodies, argument metadata, links, layout environment and reachability masks for that input.
 Lean defines each input method with `cil_decoded_method` over `Method.ofClosed?`.
-For an extraction of several methods that binds exception constructions to CoreLib constructors,
+For an extraction that binds exception constructions to CoreLib constructors, even a single caller,
 the namespace also holds each bound caller's binding, the pins, platform table and constructor
 image its source body reads, and the appended CoreLib rows over that input's local methods. A row's
 template takes its callees, including the getter declarations after the program, as parameters
